@@ -30,6 +30,7 @@ public:
   virtual ~StatusBarProgressWidget();
 
   void retranslateUi();
+  bool isDNDZonesVisible() const;
 
 public Q_SLOTS:
   void setProgress(int progress, int totalProgress);
@@ -38,6 +39,10 @@ public Q_SLOTS:
   void updateWarningsAndErrorsIcons();
 
   void reset();
+  void setDNDZonesVisible(bool visible);
+
+Q_SIGNALS:
+  void dndVisibilityToggled(bool visible);
 
 protected:
   void setLabelTextsAndToolTip();
