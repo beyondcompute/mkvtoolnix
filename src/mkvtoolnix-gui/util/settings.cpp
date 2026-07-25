@@ -382,6 +382,7 @@ Settings::RunProgramConfig::nameForPowerShellScriptFileOrCode()
 }
 
 Settings Settings::s_settings;
+bool Settings::s_headless{};
 
 Settings::Settings() {
 }
@@ -674,7 +675,8 @@ Settings::load() {
   loadRunProgramConfigurations(reg);
   loadLastProgramRunnerAudioDir(reg);
   loadLanguageShortcuts(reg);
-  addDefaultRunProgramConfigurations(reg);
+  if (!s_headless)
+    addDefaultRunProgramConfigurations(reg);
   setDefaults(enableMuxingTracksByTheseTypes);
 
   mtx::chapters::g_chapter_generation_name_template.override(to_utf8(m_chapterNameTemplate));

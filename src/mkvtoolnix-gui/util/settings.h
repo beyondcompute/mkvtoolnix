@@ -322,6 +322,11 @@ protected:
   static void withGroup(QString const &group, std::function<void(QSettings &)> worker);
 
 public:
+  // When true, skip loading parts of the configuration that require a live
+  // QApplication (e.g. the default "run program" configurations, which query
+  // App::programRunner()). Set by headless front-ends before calling load().
+  static bool s_headless;
+
   static Settings &get();
   static void change(std::function<void(Settings &)> worker);
   static std::unique_ptr<QSettings> registry();
