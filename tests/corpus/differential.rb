@@ -1,0 +1,159 @@
+#!/usr/bin/env ruby
+
+# Differential check: mkvtoolnix-core against the real Qt item models.
+#
+# Core::addFilesAndTracks() and Core::removeFiles() are hand-written mirrors of
+# operations that live inside SourceFileModel and TrackModel. Corpus seams A and
+# B characterise behaviour that already existed; seam C could not, because there
+# was nothing headless to characterise. Its goldens therefore record what the
+# mirror does, and if the mirror misread the models the corpus enshrines the
+# misreading.
+#
+# This script runs both implementations over the same inputs and compares the
+# configurations they produce. It is the check that makes the duplication safe:
+# this fork keeps its own copy of the models' logic deliberately, so that
+# upstream's files stay untouched and rebases stay cheap, and the price of that
+# choice is a test that notices when the two drift apart.
+#
+# Run it after every rebase onto upstream. If it fails, upstream changed
+# behaviour inside the models and the change needs porting into Core::.
+#
+#   rake apps:core apps:harness && ruby tests/corpus/differential.rb
+#
+# Expected difference: destination and destinationAuto. Those come from
+# Tab::setOutputFileNameMaybe(), which is Tab's, not the models'. The harness
+# drives models only; mkvtoolnix-core also applies that policy.
+
+require "fileutils"
+require "json"
+require "open3"
+require "tmpdir"
+
+CORPUS_DIR = File.dirname(File.absolute_path(__FILE__))
+ROOT_DIR   = File.absolute_path(File.join(CORPUS_DIR, "..", ".."))
+
+CORE    = ENV["MTXCORE_BIN"]    || File.join(ROOT_DIR, "src", "mkvtoolnix-core", "mkvtoolnix-core")
+HARNESS = ENV["MTXHARNESS_BIN"] || File.join(ROOT_DIR, "src", "model-harness",   "model-harness")
+
+# Set by Tab rather than by the models, so the harness legitimately lacks them.
+TAB_ONLY_KEYS = %w{destination destinationAuto destinationUniquenessSuffix}.freeze
+
+SCALAR_ID_KEYS = %w{objectID appendedTo}.freeze
+LIST_ID_KEYS   = %w{trackOrder appendedTracks}.freeze
+
+def tokenise_ids(node)
+  ids = {}
+
+  collect = lambda do |n|
+    case n
+    when Hash  then n.each { |k, v| k == "objectID" ? (ids[v] ||= "<obj#{ids.size}>") : collect.call(v) }
+    when Array then n.each { |v| collect.call(v) }
+    end
+  end
+  collect.call(node)
+
+  token = lambda { |v| v.to_i.zero? ? v : ids.fetch(v.to_i, "<unknown>") }
+
+  rewrite = lambda do |n|
+    case n
+    when Hash
+      n.each_with_object({}) do |(k, v), out|
+        next if TAB_ONLY_KEYS.include?(k)
+
+        out[k] = if    SCALAR_ID_KEYS.include?(k) then token.call(v)
+                 elsif LIST_ID_KEYS.include?(k)   then Array(v).map { |x| token.call(x) }
+                 else                                  rewrite.call(v)
+                 end
+      end
+    when Array then n.map { |v| rewrite.call(v) }
+    else n
+    end
+  end
+
+  rewrite.call(node)
+end
+
+def build(bin, out, inputs, tmp_dir)
+  env = {
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", "default.ini"),
+    "MTXCORE_TEST_MODE"          => "1",
+    "HOME"                       => tmp_dir,
+  }
+  _, stderr, status = Open3.capture3(env, bin, "build", out, *inputs)
+  abort "#{File.basename(bin)} failed:\n#{stderr}" unless status.success?
+
+  JSON.pretty_generate(tokenise_ids(JSON.parse(File.read(out).gsub(tmp_dir, "${TMP}"))))
+end
+
+# Media is generated rather than checked in: a WAV of silence and a couple of
+# SRT files are enough, and both binaries only ever see them through
+# "mkvmerge --identify".
+def make_inputs(dir, names)
+  names.map do |name|
+    path = File.join(dir, name)
+
+    if name.end_with?(".wav")
+      # 0.1 s of silence, 48 kHz stereo.
+      data = "\x00\x00\x00\x00" * 4800
+      File.binwrite(path, "RIFF" + [36 + data.size].pack("V") + "WAVEfmt " +
+                          [16, 1, 2, 48000, 192000, 4, 16].pack("VvvVVvv") +
+                          "data" + [data.size].pack("V") + data)
+    else
+      File.write(path, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n")
+    end
+
+    path
+  end
+end
+
+SCENARIOS = [
+  [ "add two files of different types", %w{Show.eng.wav Show.ger.srt} ],
+  [ "same two, reversed",               %w{Show.ger.srt Show.eng.wav} ],
+  [ "numeric sequence",                 %w{Clip.001.wav Clip.002.wav Clip.003.wav} ],
+  [ "sequence plus an unrelated file",  %w{Clip.001.wav Clip.002.wav Other.ger.srt} ],
+  [ "not a sequence",                   %w{Alpha.wav Beta.wav} ],
+
+  # Discriminating case. Sequence reconstruction natural-sorts the batch by file
+  # name before anything else, so most inputs are ordered identically whether or
+  # not sorting by type also happens. Here the two disagree: alphabetically the
+  # subtitles come first, by type the audio does. Without a case like this the
+  # comparison passes even with sort-by-type disabled outright -- verified by
+  # doing exactly that.
+  [ "name order opposes type order",    %w{A.ger.srt B.eng.wav} ],
+]
+
+[ CORE, HARNESS ].each do |bin|
+  next if File.executable?(bin)
+
+  abort "differential: #{bin} is not executable.\nBuild with \"rake apps:core apps:harness\"."
+end
+
+puts "differential: #{SCENARIOS.size} scenario(s), mkvtoolnix-core vs the real Qt item models"
+
+failed = 0
+
+SCENARIOS.each do |description, names|
+  Dir.mktmpdir("mtx-diff-") do |tmp_dir|
+    inputs = make_inputs(tmp_dir, names)
+    models = build(HARNESS, File.join(tmp_dir, "models.mtxcfg"), inputs, tmp_dir)
+    core   = build(CORE,    File.join(tmp_dir, "core.mtxcfg"),   inputs, tmp_dir)
+
+    if models == core
+      puts "  ok       #{description}"
+      next
+    end
+
+    failed += 1
+    puts "  DIFFERS  #{description}"
+
+    Dir.mktmpdir do |d|
+      File.write("#{d}/models", models)
+      File.write("#{d}/core",   core)
+      puts `diff -u --label MODELS --label CORE #{d}/models #{d}/core`.lines.map { |l| "             #{l}" }.join
+    end
+  end
+end
+
+puts
+puts failed.zero? ? "differential: all scenarios agree" : "differential: #{failed} scenario(s) differ"
+exit(failed.zero? ? 0 : 1)

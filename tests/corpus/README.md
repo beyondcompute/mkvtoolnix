@@ -123,6 +123,39 @@ cases can contaminate each other.
    way — the value was out of range and the command line silently contained
    the marker string `PROGRAM EROR` instead of failing.
 
+## The differential check
+
+`differential.rb` compares mkvtoolnix-core against the **real Qt item models**,
+via `src/model-harness`. Run `rake tests:differential`.
+
+Seams A and B characterise behaviour that already existed. Seam C could not:
+`Core::addFilesAndTracks()` and `Core::removeFiles()` are hand-written mirrors
+of logic inside `SourceFileModel`/`TrackModel`, so their goldens record what the
+mirror does. If the mirror misread the models, the corpus enshrines the
+misreading. This check is what closes that gap.
+
+It is also what makes the duplication deliberate rather than accidental. This
+fork keeps its own copy of the models' logic **on purpose**, so upstream's files
+stay untouched and rebases stay cheap; the price is a test that notices when the
+two drift. **Run it after every rebase.** A failure means upstream changed
+behaviour inside the models, and the change needs porting into `Core::`.
+
+The harness needs no changes to any file upstream owns. It links the real
+`source_file_model.o` and `track_model.o` and supplies the handful of
+`MainWindow` symbols they reference itself.
+
+Expected difference, filtered out: `destination`, `destinationAuto` and
+`destinationUniquenessSuffix` come from `Tab::setOutputFileNameMaybe()`, which
+belongs to `Tab`, not the models.
+
+**A caution the scenarios encode.** Sequence reconstruction natural-sorts the
+batch by file name before anything else, so for most inputs the ordering is the
+same whether or not sorting by type also runs. Disabling sort-by-type outright
+was verified to leave five of the six scenarios passing. Only
+`name order opposes type order` — where alphabetical order and type order
+disagree — actually discriminates. A differential test is only as good as the
+scenario that would notice, and that is worth re-checking whenever one is added.
+
 ## Seams
 
 **A — `.mtxcfg` + preferences → mkvmerge argv.** 8 cases. Golden is

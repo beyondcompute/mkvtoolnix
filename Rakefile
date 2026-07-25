@@ -100,7 +100,7 @@ def setup_globals
   $system_includes        += " -Ilib/pugixml/src"     if c?(:PUGIXML_INTERNAL)
   $system_libdirs          = "-Llib/avilib-0.6.10 -Llib/librmff -Lsrc/common"
 
-  $source_directories      =  %w{lib/avilib-0.6.10 lib/librmff src/common src/extract src/info src/input src/merge src/mkvtoolnix-core src/mkvtoolnix-gui src/mpegparser src/output src/propedit}
+  $source_directories      =  %w{lib/avilib-0.6.10 lib/librmff src/common src/extract src/info src/input src/merge src/mkvtoolnix-core src/mkvtoolnix-gui src/model-harness src/mpegparser src/output src/propedit}
   $all_sources             =  $source_directories.collect { |dir| FileList[ "#{dir}/**/*.c", "#{dir}/**/*.cpp" ].to_a }.flatten.sort
   $all_headers             =  $source_directories.collect { |dir| FileList[ "#{dir}/**/*.h",                   ].to_a }.flatten.sort
   $all_objects             =  $all_sources.collect { |file| file.ext('o') }
@@ -1208,6 +1208,11 @@ namespace :tests do
     run "./tests/corpus/run.rb"
   end
 
+  desc "Compare mkvtoolnix-core against the real Qt item models (needs 'rake apps:core apps:harness')"
+  task :differential do
+    run "./tests/corpus/differential.rb"
+  end
+
   desc "Record missing corpus goldens"
   task :"corpus:create" do
     run "./tests/corpus/run.rb --create"
@@ -1406,6 +1411,44 @@ if $build_mkvtoolnix_gui
     sources($mtxcore_gui_mocs).
     libraries($common_libs - [ :qt_non_gui ], :qt, :vorbis, :ogg).
     libraries("-mwindows", :ole32, :powrprof, :uuid, :if => $building_for[:windows]).
+    libraries("-framework IOKit", "-framework AppKit", :if => $building_for[:macos]).
+    libraries($custom_libs).
+    create
+end
+
+#
+# model-harness
+#
+# Differential test harness: links the real Qt item models and dumps the
+# resulting MuxConfig, so mkvtoolnix-core's headless mirrors of them can be
+# compared against the originals. See tests/corpus/README.md.
+#
+# Needs no changes to any file upstream owns -- it supplies the handful of
+# MainWindow symbols the models reference itself.
+#
+
+if $build_mkvtoolnix_gui
+  $mtxharness_gui_sources = %w{
+    merge/attached_file_model merge/attachment merge/attachment_model merge/mux_config
+    merge/source_file merge/source_file_model merge/track merge/track_model mime_types
+    util/cache util/command_line_options util/config_file util/file util/file_identifier
+    util/ini_config_file util/json util/json_config_file util/message_box util/model
+    util/option_file util/process util/recently_used_strings util/settings util/string
+  }.map { |file| "src/mkvtoolnix-gui/#{file}.cpp" }
+
+  $mtxharness_gui_mocs = %w{
+    merge/attached_file_model merge/attachment_model merge/source_file_model merge/track_model
+    util/config_file util/file_identifier util/process util/settings
+  }.map { |file| "src/mkvtoolnix-gui/#{file}.moc" }
+
+  Application.new("src/model-harness/model-harness").
+    description("Build the model-harness executable").
+    aliases("model-harness", "harness").
+    qt_dependencies_and_sources("model-harness").
+    sources("src/mkvtoolnix-core/gui_link_stubs.cpp").
+    sources($mtxharness_gui_sources).
+    sources($mtxharness_gui_mocs).
+    libraries($common_libs - [ :qt_non_gui ], :qt, :vorbis, :ogg).
     libraries("-framework IOKit", "-framework AppKit", :if => $building_for[:macos]).
     libraries($custom_libs).
     create

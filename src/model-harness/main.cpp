@@ -1,0 +1,150 @@
+/*
+   model-harness — differential test harness for the Qt item models
+
+   Drives SourceFileModel and TrackModel directly and dumps the resulting
+   MuxConfig, so that mkvtoolnix-core's headless reimplementation can be
+   compared against the real thing.
+
+   Why this exists: Core::addFilesAndTracks() and Core::removeFiles() are
+   hand-written mirrors of operations that live inside the item models. Corpus
+   seams A and B characterise behaviour that already existed, but seam C could
+   not -- there was nothing headless to characterise, so its goldens record
+   only what the mirror does. If the mirror misread the models, the corpus
+   faithfully enshrines the misreading.
+
+   This binary closes that gap by running the models themselves. It links the
+   real merge/source_file_model.o and merge/track_model.o and supplies the
+   handful of GUI symbols they reference (see main_window_stub.h and
+   gui_link_stubs.cpp in mkvtoolnix-core), so it needs no changes to any file
+   upstream owns -- which matters, because this fork's requirement is to keep
+   receiving upstream's work cheaply.
+
+   It also reaches operations the GUI's command line cannot: --multiplex covers
+   adding files, but removal and reordering have no CLI surface at all.
+
+   Usage: model-harness build <out.mtxcfg> <input>...
+*/
+
+#include "common/common_pch.h"
+
+#include <QApplication>
+#include <QCoreApplication>
+#include <QStandardPaths>
+#include <QVector>
+
+#include <cstdio>
+
+#include "common/qt.h"
+#include "mkvtoolnix-gui/merge/attached_file_model.h"
+#include "mkvtoolnix-gui/merge/mux_config.h"
+#include "mkvtoolnix-gui/merge/source_file.h"
+#include "mkvtoolnix-gui/merge/source_file_model.h"
+#include "mkvtoolnix-gui/merge/track.h"
+#include "mkvtoolnix-gui/merge/track_model.h"
+#include "mkvtoolnix-gui/util/file_identifier.h"
+#include "mkvtoolnix-gui/util/settings.h"
+#include "model-harness/main_window_stub.h"
+
+using namespace mtx::gui;
+
+namespace mtx::gui {
+
+MainWindow *
+MainWindow::get() {
+  // Created on first use, after QApplication exists.
+  static MainWindow *s_instance = new MainWindow{};
+  return s_instance;
+}
+
+QIcon       MainWindow::yesIcon()  { return {}; }
+QIcon       MainWindow::noIcon()   { return {}; }
+
+}
+
+int
+main(int argc,
+     char **argv) {
+  mtx_common_init("model-harness", argv[0]);
+
+  // The item models are GUI classes in the literal sense:
+  // SourceFileModel::createSourceIndicatorIcon() builds a QPixmap through a
+  // QPainter, which needs a platform integration. QCoreApplication is not
+  // enough -- it segfaults. The offscreen platform gives one without a display.
+  if (qgetenv("QT_QPA_PLATFORM").isEmpty())
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+
+  QApplication app{argc, argv};
+
+  if (!qgetenv("MTXCORE_TEST_MODE").isEmpty())
+    QStandardPaths::setTestModeEnabled(true);
+
+  QCoreApplication::setOrganizationName( Q("bunkus.org"));
+  QCoreApplication::setOrganizationDomain(Q("bunkus.org"));
+  QCoreApplication::setApplicationName(   Q("mkvtoolnix-gui"));
+
+  auto args = QCoreApplication::arguments();
+
+  if ((args.size() < 4) || (args[1] != Q("build"))) {
+    std::fprintf(stderr, "usage: %s build <out.mtxcfg> <input>...\n", argv[0]);
+    return 2;
+  }
+
+  Util::Settings::s_headless = true;
+  Util::Settings::get().load();
+
+  try {
+    Merge::MuxConfig config;
+
+    // The models operate on the configuration's lists in place, exactly as
+    // Tab::setControlValuesFromConfig() wires them up (merge/tab.cpp:376).
+    Merge::SourceFileModel   filesModel{nullptr};
+    Merge::TrackModel        tracksModel{nullptr};
+    Merge::AttachedFileModel attachedFilesModel{nullptr};
+
+    filesModel.setOtherModels(&tracksModel, &attachedFilesModel);
+    filesModel.setSourceFiles(config.m_files);
+    tracksModel.setTracks(config.m_tracks);
+
+    // Must come after the lists are installed, and must not be skipped.
+    // retranslateUi() establishes the columns -- createRow() sizes each row by
+    // columnCount(), which is zero until the header labels are set, so omitting
+    // it yields empty rows and a null dereference. TrackModel::retranslateUi()
+    // also walks *m_tracks without a null guard, unlike SourceFileModel's.
+    filesModel.retranslateUi();
+    tracksModel.retranslateUi();
+
+    QVector<Merge::SourceFilePtr> identified;
+
+    for (auto idx = 3; idx < args.size(); ++idx) {
+      Util::FileIdentifier identifier{args[idx]};
+
+      if (!identifier.identify()) {
+        std::fprintf(stderr, "error: could not identify %s: %s\n",
+                     to_utf8(args[idx]).c_str(), to_utf8(identifier.errorText()).c_str());
+        return 1;
+      }
+
+      identified << identifier.file();
+    }
+
+    // The public entry point Tab uses (merge/input.cpp:1590); an invalid index
+    // and append=false mean "add as new top-level files".
+    filesModel.addOrAppendFilesAndTracks(identified, QModelIndex{}, false);
+
+    if (config.m_firstInputFileName.isEmpty())
+      config.m_firstInputFileName = config.determineFirstInputFileName(identified);
+
+    config.save(args[2]);
+
+    std::printf("wrote %s (%d files, %d tracks)\n",
+                to_utf8(args[2]).c_str(),
+                static_cast<int>(config.m_files.size()),
+                static_cast<int>(config.m_tracks.size()));
+
+  } catch (std::exception const &ex) {
+    std::fprintf(stderr, "error: %s\n", ex.what());
+    return 1;
+  }
+
+  return 0;
+}
