@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Two SRT files whose languages must be derived from the file names (ger/fre) and normalised to BCP 47 (de/fr)."
+}

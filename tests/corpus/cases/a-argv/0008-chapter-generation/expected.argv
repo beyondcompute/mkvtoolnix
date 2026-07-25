@@ -1,0 +1,24 @@
+--ui-language
+en_US
+--priority
+lower
+--output
+${TMP}/out.mkv
+--language
+0:de
+(
+${CASE_DIR}/Some.Movie.2019.ger.srt
+)
+--language
+0:fr
+(
+${CASE_DIR}/Some.Movie.2019.fre.srt
+)
+--chapter-language
+und
+--generate-chapters-name-template
+Chapter <NUM:2>
+--generate-chapters
+interval:00:05:00
+--track-order
+0:0,1:0

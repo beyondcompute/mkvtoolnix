@@ -1202,6 +1202,16 @@ namespace :tests do
   task :source do
     Mtx::SourceTests.test_include_guards
   end
+
+  desc "Run the cross-front-end behavioural corpus (needs 'rake apps:core')"
+  task :corpus do
+    run "./tests/corpus/run.rb"
+  end
+
+  desc "Record missing corpus goldens"
+  task :"corpus:create" do
+    run "./tests/corpus/run.rb --create"
+  end
 end
 
 #

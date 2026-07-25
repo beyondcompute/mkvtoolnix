@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Track name, forced flag, explicit default=off, BCP 47 subtag, negative delay."
+}

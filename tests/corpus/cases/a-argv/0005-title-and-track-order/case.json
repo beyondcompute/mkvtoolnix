@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Global title needing shell quoting, plus a reversed track order."
+}

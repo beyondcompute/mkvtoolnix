@@ -16,6 +16,7 @@
 #include "common/common_pch.h"
 
 #include <QCoreApplication>
+#include <QStandardPaths>
 #include <QStringList>
 
 #include <cstdio>
@@ -63,6 +64,13 @@ main(int argc,
   mtx_common_init("mkvtoolnix-core", argv[0]);
 
   QCoreApplication app{argc, argv};
+
+  // MKVTOOLNIX_GUI_STATE_DIR relocates the configuration file but NOT the
+  // identification cache, which Settings::cacheDirLocation() takes from
+  // QStandardPaths::CacheLocation. Qt's test mode relocates every standard
+  // path at once, which is what a reproducible run needs.
+  if (!qgetenv("MTXCORE_TEST_MODE").isEmpty())
+    QStandardPaths::setTestModeEnabled(true);
 
   QCoreApplication::setOrganizationName( Q("bunkus.org"));
   QCoreApplication::setOrganizationDomain(Q("bunkus.org"));
