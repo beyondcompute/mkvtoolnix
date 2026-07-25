@@ -729,7 +729,7 @@ MuxConfig::buildMkvmergeOptions()
               : SplitByPartsFrames   == m_splitMode ? u"parts-frames:"_s
               : SplitByFrames        == m_splitMode ? u"frames:"_s
               : SplitAfterChapters   == m_splitMode ? u"chapters:"_s
-              :                                       u"PROGRAM EROR"_s;
+              :                                       u"PROGRAM ERROR"_s;
     options << u"--split"_s << (mode + m_splitOptions);
 
     if (m_splitMaxFiles >= 2)
