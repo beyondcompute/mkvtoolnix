@@ -87,6 +87,22 @@ def normalise(path, tmp_dir)
   JSON.pretty_generate(tokenise_ids(JSON.parse(File.read(path).gsub(tmp_dir, "${TMP}"))))
 end
 
+# Drop-legality scenarios compare a verdict rather than a configuration. The
+# core prints "allowed: <reason>" and the harness a bare "allowed"/"denied", so
+# only the first word is comparable -- the reason is the core's own addition,
+# for front-ends to show.
+def verdict(bin, tmp_dir, config, target, tracks)
+  env = {
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", "default.ini"),
+    "MTXCORE_TEST_MODE"          => "1",
+    "HOME"                       => tmp_dir,
+  }
+  stdout, stderr, status = Open3.capture3(env, bin, "candrop", config, target, *tracks)
+  abort "#{File.basename(bin)} candrop failed:\n#{stderr}" unless status.success?
+
+  stdout.strip.split(":").first
+end
+
 # Runs one implementation through the scenario and returns the final state.
 # ops is a list like [[ "remove", 0 ], [ "move", "up", 1 ]].
 def produce(bin, tmp_dir, tag, inputs, ops)
@@ -182,6 +198,23 @@ SCENARIOS = [
   [ "remove an appended file",               %w{Clip.001.wav Clip.002.wav Clip.003.wav}, [ %w{remove 0.0} ] ],
 ]
 
+# Drop legality. Target "root" means "make these top-level"; "N.M" is the Mth
+# track appended to top-level track N.
+DROP_INPUTS = %w{A.001.wav A.002.wav B.001.wav C.ger.srt}.freeze
+
+DROP_SCENARIOS = [
+  [ "top-level track to the root",            "root", %w{0}     ],
+  [ "appended track to the root",             "root", %w{0.0}   ],
+  [ "appended track onto its own parent",     "0",    %w{0.0}   ],
+  [ "appended track onto another audio track","1",    %w{0.0}   ],
+  [ "appended track onto a subtitle track",   "2",    %w{0.0}   ],
+  [ "two top-level tracks to the root",       "root", %w{0 1}   ],
+  [ "top-level track onto another track",     "0",    %w{0}     ],
+  [ "mixed appended and top-level",           "root", %w{0 0.0} ],
+  [ "onto an appended track",                 "0.0",  %w{1}     ],
+  [ "subtitle track to the root",             "root", %w{2}     ],
+]
+
 [ CORE, HARNESS ].each do |bin|
   next if File.executable?(bin)
 
@@ -213,6 +246,28 @@ SCENARIOS.each do |description, names, remove|
       File.write("#{d}/core",   core)
       puts `diff -u --label MODELS --label CORE #{d}/models #{d}/core`.lines.map { |l| "             #{l}" }.join
     end
+  end
+end
+
+puts
+puts "differential: #{DROP_SCENARIOS.size} drop-legality scenario(s)"
+
+Dir.mktmpdir("mtx-drop-") do |tmp_dir|
+  inputs = make_inputs(tmp_dir, DROP_INPUTS)
+  config = File.join(tmp_dir, "drop.mtxcfg")
+  run(CORE, tmp_dir, "build", config, *inputs)
+
+  DROP_SCENARIOS.each do |description, target, tracks|
+    models = verdict(HARNESS, tmp_dir, config, target, tracks)
+    core   = verdict(CORE,    tmp_dir, config, target, tracks)
+
+    if models == core
+      puts "  ok       #{description} -> #{core}"
+      next
+    end
+
+    failed += 1
+    puts "  DIFFERS  #{description}: models=#{models} core=#{core}"
   end
 end
 

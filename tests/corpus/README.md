@@ -144,6 +144,12 @@ The harness needs no changes to any file upstream owns. It links the real
 `source_file_model.o` and `track_model.o` and supplies the handful of
 `MainWindow` symbols they reference itself.
 
+Two shapes of scenario: most compare the resulting configuration; the
+drop-legality ones compare a verdict. For those the core prints
+`allowed: <reason>` and the harness a bare `allowed`/`denied`, so only the first
+word is compared — the reason is the core's own addition, for a front-end to
+show a user.
+
 Expected difference, filtered out: `destination`, `destinationAuto` and
 `destinationUniquenessSuffix` come from `Tab::setOutputFileNameMaybe()`, which
 belongs to `Tab`, not the models.

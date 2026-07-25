@@ -33,6 +33,8 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QStandardPaths>
+#include <QItemSelectionModel>
+#include <QMimeData>
 #include <QVector>
 
 #include <cstdio>
@@ -46,6 +48,7 @@
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/merge/track_model.h"
 #include "mkvtoolnix-gui/util/file_identifier.h"
+#include "mkvtoolnix-gui/mime_types.h"
 #include "mkvtoolnix-gui/util/settings.h"
 #include "model-harness/main_window_stub.h"
 
@@ -91,6 +94,33 @@ resolveFile(Merge::MuxConfig &config,
        : nullptr;
 }
 
+
+// Track addressing: "N" is top-level track N, "N.M" the Mth track appended to
+// it. "root" is the drop target meaning "make these top-level".
+static Merge::Track *
+resolveTrack(Merge::MuxConfig &config,
+             QString const &spec) {
+  if (spec == Q("root"))
+    return nullptr;
+
+  auto parts    = spec.split(Q("."));
+  auto trackIdx = parts[0].toInt();
+
+  if ((trackIdx < 0) || (trackIdx >= config.m_tracks.size()))
+    return nullptr;
+
+  auto track = config.m_tracks.at(trackIdx);
+
+  if (parts.size() == 1)
+    return track;
+
+  auto appendedIdx = parts[1].toInt();
+
+  return ((appendedIdx >= 0) && (appendedIdx < track->m_appendedTracks.size()))
+       ? track->m_appendedTracks.at(appendedIdx)
+       : nullptr;
+}
+
 int
 main(int argc,
      char **argv) {
@@ -114,7 +144,7 @@ main(int argc,
 
   auto args = QCoreApplication::arguments();
 
-  if ((args.size() < 4) || !mtx::included_in(args[1], Q("build"), Q("remove"), Q("move"))) {
+  if ((args.size() < 4) || !mtx::included_in(args[1], Q("build"), Q("remove"), Q("move"), Q("candrop"))) {
     std::fprintf(stderr,
                  "usage: %s build  <out.mtxcfg> <input>...\n"
                  "       %s remove <in.mtxcfg> <out.mtxcfg> <index>...\n"
@@ -160,6 +190,35 @@ main(int argc,
 
     filesModel.setSourceFiles(config->m_files);
     tracksModel.setTracks(config->m_tracks);
+
+    if (command == Q("candrop")) {
+      // canDropMimeData() decides on state that updateSelectionStatus()
+      // computes, and that slot insists on a QItemSelectionModel as its
+      // sender -- so the selection has to be made through a real one rather
+      // than passed in.
+      QItemSelectionModel selection{&tracksModel};
+      QObject::connect(&selection, &QItemSelectionModel::selectionChanged,
+                       &tracksModel, &Merge::TrackModel::updateSelectionStatus);
+
+      for (auto idx = 4; idx < args.size(); ++idx) {
+        auto track = resolveTrack(*config, args[idx]);
+        auto index = track ? tracksModel.indexFromTrack(track) : QModelIndex{};
+
+        if (index.isValid())
+          selection.select(index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+      }
+
+      auto target      = resolveTrack(*config, args[3]);
+      auto targetIndex = target ? tracksModel.indexFromTrack(target) : QModelIndex{};
+
+      QMimeData data;
+      data.setData(MimeTypes::MergeSourceFileModelItem, QByteArray{"x"});
+
+      auto allowed = tracksModel.canDropMimeData(&data, Qt::MoveAction, -1, -1, targetIndex);
+
+      std::printf("%s\n", allowed ? "allowed" : "denied");
+      return 0;
+    }
 
     if (command == Q("move")) {
       auto up = args[4] == Q("up");

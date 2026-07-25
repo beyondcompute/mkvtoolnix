@@ -25,6 +25,7 @@
 
 #include "common/qt.h"
 #include "mkvtoolnix-core/destination.h"
+#include "mkvtoolnix-core/drop_rules.h"
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_mover.h"
 #include "mkvtoolnix-core/file_remover.h"
@@ -102,6 +103,33 @@ resolveFile(Merge::MuxConfig &config,
        : nullptr;
 }
 
+
+// Track addressing: "N" is top-level track N, "N.M" the Mth track appended to
+// it. "root" is the drop target meaning "make these top-level".
+static Merge::Track *
+resolveTrack(Merge::MuxConfig &config,
+             QString const &spec) {
+  if (spec == Q("root"))
+    return nullptr;
+
+  auto parts    = spec.split(Q("."));
+  auto trackIdx = parts[0].toInt();
+
+  if ((trackIdx < 0) || (trackIdx >= config.m_tracks.size()))
+    return nullptr;
+
+  auto track = config.m_tracks.at(trackIdx);
+
+  if (parts.size() == 1)
+    return track;
+
+  auto appendedIdx = parts[1].toInt();
+
+  return ((appendedIdx >= 0) && (appendedIdx < track->m_appendedTracks.size()))
+       ? track->m_appendedTracks.at(appendedIdx)
+       : nullptr;
+}
+
 int
 main(int argc,
      char **argv) {
@@ -131,8 +159,9 @@ main(int argc,
                  "       %s argv      <file.mtxcfg>\n"
                  "       %s roundtrip <file.mtxcfg>\n"
                  "       %s remove    <in.mtxcfg> <out.mtxcfg> <index>...\n"
-                 "       %s move      <in.mtxcfg> <out.mtxcfg> up|down <index>...\n",
-                 argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 "       %s move      <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
+                 "       %s candrop   <in.mtxcfg> <target> <track>...\n",
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -209,6 +238,23 @@ main(int argc,
                   to_utf8(args[3]).c_str(),
                   static_cast<int>(config->m_files.size()),
                   static_cast<int>(config->m_tracks.size()));
+      return 0;
+    }
+
+    if (command == Q("candrop")) {
+      if (args.size() < 5) {
+        std::fprintf(stderr, "error: candrop needs a target and at least one track\n");
+        return 2;
+      }
+
+      QList<Merge::Track *> selected;
+
+      for (auto idx = 4; idx < args.size(); ++idx)
+        selected << resolveTrack(*config, args[idx]);
+
+      auto verdict = Core::canDropTracks(selected, resolveTrack(*config, args[3]));
+
+      std::printf("%s: %s\n", verdict.allowed() ? "allowed" : "denied", to_utf8(verdict.describe()).c_str());
       return 0;
     }
 

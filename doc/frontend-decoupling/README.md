@@ -91,6 +91,7 @@ concentrated), this is why the rebase cost of touching the GUI is low.
 | 14 | **Phase 0 done: the headless binary muxes end to end** | Approach proven; found 1 real bug + 2 corpus requirements |
 | 15 | Seam A is faithful to the GUI; the add-files path is not | Phase 3 cannot be skipped |
 | 16 | **The headless add-files path now matches the real GUI exactly**, bar the destination policy | Seam B is validated, not just self-consistent |
+| 17 | The drag-and-drop rules are tree constraints, not view logic | Every front-end needs them; expose as a query |
 
 ---
 
@@ -805,6 +806,36 @@ Corpus case `b-defaults/0111-validated-against-the-gui` pins this scenario, and
 is the only case whose canned identification JSON is real `mkvmerge -J` output
 rather than hand-written — so it is also the only one that cannot be silently
 testing a property name that does not exist.
+
+### Finding 17 — the drag-and-drop rules are not about dragging
+
+`TrackModel::canDropMimeData()` reads as view code — it takes a `QMimeData`, a
+`Qt::DropAction` and a `QModelIndex`, and it lives next to `dropMimeData()`.
+Strip that away and what remains are the legality constraints on the track
+tree, which any front-end needs whether or not it has drag and drop:
+
+- chapters, tags and attachments do not reorder at all;
+- appended and top-level tracks cannot move together;
+- appended tracks selected across different parents, or of different types,
+  cannot move together;
+- nothing may be dropped inside an appended track;
+- an appended track may only go onto a *top-level* track **of the same type**;
+- a top-level track may only go to the root.
+
+The facts those decide on are computed separately, in
+`TrackModel::updateSelectionStatus()`, which is a slot that insists on a
+`QItemSelectionModel` as its sender — so the rule and its inputs are both
+phrased in terms of the view even though neither needs to be.
+
+Reimplemented as `Core::canDropTracks()`, returning a reason rather than a
+bare bool so a front-end can explain a refusal instead of silently doing
+nothing. Ten scenarios in the differential check it against the model, five
+allowed and five denied.
+
+Worth noting for the eventual protocol design: this belongs in the RPC surface
+as a **query**, not merely as an error returned from a failed move. The GUI
+greys out illegal drops before the user commits to them, and a front-end that
+can only discover illegality by attempting the move cannot do that.
 
 ## 5. Decoupling state by tool
 
