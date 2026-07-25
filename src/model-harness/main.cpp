@@ -25,6 +25,7 @@
    Usage:
      model-harness build  <out.mtxcfg> <input>...
      model-harness remove <in.mtxcfg> <out.mtxcfg> <index>...
+     model-harness move   <in.mtxcfg> <out.mtxcfg> up|down <index>...
 */
 
 #include "common/common_pch.h"
@@ -64,6 +65,32 @@ QIcon       MainWindow::noIcon()   { return {}; }
 
 }
 
+
+// Index syntax: "N" addresses top-level file N, "N.M" the Mth file appended to
+// it. Appended files are not in MuxConfig::m_files, so they cannot be reached
+// by a single index -- and without a way to name them, the cross-parent
+// migration path in moveFilesUpOrDown() cannot be exercised at all.
+static Merge::SourceFile *
+resolveFile(Merge::MuxConfig &config,
+            QString const &spec) {
+  auto parts   = spec.split(Q("."));
+  auto fileIdx = parts[0].toInt();
+
+  if ((fileIdx < 0) || (fileIdx >= config.m_files.size()))
+    return nullptr;
+
+  auto file = config.m_files.at(fileIdx).get();
+
+  if (parts.size() == 1)
+    return file;
+
+  auto appendedIdx = parts[1].toInt();
+
+  return ((appendedIdx >= 0) && (appendedIdx < file->m_appendedFiles.size()))
+       ? file->m_appendedFiles.at(appendedIdx).get()
+       : nullptr;
+}
+
 int
 main(int argc,
      char **argv) {
@@ -87,11 +114,12 @@ main(int argc,
 
   auto args = QCoreApplication::arguments();
 
-  if ((args.size() < 4) || !mtx::included_in(args[1], Q("build"), Q("remove"))) {
+  if ((args.size() < 4) || !mtx::included_in(args[1], Q("build"), Q("remove"), Q("move"))) {
     std::fprintf(stderr,
                  "usage: %s build  <out.mtxcfg> <input>...\n"
-                 "       %s remove <in.mtxcfg> <out.mtxcfg> <index>...\n",
-                 argv[0], argv[0]);
+                 "       %s remove <in.mtxcfg> <out.mtxcfg> <index>...\n"
+                 "       %s move   <in.mtxcfg> <out.mtxcfg> up|down <index>...\n",
+                 argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -133,18 +161,40 @@ main(int argc,
     filesModel.setSourceFiles(config->m_files);
     tracksModel.setTracks(config->m_tracks);
 
+    if (command == Q("move")) {
+      auto up = args[4] == Q("up");
+      QList<Merge::SourceFile *> toMove;
+
+      for (auto idx = 5; idx < args.size(); ++idx) {
+        auto file = resolveFile(*config, args[idx]);
+
+        if (!file) {
+          std::fprintf(stderr, "error: cannot resolve file %s\n", to_utf8(args[idx]).c_str());
+          return 1;
+        }
+
+        toMove << file;
+      }
+
+      filesModel.moveSourceFilesUpOrDown(toMove, up);
+      config->save(args[3]);
+
+      std::printf("wrote %s\n", to_utf8(args[3]).c_str());
+      return 0;
+    }
+
     if (command == Q("remove")) {
       QList<Merge::SourceFile *> toRemove;
 
       for (auto idx = 4; idx < args.size(); ++idx) {
-        auto fileIdx = args[idx].toInt();
+        auto file = resolveFile(*config, args[idx]);
 
-        if ((fileIdx < 0) || (fileIdx >= config->m_files.size())) {
-          std::fprintf(stderr, "error: file index %d out of range\n", fileIdx);
+        if (!file) {
+          std::fprintf(stderr, "error: cannot resolve file %s\n", to_utf8(args[idx]).c_str());
           return 1;
         }
 
-        toRemove << config->m_files.at(fileIdx).get();
+        toRemove << file;
       }
 
       filesModel.removeFiles(toRemove);

@@ -88,15 +88,18 @@ def normalise(path, tmp_dir)
 end
 
 # Runs one implementation through the scenario and returns the final state.
-def produce(bin, tmp_dir, tag, inputs, remove)
-  built = File.join(tmp_dir, "#{tag}-built.mtxcfg")
-  run(bin, tmp_dir, "build", built, *inputs)
+# ops is a list like [[ "remove", 0 ], [ "move", "up", 1 ]].
+def produce(bin, tmp_dir, tag, inputs, ops)
+  current = File.join(tmp_dir, "#{tag}-0.mtxcfg")
+  run(bin, tmp_dir, "build", current, *inputs)
 
-  return normalise(built, tmp_dir) if remove.empty?
+  ops.each_with_index do |op, idx|
+    nxt = File.join(tmp_dir, "#{tag}-#{idx + 1}.mtxcfg")
+    run(bin, tmp_dir, op.first.to_s, current, nxt, *op[1..].map(&:to_s))
+    current = nxt
+  end
 
-  removed = File.join(tmp_dir, "#{tag}-removed.mtxcfg")
-  run(bin, tmp_dir, "remove", built, removed, *remove.map(&:to_s))
-  normalise(removed, tmp_dir)
+  normalise(current, tmp_dir)
 end
 
 # Media is generated rather than checked in: a WAV of silence and a couple of
@@ -137,10 +140,46 @@ SCENARIOS = [
 
   # Removal. Its corpus goldens record only what the mirror does, so this is
   # the only thing checking the cascade against the models that define it.
-  [ "remove one of two files",          %w{Show.eng.wav Show.ger.srt},          [ 0 ] ],
-  [ "remove the other one",             %w{Show.eng.wav Show.ger.srt},          [ 1 ] ],
-  [ "remove a file with appends",       %w{Clip.001.wav Clip.002.wav Clip.003.wav}, [ 0 ] ],
-  [ "remove alongside a sequence",      %w{Clip.001.wav Clip.002.wav Other.ger.srt}, [ 1 ] ],
+  [ "remove one of two files",          %w{Show.eng.wav Show.ger.srt},          [ %w{remove 0} ] ],
+  [ "remove the other one",             %w{Show.eng.wav Show.ger.srt},          [ %w{remove 1} ] ],
+  [ "remove a file with appends",       %w{Clip.001.wav Clip.002.wav Clip.003.wav}, [ %w{remove 0} ] ],
+  [ "remove alongside a sequence",      %w{Clip.001.wav Clip.002.wav Other.ger.srt}, [ %w{remove 1} ] ],
+
+  # Moving. The selection can mix levels, entries at a boundary must stay put,
+  # and an appended file that runs off the end of its parent migrates to the
+  # adjacent one -- so the interesting cases are the edges, not the middles.
+  [ "move a file up",                   %w{A.ger.srt B.eng.wav C.eng.wav},      [ %w{move up 2} ] ],
+  [ "move a file down",                 %w{A.ger.srt B.eng.wav C.eng.wav},      [ %w{move down 0} ] ],
+  [ "move the first file up (blocked)", %w{A.ger.srt B.eng.wav C.eng.wav},      [ %w{move up 0} ] ],
+  [ "move the last file down (blocked)",%w{A.ger.srt B.eng.wav C.eng.wav},      [ %w{move down 2} ] ],
+  [ "move two files up",                %w{A.ger.srt B.eng.wav C.eng.wav},      [ %w{move up 1 2} ] ],
+  [ "move two files up from the top",   %w{A.ger.srt B.eng.wav C.eng.wav},      [ %w{move up 0 1} ] ],
+  [ "move all files down",              %w{A.ger.srt B.eng.wav C.eng.wav},      [ %w{move down 0 1 2} ] ],
+  [ "move a sequence parent down",      %w{Clip.001.wav Clip.002.wav Zed.ger.srt}, [ %w{move down 0} ] ],
+  [ "move then remove",                 %w{A.ger.srt B.eng.wav C.eng.wav},      [ %w{move down 0}, %w{remove 0} ] ],
+
+  # Selection order. sortSourceFiles() reorders the selection before moving, so
+  # a descending selection is the only thing that notices whether it happened.
+  [ "move two files up, listed high-to-low", %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{move up 2 1} ] ],
+  [ "move all down, listed high-to-low",     %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{move down 2 1 0} ] ],
+
+  # Appended files, addressed as parent.appended. These are the only scenarios
+  # that reach the cross-parent migration path -- an appended file moved off the
+  # end of its parent's band lands on the adjacent parent.
+  [ "move an appended file up",              %w{Clip.001.wav Clip.002.wav Clip.003.wav Zed.ger.srt}, [ %w{move up 0.1} ] ],
+  [ "move an appended file down",            %w{Clip.001.wav Clip.002.wav Clip.003.wav Zed.ger.srt}, [ %w{move down 0.0} ] ],
+  # For a migration to happen there must be an adjacent parent to land on, so
+  # the sequence needs a plain file beside it on the correct side.
+  [ "appended file up, migrates to previous parent", %w{Aaa.wav Clip.001.wav Clip.002.wav}, [ %w{move up 1.0} ] ],
+  [ "appended file down, migrates to next parent",   %w{Clip.001.wav Clip.002.wav Zzz.wav}, [ %w{move down 0.0} ] ],
+
+  # Two sequences, so the parent being migrated onto already has an appended
+  # file. Where the arrival lands then matters -- with an empty target the
+  # computed position is zero either way, and a broken calculation looks
+  # correct.
+  [ "appended file migrates onto a parent that has appends",
+    %w{A.001.wav A.002.wav B.001.wav B.002.wav}, [ %w{move up 1.0} ] ],
+  [ "remove an appended file",               %w{Clip.001.wav Clip.002.wav Clip.003.wav}, [ %w{remove 0.0} ] ],
 ]
 
 [ CORE, HARNESS ].each do |bin|

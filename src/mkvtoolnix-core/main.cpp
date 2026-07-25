@@ -26,6 +26,7 @@
 #include "common/qt.h"
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/file_adder.h"
+#include "mkvtoolnix-core/file_mover.h"
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
@@ -75,6 +76,32 @@ identifyFile(QString const &fileName) {
   return sourceFile;
 }
 
+
+// Index syntax: "N" addresses top-level file N, "N.M" the Mth file appended to
+// it. Appended files are not in MuxConfig::m_files, so they cannot be reached
+// by a single index -- and without a way to name them, the cross-parent
+// migration path in moveFilesUpOrDown() cannot be exercised at all.
+static Merge::SourceFile *
+resolveFile(Merge::MuxConfig &config,
+            QString const &spec) {
+  auto parts   = spec.split(Q("."));
+  auto fileIdx = parts[0].toInt();
+
+  if ((fileIdx < 0) || (fileIdx >= config.m_files.size()))
+    return nullptr;
+
+  auto file = config.m_files.at(fileIdx).get();
+
+  if (parts.size() == 1)
+    return file;
+
+  auto appendedIdx = parts[1].toInt();
+
+  return ((appendedIdx >= 0) && (appendedIdx < file->m_appendedFiles.size()))
+       ? file->m_appendedFiles.at(appendedIdx).get()
+       : nullptr;
+}
+
 int
 main(int argc,
      char **argv) {
@@ -103,8 +130,9 @@ main(int argc,
                  "usage: %s build     <out.mtxcfg> <input>...\n"
                  "       %s argv      <file.mtxcfg>\n"
                  "       %s roundtrip <file.mtxcfg>\n"
-                 "       %s remove    <in.mtxcfg> <out.mtxcfg> <index>...\n",
-                 argv[0], argv[0], argv[0], argv[0]);
+                 "       %s remove    <in.mtxcfg> <out.mtxcfg> <index>...\n"
+                 "       %s move      <in.mtxcfg> <out.mtxcfg> up|down <index>...\n",
+                 argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -164,14 +192,14 @@ main(int argc,
       QList<Merge::SourceFile *> toRemove;
 
       for (auto idx = 4; idx < args.size(); ++idx) {
-        auto fileIdx = args[idx].toInt();
+        auto file = resolveFile(*config, args[idx]);
 
-        if ((fileIdx < 0) || (fileIdx >= config->m_files.size())) {
-          std::fprintf(stderr, "error: file index %d out of range (%d files)\n", fileIdx, static_cast<int>(config->m_files.size()));
+        if (!file) {
+          std::fprintf(stderr, "error: cannot resolve file %s\n", to_utf8(args[idx]).c_str());
           return 1;
         }
 
-        toRemove << config->m_files.at(fileIdx).get();
+        toRemove << file;
       }
 
       Core::removeFiles(*config, toRemove);
@@ -181,6 +209,33 @@ main(int argc,
                   to_utf8(args[3]).c_str(),
                   static_cast<int>(config->m_files.size()),
                   static_cast<int>(config->m_tracks.size()));
+      return 0;
+    }
+
+    if (command == Q("move")) {
+      if (args.size() < 6) {
+        std::fprintf(stderr, "error: move needs an output file, a direction and at least one index\n");
+        return 2;
+      }
+
+      auto up = args[4] == Q("up");
+      QList<Merge::SourceFile *> toMove;
+
+      for (auto idx = 5; idx < args.size(); ++idx) {
+        auto file = resolveFile(*config, args[idx]);
+
+        if (!file) {
+          std::fprintf(stderr, "error: cannot resolve file %s\n", to_utf8(args[idx]).c_str());
+          return 1;
+        }
+
+        toMove << file;
+      }
+
+      Core::moveFilesUpOrDown(*config, toMove, up);
+      config->save(args[3]);
+
+      std::printf("wrote %s\n", to_utf8(args[3]).c_str());
       return 0;
     }
 

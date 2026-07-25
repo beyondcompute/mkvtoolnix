@@ -167,8 +167,23 @@ carrying non-regular tracks, which land in the top-level track list. Removal
 *is* covered: breaking `removeTrack()` so it leaves tracks in `m_tracks` fails
 all four removal scenarios.
 
-A differential test is only as good as the scenario that would notice. Re-run
-the break when adding one.
+*Moving needed four attempts to become discriminating.* Three plausible
+sabotages passed against the first scenario list: omitting the selection sort
+(every scenario listed its indices in ascending order already, so sorting was a
+no-op), and mis-computing the cross-parent arrival position — twice, because the
+first migration scenarios moved a file onto a parent with no appended files,
+where the correct answer is zero anyway. The scenarios that notice are
+`listed high-to-low` and
+`appended file migrates onto a parent that has appends`.
+
+Reaching those at all required addressing appended files, which are not in
+`MuxConfig::m_files`. Hence the `N.M` index syntax: `N` is a top-level file,
+`N.M` the Mth file appended to it. Without it the entire cross-parent migration
+path — the most intricate code in `file_mover.cpp` — cannot be exercised.
+
+A differential test is only as good as the scenario that would notice. Break the
+implementation on purpose when adding one, and keep breaking it until something
+fails.
 
 ## Seams
 
