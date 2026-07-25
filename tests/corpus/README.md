@@ -193,11 +193,14 @@ fails.
 
 ## Seams
 
-**A — `.mtxcfg` + preferences → mkvmerge argv.** 8 cases. Golden is
+**A — `.mtxcfg` + preferences → mkvmerge argv.** 15 cases. Golden is
 `expected.argv`.
 
+**A′ — serialisation round-trip.** 4 cases, sharing seam A's richest fixtures.
+Golden is `expected.mtxcfg`.
+
 **B — canned identification + preferences → post-`setDefaults()` state.**
-5 cases. Golden is `expected.mtxcfg`. This pins the defaults engine
+14 cases. Golden is `expected.mtxcfg`. This pins the defaults engine
 (`merge/track.cpp:147-342`): language derivation from file names, BCP 47
 normalisation, the commentary and hearing-impaired name heuristics, colour
 metadata, and the per-type enable policy.
@@ -274,7 +277,7 @@ identification, not before: `FileIdentifier::identify()` already invokes the
 defaults engine (`util/file_identifier.cpp:97`), so re-running `setDefaults()`
 afterwards silently undoes it.
 
-**C — structure operations.** 2 cases. Golden is `expected.mtxcfg`.
+**C — structure operations.** 4 cases. Golden is `expected.mtxcfg`.
 
 Unlike A and B these are **not** characterisation tests. There was no headless
 implementation to characterise: the behaviour had to be written first, from
@@ -293,7 +296,16 @@ configuration.
   MKVToolNix releases, which is what actually exercises `fixOldVersion1` and
   `fixOldVersion2`. Needs real files from upstream's history; fabricating them
   would only test our reading of the migration code.
-- **Seam C** — moving and reordering, and the legality predicate behind
-  `TrackModel::canDropMimeData()`.
 - **Seam D** — job lifecycle. `fake-mkvmerge` is the right place to add a
-  scripted `#GUI#progress` / `#GUI#warning` stream.
+  scripted `#GUI#progress` / `#GUI#warning` stream. Nothing covers the job
+  queue, because none exists yet.
+- **The option builder**, which sits at ~75% against a 95% gate. The remaining
+  lines are untried option combinations — mechanical fixture work, roughly
+  30–40 cases.
+- **`Tab` rules still in the GUI** — the pre-flight checks
+  (`checkIfMissingAudioTrackIsOK`, `ensureAtLeastOneTrackEnabledMaybe`,
+  `findExistingDestination`) and attachment admission.
+
+Moving, reordering and the `canDropMimeData` legality predicate are **done**;
+they live in the differential rather than here, since seam C's goldens record
+only what our mirror does.

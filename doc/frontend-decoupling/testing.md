@@ -7,7 +7,7 @@ what each can and cannot establish, and where they have already misled.
 
 ---
 
-## 1. Why there are five mechanisms
+## 1. Why there are six mechanisms
 
 | Mechanism | What it establishes | What it cannot |
 |---|---|---|
@@ -17,6 +17,9 @@ what each can and cannot establish, and where they have already misled.
 | Corpus seam C | Our tree operations have not changed | Whether they match the models — by construction |
 | Differential check | Our tree operations **do** match the real Qt models | Anything `Tab` does above the models |
 | Manual GUI comparison | The whole `Tab` path, for one input pair, once | Anything not exercised that once |
+
+Six, not five: the corpus is three separate things wearing one name, and conflating
+them is how seam C's weaker guarantee gets overlooked.
 
 The gtest row is worth stating plainly because it is easy to mistake for
 coverage: 290 passing tests sound reassuring and are entirely orthogonal to
@@ -105,15 +108,17 @@ conclusions that look identical from a green run.
 
 ## 6. What coverage numbers do and do not mean
 
-Last measured (corpus + differential):
+Last measured over 37 corpus cases plus 37 differential scenarios:
 
 | Area | Covered | Gate |
 |---|---|---|
-| Defaults engine (`Track::setDefaults*`) | 90.3% | 95% |
-| Option builder (`*::buildMkvmergeOptions`) | 77.8% | 95% |
+| Defaults engine (`Track::setDefaults*`) | 90.5% | 95% |
+| Option builder (`MuxConfig`/`Track` parts) | 75.4% | 95% |
 | `destination.cpp` | 92.3% | — |
 | `file_adder.cpp` | 89.3% | — |
-| `file_mover.cpp` | 81.7% (0% from the corpus alone) | — |
+| `tab_policy.cpp` | 82.1% | — |
+| `file_mover.cpp` | 81.7% (**0% from the corpus alone**) | — |
+| `drop_rules.cpp` | 80.0% | — |
 | `file_remover.cpp` | 77.1% | — |
 
 Coverage says a line *ran*. It does not say anything would notice if that line
@@ -186,7 +191,12 @@ produces. Implemented for fidelity; unreachable from the core's own operations.
 is no command to create additional parts.
 
 **The `Tab` path was validated once, by hand, for one input pair.** Findings 16
-and 17 rest on two saved configurations. The differential covers the models
+and 18 rest on two saved configurations. The rules since mirrored from `Tab` —
+the destination policy, the title rule and the copy-this-track invariant — sit
+*above* the item models, so the differential harness cannot reach them at all;
+it drives models. Re-running the manual comparison after adding them confirms
+the saved configurations still match, which shows only that the new code does
+not fire when it should not. The differential covers the models
 thoroughly and `Tab` not at all; `firstInputFileName` was missing precisely
 because it is set by `Tab`, not by a model.
 

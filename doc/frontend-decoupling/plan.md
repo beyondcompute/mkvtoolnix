@@ -4,8 +4,24 @@ Companion document: [README.md](README.md) — goal, considerations and the full
 findings this plan is built on. See also [testing.md](testing.md) and
 [learnings.md](learnings.md).
 
-Status: **Phase 0 complete; Phases 1-6 not started.** Line references are against `release-98.0` + 6 local
-commits (`7053e4259`).
+Status, by phase:
+
+| Phase | State |
+|---|---|
+| 0 — de-risking spike | **done** |
+| 1 — core skeleton + seam A corpus | **done**, except the RPC layer, which was deliberately deferred |
+| 2 — seam B, identification and defaults | **done**, and validated against the running GUI |
+| 3 — structure operations | **done** — add, remove, move and drop-legality, all differentially checked |
+| 4 — job queue | not started |
+| 5 — lift policy out of `Tab` | **partial** — destination, title and copy-this-track done; pre-flight checks and attachments remain |
+| 6 — front-end | not started |
+
+The RPC layer of phase 1 was postponed on purpose: the corpus is what makes every later
+step verifiable, and its goldens survive a protocol change, so it was built first. Nothing
+has yet tested whether this seam is pleasant to build a front-end against — that remains
+the largest unvalidated assumption.
+
+Line references are against `release-98.0` + local commits.
 
 ## Context
 
@@ -129,7 +145,7 @@ Also confirmed live: `MKVTOOLNIX_GUI_STATE_DIR` does **not** isolate the identif
 
 **Remaining for Phase 0:** confirm the same build on Linux. Everything above is macOS/arm64.
 
-## Phase 1 — Core skeleton + Seam A corpus (5-8 days) · first shippable milestone
+## Phase 1 — Core skeleton + Seam A corpus · ✅ DONE (RPC layer deferred)
 
 **Seam A: `.mtxcfg` + preferences INI → exact mkvmerge argv.** The best seam in the project —
 pure, hermetic, needs no media files. Input format already exists (a `.mtxcfg` *is* a serialized
@@ -148,7 +164,7 @@ Rakefile target; `tests/corpus/run.rb` + `rake tests:corpus`.
 **Value even with no TUI:** `git rebase upstream/main && rake && rake tests:corpus` tells you in
 under a minute whether upstream moved merge behavior. Worth the phase on its own.
 
-## Phase 2 — Seam B: identification + defaults engine (3-5 days)
+## Phase 2 — Seam B: identification + defaults engine · ✅ DONE
 
 **Seam B: canned `mkvmerge -J` JSON + preferences → post-`setDefaults()` state.** Widen the
 boundary past `Track::setDefaults` to `FileIdentifier::parseOutput()` → whole `SourceFile` tree →
@@ -161,7 +177,7 @@ Needs `util/file_identifier_p.h` extracted so a `CannedFileIdentifier` subclass 
 
 **Now the highest-value logic in the GUI is pinned.**
 
-## Phase 3 — Seam C: structure operations (8-12 days) · the real work
+## Phase 3 — Seam C: structure operations · ✅ DONE
 
 The Qt tree is authoritative today: `SourceFileModel::updateSourceFileLists()`
 (`source_file_model.cpp:543-575`) and `TrackModel::updateTrackLists()` (`track_model.cpp:510-540`)
@@ -180,6 +196,21 @@ Recommended (+2 days): a throwaway harness driving the real Qt models under
 `QT_QPA_PLATFORM=offscreen`, diffing `MuxConfig` against the new implementation for identical op
 sequences. Converts "I think I got it right" into evidence.
 
+**What was done.** `Core::addFilesAndTracks()`, `removeFiles()`, `moveFilesUpOrDown()` and
+`canDropTracks()` in `src/mkvtoolnix-core/`, mirroring the model functions above and each
+naming the one it mirrors.
+
+The harness turned out to be worth more than "recommended, +2 days" suggested, and it is not
+throwaway. Built as `src/model-harness`, it links the real `source_file_model.o` and
+`track_model.o` and needs **no changes to any file upstream owns** — the models reference only
+a handful of `MainWindow` symbols, which it supplies itself. It reaches operations the GUI's
+command line cannot: `--multiplex` covers adding files, while removal and reordering have no
+CLI surface at all. `tests/corpus/differential.rb` drives both implementations over 37
+scenarios and is the standing rebase gate.
+
+That harness also removed the argument for restructuring upstream's files: with drift
+detectable, the mirrors can stay duplicated. See README §6.13.
+
 ## Phase 4 — Job queue (8-12 days)
 
 Link `jobs/job.o` + `jobs/mux_job.o`. Build `Core::JobQueue` replacing the domain half of
@@ -197,7 +228,7 @@ and the exit-code map (`:147-165`). Hooks in with **zero patches** — just set
 a running Qt GUI. For v1, single-writer with an advisory lock; second instance refuses to manage
 the queue. Do not attempt concurrent multi-writer.
 
-## Phase 5 — Lift policy out of `Tab` (10-15 days)
+## Phase 5 — Lift policy out of `Tab` · ◐ PARTIAL
 
 ~800 lines of real rules live in `Tab : QWidget` (one class across `tab.cpp` 673, `input.cpp` 2374,
 `output.cpp` 848, `attachments.cpp` 638).
