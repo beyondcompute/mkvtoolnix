@@ -1,0 +1,9 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Show.ger.srt",
+    "Show.eng.wav"
+  ],
+  "description": "The same two files as 0111 in the opposite order, also verified against the real GUI. Two fields are order-dependent and two are not, which is the point of having both cases: firstInputFileName follows the input order (and so does the destination derived from it), while the file list and trackOrder are sorted by type and come out identical either way."
+}

@@ -24,6 +24,7 @@
 #include <cstdio>
 
 #include "common/qt.h"
+#include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
@@ -134,6 +135,10 @@ main(int argc,
       }
 
       Core::addFilesAndTracks(config, identified);
+
+      // Tab does this last, after the models have settled
+      // (merge/input.cpp:1605).
+      Core::applyDestination(config, Core::computeDestination(config, {}, false, Core::DestinationEnv::defaults()));
 
       config.save(args[2]);
       std::printf("wrote %s (%d files, %d tracks)\n",

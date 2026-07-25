@@ -769,6 +769,33 @@ One thing this exposed that reading could not: `firstInputFileName` is set by
 `Tab` (`merge/input.cpp:1600`), not by the model, and was simply absent from the
 headless path. It feeds the automatic destination name.
 
+**Follow-up.** Dragging the same two files in the opposite order settled a
+question reading could not: `firstInputFileName` is order-dependent while the
+file list and `trackOrder` are not, because the first reads `identifiedFiles`
+and the others read the model's type-sorted list. With that understood, the
+destination policy (`Tab::setOutputFileNameMaybe()`,
+`suggestOutputFileNameExtension()`, `generateUniqueOutputFileName()`) was
+ported as `Core::computeDestination()`, and both configurations are now
+**byte-identical to the GUI's** for both orderings.
+
+That port is the first piece of logic taken out of `Merge::Tab` rather than out
+of the item models, and it follows the two rules the plan sets for phase 5: it
+returns a decision instead of calling `setText()`, and its environment —
+`fileExists`, and the pending-job destinations it must not collide with — is
+injected rather than reached for through `MainWindow::jobTool()`.
+
+**On whether the test was necessary.** The logic is all visible in the source,
+so it is worth being precise about what reading did not provide. Reading found
+`SourceFileModel::addFilesAndTracks()` and missed that `Tab` sets
+`m_firstInputFileName` three lines after calling it — the level of the stack to
+stop at is not something the code tells you. Elsewhere in this effort, a grep
+for `qApp|QApplication` wrongly cleared `Settings::load()` (finding 8's
+dependencies are one indirection away), `<flag>WasSet` was read as a boolean
+when it holds the container's original value, and `color_` was transcribed as
+`colour_`. Individual functions were never the difficulty; composition was —
+which functions run, in what order, over which state — and behaviour is code
+times preferences times input order, of which reading supplies only the first.
+
 **Caveat.** This validates the add-files path for one input pair. Removal,
 reordering and the drag-and-drop legality rules have no CLI surface, so they
 remain unvalidated against the GUI; the offscreen harness described above is

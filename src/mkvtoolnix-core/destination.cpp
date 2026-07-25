@@ -1,0 +1,140 @@
+#include "common/common_pch.h"
+
+#include <QDir>
+#include <QFileInfo>
+
+#include "common/qt.h"
+#include "mkvtoolnix-core/destination.h"
+#include "mkvtoolnix-gui/merge/track.h"
+#include "mkvtoolnix-gui/util/file.h"
+#include "mkvtoolnix-gui/util/settings.h"
+
+namespace mtx::gui::Core {
+
+DestinationEnv
+DestinationEnv::defaults() {
+  return {
+    [](QString const &fileName) { return QFileInfo{fileName}.exists(); },
+    []() { return QSet<QString>{}; },   // no job queue in the core yet
+  };
+}
+
+QString
+suggestOutputFileNameExtension(Merge::MuxConfig const &config) {
+  auto hasTracks = false, hasVideo = false, hasAudio = false, hasStereoscopy = false;
+
+  for (auto const &track : config.m_tracks) {
+    if (!track->m_muxThis)
+      continue;
+
+    hasTracks = true;
+
+    if (track->isVideo()) {
+      hasVideo = true;
+
+      if (track->m_stereoscopy >= 2)
+        hasStereoscopy = true;
+
+    } else if (track->isAudio())
+      hasAudio = true;
+  }
+
+  return config.m_webmMode ? Q("webm")
+       : hasStereoscopy    ? Q("mk3d")
+       : hasVideo          ? Q("mkv")
+       : hasAudio          ? Q("mka")
+       : hasTracks         ? Q("mks")
+       :                     Q("mkv");
+}
+
+namespace {
+
+// Mirrors Tab::generateUniqueOutputFileName().
+QString
+generateUniqueName(Merge::MuxConfig const &config,
+                   QString const &baseName,
+                   QDir const &outputDir,
+                   DestinationEnv const &env,
+                   QString &uniquenessSuffix) {
+  auto &settings = Util::Settings::get();
+  auto suffix    = suggestOutputFileNameExtension(config);
+  auto pending   = env.pendingJobDestinations();
+
+  for (auto idx = 0; ; ++idx) {
+    auto candidateSuffix = idx ? Q(" (%1)").arg(idx) : QString{};
+    auto candidateName   = Util::removeInvalidPathCharacters(Q("%1%2.%3").arg(baseName).arg(candidateSuffix).arg(suffix));
+    auto candidate       = QDir::toNativeSeparators(QFileInfo{outputDir, candidateName}.absoluteFilePath());
+
+    if (!settings.m_uniqueOutputFileNames || (!env.fileExists(candidate) && !pending.contains(candidate))) {
+      uniquenessSuffix = candidateSuffix;
+      return candidate;
+    }
+  }
+}
+
+}
+
+DestinationResult
+computeDestination(Merge::MuxConfig const &config,
+                   QString const &currentDestination,
+                   bool force,
+                   DestinationEnv const &env) {
+  auto &settings = Util::Settings::get();
+  auto policy    = settings.m_outputFileNamePolicy;
+
+  if (   !force
+      && (   (Util::Settings::DontSetOutputFileName == policy)
+          || config.m_firstInputFileName.isEmpty()))
+    return {};
+
+  // Don't override a destination the user typed themselves: it differs from
+  // whatever was last generated automatically.
+  if (   !force
+      && !currentDestination.isEmpty()
+      && !config.m_destinationAuto.isEmpty()
+      && (QDir::toNativeSeparators(currentDestination) != QDir::toNativeSeparators(config.m_destinationAuto)))
+    return {};
+
+  QFileInfo firstInputFileInfo{config.m_firstInputFileName};
+  QDir outputDir;
+
+  if (Util::Settings::ToPreviousDirectory == policy)
+    outputDir = settings.m_lastOutputDir;
+
+  else if (Util::Settings::ToFixedDirectory == policy)
+    outputDir = settings.m_fixedOutputDir;
+
+  else if (Util::Settings::ToRelativeOfFirstInputFile == policy)
+    outputDir = QDir{ firstInputFileInfo.absoluteDir().path() + Q("/") + settings.m_relativeOutputDir.path() };
+
+  else if ((Util::Settings::ToSameAsFirstInputFile == policy) || force)
+    outputDir = firstInputFileInfo.absoluteDir();
+
+  else
+    return {};
+
+  auto cleanedTitle  = Util::replaceInvalidFileNameCharacters(config.m_title);
+  auto directoryName = firstInputFileInfo.dir().dirName();
+  auto baseName      = settings.m_mergeSetDestinationFromTitle     && !cleanedTitle.isEmpty()  ? cleanedTitle
+                     : settings.m_mergeSetDestinationFromDirectory && !directoryName.isEmpty() ? directoryName
+                     :                                                                          firstInputFileInfo.completeBaseName();
+
+  DestinationResult result;
+  result.destination = generateUniqueName(config, baseName, outputDir, env, result.uniquenessSuffix);
+  result.changed     = true;
+
+  return result;
+}
+
+void
+applyDestination(Merge::MuxConfig &config,
+                 DestinationResult const &result) {
+  if (!result.changed)
+    return;
+
+  config.m_destinationAuto             = result.destination;
+  config.m_destination                 = result.destination;
+  config.m_destinationUniquenessSuffix = result.uniquenessSuffix;
+}
+
+}
