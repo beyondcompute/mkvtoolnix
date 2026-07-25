@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Odd.Order.mkv"
+  ],
+  "description": "Tracks identified in subtitles/audio/video order. KNOWN DIVERGENCE: the GUI sorts tracks by type on insertion (m_mergeSortFilesTracksByTypeWhenAdding, default true) and would yield video/audio/subtitles; mkvtoolnix-core keeps identification order because that sorting lives in TrackModel. This golden therefore records core behaviour, and MUST change when the tree ownership moves out of the Qt models."
+}

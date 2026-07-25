@@ -148,6 +148,31 @@ binary. It then returns that bare relative name, which QProcess resolves
 through `PATH`. The driver therefore sets **both** the working directory and
 `PATH` to the run's temporary directory. No C++ changes were needed.
 
+### Known divergence in seam B
+
+Seam B currently pins **mkvtoolnix-core's** add-files behaviour, not the GUI's.
+The GUI's path is `Tab::addOrAppendIdentifiedFiles()` (`merge/input.cpp:1574`)
+followed by `SourceFileModel::addFilesAndTracks()`
+(`merge/source_file_model.cpp:342`), and two steps of it live in the Qt item
+models rather than in the domain layer:
+
+| step | preference | default |
+|---|---|---|
+| sort files and tracks by type on insertion | `m_mergeSortFilesTracksByTypeWhenAdding` | `true` |
+| reconstruct `file.001`/`file.002` sequences into appended files | `m_mergeReconstructSequencesWhenAdding` | `true` |
+
+Case `b-defaults/0105-track-order-as-identified` exists to keep this visible:
+it feeds tracks in subtitles/audio/video order, and its golden records the
+order the core produces. When the tree ownership moves out of
+`SourceFileModel`/`TrackModel`, that golden **must** change — and the corpus
+will say so.
+
+A third step, `Tab::setDefaultsFromSettingsForAddedFiles()`, *is* reproduced
+(`applyAddedFileSettings()` in the core). Note it must run after
+identification, not before: `FileIdentifier::identify()` already invokes the
+defaults engine (`util/file_identifier.cpp:97`), so re-running `setDefaults()`
+afterwards silently undoes it.
+
 ### Still to come
 
 - **Seam A′** — `load → save → load → save` stability, and loading `.mtxcfg`

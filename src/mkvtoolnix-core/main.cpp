@@ -32,9 +32,37 @@
 
 using namespace mtx::gui;
 
-// Mirrors what Tab::addOrAppendFiles() does after identification, minus every
-// widget interaction: take the identified SourceFile and register its tracks
-// with the MuxConfig.
+// Mirrors Tab::setDefaultsFromSettingsForAddedFiles() (merge/input.cpp), which
+// the GUI runs on freshly identified files before they reach the model.
+static void
+applyAddedFileSettings(Merge::SourceFile &file) {
+  auto &cfg = Util::Settings::get();
+
+  for (auto const &track : file.m_tracks) {
+    if (cfg.m_disableCompressionForAllTrackTypes)
+      track->m_compression = Merge::TrackCompression::None;
+
+    if (cfg.m_disableDefaultTrackForSubtitles && track->isSubtitles())
+      track->m_defaultTrackFlag = false;
+  }
+}
+
+// Approximates the GUI's add-files path: Tab::addOrAppendIdentifiedFiles()
+// (merge/input.cpp:1574) followed by SourceFileModel::addFilesAndTracks()
+// (merge/source_file_model.cpp:342).
+//
+// KNOWN DIVERGENCE. Two steps of that path live in the Qt item models and are
+// not reproduced here, so a configuration built by this function can differ
+// from one the GUI would build for the same inputs:
+//
+//   * sorting files and tracks by type on insertion
+//     (Settings::m_mergeSortFilesTracksByTypeWhenAdding, default true)
+//   * reconstructing file.001/file.002 sequences into appended files
+//     (Settings::m_mergeReconstructSequencesWhenAdding, default true)
+//
+// Both belong to the tree ownership that has to move out of
+// SourceFileModel/TrackModel before an alternative front-end can be faithful.
+// Until then, corpus seam B pins this function's behaviour, not the GUI's.
 static bool
 addFile(Merge::MuxConfig &config,
         QString const &fileName) {
@@ -49,6 +77,8 @@ addFile(Merge::MuxConfig &config,
   }
 
   auto sourceFile = identifier.file();
+
+  applyAddedFileSettings(*sourceFile);
 
   for (auto const &track : sourceFile->m_tracks)
     config.m_tracks << track.get();
@@ -100,15 +130,14 @@ main(int argc,
     if (command == Q("build")) {
       Merge::MuxConfig config;
 
+      // Note there is no separate setDefaults() pass here: the defaults engine
+      // (track.cpp:147-342) has already run inside FileIdentifier::identify()
+      // (util/file_identifier.cpp:97), exactly as it does for the GUI. Calling
+      // it a second time would re-run it over already-defaulted state and undo
+      // applyAddedFileSettings().
       for (auto idx = 3; idx < args.size(); ++idx)
         if (!addFile(config, args[idx]))
           return 1;
-
-      // The defaults engine (track.cpp:147-342) — the highest-value logic in
-      // the GUI, and the thing a re-implementation would otherwise have to
-      // guess at.
-      for (auto const &sourceFile : config.m_files)
-        sourceFile->setDefaults();
 
       config.save(args[2]);
       std::printf("wrote %s (%d files, %d tracks)\n",

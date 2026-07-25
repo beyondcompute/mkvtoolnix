@@ -89,6 +89,7 @@ concentrated), this is why the rebase cost of touching the GUI is low.
 | 12 | Upstream churn is concentrated where we don't need to touch | Rebase cost is far lower than feared |
 | 13 | **The headless link closure is 22 objects and 5 stubs — measured** | The plan's riskiest assumption holds |
 | 14 | **Phase 0 done: the headless binary muxes end to end** | Approach proven; found 1 real bug + 2 corpus requirements |
+| 15 | Seam A is faithful to the GUI; the add-files path is not | Phase 3 cannot be skipped |
 
 ---
 
@@ -677,6 +678,37 @@ exists, not after.
 `App::settingsBaseGroupName` and `Util::dirPath` are currently satisfied by copies in
 `gui_link_stubs.cpp` rather than by moving the originals; Phase 1 should do the moves so
 there is one implementation.
+
+### Finding 15 — the domain layer is faithful; the add-files path is not
+
+A distinction that matters for anything built on the core, found while checking
+what the corpus actually characterises.
+
+**Seam A is faithful by construction.** `MuxConfig::buildMkvmergeOptions()` is
+the very function the GUI calls, so for a given `.mtxcfg` the core and the GUI
+produce identical command lines. Nothing is reimplemented.
+
+**Seam B is not, yet.** Getting *from* identified files *to* a `MuxConfig` runs
+through `Tab::addOrAppendIdentifiedFiles()` (`merge/input.cpp:1574`) and
+`SourceFileModel::addFilesAndTracks()` (`merge/source_file_model.cpp:342`), and
+two of those steps live in the Qt item models — sorting by type on insertion
+and sequence reconstruction, both defaulting to **on**. A headless caller
+reproduces neither, so it can build a different configuration than the GUI
+would for the same inputs.
+
+This is finding 6 showing up in practice: the item models do not merely display
+the tree, they own operations on it, and those operations are part of the
+product's behaviour. It is Phase 3 work, and it is the concrete reason Phase 3
+cannot be skipped.
+
+Two smaller things fell out of the same check:
+
+- `Tab::setDefaultsFromSettingsForAddedFiles()` (compression off, subtitle
+  default-flag off) is portable and now reproduced in the core.
+- It must run **after** identification. `FileIdentifier::identify()` already
+  calls the defaults engine (`util/file_identifier.cpp:97`), so a second
+  `setDefaults()` pass silently undoes it — a trap for any front-end author who
+  assumes identification returns raw data.
 
 ## 5. Decoupling state by tool
 
