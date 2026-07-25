@@ -82,7 +82,7 @@ public:
   unsigned int m_splitMaxFiles{1}, m_chapterTitleNumber{1};
   bool m_linkFiles{}, m_webmMode{}, m_stopAfterVideoEnds{};
 
-  ChapterGenerationMode m_chapterGenerationMode;
+  ChapterGenerationMode m_chapterGenerationMode{ChapterGenerationMode::None};
   QString m_chapterGenerationNameTemplate, m_chapterGenerationInterval;
 
 public:
