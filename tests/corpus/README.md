@@ -206,11 +206,26 @@ identification, not before: `FileIdentifier::identify()` already invokes the
 defaults engine (`util/file_identifier.cpp:97`), so re-running `setDefaults()`
 afterwards silently undoes it.
 
+**C — structure operations.** 2 cases. Golden is `expected.mtxcfg`.
+
+Unlike A and B these are **not** characterisation tests. There was no headless
+implementation to characterise: the behaviour had to be written first, from
+`SourceFileModel`/`TrackModel`. The goldens record what the new code does, so
+their value is regression detection rather than proof of fidelity. Read them
+against the models, not just for internal consistency.
+
+Removal is the operation covered so far: it cascades to appended files, takes
+every track of a removed file with it, and must leave no dangling reference in
+`trackOrder` — which is the specific way a naive implementation corrupts a
+configuration.
+
 ### Still to come
 
-- **Seam A′** — `load → save → load → save` stability, and loading `.mtxcfg`
-  files written by older versions (exercises `fixOlderVersions`).
-- **Seam C** — structure operations. Cannot be characterised, because no
-  headless implementation exists yet; validate differentially against Seam A.
+- **Seam A′ old versions** — loading `.mtxcfg` files written by older
+  MKVToolNix releases, which is what actually exercises `fixOldVersion1` and
+  `fixOldVersion2`. Needs real files from upstream's history; fabricating them
+  would only test our reading of the migration code.
+- **Seam C** — moving and reordering, and the legality predicate behind
+  `TrackModel::canDropMimeData()`.
 - **Seam D** — job lifecycle. `fake-mkvmerge` is the right place to add a
   scripted `#GUI#progress` / `#GUI#warning` stream.

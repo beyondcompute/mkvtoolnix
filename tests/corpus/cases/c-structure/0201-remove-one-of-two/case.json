@@ -1,0 +1,8 @@
+{
+  "seam": "c-structure",
+  "profile": "default.ini",
+  "remove": [
+    0
+  ],
+  "description": "Two independent top-level files; removing the first must leave the second and its tracks completely intact."
+}

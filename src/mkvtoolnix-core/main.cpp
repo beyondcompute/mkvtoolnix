@@ -8,6 +8,8 @@
      mkvtoolnix-core build   <out.mtxcfg> <input>...   identify + defaults + save
      mkvtoolnix-core argv    <file.mtxcfg>             print the mkvmerge command line
      mkvtoolnix-core roundtrip <file.mtxcfg>           load -> save -> load -> save
+     mkvtoolnix-core remove  <in.mtxcfg> <out.mtxcfg> <index>...
+                                                      remove top-level files by index
 
    "argv" output must match what the Qt GUI shows under "Show command line"
    (merge/tool.cpp:663) for the same configuration.
@@ -23,6 +25,7 @@
 
 #include "common/qt.h"
 #include "mkvtoolnix-core/file_adder.h"
+#include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
@@ -98,8 +101,9 @@ main(int argc,
     std::fprintf(stderr,
                  "usage: %s build     <out.mtxcfg> <input>...\n"
                  "       %s argv      <file.mtxcfg>\n"
-                 "       %s roundtrip <file.mtxcfg>\n",
-                 argv[0], argv[0], argv[0]);
+                 "       %s roundtrip <file.mtxcfg>\n"
+                 "       %s remove    <in.mtxcfg> <out.mtxcfg> <index>...\n",
+                 argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -144,6 +148,35 @@ main(int argc,
     if (!config) {
       std::fprintf(stderr, "error: could not load %s\n", to_utf8(args[2]).c_str());
       return 1;
+    }
+
+    if (command == Q("remove")) {
+      if (args.size() < 5) {
+        std::fprintf(stderr, "error: remove needs an output file and at least one index\n");
+        return 2;
+      }
+
+      QList<Merge::SourceFile *> toRemove;
+
+      for (auto idx = 4; idx < args.size(); ++idx) {
+        auto fileIdx = args[idx].toInt();
+
+        if ((fileIdx < 0) || (fileIdx >= config->m_files.size())) {
+          std::fprintf(stderr, "error: file index %d out of range (%d files)\n", fileIdx, static_cast<int>(config->m_files.size()));
+          return 1;
+        }
+
+        toRemove << config->m_files.at(fileIdx).get();
+      }
+
+      Core::removeFiles(*config, toRemove);
+      config->save(args[3]);
+
+      std::printf("wrote %s (%d files, %d tracks)\n",
+                  to_utf8(args[3]).c_str(),
+                  static_cast<int>(config->m_files.size()),
+                  static_cast<int>(config->m_tracks.size()));
+      return 0;
     }
 
     if (command == Q("roundtrip")) {

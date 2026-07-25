@@ -39,10 +39,12 @@ class Case
   def seam    = @meta["seam"]
   def profile = @meta["profile"] || "default.ini"
   def inputs  = @meta["inputs"] || []
+  def remove  = @meta["remove"]  || []
 
   GOLDEN_NAMES = {
     "a-argv"      => "expected.argv",
     "a-roundtrip" => "expected.mtxcfg",
+    "c-structure" => "expected.mtxcfg",
     "b-defaults"  => "expected.mtxcfg",
   }.freeze
 
@@ -182,6 +184,18 @@ def run_roundtrip(kase, bin, tmp_dir, opts)
   [ base_env(kase, tmp_dir), [ bin, "roundtrip", config ] ]
 end
 
+# Seam C: structure operations. These cannot be characterisation tests -- there
+# was no headless implementation to characterise, so the behaviour had to be
+# written first, from the Qt models. The goldens therefore record what the new
+# code does, and their value is regression detection plus a differential check
+# against seam A.
+def run_structure(kase, bin, tmp_dir, opts)
+  config = File.join(tmp_dir, "input.mtxcfg")
+  File.write(config, expand(File.read(File.join(kase.dir, "input.mtxcfg")), kase.dir, tmp_dir))
+
+  [ base_env(kase, tmp_dir), [ bin, "remove", config, File.join(tmp_dir, "out.mtxcfg"), *kase.remove.map(&:to_s) ] ]
+end
+
 def run_case(kase, bin, opts)
   Dir.mktmpdir("mtx-corpus-") do |tmp_dir|
     env, cmd, spawn_opts =
@@ -189,6 +203,7 @@ def run_case(kase, bin, opts)
       when "a-argv"      then run_argv(kase, bin, tmp_dir, opts)
       when "a-roundtrip" then run_roundtrip(kase, bin, tmp_dir, opts)
       when "b-defaults"  then run_defaults(kase, bin, tmp_dir, opts)
+      when "c-structure" then run_structure(kase, bin, tmp_dir, opts)
       else return [ :error, "unknown seam #{kase.seam.inspect}" ]
       end
 
@@ -209,7 +224,7 @@ def run_case(kase, bin, opts)
 
     raw =
       case kase.seam
-      when "b-defaults"  then File.read(File.join(tmp_dir, "out.mtxcfg"))
+      when "b-defaults", "c-structure" then File.read(File.join(tmp_dir, "out.mtxcfg"))
       when "a-roundtrip" then File.read(stdout.lines.last.chomp)
       else                    stdout
       end
@@ -217,7 +232,7 @@ def run_case(kase, bin, opts)
     # A .mtxcfg is a single line of JSON. Left as-is, any difference renders as
     # one unreadable multi-kilobyte line, which defeats the point of reviewing
     # goldens. Pretty-print so diffs are line-oriented.
-    raw = JSON.pretty_generate(tokenise_ids(JSON.parse(raw))) << "\n" if %w{b-defaults a-roundtrip}.include?(kase.seam)
+    raw = JSON.pretty_generate(tokenise_ids(JSON.parse(raw))) << "\n" if %w{b-defaults a-roundtrip c-structure}.include?(kase.seam)
 
     actual = normalise(raw, kase.dir, tmp_dir)
 

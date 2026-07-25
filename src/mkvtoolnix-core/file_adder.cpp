@@ -48,14 +48,16 @@ insertSortedByType(Tlist &list,
   list << element;
 }
 
+}
+
 // Mirrors TrackModel::appendTracks(). Appended tracks do not join the top-level
 // track list; each is attached to a track of the same type in the file being
 // appended to, and only non-regular tracks (chapters, tags, attachments) go to
 // the top level, because there is nothing type-wise to attach them to.
 void
-appendTracks(Merge::MuxConfig &config,
-             Merge::SourceFile *appendToFile,
-             QList<Merge::TrackPtr> const &tracks) {
+appendTracksTo(Merge::MuxConfig &config,
+               Merge::SourceFile *appendToFile,
+               QList<Merge::TrackPtr> const &tracks) {
   if (tracks.isEmpty())
     return;
 
@@ -90,6 +92,8 @@ appendTracks(Merge::MuxConfig &config,
   }
 }
 
+namespace {
+
 // Mirrors SourceFileModel::appendFilesAndTracks().
 void
 appendFile(Merge::MuxConfig &config,
@@ -100,7 +104,7 @@ appendFile(Merge::MuxConfig &config,
 
   appendToFile->m_appendedFiles << file;
 
-  appendTracks(config, appendToFile, file->m_tracks);
+  appendTracksTo(config, appendToFile, file->m_tracks);
 }
 
 void

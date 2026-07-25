@@ -1,0 +1,44 @@
+{
+  "MKVToolNix GUI Settings": {
+    "type": "MuxConfig",
+    "version": 3
+  },
+  "global": {
+    "additionalOptions": "",
+    "chapterCharacterSet": "",
+    "chapterCueNameFormat": "",
+    "chapterDelay": "",
+    "chapterGenerationInterval": "",
+    "chapterGenerationMode": 0,
+    "chapterGenerationNameTemplate": "Chapter <NUM:2>",
+    "chapterLanguage": "und",
+    "chapterStretchBy": "",
+    "chapterTitleNumber": 1,
+    "chapters": "",
+    "destination": "${TMP}/out.mkv",
+    "destinationAuto": "",
+    "destinationUniquenessSuffix": "",
+    "globalTags": "",
+    "linkFiles": false,
+    "nextSegmentUID": "",
+    "previousSegmentUID": "",
+    "segmentInfo": "",
+    "segmentUIDs": "",
+    "splitMaxFiles": 1,
+    "splitMode": 0,
+    "splitOptions": "",
+    "stopAfterVideoEnds": false,
+    "title": "",
+    "webmMode": false
+  },
+  "input": {
+    "attachments": {
+      "numberOfEntries": 0
+    },
+    "files": {
+      "numberOfEntries": 0
+    },
+    "firstInputFileName": "",
+    "trackOrder": []
+  }
+}

@@ -26,6 +26,11 @@ namespace mtx::gui::Core {
 int insertPriorityForTrack(Merge::Track const &track);
 int insertPriorityForSourceFile(Merge::SourceFile const &file);
 
+// Attaches tracks to same-type tracks of an existing file, mirroring
+// TrackModel::appendTracks(). Exposed because removal needs it too, to move
+// tracks that would otherwise be orphaned.
+void appendTracksTo(Merge::MuxConfig &config, Merge::SourceFile *appendToFile, QList<Merge::TrackPtr> const &tracks);
+
 // Adds identified files to the configuration the way the GUI would.
 //
 // Honours Settings::m_mergeSortFilesTracksByTypeWhenAdding, which is on by

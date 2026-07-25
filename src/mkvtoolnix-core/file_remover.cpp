@@ -1,0 +1,153 @@
+#include "common/common_pch.h"
+
+#include "mkvtoolnix-core/file_adder.h"
+#include "mkvtoolnix-core/file_remover.h"
+#include "mkvtoolnix-gui/merge/track.h"
+
+namespace mtx::gui::Core {
+
+namespace {
+
+void
+removeTrack(Merge::MuxConfig &config,
+            Merge::Track *track) {
+  if (track->m_appendedTo) {
+    track->m_appendedTo->m_appendedTracks.removeOne(track);
+    return;
+  }
+
+  // A top-level track takes its appended tracks with it; they have nothing left
+  // to attach to.
+  for (auto const &appended : track->m_appendedTracks)
+    appended->m_appendedTo = nullptr;
+
+  track->m_appendedTracks.clear();
+  config.m_tracks.removeOne(track);
+}
+
+// Appended tracks are detached before top-level ones, so that removing a parent
+// does not invalidate the list being walked.
+void
+removeTracks(Merge::MuxConfig &config,
+             QSet<Merge::Track *> const &tracks) {
+  QList<Merge::Track *> topLevel;
+
+  for (auto const &track : tracks)
+    if (track->m_appendedTo)
+      removeTrack(config, track);
+    else
+      topLevel << track;
+
+  for (auto const &track : topLevel)
+    removeTrack(config, track);
+}
+
+// An appended track whose own file survives but whose parent's file is being
+// removed would be orphaned. The GUI moves those onto the first remaining file
+// instead of dropping them; see
+// TrackModel::reDistributeAppendedTracksForFileRemoval().
+//
+// Reachable only when track-level and file-level append relationships disagree,
+// which today means a configuration produced by drag and drop.
+void
+reDistributeAppendedTracks(Merge::MuxConfig &config,
+                           QSet<Merge::SourceFile *> const &filesToRemove) {
+  QList<Merge::Track *> toRedistribute;
+
+  for (auto const &track : config.m_tracks)
+    for (auto const &appended : track->m_appendedTracks) {
+      if (filesToRemove.contains(appended->m_file))
+        continue;
+
+      if (appended->m_appendedTo && filesToRemove.contains(appended->m_appendedTo->m_file))
+        toRedistribute << appended;
+    }
+
+  if (toRedistribute.isEmpty())
+    return;
+
+  removeTracks(config, QSet<Merge::Track *>{ toRedistribute.begin(), toRedistribute.end() });
+
+  if (config.m_tracks.isEmpty())
+    return;
+
+  QList<Merge::TrackPtr> owned;
+  for (auto const &track : toRedistribute)
+    for (auto const &candidate : track->m_file->m_tracks)
+      if (candidate.get() == track)
+        owned << candidate;
+
+  appendTracksTo(config, config.m_tracks.at(0)->m_file, owned);
+}
+
+void
+removeOneFile(Merge::MuxConfig &config,
+              Merge::SourceFile *file) {
+  if (file->isAdditionalPart()) {
+    for (auto const &parent : config.m_files)
+      for (int idx = 0, count = parent->m_additionalParts.size(); idx < count; ++idx)
+        if (parent->m_additionalParts.at(idx).get() == file) {
+          parent->m_additionalParts.removeAt(idx);
+          return;
+        }
+    return;
+  }
+
+  if (file->isAppended() && file->m_appendedTo) {
+    auto &siblings = file->m_appendedTo->m_appendedFiles;
+
+    for (int idx = 0, count = siblings.size(); idx < count; ++idx)
+      if (siblings.at(idx).get() == file) {
+        siblings.removeAt(idx);
+        return;
+      }
+
+    return;
+  }
+
+  for (int idx = 0, count = config.m_files.size(); idx < count; ++idx)
+    if (config.m_files.at(idx).get() == file) {
+      config.m_files.removeAt(idx);
+      return;
+    }
+}
+
+}
+
+void
+removeFiles(Merge::MuxConfig &config,
+            QList<Merge::SourceFile *> const &files) {
+  QSet<Merge::SourceFile *> filesToRemove{ files.begin(), files.end() };
+  QSet<Merge::Track *>      tracksToRemove;
+
+  // Removing a file removes everything appended to it.
+  for (auto const &file : files) {
+    for (auto const &track : file->m_tracks)
+      tracksToRemove << track.get();
+
+    for (auto const &appended : file->m_appendedFiles) {
+      filesToRemove << appended.get();
+
+      for (auto const &track : appended->m_tracks)
+        tracksToRemove << track.get();
+    }
+  }
+
+  reDistributeAppendedTracks(config, filesToRemove);
+  removeTracks(config, tracksToRemove);
+
+  // Non-regular files first: a regular file may still be referenced as the
+  // parent of an appended one while that one is being detached.
+  QList<Merge::SourceFile *> regular;
+
+  for (auto const &file : filesToRemove)
+    if (!file->isRegular())
+      removeOneFile(config, file);
+    else
+      regular << file;
+
+  for (auto const &file : regular)
+    removeOneFile(config, file);
+}
+
+}

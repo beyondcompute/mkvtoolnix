@@ -1,0 +1,8 @@
+{
+  "seam": "c-structure",
+  "profile": "default.ini",
+  "remove": [
+    0
+  ],
+  "description": "Removing a file that has another appended to it must take the appended file and all its tracks with it, leaving nothing behind."
+}
