@@ -22,7 +22,9 @@
    It also reaches operations the GUI's command line cannot: --multiplex covers
    adding files, but removal and reordering have no CLI surface at all.
 
-   Usage: model-harness build <out.mtxcfg> <input>...
+   Usage:
+     model-harness build  <out.mtxcfg> <input>...
+     model-harness remove <in.mtxcfg> <out.mtxcfg> <index>...
 */
 
 #include "common/common_pch.h"
@@ -34,6 +36,7 @@
 
 #include <cstdio>
 
+#include "common/list_utils.h"
 #include "common/qt.h"
 #include "mkvtoolnix-gui/merge/attached_file_model.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
@@ -84,8 +87,11 @@ main(int argc,
 
   auto args = QCoreApplication::arguments();
 
-  if ((args.size() < 4) || (args[1] != Q("build"))) {
-    std::fprintf(stderr, "usage: %s build <out.mtxcfg> <input>...\n", argv[0]);
+  if ((args.size() < 4) || !mtx::included_in(args[1], Q("build"), Q("remove"))) {
+    std::fprintf(stderr,
+                 "usage: %s build  <out.mtxcfg> <input>...\n"
+                 "       %s remove <in.mtxcfg> <out.mtxcfg> <index>...\n",
+                 argv[0], argv[0]);
     return 2;
   }
 
@@ -93,7 +99,14 @@ main(int argc,
   Util::Settings::get().load();
 
   try {
-    Merge::MuxConfig config;
+    auto command = args[1];
+    auto config  = command == Q("build") ? std::make_shared<Merge::MuxConfig>()
+                                         : Merge::MuxConfig::loadSettings(args[2]);
+
+    if (!config) {
+      std::fprintf(stderr, "error: could not load %s\n", to_utf8(args[2]).c_str());
+      return 1;
+    }
 
     // The models operate on the configuration's lists in place, exactly as
     // Tab::setControlValuesFromConfig() wires them up (merge/tab.cpp:376).
@@ -102,16 +115,45 @@ main(int argc,
     Merge::AttachedFileModel attachedFilesModel{nullptr};
 
     filesModel.setOtherModels(&tracksModel, &attachedFilesModel);
-    filesModel.setSourceFiles(config.m_files);
-    tracksModel.setTracks(config.m_tracks);
 
-    // Must come after the lists are installed, and must not be skipped.
-    // retranslateUi() establishes the columns -- createRow() sizes each row by
-    // columnCount(), which is zero until the header labels are set, so omitting
-    // it yields empty rows and a null dereference. TrackModel::retranslateUi()
-    // also walks *m_tracks without a null guard, unlike SourceFileModel's.
+    // Ordering here is forced from both sides. retranslateUi() establishes the
+    // columns, and createRow() sizes each row by columnCount(), so rows built
+    // before it come out empty and dereference null. But
+    // TrackModel::retranslateUi() walks *m_tracks without the null guard
+    // SourceFileModel has, so a list must already be installed. Point both at
+    // empty lists, translate, then install the real ones.
+    QList<Merge::SourceFilePtr> noFiles;
+    QList<Merge::Track *>       noTracks;
+
+    filesModel.setSourceFiles(noFiles);
+    tracksModel.setTracks(noTracks);
     filesModel.retranslateUi();
     tracksModel.retranslateUi();
+
+    filesModel.setSourceFiles(config->m_files);
+    tracksModel.setTracks(config->m_tracks);
+
+    if (command == Q("remove")) {
+      QList<Merge::SourceFile *> toRemove;
+
+      for (auto idx = 4; idx < args.size(); ++idx) {
+        auto fileIdx = args[idx].toInt();
+
+        if ((fileIdx < 0) || (fileIdx >= config->m_files.size())) {
+          std::fprintf(stderr, "error: file index %d out of range\n", fileIdx);
+          return 1;
+        }
+
+        toRemove << config->m_files.at(fileIdx).get();
+      }
+
+      filesModel.removeFiles(toRemove);
+      config->save(args[3]);
+
+      std::printf("wrote %s (%d files, %d tracks)\n", to_utf8(args[3]).c_str(),
+                  static_cast<int>(config->m_files.size()), static_cast<int>(config->m_tracks.size()));
+      return 0;
+    }
 
     QVector<Merge::SourceFilePtr> identified;
 
@@ -131,15 +173,15 @@ main(int argc,
     // and append=false mean "add as new top-level files".
     filesModel.addOrAppendFilesAndTracks(identified, QModelIndex{}, false);
 
-    if (config.m_firstInputFileName.isEmpty())
-      config.m_firstInputFileName = config.determineFirstInputFileName(identified);
+    if (config->m_firstInputFileName.isEmpty())
+      config->m_firstInputFileName = config->determineFirstInputFileName(identified);
 
-    config.save(args[2]);
+    config->save(args[2]);
 
     std::printf("wrote %s (%d files, %d tracks)\n",
                 to_utf8(args[2]).c_str(),
-                static_cast<int>(config.m_files.size()),
-                static_cast<int>(config.m_tracks.size()));
+                static_cast<int>(config->m_files.size()),
+                static_cast<int>(config->m_tracks.size()));
 
   } catch (std::exception const &ex) {
     std::fprintf(stderr, "error: %s\n", ex.what());

@@ -73,16 +73,30 @@ def tokenise_ids(node)
   rewrite.call(node)
 end
 
-def build(bin, out, inputs, tmp_dir)
+def run(bin, tmp_dir, *argv)
   env = {
     "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", "default.ini"),
     "MTXCORE_TEST_MODE"          => "1",
     "HOME"                       => tmp_dir,
   }
-  _, stderr, status = Open3.capture3(env, bin, "build", out, *inputs)
-  abort "#{File.basename(bin)} failed:\n#{stderr}" unless status.success?
+  _, stderr, status = Open3.capture3(env, bin, *argv)
+  abort "#{File.basename(bin)} #{argv.first} failed:\n#{stderr}" unless status.success?
+end
 
-  JSON.pretty_generate(tokenise_ids(JSON.parse(File.read(out).gsub(tmp_dir, "${TMP}"))))
+def normalise(path, tmp_dir)
+  JSON.pretty_generate(tokenise_ids(JSON.parse(File.read(path).gsub(tmp_dir, "${TMP}"))))
+end
+
+# Runs one implementation through the scenario and returns the final state.
+def produce(bin, tmp_dir, tag, inputs, remove)
+  built = File.join(tmp_dir, "#{tag}-built.mtxcfg")
+  run(bin, tmp_dir, "build", built, *inputs)
+
+  return normalise(built, tmp_dir) if remove.empty?
+
+  removed = File.join(tmp_dir, "#{tag}-removed.mtxcfg")
+  run(bin, tmp_dir, "remove", built, removed, *remove.map(&:to_s))
+  normalise(removed, tmp_dir)
 end
 
 # Media is generated rather than checked in: a WAV of silence and a couple of
@@ -120,6 +134,13 @@ SCENARIOS = [
   # comparison passes even with sort-by-type disabled outright -- verified by
   # doing exactly that.
   [ "name order opposes type order",    %w{A.ger.srt B.eng.wav} ],
+
+  # Removal. Its corpus goldens record only what the mirror does, so this is
+  # the only thing checking the cascade against the models that define it.
+  [ "remove one of two files",          %w{Show.eng.wav Show.ger.srt},          [ 0 ] ],
+  [ "remove the other one",             %w{Show.eng.wav Show.ger.srt},          [ 1 ] ],
+  [ "remove a file with appends",       %w{Clip.001.wav Clip.002.wav Clip.003.wav}, [ 0 ] ],
+  [ "remove alongside a sequence",      %w{Clip.001.wav Clip.002.wav Other.ger.srt}, [ 1 ] ],
 ]
 
 [ CORE, HARNESS ].each do |bin|
@@ -132,11 +153,13 @@ puts "differential: #{SCENARIOS.size} scenario(s), mkvtoolnix-core vs the real Q
 
 failed = 0
 
-SCENARIOS.each do |description, names|
+SCENARIOS.each do |description, names, remove|
+  remove ||= []
+
   Dir.mktmpdir("mtx-diff-") do |tmp_dir|
     inputs = make_inputs(tmp_dir, names)
-    models = build(HARNESS, File.join(tmp_dir, "models.mtxcfg"), inputs, tmp_dir)
-    core   = build(CORE,    File.join(tmp_dir, "core.mtxcfg"),   inputs, tmp_dir)
+    models = produce(HARNESS, tmp_dir, "models", inputs, remove)
+    core   = produce(CORE,    tmp_dir, "core",   inputs, remove)
 
     if models == core
       puts "  ok       #{description}"

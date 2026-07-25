@@ -148,13 +148,27 @@ Expected difference, filtered out: `destination`, `destinationAuto` and
 `destinationUniquenessSuffix` come from `Tab::setOutputFileNameMaybe()`, which
 belongs to `Tab`, not the models.
 
-**A caution the scenarios encode.** Sequence reconstruction natural-sorts the
-batch by file name before anything else, so for most inputs the ordering is the
-same whether or not sorting by type also runs. Disabling sort-by-type outright
-was verified to leave five of the six scenarios passing. Only
-`name order opposes type order` — where alphabetical order and type order
-disagree — actually discriminates. A differential test is only as good as the
-scenario that would notice, and that is worth re-checking whenever one is added.
+**Verify the scenarios, not just the code.** Each of these was checked by
+deliberately breaking `Core::` and confirming the check fails. Two results from
+doing that are worth recording, because both look like passes:
+
+*Sequence reconstruction natural-sorts the batch by file name first*, so for
+most inputs the ordering is identical whether or not sorting by type also runs.
+Disabling sort-by-type outright left five of six scenarios passing. Only
+`name order opposes type order` — where alphabetical and type order disagree —
+notices.
+
+*Removing a parent file drops its appended files regardless of the cascade*,
+because `m_appendedFiles` is owned by the parent: destroy the parent and the
+subtree goes with it. Deleting the cascade from `removeFiles()` outright changed
+no output at all. The cascade is therefore defensive rather than load-bearing
+for anything the core can currently reach — it would matter for appended files
+carrying non-regular tracks, which land in the top-level track list. Removal
+*is* covered: breaking `removeTrack()` so it leaves tracks in `m_tracks` fails
+all four removal scenarios.
+
+A differential test is only as good as the scenario that would notice. Re-run
+the break when adding one.
 
 ## Seams
 
