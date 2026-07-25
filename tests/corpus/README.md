@@ -173,25 +173,32 @@ option was missing. Until canned JSON is harvested from real `mkvmerge -J`
 runs rather than hand-written, that review step is the only thing standing
 between a fixture and a comfortable illusion.
 
-### Known divergence in seam B
+### The add-files path
 
 The GUI's add-files path is `Tab::addOrAppendIdentifiedFiles()`
 (`merge/input.cpp:1574`) followed by `SourceFileModel::addFilesAndTracks()`
-(`merge/source_file_model.cpp:342`). Two steps of it live in the Qt item models
-rather than in the domain layer:
+(`merge/source_file_model.cpp:342`). Two steps of it lived in the Qt item
+models rather than in the domain layer; both are now reproduced headlessly by
+`Core::addFilesAndTracks()`:
 
-| step | preference | default | reproduced? |
-|---|---|---|---|
-| sort files and tracks by type on insertion | `m_mergeSortFilesTracksByTypeWhenAdding` | `true` | **yes** — `Core::addFilesAndTracks()` |
-| reconstruct `file.001`/`file.002` sequences into appended files | `m_mergeReconstructSequencesWhenAdding` | `true` | not yet |
+| step | preference | default |
+|---|---|---|
+| sort files and tracks by type on insertion | `m_mergeSortFilesTracksByTypeWhenAdding` | `true` |
+| reconstruct `file.001`/`file.002` sequences into appended files | `m_mergeReconstructSequencesWhenAdding` | `true` |
 
-Case `b-defaults/0105-track-order-as-identified` tracks the first of those. It
-was written while sorting was still missing, recorded plain identification
-order, and flipped to video/audio/subtitles the moment the behaviour landed —
-which is exactly what a characterisation corpus is for.
+Two cases recorded the old behaviour and flipped when each landed, which is
+exactly what a characterisation corpus is for:
 
-Sequence reconstruction remains outstanding: it needs the append machinery,
-which is still `SourceFileModel`'s.
+- `0105-track-order-as-identified` recorded plain identification order and
+  became video/audio/subtitles when sorting arrived.
+- `0104-multiple-files-appended-order` recorded two independent files and
+  became one file with the other appended when reconstruction arrived.
+
+`0110-not-a-sequence` is the control: two unrelated names must stay separate,
+so detection cannot quietly become too eager.
+
+The logic now exists twice — once in the models for the GUI, once in the core.
+Unifying them is outstanding.
 
 A third step, `Tab::setDefaultsFromSettingsForAddedFiles()`, *is* reproduced
 (`applyAddedFileSettings()` in the core). Note it must run after

@@ -694,12 +694,22 @@ through `Tab::addOrAppendIdentifiedFiles()` (`merge/input.cpp:1574`) and
 two of those steps live in the Qt item models — sorting by type on insertion
 and sequence reconstruction, both defaulting to **on**.
 
-Sorting by type has since been reimplemented headlessly as
-`Core::addFilesAndTracks()` (`src/mkvtoolnix-core/file_adder.cpp`), the first
-slice of Phase 3. It is a stable insertion sort on a type priority — video,
-audio, subtitles, everything else — applied to both the file list and the track
-list. Sequence reconstruction is still outstanding, because it needs the append
-machinery that remains `SourceFileModel`'s.
+Both have since been reimplemented headlessly as `Core::addFilesAndTracks()`
+(`src/mkvtoolnix-core/file_adder.cpp`), the first slice of Phase 3:
+
+- **Sorting by type** is a stable insertion sort on a type priority — video,
+  audio, subtitles, everything else — applied to both the file list and the
+  track list.
+- **Sequence reconstruction** natural-sorts the batch, then joins each file that
+  `follows()` its predecessor onto that predecessor, reproducing
+  `appendFilesAndTracks()` and `appendTracks()`: the appended file leaves the
+  top-level list, its tracks attach to same-type tracks in the parent via
+  `findNthOrLastTrackOfType()`, and `muxThis` is inherited — or forced off when
+  there is no track of that type to attach to.
+
+Seam B is now faithful for this path. Verified end to end: three files named
+`Clip.001`…`Clip.003` produce `( a ) + ( b ) + ( c )` with
+`--append-to 1:0:0:0,2:0:1:0,1:1:0:1,2:1:1:1`.
 
 Note the reimplementation is currently core-only: the GUI still runs its own
 copy inside the models. That is duplication, and unifying the two is the

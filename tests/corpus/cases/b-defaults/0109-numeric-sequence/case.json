@@ -1,0 +1,10 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Clip.001.mkv",
+    "Clip.002.mkv",
+    "Clip.003.mkv"
+  ],
+  "description": "Three files forming a numeric sequence. All three collapse into one top-level file with two appended to it."
+}

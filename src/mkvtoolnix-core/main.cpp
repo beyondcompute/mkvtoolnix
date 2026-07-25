@@ -48,23 +48,12 @@ applyAddedFileSettings(Merge::SourceFile &file) {
   }
 }
 
-// Approximates the GUI's add-files path: Tab::addOrAppendIdentifiedFiles()
-// (merge/input.cpp:1574) followed by SourceFileModel::addFilesAndTracks()
-// (merge/source_file_model.cpp:342).
-//
-// KNOWN DIVERGENCE. Two steps of that path live in the Qt item models and are
-// not reproduced here, so a configuration built by this function can differ
-// from one the GUI would build for the same inputs:
-//
-//   * reconstructing file.001/file.002 sequences into appended files
-//     (Settings::m_mergeReconstructSequencesWhenAdding, default true)
-//
-// Sorting by type is now reproduced; see Core::addFilesAndTracks(). Sequence
-// reconstruction is not, because it needs the append machinery that still lives
-// in SourceFileModel.
-static bool
-addFile(Merge::MuxConfig &config,
-        QString const &fileName) {
+// Identifies one file. Placement into the configuration is deliberately not
+// done here: sequence reconstruction compares files against each other, so the
+// whole batch has to be identified first -- which is also how the GUI does it,
+// Tab::addOrAppendIdentifiedFiles() (merge/input.cpp:1574) taking a vector.
+static Merge::SourceFilePtr
+identifyFile(QString const &fileName) {
   Util::FileIdentifier identifier{fileName};
 
   if (!identifier.identify()) {
@@ -72,15 +61,14 @@ addFile(Merge::MuxConfig &config,
                  to_utf8(fileName).c_str(),
                  to_utf8(identifier.errorTitle()).c_str(),
                  to_utf8(identifier.errorText()).c_str());
-    return false;
+    return {};
   }
 
   auto sourceFile = identifier.file();
 
   applyAddedFileSettings(*sourceFile);
-  Core::addFilesAndTracks(config, { sourceFile });
 
-  return true;
+  return sourceFile;
 }
 
 int
@@ -130,9 +118,18 @@ main(int argc,
       // (util/file_identifier.cpp:97), exactly as it does for the GUI. Calling
       // it a second time would re-run it over already-defaulted state and undo
       // applyAddedFileSettings().
-      for (auto idx = 3; idx < args.size(); ++idx)
-        if (!addFile(config, args[idx]))
+      QVector<Merge::SourceFilePtr> identified;
+
+      for (auto idx = 3; idx < args.size(); ++idx) {
+        auto file = identifyFile(args[idx]);
+
+        if (!file)
           return 1;
+
+        identified << file;
+      }
+
+      Core::addFilesAndTracks(config, identified);
 
       config.save(args[2]);
       std::printf("wrote %s (%d files, %d tracks)\n",

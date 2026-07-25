@@ -1,0 +1,9 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Alpha.mkv",
+    "Beta.mkv"
+  ],
+  "description": "Control case: two unrelated names must NOT be joined, so both stay top-level. Guards against sequence detection being too eager."
+}

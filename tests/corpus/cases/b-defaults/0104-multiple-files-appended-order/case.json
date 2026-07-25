@@ -5,5 +5,5 @@
     "Part.1.eng.mkv",
     "Part.2.eng.mkv"
   ],
-  "description": "Two source files identified in one go; checks per-file track numbering and ordering."
+  "description": "Two files whose names form a sequence (Part.1 / Part.2). Sequence reconstruction detects that and appends the second to the first rather than adding two independent files, matching the GUI (m_mergeReconstructSequencesWhenAdding, default true). This case predates that behaviour and recorded two top-level files; it flipped when reconstruction landed."
 }
