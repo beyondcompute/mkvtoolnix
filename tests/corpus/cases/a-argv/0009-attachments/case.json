@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Two attachments, one attached to all files and one to the first only. Covers Attachment::buildMkvmergeOptions, which no other case reaches."
+}

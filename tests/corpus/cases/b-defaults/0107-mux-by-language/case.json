@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "only-english.ini",
+  "inputs": [
+    "Show.S01E01.mkv"
+  ],
+  "description": "Same input as 0100 under a profile that enables muxing only for selected languages (setDefaultsMuxThis, enable-by-language branch)."
+}

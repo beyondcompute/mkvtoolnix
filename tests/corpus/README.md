@@ -148,6 +148,31 @@ binary. It then returns that bare relative name, which QProcess resolves
 through `PATH`. The driver therefore sets **both** the working directory and
 `PATH` to the run's temporary directory. No C++ changes were needed.
 
+### No media files, and what that costs
+
+Neither seam reads a media file, because the GUI never does either: `mkvmerge`
+identifies files and returns JSON, and everything downstream operates on that
+JSON. The honest boundary is therefore JSON, not bytes.
+
+Seam A does no file access at all — a `.mtxcfg` is already-identified state and
+the input paths are only ever strings. (The `.srt` files kept next to those
+cases are referenced by path but never opened; they exist so the argv can be
+handed to a real mkvmerge by hand if anyone wants to check it.) Seam B replaces
+mkvmerge with `fake-mkvmerge`, and its inputs are empty placeholder files.
+
+**The cost: nothing here verifies that the canned JSON resembles what real
+mkvmerge emits.** A fixture with a misspelled or misunderstood property is
+inert — it tests nothing while appearing to test something. That has already
+happened twice in this corpus: `colour_matrix_coefficients` instead of
+`color_matrix_coefficients`, and setting `<flag>` and `<flag>WasSet` to the
+same value, which suppresses the option because `WasSet` holds the *original*
+value and the emission test is a change detector.
+
+Both were caught only by reading the recorded golden and noticing the expected
+option was missing. Until canned JSON is harvested from real `mkvmerge -J`
+runs rather than hand-written, that review step is the only thing standing
+between a fixture and a comfortable illusion.
+
 ### Known divergence in seam B
 
 Seam B currently pins **mkvtoolnix-core's** add-files behaviour, not the GUI's.

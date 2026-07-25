@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "External chapter, tag and segment info files with chapter language, charset, delay, stretch and cue name format."
+}

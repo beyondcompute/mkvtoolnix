@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "With.Extras.mkv"
+  ],
+  "description": "A file carrying chapters, global tags, track tags and an attachment. Those become non-regular tracks, which take Track::setDefaultsNonRegular() rather than the normal defaults path."
+}

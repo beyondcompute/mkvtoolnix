@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Audio-only options: SBR/AAC handling, reduce-to-core, dialog normalization removal and emphasis."
+}

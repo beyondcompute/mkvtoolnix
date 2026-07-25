@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Character set, compression, cues, sync, stretch and per-track extra options, plus the accessibility flags. Note *WasSet holds the value the container reported, not a boolean 'was it set': an option is emitted only when the current value differs from it, so each flag here is on with WasSet off."
+}

@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Segment linking with previous/next UIDs, explicit segment UIDs, stop-after-video-ends and splitting by size."
+}
