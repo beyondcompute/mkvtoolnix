@@ -106,6 +106,10 @@ public:
   virtual bool needChapterNameTemplateAndLanguage() const;
   virtual bool isSplittingEnabled() const;
 
+  // Returns a description of the first structural inconsistency found, or an
+  // empty string. verifyStructure() wraps this with a message box and
+  // mxexit(4); front-ends that cannot show dialogs should call this directly.
+  virtual QString findErrorInStructure() const;
   virtual void verifyStructure() const;
 
   virtual void debugDumpFileList() const;
@@ -121,8 +125,6 @@ protected:
   virtual void fixOldVersion2(Util::ConfigFile &settings);
 
   virtual void setSettingsVersion(Util::ConfigFile &settings, unsigned int version) const;
-
-  virtual QString findErrorInStructure() const;
 
 public:
   static MuxConfigPtr loadSettings(QString const &fileName);
