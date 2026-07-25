@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "A second file appended to the first, with the track-level link too. Covers MuxConfig::buildAppendToMapping and the '+' append syntax in SourceFile::buildMkvmergeOptions. mkvtoolnix-core cannot build this structure itself -- appending lives in the Qt item models -- but seam A starts from a saved configuration, so the relationship can be written directly."
+}

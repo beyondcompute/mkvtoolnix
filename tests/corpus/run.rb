@@ -41,8 +41,9 @@ class Case
   def inputs  = @meta["inputs"] || []
 
   GOLDEN_NAMES = {
-    "a-argv"     => "expected.argv",
-    "b-defaults" => "expected.mtxcfg",
+    "a-argv"      => "expected.argv",
+    "a-roundtrip" => "expected.mtxcfg",
+    "b-defaults"  => "expected.mtxcfg",
   }.freeze
 
   def golden_file = File.join(@dir, GOLDEN_NAMES.fetch(seam))
@@ -77,40 +78,50 @@ end
 # regression worth catching -- would compare equal. So each distinct pointer
 # gets a stable token assigned in document order, and trackOrder is rewritten
 # through the same table.
+#
+# The full set of pointer-valued fields, taken from the four
+# reinterpret_cast<qulonglong> sites rather than discovered one at a time:
+#
+#   objectID       file  (source_file.cpp:175)  track (track.cpp:380)   integer
+#   appendedTo     file  (source_file.cpp:180)  track (track.cpp:381)   integer, 0 = none
+#   trackOrder     MuxConfig (mux_config.cpp:522)                       array of integers
+#   appendedTracks track (track.cpp:378)                                array of *strings*
+#
+SCALAR_ID_KEYS = %w{objectID appendedTo}.freeze
+LIST_ID_KEYS   = %w{trackOrder appendedTracks}.freeze
+
 def tokenise_ids(node)
   ids = {}
 
-  assign = lambda do |value|
-    ids[value] ||= "<obj#{ids.size}>"
-  end
-
-  # First pass: number the objects in the order they are defined.
+  # First pass: number the objects in the order they are defined, so tokens are
+  # stable and identity-preserving.
   collect = lambda do |n|
     case n
-    when Hash  then n.each { |key, value| key == "objectID" ? assign.call(value) : collect.call(value) }
+    when Hash  then n.each { |key, value| key == "objectID" ? (ids[value] ||= "<obj#{ids.size}>") : collect.call(value) }
     when Array then n.each { |value| collect.call(value) }
     end
   end
   collect.call(node)
 
-  rewrite = lambda do |n, in_track_order|
+  # A null pointer serialises as 0 and means "none"; it is not an identity.
+  token = lambda { |value| value.to_i.zero? ? value : ids.fetch(value.to_i, "<unknown>") }
+
+  rewrite = lambda do |n|
     case n
     when Hash
       n.each_with_object({}) do |(key, value), out|
-        out[key] = if key == "objectID"
-                     ids.fetch(value, "<unknown>")
-                   else
-                     rewrite.call(value, key == "trackOrder")
-                   end
+        out[key] =
+          if    SCALAR_ID_KEYS.include?(key) then token.call(value)
+          elsif LIST_ID_KEYS.include?(key)   then Array(value).map { |v| token.call(v) }
+          else                                    rewrite.call(value)
+          end
       end
-    when Array
-      n.map { |value| in_track_order && value.is_a?(Integer) ? ids.fetch(value, "<unknown>") : rewrite.call(value, false) }
-    else
-      n
+    when Array then n.map { |value| rewrite.call(value) }
+    else n
     end
   end
 
-  rewrite.call(node, false)
+  rewrite.call(node)
 end
 
 NOISE = /^(Cache::|FileIdentifier::|language derivation|potential matches|derived language|testing for|saveTextToFile|mkvmerge identification)/
@@ -160,12 +171,24 @@ def run_defaults(kase, bin, tmp_dir, opts)
   [ env, [ bin, "build", File.join(tmp_dir, "out.mtxcfg"), *inputs ], chdir: tmp_dir ]
 end
 
+# Seam A': serialisation must be a fixed point. load -> save -> load -> save
+# has to produce identical output, which characterises MuxConfig::save/load and
+# the version migrations in fixOlderVersions() without needing a separate
+# expectation for each.
+def run_roundtrip(kase, bin, tmp_dir, opts)
+  config = File.join(tmp_dir, "input.mtxcfg")
+  File.write(config, expand(File.read(File.join(kase.dir, "input.mtxcfg")), kase.dir, tmp_dir))
+
+  [ base_env(kase, tmp_dir), [ bin, "roundtrip", config ] ]
+end
+
 def run_case(kase, bin, opts)
   Dir.mktmpdir("mtx-corpus-") do |tmp_dir|
     env, cmd, spawn_opts =
       case kase.seam
-      when "a-argv"     then run_argv(kase, bin, tmp_dir, opts)
-      when "b-defaults" then run_defaults(kase, bin, tmp_dir, opts)
+      when "a-argv"      then run_argv(kase, bin, tmp_dir, opts)
+      when "a-roundtrip" then run_roundtrip(kase, bin, tmp_dir, opts)
+      when "b-defaults"  then run_defaults(kase, bin, tmp_dir, opts)
       else return [ :error, "unknown seam #{kase.seam.inspect}" ]
       end
 
@@ -177,12 +200,24 @@ def run_case(kase, bin, opts)
       return [ :error, "exit status #{status.exitstatus}\n#{stderr.lines.reject { |l| l =~ NOISE }.join}" ]
     end
 
-    raw = kase.seam == "b-defaults" ? File.read(File.join(tmp_dir, "out.mtxcfg")) : stdout
+    if kase.seam == "a-roundtrip"
+      first, second = stdout.lines.map(&:chomp)
+      one, two      = [ first, second ].map { |f| JSON.pretty_generate(tokenise_ids(JSON.parse(File.read(f)))) }
+
+      return [ :fail, "save/load is not a fixed point:\n" + unified_diff(one << "\n", two << "\n") ] if one != two
+    end
+
+    raw =
+      case kase.seam
+      when "b-defaults"  then File.read(File.join(tmp_dir, "out.mtxcfg"))
+      when "a-roundtrip" then File.read(stdout.lines.last.chomp)
+      else                    stdout
+      end
 
     # A .mtxcfg is a single line of JSON. Left as-is, any difference renders as
     # one unreadable multi-kilobyte line, which defeats the point of reviewing
     # goldens. Pretty-print so diffs are line-oriented.
-    raw = JSON.pretty_generate(tokenise_ids(JSON.parse(raw))) << "\n" if kase.seam == "b-defaults"
+    raw = JSON.pretty_generate(tokenise_ids(JSON.parse(raw))) << "\n" if %w{b-defaults a-roundtrip}.include?(kase.seam)
 
     actual = normalise(raw, kase.dir, tmp_dir)
 

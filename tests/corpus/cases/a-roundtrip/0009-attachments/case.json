@@ -1,0 +1,5 @@
+{
+  "seam": "a-roundtrip",
+  "profile": "default.ini",
+  "description": "Serialisation fixed point for the 0009-attachments fixture: load, save, load, save must be identical."
+}
