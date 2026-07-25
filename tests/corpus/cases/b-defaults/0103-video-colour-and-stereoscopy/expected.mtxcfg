@@ -1,0 +1,160 @@
+{
+  "MKVToolNix GUI Settings": {
+    "type": "MuxConfig",
+    "version": 3
+  },
+  "global": {
+    "additionalOptions": "",
+    "chapterCharacterSet": "",
+    "chapterCueNameFormat": "",
+    "chapterDelay": "",
+    "chapterGenerationInterval": "",
+    "chapterGenerationMode": 0,
+    "chapterGenerationNameTemplate": "Chapter <NUM:2>",
+    "chapterLanguage": "und",
+    "chapterStretchBy": "",
+    "chapterTitleNumber": 1,
+    "chapters": "",
+    "destination": "",
+    "destinationAuto": "",
+    "destinationUniquenessSuffix": "",
+    "globalTags": "",
+    "linkFiles": false,
+    "nextSegmentUID": "",
+    "previousSegmentUID": "",
+    "segmentInfo": "",
+    "segmentUIDs": "",
+    "splitMaxFiles": 1,
+    "splitMode": 0,
+    "splitOptions": "",
+    "stopAfterVideoEnds": false,
+    "title": "",
+    "webmMode": false
+  },
+  "input": {
+    "attachments": {
+      "numberOfEntries": 0
+    },
+    "files": {
+      "0": {
+        "additionalPart": false,
+        "additionalParts": {
+          "numberOfEntries": 0
+        },
+        "appended": false,
+        "appendedFiles": {
+          "numberOfEntries": 0
+        },
+        "appendedTo": 0,
+        "attachedFiles": {
+          "numberOfEntries": 0
+        },
+        "fileName": "${TMP}/3D.Movie.mkv",
+        "isPlaylist": false,
+        "objectID": "<obj0>",
+        "playlistChapters": 0,
+        "playlistDuration": 0,
+        "playlistFiles": [],
+        "playlistSize": 0,
+        "probeRangePercentage": 0.3,
+        "properties": {
+          "container_type": 17,
+          "is_providing_timestamps": true
+        },
+        "tracks": {
+          "0": {
+            "aacIsSBR": 0,
+            "aacSbrWasDetected": false,
+            "additionalOptions": "",
+            "appendedTo": 0,
+            "appendedTracks": [],
+            "aspectRatio": "",
+            "attachmentDescription": "",
+            "audioEmphasis": 18446744073709551615,
+            "bitsPerColorChannel": "10",
+            "cbSubsampling": "",
+            "characterSet": "",
+            "chromaSiting": "1,1",
+            "chromaSubsampling": "",
+            "chromaticityCoordinates": "",
+            "codec": "AVC/H.264/MPEG-4p10",
+            "colorMatrixCoefficients": "1",
+            "colorPrimaries": "1",
+            "colorRange": "1",
+            "commentaryFlag": false,
+            "commentaryFlagWasSet": false,
+            "compression": 0,
+            "cropping": "",
+            "cues": 0,
+            "defaultDuration": "",
+            "defaultTrackFlag": true,
+            "defaultTrackFlagWasSet": true,
+            "delay": "",
+            "displayHeight": "1080",
+            "displayWidth": "1920",
+            "fixBitstreamTimingInfo": false,
+            "forcedTrackFlag": 0,
+            "forcedTrackFlagWasSet": false,
+            "hearingImpairedFlag": false,
+            "hearingImpairedFlagWasSet": false,
+            "id": 0,
+            "language": "und",
+            "maximumContentLight": "",
+            "maximumFrameLight": "",
+            "maximumLuminance": "1000",
+            "minimumLuminance": "0.005",
+            "muxThis": true,
+            "name": "",
+            "nameWasPresent": false,
+            "objectID": "<obj1>",
+            "originalFlag": false,
+            "originalFlagWasSet": false,
+            "pitchRotation": "",
+            "projectionSpecificData": "",
+            "projectionType": "",
+            "properties": {
+              "chroma_siting": "1,1",
+              "color_bits_per_channel": 10,
+              "color_matrix_coefficients": 1,
+              "color_primaries": 1,
+              "color_range": 1,
+              "color_transfer_characteristics": 1,
+              "display_dimensions": "1920x1080",
+              "language": "und",
+              "max_luminance": 1000.0,
+              "min_luminance": 0.005,
+              "pixel_dimensions": "1920x1080",
+              "stereo_mode": 1
+            },
+            "reduceAudioToCore": false,
+            "removeDialogNormalizationGain": false,
+            "rollRotation": "",
+            "setAspectRatio": false,
+            "size": 0,
+            "stereoscopy": 2,
+            "stretchBy": "",
+            "tags": "",
+            "textDescriptionsFlag": false,
+            "textDescriptionsFlagWasSet": false,
+            "timestamps": "",
+            "trackEnabledFlag": 1,
+            "trackEnabledFlagWasSet": true,
+            "transferCharacteristics": "1",
+            "type": 1,
+            "visualImpairedFlag": false,
+            "visualImpairedFlagWasSet": false,
+            "whiteColorCoordinates": "",
+            "yawRotation": ""
+          },
+          "numberOfEntries": 1
+        },
+        "type": 17
+      },
+      "numberOfEntries": 1
+    },
+    "firstInputFileName": "",
+    "trackOrder": [
+      "<obj1>"
+    ]
+  }
+}

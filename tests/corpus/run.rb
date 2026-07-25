@@ -38,8 +38,14 @@ class Case
 
   def seam    = @meta["seam"]
   def profile = @meta["profile"] || "default.ini"
+  def inputs  = @meta["inputs"] || []
 
-  def golden_file = File.join(@dir, "expected.argv")
+  GOLDEN_NAMES = {
+    "a-argv"     => "expected.argv",
+    "b-defaults" => "expected.mtxcfg",
+  }.freeze
+
+  def golden_file = File.join(@dir, GOLDEN_NAMES.fetch(seam))
   def golden?     = File.exist?(golden_file)
   def golden      = File.read(golden_file)
 end
@@ -57,29 +63,128 @@ def normalise(text, case_dir, tmp_dir)
     .gsub(File::ALT_SEPARATOR || "\\", "/")
 end
 
+# objectID and trackOrder hold raw pointer values cast to qulonglong
+# (merge/mux_config.cpp:519-521), so they differ between runs of the same
+# binary on the same input and must be tokenised before comparison.
+#
+# Done structurally rather than with regexes over the serialised text: the
+# values move around as soon as the JSON is pretty-printed, and a normaliser
+# that silently stops matching would let real differences through.
+#
+# The tokens must preserve *identity*, not merely hide the numbers. Replacing
+# every id with the same placeholder would make trackOrder read as
+# ["<id>", "<id>", ...], and a reordering -- which is exactly the kind of
+# regression worth catching -- would compare equal. So each distinct pointer
+# gets a stable token assigned in document order, and trackOrder is rewritten
+# through the same table.
+def tokenise_ids(node)
+  ids = {}
+
+  assign = lambda do |value|
+    ids[value] ||= "<obj#{ids.size}>"
+  end
+
+  # First pass: number the objects in the order they are defined.
+  collect = lambda do |n|
+    case n
+    when Hash  then n.each { |key, value| key == "objectID" ? assign.call(value) : collect.call(value) }
+    when Array then n.each { |value| collect.call(value) }
+    end
+  end
+  collect.call(node)
+
+  rewrite = lambda do |n, in_track_order|
+    case n
+    when Hash
+      n.each_with_object({}) do |(key, value), out|
+        out[key] = if key == "objectID"
+                     ids.fetch(value, "<unknown>")
+                   else
+                     rewrite.call(value, key == "trackOrder")
+                   end
+      end
+    when Array
+      n.map { |value| in_track_order && value.is_a?(Integer) ? ids.fetch(value, "<unknown>") : rewrite.call(value, false) }
+    else
+      n
+    end
+  end
+
+  rewrite.call(node, false)
+end
+
+NOISE = /^(Cache::|FileIdentifier::|language derivation|potential matches|derived language|testing for|saveTextToFile|mkvmerge identification)/
+
+def base_env(kase, tmp_dir)
+  {
+    # Hermeticity: the configuration file and every QStandardPaths location
+    # must live inside this run, or cases contaminate each other.
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", kase.profile),
+    "MTXCORE_TEST_MODE"          => "1",
+    "HOME"                       => tmp_dir,
+  }
+end
+
+# Seam A: a saved configuration in, a mkvmerge command line out.
+def run_argv(kase, bin, tmp_dir, opts)
+  config = File.join(tmp_dir, "input.mtxcfg")
+  File.write(config, expand(File.read(File.join(kase.dir, "input.mtxcfg")), kase.dir, tmp_dir))
+
+  [ base_env(kase, tmp_dir), [ bin, "argv", config ] ]
+end
+
+# Seam B: canned identification output plus preferences in, the state that
+# Track::setDefaults*() produces out.
+#
+# Identification is made hermetic by beating the real mkvmerge to the punch:
+# Settings::exeWithPath() checks "mkvmerge" relative to the working directory
+# before it checks <applicationDirPath>/../mkvmerge, so a fake dropped into the
+# run's working directory wins. It then returns that bare relative name, which
+# QProcess resolves through PATH -- hence both cwd and PATH below.
+def run_defaults(kase, bin, tmp_dir, opts)
+  fake = File.join(tmp_dir, "mkvmerge")
+  FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), fake)
+  FileUtils.chmod(0o755, fake)
+
+  inputs = kase.inputs.map do |name|
+    path = File.join(tmp_dir, name)
+    FileUtils.touch(path)     # never read; the fake answers for it
+    path
+  end
+
+  env = base_env(kase, tmp_dir).merge(
+    "MTXCORE_FAKE_CASE_DIR" => kase.dir,
+    "PATH"                  => "#{tmp_dir}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
+  )
+
+  [ env, [ bin, "build", File.join(tmp_dir, "out.mtxcfg"), *inputs ], chdir: tmp_dir ]
+end
+
 def run_case(kase, bin, opts)
   Dir.mktmpdir("mtx-corpus-") do |tmp_dir|
-    config = File.join(tmp_dir, "input.mtxcfg")
-    File.write(config, expand(File.read(File.join(kase.dir, "input.mtxcfg")), kase.dir, tmp_dir))
+    env, cmd, spawn_opts =
+      case kase.seam
+      when "a-argv"     then run_argv(kase, bin, tmp_dir, opts)
+      when "b-defaults" then run_defaults(kase, bin, tmp_dir, opts)
+      else return [ :error, "unknown seam #{kase.seam.inspect}" ]
+      end
 
-    env = {
-      # Hermeticity: the configuration file and every QStandardPaths location
-      # must live inside this run, or cases contaminate each other.
-      "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", kase.profile),
-      "MTXCORE_TEST_MODE"          => "1",
-      "HOME"                       => tmp_dir,
-    }
-
-    cmd = [ bin, "argv", config ]
     puts "  $ #{cmd.join(' ')}" if opts[:verbose]
 
-    stdout, stderr, status = Open3.capture3(env, *cmd)
+    stdout, stderr, status = Open3.capture3(env, *cmd, **(spawn_opts || {}))
 
     unless status.success?
-      return [ :error, "exit status #{status.exitstatus}\n#{stderr.lines.reject { |l| l =~ /^(Cache::|FileIdentifier::|language derivation|potential matches|derived language|testing for|saveTextToFile)/ }.join}" ]
+      return [ :error, "exit status #{status.exitstatus}\n#{stderr.lines.reject { |l| l =~ NOISE }.join}" ]
     end
 
-    actual = normalise(stdout, kase.dir, tmp_dir)
+    raw = kase.seam == "b-defaults" ? File.read(File.join(tmp_dir, "out.mtxcfg")) : stdout
+
+    # A .mtxcfg is a single line of JSON. Left as-is, any difference renders as
+    # one unreadable multi-kilobyte line, which defeats the point of reviewing
+    # goldens. Pretty-print so diffs are line-oriented.
+    raw = JSON.pretty_generate(tokenise_ids(JSON.parse(raw))) << "\n" if kase.seam == "b-defaults"
+
+    actual = normalise(raw, kase.dir, tmp_dir)
 
     if !kase.golden? || opts[:update]
       return [ :missing, actual ] if !kase.golden? && !opts[:create] && !opts[:update]

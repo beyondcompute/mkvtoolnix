@@ -1,0 +1,60 @@
+#!/usr/bin/env ruby
+
+# A stand-in for mkvmerge, used by the corpus so that identification is
+# hermetic: no media files, no codec parsing, no dependence on which mkvmerge
+# happens to be on the machine.
+#
+# Util::FileIdentifier locates the real binary through
+# Settings::exeWithPath("mkvmerge"), which checks, in order:
+#
+#   1. "mkvmerge" relative to the working directory   <-- we win here
+#   2. <applicationDirPath>/mkvmerge
+#   3. <applicationDirPath>/../mkvmerge               <-- the real one
+#   4. QStandardPaths::findExecutable("mkvmerge")     <-- PATH
+#
+# There is no preference for the executable's path, so the driver copies this
+# script to <tmp>/mkvmerge and runs the core with <tmp> as its working
+# directory. That beats the real binary to the punch without any C++ changes.
+#
+# Canned output is looked up as <case dir>/identify/<basename>.json.
+# MTXCORE_FAKE_CASE_DIR says where the case lives.
+
+require "json"
+
+case_dir = ENV["MTXCORE_FAKE_CASE_DIR"]
+
+if !case_dir || case_dir.empty?
+  warn "fake-mkvmerge: MTXCORE_FAKE_CASE_DIR is not set"
+  exit 2
+end
+
+# Util::Process::execute defaults to useTempFile, so the real invocation is
+# "mkvmerge @/tmp/MKVToolNix-process-XXXXXX.json", where the file holds a JSON
+# array of the actual arguments. Accept both that and plain argv.
+args =
+  if (ARGV.size == 1) && ARGV[0].start_with?("@")
+    JSON.parse(File.read(ARGV[0][1..]))
+  else
+    ARGV
+  end
+
+# The identified file is the argument after --identify; every other option
+# (--output-charset, --identification-format, --probe-range-percentage, ...)
+# is irrelevant to a canned response.
+index = args.index("--identify")
+
+if !index || !args[index + 1]
+  warn "fake-mkvmerge: no --identify argument in #{args.inspect}"
+  exit 2
+end
+
+wanted = File.basename(args[index + 1])
+json   = File.join(case_dir, "identify", "#{wanted}.json")
+
+unless File.exist?(json)
+  warn "fake-mkvmerge: no canned identification for #{wanted} (looked for #{json})"
+  exit 2
+end
+
+print File.read(json)
+exit 0

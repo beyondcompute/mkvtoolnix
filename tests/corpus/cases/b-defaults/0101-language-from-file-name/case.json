@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Der.Film.2019.ger.srt"
+  ],
+  "description": "Container reports no usable language, so it must be derived from the file name (setDefaultsLanguage)."
+}

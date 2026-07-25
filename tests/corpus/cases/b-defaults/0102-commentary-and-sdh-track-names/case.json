@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Movie.mkv"
+  ],
+  "description": "Track names that the commentary / hearing-impaired heuristics must recognise (setDefaultsCommentaryFlag, setDefaultsHearingImpairedFlag)."
+}

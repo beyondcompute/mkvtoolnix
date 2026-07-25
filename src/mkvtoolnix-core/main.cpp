@@ -41,7 +41,10 @@ addFile(Merge::MuxConfig &config,
   Util::FileIdentifier identifier{fileName};
 
   if (!identifier.identify()) {
-    std::fprintf(stderr, "error: could not identify %s\n", to_utf8(fileName).c_str());
+    std::fprintf(stderr, "error: could not identify %s: %s: %s\n",
+                 to_utf8(fileName).c_str(),
+                 to_utf8(identifier.errorTitle()).c_str(),
+                 to_utf8(identifier.errorText()).c_str());
     return false;
   }
 

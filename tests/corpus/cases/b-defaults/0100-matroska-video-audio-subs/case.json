@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Show.S01E01.mkv"
+  ],
+  "description": "A typical Matroska file: three track types with languages already present. Exercises setDefaultsBasics and the per-type enable policy."
+}

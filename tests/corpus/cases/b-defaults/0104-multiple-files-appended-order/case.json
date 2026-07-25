@@ -1,0 +1,9 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Part.1.eng.mkv",
+    "Part.2.eng.mkv"
+  ],
+  "description": "Two source files identified in one go; checks per-file track numbering and ordering."
+}

@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "3D.Movie.mkv"
+  ],
+  "description": "Colour metadata and stereoscopy, which setDefaultsColor and setDefaultsDisplayDimensions read out of the container."
+}

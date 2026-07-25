@@ -31,26 +31,40 @@ goldens), `--update` (overwrite existing ones — always review the diff).
 
 ## The contract
 
-An implementation under test must accept:
+An implementation under test must accept two commands. Diagnostics go to
+stderr and are ignored; a non-zero exit status fails the case.
 
 ```
-<bin> argv <file.mtxcfg>
+<bin> argv  <file.mtxcfg>
 ```
 
-and print, to stdout, one mkvmerge option per line, in order, with no
-shell quoting applied. Diagnostics go to stderr and are ignored. A non-zero
-exit status fails the case.
+Print to stdout one mkvmerge option per line, in order, with no shell quoting
+applied.
+
+```
+<bin> build <out.mtxcfg> <input>...
+```
+
+Identify each input, apply the defaults engine, and write the resulting
+configuration to `<out.mtxcfg>`. Identification must go through an executable
+named `mkvmerge` resolved from the working directory or `PATH`, so the corpus
+can substitute its own.
 
 ## Layout
 
 ```
 tests/corpus/
   profiles/default.ini            preferences; an input, version-pinned
-  cases/<seam>/<nnnn-name>/
+  fake-mkvmerge                   stand-in used by seam B
+  cases/a-argv/<nnnn-name>/
     case.json                     {"seam", "profile", "description"}
     input.mtxcfg                  the fixture
     expected.argv                 the golden
     *.srt                         referenced media, if any
+  cases/b-defaults/<nnnn-name>/
+    case.json                     ... plus "inputs": [file names]
+    identify/<basename>.json      canned identification, one per input
+    expected.mtxcfg               the golden
 ```
 
 ## Placeholders and normalisation
@@ -66,10 +80,22 @@ way out:
 
 Path separators are normalised to `/`.
 
-**Not yet needed, but required as soon as a seam compares `.mtxcfg` content
-rather than argv:** `objectID` and `trackOrder` hold raw pointer values cast to
-`qulonglong` (`merge/mux_config.cpp:519-521`) and therefore differ between runs
-of the same binary on the same input. They must be tokenised before comparison.
+Seam B compares `.mtxcfg` content, where two further things need handling:
+
+- **Object identity.** `objectID` and `trackOrder` hold raw pointer values cast
+  to `qulonglong` (`merge/mux_config.cpp:519-521`) and differ between runs of
+  the same binary on the same input. Each distinct pointer is replaced by a
+  token assigned in document order (`<obj0>`, `<obj1>`, …) and `trackOrder` is
+  rewritten through the same table. Using one shared placeholder would be
+  wrong: `trackOrder` would read as `["<id>", "<id>", …]` and a reordering —
+  exactly the regression worth catching — would compare equal.
+- **Readability.** A `.mtxcfg` is a single line of JSON, so any difference would
+  render as one unreadable multi-kilobyte line. Goldens are pretty-printed so
+  diffs are line-oriented and reviewable.
+
+Both are done structurally, on the parsed document, not with regexes over the
+serialised text — a text normaliser stops matching the moment the formatting
+changes, and would then silently let real differences through.
 
 ## Hermeticity
 
@@ -86,9 +112,10 @@ cases can contaminate each other.
 ## Adding a case
 
 1. Create the directory and a `case.json`.
-2. Produce an `input.mtxcfg` — either save one from the GUI, or build one with
-   `mkvtoolnix-core build`, then replace absolute paths with `${CASE_DIR}` /
-   `${TMP}`.
+2. For seam A, produce an `input.mtxcfg` — either save one from the GUI, or
+   build one with `mkvtoolnix-core build`, then replace absolute paths with
+   `${CASE_DIR}` / `${TMP}`. For seam B, list `inputs` in `case.json` and drop
+   the canned `mkvmerge -J` output into `identify/`.
 3. `./tests/corpus/run.rb --create`.
 4. **Read the generated golden.** A recorded golden is only as good as the
    review it got; an unreviewed one just enshrines whatever happened. The
@@ -96,16 +123,36 @@ cases can contaminate each other.
    way — the value was out of range and the command line silently contained
    the marker string `PROGRAM EROR` instead of failing.
 
-## Status
+## Seams
 
-Seam A (`.mtxcfg` + preferences → mkvmerge argv) only, 8 cases. Still to come:
+**A — `.mtxcfg` + preferences → mkvmerge argv.** 8 cases. Golden is
+`expected.argv`.
+
+**B — canned identification + preferences → post-`setDefaults()` state.**
+5 cases. Golden is `expected.mtxcfg`. This pins the defaults engine
+(`merge/track.cpp:147-342`): language derivation from file names, BCP 47
+normalisation, the commentary and hearing-impaired name heuristics, colour
+metadata, and the per-type enable policy.
+
+Identification is hermetic — no media files are needed. `case.json` lists
+`inputs`, and `identify/<basename>.json` holds the canned response, so a case
+is a JSON document plus a profile. That makes cases cheap to write and cheap to
+harvest in bulk from `mkvmerge -J` output.
+
+`fake-mkvmerge` stands in for the real binary. There is no preference for the
+executable's path — `Settings::actualMkvmergeExe()` is hardcoded to
+`exeWithPath("mkvmerge")` — so the driver wins the search another way: the
+first thing `exeWithPath` checks is `"mkvmerge"` relative to the working
+directory, ahead of `<applicationDirPath>/../mkvmerge`, which is the real
+binary. It then returns that bare relative name, which QProcess resolves
+through `PATH`. The driver therefore sets **both** the working directory and
+`PATH` to the run's temporary directory. No C++ changes were needed.
+
+### Still to come
 
 - **Seam A′** — `load → save → load → save` stability, and loading `.mtxcfg`
   files written by older versions (exercises `fixOlderVersions`).
-- **Seam B** — canned `mkvmerge --identification-format json` output plus
-  preferences → post-`setDefaults()` state. This is the one that pins the
-  defaults engine (`merge/track.cpp:147-342`), the highest-value logic in the
-  GUI. It needs no media files, so it can be harvested cheaply and in bulk.
 - **Seam C** — structure operations. Cannot be characterised, because no
   headless implementation exists yet; validate differentially against Seam A.
-- **Seam D** — job lifecycle, driven by a scripted fake mkvmerge.
+- **Seam D** — job lifecycle. `fake-mkvmerge` is the right place to add a
+  scripted `#GUI#progress` / `#GUI#warning` stream.
