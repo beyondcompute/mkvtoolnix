@@ -428,7 +428,7 @@
       },
       "numberOfEntries": 1
     },
-    "firstInputFileName": "",
+    "firstInputFileName": "${TMP}/With.Extras.mkv",
     "trackOrder": [
       "<obj2>",
       "<obj3>",

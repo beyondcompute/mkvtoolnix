@@ -152,7 +152,7 @@
       },
       "numberOfEntries": 1
     },
-    "firstInputFileName": "",
+    "firstInputFileName": "${TMP}/3D.Movie.mkv",
     "trackOrder": [
       "<obj1>"
     ]

@@ -442,7 +442,7 @@
       },
       "numberOfEntries": 1
     },
-    "firstInputFileName": "",
+    "firstInputFileName": "${TMP}/Show.S01E01.mkv",
     "trackOrder": [
       "<obj1>",
       "<obj2>",

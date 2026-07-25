@@ -166,6 +166,12 @@ addFilesAndTracks(Merge::MuxConfig &config,
     previouslyAdded      = file.get();
     previousSequenceData = sequenceData;
   }
+
+  // Tab::addOrAppendIdentifiedFiles() (merge/input.cpp:1600) sets this once, on
+  // the first batch. It feeds the automatic destination name, so a front-end
+  // that skips it produces a configuration the GUI would not.
+  if (config.m_firstInputFileName.isEmpty())
+    config.m_firstInputFileName = config.determineFirstInputFileName(files);
 }
 
 }

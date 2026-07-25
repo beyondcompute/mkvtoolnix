@@ -141,7 +141,7 @@
       },
       "numberOfEntries": 1
     },
-    "firstInputFileName": "",
+    "firstInputFileName": "${TMP}/Der.Film.2019.ger.srt",
     "trackOrder": [
       "<obj1>"
     ]

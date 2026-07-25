@@ -1,0 +1,9 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Show.eng.wav",
+    "Show.ger.srt"
+  ],
+  "description": "The one case verified against the real GUI. A WAV and an SRT were added to mkvtoolnix-gui v98.0.6 by hand, the configuration saved, and every field compared: identification, the defaults engine, BCP 47 normalisation (eng->en, ger->de), sort-by-type ordering and firstInputFileName all matched exactly. Only destination/destinationAuto differed, because Tab::setOutputFileNameMaybe() is still GUI-only (Phase 5). Its identify/ JSON is real mkvmerge output rather than hand-written, so unlike the other seam B cases it cannot be testing a property name that does not exist."
+}

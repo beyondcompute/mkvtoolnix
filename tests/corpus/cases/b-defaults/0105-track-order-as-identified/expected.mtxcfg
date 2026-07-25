@@ -290,7 +290,7 @@
       },
       "numberOfEntries": 1
     },
-    "firstInputFileName": "",
+    "firstInputFileName": "${TMP}/Odd.Order.mkv",
     "trackOrder": [
       "<obj3>",
       "<obj2>",

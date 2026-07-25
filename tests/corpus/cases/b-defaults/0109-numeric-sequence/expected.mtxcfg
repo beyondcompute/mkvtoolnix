@@ -578,7 +578,7 @@
       },
       "numberOfEntries": 1
     },
-    "firstInputFileName": "",
+    "firstInputFileName": "${TMP}/Clip.001.mkv",
     "trackOrder": [
       "<obj7>",
       "<obj8>"

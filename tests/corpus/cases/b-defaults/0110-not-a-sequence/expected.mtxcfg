@@ -394,7 +394,7 @@
       },
       "numberOfEntries": 2
     },
-    "firstInputFileName": "",
+    "firstInputFileName": "${TMP}/Alpha.mkv",
     "trackOrder": [
       "<obj1>",
       "<obj4>",

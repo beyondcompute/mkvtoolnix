@@ -367,7 +367,7 @@
       },
       "numberOfEntries": 1
     },
-    "firstInputFileName": "",
+    "firstInputFileName": "${TMP}/Movie.mkv",
     "trackOrder": [
       "<obj1>",
       "<obj2>",

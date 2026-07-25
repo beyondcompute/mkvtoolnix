@@ -90,6 +90,7 @@ concentrated), this is why the rebase cost of touching the GUI is low.
 | 13 | **The headless link closure is 22 objects and 5 stubs — measured** | The plan's riskiest assumption holds |
 | 14 | **Phase 0 done: the headless binary muxes end to end** | Approach proven; found 1 real bug + 2 corpus requirements |
 | 15 | Seam A is faithful to the GUI; the add-files path is not | Phase 3 cannot be skipped |
+| 16 | **The headless add-files path now matches the real GUI exactly**, bar the destination policy | Seam B is validated, not just self-consistent |
 
 ---
 
@@ -729,6 +730,54 @@ Two smaller things fell out of the same check:
   calls the defaults engine (`util/file_identifier.cpp:97`), so a second
   `setDefaults()` pass silently undoes it — a trap for any front-end author who
   assumes identification returns raw data.
+
+### Finding 16 — validated against the real GUI
+
+Findings 13 and 14 were measured against the code. This one is measured against
+the running application, which is the only thing that settles whether the
+headless reimplementation is faithful rather than merely self-consistent.
+
+**Method.** The Qt GUI runs headless: `QT_QPA_PLATFORM=offscreen` plus the
+existing `--multiplex` argument drives the genuine path —
+`FileIdentificationWorker` → `Tab::addOrAppendIdentifiedFiles()` →
+`SourceFileModel`. For this check the GUI was driven by hand instead: a WAV and
+an SRT added to MKVToolNix GUI v98.0.6, the configuration saved, and every field
+compared against `mkvtoolnix-core build` on the same two files.
+
+Deliberately chosen inputs: two *different* track types, so ordering is
+discriminating rather than incidental, and names carrying language codes
+(`Show.eng.wav`, `Show.ger.srt`) so derivation is exercised.
+
+**Result — everything matched except one field:**
+
+| | |
+|---|---|
+| identification parsing | identical |
+| the whole defaults engine, every track field | identical |
+| BCP 47 normalisation (`eng`→`en`, `ger`→`de`) | identical |
+| sort-by-type ordering (audio ahead of subtitles) | identical |
+| `firstInputFileName` | identical after being implemented — it was missing |
+| the `objectID` graph and serialisation | identical |
+| **`destination` / `destinationAuto`** | **GUI `Show.eng.mka`, core empty** |
+
+The one divergence is `Tab::setOutputFileNameMaybe()` — the automatic
+destination policy — which is Phase 5 work and known to be GUI-only. The
+extension it picks (`.mka`, audio-only) comes from
+`suggestOutputFileNameExtension()`, in the same block.
+
+One thing this exposed that reading could not: `firstInputFileName` is set by
+`Tab` (`merge/input.cpp:1600`), not by the model, and was simply absent from the
+headless path. It feeds the automatic destination name.
+
+**Caveat.** This validates the add-files path for one input pair. Removal,
+reordering and the drag-and-drop legality rules have no CLI surface, so they
+remain unvalidated against the GUI; the offscreen harness described above is
+what would extend this to them.
+
+Corpus case `b-defaults/0111-validated-against-the-gui` pins this scenario, and
+is the only case whose canned identification JSON is real `mkvmerge -J` output
+rather than hand-written — so it is also the only one that cannot be silently
+testing a property name that does not exist.
 
 ## 5. Decoupling state by tool
 
