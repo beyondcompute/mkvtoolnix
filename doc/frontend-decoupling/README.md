@@ -3,10 +3,21 @@
 Research notes for supporting alternative MKVToolNix frontends (a TUI first, other GUI
 toolkits later) alongside the existing Qt GUI.
 
-Companion document: [plan.md](plan.md) — the phased implementation plan.
+Companion documents:
 
-Status: **research complete; Phase 0 spike built and passing** (finding 14). All line references are against
-`release-98.0` + 6 local commits (`7053e4259`).
+- [plan.md](plan.md) — the phased implementation plan, and the upstream policy it rests on
+- [testing.md](testing.md) — what each test mechanism can and cannot establish, and where
+  green runs have already misled
+- [learnings.md](learnings.md) — the transferable lessons, including several that correct
+  a belief stated confidently earlier in this document
+
+Status: **Phase 0 complete; the merge tree operations are implemented headlessly and
+validated against the real Qt models.** `mkvtoolnix-core` identifies files, applies the
+defaults engine, builds a configuration and produces a mkvmerge command line
+byte-identically to the GUI. Not started: the job queue, the remaining `Tab` policy, the
+RPC layer, and any front-end at all.
+
+Line references are against `release-98.0` + local commits.
 
 ---
 
@@ -26,10 +37,22 @@ first, potentially a non-Qt graphical frontend later — while:
 protocol rather than a C++ library API. A C++-only frontend could link directly, but it
 would close the door on Rust/Go/web frontends without a later redesign.
 
-**Staying near upstream matters more than architectural purity.** Upstream is actively
-maintained. Any change that rewrites large parts of files upstream also edits creates
-permanent rebase cost. Small, additive, individually-justifiable changes are strongly
-preferred — ideally ones upstream might even accept.
+**The relationship with upstream is one-directional, and that decides more than it
+looks.** The requirement is to keep *receiving* upstream's work cheaply. It is **not**
+assumed that upstream wants this research, and no part of the plan may depend on their
+accepting it.
+
+That asymmetry has a concrete consequence. Where logic must exist both in the GUI and
+headlessly, the instinct is to extract a shared unit and have both call it. But consider
+what happens when upstream changes such a function: with a shared unit their change lands
+in a file that now calls ours — a conflict — *and* the behavioural change still has to be
+ported by hand. Keeping a separate copy gets a clean merge and the same hand-port. The
+manual work is identical; only the conflicts differ.
+
+So this fork **deliberately duplicates** the logic it needs, keeps upstream's files
+untouched, and pays for that with a test that detects drift
+(`tests/corpus/differential.rb`). Duplication is only dangerous when nothing notices it
+diverging. See §6.13, and `testing.md`.
 
 **The existing Qt GUI is not being replaced.** It stays the reference implementation and
 the primary frontend. Anything extracted must keep working from it.
@@ -1006,6 +1029,36 @@ per type. `src/common/property_element.h` already provides the schema, so it is 
 just comparable in size to everything else on this list combined.
 
 ---
+
+### 6.13 Deduplicating the mirrored logic into a shared unit
+
+**Rejected, after initially recommending it.** `Core::addFilesAndTracks()`,
+`removeFiles()`, `moveFilesUpOrDown()` and `canDropTracks()` each duplicate logic
+that also exists inside `SourceFileModel`/`TrackModel`. The obvious cleanup is a
+shared headless unit in `src/mkvtoolnix-gui/merge/` that both call.
+
+The argument against is the asymmetry in §2. When upstream changes
+`addFilesAndTracks()`:
+
+- **shared unit:** their change lands in a file that now calls ours → **conflict**,
+  and the behavioural change still needs porting into the shared function by hand;
+- **duplicate:** their change lands cleanly → **no conflict** — and the change needs
+  porting into our copy by hand.
+
+The hand-port is identical. A shared unit buys single-source-of-truth *within our
+tree*, which is illusory here: the GUI is upstream's code and the core is ours, so
+nothing is genuinely unified unless we rewrite their models outright.
+
+The earlier recommendation assumed we would upstream this work. Once that assumption
+is dropped, duplication is correct — **provided drift is detected**, which is what
+`tests/corpus/differential.rb` is for. The copies are deliberately kept
+mirror-shaped, with each function naming the model function it mirrors, so that
+porting an upstream change stays mechanical.
+
+Consequence for rebasing: after `git rebase upstream/main`, run
+`rake tests:corpus` **and** `rake tests:differential`. The first says whether
+behaviour we characterised moved; the second says whether the models diverged from
+our mirrors.
 
 ## 7. Open risks and unknowns
 

@@ -1,7 +1,8 @@
 # Implementation plan — decoupling logic from the Qt GUI
 
 Companion document: [README.md](README.md) — goal, considerations and the full research
-findings this plan is built on.
+findings this plan is built on. See also [testing.md](testing.md) and
+[learnings.md](learnings.md).
 
 Status: **Phase 0 complete; Phases 1-6 not started.** Line references are against `release-98.0` + 6 local
 commits (`7053e4259`).
@@ -42,6 +43,23 @@ upstream actively develops are exactly the parts we don't touch.
 globals (`src/merge/output_control.h:122-186`), ~130 file-scope statics, `mxerror()` → `exit()`
 (`src/common/common.cpp:102-115`), globals leaking into 28 files of `src/input`/`src/output`.
 Keep the subprocess boundary — the GUI already uses it and it's a fine contract.
+
+## The upstream relationship
+
+The requirement is to keep **receiving** upstream's work cheaply. It is not assumed that
+upstream wants any of this back, and nothing here depends on their accepting it.
+
+That rules out the tidy-looking move of extracting shared units from files upstream
+maintains: it buys conflicts without reducing the hand-porting that an upstream behaviour
+change requires either way. This fork therefore duplicates the logic it needs, leaves
+upstream's files alone, and detects drift with a test instead
+(`tests/corpus/differential.rb`).
+
+**After every rebase onto upstream, run both `rake tests:corpus` and
+`rake tests:differential`.** The first says whether characterised behaviour moved; the
+second says whether the Qt item models diverged from the headless mirrors of them.
+
+Rationale in `README.md` §2 and §6.13; the testing side in `testing.md`.
 
 ## Approach
 
