@@ -22,6 +22,7 @@
 #include <cstdio>
 
 #include "common/qt.h"
+#include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
@@ -55,14 +56,12 @@ applyAddedFileSettings(Merge::SourceFile &file) {
 // not reproduced here, so a configuration built by this function can differ
 // from one the GUI would build for the same inputs:
 //
-//   * sorting files and tracks by type on insertion
-//     (Settings::m_mergeSortFilesTracksByTypeWhenAdding, default true)
 //   * reconstructing file.001/file.002 sequences into appended files
 //     (Settings::m_mergeReconstructSequencesWhenAdding, default true)
 //
-// Both belong to the tree ownership that has to move out of
-// SourceFileModel/TrackModel before an alternative front-end can be faithful.
-// Until then, corpus seam B pins this function's behaviour, not the GUI's.
+// Sorting by type is now reproduced; see Core::addFilesAndTracks(). Sequence
+// reconstruction is not, because it needs the append machinery that still lives
+// in SourceFileModel.
 static bool
 addFile(Merge::MuxConfig &config,
         QString const &fileName) {
@@ -79,11 +78,7 @@ addFile(Merge::MuxConfig &config,
   auto sourceFile = identifier.file();
 
   applyAddedFileSettings(*sourceFile);
-
-  for (auto const &track : sourceFile->m_tracks)
-    config.m_tracks << track.get();
-
-  config.m_files << sourceFile;
+  Core::addFilesAndTracks(config, { sourceFile });
 
   return true;
 }

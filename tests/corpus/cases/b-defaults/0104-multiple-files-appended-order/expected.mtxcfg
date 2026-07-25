@@ -397,8 +397,8 @@
     "firstInputFileName": "",
     "trackOrder": [
       "<obj1>",
-      "<obj2>",
       "<obj4>",
+      "<obj2>",
       "<obj5>"
     ]
   }

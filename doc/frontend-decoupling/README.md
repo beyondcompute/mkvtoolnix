@@ -692,9 +692,19 @@ produce identical command lines. Nothing is reimplemented.
 through `Tab::addOrAppendIdentifiedFiles()` (`merge/input.cpp:1574`) and
 `SourceFileModel::addFilesAndTracks()` (`merge/source_file_model.cpp:342`), and
 two of those steps live in the Qt item models — sorting by type on insertion
-and sequence reconstruction, both defaulting to **on**. A headless caller
-reproduces neither, so it can build a different configuration than the GUI
-would for the same inputs.
+and sequence reconstruction, both defaulting to **on**.
+
+Sorting by type has since been reimplemented headlessly as
+`Core::addFilesAndTracks()` (`src/mkvtoolnix-core/file_adder.cpp`), the first
+slice of Phase 3. It is a stable insertion sort on a type priority — video,
+audio, subtitles, everything else — applied to both the file list and the track
+list. Sequence reconstruction is still outstanding, because it needs the append
+machinery that remains `SourceFileModel`'s.
+
+Note the reimplementation is currently core-only: the GUI still runs its own
+copy inside the models. That is duplication, and unifying the two is the
+follow-up — but doing it the other way round, changing the GUI first, would
+have meant refactoring code the corpus does not yet cover.
 
 This is finding 6 showing up in practice: the item models do not merely display
 the tree, they own operations on it, and those operations are part of the

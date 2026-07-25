@@ -175,22 +175,23 @@ between a fixture and a comfortable illusion.
 
 ### Known divergence in seam B
 
-Seam B currently pins **mkvtoolnix-core's** add-files behaviour, not the GUI's.
-The GUI's path is `Tab::addOrAppendIdentifiedFiles()` (`merge/input.cpp:1574`)
-followed by `SourceFileModel::addFilesAndTracks()`
-(`merge/source_file_model.cpp:342`), and two steps of it live in the Qt item
-models rather than in the domain layer:
+The GUI's add-files path is `Tab::addOrAppendIdentifiedFiles()`
+(`merge/input.cpp:1574`) followed by `SourceFileModel::addFilesAndTracks()`
+(`merge/source_file_model.cpp:342`). Two steps of it live in the Qt item models
+rather than in the domain layer:
 
-| step | preference | default |
-|---|---|---|
-| sort files and tracks by type on insertion | `m_mergeSortFilesTracksByTypeWhenAdding` | `true` |
-| reconstruct `file.001`/`file.002` sequences into appended files | `m_mergeReconstructSequencesWhenAdding` | `true` |
+| step | preference | default | reproduced? |
+|---|---|---|---|
+| sort files and tracks by type on insertion | `m_mergeSortFilesTracksByTypeWhenAdding` | `true` | **yes** — `Core::addFilesAndTracks()` |
+| reconstruct `file.001`/`file.002` sequences into appended files | `m_mergeReconstructSequencesWhenAdding` | `true` | not yet |
 
-Case `b-defaults/0105-track-order-as-identified` exists to keep this visible:
-it feeds tracks in subtitles/audio/video order, and its golden records the
-order the core produces. When the tree ownership moves out of
-`SourceFileModel`/`TrackModel`, that golden **must** change — and the corpus
-will say so.
+Case `b-defaults/0105-track-order-as-identified` tracks the first of those. It
+was written while sorting was still missing, recorded plain identification
+order, and flipped to video/audio/subtitles the moment the behaviour landed —
+which is exactly what a characterisation corpus is for.
+
+Sequence reconstruction remains outstanding: it needs the append machinery,
+which is still `SourceFileModel`'s.
 
 A third step, `Tab::setDefaultsFromSettingsForAddedFiles()`, *is* reproduced
 (`applyAddedFileSettings()` in the core). Note it must run after
