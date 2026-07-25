@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Titled.mkv"
+  ],
+  "description": "A Matroska file carrying a segment title. Tab::setTitleMaybe() copies it into the configuration, and because m_mergeSetDestinationFromTitle defaults on, the destination is then derived from the title rather than the file name. Until this case existed that branch of computeDestination() had never executed. Identification JSON is real mkvmerge output."
+}

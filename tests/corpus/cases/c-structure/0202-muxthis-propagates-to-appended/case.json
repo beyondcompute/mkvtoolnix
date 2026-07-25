@@ -1,0 +1,9 @@
+{
+  "seam": "c-structure",
+  "profile": "default.ini",
+  "muxthis": [
+    "0",
+    "no"
+  ],
+  "description": "Excluding a top-level track must exclude everything appended to it. The GUI keeps this invariant in three separate places (Tab::onTrackItemChanged, onMuxThisChanged and toggleMuxThisForSelectedTracks); Core::setMuxThis() keeps it in one."
+}

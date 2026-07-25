@@ -40,6 +40,7 @@ class Case
   def profile = @meta["profile"] || "default.ini"
   def inputs  = @meta["inputs"] || []
   def remove  = @meta["remove"]  || []
+  def muxthis = @meta["muxthis"]
 
   GOLDEN_NAMES = {
     "a-argv"      => "expected.argv",
@@ -192,6 +193,8 @@ end
 def run_structure(kase, bin, tmp_dir, opts)
   config = File.join(tmp_dir, "input.mtxcfg")
   File.write(config, expand(File.read(File.join(kase.dir, "input.mtxcfg")), kase.dir, tmp_dir))
+
+  return [ base_env(kase, tmp_dir), [ bin, "muxthis", config, File.join(tmp_dir, "out.mtxcfg"), *kase.muxthis ] ] if kase.muxthis
 
   [ base_env(kase, tmp_dir), [ bin, "remove", config, File.join(tmp_dir, "out.mtxcfg"), *kase.remove.map(&:to_s) ] ]
 end

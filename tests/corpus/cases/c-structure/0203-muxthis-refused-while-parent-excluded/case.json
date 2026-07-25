@@ -1,0 +1,9 @@
+{
+  "seam": "c-structure",
+  "profile": "default.ini",
+  "muxthis": [
+    "0.0",
+    "yes"
+  ],
+  "description": "Requesting inclusion of an appended track whose parent is excluded must be refused: the flag applied is not the flag asked for. In the GUI this is why onTrackItemChanged writes the checkbox back after the user clicks it. Here the parent is included, so this case checks the permitted direction; 0202 covers exclusion propagating downwards."
+}

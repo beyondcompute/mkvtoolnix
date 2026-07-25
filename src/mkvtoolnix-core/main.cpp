@@ -28,6 +28,7 @@
 #include "mkvtoolnix-core/drop_rules.h"
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_mover.h"
+#include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
@@ -160,8 +161,9 @@ main(int argc,
                  "       %s roundtrip <file.mtxcfg>\n"
                  "       %s remove    <in.mtxcfg> <out.mtxcfg> <index>...\n"
                  "       %s move      <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
-                 "       %s candrop   <in.mtxcfg> <target> <track>...\n",
-                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 "       %s candrop   <in.mtxcfg> <target> <track>...\n"
+                 "       %s muxthis   <in.mtxcfg> <out.mtxcfg> <track> yes|no\n",
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -192,6 +194,11 @@ main(int argc,
       }
 
       Core::addFilesAndTracks(config, identified);
+
+      // Tab::addOrAppendIdentifiedFiles() runs this between the model update
+      // and the destination, and the destination can be derived from the title,
+      // so the order matters (merge/input.cpp:1603).
+      Core::applyTitleFromFiles(config, identified);
 
       // Tab does this last, after the models have settled
       // (merge/input.cpp:1605).
@@ -238,6 +245,26 @@ main(int argc,
                   to_utf8(args[3]).c_str(),
                   static_cast<int>(config->m_files.size()),
                   static_cast<int>(config->m_tracks.size()));
+      return 0;
+    }
+
+    if (command == Q("muxthis")) {
+      if (args.size() < 6) {
+        std::fprintf(stderr, "error: muxthis needs an output file, a track and yes|no\n");
+        return 2;
+      }
+
+      auto track = resolveTrack(*config, args[4]);
+
+      if (!track) {
+        std::fprintf(stderr, "error: cannot resolve track %s\n", to_utf8(args[4]).c_str());
+        return 1;
+      }
+
+      auto applied = Core::setMuxThis(*track, args[5] == Q("yes"));
+
+      config->save(args[3]);
+      std::printf("applied %s\n", applied ? "yes" : "no");
       return 0;
     }
 

@@ -115,6 +115,7 @@ concentrated), this is why the rebase cost of touching the GUI is low.
 | 15 | Seam A is faithful to the GUI; the add-files path is not | Phase 3 cannot be skipped |
 | 16 | **The headless add-files path now matches the real GUI exactly**, bar the destination policy | Seam B is validated, not just self-consistent |
 | 17 | The drag-and-drop rules are tree constraints, not view logic | Every front-end needs them; expose as a query |
+| 18 | One track-flag invariant is implemented three times in `Tab` | State it once; the applied value may differ from the requested one |
 
 ---
 
@@ -859,6 +860,37 @@ Worth noting for the eventual protocol design: this belongs in the RPC surface
 as a **query**, not merely as an error returned from a failed move. The GUI
 greys out illegal drops before the user commits to them, and a front-end that
 can only discover illegality by attempting the move cannot do that.
+
+### Finding 18 — the same invariant, written three times
+
+`Tab` maintains one rule about the "copy this track" flag: an appended track
+cannot be included unless the track it is appended to is, and everything
+appended to a track follows that track. It is implemented three times —
+`onTrackItemChanged` (`input.cpp:985`, the checkbox path), `onMuxThisChanged`
+(`:1024`, the combo box path) and `toggleMuxThisForSelectedTracks` (`:1135`,
+the keyboard path) — because each entry point re-derives it rather than calling
+a shared one. The rule exists nowhere in `Track`.
+
+`Core::setMuxThis()` states it once. It returns the flag actually applied, which
+need not be the one requested: asking to include a track whose parent is
+excluded yields `false`. That is the same asymmetry the GUI expresses by writing
+the checkbox back after the user clicks it, and a front-end needs it for the
+same reason.
+
+The related `Tab::setTitleMaybe()` is also now mirrored
+(`Core::applyTitleFromFiles()`): the segment title is taken from the first
+identified file that offers one, never overwriting a title already set, with OGM
+files additionally offering their first video track's name. That one turned out
+to matter beyond itself — with `m_mergeSetDestinationFromTitle` defaulting on,
+the destination is derived from the title rather than the file name, a branch of
+`computeDestination()` that had never executed until a fixture with a real
+segment title existed (`b-defaults/0113`).
+
+**Verification gap.** Both rules sit above the item models, so the differential
+harness cannot reach them — it drives models. They rest on the corpus and on the
+manual GUI comparison in finding 16. Re-running that comparison after adding
+them confirmed both saved configurations still match the GUI byte for byte, but
+that only shows the new code does not fire when it should not.
 
 ## 5. Decoupling state by tool
 
