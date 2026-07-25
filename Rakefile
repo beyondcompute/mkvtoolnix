@@ -100,7 +100,7 @@ def setup_globals
   $system_includes        += " -Ilib/pugixml/src"     if c?(:PUGIXML_INTERNAL)
   $system_libdirs          = "-Llib/avilib-0.6.10 -Llib/librmff -Lsrc/common"
 
-  $source_directories      =  %w{lib/avilib-0.6.10 lib/librmff src/common src/extract src/info src/input src/merge src/mkvtoolnix-gui src/mpegparser src/output src/propedit}
+  $source_directories      =  %w{lib/avilib-0.6.10 lib/librmff src/common src/extract src/info src/input src/merge src/mkvtoolnix-core src/mkvtoolnix-gui src/mpegparser src/output src/propedit}
   $all_sources             =  $source_directories.collect { |dir| FileList[ "#{dir}/**/*.c", "#{dir}/**/*.cpp" ].to_a }.flatten.sort
   $all_headers             =  $source_directories.collect { |dir| FileList[ "#{dir}/**/*.h",                   ].to_a }.flatten.sort
   $all_objects             =  $all_sources.collect { |file| file.ext('o') }
@@ -1350,6 +1350,50 @@ if $build_mkvtoolnix_gui
     aliases("mkvtoolnix-gui").
     qt_dependencies_and_sources("mkvtoolnix-gui").
     sources("src/mkvtoolnix-gui/resources.o", :if => $building_for[:windows]).
+    libraries($common_libs - [ :qt_non_gui ], :qt, :vorbis, :ogg).
+    libraries("-mwindows", :ole32, :powrprof, :uuid, :if => $building_for[:windows]).
+    libraries("-framework IOKit", "-framework AppKit", :if => $building_for[:macos]).
+    libraries($custom_libs).
+    create
+end
+
+#
+# mkvtoolnix-core
+#
+# Headless front-end support: links a subset of the GUI's objects into a
+# binary that runs under QCoreApplication, with no QApplication and no
+# widgets. See doc/frontend-decoupling/.
+#
+# The object list below is the measured link closure; adding to it is fine,
+# but every entry must be headless-safe. Anything that reaches App or
+# MainWindow has to be resolved by a stub in gui_link_stubs.cpp instead.
+#
+# Deliberately not added to $programs: it is not installed and has no man
+# page yet, so the default build stays exactly as it was. Build it with
+# "rake core".
+#
+
+if $build_mkvtoolnix_gui
+  $mtxcore_gui_sources = %w{
+    merge/attachment merge/mux_config merge/source_file merge/track
+    util/cache util/command_line_options util/config_file util/file
+    util/file_identifier util/ini_config_file util/json util/json_config_file
+    util/message_box util/option_file util/process util/recently_used_strings
+    util/settings util/string
+  }.map { |file| "src/mkvtoolnix-gui/#{file}.cpp" }
+
+  # qt_dependencies_and_sources only scans one subdirectory, so the moc files
+  # for the Q_OBJECT classes above must be listed explicitly.
+  $mtxcore_gui_mocs = %w{
+    util/config_file util/file_identifier util/process util/settings
+  }.map { |file| "src/mkvtoolnix-gui/#{file}.moc" }
+
+  Application.new("src/mkvtoolnix-core/mkvtoolnix-core").
+    description("Build the mkvtoolnix-core executable").
+    aliases("mkvtoolnix-core", "core").
+    qt_dependencies_and_sources("mkvtoolnix-core").
+    sources($mtxcore_gui_sources).
+    sources($mtxcore_gui_mocs).
     libraries($common_libs - [ :qt_non_gui ], :qt, :vorbis, :ogg).
     libraries("-mwindows", :ole32, :powrprof, :uuid, :if => $building_for[:windows]).
     libraries("-framework IOKit", "-framework AppKit", :if => $building_for[:macos]).
