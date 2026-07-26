@@ -46,6 +46,7 @@
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/source_file_model.h"
 #include "mkvtoolnix-gui/merge/track.h"
+#include "mkvtoolnix-gui/jobs/job.h"
 #include "mkvtoolnix-gui/merge/track_model.h"
 #include "mkvtoolnix-gui/util/file_identifier.h"
 #include "mkvtoolnix-gui/mime_types.h"
@@ -55,6 +56,17 @@
 using namespace mtx::gui;
 
 namespace mtx::gui {
+
+namespace Jobs {
+// The core writes only mux jobs; an info job is not ours to load. Declared and
+// defined here so job.o links without dragging in InfoJob and the info tool.
+class InfoJob {
+public:
+  static JobPtr loadInfoJob(Util::ConfigFile &settings);
+};
+
+JobPtr InfoJob::loadInfoJob(Util::ConfigFile &) { return {}; }
+}
 
 MainWindow *
 MainWindow::get() {
@@ -144,7 +156,7 @@ main(int argc,
 
   auto args = QCoreApplication::arguments();
 
-  if ((args.size() < 4) || !mtx::included_in(args[1], Q("build"), Q("remove"), Q("move"), Q("candrop"))) {
+  if (((args.size() < 4) && (args[1] != Q("loadjob"))) || !mtx::included_in(args[1], Q("build"), Q("remove"), Q("move"), Q("candrop"), Q("loadjob"))) {
     std::fprintf(stderr,
                  "usage: %s build  <out.mtxcfg> <input>...\n"
                  "       %s remove <in.mtxcfg> <out.mtxcfg> <index>...\n"
@@ -157,7 +169,33 @@ main(int argc,
   Util::Settings::get().load();
 
   try {
+    // Diagnostic: run the GUI's own job loader over a file and report what it
+    // does with it. Model::loadJobs() swallows InvalidSettingsX silently, which
+    // is why a rejected job file is invisible from the outside.
+    if (args[1] == Q("loadjob")) {
+      try {
+        auto job = Jobs::Job::loadJob(args[2]);
+
+        if (!job)
+          std::printf("rejected: loadJob returned null\n");
+        else
+          std::printf("loaded: uuid=%s status=%d description=%s\n",
+                      to_utf8(job->uuid().toString()).c_str(),
+                      static_cast<int>(job->status()),
+                      to_utf8(job->description()).c_str());
+
+      } catch (Merge::InvalidSettingsX &) {
+        std::printf("rejected: InvalidSettingsX\n");
+      } catch (std::exception &ex) {
+        std::printf("rejected: %s\n", ex.what());
+      }
+
+      return 0;
+    }
+
     auto command = args[1];
+
+
     auto config  = command == Q("build") ? std::make_shared<Merge::MuxConfig>()
                                          : Merge::MuxConfig::loadSettings(args[2]);
 

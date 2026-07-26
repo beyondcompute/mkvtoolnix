@@ -147,7 +147,43 @@ supply a stub) or runtime (a flag checked during execution) as a direct result.
 Worth checking early. It is the sort of constraint that invalidates an
 architecture after it is written, not before.
 
-## 9. Process notes
+## 9. Do not infer from side effects when you can call the function
+
+The job queue was briefly, and wrongly, documented as incompatible with the
+GUI's.
+
+The reasoning looked sound: point the real GUI at a directory the core had
+written, and afterwards its settings contained `jobQueue/order=@Invalid()` — an
+empty list, therefore zero jobs loaded, therefore the files were rejected. A
+debugger even confirmed `Job::loadJob` was reached four times for two files, so
+the failure appeared to be inside the load. That went into a header comment and
+a commit message as an established negative result.
+
+It was an artifact of how the process was stopped. `Model::saveJobs()` is
+connected to `MainWindow::aboutToClose`, so it runs only on a clean close — and
+the GUI had been killed with SIGTERM by a `timeout`. The order key was simply
+stale. Nothing had failed.
+
+The clean answer took one step: call `Jobs::Job::loadJob` directly, from the
+harness that already links GUI objects. It accepts the files and recovers the
+right uuid, status and description. Two more stubs were needed to link
+`job.o` — the same technique already used for the models.
+
+Two lessons, and the second is the general one:
+
+- **A negative result deserves the same scrutiny as a positive one.** This one
+  was believed because it was *inconvenient*, which felt like evidence of
+  honesty. It was not evidence of anything.
+- **Observing a side effect is weaker than invoking the code.** The order key
+  is three layers away from the question — load, then model state, then a save
+  that only happens on one particular exit path. Each layer is a place for an
+  unrelated explanation to enter. Calling `loadJob` has none.
+
+It is now a standing check in `differential.rb`: every job file the core writes
+is fed to the GUI's own loader, and the recovered status is asserted. Verified
+to fail by writing a bogus `jobType`.
+
+## 10. Process notes
 
 **A 4 MB binary reached a commit.** `git add src/mkvtoolnix-core/` swept in the
 built executable. Caught by checking file sizes before pushing anything; fixed

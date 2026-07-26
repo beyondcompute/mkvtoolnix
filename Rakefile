@@ -1429,6 +1429,7 @@ end
 
 if $build_mkvtoolnix_gui
   $mtxharness_gui_sources = %w{
+    jobs/job jobs/mux_job
     merge/attached_file_model merge/attachment merge/attachment_model merge/mux_config
     merge/source_file merge/source_file_model merge/track merge/track_model mime_types
     util/cache util/command_line_options util/config_file util/file util/file_identifier
@@ -1437,6 +1438,7 @@ if $build_mkvtoolnix_gui
   }.map { |file| "src/mkvtoolnix-gui/#{file}.cpp" }
 
   $mtxharness_gui_mocs = %w{
+    jobs/job jobs/mux_job
     merge/attached_file_model merge/attachment_model merge/source_file_model merge/track_model
     util/config_file util/file_identifier util/process util/settings
   }.map { |file| "src/mkvtoolnix-gui/#{file}.moc" }

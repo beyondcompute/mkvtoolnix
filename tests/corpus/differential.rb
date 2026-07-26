@@ -252,6 +252,41 @@ SCENARIOS.each do |description, names, remove|
 end
 
 puts
+puts "differential: job files written by the core, read back by the GUI's own loader"
+
+Dir.mktmpdir("mtx-job-") do |tmp_dir|
+  inputs = make_inputs(tmp_dir, %w{Show.eng.wav Show.ger.srt})
+  config = File.join(tmp_dir, "job.mtxcfg")
+  run(CORE, tmp_dir, "build", config, *inputs)
+  run(CORE, tmp_dir, "queue-add", config, "start")
+
+  queued = Dir.glob(File.join(tmp_dir, "state", "jobQueue", "*.mtxcfg"))
+
+  if queued.empty?
+    failed += 1
+    puts "  DIFFERS  the core wrote no job file"
+  end
+
+  queued.each do |job_file|
+    env = {
+      "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", "default.ini"),
+      "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
+      "MTXCORE_TEST_MODE"          => "1",
+      "HOME"                       => tmp_dir,
+    }
+    stdout, _, _ = Open3.capture3(env, HARNESS, "loadjob", job_file)
+    verdict      = stdout.lines.grep(/^(loaded|rejected)/).first.to_s.strip
+
+    if verdict.start_with?("loaded") && verdict.include?("status=1")
+      puts "  ok       #{File.basename(job_file)[0, 10]}… accepted by Job::loadJob (#{verdict[/status=\d+/]})"
+    else
+      failed += 1
+      puts "  DIFFERS  #{File.basename(job_file)} -> #{verdict.empty? ? 'no verdict' : verdict}"
+    end
+  end
+end
+
+puts
 puts "differential: #{DROP_SCENARIOS.size} drop-legality scenario(s)"
 
 Dir.mktmpdir("mtx-drop-") do |tmp_dir|

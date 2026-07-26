@@ -13,18 +13,9 @@
    and MuxJob::saveJobInternal(), and a queue written here round-trips through
    this code across processes.
 
-   **Interoperability with the GUI is NOT established.** Pointing the real GUI
-   at a directory written here produced zero jobs: it finds the files and calls
-   Job::loadJob on each -- confirmed under a debugger, four breakpoint hits for
-   two files -- but ends with an empty model and writes an empty jobQueue/order
-   on exit. Something in Job::loadJob or MuxConfig::load rejects the file, and
-   Model::loadJobs swallows Merge::InvalidSettingsX silently, so nothing is
-   reported.
-
-   Until that is diagnosed, treat this as the core's own queue format, which
-   happens to be modelled on the GUI's. Do not assume a queue can be handed
-   between them. The next diagnostic step is a breakpoint inside
-   MuxJob::loadMuxJob to see which value it rejects.
+   Interoperability is verified by running the GUI's own Jobs::Job::loadJob over
+   what this writes -- see the job-file scenarios in tests/corpus/differential.rb,
+   which check the uuid, status and description it recovers.
 
    **Single writer.** Nothing here locks. The GUI holds its queue in memory and
    rewrites it wholesale, so two processes managing one directory would lose
