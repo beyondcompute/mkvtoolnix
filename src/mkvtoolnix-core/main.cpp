@@ -162,8 +162,9 @@ main(int argc,
                  "       %s remove    <in.mtxcfg> <out.mtxcfg> <index>...\n"
                  "       %s move      <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
                  "       %s candrop   <in.mtxcfg> <target> <track>...\n"
-                 "       %s muxthis   <in.mtxcfg> <out.mtxcfg> <track> yes|no\n",
-                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 "       %s muxthis   <in.mtxcfg> <out.mtxcfg> <track> yes|no\n"
+                 "       %s preflight <in.mtxcfg> [<out.mtxcfg>]\n",
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -245,6 +246,20 @@ main(int argc,
                   to_utf8(args[3]).c_str(),
                   static_cast<int>(config->m_files.size()),
                   static_cast<int>(config->m_tracks.size()));
+      return 0;
+    }
+
+    if (command == Q("preflight")) {
+      // What a front-end must ask before starting a mux.
+      auto modified = Core::ensureAtLeastOneTrackEnabled(*config);
+      auto question = Core::checkMissingAudioTrack(*config);
+
+      std::printf("enabledTrackAdjusted: %s\n", modified ? "yes" : "no");
+      std::printf("question: %s\n", question ? to_utf8(*question).c_str() : "(none)");
+
+      if (args.size() >= 4)
+        config->save(args[3]);
+
       return 0;
     }
 

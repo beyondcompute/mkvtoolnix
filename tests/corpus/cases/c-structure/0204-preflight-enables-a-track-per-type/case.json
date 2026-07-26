@@ -1,0 +1,6 @@
+{
+  "seam": "c-structure",
+  "profile": "default.ini",
+  "preflight": true,
+  "description": "Tab::ensureAtLeastOneTrackEnabledMaybe(): with no track of a given type carrying the \"track enabled\" flag, the first of that type gets it. Note the GUI copy of this declared its std::array<bool,3> without an initialiser, leaving it indeterminate -- on a dirtied stack it reads as all-true and the feature silently does nothing. Fixed in the GUI as well as mirrored here."
+}

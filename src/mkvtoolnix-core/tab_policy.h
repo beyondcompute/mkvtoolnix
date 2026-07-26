@@ -42,4 +42,16 @@ void applyTitleFromFiles(Merge::MuxConfig &config, QVector<Merge::SourceFilePtr>
 // for -- requesting true on a track whose parent is excluded yields false.
 bool setMuxThis(Merge::Track &track, bool muxThis);
 
+// Mirrors Tab::ensureAtLeastOneTrackEnabledMaybe(). For each of video, audio
+// and subtitles, if no track of that type has its "track enabled" flag set, set
+// it on the first one. Appended files are skipped. Returns true if anything
+// changed.
+bool ensureAtLeastOneTrackEnabled(Merge::MuxConfig &config);
+
+// Mirrors Tab::checkIfMissingAudioTrackIsOK(). Returns the question the GUI
+// would ask, or nothing if the mux may proceed unchallenged. Returning the
+// text rather than a bool keeps the decision with the front-end: the GUI shows
+// a modal, a TUI might prompt inline, a batch runner might refuse outright.
+std::optional<QString> checkMissingAudioTrack(Merge::MuxConfig const &config);
+
 }
