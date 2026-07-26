@@ -1213,6 +1213,11 @@ namespace :tests do
     run "./tests/corpus/differential.rb"
   end
 
+  desc "End-to-end: the core queues a job, the real GUI runs it (needs a GUI build)"
+  task :interop do
+    run "./tests/corpus/interop.sh"
+  end
+
   desc "Record missing corpus goldens"
   task :"corpus:create" do
     run "./tests/corpus/run.rb --create"

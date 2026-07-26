@@ -117,6 +117,7 @@ concentrated), this is why the rebase cost of touching the GUI is low.
 | 17 | The drag-and-drop rules are tree constraints, not view logic | Every front-end needs them; expose as a query |
 | 18 | One track-flag invariant is implemented three times in `Tab` | State it once; the applied value may differ from the requested one |
 | 19 | A second uninitialised member, silently disabling a feature | Reimplementing untested code reviews it better than editing it |
+| 20 | **The core queues a job and the real GUI runs it** | The two halves genuinely interoperate |
 
 ---
 
@@ -923,6 +924,35 @@ failing.
 all, and reading it with intent to *copy* turns out to be a more thorough review
 than reading it to change it. Copying forces every branch to be understood;
 changing lets most of them stay assumptions.
+
+### Finding 20 — the core and the GUI share a job queue, for real
+
+The strongest evidence in this effort, because nothing about it is a recording.
+
+`mkvtoolnix-core` queues a mux with status `PendingAuto` and writes it to
+`<state>/jobQueue/<uuid>.mtxcfg`. The real Qt GUI is then started against that
+directory and, with no further prompting, loads the queue
+(`numPendingAuto 1`), selects the job
+(`startNextAutoJob toStart QList(MuxJob(…))`), runs it, writes the destination
+file, and updates the job's status on disk. The core then reads that same file
+back and reports the job as finished.
+
+Both halves therefore agree on the format *and* on what the format means.
+Available as `rake tests:interop`.
+
+Two incidental findings from getting there, both of which cost time:
+
+**MKVToolNix does single-instance detection.** A GUI left running by an earlier
+`timeout` silently absorbs the next launch, which then exits having done
+nothing — an empty log and no work, looking exactly like a failure of whatever
+was being tested. Any harness that stops the GUI by killing it must also make
+sure it is gone.
+
+**The job status is written when it changes, not only on a clean close.**
+`Model::saveJobs()` runs on `MainWindow::aboutToClose`, but
+`Job::saveQueueFile()` runs on status transitions — which is why killing the GUI
+still leaves an accurate job file, and why the earlier conclusion drawn from
+`jobQueue/order` was wrong twice over.
 
 ## 5. Decoupling state by tool
 
