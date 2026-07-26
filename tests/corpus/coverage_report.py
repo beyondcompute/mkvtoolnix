@@ -71,8 +71,7 @@ def source_line(path, number, cache={}):
 
 def report_gaps(data, demangled, targets, filenames, limit):
     """The specific regions never entered, as a worklist."""
-    seen = set()
-    rows = []
+    rows_all = []
     for fn, dem in zip(data, demangled):
         if not any(owns(dem, t) for t in targets):
             continue
@@ -81,17 +80,15 @@ def report_gaps(data, demangled, targets, filenames, limit):
             line, _col, _le, _ce, count, file_id, _exp, kind = region[:8]
             if count or kind not in REPORTABLE_KINDS:
                 continue
-            key = (path, line)
-            if key in seen:
-                continue
-            seen.add(key)
-            rows.append((path, line, source_line(path, line)))
+            rows_all.append((path, line, kind))
 
-    for path, line, text in sorted(rows)[:limit]:
+    from collections import Counter
+    per_line = Counter((p, l) for p, l, _t in rows_all)
+    for (path, line), n in sorted(per_line.items(), key=lambda kv: -kv[1])[:limit]:
         where = f"{os.path.basename(path)}:{line}" if path else f"?:{line}"
-        print(f"   {where:28s} {text[:72]}")
-    if len(rows) > limit:
-        print(f"   ... and {len(rows) - limit} more")
+        text = source_line(path, line)
+        print(f"   {where:26s} {n:3d} regions  {text[:62]}")
+    print(f"   ({len(per_line)} distinct lines, {sum(per_line.values())} regions)")
 
 
 def main(profdir):
@@ -110,14 +107,23 @@ def main(profdir):
     gaps = []
     for group, (targets, gate) in GROUPS.items():
         reg_tot = reg_miss = ln_tot = ln_miss = 0
+        kinds = {}
         for fn, dem in zip(data, demangled):
             hit = next((t for t in targets if owns(dem, t)), None)
             if not hit:
                 continue
-            regions = fn["regions"]
+            # Only regions that can execute on this platform count. llvm-cov
+            # also emits kind 2 for preprocessor-excluded blocks and kind 3 for
+            # gaps; counting those made the option builder look 13 points short
+            # of its gate when 97 of its 105 "uncovered" regions were
+            # #if defined(SYS_WINDOWS) code that no test here can ever reach.
+            regions = [r for r in fn["regions"] if r[7] in REPORTABLE_KINDS]
             missed = sum(1 for r in regions if r[4] == 0)
             reg_tot += len(regions)
             reg_miss += missed
+            for r in regions:
+                if r[4] == 0:
+                    kinds[r[7]] = kinds.get(r[7], 0) + 1
             if fn["name"] in lines_by_fn:
                 t, m_ = lines_by_fn[fn["name"]]
                 ln_tot += t
@@ -132,6 +138,12 @@ def main(profdir):
         verdict = "ok" if rp >= gate else f"UNDER by {gate - rp:.1f}"
         print(f"{group:22s} {lp:6.1f}% ({ln_miss:3d} left)  "
               f"{rp:6.1f}% ({reg_miss:3d} left)   {gate}%  {verdict}")
+        if "--kinds" in sys.argv:
+            names = {0: "code", 1: "expansion", 2: "skipped(#if)", 3: "gap", 4: "branch"}
+            detail = ", ".join(f"{names.get(k, k)}={v}" for k, v in sorted(kinds.items()))
+            reachable = kinds.get(0, 0) + kinds.get(4, 0)
+            print(f"{'':22s}   of those unexecuted: {detail}")
+            print(f"{'':22s}   reachable on this platform: {reachable}")
 
     if "--gaps" in sys.argv:
         for group, (targets, _gate) in GROUPS.items():

@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "bcp47-off.ini",
+  "description": "BCP 47 normalisation switched off, emitting --normalize-language-ietf off. Only extlang was covered before. The third arm of that expression, canonical, is unreachable: normalization_mode_e::default_mode is defined as canonical, so the guard that skips the default already excludes it."
+}

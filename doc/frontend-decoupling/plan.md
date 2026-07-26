@@ -325,13 +325,12 @@ lets the port proceed incrementally.
 proceed past it.
 
 **Stated against region coverage, not line coverage** — each conditional
-sub-expression counts separately. This matters: the option builder currently
-reaches 100% of its lines while leaving 151 of its 533 regions unexecuted, so on
-the line metric it looks finished and on the region metric it is 11 points
-short. **All three gates are currently missed** (83.6% / 83.9% / 60.4%). They
-were reported as met for a while, on lines. Measured with clang's source-based
-coverage rather than gcov, which mis-attributes counts around exception edges —
-see §6 of `testing.md` for how that was found and why it is not a close call.
+sub-expression counts separately, and only regions the platform can actually
+execute are counted. **All three gates are met**: 98.2% / 97.9% / 97.2%, with
+twelve reachable regions uncovered in total, most of them defensive defaults or
+paths no fixture can construct. They were briefly reported as missed by 11 to 30
+points, which turned out to be `#if defined(SYS_WINDOWS)` blocks counted as
+untested on macOS — see §6 and §6.0 of `testing.md`.
 
 **Known hermeticity hole:** `Settings::cacheDirLocation()` (`settings.cpp:406-421`) uses
 `QStandardPaths::CacheLocation` and is **not** env-overridable, unlike the INI path

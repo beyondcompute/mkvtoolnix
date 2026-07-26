@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "The mirror of 0039: every per-track flag configured true against a container that reported false, so each option emits \"yes\". Together the two cases cover both arms of all eight ternaries. Also sets AAC SBR to 0 with detection true, which is the second operand of the --aac-is-sbr condition and the only way to reach it."
+}

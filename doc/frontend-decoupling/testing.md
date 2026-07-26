@@ -237,38 +237,60 @@ conclusions that look identical from a green run.
 
 ## 6. What coverage numbers do and do not mean
 
-Measured by `rake tests:coverage` (`./tests/corpus/coverage.sh`), over 69
-corpus cases. Two metrics. **Lines** asks whether a line ran at all. **Regions** counts each conditional
-sub-expression separately, so `if (a || b)` is not covered until both operands
-have decided the branch.
+Measured by `rake tests:coverage`, over 84 corpus cases. Two metrics. **Lines**
+asks whether a line ran at all. **Regions** counts each conditional
+sub-expression, so `if (a || b)` is not covered until both operands have decided
+the branch.
 
-| Area | Lines | Regions | Gate |
-|---|---|---|---|
-| Option builder | 100.0% | **83.6%** | 95% |
-| Defaults engine | 96.9% | **83.9%** | 95% |
-| `MuxConfig::load`/`save`/`fixOlderVersions` | 97.7% | **60.4%** | 90% |
+| Area | Lines | Regions | Gate | |
+|---|---|---|---|---|
+| Option builder | 100.0% | 98.2% | 95% | ok |
+| Defaults engine | 99.2% | 97.9% | 95% | ok |
+| `MuxConfig::load`/`save`/`fixOlderVersions` | 99.5% | 97.2% | 90% | ok |
 
-**The gates are stated against regions, and all three are currently missed.**
-They were previously reported as met, on line coverage. That was not a wrong
-measurement so much as the wrong measurement: line coverage is the flattering
-metric, and the option builder reaching 100% of its lines while leaving 151 of
-its 533 regions unexecuted is exactly the gap it hides.
+**All three gates are met.** Twelve reachable regions remain uncovered in total,
+and most of them are not worth chasing:
 
-Largest region gaps, which is the honest to-do list:
-
-| Function | Regions | Unexecuted |
-|---|---|---|
-| `Track::buildMkvmergeOptions` | 533 | 80 |
-| `MuxConfig::buildMkvmergeOptions` | 214 | 53 |
-| `MuxConfig::load` | 30 | 15 |
-| `SourceFile::loadSettings` | 35 | 14 |
-| `Track::loadSettings` | 39 | 13 |
-| `MuxConfig::fixOldVersion2` | 32 | 12 |
-| `Track::setDefaultsOriginalLanguageFlag` | 17 | 11 |
+| Where | Why it is unreached |
+|---|---|
+| `mux_config.cpp:688` | the `canonical` arm of the BCP 47 expression — **dead**: `normalization_mode_e::default_mode` *is* `canonical`, so the guard that skips the default already excludes it |
+| `mux_config.cpp:732` | `PROGRAM ERROR`, the defensive default of a `SplitMode` chain no valid enum reaches |
+| `mux_config.cpp:404`, `:407`, `:570` | empty-configuration-file-name paths, not reachable from a fixture because the driver always passes a path |
+| `mux_config.cpp:637`, `:655` | one operand each of a compound append condition |
+| `source_file.cpp:30`, `:342` | association fixups for appended files at identification time; no command creates that shape |
+| `track.cpp:168`, `:221`, `:723` | one operand each of a language-derivation and a duration-suffix condition |
 
 Coverage of either kind still only says a line or branch *ran*. It does not say
 anything would notice if it changed — four of the sabotages in §3 and §4 were on
 lines already counted as covered. Treat these as an upper bound on confidence.
+
+### 6.0 The third measurement error, and the biggest
+
+These gates were reported as **missed by 11 to 30 points**, with a
+recommendation that extraction should not proceed past them. That was wrong.
+
+`llvm-cov` emits a region for every span it knows about, including *kind 2* for
+blocks the preprocessor excluded and *kind 3* for formatting gaps. Counting
+those as uncovered meant counting `#if defined(SYS_WINDOWS)` code as a testing
+failure on macOS, where nothing can ever execute it. Of the option builder's 105
+"uncovered" regions, **97 were preprocessor-excluded and 2 were gaps**. Six were
+real.
+
+| Group | reported uncovered | preprocessor-excluded | gaps | actually reachable |
+|---|---|---|---|---|
+| Option builder | 105 | 97 | 2 | **6** |
+| Defaults engine | 27 | 22 | 2 | **3** |
+| load/save | 76 | 71 | 2 | **3** |
+
+The denominator now counts only regions that can execute on the platform under
+test. The fixture work done before finding this was still worth doing — the
+eleven ternaries and the three compatibility paths in §6.4 were genuine
+unexecuted *code* regions — but the verdict attached to the numbers was not.
+
+**A metric that a platform can never satisfy is not a gate, it is a bug.** The
+tell was there: a 100% line figure sitting next to a 76% region figure should
+prompt the question of what the extra regions are, and the answer was one field
+in the exported JSON away.
 
 ### 6.1 Why this is measured with llvm-cov and not gcov
 
@@ -304,13 +326,19 @@ ones, and counted `debugDumpFileList`, `debugDumpTrackList` and `nameForType` �
 debug and translation helpers the corpus has no reason to touch — as uncovered
 option-builder lines. Pure denominator.
 
-### 6.3 What to take from three wrong measurements in a row
+### 6.4 What to take from four wrong measurements in a row
 
-The reported coverage of this corpus has now been wrong three times: a
-hand-rolled extractor with a broken function boundary, a tool that misplaces
-counts around exception edges, and a gate stated against the more flattering of
-two available metrics. Each was found by a different means, and none by
+The reported coverage of this corpus has now been wrong four times: a
+hand-rolled extractor with a broken function boundary; a tool that misplaces
+counts around exception edges; a gate stated against the more flattering of two
+metrics; and then, correcting that, a gate stated against a metric inflated with
+code the platform cannot run. Each was found by a different means, and none by
 re-reading the number.
+
+The last pair is the instructive one. Moving from lines to regions was right in
+principle and produced a *worse* answer in practice, because the stricter metric
+brought unreachable code into the denominator with it. Tightening a measurement
+is not automatically an improvement.
 
 - **A measurement that drives prioritisation deserves the scepticism given to
   the code it measures.** Every one of these had a tell that was visible in the
@@ -321,9 +349,12 @@ re-reading the number.
   coverage and a sabotage disagree, the sabotage is evidence and the coverage is
   a hint.
 - **Make the measurement reproducible before believing it.**
-  `tests/corpus/coverage.sh` exists because all three errors happened while
+  `tests/corpus/coverage.sh` exists because the first errors happened while
   retyping ad-hoc shell, and two of them left instrumented objects behind. The
   script restores the build on any exit and verifies the restore.
+- **Check what a denominator contains before gating on it.** `--kinds` prints
+  the breakdown; had it existed earlier it would have shown 97 of 105 regions
+  were `#if` blocks.
 
 ## 7. Approaches tried and abandoned
 
