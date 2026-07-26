@@ -498,3 +498,48 @@ configuration.
 Moving, reordering and the `canDropMimeData` legality predicate are **done**;
 they live in the differential rather than here, since seam C's goldens record
 only what our mirror does.
+
+## The RPC seam
+
+```sh
+rake tests:rpc
+```
+
+`mkvtoolnix-core serve` speaks JSON-RPC 2.0 over stdin and stdout. Everything
+else in this directory drives the CLI, one process per operation; this suite
+covers what only the protocol has.
+
+**Framing is LSP-style** — a `Content-Length` header, a blank line, then exactly
+that many bytes — and not newline-delimited JSON. Mux output is forwarded
+through the same channel and mkvmerge emits arbitrary bytes, newlines included,
+so a line-based protocol would corrupt precisely the payload a front-end most
+needs intact. A length prefix also lets a reader in any language consume a
+message before it can parse one.
+
+**Objects get stable ids**, `f3` and `t17`, not positions. The CLI addresses
+files positionally, which is fine for a one-shot command and wrong for a
+front-end holding a reference across edits: removing a file renumbers
+everything after it, and a front-end still holding `2` is now pointing at a
+different file with no way to know. Ids are minted on first sight, survive
+every operation that does not delete the object, and are never reused. They are
+also not the `objectID` values the `.mtxcfg` stores — those are raw pointers
+cast to integers, an on-disk detail that would become permanent the moment a
+front-end saw one.
+
+Scenarios are written inline rather than as case directories, because they
+assert named properties rather than compare recorded output — there is nothing
+to review or re-record, and a regression should read as a failed claim.
+
+Two of them are worth knowing about because sabotage found them wanting:
+
+- *a refused open leaves the previous configuration untouched* originally
+  asserted that the session was left **empty**, which passed whether or not the
+  code was correct, because the reset happened before the load either way. It
+  also described worse behaviour than it should: losing an open configuration
+  to a mistyped path is a bad trade. The server now loads into a temporary and
+  adopts it only on success.
+- *buildOptions returns an unescaped argv array* first checked for shell quotes
+  on a fixture whose paths contained nothing worth quoting. It now sets a
+  destination with spaces — but see the note in the scenario: `effectiveOptions()`
+  never shell-quotes at all, so what it really pins is that the destination
+  reaches argv verbatim.

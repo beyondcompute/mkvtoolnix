@@ -1,0 +1,271 @@
+#!/usr/bin/env ruby
+#
+# Drive the RPC seam: framing, dispatch, session state and stable object ids.
+#
+#   rake tests:rpc
+#
+# The other suites exercise behaviour through the CLI, one process per
+# operation. This one exists for what only the protocol has: a configuration
+# held open across requests, ids that survive edits, and a wire format a
+# front-end in another language has to be able to parse. A Ruby driver speaking
+# it over a pipe is a reasonable stand-in for that front-end -- it shares no
+# code with the server, only the protocol.
+#
+# Scenarios are written inline rather than as case directories. They assert
+# specific claims about the protocol rather than comparing recorded output, so
+# there is no golden to review and nothing to re-record; a change in behaviour
+# should read as a failed assertion naming the rule it broke.
+
+require "json"
+require "open3"
+require "tmpdir"
+require "fileutils"
+
+ROOT_DIR   = File.expand_path("../..", __dir__)
+CORPUS_DIR = File.expand_path(__dir__)
+CORE       = ENV["MTXCORE_BIN"] || File.join(ROOT_DIR, "src", "mkvtoolnix-core", "mkvtoolnix-core")
+
+abort "rpc: #{CORE} is not executable (rake apps:core)" unless File.executable?(CORE)
+
+class Client
+  class ProtocolError < StandardError; end
+
+  def initialize(tmp_dir)
+    env = {
+      "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
+      "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
+      "MTXCORE_TEST_MODE"          => "1",
+    }
+    @stdin, @stdout, @stderr, @thread = Open3.popen3(env, CORE, "serve", chdir: tmp_dir)
+    @stdin.binmode
+    @stdout.binmode
+    @next_id = 0
+  end
+
+  # Reads one framed message. Deliberately does not assume the body is JSON
+  # until it has consumed exactly Content-Length bytes -- that separation is
+  # the whole reason for the header.
+  def read_message
+    headers = {}
+    loop do
+      line = @stdout.readline
+      break if line.strip.empty?
+
+      name, value = line.split(":", 2)
+      headers[name.strip] = value.to_s.strip
+    end
+
+    length = Integer(headers.fetch("Content-Length"))
+    JSON.parse(@stdout.read(length))
+  rescue EOFError
+    raise ProtocolError, "the server closed the connection"
+  end
+
+  def notify(method, params = {})
+    write({ "jsonrpc" => "2.0", "method" => method, "params" => params })
+  end
+
+  def call(method, params = {})
+    id = (@next_id += 1)
+    write({ "jsonrpc" => "2.0", "id" => id, "method" => method, "params" => params })
+    reply = read_message
+
+    raise ProtocolError, "reply id #{reply['id'].inspect} for request #{id}" unless reply["id"] == id
+
+    reply
+  end
+
+  def result(method, params = {})
+    reply = call(method, params)
+    raise ProtocolError, "#{method} failed: #{reply['error'].inspect}" if reply["error"]
+
+    reply["result"]
+  end
+
+  def write(message)
+    payload = JSON.generate(message)
+    @stdin.write("Content-Length: #{payload.bytesize}\r\n\r\n#{payload}")
+    @stdin.flush
+  end
+
+  # Bypasses framing to send something malformed on purpose.
+  def write_raw(bytes)
+    @stdin.write(bytes)
+    @stdin.flush
+  end
+
+  def close
+    @stdin.close rescue nil
+    @thread.join
+  end
+end
+
+FAILURES = []
+
+def scenario(description)
+  Dir.mktmpdir("mtx-rpc-") do |tmp_dir|
+    client = Client.new(tmp_dir)
+    begin
+      yield client, tmp_dir
+      puts "  ok       #{description}"
+    rescue StandardError => e
+      puts "  FAIL     #{description}"
+      puts "             #{e.message}"
+      FAILURES << description
+    ensure
+      client.close
+    end
+  end
+end
+
+def expect(condition, message)
+  raise message unless condition
+end
+
+# The ${CASE_DIR}/${TMP} placeholders the corpus uses are expanded here too, so
+# a fixture can be shared with it without the paths meaning anything different.
+def fixture(tmp_dir, name)
+  source = File.join(CORPUS_DIR, "fixtures", name)
+  raise "no fixture named #{name}" unless File.exist?(source)
+
+  target = File.join(tmp_dir, name)
+  File.write(target, File.read(source)
+                         .gsub("${CASE_DIR}", File.join(CORPUS_DIR, "fixtures"))
+                         .gsub("${TMP}", tmp_dir))
+  target
+end
+
+puts "rpc: #{CORE}"
+
+scenario "hello announces a protocol version and capabilities" do |c|
+  hello = c.result("core.hello")
+  expect(hello["protocol"].is_a?(Integer), "protocol must be an integer, got #{hello['protocol'].inspect}")
+  expect(hello["capabilities"].include?("merge"), "expected a merge capability, got #{hello['capabilities'].inspect}")
+end
+
+scenario "an unknown method is an error, not a crash" do |c|
+  reply = c.call("nope.missing")
+  expect(reply["error"], "expected an error object")
+  expect(reply["error"]["code"] == -32601, "expected MethodNotFound, got #{reply['error']['code']}")
+  # The connection must survive it.
+  expect(c.result("core.hello")["protocol"], "server stopped answering after an unknown method")
+end
+
+scenario "a malformed frame is reported and the connection survives" do |c|
+  c.write_raw("Content-Length: 7\r\n\r\nnotjson")
+  reply = c.read_message
+  expect(reply["error"], "expected a parse error")
+  expect(reply["error"]["code"] == -32700, "expected ParseError, got #{reply['error']['code']}")
+  expect(c.result("core.hello")["protocol"], "server stopped answering after a parse error")
+end
+
+scenario "a notification gets no reply" do |c|
+  c.notify("merge.state")
+  # If the server wrongly answered, this reply would carry the wrong id and
+  # Client#call would raise.
+  expect(c.result("core.hello")["protocol"], "expected the next request to answer normally")
+end
+
+scenario "the configuration persists across requests" do |c, tmp_dir|
+  config = fixture(tmp_dir, "input.mtxcfg")
+  opened = c.result("merge.open", "path" => config)
+  expect(!opened["files"].empty?, "expected files after open")
+
+  again = c.result("merge.state")
+  expect(again["files"] == opened["files"], "state changed between requests without an operation")
+end
+
+scenario "object ids survive a removal, unlike positions" do |c, tmp_dir|
+  config = fixture(tmp_dir, "input.mtxcfg")
+  before = c.result("merge.open", "path" => config)
+  expect(before["files"].size >= 2, "fixture needs at least two files")
+
+  first, second = before["files"][0]["id"], before["files"][1]["id"]
+  after = c.result("merge.removeFiles", "ids" => [ first ])
+
+  expect(after["files"].size == before["files"].size - 1, "expected one fewer file")
+  expect(after["files"].first["id"] == second,
+         "the surviving file should keep id #{second}, got #{after['files'].first['id']}")
+  expect(!after["files"].map { |f| f["id"] }.include?(first), "the removed id is still present")
+end
+
+scenario "an id that names nothing is refused" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  reply = c.call("merge.removeFiles", "ids" => [ "f999" ])
+  expect(reply["error"], "expected an error for an unknown id")
+  expect(reply["error"]["code"] == -32001, "expected UnknownObject, got #{reply['error']['code']}")
+end
+
+scenario "a stale id is refused rather than resolving to another object" do |c, tmp_dir|
+  before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  removed = before["files"].first["id"]
+  c.result("merge.removeFiles", "ids" => [ removed ])
+
+  reply = c.call("merge.removeFiles", "ids" => [ removed ])
+  expect(reply["error"], "a removed id must not resolve again")
+  expect(reply["error"]["code"] == -32001, "expected UnknownObject, got #{reply['error']['code']}")
+end
+
+scenario "buildOptions returns an unescaped argv array" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+
+  # A destination containing spaces, so that anything quoting or rewriting it
+  # would be visible.
+  #
+  # Note the limit of this check: effectiveOptions() never shell-quotes -- only
+  # formatted() does -- and its escape-mode argument selects path separator
+  # handling, which is a no-op on a platform whose native separator is already
+  # "/". So this pins "the destination reaches argv verbatim", which is the
+  # property that matters, and cannot distinguish the escape modes themselves.
+  destination = File.join(tmp_dir, "a destination with spaces.mkv")
+  c.result("merge.set", "key" => "destination", "value" => destination)
+
+  options = c.result("merge.buildOptions")["options"]
+  expect(options.is_a?(Array), "options must be an array")
+  expect(options.include?("--output"), "expected --output among #{options.first(6).inspect}")
+
+  emitted = options[options.index("--output") + 1]
+  expect(emitted == destination,
+         "the destination must arrive verbatim for exec(), got #{emitted.inspect}")
+end
+
+scenario "a refused open leaves the previous configuration untouched" do |c, tmp_dir|
+  before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  expect(!before["files"].empty?, "expected files after the first open")
+
+  broken = File.join(tmp_dir, "broken.mtxcfg")
+  File.write(broken, "this is not a settings file at all\n")
+
+  reply = c.call("merge.open", "path" => broken)
+  expect(reply["error"], "expected the load to be refused")
+  expect(reply["error"]["code"] == -32003, "expected InvalidConfig, got #{reply['error']['code']}")
+
+  # Losing an open configuration to a mistyped path would be a bad trade.
+  after = c.result("merge.state")
+  expect(after["files"] == before["files"],
+         "a refused open must not disturb what was already open")
+end
+
+scenario "setCopy reports the value applied, not the value asked for" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  parent = state["tracks"].find { |t| !t["appended"] }
+  child  = state["tracks"].find { |t| t["appended"] }
+  expect(parent && child, "fixture needs an appended track")
+
+  expect(c.result("merge.setCopy", "track" => parent["id"], "copy" => false)["applied"] == false,
+         "excluding a parent should apply")
+
+  # The parent is excluded, so the child cannot be included; the server must
+  # say so rather than report success.
+  applied = c.result("merge.setCopy", "track" => child["id"], "copy" => true)["applied"]
+  expect(applied == false, "including a child of an excluded parent must report false, got #{applied.inspect}")
+end
+
+puts
+if FAILURES.empty?
+  puts "rpc: all scenarios pass"
+  exit 0
+end
+
+puts "rpc: #{FAILURES.size} failed"
+exit 1

@@ -1228,6 +1228,11 @@ namespace :tests do
     run "./tests/corpus/run.rb --create"
   end
 
+  desc "Drive the JSON-RPC seam: framing, session state and stable ids (needs 'rake apps:core')"
+  task :rpc do
+    run "./tests/corpus/rpc.rb"
+  end
+
   desc "Report how much of the logic under test the corpus exercises"
   task :coverage do
     run "./tests/corpus/coverage.sh"

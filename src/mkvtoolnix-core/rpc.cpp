@@ -1,0 +1,422 @@
+#include "common/common_pch.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
+
+#include <cstdio>
+#include <string>
+
+#include "common/qt.h"
+#include "common/version.h"
+#include "mkvtoolnix-core/destination.h"
+#include "mkvtoolnix-core/file_adder.h"
+#include "mkvtoolnix-core/file_remover.h"
+#include "mkvtoolnix-core/rpc.h"
+#include "mkvtoolnix-core/tab_policy.h"
+#include "mkvtoolnix-gui/merge/source_file.h"
+#include "mkvtoolnix-gui/merge/track.h"
+#include "mkvtoolnix-gui/util/command_line_options.h"
+#include "mkvtoolnix-gui/util/string.h"
+
+namespace mtx::gui::Core {
+
+namespace {
+
+QString
+nameForType(Merge::TrackType type) {
+  switch (type) {
+    case Merge::TrackType::Audio:      return Q("audio");
+    case Merge::TrackType::Video:      return Q("video");
+    case Merge::TrackType::Subtitles:  return Q("subtitles");
+    case Merge::TrackType::Buttons:    return Q("buttons");
+    case Merge::TrackType::Chapters:   return Q("chapters");
+    case Merge::TrackType::GlobalTags: return Q("global-tags");
+    case Merge::TrackType::Tags:       return Q("tags");
+    case Merge::TrackType::Attachment: return Q("attachment");
+  }
+  return Q("unknown");
+}
+
+QJsonObject
+describeTrack(Session const &session,
+              Merge::Track const &track) {
+  QJsonObject object;
+
+  object[Q("id")]       = session.idFor(&track);
+  object[Q("type")]     = nameForType(track.m_type);
+  object[Q("codec")]    = track.m_codec;
+  object[Q("language")] = Q(track.m_language.format());
+  object[Q("name")]     = track.m_name;
+  object[Q("copy")]     = track.m_muxThis;
+  object[Q("enabled")]  = track.m_trackEnabledFlag == 1;
+  object[Q("default")]  = track.m_defaultTrackFlag;
+  object[Q("forced")]   = track.m_forcedTrackFlag == 1;
+  object[Q("appended")] = track.isAppended();
+
+  if (track.m_appendedTo)
+    object[Q("appendedTo")] = session.idFor(track.m_appendedTo);
+
+  return object;
+}
+
+QJsonObject
+describeFile(Session const &session,
+             Merge::SourceFile const &file,
+             bool appended) {
+  QJsonObject object;
+
+  object[Q("id")]        = session.idFor(&file);
+  object[Q("fileName")]  = file.m_fileName;
+  object[Q("container")] = file.container();
+  object[Q("appended")]  = appended;
+
+  return object;
+}
+
+// The same shape the CLI's "state" command emits, with stable ids in place of
+// positions. Flat and in mux order, because that is the order the tracks reach
+// mkvmerge and the only one a front-end has any use for.
+QJsonObject
+stateObject(Session const &session) {
+  auto const &config = *session.config;
+  QJsonObject root, global;
+
+  global[Q("destination")] = config.m_destination;
+  global[Q("title")]       = config.m_title;
+  global[Q("webm")]        = config.m_webmMode;
+  global[Q("splitting")]   = config.isSplittingEnabled();
+  root[Q("global")]        = global;
+
+  QJsonArray files;
+  for (auto const &file : config.m_files) {
+    files << describeFile(session, *file, false);
+
+    // Appended files are not in m_files, so a front-end walking only that list
+    // would not see them at all.
+    for (auto const &appended : file->m_appendedFiles)
+      files << describeFile(session, *appended, true);
+  }
+  root[Q("files")] = files;
+
+  QJsonArray tracks;
+  for (auto const &track : config.m_tracks) {
+    tracks << describeTrack(session, *track);
+
+    for (auto const &appended : track->m_appendedTracks)
+      tracks << describeTrack(session, *appended);
+  }
+  root[Q("tracks")] = tracks;
+
+  return root;
+}
+
+QJsonObject
+errorObject(RpcError code,
+            QString const &message) {
+  QJsonObject error;
+  error[Q("code")]    = static_cast<int>(code);
+  error[Q("message")] = message;
+  return error;
+}
+
+QStringList
+stringList(QJsonValue const &value) {
+  QStringList list;
+  for (auto const &entry : value.toArray())
+    list << entry.toString();
+  return list;
+}
+
+} // anonymous namespace
+
+Server::Server(Session &session)
+  : m_session{session}
+{
+}
+
+QJsonObject
+Server::dispatch(QString const &method,
+                 QJsonObject const &params) {
+  QJsonObject result;
+
+  if (method == Q("core.hello")) {
+    result[Q("protocol")] = PROTOCOL_VERSION;
+    result[Q("version")]  = Q(get_version_info("mkvtoolnix-core"));
+
+    // Additive features are announced, never implied by the protocol number,
+    // so a partial implementation can declare what it supports and a driver
+    // can skip the rest instead of failing it.
+    QJsonArray capabilities;
+    for (auto const &name : { "merge", "identify", "structure", "options" })
+      capabilities << Q(name);
+    result[Q("capabilities")] = capabilities;
+
+    return result;
+  }
+
+  if (method == Q("core.shutdown")) {
+    m_shutdown = true;
+    return result;
+  }
+
+  if (method == Q("merge.new")) {
+    m_session.reset();
+    m_session.refreshIds();
+    return stateObject(m_session);
+  }
+
+  if (method == Q("merge.open")) {
+    auto path = params[Q("path")].toString();
+    if (path.isEmpty())
+      return errorObject(RpcError::InvalidParams, Q("merge.open needs a path"));
+
+    // Loaded into a temporary and only adopted on success. Resetting first
+    // would mean a front-end that opens a corrupt file loses whatever it had
+    // open, which is a bad trade for a mistyped path.
+    Merge::MuxConfigPtr loaded;
+    try {
+      loaded = Merge::MuxConfig::loadSettings(path);
+    } catch (Merge::InvalidSettingsX const &) {
+      return errorObject(RpcError::InvalidConfig, Q("invalid settings in %1").arg(path));
+    }
+
+    m_session.reset();
+    m_session.config = loaded;
+    m_session.refreshIds();
+    return stateObject(m_session);
+  }
+
+  if (method == Q("merge.save")) {
+    auto path = params[Q("path")].toString();
+    if (path.isEmpty())
+      return errorObject(RpcError::InvalidParams, Q("merge.save needs a path"));
+
+    m_session.config->save(path);
+    result[Q("path")] = path;
+    return result;
+  }
+
+  if (method == Q("merge.state"))
+    return stateObject(m_session);
+
+  if (method == Q("merge.buildOptions")) {
+    // DontEscape, because a front-end receives an argv array and spawns
+    // mkvmerge directly.
+    //
+    // Note what this argument does and does not control.
+    // CommandLineOptions::effectiveOptions() never shell-quotes anything --
+    // that happens in formatted(), which is what the GUI's "show command line"
+    // dialog uses. Here the mode only selects path separator handling:
+    // DontEscape gives QDir::toNativeSeparators(), EscapeShellUnix forces
+    // forward slashes. Native separators are what exec() wants, so DontEscape
+    // is right; but on a platform whose native separator is already "/" the
+    // two are indistinguishable, and a test here cannot tell them apart.
+    QJsonArray options;
+    for (auto const &option : m_session.config->buildMkvmergeOptions().effectiveOptions(Util::DontEscape))
+      options << option;
+    result[Q("options")] = options;
+    return result;
+  }
+
+  if (method == Q("merge.addFiles")) {
+    auto paths = stringList(params[Q("paths")]);
+    if (paths.isEmpty())
+      return errorObject(RpcError::InvalidParams, Q("merge.addFiles needs paths"));
+
+    QVector<Merge::SourceFilePtr> identified;
+    for (auto const &path : paths) {
+      QString error;
+      auto file = identifyFile(path, error);
+
+      if (!file)
+        return errorObject(RpcError::IdentifyFailed, Q("%1: %2").arg(path).arg(error));
+
+      identified << file;
+    }
+
+    addFilesAndTracks(*m_session.config, identified);
+    applyTitleFromFiles(*m_session.config, identified);
+    applyDestination(*m_session.config,
+                     computeDestination(*m_session.config, m_session.config->m_destination, false,
+                                        DestinationEnv::defaults()));
+    m_session.refreshIds();
+    return stateObject(m_session);
+  }
+
+  if (method == Q("merge.removeFiles")) {
+    auto ids = stringList(params[Q("ids")]);
+    QVector<Merge::SourceFile *> files;
+
+    for (auto const &id : ids) {
+      auto file = m_session.file(id);
+      if (!file)
+        return errorObject(RpcError::UnknownObject, Q("no such file: %1").arg(id));
+      files << file;
+    }
+
+    removeFiles(*m_session.config, files);
+    m_session.refreshIds();
+    return stateObject(m_session);
+  }
+
+  if (method == Q("merge.setCopy")) {
+    auto track = m_session.track(params[Q("track")].toString());
+    if (!track)
+      return errorObject(RpcError::UnknownObject,
+                         Q("no such track: %1").arg(params[Q("track")].toString()));
+
+    // The applied value is returned rather than assumed: asking for true on a
+    // track whose parent is excluded yields false, and a front-end that
+    // assumed otherwise would show a tick the configuration does not have.
+    result[Q("applied")] = setMuxThis(*track, params[Q("copy")].toBool());
+    return result;
+  }
+
+  if (method == Q("merge.set")) {
+    auto key   = params[Q("key")].toString();
+    auto value = params[Q("value")].toString();
+    auto &cfg  = *m_session.config;
+
+    if      (key == Q("destination"))   { cfg.m_destination = value; cfg.m_destinationAuto.clear(); }
+    else if (key == Q("title"))           cfg.m_title        = value;
+    else if (key == Q("webm"))            cfg.m_webmMode     = value == Q("yes");
+    else if (key == Q("split-mode"))      cfg.m_splitMode    = static_cast<Merge::MuxConfig::SplitMode>(value.toInt());
+    else if (key == Q("split-options"))   cfg.m_splitOptions = value;
+    else
+      return errorObject(RpcError::InvalidParams, Q("unknown key: %1").arg(key));
+
+    result[Q("key")]   = key;
+    result[Q("value")] = value;
+    return result;
+  }
+
+  if (method == Q("merge.validate")) {
+    // An empty string means "no error"; the GUI shows the text in a dialog and
+    // refuses the mux. Returned as a separate flag so a front-end need not
+    // treat emptiness as meaningful.
+    auto error      = m_session.config->findErrorInStructure();
+    result[Q("ok")] = error.isEmpty();
+    if (!error.isEmpty())
+      result[Q("error")] = error;
+    return result;
+  }
+
+  return errorObject(RpcError::MethodNotFound, Q("unknown method: %1").arg(method));
+}
+
+std::optional<QJsonObject>
+Server::handle(QJsonObject const &request) {
+  auto hasId  = request.contains(Q("id"));
+  auto id     = request[Q("id")];
+  auto method = request[Q("method")].toString();
+
+  QJsonObject reply;
+  reply[Q("jsonrpc")] = Q("2.0");
+  if (hasId)
+    reply[Q("id")] = id;
+
+  if (method.isEmpty()) {
+    if (!hasId)
+      return {};
+    reply[Q("error")] = errorObject(RpcError::InvalidRequest, Q("no method given"));
+    return reply;
+  }
+
+  auto outcome = dispatch(method, request[Q("params")].toObject());
+
+  // A notification gets no reply even when it failed; there is nobody waiting
+  // for one, and inventing an id to answer would be worse than silence.
+  if (!hasId)
+    return {};
+
+  if (outcome.contains(Q("code")) && outcome.contains(Q("message")))
+    reply[Q("error")] = outcome;
+  else
+    reply[Q("result")] = outcome;
+
+  return reply;
+}
+
+namespace {
+
+// Reads one framed message. Returns false at end of stream.
+bool
+readMessage(std::string &body) {
+  std::size_t length = 0;
+  auto haveLength    = false;
+
+  for (;;) {
+    std::string line;
+    for (;;) {
+      auto ch = std::fgetc(stdin);
+      if (ch == EOF)
+        return false;
+      if (ch == '\n')
+        break;
+      if (ch != '\r')
+        line += static_cast<char>(ch);
+    }
+
+    if (line.empty())
+      break;
+
+    auto colon = line.find(':');
+    if (colon == std::string::npos)
+      continue;
+
+    auto name = line.substr(0, colon);
+    auto value = line.substr(colon + 1);
+    while (!value.empty() && (value.front() == ' '))
+      value.erase(value.begin());
+
+    if (name == "Content-Length") {
+      length     = std::strtoul(value.c_str(), nullptr, 10);
+      haveLength = true;
+    }
+  }
+
+  if (!haveLength)
+    return false;
+
+  body.assign(length, '\0');
+  return length == 0 ? true : (std::fread(body.data(), 1, length, stdin) == length);
+}
+
+void
+writeMessage(QJsonObject const &message) {
+  auto payload = QJsonDocument{message}.toJson(QJsonDocument::Compact);
+  std::fprintf(stdout, "Content-Length: %d\r\n\r\n", static_cast<int>(payload.size()));
+  std::fwrite(payload.constData(), 1, payload.size(), stdout);
+  std::fflush(stdout);
+}
+
+} // anonymous namespace
+
+int
+Server::serve() {
+  std::string body;
+
+  while (!m_shutdown && readMessage(body)) {
+    QJsonParseError parseError;
+    auto document = QJsonDocument::fromJson(QByteArray::fromStdString(body), &parseError);
+
+    if ((parseError.error != QJsonParseError::NoError) || !document.isObject()) {
+      QJsonObject reply;
+      reply[Q("jsonrpc")] = Q("2.0");
+      reply[Q("id")]      = QJsonValue{QJsonValue::Null};
+      reply[Q("error")]   = errorObject(RpcError::ParseError, parseError.errorString());
+      writeMessage(reply);
+      continue;
+    }
+
+    auto reply = handle(document.object());
+    if (reply)
+      writeMessage(*reply);
+  }
+
+  return 0;
+}
+
+}

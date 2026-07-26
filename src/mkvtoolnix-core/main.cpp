@@ -10,6 +10,7 @@
      mkvtoolnix-core roundtrip <file.mtxcfg>           load -> save -> load -> save
      mkvtoolnix-core remove  <in.mtxcfg> <out.mtxcfg> <index>...
                                                       remove top-level files by index
+     mkvtoolnix-core serve                            JSON-RPC over stdin/stdout
 
    "argv" output must match what the Qt GUI shows under "Show command line"
    (merge/tool.cpp:663) for the same configuration.
@@ -31,6 +32,8 @@
 #include "mkvtoolnix-core/file_mover.h"
 #include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-core/mux_runner.h"
+#include "mkvtoolnix-core/rpc.h"
+#include "mkvtoolnix-core/session.h"
 #include "mkvtoolnix-core/state.h"
 #include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-core/file_remover.h"
@@ -45,95 +48,30 @@
 
 using namespace mtx::gui;
 
-// Mirrors Tab::setDefaultsFromSettingsForAddedFiles() (merge/input.cpp), which
-// the GUI runs on freshly identified files before they reach the model.
-static void
-applyAddedFileSettings(Merge::SourceFile &file) {
-  auto &cfg = Util::Settings::get();
-
-  for (auto const &track : file.m_tracks) {
-    if (cfg.m_disableCompressionForAllTrackTypes)
-      track->m_compression = Merge::TrackCompression::None;
-
-    if (cfg.m_disableDefaultTrackForSubtitles && track->isSubtitles())
-      track->m_defaultTrackFlag = false;
-  }
-}
-
-// Identifies one file. Placement into the configuration is deliberately not
-// done here: sequence reconstruction compares files against each other, so the
-// whole batch has to be identified first -- which is also how the GUI does it,
-// Tab::addOrAppendIdentifiedFiles() (merge/input.cpp:1574) taking a vector.
+// These now live in session.{h,cpp} so the RPC server can reach them too. The
+// CLI keeps its own thin wrappers: it reports identification failures on
+// stderr and addresses objects positionally, neither of which belongs in the
+// shared layer.
 static Merge::SourceFilePtr
 identifyFile(QString const &fileName) {
-  Util::FileIdentifier identifier{fileName};
+  QString error;
+  auto file = Core::identifyFile(fileName, error);
 
-  if (!identifier.identify()) {
-    std::fprintf(stderr, "error: could not identify %s: %s: %s\n",
-                 to_utf8(fileName).c_str(),
-                 to_utf8(identifier.errorTitle()).c_str(),
-                 to_utf8(identifier.errorText()).c_str());
-    return {};
-  }
+  if (!file)
+    std::fprintf(stderr, "error: could not identify %s: %s\n",
+                 to_utf8(fileName).c_str(), to_utf8(error).c_str());
 
-  auto sourceFile = identifier.file();
-
-  applyAddedFileSettings(*sourceFile);
-
-  return sourceFile;
+  return file;
 }
 
-
-// Index syntax: "N" addresses top-level file N, "N.M" the Mth file appended to
-// it. Appended files are not in MuxConfig::m_files, so they cannot be reached
-// by a single index -- and without a way to name them, the cross-parent
-// migration path in moveFilesUpOrDown() cannot be exercised at all.
 static Merge::SourceFile *
-resolveFile(Merge::MuxConfig &config,
-            QString const &spec) {
-  auto parts   = spec.split(Q("."));
-  auto fileIdx = parts[0].toInt();
-
-  if ((fileIdx < 0) || (fileIdx >= config.m_files.size()))
-    return nullptr;
-
-  auto file = config.m_files.at(fileIdx).get();
-
-  if (parts.size() == 1)
-    return file;
-
-  auto appendedIdx = parts[1].toInt();
-
-  return ((appendedIdx >= 0) && (appendedIdx < file->m_appendedFiles.size()))
-       ? file->m_appendedFiles.at(appendedIdx).get()
-       : nullptr;
+resolveFile(Merge::MuxConfig &config, QString const &spec) {
+  return Core::resolveFileByIndex(config, spec);
 }
 
-
-// Track addressing: "N" is top-level track N, "N.M" the Mth track appended to
-// it. "root" is the drop target meaning "make these top-level".
 static Merge::Track *
-resolveTrack(Merge::MuxConfig &config,
-             QString const &spec) {
-  if (spec == Q("root"))
-    return nullptr;
-
-  auto parts    = spec.split(Q("."));
-  auto trackIdx = parts[0].toInt();
-
-  if ((trackIdx < 0) || (trackIdx >= config.m_tracks.size()))
-    return nullptr;
-
-  auto track = config.m_tracks.at(trackIdx);
-
-  if (parts.size() == 1)
-    return track;
-
-  auto appendedIdx = parts[1].toInt();
-
-  return ((appendedIdx >= 0) && (appendedIdx < track->m_appendedTracks.size()))
-       ? track->m_appendedTracks.at(appendedIdx)
-       : nullptr;
+resolveTrack(Merge::MuxConfig &config, QString const &spec) {
+  return Core::resolveTrackByIndex(config, spec);
 }
 
 int
@@ -159,6 +97,15 @@ main(int argc,
 
   auto args = QCoreApplication::arguments();
 
+  // "serve" takes no configuration argument -- it is handed one over the
+  // protocol -- so it has to be answered before the usage check that every
+  // other command needs.
+  if ((args.size() == 2) && (args[1] == Q("serve"))) {
+    Core::Session session;
+    Core::Server server{session};
+    return server.serve();
+  }
+
   if (args.size() < 3) {
     std::fprintf(stderr,
                  "usage: %s build     <out.mtxcfg> <input>...\n"
@@ -176,9 +123,10 @@ main(int argc,
                  "       %s queue-run  <any.mtxcfg>\n"
                  "       %s state     <in.mtxcfg>\n"
                  "       %s add       <in.mtxcfg> <out.mtxcfg> <input>...\n"
-                 "       %s set       <in.mtxcfg> <out.mtxcfg> <key> <value>\n",
+                 "       %s set       <in.mtxcfg> <out.mtxcfg> <key> <value>\n"
+                 "       %s serve\n",
                  argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
-                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
