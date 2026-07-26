@@ -34,20 +34,60 @@ everything built here.
 
 ## 2. The distinction that organises everything
 
-**Characterisation** tests pin down behaviour that already exists. Seams A, A′
-and B are characterisation: the code was there, we recorded what it did, and a
-change to the recording means behaviour moved.
+The question to ask of any golden here is **who computed it**. Some record the
+behaviour of upstream code we did not write; others record the behaviour of our
+own reimplementation. Only the first kind is characterisation, and only the
+second can be wrong in a way the corpus cannot see.
 
-**Seam C is not**, and this is the single most important caveat in the test
-suite. There was no headless implementation of the tree operations to
+| Seam | Cases | The golden is produced by | So a green run means |
+|---|---|---|---|
+| A — argv | 35 | upstream `MuxConfig::load` + the four `buildMkvmergeOptions` | upstream's command line has not moved |
+| A′ — round-trip | 7 | upstream serialiser + `fixOldVersion*` | upstream's on-disk format has not moved |
+| B — defaults | 18 | upstream `FileIdentifier` + the defaults engine, **plus ours**: `addFilesAndTracks` ordering, `applyTitleFromFiles`, `computeDestination` | mixed — see below |
+| C — structure | 6 | **entirely ours**: `file_remover`, `tab_policy` | our mirror has not moved |
+| D — jobs | 3 | ours (`job_queue`) + upstream's `#GUI#` parsing and exit-code map | mixed |
+
+**Characterisation** pins behaviour that already exists. Seam A and A′ are pure
+characterisation: the code was there, we recorded what it did, and a change to
+the recording means upstream behaviour moved. That is exactly the tripwire a
+rebase needs — but note what it does *not* claim. It does not say the behaviour
+is correct, only that it is unchanged. If upstream emits a wrong option today,
+the corpus will defend that option.
+
+**Seam C is not characterisation**, and this is the single most important caveat
+in the suite. There was no headless implementation of the tree operations to
 characterise — the behaviour had to be *written*, from reading
-`SourceFileModel`/`TrackModel`. Its goldens therefore record what our mirror
-does. **If the mirror misread the models, seam C faithfully enshrines the
-misreading.**
+`SourceFileModel`/`TrackModel` and `Tab`. Its goldens record what our mirror
+does. **If the mirror misread the original, seam C faithfully enshrines the
+misreading.** The same applies to the parts of seam B's golden that our code
+produces: file ordering, title, destination.
 
-That gap is why `tests/corpus/differential.rb` exists. It runs the real models
-via `src/model-harness` and compares. Seam C is regression detection; the
-differential is the correctness check.
+### 2.1 Which of our reimplementations actually have an oracle
+
+For our own code, only an independent source of truth breaks the circularity.
+Three exist, and they do not cover everything:
+
+| Our code | Lines | Independent check |
+|---|---|---|
+| `file_adder`, `file_mover`, `file_remover`, `drop_rules` | 608 | **`differential.rb`** — 37 scenarios against the real `SourceFileModel`/`TrackModel` via `src/model-harness` |
+| `job_queue` (on-disk format) | 245 | **`interop.sh`** plus a `loadjob` scenario running the real `Jobs::Job::loadJob` |
+| `file_adder` + `applyTitleFromFiles` + `destination` | — | **two configurations saved by hand from mkvtoolnix-gui v98.0.6**, byte-identical for both drag orderings (README §finding 16-17) |
+| **`tab_policy`: `setMuxThis` propagation, `checkMissingAudioTrack`, `ensureAtLeastOneTrackEnabled`, `prepareAttachment`, `findExistingDestination`** | **230** | **none** |
+| `destination` beyond those two inputs — the other policies, the uniqueness suffix, pending-job collision avoidance | 140 | **none** |
+| `state` (display shaping) | 102 | none, and none is possible — it has no upstream counterpart |
+
+**`tab_policy` is the weak point, and it is not a small one.** Four of the six
+seam C cases (`0202`-`0205`) drive it, and every one of their goldens is our own
+output. The differential harness cannot reach it: the harness drives the item
+models, and these rules live in `Tab` *above* the models, so there is nothing to
+compare against without a real GUI. They were written by reading
+`merge/input.cpp` and `merge/tab.cpp` and are pinned only against themselves.
+
+The honest summary: **seams A and A′ tell you about upstream, the differential
+tells you about our tree operations, two hand-saved configurations tell you
+about the add path end to end — and nothing at all tells you the `Tab` policy
+rules are right.** Extending the manual GUI comparison to cover them is the
+highest-value verification left, and it needs a human driving the real GUI.
 
 ## 3. Four ways a green test lied
 

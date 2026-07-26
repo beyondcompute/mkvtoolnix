@@ -32,6 +32,27 @@ goldens), `--update` (overwrite existing ones — always review the diff).
 `--only` is a plain substring match, not a regex, and a pattern matching nothing
 reports success rather than complaining.
 
+## What a green run does and does not mean
+
+Goldens differ in **who computed them**, and that decides what a pass is worth:
+
+- **Seam A and A′** record upstream's own `MuxConfig`/`Track`/`SourceFile` code.
+  A pass means upstream behaviour has not moved. It does not mean the behaviour
+  is right — if upstream emits a wrong option today, these cases defend it.
+- **Seam C** records *our* reimplementation of rules that live in the Qt models
+  and in `Tab`. A pass means our mirror has not moved. If the mirror misread the
+  original, these cases enshrine the misreading.
+- **Seam B** is a mixture: track fields come from upstream's defaults engine,
+  while file ordering, title and destination come from our code.
+
+The circularity in the second and third is broken from outside the corpus, and
+not everywhere. `differential.rb` checks add/remove/move/drop against the real
+item models; `interop.sh` checks the job format against the real GUI; and two
+hand-saved GUI configurations check the add path end to end. **The `Tab` policy
+rules in `tab_policy.cpp` — mux-this propagation, the pre-flight checks,
+attachment preparation — have no external check at all**, and four seam C cases
+depend on them. See §2 of `doc/frontend-decoupling/testing.md`.
+
 ## The contract
 
 This is the specification a re-implementation has to satisfy: the suites drive a
