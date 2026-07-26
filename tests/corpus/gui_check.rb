@@ -2,7 +2,7 @@
 #
 # Compare the Tab policy rules in mkvtoolnix-core against the real Qt GUI.
 #
-#   ./tests/corpus/gui_check.rb ~/Desktop/mtx-gui-check
+#   ./tests/corpus/gui_check.rb tests/corpus/gui-check-runs/tab-policy
 #
 # This is the one check that cannot be automated. The rules in tab_policy.cpp
 # live in Merge::Tab, above the item models, so the differential harness -- which
@@ -21,7 +21,10 @@ require "tmpdir"
 require_relative "normalise"
 
 MAKE_KIT = ARGV.delete("--make-kit")
-KIT      = ARGV[0] or abort "usage: gui_check.rb [--make-kit] <kit-directory>"
+# Absolute: the core is spawned with chdir into a scratch directory, so a
+# relative kit path would resolve against the wrong place and the inputs would
+# simply not be found.
+KIT      = File.expand_path(ARGV[0] || abort("usage: gui_check.rb [--make-kit] <kit-directory>"))
 SAVED    = File.join(KIT, "saved")
 ROOT_DIR = File.expand_path("../..", __dir__)
 CORE     = ENV["MTXCORE_BIN"] || File.join(ROOT_DIR, "src", "mkvtoolnix-core", "mkvtoolnix-core")
@@ -75,10 +78,25 @@ end
 abort "gui_check: #{CORE} is not executable (rake apps:core)" unless File.executable?(CORE)
 abort "gui_check: #{SAVED} does not exist -- do the GUI steps in GUI-CHECK.md first" unless Dir.exist?(SAVED)
 
-# The GUI writes absolute paths; so does the core. Both are rewritten to a token
-# so the comparison is about policy, not about where the kit happens to live.
+# The GUI writes absolute paths and so does the core, but not necessarily with
+# the kit in the same place: a configuration saved from the GUI records wherever
+# the kit was that day, and the kit may since have been moved into the
+# repository. Matching on the current KIT alone made the comparison depend on
+# that, which is not what is under test -- and it showed up as a destination
+# whose *name* agreed and whose directory did not.
+#
+# So each document is asked where its own kit is: the directory holding a file
+# the kit is known to contain. That covers derived paths too, such as a
+# destination computed next to the inputs.
+KIT_FILES = %w{Titled.mkv Part.1.mkv Part.2.mkv NoFlags.mkv TestFont.ttf}.freeze
+
 def canonical(path, tmp_dir)
-  raw = File.read(path).gsub(KIT, "${KIT}").gsub(tmp_dir, "${TMP}")
+  raw = File.read(path)
+
+  own_kit = KIT_FILES.filter_map { |name| raw[%r{"([^"]*)/#{Regexp.escape(name)}"}, 1] }.first
+  raw = raw.gsub(own_kit, "${KIT}") if own_kit
+  raw = raw.gsub(KIT, "${KIT}").gsub(tmp_dir, "${TMP}")
+
   JSON.pretty_generate(tokenise_ids(JSON.parse(raw)))
 end
 

@@ -11,8 +11,12 @@ procedure is run, those 230 lines rest on having read `merge/input.cpp` and
 ## Prepare the kit
 
 ```sh
-./tests/corpus/gui_check.rb --make-kit ~/Desktop/mtx-gui-check
+./tests/corpus/gui_check.rb --make-kit tests/corpus/gui-check-runs/tab-policy
 ```
+
+That directory is git-ignored. It holds generated media, a copied system font
+and whatever you save out of the GUI — none of which belongs in the repository,
+and all of which this procedure recreates.
 
 Builds four tiny `.mkv` files and a font with `src/mkvmerge`. No video: audio
 and subtitles exercise every rule here, and keep the files at ~14 KB.
@@ -26,8 +30,8 @@ and subtitles exercise every rule here, and keep the files at ~14 KB.
 
 ## The steps
 
-Save everything into `~/Desktop/mtx-gui-check/saved/`, using the exact file
-names below — the comparison script looks them up by name.
+Save everything into the run directory's `saved/` subdirectory, using the exact
+file names below — the comparison script looks them up by name.
 
 **Use "Add to job queue", never "Start multiplexing".** Two of these steps put a
 real job in your real job queue; starting it would mux for real. Delete both
@@ -83,10 +87,12 @@ for a `.ttf` should be a font type rather than `application/octet-stream`.
 
    ```sh
    cp ~/Library/Preferences/bunkus.org/mkvtoolnix-gui/jobQueue/*.mtxcfg \
-      ~/Desktop/mtx-gui-check/saved/06-queued.mtxcfg
+      tests/corpus/gui-check-runs/tab-policy/saved/06-queued.mtxcfg
    ```
 
-   (If several are queued, take the newest.)
+   (If several are queued, take the newest.) Saving from File → Save settings
+   as… straight after works just as well: the rule mutates the tab's own
+   configuration, so it is already applied by then.
 6. Delete that job from the queue in the GUI.
 
 Checks `Tab::ensureAtLeastOneTrackEnabledMaybe()`. It runs in `addToJobQueue()`,
@@ -136,11 +142,13 @@ have "passed" while testing nothing.
 ## Compare
 
 ```sh
-./tests/corpus/gui_check.rb ~/Desktop/mtx-gui-check
+./tests/corpus/gui_check.rb tests/corpus/gui-check-runs/tab-policy
 ```
 
 For each check it replays the equivalent core operation **on the same input
-configuration the GUI started from** and diffs the result. That isolates the
+configuration the GUI started from** and diffs the result. Paths are collapsed
+per document rather than against the current kit location, so a run stays
+comparable after the directory is moved. That isolates the
 rule under test: step 2 does not re-test the add path, because both sides start
 from `02-append-before.mtxcfg`.
 

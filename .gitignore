@@ -95,6 +95,12 @@
 *.gcda
 *.gcno
 *.gcov
+
+# Working evidence from the manual GUI check (tests/corpus/GUI-CHECK.md).
+# Regenerable: the media comes from "gui_check.rb --make-kit" and the saved
+# configurations from a few minutes at the GUI. Also holds a copied system font
+# and full-window screenshots, neither of which belongs in the repository.
+/tests/corpus/gui-check-runs/
 /src/mkvtoolnix-gui/.qtcreator/
 /src/mkvtoolnix-gui/forms/**/*.h
 /src/mkvtoolnix-gui/mkvtoolnix-gui
