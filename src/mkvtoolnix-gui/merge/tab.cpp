@@ -526,7 +526,7 @@ Tab::ensureAtLeastOneTrackEnabledMaybe() {
 
   auto &p = *p_func();
 
-  std::array<bool, 3> hasEnabledTrack;
+  std::array<bool, 3> hasEnabledTrack{};
   std::array<TrackPtr, 3> firstTrack;
 
   for (auto const &sourceFile : p.config.m_files) {
