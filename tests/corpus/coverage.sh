@@ -102,4 +102,4 @@ print('\n'.join(f['name'] for f in d['data'][0]['functions']))
 " > "$PROFDIR/names.txt"
 xcrun llvm-cxxfilt -n < "$PROFDIR/names.txt" > "$PROFDIR/demangled.txt"
 
-python3 "$ROOT/tests/corpus/coverage_report.py" "$PROFDIR"
+python3 "$ROOT/tests/corpus/coverage_report.py" "$PROFDIR" "$@"

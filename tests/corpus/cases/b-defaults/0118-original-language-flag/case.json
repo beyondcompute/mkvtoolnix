@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "original-language.ini",
+  "inputs": [
+    "Feature.mkv"
+  ],
+  "description": "The original-language flag is set on audio and subtitle tracks whose language matches a configured one. Every branch of the rule appears here: the English audio and subtitle tracks match and are flagged, the German audio track does not, and the English video track is excluded by type despite matching. The rule is inert unless defaultSetOriginalLanguageFlagLanguage is configured, which is why nothing had exercised it -- and that key lives in the [defaults] section, not [settings]."
+}

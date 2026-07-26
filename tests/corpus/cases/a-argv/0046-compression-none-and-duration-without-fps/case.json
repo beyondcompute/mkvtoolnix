@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Three ternaries whose other half was unreached: compression None rather than zlib, a default duration that does not end in a digit and so takes no fps suffix, and an AAC SBR setting that resolves to 0. The existing fixtures produced zlib, 24000/1001fps and 1."
+}

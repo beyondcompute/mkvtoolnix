@@ -14,6 +14,7 @@ larger than a naive reading of the function bodies suggests.
 """
 
 import json
+import os
 import re
 import sys
 
@@ -50,6 +51,47 @@ def owns(demangled, target):
     """True when this symbol is `target` itself or a lambda inside it."""
     full = PREFIX + target
     return demangled.startswith(full + "(") or (full + "(") in demangled
+
+
+# llvm-cov region kinds. 0 is ordinary code and 4 is a branch condition; the
+# rest are bookkeeping (expansions, skipped preprocessor blocks, gaps) and are
+# noise in a to-do list.
+REPORTABLE_KINDS = {0, 4}
+
+
+def source_line(path, number, cache={}):
+    if path not in cache:
+        try:
+            cache[path] = open(path, errors="replace").read().splitlines()
+        except OSError:
+            cache[path] = []
+    lines = cache[path]
+    return lines[number - 1].strip() if 0 < number <= len(lines) else ""
+
+
+def report_gaps(data, demangled, targets, filenames, limit):
+    """The specific regions never entered, as a worklist."""
+    seen = set()
+    rows = []
+    for fn, dem in zip(data, demangled):
+        if not any(owns(dem, t) for t in targets):
+            continue
+        path = fn["filenames"][0] if fn.get("filenames") else None
+        for region in fn["regions"]:
+            line, _col, _le, _ce, count, file_id, _exp, kind = region[:8]
+            if count or kind not in REPORTABLE_KINDS:
+                continue
+            key = (path, line)
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append((path, line, source_line(path, line)))
+
+    for path, line, text in sorted(rows)[:limit]:
+        where = f"{os.path.basename(path)}:{line}" if path else f"?:{line}"
+        print(f"   {where:28s} {text[:72]}")
+    if len(rows) > limit:
+        print(f"   ... and {len(rows) - limit} more")
 
 
 def main(profdir):
@@ -90,6 +132,13 @@ def main(profdir):
         verdict = "ok" if rp >= gate else f"UNDER by {gate - rp:.1f}"
         print(f"{group:22s} {lp:6.1f}% ({ln_miss:3d} left)  "
               f"{rp:6.1f}% ({reg_miss:3d} left)   {gate}%  {verdict}")
+
+    if "--gaps" in sys.argv:
+        for group, (targets, _gate) in GROUPS.items():
+            print()
+            print(f"unexecuted regions in {group}:")
+            report_gaps(data, demangled, targets, None, 40)
+        return
 
     print()
     print("largest region gaps:")

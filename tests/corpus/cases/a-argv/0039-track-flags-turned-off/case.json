@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Every per-track flag emitted as \"no\". The option appears when the configured value differs from what the container reported, and the value emitted is the configured one -- so a flag set to false against a container that had it true produces \"no\". The existing fixtures only ever did the opposite, leaving the \"no\" half of all eight ternaries unexecuted while the options themselves looked covered."
+}

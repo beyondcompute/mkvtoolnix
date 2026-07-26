@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Splitting by timestamps. Each SplitMode maps to its own mkvmerge prefix, and only size and chapters were exercised -- the other five prefixes had never been produced."
+}
