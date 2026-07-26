@@ -1218,6 +1218,11 @@ namespace :tests do
     run "./tests/corpus/interop.sh"
   end
 
+  desc "Drive the skeleton front-end through a full workflow (needs 'rake apps:core')"
+  task :frontend do
+    run "./tests/corpus/frontend.sh"
+  end
+
   desc "Record missing corpus goldens"
   task :"corpus:create" do
     run "./tests/corpus/run.rb --create"

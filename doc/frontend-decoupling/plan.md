@@ -14,7 +14,7 @@ Status, by phase:
 | 3 — structure operations | **done** — add, remove, move and drop-legality, all differentially checked |
 | 4 — job queue | **done** — running a mux (`#GUI#` protocol, exit-code mapping, seam D), plus queueing, ordering and persistence. Verified end to end: the core queues a job and the real GUI runs it (`rake tests:interop`). Not done: concurrency, and a design for two processes sharing one queue directory |
 | 5 — lift policy out of `Tab` | **done for the rules that operate on a configuration** — destination, title, copy-this-track, the pre-mux checks, overwrite detection and attachment admission. What remains in `Tab` is selection handling and widget wiring, which a front-end supplies itself |
-| 6 — front-end | not started |
+| 6 — front-end | **walking skeleton done** — `tools/mtx-tui` drives a complete workflow through the command-line contract (`rake tests:frontend`), which is what found the missing `state`, `add` and `set` commands. A real TUI, and the RPC layer under it, are still to come |
 
 The RPC layer of phase 1 was postponed on purpose: the corpus is what makes every later
 step verifiable, and its goldens survive a protocol change, so it was built first. Nothing

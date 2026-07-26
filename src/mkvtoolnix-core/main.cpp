@@ -31,6 +31,7 @@
 #include "mkvtoolnix-core/file_mover.h"
 #include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-core/mux_runner.h"
+#include "mkvtoolnix-core/state.h"
 #include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
@@ -172,8 +173,12 @@ main(int argc,
                  "       %s run       <in.mtxcfg>\n"
                  "       %s queue-add  <in.mtxcfg> [start]\n"
                  "       %s queue-list <any.mtxcfg>\n"
-                 "       %s queue-run  <any.mtxcfg>\n",
-                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 "       %s queue-run  <any.mtxcfg>\n"
+                 "       %s state     <in.mtxcfg>\n"
+                 "       %s add       <in.mtxcfg> <out.mtxcfg> <input>...\n"
+                 "       %s set       <in.mtxcfg> <out.mtxcfg> <key> <value>\n",
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -291,6 +296,66 @@ main(int argc,
       for (auto const &job : queue.jobs())
         std::printf("%s %s\n", to_utf8(Core::describeStatus(job->status)).c_str(), to_utf8(job->description).c_str());
 
+      return 0;
+    }
+
+    if (command == Q("state")) {
+      std::printf("%s", to_utf8(Core::describeState(*config)).c_str());
+      return 0;
+    }
+
+    // "build" always starts from nothing, so without this a front-end cannot
+    // add a second batch of files without discarding every edit made so far.
+    if (command == Q("add")) {
+      if (args.size() < 5) {
+        std::fprintf(stderr, "error: add needs an output file and at least one input\n");
+        return 2;
+      }
+
+      QVector<Merge::SourceFilePtr> identified;
+
+      for (auto idx = 4; idx < args.size(); ++idx) {
+        auto file = identifyFile(args[idx]);
+
+        if (!file)
+          return 1;
+
+        identified << file;
+      }
+
+      Core::addFilesAndTracks(*config, identified);
+      Core::applyTitleFromFiles(*config, identified);
+      Core::applyDestination(*config, Core::computeDestination(*config, config->m_destination, false, Core::DestinationEnv::defaults()));
+
+      config->save(args[3]);
+      std::printf("added %d file(s)\n", static_cast<int>(identified.size()));
+      return 0;
+    }
+
+    // Global settings had to be changed by editing the .mtxcfg by hand, which
+    // means a front-end reimplementing the format it was meant to be shielded
+    // from.
+    if (command == Q("set")) {
+      if (args.size() < 6) {
+        std::fprintf(stderr, "error: set needs an output file, a key and a value\n");
+        return 2;
+      }
+
+      auto key   = args[4];
+      auto value = args[5];
+
+      if      (key == Q("destination")) { config->m_destination = value; config->m_destinationAuto.clear(); }
+      else if (key == Q("title"))         config->m_title = value;
+      else if (key == Q("webm"))          config->m_webmMode = value == Q("yes");
+      else if (key == Q("split-mode"))    config->m_splitMode = static_cast<Merge::MuxConfig::SplitMode>(value.toInt());
+      else if (key == Q("split-options")) config->m_splitOptions = value;
+      else {
+        std::fprintf(stderr, "error: unknown key %s\n", to_utf8(key).c_str());
+        return 2;
+      }
+
+      config->save(args[3]);
+      std::printf("%s = %s\n", to_utf8(key).c_str(), to_utf8(value).c_str());
       return 0;
     }
 

@@ -125,6 +125,7 @@ concentrated), this is why the rebase cost of touching the GUI is low.
 | 18 | One track-flag invariant is implemented three times in `Tab` | State it once; the applied value may differ from the requested one |
 | 19 | A second uninitialised member, silently disabling a feature | Reimplementing untested code reviews it better than editing it |
 | 20 | **The core queues a job and the real GUI runs it** | The two halves genuinely interoperate |
+| 21 | Building a front-end found three seam gaps nothing else could | The seam exposed transformations but not state |
 
 ---
 
@@ -960,6 +961,45 @@ sure it is gone.
 `Job::saveQueueFile()` runs on status transitions — which is why killing the GUI
 still leaves an accurate job file, and why the earlier conclusion drawn from
 `jobQueue/order` was wrong twice over.
+
+### Finding 21 — building a front-end found three gaps nothing else had
+
+`tools/mtx-tui` is a walking skeleton: a small Ruby front-end driving
+`mkvtoolnix-core` through its command line only, no linking and no shared
+headers. It exists to answer the one question every other check avoided —
+whether the seam is something a front-end can actually be built against.
+
+It could not, at first, without reaching around the seam three times:
+
+| gap | what the front-end had to do instead |
+|---|---|
+| No way to read a configuration | Open the `.mtxcfg` and interpret it — track type codes, `trackOrder`'s pointer indirection, which keys mean anything |
+| No way to set a global | Edit the JSON in place and write it back |
+| `build` always starts fresh | Rebuild from scratch to add a second file, discarding every edit so far |
+
+All three are the same failure: the seam exposed *transformations* but not
+*state*, so anything a user would want to see or change had to be reached for
+directly. That is precisely the format knowledge the whole effort exists to keep
+on the C++ side, and no amount of corpus coverage would have revealed it —
+every existing check either fed the core a fixture or compared its output, and
+neither requires knowing what is in a configuration.
+
+Fixed by adding `state` (a display-shaped JSON summary: flat, ordered, names
+rather than numeric codes, appended tracks following their parent), `add` (to an
+existing configuration) and `set` (globals). The skeleton then dropped every
+reference to the `.mtxcfg` format — the only one left is a comment recording
+what it used to do.
+
+`rake tests:frontend` drives the whole workflow: identify, inspect, edit,
+verify, mux, then checks the excluded track really is absent from the output.
+
+**What this does and does not settle.** It settles that the seam supports a
+complete merge workflow, which was the largest unvalidated assumption in the
+plan. It does not settle that the seam is *pleasant* — every mutating command
+still reads one file and writes another, so a session is a chain of temporary
+configurations rather than a live object. That is tolerable for a script and
+would be tiresome at interactive speed, and it is the strongest argument for
+the RPC layer that phase 1 deferred.
 
 ## 5. Decoupling state by tool
 

@@ -1,0 +1,164 @@
+#!/usr/bin/env ruby
+
+# mtx-tui — a walking-skeleton front-end for mkvtoolnix-core.
+#
+# Deliberately minimal and deliberately in another language: the point is not to
+# be a good TUI, it is to find out whether the seam mkvtoolnix-core exposes is
+# one a front-end can actually be built against. Everything up to now has tested
+# the core against recordings or against the Qt GUI; nothing had tried to *use*
+# it.
+#
+# It drives the core through its command-line contract only — no linking, no
+# shared headers — which is the same contract tests/corpus/run.rb checks, so a
+# re-implementation in any language faces exactly this.
+#
+#   tools/mtx-tui [script]
+#
+# Commands: add <file>...  ls  mux <track> on|off  dest <path>  run  queue  help
+# Reads a script file or stdin, so it can be driven non-interactively.
+
+require "json"
+require "open3"
+require "tmpdir"
+
+CORE = ENV["MTXCORE_BIN"] || File.join(__dir__, "..", "src", "mkvtoolnix-core", "mkvtoolnix-core")
+
+abort "mtx-tui: #{CORE} not built (rake apps:core)" unless File.executable?(CORE)
+
+class Session
+  def initialize(work)
+    @work    = work
+    @config  = File.join(work, "session.mtxcfg")
+    @serial  = 0
+  end
+
+  attr_reader :config
+
+  def started? = File.exist?(@config)
+
+  def core(*argv, capture: true)
+    env = { "MKVTOOLNIX_GUI_STATE_DIR" => File.join(@work, "state") }
+    out, err, status = Open3.capture3(env, CORE, *argv)
+    warn err.lines.grep_v(NOISE).join unless status.success?
+    [ out, status.success? ]
+  end
+
+  NOISE = /^(Cache::|FileIdentifier::|language derivation|potential matches|derived language|testing for|saveTextToFile)/
+
+  # Every mutating command reads a configuration and writes a new one, so a
+  # session is a chain of files rather than a live object. That is a property of
+  # the seam, not a choice made here.
+  def mutate(*argv)
+    @serial += 1
+    nxt = File.join(@work, "step-#{@serial}.mtxcfg")
+    # Every mutating command is <in> <out> <args...>; the paths come first.
+    _, ok = core(argv.first, @config, nxt, *argv[1..])
+    return false unless ok && File.exist?(nxt)
+
+    FileUtils.cp(nxt, @config)
+    true
+  end
+
+  # "state" reports the configuration in a shape meant for display: flat,
+  # ordered, names rather than numeric codes. Before it existed this method
+  # opened the .mtxcfg and interpreted it, which meant knowing the track type
+  # codes and resolving trackOrder's pointer indirection by hand -- the format
+  # knowledge the seam exists to keep on the other side.
+  def state
+    out, _ = core("state", @config)
+    JSON.parse(out)
+  end
+end
+
+require "fileutils"
+
+def show(session)
+  unless session.started?
+    puts "  (no files yet — try: add <file>)"
+    return
+  end
+
+  data = session.state
+
+  puts "  destination: #{data['global']['destination'].to_s.empty? ? '(unset)' : File.basename(data['global']['destination'])}"
+  puts "  title      : #{data['global']['title'].to_s.empty? ? '(none)' : data['global']['title']}"
+
+  data["files"].each do |file|
+    puts "  file: #{File.basename(file['fileName'])} (#{file['container']})#{file['appended'] ? ' [appended]' : ''}"
+  end
+
+  data["tracks"].each do |track|
+    flags = %w{default forced}.select { |flag| track[flag] }
+    flags << "appended" if track["appended"]
+    puts format("  track %-3d %-11s %-6s %-5s %s", track["index"], track["type"],
+                track["language"], track["copy"] ? "copy" : "skip", flags.join(","))
+  end
+end
+
+def run_command(session, line)
+  parts   = line.split
+  command = parts.shift
+
+  case command
+  when nil, /\A#/ then nil
+
+  when "add"
+    if session.started?
+      puts session.mutate("add", *parts) ? "  added #{parts.size} file(s)" : "  ! identification failed"
+    else
+      _, ok = session.core("build", session.config, *parts)
+      puts ok ? "  added #{parts.size} file(s)" : "  ! identification failed"
+    end
+
+  when "ls"   then show(session)
+
+  when "mux"
+    track, onoff = parts
+    puts session.mutate("muxthis", track, onoff == "on" ? "yes" : "no") ? "  track #{track} -> #{onoff}" : "  ! failed"
+
+  when "dest"
+    puts session.mutate("set", "destination", File.expand_path(parts.first)) ? "  destination set" : "  ! failed"
+
+  when "title"
+    puts session.mutate("set", "title", parts.join(" ")) ? "  title set" : "  ! failed"
+
+  when "check"
+    out, _ = session.core("preflight", session.config)
+    out.lines.each { |l| puts "  #{l.chomp}" }
+
+  when "run"
+    out, ok = session.core("run", session.config)
+    out.lines.each do |l|
+      case l
+      when /^progress (\d+)/ then print "\r  muxing… #{$1}%"
+      when /^(warning|error) (.*)/ then puts "\n  #{$1}: #{$2}"
+      end
+    end
+    puts "\n  #{out.lines.grep(/^status /).first.to_s.chomp}"
+    puts ok ? "  done" : "  ! the mux failed"
+
+  when "queue"
+    session.core("queue-add", session.config, "start")
+    out, _ = session.core("queue-list", session.config)
+    out.lines.each { |l| puts "  queued: #{l.split[1..].join(' ')}" }
+
+  when "help" then puts "  add <file>...  ls  mux <track> on|off  dest <path>  title <text>  check  run  queue  quit"
+  when "quit" then return :quit
+  else puts "  ? #{command}"
+  end
+
+  nil
+end
+
+Dir.mktmpdir("mtx-tui-") do |work|
+  session = Session.new(work)
+  input   = ARGV.first ? File.readlines(ARGV.first) : $stdin.each_line
+
+  puts "mtx-tui — driving #{File.basename(CORE)}"
+
+  input.each do |line|
+    line = line.strip
+    puts "> #{line}" unless line.empty?
+    break if run_command(session, line) == :quit
+  end
+end
