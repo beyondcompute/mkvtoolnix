@@ -11,11 +11,18 @@ Companion documents:
 - [learnings.md](learnings.md) — the transferable lessons, including several that correct
   a belief stated confidently earlier in this document
 
-Status: **Phase 0 complete; the merge tree operations are implemented headlessly and
-validated against the real Qt models.** `mkvtoolnix-core` identifies files, applies the
-defaults engine, builds a configuration and produces a mkvmerge command line
-byte-identically to the GUI. Not started: the job queue, the remaining `Tab` policy, the
-RPC layer, and any front-end at all.
+Status: **the merge tool works headlessly, end to end.** `mkvtoolnix-core` identifies
+files, applies the defaults engine, builds and edits a configuration, produces a mkvmerge
+command line byte-identically to the GUI, runs the mux, and keeps an on-disk job queue the
+real GUI will pick up and run (finding 20).
+
+The tree operations are validated against the real Qt item models by a differential check
+(37 scenarios); behaviour is pinned by a 42-case corpus.
+
+**Not done:** concurrency and a design for two processes sharing one queue directory; the
+RPC layer, which was deliberately deferred; and any front-end at all — which remains the
+largest unvalidated assumption, since nothing has yet tested whether this seam is a good
+one to build against.
 
 Line references are against `release-98.0` + local commits.
 

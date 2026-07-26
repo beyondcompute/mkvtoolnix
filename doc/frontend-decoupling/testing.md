@@ -7,7 +7,7 @@ what each can and cannot establish, and where they have already misled.
 
 ---
 
-## 1. Why there are six mechanisms
+## 1. Why there are seven mechanisms
 
 | Mechanism | What it establishes | What it cannot |
 |---|---|---|
@@ -17,9 +17,16 @@ what each can and cannot establish, and where they have already misled.
 | Corpus seam C | Our tree operations have not changed | Whether they match the models — by construction |
 | Differential check | Our tree operations **do** match the real Qt models | Anything `Tab` does above the models |
 | Manual GUI comparison | The whole `Tab` path, for one input pair, once | Anything not exercised that once |
+| Interop check (`rake tests:interop`) | The core and the real GUI share a job queue and agree on what it means | Anything outside the queue |
 
-Six, not five: the corpus is three separate things wearing one name, and conflating
-them is how seam C's weaker guarantee gets overlooked.
+Seven, not five: the corpus is three separate things wearing one name, and
+conflating them is how seam C's weaker guarantee gets overlooked.
+
+The last row is the only one that is not a comparison against a recording.
+Everything else asks "does this still do what it did"; the interop check asks
+"do the two implementations actually work together", and answers it by having
+one queue a job and the other run it. A recording cannot go stale in a way that
+hides a real incompatibility; this can only pass if both halves genuinely agree.
 
 The gtest row is worth stating plainly because it is easy to mistake for
 coverage: 290 passing tests sound reassuring and are entirely orthogonal to
@@ -201,6 +208,12 @@ thoroughly and `Tab` not at all; `firstInputFileName` was missing precisely
 because it is set by `Tab`, not by a model.
 
 **Everything is macOS/arm64.** No Linux or Windows run.
+
+**The interop check stops the GUI by killing it.** There is no "run the queue
+and quit" mode, so a `timeout` ends it. That is sound for what is asserted --
+job status is written on status transitions, not only on a clean close -- but it
+means the check cannot observe anything that happens during `aboutToClose`,
+including `Model::saveJobs()` and therefore `jobQueue/order`.
 
 **There is still no front-end.** The whole premise — that this seam is a good
 one to build against — remains untested by the only thing that could test it.

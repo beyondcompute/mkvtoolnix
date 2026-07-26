@@ -12,7 +12,7 @@ Status, by phase:
 | 1 — core skeleton + seam A corpus | **done**, except the RPC layer, which was deliberately deferred |
 | 2 — seam B, identification and defaults | **done**, and validated against the running GUI |
 | 3 — structure operations | **done** — add, remove, move and drop-legality, all differentially checked |
-| 4 — job queue | **partial** — running a mux is done, including the `#GUI#` protocol and exit-code mapping (seam D). The queue itself — scheduling, persistence, concurrency — is not |
+| 4 — job queue | **done** — running a mux (`#GUI#` protocol, exit-code mapping, seam D), plus queueing, ordering and persistence. Verified end to end: the core queues a job and the real GUI runs it (`rake tests:interop`). Not done: concurrency, and a design for two processes sharing one queue directory |
 | 5 — lift policy out of `Tab` | **done for the rules that operate on a configuration** — destination, title, copy-this-track, the pre-mux checks, overwrite detection and attachment admission. What remains in `Tab` is selection handling and widget wiring, which a front-end supplies itself |
 | 6 — front-end | not started |
 
@@ -211,7 +211,7 @@ scenarios and is the standing rebase gate.
 That harness also removed the argument for restructuring upstream's files: with drift
 detectable, the mirrors can stay duplicated. See README §6.13.
 
-## Phase 4 — Job queue · ◐ PARTIAL (running a mux is done)
+## Phase 4 — Job queue · ✅ DONE (single-writer)
 
 Link `jobs/job.o` + `jobs/mux_job.o`. Build `Core::JobQueue` replacing the domain half of
 `Jobs::Model` (952 lines): scheduling (`model.cpp:517`), persistence (`job.cpp:295-303,312-351,396-413`),

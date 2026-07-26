@@ -31,24 +31,35 @@ goldens), `--update` (overwrite existing ones — always review the diff).
 
 ## The contract
 
-An implementation under test must accept two commands. Diagnostics go to
-stderr and are ignored; a non-zero exit status fails the case.
+This is the specification a re-implementation has to satisfy: the suites drive a
+binary through these commands and compare what comes back. Diagnostics go to
+stderr and are ignored.
 
-```
-<bin> argv  <file.mtxcfg>
-```
+| command | does | checked by |
+|---|---|---|
+| `argv <cfg>` | print the mkvmerge command line, one option per line, in order, unquoted | seam A |
+| `build <out> <input>...` | identify, apply the defaults engine, write a configuration | seams B, D; differential |
+| `roundtrip <cfg>` | load → save → load → save; print both paths | seam A′ |
+| `remove <in> <out> <file>...` | remove files, cascading to what is appended to them | seam C; differential |
+| `move <in> <out> up\|down <file>...` | reorder | differential |
+| `candrop <cfg> <target> <track>...` | print `allowed`/`denied` for a proposed rearrangement | differential |
+| `muxthis <in> <out> <track> yes\|no` | set "copy this track", maintaining the appended-track invariant | seam C |
+| `preflight <in> [<out>]` | report the pre-mux checks and enable a track per type if needed | seam C |
+| `attach <in> <out> <file> [force]` | admit or refuse an attachment | seam C |
+| `run <cfg>` | execute the mux, reporting progress and output | seam D |
+| `queue-add <cfg> [start]` · `queue-list` · `queue-run` | the on-disk job queue | interop |
 
-Print to stdout one mkvmerge option per line, in order, with no shell quoting
-applied.
+Two requirements that are easy to miss and that the suites depend on:
 
-```
-<bin> build <out.mtxcfg> <input>...
-```
+**Identification must go through an executable named `mkvmerge`**, resolved from
+the working directory or `PATH`, so the corpus can substitute its own. Muxing
+must invoke it with `--gui-mode` and honour the `#GUI#` line protocol.
 
-Identify each input, apply the defaults engine, and write the resulting
-configuration to `<out.mtxcfg>`. Identification must go through an executable
-named `mkvmerge` resolved from the working directory or `PATH`, so the corpus
-can substitute its own.
+**Files are addressed positionally, and appended ones need two components.**
+`N` is the Nth top-level file (or track); `N.M` is the Mth file appended to it.
+Appended files are not in `MuxConfig::m_files`, so without that syntax the
+cross-parent paths cannot be reached at all — which is how they went untested
+for a while.
 
 ## Layout
 
@@ -205,6 +216,30 @@ path — the most intricate code in `file_mover.cpp` — cannot be exercised.
 A differential test is only as good as the scenario that would notice. Break the
 implementation on purpose when adding one, and keep breaking it until something
 fails.
+
+## The interoperability check
+
+`interop.sh` is the only check here that is not a comparison against a
+recording. Run `rake tests:interop`.
+
+The core queues a mux as pending-automatic; the real Qt GUI is started against
+that queue directory, loads it, runs the job, writes the destination file and
+updates the job's status; the core then reads that file back. It needs a GUI
+build and the offscreen platform, so it is not part of `rake tests:corpus`.
+
+Two hazards it has to work around, both of which produce convincing false
+results:
+
+- **Single-instance detection.** A GUI left running by an earlier `timeout`
+  absorbs the next launch, which exits having done nothing. An empty log and no
+  work looks exactly like the failure of whatever is being tested. The script
+  cleans up after itself; if it ever reports nothing at all, check for a stray
+  process first.
+- **How the GUI is stopped.** There is no "run the queue and quit" mode, so a
+  `timeout` ends it. Job status survives that, because it is written on status
+  transitions rather than at close — but nothing that happens during
+  `MainWindow::aboutToClose`, `Model::saveJobs()` included, can be observed this
+  way.
 
 ## Seams
 
