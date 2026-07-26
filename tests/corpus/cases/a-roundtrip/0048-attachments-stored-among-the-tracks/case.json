@@ -1,0 +1,5 @@
+{
+  "seam": "a-roundtrip",
+  "profile": "default.ini",
+  "description": "Before attachments got their own group, a file's attached tracks were stored among its ordinary tracks and listed in trackOrder. Loading moves them into attachedFiles and skips them while rebuilding the track list, so the output has the attachment out of both places. Two compatibility branches that only an old-shaped file reaches."
+}

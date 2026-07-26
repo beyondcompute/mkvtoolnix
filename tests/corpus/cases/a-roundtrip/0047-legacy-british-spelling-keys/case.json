@@ -1,0 +1,5 @@
+{
+  "seam": "a-roundtrip",
+  "profile": "default.ini",
+  "description": "A configuration written when these five keys were spelled the British way. They are renamed on load and the old spellings dropped on save, so the round-trip is where the migration shows: the input carries colourMatrixCoefficients and the output carries colorMatrixCoefficients with the same value. Not to be confused with the identification property of nearly the same name, which is American on both sides and once produced an inert fixture."
+}
