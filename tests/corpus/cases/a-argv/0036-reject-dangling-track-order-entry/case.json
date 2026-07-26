@@ -1,0 +1,6 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "rejects": true,
+  "description": "Every id in trackOrder must resolve to a track that was loaded. A dangling entry is exactly what a naive structure edit leaves behind -- removing a file without removing its tracks from the order -- so this guard is the one that catches a corrupting front-end."
+}

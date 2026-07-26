@@ -1,0 +1,6 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "rejects": true,
+  "description": "A settings version newer than this build understands must be refused rather than read on a best-effort basis, since the meaning of existing keys may have changed. This is the guard that makes the fixOldVersion upgrades safe to apply in only one direction."
+}

@@ -45,6 +45,12 @@ class Case
   def attach    = @meta["attach"]
   def script    = @meta["script"]
 
+  # A case may assert that its input is *refused* rather than loaded. The
+  # golden is then the diagnostic, not a result. Negative cases are part of the
+  # cross-frontend contract: an implementation that quietly accepts a corrupt
+  # configuration is wrong in a way no positive case can detect.
+  def rejects? = @meta["rejects"] == true
+
   GOLDEN_NAMES = {
     "a-argv"      => "expected.argv",
     "a-roundtrip" => "expected.mtxcfg",
@@ -53,7 +59,7 @@ class Case
     "b-defaults"  => "expected.mtxcfg",
   }.freeze
 
-  def golden_file = File.join(@dir, GOLDEN_NAMES.fetch(seam))
+  def golden_file = File.join(@dir, rejects? ? "expected.error" : GOLDEN_NAMES.fetch(seam))
   def golden?     = File.exist?(golden_file)
   def golden      = File.read(golden_file)
 end
@@ -131,7 +137,7 @@ def tokenise_ids(node)
   rewrite.call(node)
 end
 
-NOISE = /^(Cache::|FileIdentifier::|language derivation|potential matches|derived language|testing for|saveTextToFile|mkvmerge identification)/
+NOISE = /^(Cache::|FileIdentifier::|language derivation|potential matches|derived language|testing for|saveTextToFile|mkvmerge identification|profiling:)/
 
 # The settings file is written to, not merely read: anything the core changes --
 # jobQueue/order in particular -- lands in whatever MKVTOOLNIX_GUI_CONFIG_FILE
@@ -265,6 +271,15 @@ def run_case(kase, bin, opts)
 
     stdout, stderr, status = Open3.capture3(env, *cmd, **(spawn_opts || {}))
 
+    if kase.rejects?
+      if status.success?
+        return [ :fail, "expected the configuration to be rejected, but it loaded" ]
+      end
+
+      actual = normalise(stderr.lines.reject { |l| l =~ NOISE }.join, kase.dir, tmp_dir)
+      return record_or_compare(kase, actual, opts)
+    end
+
     # A failing mux is a legitimate outcome for seam D, not a broken case.
     unless status.success? || (kase.seam == "d-jobs")
       return [ :error, "exit status #{status.exitstatus}\n#{stderr.lines.reject { |l| l =~ NOISE }.join}" ]
@@ -290,19 +305,21 @@ def run_case(kase, bin, opts)
     # goldens. Pretty-print so diffs are line-oriented.
     raw = JSON.pretty_generate(tokenise_ids(JSON.parse(raw))) << "\n" if %w{b-defaults a-roundtrip c-structure}.include?(kase.seam)
 
-    actual = normalise(raw, kase.dir, tmp_dir)
-
-    if !kase.golden? || opts[:update]
-      return [ :missing, actual ] if !kase.golden? && !opts[:create] && !opts[:update]
-
-      File.write(kase.golden_file, actual)
-      return [ kase.golden? ? :updated : :created, nil ]
-    end
-
-    return [ :pass, nil ] if actual == kase.golden
-
-    [ :fail, unified_diff(kase.golden, actual) ]
+    record_or_compare(kase, normalise(raw, kase.dir, tmp_dir), opts)
   end
+end
+
+def record_or_compare(kase, actual, opts)
+  if !kase.golden? || opts[:update]
+    return [ :missing, actual ] if !kase.golden? && !opts[:create] && !opts[:update]
+
+    File.write(kase.golden_file, actual)
+    return [ kase.golden? ? :updated : :created, nil ]
+  end
+
+  return [ :pass, nil ] if actual == kase.golden
+
+  [ :fail, unified_diff(kase.golden, actual) ]
 end
 
 def unified_diff(expected, actual)

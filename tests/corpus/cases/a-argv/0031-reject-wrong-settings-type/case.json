@@ -1,0 +1,6 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "rejects": true,
+  "description": "A settings file of a different type -- a chapter editor or header editor document -- carries the same envelope and must be rejected on the type field alone, before anything tries to read a file list out of it."
+}

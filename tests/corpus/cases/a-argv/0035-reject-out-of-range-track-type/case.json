@@ -1,0 +1,6 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "rejects": true,
+  "description": "The same for track types, which are additionally what the option builder switches on when deciding which mkvmerge options a track produces."
+}

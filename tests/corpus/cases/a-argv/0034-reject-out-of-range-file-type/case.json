@@ -1,0 +1,6 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "rejects": true,
+  "description": "The container type is stored as a bare integer and is range-checked on load. Without that check an out-of-range value would index the file-type name table out of bounds."
+}

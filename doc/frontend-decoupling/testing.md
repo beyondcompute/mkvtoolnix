@@ -49,7 +49,7 @@ That gap is why `tests/corpus/differential.rb` exists. It runs the real models
 via `src/model-harness` and compares. Seam C is regression detection; the
 differential is the correctness check.
 
-## 3. Three ways a green test lied
+## 3. Four ways a green test lied
 
 Every one of these looked like passing coverage at the time.
 
@@ -88,7 +88,7 @@ The general defence is the same each time: after recording a golden, read it
 and confirm the option the case exists to test is actually present. A case whose
 golden is indistinguishable from the default profile's is not testing anything.
 
-### 3.1b A case description that contradicted its own golden
+### 3.2 A case description that contradicted its own golden
 
 `b-defaults/0108` carried the note that `enableMuxingTracksByTheseTypes=0, 1`
 "parses as a string and yields an empty list, disabling every type". Its own
@@ -101,7 +101,7 @@ Descriptions are unverified prose sitting next to verified data. They drift,
 and nothing catches it. When a description makes a factual claim about parsing
 or defaults, confirm it against the golden in the same directory.
 
-### 3.2 Normalisation that destroyed the signal
+### 3.3 Normalisation that destroyed the signal
 
 Pointer-valued fields must be tokenised before comparison. The first attempt
 mapped every pointer to the same placeholder, which made `trackOrder` read
@@ -114,7 +114,7 @@ not `appendedTo` or `appendedTracks`, the latter being pointers encoded as
 strings. Enumerating the four `reinterpret_cast<qulonglong>` sites in `merge/`
 found them all; discovering them one failure at a time would not have.
 
-### 3.3 Scenarios with no discriminating power
+### 3.4 Scenarios with no discriminating power
 
 Six deliberate sabotages of `Core::`, of which **four initially passed**:
 
@@ -164,11 +164,13 @@ Last measured over 60 corpus cases plus 37 differential scenarios:
 | `file_remover.cpp` | 77.1% | — |
 
 The first three rows are per-function and were re-measured after the fix in
-§6.1. The `*.cpp` rows below them are whole-file figures produced by a different
+§6.2. The `*.cpp` rows below them are whole-file figures produced by a different
 path in the same script and have **not** been re-verified; treat them as
 indicative only.
 
-All three gates are met. What is left uncovered is, in order: six
+All three gates are met. The `load/save` figure includes nine negative cases
+(§9) that assert malformed configurations are *refused*. What is left uncovered
+is, in order: six
 `throw InvalidSettingsX` error paths, one defensive `Q("PROGRAM ERROR")` that no
 valid enum value can reach, playlist handling, and the version-3 compatibility
 branch that moves attached files out of `trackOrder`.
@@ -177,7 +179,29 @@ Coverage says a line *ran*. It does not say anything would notice if that line
 changed — four of the six sabotages above were on lines already counted as
 covered. Treat these as an upper bound on confidence, not a measure of it.
 
-### 6.1 The measurement was wrong for several weeks
+### 6.1 Where coverage and sabotage disagree, believe the sabotage
+
+Case `a-argv/0034` feeds a source file whose container type is out of range. Its
+guard is `source_file.cpp:220-221`. Disabling **only** that guard fails
+**only** that case, which is as direct a demonstration of dependence as this
+project has. `gcov` nevertheless reports line 221 as never executed — at `-O3`
+and, after rebuilding the translation unit without the precompiled header, at
+`-O0` too, so it is not an optimisation artefact.
+
+At `-O0` the lines around it read: 101 executions arriving at the loop above the
+check, 100 at the `if`, 100 continuing past it. The single invocation that threw
+contributes no increment anywhere, and the `throw` line reads `#####`. Two other
+`throw InvalidSettingsX` sites in the same file do record their hits, so
+"exceptional exits lose their counters" does not survive as an explanation
+either. **The mechanism is unresolved.**
+
+What is resolved is which evidence to trust. Coverage is a hint about what was
+*reached*; a sabotage is a measurement of what the tests actually *hold*. Only
+the second is evidence, and this is the second time in this branch's history
+that acting on a coverage number without a behavioural check would have produced
+a wrong conclusion — the first being §6.2 below.
+
+### 6.2 The measurement was wrong for several weeks
 
 These numbers previously read 81.9% and 91.7%, and a plan was written around
 closing "64 remaining lines" in the option builder. Those lines did not exist.
@@ -296,3 +320,36 @@ including `Model::saveJobs()` and therefore `jobQueue/order`.
 
 **There is still no front-end.** The whole premise — that this seam is a good
 one to build against — remains untested by the only thing that could test it.
+
+## 9. Negative cases
+
+Nine `a-argv` cases carry `"rejects": true` in `case.json`. The driver expects a
+non-zero exit and compares the diagnostic on stderr instead of a result. They
+cover: a settings version newer than this build, a settings file of the wrong
+type, a duplicate file object id, a duplicate track object id, an out-of-range
+container type, an out-of-range track type, a dangling `trackOrder` entry, a
+dangling append target, and a file that is not a settings file at all.
+
+**These exist for the cross-frontend contract more than for coverage.** Every
+positive case asks what an implementation produces from valid input. Nothing
+there detects a reimplementation that cheerfully accepts a configuration with a
+dangling `trackOrder` entry and silently drops the track — which is precisely
+the corruption a naive structure edit produces, and precisely what
+`mux_config.cpp:460` exists to prevent.
+
+Two properties of these cases are worth knowing before adding more:
+
+**All nine record the same golden**, `error: invalid settings in file`. That is
+the entire text of `InvalidSettingsX::what()` (`mux_config.h:22`); the loader
+does not distinguish causes. The golden therefore asserts only "this was
+refused". Discrimination comes from the other direction — if a guard is removed
+the input *loads*, and the case fails with "expected the configuration to be
+rejected, but it loaded". Verified for the file-type guard above.
+
+**They compare stderr, so they are sensitive to anything else written there.**
+A `--coverage` build whose `.gcda` files predate a recompile emits
+`profiling: ... cannot merge previous GCDA file` on every run, which failed all
+nine at once for a reason unrelated to the code. `profiling:` joins the driver's
+`NOISE` filter. The deeper point is that this noise had been discarded silently
+until a case started reading stderr — the corrupt-coverage warning was being
+swallowed, and a coverage table was read off that corrupt data and believed.

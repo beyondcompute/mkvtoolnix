@@ -1,0 +1,6 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "rejects": true,
+  "description": "A file that is neither valid JSON nor a valid INI settings file. The loader opens the configuration before knowing anything about its contents, so this is the outermost guard of all."
+}

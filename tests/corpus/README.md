@@ -71,6 +71,7 @@ tests/corpus/
     case.json                     {"seam", "profile", "description"}
     input.mtxcfg                  the fixture
     expected.argv                 the golden
+    expected.error                instead, when case.json sets "rejects": true
     *.srt                         referenced media, if any
   cases/b-defaults/<nnnn-name>/
     case.json                     ... plus "inputs": [file names]
@@ -161,6 +162,29 @@ Enum-valued keys are stored as integers, and the integer is not always the
 obvious one: `SetDefaultLanguagePolicy::Always` is **2**, not 0 — 0 is
 `OnlyIfAbsent`. Check the enum rather than assuming declaration order matches
 intuition.
+
+## Negative cases
+
+A case may assert that its input is **refused** rather than loaded, by setting
+`"rejects": true` in `case.json`. The driver then expects a non-zero exit and
+compares the diagnostic on stderr, stored as `expected.error` instead of the
+usual golden.
+
+These are part of the cross-frontend contract, not just coverage. Positive cases
+only ask what an implementation produces from valid input; nothing there catches
+a reimplementation that accepts a configuration with a dangling `trackOrder`
+entry and silently drops the track.
+
+Two things to know before adding one:
+
+- **The golden is always `error: invalid settings in file`.** That is the whole
+  of `InvalidSettingsX::what()`; the loader does not distinguish causes. So the
+  golden asserts only "refused", and a new case is only worth adding if removing
+  its guard makes the input *load* — which is what to check, rather than
+  matching on the message.
+- **They compare stderr**, so anything else written there breaks them all at
+  once. A `--coverage` build with stale `.gcda` files emits `profiling:` lines
+  and does exactly that; the driver's `NOISE` filter drops them.
 
 ## Adding a case
 
@@ -298,7 +322,8 @@ results:
 
 ## Seams
 
-**A — `.mtxcfg` + preferences → mkvmerge argv.** 26 cases. Golden is
+**A — `.mtxcfg` + preferences → mkvmerge argv.** 35 cases, nine of them
+negative (see below). Golden is
 `expected.argv`.
 
 **A′ — serialisation round-trip.** 7 cases, three of which load an
@@ -407,11 +432,11 @@ configuration.
 - **Seam D** — job lifecycle. `fake-mkvmerge` is the right place to add a
   scripted `#GUI#progress` / `#GUI#warning` stream. Nothing covers the job
   queue, because none exists yet.
-- **Error paths.** Six `throw InvalidSettingsX` sites are unreached: an empty
-  or unopenable config file name, a version newer than this build understands,
-  a duplicate or missing object id. The driver can already observe an error —
-  a malformed fixture reports `error: invalid settings in file` — but no case
-  asserts one deliberately.
+- **The two remaining unreached guards.** `MuxConfig::load` throwing on an
+  empty configuration file name is not reachable from a fixture, since the
+  driver always passes a path; and `Track::fixAssociations` rejecting a dangling
+  `appendedTracks` entry needs a track-level append relationship that no command
+  currently creates.
 - **`Tab` rules still in the GUI** — the pre-flight checks
   (`checkIfMissingAudioTrackIsOK`, `ensureAtLeastOneTrackEnabledMaybe`,
   `findExistingDestination`) and attachment admission.

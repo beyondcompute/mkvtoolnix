@@ -1,0 +1,6 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "rejects": true,
+  "description": "The same rule for tracks. Note the two ids live in separate maps, so a track and a file may share an id without conflict; only a collision within one map is an error."
+}

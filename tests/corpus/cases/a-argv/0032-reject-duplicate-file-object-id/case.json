@@ -1,0 +1,6 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "rejects": true,
+  "description": "Object ids are the only thing tying appended files, appended tracks and the track order back to their objects, so a duplicate makes the references ambiguous. Detected while loading rather than when a reference is resolved."
+}

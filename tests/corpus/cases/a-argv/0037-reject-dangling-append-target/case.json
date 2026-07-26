@@ -1,0 +1,6 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "rejects": true,
+  "description": "A file marked as appended must name a file that exists. The append target is stored as an object id and resolved in a second pass, so a stale value survives serialisation and only fails here."
+}
