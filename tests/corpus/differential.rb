@@ -36,42 +36,7 @@ CORE    = ENV["MTXCORE_BIN"]    || File.join(ROOT_DIR, "src", "mkvtoolnix-core",
 HARNESS = ENV["MTXHARNESS_BIN"] || File.join(ROOT_DIR, "src", "model-harness",   "model-harness")
 
 # Set by Tab rather than by the models, so the harness legitimately lacks them.
-TAB_ONLY_KEYS = %w{destination destinationAuto destinationUniquenessSuffix}.freeze
-
-SCALAR_ID_KEYS = %w{objectID appendedTo}.freeze
-LIST_ID_KEYS   = %w{trackOrder appendedTracks}.freeze
-
-def tokenise_ids(node)
-  ids = {}
-
-  collect = lambda do |n|
-    case n
-    when Hash  then n.each { |k, v| k == "objectID" ? (ids[v] ||= "<obj#{ids.size}>") : collect.call(v) }
-    when Array then n.each { |v| collect.call(v) }
-    end
-  end
-  collect.call(node)
-
-  token = lambda { |v| v.to_i.zero? ? v : ids.fetch(v.to_i, "<unknown>") }
-
-  rewrite = lambda do |n|
-    case n
-    when Hash
-      n.each_with_object({}) do |(k, v), out|
-        next if TAB_ONLY_KEYS.include?(k)
-
-        out[k] = if    SCALAR_ID_KEYS.include?(k) then token.call(v)
-                 elsif LIST_ID_KEYS.include?(k)   then Array(v).map { |x| token.call(x) }
-                 else                                  rewrite.call(v)
-                 end
-      end
-    when Array then n.map { |v| rewrite.call(v) }
-    else n
-    end
-  end
-
-  rewrite.call(node)
-end
+require_relative "normalise"
 
 # Profiles are inputs, and the settings file is written to -- jobQueue/order
 # lands in whatever MKVTOOLNIX_GUI_CONFIG_FILE names -- so each run gets a copy
@@ -94,7 +59,7 @@ def run(bin, tmp_dir, *argv)
 end
 
 def normalise(path, tmp_dir)
-  JSON.pretty_generate(tokenise_ids(JSON.parse(File.read(path).gsub(tmp_dir, "${TMP}"))))
+  JSON.pretty_generate(tokenise_ids(JSON.parse(File.read(path).gsub(tmp_dir, "${TMP}")), drop_keys: TAB_ONLY_KEYS))
 end
 
 # Drop-legality scenarios compare a verdict rather than a configuration. The

@@ -1,0 +1,119 @@
+# Checking the `Tab` policy rules against the real GUI
+
+This is the one verification in the project that needs a human. Everything in
+`tab_policy.cpp` — the title rule, copy-this-track propagation, the pre-flight
+checks, attachment preparation — lives in `Merge::Tab`, *above* the Qt item
+models. `differential.rb` drives the models, so it cannot reach these rules at
+all, and the corpus only compares them against our own output. Until this
+procedure is run, those 230 lines rest on having read `merge/input.cpp` and
+`merge/tab.cpp` correctly.
+
+## Prepare the kit
+
+```sh
+./tests/corpus/gui_check.rb --make-kit ~/Desktop/mtx-gui-check
+```
+
+Builds five tiny `.mkv` files and a font with `src/mkvmerge`. No video: audio
+and subtitles exercise every rule here, and keep the files at ~14 KB.
+
+| File | Why |
+|---|---|
+| `Titled.mkv` | carries the segment title `The Movie` |
+| `Part.1.mkv`, `Part.2.mkv` | identical layouts, so one can be appended to the other |
+| `NoFlags.mkv` | every track has its "track enabled" flag **off** |
+| `SubsOnly.mkv` | no audio track at all |
+| `TestFont.ttf` | something to attach |
+
+## The steps
+
+Save everything into `~/Desktop/mtx-gui-check/saved/`, using the exact file
+names below — the comparison script looks them up by name.
+
+**Use "Add to job queue", never "Start multiplexing".** Two of these steps put a
+real job in your real job queue; starting it would mux for real. Delete both
+jobs when you are done.
+
+### 1 — the title rule · saves `01-title.mtxcfg`
+
+1. New merge tab.
+2. Drag in **`Titled.mkv`**.
+3. File → Save settings as… → `saved/01-title.mtxcfg`.
+
+Checks `Tab::setTitleMaybe()`. The core predicts the title becomes `The Movie`
+and, less obviously, that the destination becomes `The Movie.mka` — derived from
+the *title*, not the file name.
+
+### 2 — copy-this-track propagation · saves `02-append-before` and `03-untick`
+
+1. New merge tab.
+2. Drag in **`Part.1.mkv`**.
+3. Drag in **`Part.2.mkv`** and choose **Append** (not Add) when asked.
+4. File → Save settings as… → `saved/02-append-before.mtxcfg`.
+5. In the track list, untick **"Copy this track"** on `Part.1.mkv`'s **audio**
+   track — the parent's, not the appended one's.
+6. File → Save settings as… → `saved/03-untick.mtxcfg`.
+
+Checks `Tab::onTrackItemChanged()`'s invariant: unticking a parent track must
+also untick everything appended to it. The GUI maintains this in three separate
+places, which is why it is worth pinning.
+
+### 3 — attachment preparation · saves `04-attach.mtxcfg`
+
+Continue in the same tab as step 2, so the input is exactly `03-untick`.
+
+1. Go to the **Attachments** tab.
+2. Add **`TestFont.ttf`**.
+3. File → Save settings as… → `saved/04-attach.mtxcfg`.
+
+Checks `Tab::prepareFileForAttaching()` — chiefly the guessed MIME type, which
+for a `.ttf` should be a font type rather than `application/octet-stream`.
+
+### 4 — at least one track enabled · saves `05-flags-before` and `06-queued`
+
+1. New merge tab.
+2. Drag in **`NoFlags.mkv`**.
+3. File → Save settings as… → `saved/05-flags-before.mtxcfg`.
+4. Click **Add to job queue**.
+5. Copy the queued job's configuration out of the job queue directory:
+
+   ```sh
+   cp ~/Library/Preferences/bunkus.org/mkvtoolnix-gui/jobQueue/*.mtxcfg \
+      ~/Desktop/mtx-gui-check/saved/06-queued.mtxcfg
+   ```
+
+   (If several are queued, take the newest.)
+6. Delete that job from the queue in the GUI.
+
+Checks `Tab::ensureAtLeastOneTrackEnabledMaybe()`. It runs in `addToJobQueue()`,
+not on save, which is why this one has to go through the queue. Both tracks in
+`NoFlags.mkv` arrive with the enabled flag off, so the rule should switch on the
+first audio and the first subtitle track.
+
+### 5 — the missing-audio question · no file, just an observation
+
+1. New merge tab.
+2. Drag in **`SubsOnly.mkv`**.
+3. Click **Add to job queue**.
+4. **Note whether a dialog appears** asking about the missing audio track, and
+   what it says. Answer no / cancel, then delete the job if one was created.
+
+Checks `Tab::checkIfMissingAudioTrackIsOK()`. Its result is a modal question,
+not state, so nothing is saved and it cannot be diffed — the core's
+`preflight` command prints the same question and the two texts are compared by
+eye.
+
+## Compare
+
+```sh
+./tests/corpus/gui_check.rb ~/Desktop/mtx-gui-check
+```
+
+For each check it replays the equivalent core operation **on the same input
+configuration the GUI started from** and diffs the result. That isolates the
+rule under test: step 2 does not re-test the add path, because both sides start
+from `02-append-before.mtxcfg`.
+
+Anything reported as `DIFFERS` is a place where our reading of `Tab` was wrong.
+That is the point of the exercise, and a difference here is a finding, not a
+failure of the script.

@@ -50,8 +50,16 @@ not everywhere. `differential.rb` checks add/remove/move/drop against the real
 item models; `interop.sh` checks the job format against the real GUI; and two
 hand-saved GUI configurations check the add path end to end. **The `Tab` policy
 rules in `tab_policy.cpp` — mux-this propagation, the pre-flight checks,
-attachment preparation — have no external check at all**, and four seam C cases
+attachment preparation — have no automated check at all**, and four seam C cases
 depend on them. See §2 of `doc/frontend-decoupling/testing.md`.
+
+Those rules can be checked by hand against the running GUI, and that procedure
+is written down: `GUI-CHECK.md` next to this file, driven by
+`./tests/corpus/gui_check.rb`. It cannot be automated — the rules live above the
+item models, so reaching them needs a real GUI and a human to drag files into
+it — but it is repeatable, and each check replays the core's operation on the
+same input configuration the GUI started from, so it isolates one rule instead
+of re-testing the add path.
 
 ## The contract
 
