@@ -54,4 +54,36 @@ bool ensureAtLeastOneTrackEnabled(Merge::MuxConfig &config);
 // a modal, a TUI might prompt inline, a batch runner might refuse outright.
 std::optional<QString> checkMissingAudioTrack(Merge::MuxConfig const &config);
 
+// Mirrors Tab::findExistingDestination(). Returns a file the mux would
+// overwrite, or nothing.
+//
+// The subtlety is splitting: mkvmerge does not write the configured
+// destination at all in that case, it writes <base>-001.<suffix> and so on, so
+// checking the destination alone would miss every file actually at risk. The
+// directory is scanned for names matching that shape instead.
+std::optional<QString> findExistingDestination(Merge::MuxConfig const &config);
+
+struct AttachmentAdmission {
+  enum class Outcome {
+    Ok,
+    TooLarge,        // mkvmerge cannot carry an attachment of 2 GiB or more
+    DuplicateName,   // something with the same file name is already attached
+  };
+
+  Outcome                 outcome{Outcome::Ok};
+  Merge::AttachmentPtr    attachment;   // only set when Ok
+  QString                 detail;       // the offending size, or the clashing name
+
+  bool ok() const { return Outcome::Ok == outcome; }
+};
+
+// Mirrors Tab::prepareFileForAttaching(). Decides whether a file may be
+// attached and, if so, builds the attachment with its MIME type guessed.
+//
+// DuplicateName is a question in the GUI, not a refusal — the user may add it
+// anyway, or elect to skip such files from then on. That choice, and the
+// preference write that follows it, belong to the front-end; pass
+// alwaysAdd = true to represent "the user said yes".
+AttachmentAdmission prepareAttachment(Merge::MuxConfig const &config, QString const &fileName, bool alwaysAdd);
+
 }

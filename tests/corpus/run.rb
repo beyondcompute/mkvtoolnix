@@ -42,6 +42,7 @@ class Case
   def remove  = @meta["remove"]  || []
   def muxthis   = @meta["muxthis"]
   def preflight = @meta["preflight"]
+  def attach    = @meta["attach"]
 
   GOLDEN_NAMES = {
     "a-argv"      => "expected.argv",
@@ -194,6 +195,13 @@ end
 def run_structure(kase, bin, tmp_dir, opts)
   config = File.join(tmp_dir, "input.mtxcfg")
   File.write(config, expand(File.read(File.join(kase.dir, "input.mtxcfg")), kase.dir, tmp_dir))
+
+  if kase.attach
+    # The file to attach lives in the case directory, so the golden records a
+    # ${CASE_DIR} path and stays portable.
+    return [ base_env(kase, tmp_dir),
+             [ bin, "attach", config, File.join(tmp_dir, "out.mtxcfg"), File.join(kase.dir, kase.attach) ] ]
+  end
 
   return [ base_env(kase, tmp_dir), [ bin, "preflight", config, File.join(tmp_dir, "out.mtxcfg") ] ] if kase.preflight
 

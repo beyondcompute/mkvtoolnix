@@ -116,6 +116,7 @@ concentrated), this is why the rebase cost of touching the GUI is low.
 | 16 | **The headless add-files path now matches the real GUI exactly**, bar the destination policy | Seam B is validated, not just self-consistent |
 | 17 | The drag-and-drop rules are tree constraints, not view logic | Every front-end needs them; expose as a query |
 | 18 | One track-flag invariant is implemented three times in `Tab` | State it once; the applied value may differ from the requested one |
+| 19 | A second uninitialised member, silently disabling a feature | Reimplementing untested code reviews it better than editing it |
 
 ---
 
@@ -891,6 +892,37 @@ harness cannot reach them — it drives models. They rest on the corpus and on t
 manual GUI comparison in finding 16. Re-running that comparison after adding
 them confirmed both saved configurations still match the GUI byte for byte, but
 that only shows the new code does not fire when it should not.
+
+### Finding 19 — a second uninitialised member, found the same way
+
+`Tab::ensureAtLeastOneTrackEnabledMaybe()` (`merge/tab.cpp:529`) declared
+
+```cpp
+std::array<bool, 3> hasEnabledTrack;      // no initialiser
+std::array<TrackPtr, 3> firstTrack;       // fine: shared_ptr default-constructs
+```
+
+`std::array` of a trivial type is an aggregate, so default-initialising it
+leaves the elements indeterminate — and the function reads them to decide
+whether each track type already has an enabled track. Reproduced by dirtying the
+stack before an equivalent call: the array reads `1 1 1`, the function concludes
+all three types are covered, and `m_mergeEnsureAtLeastOneTrackEnabled` silently
+does nothing.
+
+The neighbouring array is safe because `shared_ptr` default-constructs, which is
+probably why the pair never looked suspicious.
+
+This is the second bug of exactly this class here, after
+`MuxConfig::m_chapterGenerationMode` (finding 14). Both were found by
+reimplementing GUI-only logic closely enough to have to understand it, and
+neither is reachable through the GUI's own use — the first because `Tab` always
+assigns the value first, the second because it degrades silently rather than
+failing.
+
+**The pattern worth extracting:** `src/mkvtoolnix-gui` has no test coverage at
+all, and reading it with intent to *copy* turns out to be a more thorough review
+than reading it to change it. Copying forces every branch to be understood;
+changing lets most of them stay assumptions.
 
 ## 5. Decoupling state by tool
 

@@ -1,0 +1,6 @@
+{
+  "seam": "c-structure",
+  "profile": "default.ini",
+  "attach": "cover.jpg",
+  "description": "Tab::prepareFileForAttaching(): a file under 2 GiB with no name clash is admitted and its MIME type guessed from content. Refusals are decisions rather than errors -- a duplicate name is a question the GUI asks, so prepareAttachment() reports it and lets the front-end choose, which is why the command takes a force argument."
+}

@@ -13,7 +13,7 @@ Status, by phase:
 | 2 — seam B, identification and defaults | **done**, and validated against the running GUI |
 | 3 — structure operations | **done** — add, remove, move and drop-legality, all differentially checked |
 | 4 — job queue | not started |
-| 5 — lift policy out of `Tab` | **partial** — destination, title and copy-this-track done; pre-flight checks and attachments remain |
+| 5 — lift policy out of `Tab` | **done for the rules that operate on a configuration** — destination, title, copy-this-track, the pre-mux checks, overwrite detection and attachment admission. What remains in `Tab` is selection handling and widget wiring, which a front-end supplies itself |
 | 6 — front-end | not started |
 
 The RPC layer of phase 1 was postponed on purpose: the corpus is what makes every later
@@ -228,7 +228,7 @@ and the exit-code map (`:147-165`). Hooks in with **zero patches** — just set
 a running Qt GUI. For v1, single-writer with an advisory lock; second instance refuses to manage
 the queue. Do not attempt concurrent multi-writer.
 
-## Phase 5 — Lift policy out of `Tab` · ◐ PARTIAL
+## Phase 5 — Lift policy out of `Tab` · ✅ DONE (for config-level rules)
 
 ~800 lines of real rules live in `Tab : QWidget` (one class across `tab.cpp` 673, `input.cpp` 2374,
 `output.cpp` 848, `attachments.cpp` 638).

@@ -30,6 +30,7 @@
 #include "mkvtoolnix-core/file_mover.h"
 #include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-core/file_remover.h"
+#include "mkvtoolnix-gui/merge/attachment.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
@@ -163,8 +164,9 @@ main(int argc,
                  "       %s move      <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
                  "       %s candrop   <in.mtxcfg> <target> <track>...\n"
                  "       %s muxthis   <in.mtxcfg> <out.mtxcfg> <track> yes|no\n"
-                 "       %s preflight <in.mtxcfg> [<out.mtxcfg>]\n",
-                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 "       %s preflight <in.mtxcfg> [<out.mtxcfg>]\n"
+                 "       %s attach    <in.mtxcfg> <out.mtxcfg> <file> [force]\n",
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -249,13 +251,40 @@ main(int argc,
       return 0;
     }
 
+    if (command == Q("attach")) {
+      if (args.size() < 5) {
+        std::fprintf(stderr, "error: attach needs an output file and a file to attach\n");
+        return 2;
+      }
+
+      auto alwaysAdd  = (args.size() >= 6) && (args[5] == Q("force"));
+      auto admission  = Core::prepareAttachment(*config, args[4], alwaysAdd);
+
+      if (!admission.ok()) {
+        std::printf("refused: %s (%s)\n",
+                    admission.outcome == Core::AttachmentAdmission::Outcome::TooLarge ? "too large" : "duplicate name",
+                    to_utf8(admission.detail).c_str());
+        return 0;
+      }
+
+      config->m_attachments << admission.attachment;
+      config->save(args[3]);
+
+      std::printf("attached %s (%s)\n",
+                  to_utf8(admission.attachment->m_fileName).c_str(),
+                  to_utf8(admission.attachment->m_MIMEType).c_str());
+      return 0;
+    }
+
     if (command == Q("preflight")) {
       // What a front-end must ask before starting a mux.
       auto modified = Core::ensureAtLeastOneTrackEnabled(*config);
       auto question = Core::checkMissingAudioTrack(*config);
+      auto existing = Core::findExistingDestination(*config);
 
       std::printf("enabledTrackAdjusted: %s\n", modified ? "yes" : "no");
       std::printf("question: %s\n", question ? to_utf8(*question).c_str() : "(none)");
+      std::printf("wouldOverwrite: %s\n", existing ? to_utf8(*existing).c_str() : "(nothing)");
 
       if (args.size() >= 4)
         config->save(args[3]);

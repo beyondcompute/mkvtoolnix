@@ -3,10 +3,16 @@
 #include "common/list_utils.h"
 #include "common/qt.h"
 #include "mkvtoolnix-core/tab_policy.h"
+#include "common/strings/formatting.h"
+#include "mkvtoolnix-gui/merge/attachment.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/settings.h"
 
 #include <array>
+
+#include <QDir>
+#include <QFileInfo>
+#include <QRegularExpression>
 
 namespace mtx::gui::Core {
 
@@ -113,6 +119,94 @@ checkMissingAudioTrack(Merge::MuxConfig const &config) {
   return Q("%1 %2")
     .arg(QY("With the current multiplex settings the destination file will not contain an audio track."))
     .arg(QY("Do you want to continue?"));
+}
+
+std::optional<QString>
+findExistingDestination(Merge::MuxConfig const &config) {
+  auto nativeDestination = QDir::toNativeSeparators(config.m_destination);
+  QFileInfo destinationInfo{nativeDestination};
+
+  if (destinationInfo.exists())
+    return nativeDestination;
+
+  if (!config.isSplittingEnabled())
+    return {};
+
+  // When splitting, mkvmerge writes <base>-001.<suffix> rather than <base>.<suffix>,
+  // so the files at risk are not the configured destination.
+#if defined(SYS_WINDOWS)
+  auto options = QRegularExpression::CaseInsensitiveOption;
+#else
+  auto options = QRegularExpression::NoPatternOption;
+#endif
+
+  auto baseName = QRegularExpression::escape(destinationInfo.completeBaseName());
+  auto suffix   = QRegularExpression::escape(destinationInfo.suffix());
+  auto pattern  = Q("^%1-\\d+%2%3$").arg(baseName).arg(suffix.isEmpty() ? Q("") : Q("\\.")).arg(suffix);
+  auto re       = QRegularExpression{pattern, options};
+  auto dir      = destinationInfo.dir();
+
+  for (auto const &existing : dir.entryList(QDir::NoFilter, QDir::Name | QDir::IgnoreCase))
+    if (re.match(existing).hasMatch())
+      return QDir::toNativeSeparators(dir.filePath(existing));
+
+  return {};
+}
+
+namespace {
+
+// Mirrors Tab::findExistingAttachmentFileName(): both the files already carried
+// by the source files and the attachments added by hand are candidates, matched
+// on file name alone, case-insensitively.
+std::optional<QString>
+findExistingAttachmentName(Merge::MuxConfig const &config,
+                           QString const &fileName) {
+  auto wanted = fileName.toLower();
+
+  for (auto const &file : config.m_files)
+    for (auto const &attached : file->m_attachedFiles) {
+      if (!attached->m_muxThis)
+        continue;
+
+      auto existing = QFileInfo{attached->m_name}.fileName();
+
+      if (wanted == existing.toLower())
+        return existing;
+    }
+
+  for (auto const &attachment : config.m_attachments) {
+    auto existing = QFileInfo{attachment->m_fileName}.fileName();
+
+    if (wanted == existing.toLower())
+      return existing;
+  }
+
+  return {};
+}
+
+}
+
+AttachmentAdmission
+prepareAttachment(Merge::MuxConfig const &config,
+                  QString const &fileName,
+                  bool alwaysAdd) {
+  QFileInfo info{fileName};
+
+  // Matroska stores an attachment's size in a 32-bit field.
+  if (info.size() > 0x7fffffff)
+    return { AttachmentAdmission::Outcome::TooLarge, {}, Q(mtx::string::format_file_size(info.size())) };
+
+  if (!alwaysAdd) {
+    auto existing = findExistingAttachmentName(config, info.fileName());
+
+    if (existing)
+      return { AttachmentAdmission::Outcome::DuplicateName, {}, *existing };
+  }
+
+  auto attachment = std::make_shared<Merge::Attachment>(fileName);
+  attachment->guessMIMEType();
+
+  return { AttachmentAdmission::Outcome::Ok, attachment, {} };
 }
 
 bool
