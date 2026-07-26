@@ -73,6 +73,15 @@ def tokenise_ids(node)
   rewrite.call(node)
 end
 
+# Profiles are inputs, and the settings file is written to -- jobQueue/order
+# lands in whatever MKVTOOLNIX_GUI_CONFIG_FILE names -- so each run gets a copy
+# rather than being pointed at the checked-in file.
+def profile_copy(profile, tmp_dir)
+  destination = File.join(tmp_dir, "profile.ini")
+  FileUtils.cp(File.join(CORPUS_DIR, "profiles", profile), destination)
+  destination
+end
+
 def run(bin, tmp_dir, *argv)
   env = {
     "MKVTOOLNIX_GUI_CONFIG_FILE" => profile_copy("default.ini", tmp_dir),
