@@ -72,8 +72,8 @@ Three exist, and they do not cover everything:
 | `file_adder`, `file_mover`, `file_remover`, `drop_rules` | 608 | **`differential.rb`** — 37 scenarios against the real `SourceFileModel`/`TrackModel` via `src/model-harness` |
 | `job_queue` (on-disk format) | 245 | **`interop.sh`** plus a `loadjob` scenario running the real `Jobs::Job::loadJob` |
 | `file_adder` + `applyTitleFromFiles` + `destination` | — | **two configurations saved by hand from mkvtoolnix-gui v98.0.6**, byte-identical for both drag orderings (README §finding 16-17) |
-| `tab_policy`: the title rule, `setMuxThis` propagation, `ensureAtLeastOneTrackEnabled`, `prepareAttachment` | 230 | **`GUI-CHECK.md`** — a manual procedure against the running GUI, four checks, all agreeing; three proven discriminating by sabotage |
-| `tab_policy`: `checkMissingAudioTrack`, `findExistingDestination` | — | not yet — both produce a modal question rather than state |
+| `tab_policy` — all of it but one function | 230 | **`GUI-CHECK.md`** — a manual procedure against the running GUI. Five saved-state checks agree byte for byte; the sixth, a modal question, matches the GUI's dialog word for word |
+| `tab_policy`: `findExistingDestination` | — | not yet — needs the destination to already exist on disk |
 | `destination` beyond those two inputs — the other policies, the uniqueness suffix, pending-job collision avoidance | 140 | **none** |
 | `state` (display shaping) | 102 | none, and none is possible — it has no upstream counterpart |
 
@@ -92,18 +92,26 @@ script replays the equivalent core operation **on the same input configuration
 the GUI started from** and diffs, so each check isolates one rule rather than
 re-testing the add path.
 
-Four checks, all agreeing byte for byte after id tokenisation: the title rule
-(including that the destination is derived from the *title*, not the file name),
-copy-this-track propagating to appended tracks, the guessed attachment MIME type
-(`application/x-truetype-font`), and the enable-one-track-per-type rule.
+Six rules checked, all agreeing:
 
-**Three of the four were then proven discriminating by sabotage. The fourth
-attempt found a hole in the procedure rather than in the code.** Breaking the
-guard that stops an appended track being included while its parent is excluded
-left every check green, because the procedure only ever unticked a *parent* and
-watched the child follow. The reverse direction — trying to tick the child while
-the parent is off — was never performed. A step for it has been added, along
-with the corresponding check.
+| Rule | How it agrees |
+|---|---|
+| `setTitleMaybe` | title becomes `The Movie`, and the destination follows from the *title*, not the file name — `The Movie.mka` |
+| `setMuxThis`, downward | unticking a parent track unticks its appended child |
+| `setMuxThis`, upward | ticking the child while the parent is off is refused; the saved file is unchanged |
+| `prepareFileForAttaching` | `.ttf` guessed as `application/x-truetype-font` |
+| `ensureAtLeastOneTrackEnabledMaybe` | fires on *add to job queue*, not on save, and enables the first audio and first subtitle track |
+| `checkIfMissingAudioTrackIsOK` | the GUI's dialog reads word for word what `preflight` prints |
+
+The first five are diffs of saved configurations. The sixth cannot be — its
+result is a modal question, not state — so it was compared against a screenshot
+of the dialog.
+
+**Sabotage then found a hole in the procedure rather than in the code.**
+Breaking the guard that stops an appended track being included while its parent
+is excluded left every check green: the procedure only ever unticked a *parent*
+and watched the child follow, and the reverse direction was never performed. The
+step above marked "upward" was added for it, and the guard is now covered.
 
 That is worth generalising: **a manual procedure needs the sabotage protocol
 exactly as much as an automated one**, and it is more expensive to discover a
@@ -116,12 +124,18 @@ had audio, so that step could not have raised the dialog it was written to
 observe. It now uses a file with an audio track that is then excluded. Same
 failure as the inert fixtures in §3.1, in a procedure rather than a file.
 
+**One observation from the GUI that the diffs could not show.** With a parent
+track excluded, the GUI *disables the child's checkbox* — the invariant is
+enforced in the widget as well as in the policy. Our port has only the policy
+half, which is the right half: a front-end that neglects to grey out the control
+still cannot produce an illegal configuration, because `setMuxThis` refuses and
+returns the flag it actually applied. Belt and braces upstream, braces here.
+
 The honest summary: **seams A and A′ tell you about upstream, the differential
-tells you about our tree operations, and the manual GUI check now covers four of
-the `Tab` rules.** What remains unverified there is the pair that produce a
-modal question rather than saved state — `checkMissingAudioTrack` and
-`findExistingDestination` — which can only be compared by reading the two texts
-side by side.
+tells you about our tree operations, and the manual GUI check now covers every
+`Tab` rule we ported except one.** The exception is `findExistingDestination`,
+which only speaks when the destination already exists on disk, so triggering it
+means arranging that first.
 
 ## 3. Four ways a green test lied
 

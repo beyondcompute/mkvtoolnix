@@ -124,7 +124,8 @@ green.
 
 Checks `Tab::checkIfMissingAudioTrackIsOK()`. Its result is a modal question,
 not state, so it cannot be diffed; the core's `preflight` prints the same text
-and the two are compared by eye.
+and the two are compared by eye. A screenshot of the dialog next to the saved
+configuration is the most useful thing to keep.
 
 **The file must have an audio track that you then exclude.** The default policy
 is `IfAudioTrackPresent`, which deliberately does not nag when the source had no
@@ -146,3 +147,11 @@ from `02-append-before.mtxcfg`.
 Anything reported as `DIFFERS` is a place where our reading of `Tab` was wrong.
 That is the point of the exercise, and a difference here is a finding, not a
 failure of the script.
+
+## Still not covered
+
+`Tab::findExistingDestination()` warns that the mux would overwrite something.
+It only speaks when the destination already exists on disk, and — the part worth
+knowing before writing the step — when splitting is on it must check the *split*
+names rather than the configured one. Triggering it means creating the
+destination first, so it is a separate step rather than an extension of these.
