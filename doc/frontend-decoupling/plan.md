@@ -405,6 +405,8 @@ Reuse rather than rebuild: `Util::ConfigFile` (`util/config_file.h:12`, INI + JS
 - **Qt GUI unbroken:** build and launch it after each phase; run a real merge end-to-end. The
   existing 781 `tests/test-*.rb` must stay green (they exercise the CLI binaries the sidecar
   drives).
-- **Rebase drill (do it once in Phase 1, deliberately):** `git rebase upstream/main`, then
-  `rake tests:corpus`. Confirms the safety net works before it's needed.
+- **Rebase drill — done.** Replayed onto upstream 100.0 (200 commits): one
+  three-line conflict, one new guarded condition, corpus and differential green,
+  one real behaviour change found and pinned. See §10 of `testing.md`. The
+  branch is kept as `rebase-drill`.
 - **Cross-frontend:** the Rust/Go binary passes the same corpus at increasing capability levels.

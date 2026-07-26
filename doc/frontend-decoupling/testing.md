@@ -457,3 +457,71 @@ nine at once for a reason unrelated to the code. `profiling:` joins the driver's
 `NOISE` filter. The deeper point is that this noise had been discarded silently
 until a case started reading stderr — the corrupt-coverage warning was being
 swallowed, and a coverage table was read off that corrupt data and believed.
+
+## 10. The rebase drill
+
+The whole approach rests on one bet: that upstream's future work can be absorbed
+cheaply. That had never been tested. It has now, against a real delta —
+upstream moved from 98.0 to **100.0**, 200 commits, touching every file the core
+links (`mux_config.cpp` +94/−66, `settings.cpp` six commits +128/−81, both item
+models, `tab.cpp`, `input.cpp`, `job.cpp`, `mux_job.cpp`).
+
+Replaying our 50 commits onto it produced **one conflict**, three lines: upstream
+modernised `Q("…")` to `u"…"_s` across the codebase, which collided with our
+`PROGRAM EROR` typo fix. Resolved by applying our fix in their new idiom. The
+typo is still present at 100.0, so that patch is still worth sending.
+
+**The build then needed one new line.** `Settings::loadLastProgramRunnerAudioDir()`
+is new and calls `App::programRunner()`, which our link stub aborts on. Three
+other new or moved `programRunner()` call sites were already covered by the
+existing guard. So the upstream patch surface grew by a single condition across
+two major releases.
+
+Two better-looking fixes were measured and rejected. Returning a real
+`Jobs::ProgramRunner` from the stub needs `program_runner.o`, which pulls in
+`MainWindow`, `Jobs::Model`, `Jobs::Tool`, `MediaPlayer` and `MessageBox` — the
+entire GUI. Implementing `ProgramRunner` in the stub file means supplying a
+`Q_OBJECT` vtable of ten virtuals and re-breaking whenever upstream adds one.
+Guarding call sites scales worse in principle and better in practice.
+
+### 10.1 What the suites said
+
+| Suite | Result |
+|---|---|
+| corpus (69) | **all pass** |
+| differential (37) | all agree |
+| frontend, interop | pass |
+| unit | 303 pass (290 before — upstream added tests) |
+| Qt GUI build | clean |
+| **gui-check (5)** | **4 agree, 1 differs** |
+
+That the corpus passed unchanged across two major releases is the result worth
+keeping: upstream's option builder, defaults engine, serialiser and structure
+operations did not move. The characterisation held.
+
+### 10.2 The one difference, and why the corpus missed it
+
+`.ttf` now guesses `font/ttf` instead of `application/x-truetype-font`. Upstream
+commit `b07a2babc` fixes a dead guard that had left the legacy-to-current MIME
+map unpopulated — their own message notes their test never exercised the
+normalisation, because on their platform Qt returns the modern type directly.
+On macOS Qt returns the legacy type, so here it mattered.
+
+**This is not a core-versus-GUI divergence.** Our saved evidence came from
+mkvtoolnix-gui v98.0.6; a 100.0 GUI would say `font/ttf` too. Which is the
+limitation worth recording: **a saved configuration is evidence only for the
+upstream version it was saved from.** After a rebase, any GUI-check whose field
+upstream deliberately changed will report a difference with nothing wrong. The
+check tells you *something moved*; deciding whether it should have moved still
+needs reading upstream's commit.
+
+The corpus missed it because its only attachment fixture was a JPEG, whose MIME
+type never touches the font tables. `c-structure/0206` now attaches a font. Its
+golden deliberately records the *pre-rebase* value, so adopting 100.0 makes it
+fail, be reviewed, and be re-recorded — which is what a change detector is for.
+Verified: the case passes on the current base and fails on the rebased tree.
+
+### 10.3 Conclusion
+
+One three-line conflict and one guarded condition, for 200 upstream commits.
+The sync cost the whole design was betting on is real, and it is small.
