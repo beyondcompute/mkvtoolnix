@@ -858,7 +858,8 @@ void
 Settings::loadLastProgramRunnerAudioDir(QSettings &reg) {
   reg.beginGroup(s_grpSettings);
   m_lastProgramRunnerAudioDir = QDir{reg.value(s_valLastProgramRunnerAudioDir).toString()};
-  if (m_lastProgramRunnerAudioDir.path().isEmpty() || (m_lastProgramRunnerAudioDir.path() == u"."_s))
+  if (   !s_headless
+      && (m_lastProgramRunnerAudioDir.path().isEmpty() || (m_lastProgramRunnerAudioDir.path() == u"."_s)))
     m_lastProgramRunnerAudioDir = QFileInfo{replaceMtxVariableWithApplicationDirectory(App::programRunner().defaultAudioFileName())}.dir();
   reg.endGroup();               // settings
 }
