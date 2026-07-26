@@ -1,0 +1,6 @@
+{
+  "seam": "d-jobs",
+  "profile": "default.ini",
+  "script": "mux.script",
+  "description": "A clean run: exit 0 maps to ok, and progress reaches the front-end as mkvmerge reports it."
+}

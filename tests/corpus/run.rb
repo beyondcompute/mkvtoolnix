@@ -43,11 +43,13 @@ class Case
   def muxthis   = @meta["muxthis"]
   def preflight = @meta["preflight"]
   def attach    = @meta["attach"]
+  def script    = @meta["script"]
 
   GOLDEN_NAMES = {
     "a-argv"      => "expected.argv",
     "a-roundtrip" => "expected.mtxcfg",
     "c-structure" => "expected.mtxcfg",
+    "d-jobs"      => "expected.log",
     "b-defaults"  => "expected.mtxcfg",
   }.freeze
 
@@ -210,6 +212,28 @@ def run_structure(kase, bin, tmp_dir, opts)
   [ base_env(kase, tmp_dir), [ bin, "remove", config, File.join(tmp_dir, "out.mtxcfg"), *kase.remove.map(&:to_s) ] ]
 end
 
+# Seam D: the mux run itself -- the #GUI# line protocol and the exit-code
+# mapping. Both are mkvmerge's contract with its front-ends, so the fake stands
+# in for it entirely: provoking a real warning needs a file that causes one, and
+# a real exit code of 2 needs a genuine failure, neither of which is a stable
+# fixture.
+def run_jobs(kase, bin, tmp_dir, opts)
+  fake = File.join(tmp_dir, "mkvmerge")
+  FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), fake)
+  FileUtils.chmod(0o755, fake)
+
+  config = File.join(tmp_dir, "input.mtxcfg")
+  File.write(config, expand(File.read(File.join(kase.dir, "input.mtxcfg")), kase.dir, tmp_dir))
+
+  env = base_env(kase, tmp_dir).merge(
+    "MTXCORE_FAKE_CASE_DIR"   => kase.dir,
+    "MTXCORE_FAKE_MUX_SCRIPT" => File.join(kase.dir, kase.script),
+    "PATH"                    => "#{tmp_dir}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
+  )
+
+  [ env, [ bin, "run", config ], chdir: tmp_dir ]
+end
+
 def run_case(kase, bin, opts)
   Dir.mktmpdir("mtx-corpus-") do |tmp_dir|
     env, cmd, spawn_opts =
@@ -218,6 +242,7 @@ def run_case(kase, bin, opts)
       when "a-roundtrip" then run_roundtrip(kase, bin, tmp_dir, opts)
       when "b-defaults"  then run_defaults(kase, bin, tmp_dir, opts)
       when "c-structure" then run_structure(kase, bin, tmp_dir, opts)
+      when "d-jobs"      then run_jobs(kase, bin, tmp_dir, opts)
       else return [ :error, "unknown seam #{kase.seam.inspect}" ]
       end
 
@@ -225,7 +250,8 @@ def run_case(kase, bin, opts)
 
     stdout, stderr, status = Open3.capture3(env, *cmd, **(spawn_opts || {}))
 
-    unless status.success?
+    # A failing mux is a legitimate outcome for seam D, not a broken case.
+    unless status.success? || (kase.seam == "d-jobs")
       return [ :error, "exit status #{status.exitstatus}\n#{stderr.lines.reject { |l| l =~ NOISE }.join}" ]
     end
 
@@ -239,6 +265,7 @@ def run_case(kase, bin, opts)
     raw =
       case kase.seam
       when "b-defaults", "c-structure" then File.read(File.join(tmp_dir, "out.mtxcfg"))
+      when "d-jobs"                    then stdout
       when "a-roundtrip" then File.read(stdout.lines.last.chomp)
       else                    stdout
       end

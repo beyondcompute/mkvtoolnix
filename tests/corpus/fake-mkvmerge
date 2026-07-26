@@ -18,6 +18,13 @@
 #
 # Canned output is looked up as <case dir>/identify/<basename>.json.
 # MTXCORE_FAKE_CASE_DIR says where the case lives.
+#
+# It also stands in for a *mux*, when MTXCORE_FAKE_MUX_SCRIPT points at a file.
+# That file is replayed line by line as mkvmerge --gui-mode output, and its
+# first line may be "#exit <n>" to choose the exit status. Real failures are
+# awkward to provoke on demand -- a warning needs a file that provokes one, an
+# exit code of 2 needs a genuine error -- and the front-end contract is the
+# #GUI# protocol plus the exit code, not whatever produced them.
 
 require "json"
 
@@ -26,6 +33,31 @@ case_dir = ENV["MTXCORE_FAKE_CASE_DIR"]
 if !case_dir || case_dir.empty?
   warn "fake-mkvmerge: MTXCORE_FAKE_CASE_DIR is not set"
   exit 2
+end
+
+# A mux, if a script is configured. mkvmerge is invoked as
+# "mkvmerge --gui-mode @options.json"; identification never passes --gui-mode.
+mux_script = ENV["MTXCORE_FAKE_MUX_SCRIPT"]
+
+if mux_script && !mux_script.empty? && ARGV.include?("--gui-mode")
+  unless File.exist?(mux_script)
+    warn "fake-mkvmerge: no mux script at #{mux_script}"
+    exit 2
+  end
+
+  exit_code = 0
+  lines     = File.readlines(mux_script, chomp: true)
+
+  if lines.first.to_s.start_with?("#exit ")
+    exit_code = lines.shift.split.last.to_i
+  end
+
+  lines.each do |line|
+    puts line
+    $stdout.flush
+  end
+
+  exit exit_code
 end
 
 # Util::Process::execute defaults to useTempFile, so the real invocation is

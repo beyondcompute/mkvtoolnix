@@ -1,0 +1,7 @@
+#exit 1
+#GUI#progress 0%
+The file '/tmp/out.mka' has been opened for writing.
+#GUI#progress 50%
+#GUI#warning Track 1 has a gap of 3 frames.
+#GUI#progress 100%
+Multiplexing took 1 second.

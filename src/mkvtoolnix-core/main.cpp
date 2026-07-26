@@ -28,6 +28,7 @@
 #include "mkvtoolnix-core/drop_rules.h"
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_mover.h"
+#include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
@@ -165,8 +166,9 @@ main(int argc,
                  "       %s candrop   <in.mtxcfg> <target> <track>...\n"
                  "       %s muxthis   <in.mtxcfg> <out.mtxcfg> <track> yes|no\n"
                  "       %s preflight <in.mtxcfg> [<out.mtxcfg>]\n"
-                 "       %s attach    <in.mtxcfg> <out.mtxcfg> <file> [force]\n",
-                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 "       %s attach    <in.mtxcfg> <out.mtxcfg> <file> [force]\n"
+                 "       %s run       <in.mtxcfg>\n",
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -249,6 +251,28 @@ main(int argc,
                   static_cast<int>(config->m_files.size()),
                   static_cast<int>(config->m_tracks.size()));
       return 0;
+    }
+
+    if (command == Q("run")) {
+      auto structureError = config->findErrorInStructure();
+
+      if (!structureError.isEmpty()) {
+        std::fprintf(stderr, "error: invalid structure: %s\n", to_utf8(structureError).c_str());
+        return 1;
+      }
+
+      Core::MuxCallbacks callbacks;
+      callbacks.progress = [](unsigned percent) { std::printf("progress %u\n", percent); };
+      callbacks.line     = [](QString const &text, char kind) {
+        std::printf("%s %s\n", 'w' == kind ? "warning" : 'e' == kind ? "error" : "info", to_utf8(text).c_str());
+      };
+
+      auto outcome = Core::runMux(*config, callbacks);
+
+      std::printf("status %s\nexit %d\nwarnings %u\nerrors %u\n",
+                  to_utf8(outcome.describe()).c_str(), outcome.exitCode, outcome.warnings, outcome.errors);
+
+      return outcome.status == Core::MuxOutcome::Status::Failed ? 1 : 0;
     }
 
     if (command == Q("attach")) {

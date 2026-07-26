@@ -1,0 +1,11 @@
+progress 0
+progress 0
+info The file '/tmp/out.mka' has been opened for writing.
+progress 50
+warning Track 1 has a gap of 3 frames.
+progress 100
+info Multiplexing took 1 second.
+status warnings
+exit 1
+warnings 1
+errors 0

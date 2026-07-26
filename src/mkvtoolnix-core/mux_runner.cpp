@@ -1,0 +1,156 @@
+#include "common/common_pch.h"
+
+#include <QProcess>
+#include <QTemporaryFile>
+#include <QRegularExpression>
+
+#include "common/qt.h"
+#include "mkvtoolnix-core/mux_runner.h"
+#include "mkvtoolnix-gui/util/command_line_options.h"
+#include "mkvtoolnix-gui/util/option_file.h"
+#include "mkvtoolnix-gui/util/settings.h"
+#include "mkvtoolnix-gui/util/string.h"
+
+namespace mtx::gui::Core {
+
+QString
+MuxOutcome::describe()
+  const {
+  switch (status) {
+    case Status::DoneOk:       return Q("ok");
+    case Status::DoneWarnings: return Q("warnings");
+    case Status::Failed:       return Q("failed");
+    case Status::Aborted:      return Q("aborted");
+  }
+
+  return Q("unknown");
+}
+
+namespace {
+
+// Mirrors MuxJob::processLine(). The #GUI# markers are mkvmerge's contract with
+// its front-ends, emitted only under --gui-mode.
+void
+processLine(QString const &rawLine,
+            MuxOutcome &outcome,
+            MuxCallbacks const &callbacks) {
+  auto line = rawLine;
+  line.replace(QRegularExpression{Q("[\r\n]+")}, Q(""));
+
+  if (line.isEmpty())
+    return;
+
+  auto report = [&outcome, &callbacks](QString const &text, char kind) {
+    outcome.output << text;
+
+    if (callbacks.line)
+      callbacks.line(text, kind);
+  };
+
+  if (line.startsWith(Q("#GUI#warning "))) {
+    line.replace(QRegularExpression{Q("^#GUI#warning *")}, Q(""));
+    ++outcome.warnings;
+    report(line, 'w');
+    return;
+  }
+
+  if (line.startsWith(Q("#GUI#error "))) {
+    line.replace(QRegularExpression{Q("^#GUI#error *")}, Q(""));
+    ++outcome.errors;
+    report(line, 'e');
+    return;
+  }
+
+  // Playlist scanning is a front-end notification with no textual payload; the
+  // GUI shows a dialog, so there is nothing for a report to carry.
+  if (line.startsWith(Q("#GUI#begin_scanning_playlists")) || line.startsWith(Q("#GUI#end_scanning_playlists")))
+    return;
+
+  auto match = QRegularExpression{Q("^#GUI#progress\\s+(\\d+)%")}.match(line);
+
+  if (match.hasMatch()) {
+    if (callbacks.progress)
+      callbacks.progress(match.captured(1).toUInt());
+
+    return;
+  }
+
+  report(line, 'i');
+}
+
+}
+
+MuxOutcome
+runMux(Merge::MuxConfig const &config,
+       MuxCallbacks const &callbacks) {
+  MuxOutcome outcome;
+
+  // MuxJob::start() passes the options through a temporary JSON file rather
+  // than argv, which is what keeps very long command lines working.
+  auto optionsFile = Util::OptionFile::createTemporary(Q("mkvtoolnix-core-mux"),
+                                                       config.buildMkvmergeOptions().effectiveOptions(Util::EscapeJSON));
+
+  QProcess process;
+  process.start(Util::Settings::get().actualMkvmergeExe(),
+                QStringList{} << Q("--gui-mode") << Q("@%1").arg(optionsFile->fileName()),
+                QIODevice::ReadOnly);
+
+  if (!process.waitForStarted(-1)) {
+    ++outcome.errors;
+    outcome.output << QY("The mkvmerge executable was not found.");
+
+    if (callbacks.line)
+      callbacks.line(outcome.output.last(), 'e');
+
+    outcome.status = MuxOutcome::Status::Failed;
+    return outcome;
+  }
+
+  if (callbacks.progress)
+    callbacks.progress(0);
+
+  // mkvmerge emits progress as it goes, so the output is consumed while the
+  // process runs rather than collected at the end.
+  QByteArray pending;
+
+  auto drain = [&](bool flush) {
+    pending += process.readAllStandardOutput();
+
+    while (true) {
+      auto idx = pending.indexOf('\n');
+
+      if (idx < 0)
+        break;
+
+      processLine(QString::fromUtf8(pending.left(idx)), outcome, callbacks);
+      pending.remove(0, idx + 1);
+    }
+
+    if (flush && !pending.isEmpty()) {
+      processLine(QString::fromUtf8(pending), outcome, callbacks);
+      pending.clear();
+    }
+  };
+
+  while (process.waitForReadyRead(-1))
+    drain(false);
+
+  process.waitForFinished(-1);
+  drain(true);
+
+  outcome.exitCode = process.exitCode();
+
+  // Mirrors MuxJob::processFinished(): mkvmerge exits 0 for success, 1 when it
+  // produced warnings, anything else is a failure.
+  outcome.status = QProcess::NormalExit != process.exitStatus() ? MuxOutcome::Status::Failed
+                 : 0 == outcome.exitCode                        ? MuxOutcome::Status::DoneOk
+                 : 1 == outcome.exitCode                        ? MuxOutcome::Status::DoneWarnings
+                 :                                                MuxOutcome::Status::Failed;
+
+  // Deliberately no progress(100) here. MuxJob does not synthesise one --
+  // only InfoJob does (info_job.cpp:110) -- so the final progress a front-end
+  // sees is whatever mkvmerge last reported.
+  return outcome;
+}
+
+}

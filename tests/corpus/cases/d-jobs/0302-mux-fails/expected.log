@@ -1,0 +1,7 @@
+progress 0
+progress 0
+error Error: no space left on device.
+status failed
+exit 2
+warnings 0
+errors 1

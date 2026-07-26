@@ -1,0 +1,3 @@
+#exit 2
+#GUI#progress 0%
+#GUI#error Error: no space left on device.

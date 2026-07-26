@@ -1,0 +1,6 @@
+{
+  "seam": "d-jobs",
+  "profile": "default.ini",
+  "script": "mux.script",
+  "description": "mkvmerge exits 1 when it produced warnings, which is a distinct outcome from failure -- the file was still written. The #GUI#warning line is counted and stripped of its marker."
+}
