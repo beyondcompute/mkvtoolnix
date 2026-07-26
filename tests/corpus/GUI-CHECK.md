@@ -156,6 +156,16 @@ Anything reported as `DIFFERS` is a place where our reading of `Tab` was wrong.
 That is the point of the exercise, and a difference here is a finding, not a
 failure of the script.
 
+**Unless the evidence is older than the tree.** Record the GUI's version in
+`saved/UPSTREAM-VERSION`; the script compares it against the upstream release
+the branch sits on and says so when they differ. A saved configuration is
+evidence only for the version that wrote it, so after a rebase any field
+upstream deliberately changed will differ with nothing wrong — adopting 100.0
+changed the guessed MIME type of a `.ttf` from `application/x-truetype-font` to
+`font/ttf`, and both the 98.0.6 evidence and the 100.0 core were right for their
+own version. Read upstream's log before suspecting the port, and re-run the
+procedure against a matching GUI to refresh.
+
 ## Still not covered
 
 `Tab::findExistingDestination()` warns that the mux would overwrite something.

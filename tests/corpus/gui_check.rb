@@ -78,6 +78,25 @@ end
 abort "gui_check: #{CORE} is not executable (rake apps:core)" unless File.executable?(CORE)
 abort "gui_check: #{SAVED} does not exist -- do the GUI steps in GUI-CHECK.md first" unless Dir.exist?(SAVED)
 
+# A saved configuration is evidence only for the mkvtoolnix version whose GUI
+# wrote it. After a rebase, any field upstream deliberately changed will differ
+# with nothing actually wrong -- adopting 100.0 changed the guessed MIME type of
+# a .ttf, and this check reported it as a divergence when both sides were right
+# for their own version. Recording which GUI produced the evidence lets the
+# report say which kind of difference it is looking at.
+EVIDENCE_VERSION = begin
+  file = File.join(SAVED, "UPSTREAM-VERSION")
+  File.exist?(file) ? File.read(file).strip : nil
+end
+
+TREE_VERSION = begin
+  base = `git merge-base HEAD origin/main 2>/dev/null`.strip
+  base.empty? ? nil : `git describe --tags #{base} 2>/dev/null`.strip.sub(/\Arelease-/, "").sub(/-\d+-g[0-9a-f]+\z/, "")
+end
+
+STALE_EVIDENCE = EVIDENCE_VERSION && TREE_VERSION && !TREE_VERSION.empty? &&
+                 !TREE_VERSION.start_with?(EVIDENCE_VERSION.split(".").first(2).join("."))
+
 # The GUI writes absolute paths and so does the core, but not necessarily with
 # the kit in the same place: a configuration saved from the GUI records wherever
 # the kit was that day, and the kit may since have been moved into the
@@ -200,6 +219,10 @@ CHECKS.each do |description, gui_name, input_name, operation|
       agree += 1
     else
       puts "  DIFFERS  #{description}"
+      if STALE_EVIDENCE
+        puts "             note: this evidence came from a #{EVIDENCE_VERSION} GUI and the tree is #{TREE_VERSION}."
+        puts "             Check upstream's log before suspecting the port; re-run GUI-CHECK.md to refresh."
+      end
       puts diff(expected, actual).lines.map { |l| "             #{l}" }.join
       differ += 1
     end
@@ -207,6 +230,7 @@ CHECKS.each do |description, gui_name, input_name, operation|
 end
 
 puts
+puts "evidence from mkvtoolnix-gui #{EVIDENCE_VERSION}, tree at #{TREE_VERSION}" if STALE_EVIDENCE
 summary = [ "#{agree} agree" ]
 summary << "#{differ} differ" if differ > 0
 summary << "#{skipped} not yet saved" if skipped > 0

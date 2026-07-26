@@ -2,5 +2,5 @@
   "seam": "c-structure",
   "profile": "default.ini",
   "attach": "TestFont.ttf",
-  "description": "A font attachment, where the guessed MIME type goes through the legacy-to-current normalisation that an image never touches. 0205 attaches a JPEG, so it cannot see a change in the font tables -- and upstream 100.0 does change them: b07a2babc fixes a dead guard that had left the legacy-to-current map unpopulated, so .ttf normalises to font/ttf instead of being returned as application/x-truetype-font. This case exists because a rebase drill found that change and the corpus did not."
+  "description": "A font attachment, where the guessed MIME type goes through the legacy-to-current normalisation that an image never touches. 0205 attaches a JPEG and so cannot see a change in the font tables. This golden was re-recorded when adopting upstream 100.0: b07a2babc fixes a dead guard that had left the legacy-to-current map unpopulated, so .ttf now normalises to font/ttf rather than being returned unchanged as application/x-truetype-font. The case was written on the 98.0 base precisely so that adopting 100.0 would make it fail and force this review; it did."
 }

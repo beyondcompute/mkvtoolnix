@@ -34,7 +34,7 @@
   "input": {
     "attachments": {
       "0": {
-        "MIMEType": "application/x-truetype-font",
+        "MIMEType": "font/ttf",
         "description": "",
         "fileName": "${CASE_DIR}/TestFont.ttf",
         "name": "TestFont.ttf",
