@@ -135,6 +135,33 @@ real GUI manages. That happened during development, and the files had to be
 removed by hand. Setting one isolation variable is not evidence that a test is
 isolated.
 
+## Profiles
+
+Six, each a full settings file rather than a delta, so a case's behaviour never
+depends on what a previous profile happened to set:
+
+| Profile | Differs by |
+|---|---|
+| `default.ini` | — the baseline, generated from a default-constructed `Settings` |
+| `only-english.ini` | muxing restricted by language |
+| `no-subtitles.ini` | `enableMuxingTracksByTheseTypes` limited to audio and video |
+| `bcp47-and-legacy-fonts.ini` | BCP 47 normalisation to `extlang`, legacy font MIME types on |
+| `forced-subtitles.ini` | as `no-subtitles.ini`, plus `enableMuxingForcedSubtitleTracks` |
+| `always-set-default-language.ini` | `whenToSetDefaultLanguage=Always`, default audio language `de` |
+
+**Keys are section-scoped and the section is not guessable from the name.**
+`enableMuxingForcedSubtitleTracks` is read from `[settings]`;
+`whenToSetDefaultLanguage` and `defaultAudioTrackLanguage` are read from
+`[defaults]`. A key in the wrong section is not rejected — it is silently
+absent, and the profile behaves identically to `default.ini`, which makes every
+case using it inert. Find the enclosing `beginGroup` in
+`src/mkvtoolnix-gui/util/settings.cpp` before adding a key.
+
+Enum-valued keys are stored as integers, and the integer is not always the
+obvious one: `SetDefaultLanguagePolicy::Always` is **2**, not 0 — 0 is
+`OnlyIfAbsent`. Check the enum rather than assuming declaration order matches
+intuition.
+
 ## Adding a case
 
 1. Create the directory and a `case.json`.
@@ -142,12 +169,40 @@ isolated.
    build one with `mkvtoolnix-core build`, then replace absolute paths with
    `${CASE_DIR}` / `${TMP}`. For seam B, list `inputs` in `case.json` and drop
    the canned `mkvmerge -J` output into `identify/`.
+
+   Editing an existing `input.mtxcfg` into a new one is usually quickest, but
+   three things must be fixed up or the load throws `InvalidSettingsX` with no
+   indication of which one is wrong:
+
+   - **`input.trackOrder` must list this case's own `objectID`s**, in mux
+     order. Copying a fixture and adding tracks leaves it pointing at the
+     original's ids, and every id in it must resolve.
+   - **Every group needs `numberOfEntries`** — `files`, `tracks`,
+     `attachments`, `attachedFiles`, `additionalParts`, `appendedFiles`.
+     A group without it is read as empty.
+   - **A source file's `type` must be a valid `mtx::file_type_e`** (17 is
+     Matroska, 27 SRT). It is range-checked on load.
+
+   Attachment tracks are the exception to the first rule: they live in
+   `attachedFiles` and are *not* listed in `trackOrder`, because the loader
+   skips them there for compatibility with pre-v3 files that did list them.
 3. `./tests/corpus/run.rb --create`.
 4. **Read the generated golden.** A recorded golden is only as good as the
    review it got; an unreviewed one just enshrines whatever happened. The
    corpus caught an invalid `splitMode` in its own first fixture batch this
    way — the value was out of range and the command line silently contained
-   the marker string `PROGRAM EROR` instead of failing.
+   the marker string `PROGRAM EROR` instead of failing. Five more inert
+   fixtures have been caught the same way since; see §3.1 of
+   `doc/frontend-decoupling/testing.md`.
+
+   Specifically: confirm the option or field the case exists to test actually
+   appears, and that the golden differs from what the baseline profile would
+   produce. A golden identical to `default.ini`'s is the signature of a
+   preference that never took effect.
+5. **Break the thing the case tests** and confirm this case, and ideally only
+   this case, goes red. `--only <substring>` re-runs a subset — note it is a
+   plain substring match, not a regex, and a pattern that matches nothing
+   reports success rather than complaining.
 
 ## The differential check
 
@@ -243,14 +298,15 @@ results:
 
 ## Seams
 
-**A — `.mtxcfg` + preferences → mkvmerge argv.** 15 cases. Golden is
+**A — `.mtxcfg` + preferences → mkvmerge argv.** 26 cases. Golden is
 `expected.argv`.
 
-**A′ — serialisation round-trip.** 4 cases, sharing seam A's richest fixtures.
+**A′ — serialisation round-trip.** 7 cases, three of which load an
+older-version configuration and record the upgrade, sharing seam A's richest fixtures.
 Golden is `expected.mtxcfg`.
 
 **B — canned identification + preferences → post-`setDefaults()` state.**
-14 cases. Golden is `expected.mtxcfg`. This pins the defaults engine
+18 cases. Golden is `expected.mtxcfg`. This pins the defaults engine
 (`merge/track.cpp:147-342`): language derivation from file names, BCP 47
 normalisation, the commentary and hearing-impaired name heuristics, colour
 metadata, and the per-type enable policy.
@@ -327,7 +383,7 @@ identification, not before: `FileIdentifier::identify()` already invokes the
 defaults engine (`util/file_identifier.cpp:97`), so re-running `setDefaults()`
 afterwards silently undoes it.
 
-**C — structure operations.** 4 cases. Golden is `expected.mtxcfg`.
+**C — structure operations.** 6 cases. Golden is `expected.mtxcfg`.
 
 Unlike A and B these are **not** characterisation tests. There was no headless
 implementation to characterise: the behaviour had to be written first, from
@@ -342,16 +398,20 @@ configuration.
 
 ### Still to come
 
-- **Seam A′ old versions** — loading `.mtxcfg` files written by older
-  MKVToolNix releases, which is what actually exercises `fixOldVersion1` and
-  `fixOldVersion2`. Needs real files from upstream's history; fabricating them
-  would only test our reading of the migration code.
+- **Seam A′ old versions against real files.** Cases 0027–0029 cover
+  `fixOldVersion1` and `fixOldVersion2` with constructed version 1, version 2
+  and group-less configurations, which pins every transformation those functions
+  perform. What they do not establish is that a `.mtxcfg` written by a 2016
+  release loads at all — only that our migrations do the documented thing to the
+  keys they touch. Real files from upstream's history would close that.
 - **Seam D** — job lifecycle. `fake-mkvmerge` is the right place to add a
   scripted `#GUI#progress` / `#GUI#warning` stream. Nothing covers the job
   queue, because none exists yet.
-- **The option builder**, which sits at ~75% against a 95% gate. The remaining
-  lines are untried option combinations — mechanical fixture work, roughly
-  30–40 cases.
+- **Error paths.** Six `throw InvalidSettingsX` sites are unreached: an empty
+  or unopenable config file name, a version newer than this build understands,
+  a duplicate or missing object id. The driver can already observe an error —
+  a malformed fixture reports `error: invalid settings in file` — but no case
+  asserts one deliberately.
 - **`Tab` rules still in the GUI** — the pre-flight checks
   (`checkIfMissingAudioTrackIsOK`, `ensureAtLeastOneTrackEnabledMaybe`,
   `findExistingDestination`) and attachment admission.

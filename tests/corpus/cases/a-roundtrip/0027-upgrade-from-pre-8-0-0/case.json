@@ -1,0 +1,5 @@
+{
+  "seam": "a-roundtrip",
+  "profile": "default.ini",
+  "description": "A configuration with no version group at all, as written before 8.0.0. fixOlderVersions treats that as version 0 and applies every upgrade in turn. Constructed to exercise the upgrade path rather than captured from an old release, so it is version-0 only in the way the loader tests for."
+}

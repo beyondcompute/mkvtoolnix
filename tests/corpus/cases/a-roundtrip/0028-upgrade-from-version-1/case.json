@@ -1,0 +1,5 @@
+{
+  "seam": "a-roundtrip",
+  "profile": "default.ini",
+  "description": "A version 1 configuration with an empty chapter name template. Until v26 an empty template meant fall back to the default; from version 2 it means generate no names at all, so the upgrade fills in the old default explicitly to preserve the original behaviour. Both upgrade steps run, version 1 being below both."
+}

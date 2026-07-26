@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Additional parts are appended inside the same parentheses as the file they belong to, so mkvmerge treats them as one continuous source rather than as an appended file."
+}

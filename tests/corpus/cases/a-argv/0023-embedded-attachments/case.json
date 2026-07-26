@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "bcp47-and-legacy-fonts.ini",
+  "description": "Attachments that arrive inside a source file. Selecting a subset emits --attachments; the presence of any such attachment is also what turns on --enable-legacy-font-mime-types, via a different code path than a manually added attachment takes."
+}

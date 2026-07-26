@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "always-set-default-language.ini",
+  "inputs": [
+    "Menu.mkv"
+  ],
+  "description": "Under the Always policy every regular track has its language replaced by the configured default for its type. Buttons tracks count as regular but have no default of their own, so they fall through to an empty language -- which then fails the validity guard, so nothing is assigned and the track keeps the empty language it was constructed with rather than the jpn the container reported. The audio track beside it becomes de, showing the policy did fire. Note the two keys driving this live in the [defaults] section, not [settings]."
+}

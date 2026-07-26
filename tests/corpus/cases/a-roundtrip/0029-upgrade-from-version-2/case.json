@@ -1,0 +1,5 @@
+{
+  "seam": "a-roundtrip",
+  "profile": "default.ini",
+  "description": "A version 2 configuration exercising fixOldVersion2 alone. The tri-state default-track flag collapses to a boolean, where both 0 (determine automatically) and 1 (yes) become true and only 2 (no) becomes false; and the separate WasPresent/WasSet pair collapses to one key that defaults to true when the flag was not present at all. All four combinations appear here."
+}

@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "A track type is named on the command line only when some but not all of its tracks are selected: two of three audio tracks give --audio-tracks 1,2, all three subtitles give nothing at all, and zero of one video gives --no-video."
+}

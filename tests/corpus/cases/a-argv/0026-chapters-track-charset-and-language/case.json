@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "A chapters track carried inside a source file emits --chapter-charset and --chapter-language from its own fields. These are per-track settings that happen to produce global mkvmerge options, and they are separate from the global chapter settings in the output tab."
+}

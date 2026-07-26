@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "no-subtitles.ini",
+  "inputs": [
+    "With.Extras.mkv"
+  ],
+  "description": "Same input as 0106 under the profile from 0108, which enables only audio and video. Non-regular tracks take their own branch, setDefaultsNonRegular, which consults that same enable-by-type list -- so chapters, tags and the attachment are switched off here despite the profile being about track types, not extras."
+}

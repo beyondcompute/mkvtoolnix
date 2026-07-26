@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "default.ini",
+  "inputs": [
+    "Movie.forced.eng.srt"
+  ],
+  "description": "The forced-display flag is derived from the file name by a regex that is on by default, so a subtitle file with \".forced.\" in its name comes in already flagged (setDefaultsForcedDisplayFlag). The same regex also matches \"signs\"."
+}

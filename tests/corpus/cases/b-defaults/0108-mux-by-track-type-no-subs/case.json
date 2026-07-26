@@ -4,5 +4,5 @@
   "inputs": [
     "Show.S01E01.mkv"
   ],
-  "description": "Same input as 0100 under a profile enabling muxing only for audio and video track types (setDefaultsMuxThis, enable-by-type branch). Note enableMuxingTracksByTheseTypes is read with toList(), so a single INI value parses as a string and yields an empty list, disabling every type."
+  "description": "Same input as 0100 under a profile that enables muxing only for the audio and video track types, so the subtitle tracks arrive switched off (setDefaultsMuxThis, enable-by-type branch)."
 }

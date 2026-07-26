@@ -91,6 +91,10 @@
 /src/mkvmerge
 /src/mkvpropedit
 /src/mkvtoolnix-core/mkvtoolnix-core
+/src/model-harness/model-harness
+*.gcda
+*.gcno
+*.gcov
 /src/mkvtoolnix-gui/.qtcreator/
 /src/mkvtoolnix-gui/forms/**/*.h
 /src/mkvtoolnix-gui/mkvtoolnix-gui

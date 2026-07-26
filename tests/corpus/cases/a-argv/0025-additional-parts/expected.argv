@@ -1,0 +1,17 @@
+--ui-language
+en_US
+--priority
+lower
+--output
+${TMP}/out.mkv
+--language
+0:und
+--language
+1:en
+(
+${CASE_DIR}/movie-part1.mkv
+${CASE_DIR}/movie-part2.mkv
+${CASE_DIR}/movie-part3.mkv
+)
+--track-order
+0:0,0:1

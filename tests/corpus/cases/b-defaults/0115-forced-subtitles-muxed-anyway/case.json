@@ -1,0 +1,8 @@
+{
+  "seam": "b-defaults",
+  "profile": "forced-subtitles.ini",
+  "inputs": [
+    "Feature.mkv"
+  ],
+  "description": "enableMuxingForcedSubtitleTracks is checked before the enable-by-type list, so a track recognised as forced is muxed even when its type is switched off entirely. \"Recognised as forced\" here means the track name matched regexForRecognizingForcedSubtitleNames, which defaults to \"forced\" -- the flag itself is not set on this file."
+}

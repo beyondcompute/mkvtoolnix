@@ -1,0 +1,283 @@
+{
+ "MKVToolNix GUI Settings": {
+  "type": "MuxConfig",
+  "version": 3
+ },
+ "global": {
+  "additionalOptions": "",
+  "chapterCharacterSet": "",
+  "chapterCueNameFormat": "",
+  "chapterDelay": "",
+  "chapterGenerationInterval": "",
+  "chapterGenerationMode": 0,
+  "chapterGenerationNameTemplate": "Chapter <NUM:2>",
+  "chapterLanguage": "und",
+  "chapterStretchBy": "",
+  "chapterTitleNumber": 1,
+  "chapters": "",
+  "destination": "${TMP}/out.mkv",
+  "destinationAuto": "",
+  "destinationUniquenessSuffix": "",
+  "globalTags": "",
+  "linkFiles": false,
+  "nextSegmentUID": "",
+  "previousSegmentUID": "",
+  "segmentInfo": "",
+  "segmentUIDs": "",
+  "splitMaxFiles": 1,
+  "splitMode": 0,
+  "splitOptions": "",
+  "stopAfterVideoEnds": false,
+  "title": "",
+  "webmMode": false
+ },
+ "input": {
+  "attachments": {
+   "numberOfEntries": 0
+  },
+  "files": {
+   "0": {
+    "additionalPart": false,
+    "additionalParts": {
+     "0": {
+      "additionalPart": true,
+      "additionalParts": {
+       "numberOfEntries": 0
+      },
+      "appended": false,
+      "appendedFiles": {
+       "numberOfEntries": 0
+      },
+      "appendedTo": 0,
+      "attachedFiles": {
+       "numberOfEntries": 0
+      },
+      "fileName": "${CASE_DIR}/movie-part2.mkv",
+      "isPlaylist": false,
+      "objectID": 7000112,
+      "playlistChapters": 0,
+      "playlistDuration": 0,
+      "playlistFiles": [],
+      "playlistSize": 0,
+      "probeRangePercentage": 0.3,
+      "properties": {
+       "container_type": 27,
+       "is_providing_timestamps": true
+      },
+      "tracks": {
+       "numberOfEntries": 0
+      },
+      "type": 17
+     },
+     "1": {
+      "additionalPart": true,
+      "additionalParts": {
+       "numberOfEntries": 0
+      },
+      "appended": false,
+      "appendedFiles": {
+       "numberOfEntries": 0
+      },
+      "appendedTo": 0,
+      "attachedFiles": {
+       "numberOfEntries": 0
+      },
+      "fileName": "${CASE_DIR}/movie-part3.mkv",
+      "isPlaylist": false,
+      "objectID": 7000120,
+      "playlistChapters": 0,
+      "playlistDuration": 0,
+      "playlistFiles": [],
+      "playlistSize": 0,
+      "probeRangePercentage": 0.3,
+      "properties": {
+       "container_type": 27,
+       "is_providing_timestamps": true
+      },
+      "tracks": {
+       "numberOfEntries": 0
+      },
+      "type": 17
+     },
+     "numberOfEntries": 2
+    },
+    "appended": false,
+    "appendedFiles": {
+     "numberOfEntries": 0
+    },
+    "appendedTo": 0,
+    "attachedFiles": {
+     "numberOfEntries": 0
+    },
+    "fileName": "${CASE_DIR}/movie-part1.mkv",
+    "isPlaylist": false,
+    "objectID": 7000128,
+    "playlistChapters": 0,
+    "playlistDuration": 0,
+    "playlistFiles": [],
+    "playlistSize": 0,
+    "probeRangePercentage": 0.3,
+    "properties": {
+     "container_type": 27,
+     "is_providing_timestamps": true
+    },
+    "tracks": {
+     "0": {
+      "aacIsSBR": 0,
+      "aacSbrWasDetected": false,
+      "additionalOptions": "",
+      "appendedTo": 0,
+      "appendedTracks": [],
+      "aspectRatio": "",
+      "attachmentDescription": "",
+      "audioEmphasis": 18446744073709551615,
+      "bitsPerColorChannel": "",
+      "cbSubsampling": "",
+      "characterSet": "",
+      "chromaSiting": "",
+      "chromaSubsampling": "",
+      "chromaticityCoordinates": "",
+      "codec": "AVC/H.264/MPEG-4p10",
+      "colorMatrixCoefficients": "",
+      "colorPrimaries": "",
+      "colorRange": "",
+      "commentaryFlag": false,
+      "commentaryFlagWasSet": false,
+      "compression": 0,
+      "cropping": "",
+      "cues": 0,
+      "defaultDuration": "",
+      "defaultTrackFlag": true,
+      "defaultTrackFlagWasSet": true,
+      "delay": "",
+      "displayHeight": "",
+      "displayWidth": "",
+      "fixBitstreamTimingInfo": false,
+      "forcedTrackFlag": 0,
+      "forcedTrackFlagWasSet": false,
+      "hearingImpairedFlag": false,
+      "hearingImpairedFlagWasSet": false,
+      "id": 0,
+      "language": "und",
+      "maximumContentLight": "",
+      "maximumFrameLight": "",
+      "maximumLuminance": "",
+      "minimumLuminance": "",
+      "muxThis": true,
+      "name": "",
+      "nameWasPresent": false,
+      "objectID": 7000096,
+      "originalFlag": false,
+      "originalFlagWasSet": false,
+      "pitchRotation": "",
+      "projectionSpecificData": "",
+      "projectionType": "",
+      "properties": {
+       "text_subtitles": true
+      },
+      "reduceAudioToCore": false,
+      "removeDialogNormalizationGain": false,
+      "rollRotation": "",
+      "setAspectRatio": false,
+      "size": 0,
+      "stereoscopy": 0,
+      "stretchBy": "",
+      "tags": "",
+      "textDescriptionsFlag": false,
+      "textDescriptionsFlagWasSet": false,
+      "timestamps": "",
+      "trackEnabledFlag": 1,
+      "trackEnabledFlagWasSet": true,
+      "transferCharacteristics": "",
+      "type": 1,
+      "visualImpairedFlag": false,
+      "visualImpairedFlagWasSet": false,
+      "whiteColorCoordinates": "",
+      "yawRotation": ""
+     },
+     "1": {
+      "aacIsSBR": 0,
+      "aacSbrWasDetected": false,
+      "additionalOptions": "",
+      "appendedTo": 0,
+      "appendedTracks": [],
+      "aspectRatio": "",
+      "attachmentDescription": "",
+      "audioEmphasis": 18446744073709551615,
+      "bitsPerColorChannel": "",
+      "cbSubsampling": "",
+      "characterSet": "",
+      "chromaSiting": "",
+      "chromaSubsampling": "",
+      "chromaticityCoordinates": "",
+      "codec": "AC-3",
+      "colorMatrixCoefficients": "",
+      "colorPrimaries": "",
+      "colorRange": "",
+      "commentaryFlag": false,
+      "commentaryFlagWasSet": false,
+      "compression": 0,
+      "cropping": "",
+      "cues": 0,
+      "defaultDuration": "",
+      "defaultTrackFlag": true,
+      "defaultTrackFlagWasSet": true,
+      "delay": "",
+      "displayHeight": "",
+      "displayWidth": "",
+      "fixBitstreamTimingInfo": false,
+      "forcedTrackFlag": 0,
+      "forcedTrackFlagWasSet": false,
+      "hearingImpairedFlag": false,
+      "hearingImpairedFlagWasSet": false,
+      "id": 1,
+      "language": "en",
+      "maximumContentLight": "",
+      "maximumFrameLight": "",
+      "maximumLuminance": "",
+      "minimumLuminance": "",
+      "muxThis": true,
+      "name": "",
+      "nameWasPresent": false,
+      "objectID": 7000104,
+      "originalFlag": false,
+      "originalFlagWasSet": false,
+      "pitchRotation": "",
+      "projectionSpecificData": "",
+      "projectionType": "",
+      "properties": {
+       "text_subtitles": true
+      },
+      "reduceAudioToCore": false,
+      "removeDialogNormalizationGain": false,
+      "rollRotation": "",
+      "setAspectRatio": false,
+      "size": 0,
+      "stereoscopy": 0,
+      "stretchBy": "",
+      "tags": "",
+      "textDescriptionsFlag": false,
+      "textDescriptionsFlagWasSet": false,
+      "timestamps": "",
+      "trackEnabledFlag": 1,
+      "trackEnabledFlagWasSet": true,
+      "transferCharacteristics": "",
+      "type": 0,
+      "visualImpairedFlag": false,
+      "visualImpairedFlagWasSet": false,
+      "whiteColorCoordinates": "",
+      "yawRotation": ""
+     },
+     "numberOfEntries": 2
+    },
+    "type": 17
+   },
+   "numberOfEntries": 1
+  },
+  "firstInputFileName": "${CASE_DIR}/movie-part1.mkv",
+  "trackOrder": [
+   7000096,
+   7000104
+  ]
+ }
+}

@@ -1,0 +1,16 @@
+--ui-language
+en_US
+--priority
+lower
+--normalize-language-ietf
+extlang
+--output
+${TMP}/out.mkv
+--enable-legacy-font-mime-types
+--attachments
+1
+--language
+0:und
+(
+${CASE_DIR}/Some.Movie.2019.mkv
+)

@@ -55,7 +55,10 @@ Every one of these looked like passing coverage at the time.
 
 ### 3.1 Inert fixtures
 
-Two seam B fixtures tested nothing while appearing to:
+This is the most common failure mode by a wide margin — six instances so far,
+every one caught by reading the recorded golden rather than by anything going
+red. A fixture that configures nothing produces a golden that looks plausible
+and a test that can never fail.
 
 - `colour_matrix_coefficients` instead of `color_matrix_coefficients` — every
   colour field silently came back empty.
@@ -64,8 +67,39 @@ Two seam B fixtures tested nothing while appearing to:
   test `WasSet != flag` is a change detector. Setting both to true means
   "unchanged", so all five accessibility flags emitted nothing.
 
-Both were caught only by reading the recorded golden and noticing an expected
-option was missing. Neither would ever have failed.
+- `splitMode=8`, one past the last valid value, so the split branch never ran.
+- A chapter title number set on a fixture whose chapter file was `chapters.xml`.
+  The option is only appended for `.ifo` files.
+- `bcp47NormalizationMode=1`, which **is** the default (`canonical`). The
+  option is emitted only when the mode differs from the default, so it never
+  appeared.
+- `whenToSetDefaultLanguage` and `defaultAudioTrackLanguage` written into the
+  profile's `[settings]` section. They are read from `[defaults]`. A key in the
+  wrong section is not an error — it is silently absent, and the profile behaves
+  exactly like the default one.
+
+The last of these is worth generalising: **preference keys are section-scoped,
+and the section is not guessable from the key name.** `enableMuxingForcedSubtitleTracks`
+lives in `[settings]`; `whenToSetDefaultLanguage` lives in `[defaults]`. Both
+are "merge defaults" conceptually. Check `settings.cpp` for the enclosing
+`beginGroup` before adding a key to a profile.
+
+The general defence is the same each time: after recording a golden, read it
+and confirm the option the case exists to test is actually present. A case whose
+golden is indistinguishable from the default profile's is not testing anything.
+
+### 3.1b A case description that contradicted its own golden
+
+`b-defaults/0108` carried the note that `enableMuxingTracksByTheseTypes=0, 1`
+"parses as a string and yields an empty list, disabling every type". Its own
+recorded golden showed audio and video muxed and only subtitles disabled — the
+value parses as `[audio, video]`, exactly as written. The note had been wrong
+since the case was committed, and was propagated into a new case before the
+golden was checked against it.
+
+Descriptions are unverified prose sitting next to verified data. They drift,
+and nothing catches it. When a description makes a factual claim about parsing
+or defaults, confirm it against the golden in the same directory.
 
 ### 3.2 Normalisation that destroyed the signal
 
@@ -115,12 +149,13 @@ conclusions that look identical from a green run.
 
 ## 6. What coverage numbers do and do not mean
 
-Last measured over 49 corpus cases plus 37 differential scenarios:
+Last measured over 60 corpus cases plus 37 differential scenarios:
 
 | Area | Covered | Gate |
 |---|---|---|
-| Defaults engine (`Track::setDefaults*`) | 91.7% | 95% |
-| Option builder (all four `buildMkvmergeOptions`) | 81.9% | 95% |
+| Defaults engine (`Track::setDefaults*`) | 99.0% | 95% |
+| Option builder (all four `buildMkvmergeOptions`) | 99.6% | 95% |
+| `MuxConfig::load`/`save`/`fixOlderVersions` | 95.7% | 90% |
 | `destination.cpp` | 92.3% | — |
 | `file_adder.cpp` | 89.3% | — |
 | `tab_policy.cpp` | 82.1% | — |
@@ -128,9 +163,38 @@ Last measured over 49 corpus cases plus 37 differential scenarios:
 | `drop_rules.cpp` | 80.0% | — |
 | `file_remover.cpp` | 77.1% | — |
 
+The first three rows are per-function and were re-measured after the fix in
+§6.1. The `*.cpp` rows below them are whole-file figures produced by a different
+path in the same script and have **not** been re-verified; treat them as
+indicative only.
+
+All three gates are met. What is left uncovered is, in order: six
+`throw InvalidSettingsX` error paths, one defensive `Q("PROGRAM ERROR")` that no
+valid enum value can reach, playlist handling, and the version-3 compatibility
+branch that moves attached files out of `trackOrder`.
+
 Coverage says a line *ran*. It does not say anything would notice if that line
 changed — four of the six sabotages above were on lines already counted as
 covered. Treat these as an upper bound on confidence, not a measure of it.
+
+### 6.1 The measurement was wrong for several weeks
+
+These numbers previously read 81.9% and 91.7%, and a plan was written around
+closing "64 remaining lines" in the option builder. Those lines did not exist.
+The script extracting per-function coverage from `gcov` output took a **fixed
+200-line window** from each function's opening line, which ran past the end of
+the shorter functions and counted whatever came next — `debugDumpFileList`,
+`debugDumpTrackList`, `nameForType` — as uncovered option-builder lines. Those
+neighbours are debug and translation helpers the corpus has no reason to touch,
+so they were pure denominator.
+
+Matching braces instead of counting lines gave 95.7% for the same corpus, on the
+same binary, in the same run. The gate had already been met.
+
+**A measurement that drives prioritisation deserves the same scepticism as the
+code it measures.** The tell was available and ignored: the "uncovered lines"
+listing named functions that were not the function being measured. That was
+visible in the output every time it ran.
 
 The `file_mover.cpp` row is a reminder of a different trap: the corpus alone
 never invokes `move`, so a green `rake tests:corpus` says nothing about
@@ -185,10 +249,25 @@ identification JSON resembles real `mkvmerge -J` output. Both inert fixtures in
 §3.1 came from that. Only `b-defaults/0111` and `0112` use harvested output.
 Harvesting the rest in bulk is the mitigation and has not been done.
 
-**`fixOldVersion1` and `fixOldVersion2` sit at 0% and 20%.** They need `.mtxcfg`
-files written by older MKVToolNix releases. Fabricating them would test our
-reading of the migration code, not the migrations, so this is blocked on real
-files from upstream's history rather than on effort.
+**`fixOldVersion1` and `fixOldVersion2` are now fully covered**, by three
+`a-roundtrip` cases that load a version 1, a version 2 and a group-less
+(pre-8.0.0) configuration and record the upgraded result.
+
+This was previously recorded here as blocked on real `.mtxcfg` files from
+upstream's history, on the argument that fabricating them would test our reading
+of the migration code rather than the migrations. That argument was half right,
+and the half that was wrong cost the coverage. The migrations only read a
+handful of named keys, and what they do to those keys is worth pinning
+regardless of where the file came from: `defaultTrackFlag` collapsing from
+tri-state to boolean, `WasPresent`/`WasSet` merging into one key that defaults
+to true, an empty chapter name template acquiring the old default explicitly.
+All four flag combinations are covered.
+
+What genuinely does still need historical files is the claim that a real old
+file *looks like* our fixture. The fixtures are version-N only in the way the
+loader tests for; a real 2016 file may differ in ways the migration code ignores
+but the rest of `load()` does not. That residual risk is stated in each case
+description.
 
 **`reDistributeAppendedTracksForFileRemoval` has no test.** It needs track-level
 and file-level append relationships to disagree, which only drag and drop
