@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "bcp47-and-legacy-fonts.ini",
+  "description": "Two preference-driven global options. --normalize-language-ietf is emitted only when the mode differs from the default, and the default is canonical (1), so the profile uses extlang (2); setting it to 1 produces no option at all. --enable-legacy-font-mime-types appears only when the configuration actually has attachments."
+}

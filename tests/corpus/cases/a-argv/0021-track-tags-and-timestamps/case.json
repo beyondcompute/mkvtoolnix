@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Per-track tag and timestamp files, both of which are emitted as <id>:<path>."
+}

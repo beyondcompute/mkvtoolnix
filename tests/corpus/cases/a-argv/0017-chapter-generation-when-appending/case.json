@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "ChapterGenerationMode::WhenAppending, which emits 'when-appending' rather than an interval."
+}

@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Explicit display dimensions (rather than an aspect ratio) plus projection private data, on a video track."
+}

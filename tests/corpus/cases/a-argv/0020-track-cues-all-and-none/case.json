@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "Cue settings other than the default: 'all' on one track and 'none' on the other."
+}

@@ -1,0 +1,5 @@
+{
+  "seam": "a-argv",
+  "profile": "default.ini",
+  "description": "A DVD IFO as the chapter source. The title number is appended to the --chapters argument as :N, and only for .ifo files -- an XML chapter file ignores it entirely, which is why the first version of this fixture tested nothing."
+}

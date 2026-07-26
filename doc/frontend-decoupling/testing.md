@@ -115,12 +115,12 @@ conclusions that look identical from a green run.
 
 ## 6. What coverage numbers do and do not mean
 
-Last measured over 37 corpus cases plus 37 differential scenarios:
+Last measured over 49 corpus cases plus 37 differential scenarios:
 
 | Area | Covered | Gate |
 |---|---|---|
-| Defaults engine (`Track::setDefaults*`) | 90.5% | 95% |
-| Option builder (`MuxConfig`/`Track` parts) | 75.4% | 95% |
+| Defaults engine (`Track::setDefaults*`) | 91.7% | 95% |
+| Option builder (all four `buildMkvmergeOptions`) | 81.9% | 95% |
 | `destination.cpp` | 92.3% | — |
 | `file_adder.cpp` | 89.3% | — |
 | `tab_policy.cpp` | 82.1% | — |
