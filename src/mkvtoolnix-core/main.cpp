@@ -23,11 +23,13 @@
 
 #include <cstdio>
 
+#include "common/list_utils.h"
 #include "common/qt.h"
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/drop_rules.h"
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_mover.h"
+#include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-core/file_remover.h"
@@ -167,8 +169,11 @@ main(int argc,
                  "       %s muxthis   <in.mtxcfg> <out.mtxcfg> <track> yes|no\n"
                  "       %s preflight <in.mtxcfg> [<out.mtxcfg>]\n"
                  "       %s attach    <in.mtxcfg> <out.mtxcfg> <file> [force]\n"
-                 "       %s run       <in.mtxcfg>\n",
-                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 "       %s run       <in.mtxcfg>\n"
+                 "       %s queue-add  <in.mtxcfg> [start]\n"
+                 "       %s queue-list <any.mtxcfg>\n"
+                 "       %s queue-run  <any.mtxcfg>\n",
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -250,6 +255,42 @@ main(int argc,
                   to_utf8(args[3]).c_str(),
                   static_cast<int>(config->m_files.size()),
                   static_cast<int>(config->m_tracks.size()));
+      return 0;
+    }
+
+    if (mtx::included_in(command, Q("queue-add"), Q("queue-list"), Q("queue-run"))) {
+      Core::JobQueue queue;
+      queue.load();
+
+      if (command == Q("queue-add")) {
+        queue.add(config, QFileInfo{config->m_destination}.fileName(), (args.size() >= 4) && (args[3] == Q("start")));
+        queue.save();
+        std::printf("queued (%d job(s))\n", static_cast<int>(queue.jobs().size()));
+        return 0;
+      }
+
+      if (command == Q("queue-list")) {
+        for (auto const &job : queue.jobs())
+          std::printf("%s %s %s\n",
+                      to_utf8(job->uuid.toString()).c_str(),
+                      to_utf8(Core::describeStatus(job->status)).c_str(),
+                      to_utf8(job->description).c_str());
+        return 0;
+      }
+
+      Core::MuxCallbacks callbacks;
+      callbacks.progress = [](unsigned percent) { std::printf("progress %u\n", percent); };
+      callbacks.line     = [](QString const &text, char kind) {
+        std::printf("%s %s\n", 'w' == kind ? "warning" : 'e' == kind ? "error" : "info", to_utf8(text).c_str());
+      };
+
+      auto ran = queue.runPending(callbacks);
+
+      std::printf("ran %u job(s)\n", ran);
+
+      for (auto const &job : queue.jobs())
+        std::printf("%s %s\n", to_utf8(Core::describeStatus(job->status)).c_str(), to_utf8(job->description).c_str());
+
       return 0;
     }
 

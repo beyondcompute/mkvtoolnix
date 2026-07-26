@@ -76,6 +76,7 @@ end
 def run(bin, tmp_dir, *argv)
   env = {
     "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", "default.ini"),
+    "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
     "MTXCORE_TEST_MODE"          => "1",
     "HOME"                       => tmp_dir,
   }
@@ -94,6 +95,7 @@ end
 def verdict(bin, tmp_dir, config, target, tracks)
   env = {
     "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", "default.ini"),
+    "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
     "MTXCORE_TEST_MODE"          => "1",
     "HOME"                       => tmp_dir,
   }

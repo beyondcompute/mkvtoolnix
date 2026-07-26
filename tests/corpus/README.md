@@ -103,11 +103,20 @@ Each case runs with `MKVTOOLNIX_GUI_CONFIG_FILE` pointed at its profile,
 `HOME` pointed at a per-case temporary directory, and `MTXCORE_TEST_MODE=1`,
 which makes the core call `QStandardPaths::setTestModeEnabled(true)`.
 
-That last one matters: `MKVTOOLNIX_GUI_STATE_DIR` relocates the configuration
-file but **not** the identification cache, which
-`Settings::cacheDirLocation()` takes from `QStandardPaths::CacheLocation`.
-Without test mode, a run writes into the developer's real cache directory and
-cases can contaminate each other.
+Three separate mechanisms are needed, and each covers only part of the state:
+
+| variable | relocates | does not cover |
+|---|---|---|
+| `MKVTOOLNIX_GUI_CONFIG_FILE` | the settings file | anything derived from `iniFileLocation()` |
+| `MKVTOOLNIX_GUI_STATE_DIR` | `iniFileLocation()`, hence the **job queue directory** | the identification cache |
+| `MTXCORE_TEST_MODE` | every `QStandardPaths` location, including the cache | — |
+
+Each was added after the corresponding leak was observed. The job queue one is
+the sharpest lesson: with only `CONFIG_FILE` set, queueing a job writes into
+`~/Library/Preferences/bunkus.org/mkvtoolnix-gui/jobQueue` — the directory the
+real GUI manages. That happened during development, and the files had to be
+removed by hand. Setting one isolation variable is not evidence that a test is
+isolated.
 
 ## Adding a case
 

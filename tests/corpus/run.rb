@@ -138,6 +138,11 @@ def base_env(kase, tmp_dir)
     # Hermeticity: the configuration file and every QStandardPaths location
     # must live inside this run, or cases contaminate each other.
     "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", kase.profile),
+    # Not the same thing, and both are needed. CONFIG_FILE relocates the
+    # settings file; STATE_DIR relocates Settings::iniFileLocation(), which is
+    # what the job queue directory is derived from. Setting only the first lets
+    # a queue write into the developer's real MKVToolNix directory.
+    "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
     "MTXCORE_TEST_MODE"          => "1",
     "HOME"                       => tmp_dir,
   }
