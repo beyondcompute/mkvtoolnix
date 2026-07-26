@@ -72,22 +72,56 @@ Three exist, and they do not cover everything:
 | `file_adder`, `file_mover`, `file_remover`, `drop_rules` | 608 | **`differential.rb`** — 37 scenarios against the real `SourceFileModel`/`TrackModel` via `src/model-harness` |
 | `job_queue` (on-disk format) | 245 | **`interop.sh`** plus a `loadjob` scenario running the real `Jobs::Job::loadJob` |
 | `file_adder` + `applyTitleFromFiles` + `destination` | — | **two configurations saved by hand from mkvtoolnix-gui v98.0.6**, byte-identical for both drag orderings (README §finding 16-17) |
-| **`tab_policy`: `setMuxThis` propagation, `checkMissingAudioTrack`, `ensureAtLeastOneTrackEnabled`, `prepareAttachment`, `findExistingDestination`** | **230** | **none** |
+| `tab_policy`: the title rule, `setMuxThis` propagation, `ensureAtLeastOneTrackEnabled`, `prepareAttachment` | 230 | **`GUI-CHECK.md`** — a manual procedure against the running GUI, four checks, all agreeing; three proven discriminating by sabotage |
+| `tab_policy`: `checkMissingAudioTrack`, `findExistingDestination` | — | not yet — both produce a modal question rather than state |
 | `destination` beyond those two inputs — the other policies, the uniqueness suffix, pending-job collision avoidance | 140 | **none** |
 | `state` (display shaping) | 102 | none, and none is possible — it has no upstream counterpart |
 
-**`tab_policy` is the weak point, and it is not a small one.** Four of the six
-seam C cases (`0202`-`0205`) drive it, and every one of their goldens is our own
-output. The differential harness cannot reach it: the harness drives the item
-models, and these rules live in `Tab` *above* the models, so there is nothing to
-compare against without a real GUI. They were written by reading
-`merge/input.cpp` and `merge/tab.cpp` and are pinned only against themselves.
+**`tab_policy` was the weak point.** Four of the six seam C cases
+(`0202`-`0205`) drive it, and every one of their goldens is our own output. The
+differential harness cannot reach it: the harness drives the item models, and
+these rules live in `Tab` *above* the models, so there is nothing to compare
+against without a real GUI. That is what §2.2 addresses — not by automating the
+unautomatable, but by writing the manual comparison down so it can be repeated.
+
+### 2.2 What the manual GUI check established, and what it did not
+
+`tests/corpus/GUI-CHECK.md` is that procedure, run once. A human drags four
+generated files into mkvtoolnix-gui and saves a handful of configurations; the
+script replays the equivalent core operation **on the same input configuration
+the GUI started from** and diffs, so each check isolates one rule rather than
+re-testing the add path.
+
+Four checks, all agreeing byte for byte after id tokenisation: the title rule
+(including that the destination is derived from the *title*, not the file name),
+copy-this-track propagating to appended tracks, the guessed attachment MIME type
+(`application/x-truetype-font`), and the enable-one-track-per-type rule.
+
+**Three of the four were then proven discriminating by sabotage. The fourth
+attempt found a hole in the procedure rather than in the code.** Breaking the
+guard that stops an appended track being included while its parent is excluded
+left every check green, because the procedure only ever unticked a *parent* and
+watched the child follow. The reverse direction — trying to tick the child while
+the parent is off — was never performed. A step for it has been added, along
+with the corresponding check.
+
+That is worth generalising: **a manual procedure needs the sabotage protocol
+exactly as much as an automated one**, and it is more expensive to discover a
+hole in one, because closing it means asking a human to go back to the GUI.
+
+One step was also inert by construction. The missing-audio question was to be
+observed by adding a subtitles-only file — but the default policy is
+`IfAudioTrackPresent`, which deliberately does not warn when the source never
+had audio, so that step could not have raised the dialog it was written to
+observe. It now uses a file with an audio track that is then excluded. Same
+failure as the inert fixtures in §3.1, in a procedure rather than a file.
 
 The honest summary: **seams A and A′ tell you about upstream, the differential
-tells you about our tree operations, two hand-saved configurations tell you
-about the add path end to end — and nothing at all tells you the `Tab` policy
-rules are right.** Extending the manual GUI comparison to cover them is the
-highest-value verification left, and it needs a human driving the real GUI.
+tells you about our tree operations, and the manual GUI check now covers four of
+the `Tab` rules.** What remains unverified there is the pair that produce a
+modal question rather than saved state — `checkMissingAudioTrack` and
+`findExistingDestination` — which can only be compared by reading the two texts
+side by side.
 
 ## 3. Four ways a green test lied
 

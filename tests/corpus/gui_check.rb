@@ -50,7 +50,6 @@ def make_kit
     "Titled.mkv"   => [ "--title", "The Movie", wav, srt ],
     "Part.1.mkv"   => [ wav, srt ],
     "Part.2.mkv"   => [ wav, srt ],
-    "SubsOnly.mkv" => [ srt ],
     "NoFlags.mkv"  => [ "--track-enabled-flag", "0:0", wav, "--track-enabled-flag", "0:0", srt ],
   }
   builds.each do |name, argv|
@@ -83,6 +82,33 @@ def canonical(path, tmp_dir)
   JSON.pretty_generate(tokenise_ids(JSON.parse(raw)))
 end
 
+# Address a track by the file it belongs to and its type, rather than by a bare
+# index. The index depends on how many other files happen to be in the tab, and
+# the procedure does not insist on a tab containing only the files it names --
+# the first run of this check had Titled.mkv sitting in the same tab, which
+# moved the track under test from index 0 to index 1.
+TRACK_TYPES = { "audio" => 0, "video" => 1, "subtitles" => 2 }.freeze
+
+def track_index(config_path, basename, type_name)
+  config = JSON.parse(File.read(config_path))
+  input  = config["input"]
+  owner  = {}
+
+  input["files"].each do |key, file|
+    next if key == "numberOfEntries"
+
+    (file["tracks"] || {}).each do |tkey, track|
+      owner[track["objectID"]] = [ File.basename(file["fileName"]), track["type"] ] unless tkey == "numberOfEntries"
+    end
+  end
+
+  wanted = [ basename, TRACK_TYPES.fetch(type_name) ]
+  index  = input["trackOrder"].index { |object_id| owner[object_id] == wanted }
+  abort "gui_check: no #{type_name} track of #{basename} in #{File.basename(config_path)}" unless index
+
+  index.to_s
+end
+
 def run(tmp_dir, *argv)
   env = {
     "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
@@ -111,15 +137,25 @@ CHECKS = [
 
   [ "copy-this-track propagates to appended tracks",
     "03-untick.mtxcfg", "02-append-before.mtxcfg",
-    ->(t) { run(t, "muxthis", "#{t}/in.mtxcfg", "#{t}/out.mtxcfg", "0", "no") } ],
+    ->(t) { run(t, "muxthis", "#{t}/in.mtxcfg", "#{t}/out.mtxcfg",
+                track_index("#{t}/in.mtxcfg", "Part.1.mkv", "audio"), "no") } ],
 
   [ "attachment MIME type and name",
     "04-attach.mtxcfg", "03-untick.mtxcfg",
-    ->(t) { run(t, "attach", "#{t}/in.mtxcfg", "#{t}/out.mtxcfg", File.join(KIT, "TestFont.ttf")) } ],
+    ->(t) { run(t, "attach", "#{t}/in.mtxcfg", "#{t}/out.mtxcfg", File.join(KIT, "TestFont.ttf"), "force") } ],
 
   [ "at least one track enabled per type",
     "06-queued.mtxcfg", "05-flags-before.mtxcfg",
     ->(t) { run(t, "preflight", "#{t}/in.mtxcfg", "#{t}/out.mtxcfg") } ],
+
+  # The other half of the setMuxThis invariant. Step 2 only shows that
+  # unticking a parent drags its children down; this shows that a child cannot
+  # be raised while the parent is down. Sabotaging that guard left every other
+  # check green.
+  [ "an appended track cannot be included while its parent is excluded",
+    "08-tick-appended.mtxcfg", "03-untick.mtxcfg",
+    ->(t) { run(t, "muxthis", "#{t}/in.mtxcfg", "#{t}/out.mtxcfg",
+                "#{track_index("#{t}/in.mtxcfg", "Part.1.mkv", "audio")}.0", "yes") } ],
 ].freeze
 
 agree = differ = skipped = 0

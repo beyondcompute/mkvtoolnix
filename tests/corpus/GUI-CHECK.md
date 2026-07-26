@@ -14,7 +14,7 @@ procedure is run, those 230 lines rest on having read `merge/input.cpp` and
 ./tests/corpus/gui_check.rb --make-kit ~/Desktop/mtx-gui-check
 ```
 
-Builds five tiny `.mkv` files and a font with `src/mkvmerge`. No video: audio
+Builds four tiny `.mkv` files and a font with `src/mkvmerge`. No video: audio
 and subtitles exercise every rule here, and keep the files at ~14 KB.
 
 | File | Why |
@@ -22,7 +22,6 @@ and subtitles exercise every rule here, and keep the files at ~14 KB.
 | `Titled.mkv` | carries the segment title `The Movie` |
 | `Part.1.mkv`, `Part.2.mkv` | identical layouts, so one can be appended to the other |
 | `NoFlags.mkv` | every track has its "track enabled" flag **off** |
-| `SubsOnly.mkv` | no audio track at all |
 | `TestFont.ttf` | something to attach |
 
 ## The steps
@@ -33,6 +32,11 @@ names below — the comparison script looks them up by name.
 **Use "Add to job queue", never "Start multiplexing".** Two of these steps put a
 real job in your real job queue; starting it would mux for real. Delete both
 jobs when you are done.
+
+Tabs need not contain only the files a step names — the first run kept
+`Titled.mkv` alongside `Part.1`/`Part.2`, which moved the track under test from
+index 0 to index 1. The script addresses tracks by file and type, not by index,
+so that is fine.
 
 ### 1 — the title rule · saves `01-title.mtxcfg`
 
@@ -90,18 +94,43 @@ not on save, which is why this one has to go through the queue. Both tracks in
 `NoFlags.mkv` arrive with the enabled flag off, so the rule should switch on the
 first audio and the first subtitle track.
 
-### 5 — the missing-audio question · no file, just an observation
+### 5 — the parent-excluded guard · saves `08-tick-appended.mtxcfg`
+
+Continue in the tab from step 3, where `Part.1.mkv`'s audio track is unticked.
+
+1. Try to **tick "Copy this track" on `Part.2.mkv`'s appended audio track** —
+   the child of the track you unticked.
+2. File → Save settings as… → `saved/08-tick-appended.mtxcfg`.
+
+The expected result is that it stays unticked: an appended track cannot be
+included while the track it is appended to is excluded. So this file should come
+out identical to `03-untick.mtxcfg`.
+
+This is the other half of the `setMuxThis` invariant, and step 2 does not reach
+it — step 2 only shows that unticking a parent drags the child down with it.
+The first run of this procedure missed it: sabotaging the guard so that an
+appended track could be included while its parent was not left all four checks
+green.
+
+### 6 — the missing-audio question · saves `09-audio-unticked.mtxcfg`
 
 1. New merge tab.
-2. Drag in **`SubsOnly.mkv`**.
-3. Click **Add to job queue**.
-4. **Note whether a dialog appears** asking about the missing audio track, and
-   what it says. Answer no / cancel, then delete the job if one was created.
+2. Drag in **`Part.1.mkv`** — note this file *has* an audio track.
+3. Untick **"Copy this track"** on its audio track.
+4. File → Save settings as… → `saved/09-audio-unticked.mtxcfg`.
+5. Click **Add to job queue**, and **note whether a dialog appears** about the
+   destination having no audio track. Cancel it, and delete the job if one was
+   created.
 
 Checks `Tab::checkIfMissingAudioTrackIsOK()`. Its result is a modal question,
-not state, so nothing is saved and it cannot be diffed — the core's
-`preflight` command prints the same question and the two texts are compared by
-eye.
+not state, so it cannot be diffed; the core's `preflight` prints the same text
+and the two are compared by eye.
+
+**The file must have an audio track that you then exclude.** The default policy
+is `IfAudioTrackPresent`, which deliberately does not nag when the source had no
+audio to begin with. The first version of this step used a subtitles-only file
+and so could never have raised the dialog it was written to observe — it would
+have "passed" while testing nothing.
 
 ## Compare
 
