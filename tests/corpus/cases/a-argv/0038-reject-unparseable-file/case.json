@@ -2,5 +2,5 @@
   "seam": "a-argv",
   "profile": "default.ini",
   "rejects": true,
-  "description": "A file that is neither valid JSON nor a valid INI settings file. The loader opens the configuration before knowing anything about its contents, so this is the outermost guard of all."
+  "description": "Content that is neither valid JSON nor a valid INI file. The loader opens the configuration before knowing anything about it, so this is the outermost guard of all -- and it is a distinct one: a file that *is* valid INI but carries no settings group loads successfully, treated as version 0 and upgraded, which is what 0027 covers. The fixture therefore has to fail to parse, not merely fail to contain anything useful."
 }
