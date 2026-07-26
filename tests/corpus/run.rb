@@ -133,11 +133,21 @@ end
 
 NOISE = /^(Cache::|FileIdentifier::|language derivation|potential matches|derived language|testing for|saveTextToFile|mkvmerge identification)/
 
+# The settings file is written to, not merely read: anything the core changes --
+# jobQueue/order in particular -- lands in whatever MKVTOOLNIX_GUI_CONFIG_FILE
+# names. Pointing it at the checked-in profile would let a run mutate its own
+# input, so each run gets a copy.
+def profile_copy(profile, tmp_dir)
+  destination = File.join(tmp_dir, "profile.ini")
+  FileUtils.cp(File.join(CORPUS_DIR, "profiles", profile), destination)
+  destination
+end
+
 def base_env(kase, tmp_dir)
   {
     # Hermeticity: the configuration file and every QStandardPaths location
     # must live inside this run, or cases contaminate each other.
-    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", kase.profile),
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => profile_copy(kase.profile, tmp_dir),
     # Not the same thing, and both are needed. CONFIG_FILE relocates the
     # settings file; STATE_DIR relocates Settings::iniFileLocation(), which is
     # what the job queue directory is derived from. Setting only the first lets

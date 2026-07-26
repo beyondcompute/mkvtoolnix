@@ -111,6 +111,12 @@ Three separate mechanisms are needed, and each covers only part of the state:
 | `MKVTOOLNIX_GUI_STATE_DIR` | `iniFileLocation()`, hence the **job queue directory** | the identification cache |
 | `MTXCORE_TEST_MODE` | every `QStandardPaths` location, including the cache | — |
 
+The settings file is also **written** to, not merely read — `jobQueue/order`
+lands in whatever `MKVTOOLNIX_GUI_CONFIG_FILE` names. Each run therefore gets a
+*copy* of its profile, because pointing that variable at the checked-in file
+lets a run mutate its own input. That had already happened: a queue ordering
+from a development run was committed into `profiles/default.ini`.
+
 Each was added after the corresponding leak was observed. The job queue one is
 the sharpest lesson: with only `CONFIG_FILE` set, queueing a job writes into
 `~/Library/Preferences/bunkus.org/mkvtoolnix-gui/jobQueue` — the directory the

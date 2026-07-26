@@ -75,7 +75,7 @@ end
 
 def run(bin, tmp_dir, *argv)
   env = {
-    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", "default.ini"),
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => profile_copy("default.ini", tmp_dir),
     "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
     "MTXCORE_TEST_MODE"          => "1",
     "HOME"                       => tmp_dir,
@@ -94,7 +94,7 @@ end
 # for front-ends to show.
 def verdict(bin, tmp_dir, config, target, tracks)
   env = {
-    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", "default.ini"),
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => profile_copy("default.ini", tmp_dir),
     "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
     "MTXCORE_TEST_MODE"          => "1",
     "HOME"                       => tmp_dir,
@@ -269,7 +269,7 @@ Dir.mktmpdir("mtx-job-") do |tmp_dir|
 
   queued.each do |job_file|
     env = {
-      "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(CORPUS_DIR, "profiles", "default.ini"),
+      "MKVTOOLNIX_GUI_CONFIG_FILE" => profile_copy("default.ini", tmp_dir),
       "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
       "MTXCORE_TEST_MODE"          => "1",
       "HOME"                       => tmp_dir,
