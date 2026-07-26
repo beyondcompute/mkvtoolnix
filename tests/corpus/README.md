@@ -18,6 +18,7 @@ Two audiences:
 ```sh
 rake apps:core          # build the reference implementation
 rake tests:corpus       # run every case
+rake tests:coverage     # how much of the logic under test that actually exercises
 ```
 
 Against another implementation:
@@ -28,6 +29,8 @@ MTXCORE_BIN=../mtx-tui/target/debug/mtxcore ./tests/corpus/run.rb
 
 Useful flags: `--only PATTERN`, `--verbose`, `--create` (record missing
 goldens), `--update` (overwrite existing ones — always review the diff).
+`--only` is a plain substring match, not a regex, and a pattern matching nothing
+reports success rather than complaining.
 
 ## The contract
 
@@ -162,6 +165,28 @@ Enum-valued keys are stored as integers, and the integer is not always the
 obvious one: `SetDefaultLanguagePolicy::Always` is **2**, not 0 — 0 is
 `OnlyIfAbsent`. Check the enum rather than assuming declaration order matches
 intuition.
+
+## Coverage
+
+```
+./tests/corpus/coverage.sh
+```
+
+Builds instrumented, replays the corpus, reports per-group figures, and restores
+an uninstrumented build on the way out — including on Ctrl-C, because a
+leftover instrumented binary writes `profiling:` lines to stderr and the
+rejection cases below compare stderr.
+
+It reports **lines** and **regions**. Regions count each conditional
+sub-expression, so `if (a || b)` is not covered until both operands have decided
+the branch; that is the number the gates are stated against and the one worth
+acting on. Line coverage is the flattering one — the option builder is at 100%
+of lines with 151 of 533 regions unexecuted.
+
+Uses clang's source-based coverage, not gcov. `llvm-cov gcov` was found to
+mis-attribute counts around exception edges, reporting a guard as never executed
+that a sabotage proved was load-bearing. Details in §6 of
+`doc/frontend-decoupling/testing.md`.
 
 ## Negative cases
 

@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Turn llvm-cov output into the per-group figures the gates are stated in.
+
+Called by coverage.sh; not useful on its own.
+
+Two metrics per group. LINES answers "did this line run at all". REGIONS
+counts each conditional sub-expression, so `if (a || b)` is not fully covered
+until both operands have decided the branch. Regions are the stricter and more
+honest number, and are what the gaps below are ranked by.
+
+Functions are matched on demangled names. Lambdas defined inside a target
+function are counted as part of it, which is why the line counts here are
+larger than a naive reading of the function bodies suggests.
+"""
+
+import json
+import re
+import sys
+
+GROUPS = {
+    "Option builder": (
+        ["MuxConfig::buildMkvmergeOptions", "MuxConfig::buildFileNumbers",
+         "MuxConfig::buildTrackOrder", "MuxConfig::buildAppendToMapping",
+         "Track::buildMkvmergeOptions", "SourceFile::buildMkvmergeOptions",
+         "Attachment::buildMkvmergeOptions"],
+        95,
+    ),
+    "Defaults engine": (
+        ["Track::setDefaults", "Track::setDefaultsNonRegular",
+         "Track::setDefaultsLanguage", "Track::setDefaultsName",
+         "Track::setDefaultsFlags", "Track::setDefaultsColor",
+         "Track::setDefaultsMuxThis", "Track::setDefaultsForcedDisplayFlag",
+         "Track::setDefaultsDisplayDimensions",
+         "Track::setDefaultsOriginalLanguageFlag", "SourceFile::setDefaults"],
+        95,
+    ),
+    "load/save/fixOlder": (
+        ["MuxConfig::load", "MuxConfig::save", "MuxConfig::fixOlderVersions",
+         "MuxConfig::fixOldVersion1", "MuxConfig::fixOldVersion2",
+         "SourceFile::saveSettings", "SourceFile::loadSettings",
+         "Track::saveSettings", "Track::loadSettings"],
+        90,
+    ),
+}
+
+PREFIX = "mtx::gui::Merge::"
+
+
+def owns(demangled, target):
+    """True when this symbol is `target` itself or a lambda inside it."""
+    full = PREFIX + target
+    return demangled.startswith(full + "(") or (full + "(") in demangled
+
+
+def main(profdir):
+    data = json.load(open(f"{profdir}/cov.json"))["data"][0]["functions"]
+    demangled = [l.rstrip("\n") for l in open(f"{profdir}/demangled.txt")]
+
+    # Per-function line coverage, keyed by mangled name.
+    lines_by_fn = {}
+    for ln in open(f"{profdir}/perfunc.txt"):
+        m = re.match(r"^(\S+)\s+\d+\s+\d+\s+[\d.]+%\s+(\d+)\s+(\d+)\s+", ln)
+        if m and m.group(1) != "TOTAL":
+            lines_by_fn[m.group(1)] = (int(m.group(2)), int(m.group(3)))
+
+    print()
+    print(f"{'':22s} {'lines':>16s}  {'regions':>16s}   gate")
+    gaps = []
+    for group, (targets, gate) in GROUPS.items():
+        reg_tot = reg_miss = ln_tot = ln_miss = 0
+        for fn, dem in zip(data, demangled):
+            hit = next((t for t in targets if owns(dem, t)), None)
+            if not hit:
+                continue
+            regions = fn["regions"]
+            missed = sum(1 for r in regions if r[4] == 0)
+            reg_tot += len(regions)
+            reg_miss += missed
+            if fn["name"] in lines_by_fn:
+                t, m_ = lines_by_fn[fn["name"]]
+                ln_tot += t
+                ln_miss += m_
+            if missed:
+                gaps.append((missed, hit, len(regions)))
+
+        if not reg_tot:
+            continue
+        lp = 100 * (ln_tot - ln_miss) / ln_tot if ln_tot else float("nan")
+        rp = 100 * (reg_tot - reg_miss) / reg_tot
+        verdict = "ok" if rp >= gate else f"UNDER by {gate - rp:.1f}"
+        print(f"{group:22s} {lp:6.1f}% ({ln_miss:3d} left)  "
+              f"{rp:6.1f}% ({reg_miss:3d} left)   {gate}%  {verdict}")
+
+    print()
+    print("largest region gaps:")
+    seen = set()
+    for missed, name, total in sorted(gaps, reverse=True):
+        if name in seen:
+            continue
+        seen.add(name)
+        print(f"   {name:44s} {100 * (total - missed) / total:5.1f}%  "
+              f"{missed} of {total} regions")
+        if len(seen) >= 8:
+            break
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

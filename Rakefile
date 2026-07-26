@@ -1227,6 +1227,11 @@ namespace :tests do
   task :"corpus:create" do
     run "./tests/corpus/run.rb --create"
   end
+
+  desc "Report how much of the logic under test the corpus exercises"
+  task :coverage do
+    run "./tests/corpus/coverage.sh"
+  end
 end
 
 #

@@ -149,80 +149,93 @@ conclusions that look identical from a green run.
 
 ## 6. What coverage numbers do and do not mean
 
-Last measured over 60 corpus cases plus 37 differential scenarios:
+Measured by `rake tests:coverage` (`./tests/corpus/coverage.sh`), over 69
+corpus cases. Two metrics. **Lines** asks whether a line ran at all. **Regions** counts each conditional
+sub-expression separately, so `if (a || b)` is not covered until both operands
+have decided the branch.
 
-| Area | Covered | Gate |
+| Area | Lines | Regions | Gate |
+|---|---|---|---|
+| Option builder | 100.0% | **83.6%** | 95% |
+| Defaults engine | 96.9% | **83.9%** | 95% |
+| `MuxConfig::load`/`save`/`fixOlderVersions` | 97.7% | **60.4%** | 90% |
+
+**The gates are stated against regions, and all three are currently missed.**
+They were previously reported as met, on line coverage. That was not a wrong
+measurement so much as the wrong measurement: line coverage is the flattering
+metric, and the option builder reaching 100% of its lines while leaving 151 of
+its 533 regions unexecuted is exactly the gap it hides.
+
+Largest region gaps, which is the honest to-do list:
+
+| Function | Regions | Unexecuted |
 |---|---|---|
-| Defaults engine (`Track::setDefaults*`) | 99.0% | 95% |
-| Option builder (all four `buildMkvmergeOptions`) | 99.6% | 95% |
-| `MuxConfig::load`/`save`/`fixOlderVersions` | 95.7% | 90% |
-| `destination.cpp` | 92.3% | — |
-| `file_adder.cpp` | 89.3% | — |
-| `tab_policy.cpp` | 82.1% | — |
-| `file_mover.cpp` | 81.7% (**0% from the corpus alone**) | — |
-| `drop_rules.cpp` | 80.0% | — |
-| `file_remover.cpp` | 77.1% | — |
+| `Track::buildMkvmergeOptions` | 533 | 80 |
+| `MuxConfig::buildMkvmergeOptions` | 214 | 53 |
+| `MuxConfig::load` | 30 | 15 |
+| `SourceFile::loadSettings` | 35 | 14 |
+| `Track::loadSettings` | 39 | 13 |
+| `MuxConfig::fixOldVersion2` | 32 | 12 |
+| `Track::setDefaultsOriginalLanguageFlag` | 17 | 11 |
 
-The first three rows are per-function and were re-measured after the fix in
-§6.2. The `*.cpp` rows below them are whole-file figures produced by a different
-path in the same script and have **not** been re-verified; treat them as
-indicative only.
+Coverage of either kind still only says a line or branch *ran*. It does not say
+anything would notice if it changed — four of the sabotages in §3 and §4 were on
+lines already counted as covered. Treat these as an upper bound on confidence.
 
-All three gates are met. The `load/save` figure includes nine negative cases
-(§9) that assert malformed configurations are *refused*. What is left uncovered
-is, in order: six
-`throw InvalidSettingsX` error paths, one defensive `Q("PROGRAM ERROR")` that no
-valid enum value can reach, playlist handling, and the version-3 compatibility
-branch that moves attached files out of `trackOrder`.
+### 6.1 Why this is measured with llvm-cov and not gcov
 
-Coverage says a line *ran*. It does not say anything would notice if that line
-changed — four of the six sabotages above were on lines already counted as
-covered. Treat these as an upper bound on confidence, not a measure of it.
+`llvm-cov gcov` mis-attributes counts. It reported the guard at
+`source_file.cpp:221` as never executed, while disabling that single guard
+failed exactly one corpus case and no other — as direct a demonstration of
+dependence as this project has. Reproduced at `-O3` and, after rebuilding the
+translation unit without the precompiled header, at `-O0`, so it was never an
+optimisation artefact.
 
-### 6.1 Where coverage and sabotage disagree, believe the sabotage
+Source-based coverage settles it, on the same corpus and the same binary:
 
-Case `a-argv/0034` feeds a source file whose container type is out of range. Its
-guard is `source_file.cpp:220-221`. Disabling **only** that guard fails
-**only** that case, which is as direct a demonstration of dependence as this
-project has. `gcov` nevertheless reports line 221 as never executed — at `-O3`
-and, after rebuilding the translation unit without the precompiled header, at
-`-O0` too, so it is not an optimisation artefact.
+| line | gcov | llvm-cov | correct |
+|---|---|---|---|
+| 218 — loop body over an empty list | 1 | 0 | 0 |
+| 220 — the `if` | 100 | 101 | 101 |
+| 221 — the `throw` | never | 1 | 1 |
 
-At `-O0` the lines around it read: 101 executions arriving at the loop above the
-check, 100 at the `if`, 100 continuing past it. The single invocation that threw
-contributes no increment anywhere, and the `throw` line reads `#####`. Two other
-`throw InvalidSettingsX` sites in the same file do record their hits, so
-"exceptional exits lose their counters" does not survive as an explanation
-either. **The mechanism is unresolved.**
+gcov shifted the throwing block's count onto the loop body above it. The
+sabotage was right and the tool was wrong.
 
-What is resolved is which evidence to trust. Coverage is a hint about what was
-*reached*; a sabotage is a measurement of what the tests actually *hold*. Only
-the second is evidence, and this is the second time in this branch's history
-that acting on a coverage number without a behavioural check would have produced
-a wrong conclusion — the first being §6.2 below.
+On like-for-like line coverage the two tools agree within about a point, so the
+earlier figures were not fabricated — but a tool that silently misplaces counts
+is not one to gate on, and its numbers are no longer quoted anywhere.
 
-### 6.2 The measurement was wrong for several weeks
+### 6.2 The extraction script was wrong before that
 
-These numbers previously read 81.9% and 91.7%, and a plan was written around
+Earlier still, these numbers read 81.9% and 91.7%, and a plan was written around
 closing "64 remaining lines" in the option builder. Those lines did not exist.
-The script extracting per-function coverage from `gcov` output took a **fixed
-200-line window** from each function's opening line, which ran past the end of
-the shorter functions and counted whatever came next — `debugDumpFileList`,
-`debugDumpTrackList`, `nameForType` — as uncovered option-builder lines. Those
-neighbours are debug and translation helpers the corpus has no reason to touch,
-so they were pure denominator.
+The script pulling per-function figures out of `gcov` took a **fixed 200-line
+window** from each function's opening line, ran past the end of the shorter
+ones, and counted `debugDumpFileList`, `debugDumpTrackList` and `nameForType` —
+debug and translation helpers the corpus has no reason to touch — as uncovered
+option-builder lines. Pure denominator.
 
-Matching braces instead of counting lines gave 95.7% for the same corpus, on the
-same binary, in the same run. The gate had already been met.
+### 6.3 What to take from three wrong measurements in a row
 
-**A measurement that drives prioritisation deserves the same scepticism as the
-code it measures.** The tell was available and ignored: the "uncovered lines"
-listing named functions that were not the function being measured. That was
-visible in the output every time it ran.
+The reported coverage of this corpus has now been wrong three times: a
+hand-rolled extractor with a broken function boundary, a tool that misplaces
+counts around exception edges, and a gate stated against the more flattering of
+two available metrics. Each was found by a different means, and none by
+re-reading the number.
 
-The `file_mover.cpp` row is a reminder of a different trap: the corpus alone
-never invokes `move`, so a green `rake tests:corpus` says nothing about
-reordering. The two suites are complementary and both are required.
+- **A measurement that drives prioritisation deserves the scepticism given to
+  the code it measures.** Every one of these had a tell that was visible in the
+  output and went unread: uncovered-line listings naming the wrong function,
+  a `profiling: ... corrupt arc tag` warning on a stream nothing was reading,
+  a 100% line figure sitting next to 151 unexecuted regions.
+- **Prefer the measurement that can be checked against behaviour.** Where
+  coverage and a sabotage disagree, the sabotage is evidence and the coverage is
+  a hint.
+- **Make the measurement reproducible before believing it.**
+  `tests/corpus/coverage.sh` exists because all three errors happened while
+  retyping ad-hoc shell, and two of them left instrumented objects behind. The
+  script restores the build on any exit and verifies the restore.
 
 ## 7. Approaches tried and abandoned
 
@@ -273,9 +286,12 @@ identification JSON resembles real `mkvmerge -J` output. Both inert fixtures in
 §3.1 came from that. Only `b-defaults/0111` and `0112` use harvested output.
 Harvesting the rest in bulk is the mitigation and has not been done.
 
-**`fixOldVersion1` and `fixOldVersion2` are now fully covered**, by three
-`a-roundtrip` cases that load a version 1, a version 2 and a group-less
-(pre-8.0.0) configuration and record the upgraded result.
+**`fixOldVersion1` and `fixOldVersion2` are covered by line but not by
+region.** Three `a-roundtrip` cases load a version 1, a version 2 and a
+group-less (pre-8.0.0) configuration and record the upgraded result, which runs
+every line of both functions — but `fixOldVersion2` still has 12 of its 32
+regions unexecuted, so a good part of its branching has only ever been taken one
+way.
 
 This was previously recorded here as blocked on real `.mtxcfg` files from
 upstream's history, on the argument that fabricating them would test our reading

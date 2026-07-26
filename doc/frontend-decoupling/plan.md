@@ -319,10 +319,19 @@ lets the port proceed incrementally.
 4. Profiles generated from `Settings::save()` on a default-constructed `Settings`, then
    version-pinned — never regenerate silently.
 
-**Completion gate** (objective, not a feeling) — build the oracle with `--coverage`:
+**Completion gate** (objective, not a feeling) — `./tests/corpus/coverage.sh`:
 `Track::setDefaults*` ≥ 95% · `*::buildMkvmergeOptions` ≥ 95% · `MuxConfig::load/save/fixOlderVersions` ≥ 90% ·
 `FileIdentifier::parse*` ≥ 90%. Below these, the seam is not characterized and extraction must not
 proceed past it.
+
+**Stated against region coverage, not line coverage** — each conditional
+sub-expression counts separately. This matters: the option builder currently
+reaches 100% of its lines while leaving 151 of its 533 regions unexecuted, so on
+the line metric it looks finished and on the region metric it is 11 points
+short. **All three gates are currently missed** (83.6% / 83.9% / 60.4%). They
+were reported as met for a while, on lines. Measured with clang's source-based
+coverage rather than gcov, which mis-attributes counts around exception edges —
+see §6 of `testing.md` for how that was found and why it is not a close call.
 
 **Known hermeticity hole:** `Settings::cacheDirLocation()` (`settings.cpp:406-421`) uses
 `QStandardPaths::CacheLocation` and is **not** env-overridable, unlike the INI path
