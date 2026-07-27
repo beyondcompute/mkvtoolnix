@@ -415,6 +415,104 @@ scenario "identify.file inspects without adding" do |c, tmp_dir|
   expect(c.result("merge.state") == before, "identify.file changed the configuration")
 end
 
+scenario "the track schema describes what applies where" do |c|
+  props = c.result("merge.trackSchema")["properties"]
+  by_key = props.to_h { |p| [ p["key"], p ] }
+
+  expect(props.size > 10, "expected a meaningful schema, got #{props.size} properties")
+  expect(by_key["language"]["kind"] == "language", "language should declare its own kind")
+  expect(by_key["compression"]["choices"], "an enum property must publish its choices")
+
+  # The asymmetry that is easy to get backwards, and the reason this endpoint
+  # exists at all: identity properties are inherited by an appended track,
+  # per-segment ones are not.
+  expect(by_key["language"]["skipWhenAppended"] == true, "language is inherited by appended tracks")
+  expect(by_key["characterSet"]["skipWhenAppended"] == false, "character set applies per appended segment")
+
+  # Type applicability, so a front-end never has to know this itself.
+  expect(by_key["textDescriptions"]["appliesTo"] == [ "subtitles" ],
+         "text descriptions are subtitles-only, got #{by_key['textDescriptions']['appliesTo'].inspect}")
+  expect(by_key["defaultDuration"]["appliesTo"] == [ "video" ],
+         "default duration is video-only, got #{by_key['defaultDuration']['appliesTo'].inspect}")
+end
+
+scenario "setTrack reports what it applied, not what was asked" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  parent = state["tracks"].find { |t| !t["appended"] }
+  child  = state["tracks"].find { |t| t["appended"] }
+  expect(parent && child, "fixture needs an appended track")
+
+  out = c.result("merge.setTrack",
+                 "tracks" => [ parent["id"], child["id"] ],
+                 "props"  => { "language" => "ger", "name" => "Commentary" })
+
+  applied = out["applied"].to_h { |a| [ a["id"], a ] }
+  skipped = out["skipped"].to_h { |s| [ s["id"], s["reason"] ] }
+
+  # The core normalises on the way in; echoing the request would show a value
+  # the configuration does not have.
+  expect(applied[parent["id"]]["language"] == "de",
+         "ger should be normalised to de, got #{applied[parent['id']]['language'].inspect}")
+
+  # An appended track inherits its identity, so it is skipped with a reason a
+  # front-end can branch on.
+  expect(skipped[child["id"]] == "appended",
+         "the appended track should be skipped as appended, got #{skipped[child['id']].inspect}")
+
+  # One round trip: the reply carries the new state.
+  expect(out["state"], "setTrack must return the new state")
+  expect(out["state"] == c.result("merge.state"), "the returned state must match a fresh fetch")
+end
+
+scenario "a per-segment property does reach an appended track" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  child = state["tracks"].find { |t| t["appended"] }
+
+  out = c.result("merge.setTrack", "tracks" => [ child["id"] ], "props" => { "characterSet" => "ISO-8859-15" })
+
+  expect(out["skipped"].empty?, "character set is not inherited, so it must apply: #{out['skipped'].inspect}")
+  expect(out["applied"].first["characterSet"] == "ISO-8859-15", "the value should be stored")
+end
+
+scenario "a property is refused for a track type it does not apply to" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  subtitle = state["tracks"].find { |t| t["type"] == "subtitles" && !t["appended"] }
+  expect(subtitle, "fixture needs a subtitle track")
+
+  # defaultDuration is video-only. Without server-side type filtering this would
+  # silently apply to a subtitle track, and a front-end would have to know the
+  # applicability table itself -- the duplication this whole design exists to
+  # prevent.
+  out = c.result("merge.setTrack", "tracks" => [ subtitle["id"] ], "props" => { "defaultDuration" => "25p" })
+
+  expect(out["applied"].empty?, "a video-only property must not apply to subtitles: #{out['applied'].inspect}")
+  expect(out["skipped"].first["reason"] == "type-mismatch",
+         "expected type-mismatch, got #{out['skipped'].first['reason'].inspect}")
+
+  # And the mirror case: a subtitles-only property on the same track does apply.
+  out = c.result("merge.setTrack", "tracks" => [ subtitle["id"] ], "props" => { "textDescriptions" => true })
+  expect(out["applied"].size == 1, "a subtitles-only property should apply to a subtitle track")
+end
+
+scenario "setTrack refuses a malformed request outright" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  id    = state["tracks"].first["id"]
+
+  # A typo should be heard about, not half-applied.
+  reply = c.call("merge.setTrack", "tracks" => [ id ], "props" => { "nonsense" => "x" })
+  expect(reply["error"], "an unknown property must be refused")
+  expect(reply["error"]["message"].include?("nonsense"), "the message should name the property")
+
+  reply = c.call("merge.setTrack", "tracks" => [ id ], "props" => { "language" => "not-a-language-!!" })
+  expect(reply["error"], "an invalid language tag must be refused")
+
+  reply = c.call("merge.setTrack", "tracks" => [ "t999" ], "props" => { "name" => "x" })
+  expect(reply["error"]["code"] == -32001, "an unknown track must be UnknownObject")
+
+  # None of that should have changed anything.
+  expect(c.result("merge.state") == state, "a refused setTrack must leave the configuration alone")
+end
+
 scenario "canDrop is a query, and says why" do |c, tmp_dir|
   state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
   appended = state["tracks"].find { |t| t["appended"] }

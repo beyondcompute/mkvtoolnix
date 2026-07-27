@@ -21,6 +21,7 @@
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/rpc.h"
 #include "mkvtoolnix-core/tab_policy.h"
+#include "mkvtoolnix-core/track_props.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/command_line_options.h"
@@ -261,7 +262,7 @@ Server::dispatch(QString const &method,
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -441,6 +442,85 @@ Server::dispatch(QString const &method,
 
     result[Q("key")]   = key;
     result[Q("value")] = value;
+    return DispatchResult::ok(result);
+  }
+
+  if (method == Q("merge.trackSchema")) {
+    // The applicability rules, served rather than duplicated. A front-end
+    // renders its editor from this and gets "cropping is video-only" right
+    // without knowing it -- which is the point, because that fact belongs to
+    // the merge logic and there must be exactly one copy of it.
+    QJsonArray properties;
+
+    for (auto const &property : trackProperties()) {
+      QJsonObject object;
+      object[Q("key")]   = property.key;
+      object[Q("label")] = property.label;
+      object[Q("kind")]  = property.kind == PropKind::Bool     ? Q("bool")
+                         : property.kind == PropKind::Language ? Q("language")
+                         : property.kind == PropKind::Enum     ? Q("enum")
+                         :                                       Q("string");
+
+      QJsonArray appliesTo;
+      for (auto type : property.appliesTo)
+        appliesTo << nameForType(type);
+      object[Q("appliesTo")] = appliesTo;
+
+      object[Q("skipWhenAppended")] = property.skipWhenAppended;
+
+      if (!property.choices.isEmpty()) {
+        QJsonArray choices;
+        for (auto const &choice : property.choices)
+          choices << choice;
+        object[Q("choices")] = choices;
+      }
+
+      properties << object;
+    }
+
+    result[Q("properties")] = properties;
+    return DispatchResult::ok(result);
+  }
+
+  if (method == Q("merge.setTrack")) {
+    QList<Merge::Track *> tracks;
+
+    for (auto const &id : stringList(params[Q("tracks")])) {
+      auto track = m_session.track(id);
+      if (!track)
+        return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
+      tracks << track;
+    }
+
+    if (tracks.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.setTrack needs tracks"));
+
+    auto outcome = setTrackProperties(tracks, params[Q("props")].toObject());
+
+    if (!outcome.error.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, outcome.error);
+
+    // Reported per track, and as what was applied rather than what was asked.
+    QJsonArray applied, skipped;
+
+    for (auto const &one : outcome.outcomes)
+      if (one.skippedReason.isEmpty()) {
+        auto object = one.applied;
+        object[Q("id")] = m_session.idFor(one.track);
+        applied << object;
+
+      } else {
+        QJsonObject object;
+        object[Q("id")]     = m_session.idFor(one.track);
+        object[Q("reason")] = one.skippedReason;
+        skipped << object;
+      }
+
+    result[Q("applied")] = applied;
+    result[Q("skipped")] = skipped;
+    // Included so one round trip suffices: the caller replaces its mirror from
+    // the reply instead of following up with merge.state.
+    result[Q("state")]   = stateObject(m_session);
     return DispatchResult::ok(result);
   }
 

@@ -1,0 +1,80 @@
+/*
+   mkvtoolnix-core — editing track properties, and the rules about which apply
+
+   Two things live here, deliberately together.
+
+   The **schema**: which properties exist, what kind of value each takes, which
+   track types each applies to, and whether it is skipped for appended tracks.
+   That is domain knowledge — the GUI keeps the same information spread across
+   five widget lists in Tab::setupControlLists() (merge/input.cpp:50-140) — and
+   a front-end must not have its own copy. It is served over RPC as
+   merge.trackSchema so a front-end can render an editor generically and get
+   the applicability rules right without knowing any of them.
+
+   The **setter**, mirroring Tab::withSelectedTracks() (merge/input.cpp:927-962),
+   including the two behaviours that are easy to miss:
+
+     - a property only reaches tracks whose type supports it, so setting
+       cropping across a mixed selection touches only the video tracks;
+
+     - "identity" properties (name, language, the flags, compression, tags)
+       skip appended tracks, which inherit them from their parent, while timing
+       properties (delay, stretch, character set) do apply per appended segment.
+       The GUI's notIfAppendingControls list is the authority for which is which.
+
+   It reports what it actually applied rather than echoing the request, the same
+   discipline Core::setMuxThis() already follows: asking is not the same as
+   getting, and a front-end that assumes otherwise displays a configuration that
+   does not exist.
+*/
+
+#pragma once
+
+#include "common/common_pch.h"
+
+#include <QJsonObject>
+#include <QString>
+
+#include "mkvtoolnix-gui/merge/track.h"
+
+namespace mtx::gui::Core {
+
+enum class PropKind {
+  Bool,
+  String,
+  Language,
+  Enum,
+};
+
+struct TrackProperty {
+  QString    key;
+  QString    label;
+  PropKind   kind;
+  QList<Merge::TrackType> appliesTo;
+  bool       skipWhenAppended;
+  QStringList choices;      // Enum only
+
+  bool appliesToType(Merge::TrackType type) const { return appliesTo.contains(type); }
+};
+
+// The whole editable surface, in the order a front-end should present it.
+std::vector<TrackProperty> const &trackProperties();
+
+TrackProperty const *findTrackProperty(QString const &key);
+
+struct TrackOutcome {
+  Merge::Track *track{};
+  QJsonObject   applied;        // key -> the value actually set
+  QString       skippedReason;  // set only when nothing was applied
+};
+
+struct SetTracksResult {
+  QList<TrackOutcome> outcomes;
+  QString             error;    // set when the request itself was malformed
+};
+
+// Applies `props` to every track it legitimately can. A track appears in the
+// result either with what was applied or with why nothing was.
+SetTracksResult setTrackProperties(QList<Merge::Track *> const &tracks, QJsonObject const &props);
+
+}
