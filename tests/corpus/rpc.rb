@@ -30,6 +30,13 @@ abort "rpc: #{CORE} is not executable (rake apps:core)" unless File.executable?(
 class Client
   class ProtocolError < StandardError; end
 
+  # Distinguished on purpose. "The server closed the connection" and "the
+  # server stopped answering" are very different outcomes, and a scenario that
+  # rescues both cannot tell a clean refusal from a hang -- which is exactly
+  # what the Content-Length cap scenario did before it was noticed.
+  class ConnectionClosed < ProtocolError; end
+  class Timeout < ProtocolError; end
+
   def initialize(tmp_dir, extra_env = {})
     env = {
       "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
@@ -54,10 +61,26 @@ class Client
   # Reads one framed message. Deliberately does not assume the body is JSON
   # until it has consumed exactly Content-Length bytes -- that separation is
   # the whole reason for the header.
+  #
+  # Every read is bounded. A server that stops answering should fail a scenario,
+  # not wedge the suite: removing the Content-Length cap makes the server block
+  # forever waiting for a body that will never arrive, and without a timeout
+  # here that regression hangs rather than reports.
+  READ_TIMEOUT = 20
+
+  def readline_or_timeout
+    raise Timeout, "the server stopped answering" unless @stdout.wait_readable(READ_TIMEOUT)
+
+    line = @stdout.readline
+    raise ConnectionClosed, "the server closed the connection" if line.nil?
+
+    line
+  end
+
   def read_message
     headers = {}
     loop do
-      line = @stdout.readline
+      line = readline_or_timeout
       break if line.strip.empty?
 
       name, value = line.split(":", 2)
@@ -65,9 +88,11 @@ class Client
     end
 
     length = Integer(headers.fetch("Content-Length"))
+    raise Timeout, "the server stopped answering" unless @stdout.wait_readable(READ_TIMEOUT)
+
     JSON.parse(@stdout.read(length))
   rescue EOFError
-    raise ProtocolError, "the server closed the connection"
+    raise ConnectionClosed, "the server closed the connection"
   end
 
   def notify(method, params = {})
@@ -181,6 +206,43 @@ scenario "a malformed frame is reported and the connection survives" do |c|
   expect(reply["error"], "expected a parse error")
   expect(reply["error"]["code"] == -32700, "expected ParseError, got #{reply['error']['code']}")
   expect(c.result("core.hello")["protocol"], "server stopped answering after a parse error")
+end
+
+scenario "header names are case-insensitive, as in HTTP" do |c|
+  # A client built on an HTTP library in another language may lowercase them.
+  # Refusing that looks from the outside like the server hanging: the message
+  # is ignored and no reply ever arrives.
+  body = JSON.generate("jsonrpc" => "2.0", "id" => 99, "method" => "core.hello", "params" => {})
+  c.write_raw("content-length: #{body.bytesize}\r\n\r\n#{body}")
+
+  reply = c.read_message
+  expect(reply["id"] == 99, "expected an answer to the lowercase-header request, got #{reply.inspect}")
+end
+
+scenario "framing a client might plausibly vary is accepted" do |c|
+  body = JSON.generate("jsonrpc" => "2.0", "id" => 98, "method" => "core.hello", "params" => {})
+
+  # No space after the colon, and an unknown header alongside the length.
+  c.write_raw("Content-Type: application/json\r\nContent-Length:#{body.bytesize}\r\n\r\n#{body}")
+  expect(c.read_message["id"] == 98, "expected the request to be answered")
+end
+
+scenario "an implausible Content-Length is refused rather than waited on" do |c|
+  # Without a cap the server allocates whatever number arrived and then blocks
+  # reading a body that will never come. The distinction that matters is
+  # between closing promptly and hanging -- an earlier version of this scenario
+  # rescued both and so proved nothing.
+  c.write_raw("Content-Length: 999999999\r\n\r\n")
+
+  started = Time.now
+  begin
+    c.read_message
+    raise "expected the connection to end rather than an answer"
+  rescue Client::Timeout
+    raise "the server hung instead of refusing the length"
+  rescue Client::ConnectionClosed
+    expect(Time.now - started < 5, "the connection closed, but only after #{(Time.now - started).round}s")
+  end
 end
 
 scenario "a notification gets no reply" do |c|
@@ -551,6 +613,58 @@ scenario "shutdown ends the session" do |c|
   rescue Client::ProtocolError
     # expected: the connection is gone
   end
+end
+
+# The CLI and the RPC layer are two front doors to the same code. Nothing made
+# them agree, and a divergence would mean one of them is wrong -- with the
+# corpus pinning only the CLI, an RPC-only front-end could drift silently.
+#
+# Every non-rejecting a-argv case is replayed through both.
+def cross_check_against_the_cli
+  checked = 0
+  differing = []
+
+  Dir.glob("#{CORPUS_DIR}/cases/a-argv/*/case.json").sort.each do |path|
+    meta = JSON.parse(File.read(path))
+    next if meta["rejects"]
+
+    dir = File.dirname(path)
+    Dir.mktmpdir("mtx-rpc-cross-") do |tmp_dir|
+      FileUtils.cp(File.join(CORPUS_DIR, "profiles", meta["profile"] || "default.ini"),
+                   File.join(tmp_dir, "prefs.ini"))
+      config = File.join(tmp_dir, "in.mtxcfg")
+      File.write(config, File.read(File.join(dir, "input.mtxcfg"))
+                             .gsub("${CASE_DIR}", dir).gsub("${TMP}", tmp_dir))
+
+      env = {
+        "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
+        "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
+        "MTXCORE_TEST_MODE"          => "1",
+      }
+      stdout, _, status = Open3.capture3(env, CORE, "argv", config, chdir: tmp_dir)
+      next unless status.success?
+
+      client = Client.new(tmp_dir)
+      begin
+        client.result("merge.open", "path" => config)
+        options = client.result("merge.buildOptions")["options"]
+      ensure
+        client.close
+      end
+
+      checked += 1
+      differing << File.basename(dir) if options != stdout.lines.map(&:chomp)
+    end
+  end
+
+  [ checked, differing ]
+end
+
+scenario "the RPC layer and the CLI agree on every corpus configuration" do
+  checked, differing = cross_check_against_the_cli
+  expect(checked > 20, "expected to compare a meaningful number of cases, got #{checked}")
+  expect(differing.empty?, "these differ between the two front doors: #{differing.inspect}")
+  puts "             (#{checked} configurations compared)"
 end
 
 puts

@@ -5,6 +5,8 @@
 #include <QJsonObject>
 #include <QJsonValue>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <string>
 
@@ -163,13 +165,27 @@ readMessage(std::string &body) {
     while (!value.empty() && (value.front() == ' '))
       value.erase(value.begin());
 
-    if (name == "Content-Length") {
+    // Header names are case-insensitive, as in HTTP and therefore in LSP. A
+    // client built on an HTTP library in another language may well send
+    // "content-length", and refusing it looks from the outside like the server
+    // hanging: the message is silently ignored and no reply ever comes.
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+
+    if (name == "content-length") {
       length     = std::strtoul(value.c_str(), nullptr, 10);
       haveLength = true;
     }
   }
 
   if (!haveLength)
+    return false;
+
+  // A sanity cap. Nothing legitimate approaches this, and without it a
+  // mistyped header makes the server allocate whatever number was sent before
+  // discovering the body is not there.
+  constexpr std::size_t maximumMessage = 64 * 1024 * 1024;
+  if (length > maximumMessage)
     return false;
 
   body.assign(length, '\0');
