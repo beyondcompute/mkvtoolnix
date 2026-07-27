@@ -138,6 +138,7 @@ main(int argc,
                  "       %s remove    <in.mtxcfg> <out.mtxcfg> <index>...\n"
                  "       %s move      <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
                  "       %s movetracks <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
+                 "       %s append    <in.mtxcfg> <out.mtxcfg> <target> <input>...\n"
                  "       %s candrop   <in.mtxcfg> <target> <track>...\n"
                  "       %s muxthis   <in.mtxcfg> <out.mtxcfg> <track> yes|no\n"
                  "       %s preflight <in.mtxcfg> [<out.mtxcfg>]\n"
@@ -151,7 +152,7 @@ main(int argc,
                  "       %s set       <in.mtxcfg> <out.mtxcfg> <key> <value>\n"
                  "       %s serve\n",
                  argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
-                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -425,6 +426,39 @@ main(int argc,
       auto verdict = Core::canDropTracks(selected, resolveTrack(*config, args[3]));
 
       std::printf("%s: %s\n", verdict.allowed() ? "allowed" : "denied", to_utf8(verdict.describe()).c_str());
+      return 0;
+    }
+
+    if (command == Q("append")) {
+      if (args.size() < 6) {
+        std::fprintf(stderr, "error: append needs an output file, a target file and at least one input\n");
+        return 2;
+      }
+
+      auto target = resolveFile(*config, args[4]);
+
+      if (!target) {
+        std::fprintf(stderr, "error: cannot resolve file %s\n", to_utf8(args[4]).c_str());
+        return 1;
+      }
+
+      QVector<Merge::SourceFilePtr> identified;
+
+      for (auto idx = 5; idx < args.size(); ++idx) {
+        auto file = identifyFile(args[idx]);
+
+        if (!file)
+          return 1;
+
+        identified << file;
+      }
+
+      Core::appendFilesTo(*config, target, identified);
+      Core::applyTitleFromFiles(*config, identified);
+      Core::applyDestination(*config, Core::computeDestination(*config, config->m_destination, false, Core::DestinationEnv::defaults()));
+
+      config->save(args[3]);
+      std::printf("appended %d file(s)\n", static_cast<int>(identified.size()));
       return 0;
     }
 

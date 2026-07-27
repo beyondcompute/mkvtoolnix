@@ -131,6 +131,21 @@ addFile(Merge::MuxConfig &config,
 }
 
 void
+appendFilesTo(Merge::MuxConfig &config,
+              Merge::SourceFile *appendTo,
+              QVector<Merge::SourceFilePtr> const &files) {
+  if (!appendTo || files.isEmpty())
+    return;
+
+  // Only top-level files can be appended to.
+  while (appendTo->m_appendedTo)
+    appendTo = appendTo->m_appendedTo;
+
+  for (auto const &file : files)
+    appendFile(config, appendTo, file);
+}
+
+void
 addFilesAndTracks(Merge::MuxConfig &config,
                   QVector<Merge::SourceFilePtr> const &files) {
   auto &cfg                 = Util::Settings::get();

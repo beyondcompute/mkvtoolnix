@@ -92,12 +92,21 @@ end
 # Runs one implementation through the scenario and returns the final state.
 # ops is a list like [[ "remove", 0 ], [ "move", "up", 1 ]].
 def produce(bin, tmp_dir, tag, inputs, ops)
+  # An operation can name one of the generated files with ${INPUTn}. Those are
+  # deliberately left out of the initial build: appending a file that is
+  # already in the configuration would be a different scenario entirely.
+  referenced = ops.flat_map { |op| op[1..].map(&:to_s) }
+                  .filter_map { |arg| arg[/\A\$\{INPUT(\d+)\}\z/, 1]&.to_i }
+                  .uniq
+  build_inputs = inputs.reject.with_index { |_, index| referenced.include?(index) }
+
   current = File.join(tmp_dir, "#{tag}-0.mtxcfg")
-  run(bin, tmp_dir, "build", current, *inputs)
+  run(bin, tmp_dir, "build", current, *build_inputs)
 
   ops.each_with_index do |op, idx|
-    nxt = File.join(tmp_dir, "#{tag}-#{idx + 1}.mtxcfg")
-    run(bin, tmp_dir, op.first.to_s, current, nxt, *op[1..].map(&:to_s))
+    nxt  = File.join(tmp_dir, "#{tag}-#{idx + 1}.mtxcfg")
+    args = op[1..].map { |arg| arg.to_s[/\A\$\{INPUT(\d+)\}\z/, 1] ? inputs[$1.to_i] : arg.to_s }
+    run(bin, tmp_dir, op.first.to_s, current, nxt, *args)
     current = nxt
   end
 
@@ -173,6 +182,24 @@ SCENARIOS = [
   [ "move all tracks down",              %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks down 0 1 2} ] ],
   [ "move tracks listed high-to-low",    %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks up 2 1} ] ],
   [ "move a track then a file",          %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks down 0}, %w{move up 2} ] ],
+
+  # Appending. mkvmerge concatenates an appended file onto its target instead
+  # of muxing them side by side, and the tree it produces -- m_appendedTo,
+  # m_appendedFiles, m_appendedTracks -- is what the serialiser has to round
+  # trip. The target is resolved to a top-level file, so the last case checks
+  # that appending "to" an appended file lands on its parent rather than
+  # building a second level the format cannot represent.
+  [ "append one file to another",       %w{A.eng.wav B.eng.wav},                [ %w{append 0 ${INPUT1}} ] ],
+  [ "append two files at once",         %w{A.eng.wav B.eng.wav C.eng.wav},      [ %w{append 0 ${INPUT1} ${INPUT2}} ] ],
+  [ "append to the second file",        %w{A.ger.srt B.eng.wav C.eng.wav},      [ %w{append 1 ${INPUT2}} ] ],
+  [ "append then move the parent",      %w{A.eng.wav B.eng.wav},                [ %w{append 0 ${INPUT1}}, %w{move down 0} ] ],
+  [ "append then remove the parent",    %w{A.eng.wav B.eng.wav},                [ %w{append 0 ${INPUT1}}, %w{remove 0} ] ],
+
+  # Appending *to* an appended file must land on its parent: there is only one
+  # level of appending, and a second would be a tree the serialiser cannot
+  # represent. 0.0 addresses the file already appended to file 0.
+  [ "append to an appended file lands on its parent",
+    %w{A.eng.wav B.eng.wav C.eng.wav}, [ %w{append 0 ${INPUT1}}, %w{append 0.0 ${INPUT2}} ] ],
 
   # Cross-parent migration. An appended track pushed off the end of its parent's
   # list moves to the adjacent parent -- but only to one of the same type. Two

@@ -31,6 +31,17 @@ int insertPriorityForSourceFile(Merge::SourceFile const &file);
 // tracks that would otherwise be orphaned.
 void appendTracksTo(Merge::MuxConfig &config, Merge::SourceFile *appendToFile, QList<Merge::TrackPtr> const &tracks);
 
+// Mirrors SourceFileModel::appendFilesAndTracks(): joins the given files onto
+// the end of an existing one, so mkvmerge concatenates them rather than muxing
+// them side by side. This is the "Append" half of the GUI's add/append pair.
+//
+// The target is resolved to a top-level file first. Appending *to* an already
+// appended file appends to its parent instead, because the model reaches for
+// Util::toTopLevelIdx() before doing anything -- there is only one level of
+// appending, and a front-end that expected otherwise would build a tree the
+// serialiser cannot represent.
+void appendFilesTo(Merge::MuxConfig &config, Merge::SourceFile *appendTo, QVector<Merge::SourceFilePtr> const &files);
+
 // Adds identified files to the configuration the way the GUI would.
 //
 // Honours Settings::m_mergeSortFilesTracksByTypeWhenAdding, which is on by

@@ -156,7 +156,7 @@ main(int argc,
 
   auto args = QCoreApplication::arguments();
 
-  if (((args.size() < 4) && (args[1] != Q("loadjob"))) || !mtx::included_in(args[1], Q("build"), Q("remove"), Q("move"), Q("movetracks"), Q("candrop"), Q("loadjob"))) {
+  if (((args.size() < 4) && (args[1] != Q("loadjob"))) || !mtx::included_in(args[1], Q("build"), Q("remove"), Q("move"), Q("movetracks"), Q("append"), Q("candrop"), Q("loadjob"))) {
     std::fprintf(stderr,
                  "usage: %s build  <out.mtxcfg> <input>...\n"
                  "       %s remove <in.mtxcfg> <out.mtxcfg> <index>...\n"
@@ -278,6 +278,37 @@ main(int argc,
       config->save(args[3]);
 
       std::printf("wrote %s\n", to_utf8(args[3]).c_str());
+      return 0;
+    }
+
+    if (command == Q("append")) {
+      auto target = resolveFile(*config, args[4]);
+
+      if (!target) {
+        std::fprintf(stderr, "error: cannot resolve file %s\n", to_utf8(args[4]).c_str());
+        return 1;
+      }
+
+      QVector<Merge::SourceFilePtr> identified;
+
+      for (auto idx = 5; idx < args.size(); ++idx) {
+        Util::FileIdentifier identifier{args[idx]};
+
+        if (!identifier.identify()) {
+          std::fprintf(stderr, "error: could not identify %s: %s\n",
+                       to_utf8(args[idx]).c_str(), to_utf8(identifier.errorText()).c_str());
+          return 1;
+        }
+
+        identified << identifier.file();
+      }
+
+      // The model takes the target as a QModelIndex, so ask it for the one
+      // naming this file rather than constructing an index by position.
+      filesModel.addOrAppendFilesAndTracks(identified, filesModel.indexFromSourceFile(target), true);
+      config->save(args[3]);
+
+      std::printf("appended %d file(s)\n", static_cast<int>(identified.size()));
       return 0;
     }
 

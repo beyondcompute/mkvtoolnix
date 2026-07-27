@@ -400,6 +400,39 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(stateObject(m_session));
   }
 
+  if (method == Q("merge.appendFiles")) {
+    // The other half of adding. mkvmerge concatenates an appended file onto the
+    // one it is appended to instead of muxing them side by side, which is what
+    // people reach for when a recording is split across several files.
+    auto target = m_session.file(params[Q("target")].toString());
+    if (!target)
+      return DispatchResult::error(RpcError::UnknownObject,
+                                   Q("no such file: %1").arg(params[Q("target")].toString()));
+
+    auto paths = stringList(params[Q("paths")]);
+    if (paths.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles needs paths"));
+
+    QVector<Merge::SourceFilePtr> identified;
+    for (auto const &path : paths) {
+      QString error;
+      auto file = identifyFile(path, error);
+
+      if (!file)
+        return DispatchResult::error(RpcError::IdentifyFailed, Q("%1: %2").arg(path).arg(error));
+
+      identified << file;
+    }
+
+    appendFilesTo(*m_session.config, target, identified);
+    applyTitleFromFiles(*m_session.config, identified);
+    applyDestination(*m_session.config,
+                     computeDestination(*m_session.config, m_session.config->m_destination, false,
+                                        DestinationEnv::defaults()));
+    m_session.refreshIds();
+    return DispatchResult::ok(stateObject(m_session));
+  }
+
   if (method == Q("merge.removeFiles")) {
     auto ids = stringList(params[Q("ids")]);
     QVector<Merge::SourceFile *> files;
