@@ -17,7 +17,7 @@ command line byte-identically to the GUI, runs the mux, and keeps an on-disk job
 real GUI will pick up and run (finding 20).
 
 The tree operations are validated against the real Qt item models by a differential check
-(37 scenarios); behaviour is pinned by a 42-case corpus.
+(51 scenarios); behaviour is pinned by an 84-case corpus, and the RPC seam by 40 more.
 
 **Not done:** concurrency and a design for two processes sharing one queue directory; the
 RPC layer, which was deliberately deferred; and any front-end at all — which remains the

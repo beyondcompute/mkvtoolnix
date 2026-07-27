@@ -226,6 +226,32 @@ mis-attribute counts around exception edges, reporting a guard as never executed
 that a sabotage proved was load-bearing. Details in §6 of
 `doc/frontend-decoupling/testing.md`.
 
+## What the RPC surface can and cannot reach
+
+23 methods. What a front-end can do today: open/save/create a configuration,
+add and remove files, reorder files *and* tracks, edit track properties, ask
+whether a rearrangement is legal, set five global fields, validate, mux with
+streamed progress, and manage a job queue.
+
+**What it cannot do yet**, audited against the Qt GUI rather than guessed:
+
+| Gap | Where the logic lives | State |
+|---|---|---|
+| Append files to an existing one | `Core::appendTracksTo` | in the core, **no RPC method** |
+| Additional parts | `SourceFile::m_additionalParts` | in the core, no RPC method |
+| Attachments: add, remove, rename, set MIME | `Core::prepareAttachment` | partly in the core, no RPC method |
+| Track detail — resolution, channels, sample rate | `TrackModel::summarizeProperties` | **not extracted at all** |
+| Chapters, segment info, global tags, split-max-files, linking, segment UIDs | `MuxConfig` members | `merge.set` reaches 5 of ~31 |
+| Job start / stop / acknowledge / output | `Jobs::Model` | not extracted |
+
+The first and fourth rows are the ones a front-end notices immediately:
+appending is half the reason people open the merge tool, and without the
+property summary two audio tracks are indistinguishable in a list.
+
+`merge.set` reaching only five fields is the same shape of problem that
+`merge.setTrack` solved for tracks, and it wants the same answer — a schema the
+core publishes, rather than a hand-maintained list of keys on each side.
+
 ## Negative cases
 
 A case may assert that its input is **refused** rather than loaded, by setting

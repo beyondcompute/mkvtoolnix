@@ -69,7 +69,7 @@ Three exist, and they do not cover everything:
 
 | Our code | Lines | Independent check |
 |---|---|---|
-| `file_adder`, `file_mover`, `file_remover`, `drop_rules` | 608 | **`differential.rb`** — 37 scenarios against the real `SourceFileModel`/`TrackModel` via `src/model-harness` |
+| `file_adder`, `file_mover`, `file_remover`, `drop_rules`, `track_mover` | 745 | **`differential.rb`** — 51 scenarios against the real `SourceFileModel`/`TrackModel` via `src/model-harness` |
 | `job_queue` (on-disk format) | 245 | **`interop.sh`** plus a `loadjob` scenario running the real `Jobs::Job::loadJob` |
 | `file_adder` + `applyTitleFromFiles` + `destination` | — | **two configurations saved by hand from mkvtoolnix-gui v98.0.6**, byte-identical for both drag orderings (README §finding 16-17) |
 | `tab_policy` — all of it but one function | 230 | **`GUI-CHECK.md`** — a manual procedure against the running GUI. Five saved-state checks agree byte for byte; the sixth, a modal question, matches the GUI's dialog word for word |
@@ -520,7 +520,7 @@ Guarding call sites scales worse in principle and better in practice.
 | Suite | Result |
 |---|---|
 | corpus (69) | **all pass** |
-| differential (37) | all agree |
+| differential (51) | all agree |
 | frontend, interop | pass |
 | unit | 303 pass (290 before — upstream added tests) |
 | Qt GUI build | clean |
