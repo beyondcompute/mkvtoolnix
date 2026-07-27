@@ -30,13 +30,22 @@ abort "rpc: #{CORE} is not executable (rake apps:core)" unless File.executable?(
 class Client
   class ProtocolError < StandardError; end
 
-  def initialize(tmp_dir)
+  def initialize(tmp_dir, extra_env = {})
     env = {
       "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
       "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
       "MTXCORE_TEST_MODE"          => "1",
+      # Always pointed at the same place; with_fake_mux writes the file when a
+      # scenario wants one. The server is spawned before a scenario body runs,
+      # so this cannot be set later from the outside.
+      "MTXCORE_FAKE_MUX_SCRIPT"    => File.join(tmp_dir, "mux.script"),
+      "MTXCORE_FAKE_CASE_DIR"      => tmp_dir,
+      # Settings::exeWithPath() finds mkvmerge through PATH, so the fake has to
+      # be ahead of the real one there -- being in the working directory is not
+      # enough, which cost an hour the first time.
+      "PATH"                       => "#{tmp_dir}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
     }
-    @stdin, @stdout, @stderr, @thread = Open3.popen3(env, CORE, "serve", chdir: tmp_dir)
+    @stdin, @stdout, @stderr, @thread = Open3.popen3(env.merge(extra_env), CORE, "serve", chdir: tmp_dir)
     @stdin.binmode
     @stdout.binmode
     @next_id = 0
@@ -65,14 +74,29 @@ class Client
     write({ "jsonrpc" => "2.0", "method" => method, "params" => params })
   end
 
+  # Notifications arrive interleaved with whatever request is in flight, so a
+  # client cannot assume the next message is its answer. It reads until it sees
+  # a reply carrying its own id, keeping the notifications it passed on the way.
+  attr_reader :notifications
+
   def call(method, params = {})
     id = (@next_id += 1)
     write({ "jsonrpc" => "2.0", "id" => id, "method" => method, "params" => params })
-    reply = read_message
+    @notifications = []
 
-    raise ProtocolError, "reply id #{reply['id'].inspect} for request #{id}" unless reply["id"] == id
+    loop do
+      message = read_message
 
-    reply
+      if message.key?("id")
+        raise ProtocolError, "reply id #{message['id'].inspect} for request #{id}" unless message["id"] == id
+
+        return message
+      end
+
+      raise ProtocolError, "a notification with no method: #{message.inspect}" unless message["method"]
+
+      @notifications << message
+    end
   end
 
   def result(method, params = {})
@@ -102,9 +126,9 @@ end
 
 FAILURES = []
 
-def scenario(description)
+def scenario(description, extra_env = {})
   Dir.mktmpdir("mtx-rpc-") do |tmp_dir|
-    client = Client.new(tmp_dir)
+    client = Client.new(tmp_dir, extra_env)
     begin
       yield client, tmp_dir
       puts "  ok       #{description}"
@@ -259,6 +283,66 @@ scenario "setCopy reports the value applied, not the value asked for" do |c, tmp
   # say so rather than report success.
   applied = c.result("merge.setCopy", "track" => child["id"], "copy" => true)["applied"]
   expect(applied == false, "including a child of an excluded parent must report false, got #{applied.inspect}")
+end
+
+# A mux is faked the way the corpus fakes one: a copy of fake-mkvmerge in the
+# working directory beats the real binary to Settings::exeWithPath(), and
+# MTXCORE_FAKE_MUX_SCRIPT names the output to replay. Provoking a real warning
+# or a real failure on demand is awkward; the contract under test is the #GUI#
+# protocol and the exit code, not whatever produced them.
+def with_fake_mux(tmp_dir, script)
+  FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), File.join(tmp_dir, "mkvmerge"))
+  FileUtils.chmod(0o755, File.join(tmp_dir, "mkvmerge"))
+  File.write(File.join(tmp_dir, "mux.script"), script)
+end
+
+scenario "a mux streams progress and output before its reply" do |c, tmp_dir|
+  # The leading #exit chooses the status; the rest is replayed as --gui-mode
+  # output, markers and all.
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    The file 'out.mka' has been opened for writing.
+    #GUI#progress 50%
+    #GUI#progress 100%
+    Multiplexing took 0 seconds.
+  SCRIPT
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  outcome = c.result("merge.run")
+
+  progress = c.notifications.select { |n| n["method"] == "merge.progress" }
+             .map { |n| n["params"]["percent"] }
+  lines = c.notifications.select { |n| n["method"] == "merge.line" }
+
+  expect(outcome["status"] == "ok", "expected a clean run, got #{outcome.inspect}")
+  expect(progress == progress.sort, "progress must not go backwards: #{progress.inspect}")
+  expect(progress.include?(100), "expected a 100% report, got #{progress.inspect}")
+  expect(!lines.empty?, "expected output lines as notifications")
+  expect(lines.none? { |l| l["params"]["text"].include?("#GUI#") },
+         "the #GUI# markers must be stripped before a front-end sees them")
+end
+
+scenario "a job round-trips through the queue" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+
+  expect(c.result("jobs.list")["jobs"].empty?, "expected an empty queue to start")
+
+  job = c.result("jobs.add", "description" => "a test job", "startNow" => false)
+  expect(job["uuid"], "expected a uuid")
+  expect(job["description"] == "a test job", "description not kept")
+
+  listed = c.result("jobs.list")["jobs"]
+  expect(listed.size == 1, "expected one queued job, got #{listed.size}")
+  expect(listed.first["uuid"] == job["uuid"], "uuid changed between add and list")
+
+  c.result("jobs.remove", "uuid" => job["uuid"])
+  expect(c.result("jobs.list")["jobs"].empty?, "expected the queue empty after removal")
+end
+
+scenario "removing a job that is not there is refused" do |c, tmp_dir|
+  reply = c.call("jobs.remove", "uuid" => "00000000-0000-0000-0000-000000000000")
+  expect(reply["error"], "expected an error")
+  expect(reply["error"]["code"] == -32001, "expected UnknownObject, got #{reply['error']['code']}")
 end
 
 puts

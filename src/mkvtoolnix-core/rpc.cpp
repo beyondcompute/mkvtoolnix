@@ -13,6 +13,8 @@
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_remover.h"
+#include "mkvtoolnix-core/job_queue.h"
+#include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/rpc.h"
 #include "mkvtoolnix-core/tab_policy.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
@@ -129,12 +131,98 @@ stringList(QJsonValue const &value) {
   return list;
 }
 
+// Reads one framed message. Returns false at end of stream.
+bool
+readMessage(std::string &body) {
+  std::size_t length = 0;
+  auto haveLength    = false;
+
+  for (;;) {
+    std::string line;
+    for (;;) {
+      auto ch = std::fgetc(stdin);
+      if (ch == EOF)
+        return false;
+      if (ch == '\n')
+        break;
+      if (ch != '\r')
+        line += static_cast<char>(ch);
+    }
+
+    if (line.empty())
+      break;
+
+    auto colon = line.find(':');
+    if (colon == std::string::npos)
+      continue;
+
+    auto name = line.substr(0, colon);
+    auto value = line.substr(colon + 1);
+    while (!value.empty() && (value.front() == ' '))
+      value.erase(value.begin());
+
+    if (name == "Content-Length") {
+      length     = std::strtoul(value.c_str(), nullptr, 10);
+      haveLength = true;
+    }
+  }
+
+  if (!haveLength)
+    return false;
+
+  body.assign(length, '\0');
+  return length == 0 ? true : (std::fread(body.data(), 1, length, stdin) == length);
+}
+
+void
+writeMessage(QJsonObject const &message) {
+  auto payload = QJsonDocument{message}.toJson(QJsonDocument::Compact);
+  std::fprintf(stdout, "Content-Length: %d\r\n\r\n", static_cast<int>(payload.size()));
+  std::fwrite(payload.constData(), 1, payload.size(), stdout);
+  std::fflush(stdout);
+}
+
 } // anonymous namespace
 
 Server::Server(Session &session)
   : m_session{session}
 {
 }
+
+void
+Server::notify(QString const &method,
+               QJsonObject const &params) {
+  QJsonObject message;
+  message[Q("jsonrpc")] = Q("2.0");
+  message[Q("method")]  = method;
+  message[Q("params")]  = params;
+  writeMessage(message);
+}
+
+namespace {
+
+QJsonObject
+describeJob(QueuedJob const &job) {
+  QJsonObject object;
+  object[Q("uuid")]        = job.uuid.toString(QUuid::WithoutBraces);
+  object[Q("status")]      = describeStatus(job.status);
+  object[Q("description")] = job.description;
+  object[Q("progress")]    = static_cast<int>(job.progress);
+  object[Q("exitCode")]    = job.exitCode;
+  object[Q("warnings")]    = job.warnings.size();
+  object[Q("errors")]      = job.errors.size();
+  return object;
+}
+
+QString
+describeMuxStatus(MuxOutcome::Status status) {
+  return status == MuxOutcome::Status::DoneOk       ? Q("ok")
+       : status == MuxOutcome::Status::DoneWarnings ? Q("warnings")
+       : status == MuxOutcome::Status::Aborted      ? Q("aborted")
+       :                                              Q("failed");
+}
+
+} // anonymous namespace
 
 QJsonObject
 Server::dispatch(QString const &method,
@@ -149,7 +237,7 @@ Server::dispatch(QString const &method,
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -292,6 +380,91 @@ Server::dispatch(QString const &method,
     return result;
   }
 
+  if (method == Q("merge.run")) {
+    // Progress and output stream out as notifications while the request is
+    // still in flight; the reply comes last. That is the whole reason the
+    // framing carries a length rather than relying on newlines -- mkvmerge
+    // output is arbitrary bytes and lands in these messages verbatim.
+    MuxCallbacks callbacks;
+    callbacks.progress = [this](unsigned percent) {
+      QJsonObject params;
+      params[Q("percent")] = static_cast<int>(percent);
+      notify(Q("merge.progress"), params);
+    };
+    callbacks.line = [this](QString const &text, char kind) {
+      QJsonObject params;
+      params[Q("text")] = text;
+      params[Q("kind")] = kind == 'w' ? Q("warning") : kind == 'e' ? Q("error") : Q("info");
+      notify(Q("merge.line"), params);
+    };
+
+    auto outcome = runMux(*m_session.config, callbacks);
+
+    result[Q("status")]   = describeMuxStatus(outcome.status);
+    result[Q("exitCode")] = outcome.exitCode;
+    result[Q("warnings")] = static_cast<int>(outcome.warnings);
+    result[Q("errors")]   = static_cast<int>(outcome.errors);
+    return result;
+  }
+
+  if (method == Q("jobs.list")) {
+    JobQueue queue;
+    queue.load();
+
+    QJsonArray jobs;
+    for (auto const &job : queue.jobs())
+      jobs << describeJob(*job);
+    result[Q("jobs")] = jobs;
+    return result;
+  }
+
+  if (method == Q("jobs.add")) {
+    JobQueue queue;
+    queue.load();
+
+    auto job = queue.add(m_session.config,
+                         params[Q("description")].toString(),
+                         params[Q("startNow")].toBool());
+    queue.save();
+
+    return describeJob(*job);
+  }
+
+  if (method == Q("jobs.remove")) {
+    JobQueue queue;
+    queue.load();
+
+    auto uuid = QUuid::fromString(params[Q("uuid")].toString());
+    if (!queue.remove(uuid))
+      return errorObject(RpcError::UnknownObject, Q("no such job: %1").arg(params[Q("uuid")].toString()));
+
+    queue.save();
+    result[Q("removed")] = params[Q("uuid")].toString();
+    return result;
+  }
+
+  if (method == Q("jobs.runPending")) {
+    JobQueue queue;
+    queue.load();
+
+    MuxCallbacks callbacks;
+    callbacks.progress = [this](unsigned percent) {
+      QJsonObject p;
+      p[Q("percent")] = static_cast<int>(percent);
+      notify(Q("jobs.progress"), p);
+    };
+    callbacks.line = [this](QString const &text, char kind) {
+      QJsonObject p;
+      p[Q("text")] = text;
+      p[Q("kind")] = kind == 'w' ? Q("warning") : kind == 'e' ? Q("error") : Q("info");
+      notify(Q("jobs.line"), p);
+    };
+
+    result[Q("ran")] = static_cast<int>(queue.runPending(callbacks));
+    queue.save();
+    return result;
+  }
+
   if (method == Q("merge.validate")) {
     // An empty string means "no error"; the GUI shows the text in a dialog and
     // refuses the mux. Returned as a separate flag so a front-end need not
@@ -339,60 +512,6 @@ Server::handle(QJsonObject const &request) {
   return reply;
 }
 
-namespace {
-
-// Reads one framed message. Returns false at end of stream.
-bool
-readMessage(std::string &body) {
-  std::size_t length = 0;
-  auto haveLength    = false;
-
-  for (;;) {
-    std::string line;
-    for (;;) {
-      auto ch = std::fgetc(stdin);
-      if (ch == EOF)
-        return false;
-      if (ch == '\n')
-        break;
-      if (ch != '\r')
-        line += static_cast<char>(ch);
-    }
-
-    if (line.empty())
-      break;
-
-    auto colon = line.find(':');
-    if (colon == std::string::npos)
-      continue;
-
-    auto name = line.substr(0, colon);
-    auto value = line.substr(colon + 1);
-    while (!value.empty() && (value.front() == ' '))
-      value.erase(value.begin());
-
-    if (name == "Content-Length") {
-      length     = std::strtoul(value.c_str(), nullptr, 10);
-      haveLength = true;
-    }
-  }
-
-  if (!haveLength)
-    return false;
-
-  body.assign(length, '\0');
-  return length == 0 ? true : (std::fread(body.data(), 1, length, stdin) == length);
-}
-
-void
-writeMessage(QJsonObject const &message) {
-  auto payload = QJsonDocument{message}.toJson(QJsonDocument::Compact);
-  std::fprintf(stdout, "Content-Length: %d\r\n\r\n", static_cast<int>(payload.size()));
-  std::fwrite(payload.constData(), 1, payload.size(), stdout);
-  std::fflush(stdout);
-}
-
-} // anonymous namespace
 
 int
 Server::serve() {

@@ -526,6 +526,13 @@ also not the `objectID` values the `.mtxcfg` stores — those are raw pointers
 cast to integers, an on-disk detail that would become permanent the moment a
 front-end saw one.
 
+**Notifications are the reason the framing matters.** A mux streams
+`merge.progress` and `merge.line` while the request that started it is still in
+flight, so a client cannot assume the next message is its answer -- it reads
+until it sees a reply carrying its own id and keeps the notifications it passes.
+mkvmerge output lands in those messages verbatim, newlines and all, which is
+what a line-delimited protocol would have mangled.
+
 Scenarios are written inline rather than as case directories, because they
 assert named properties rather than compare recorded output — there is nothing
 to review or re-record, and a regression should read as a failed claim.

@@ -61,6 +61,13 @@ public:
   // reply, or nothing when the request was a notification.
   std::optional<QJsonObject> handle(QJsonObject const &request);
 
+  // Writes a notification: a message with a method and no id, which expects no
+  // reply. Progress and output during a mux arrive this way, interleaved with
+  // whatever request is in flight -- which is why a client has to read until it
+  // sees a reply carrying its own id rather than assuming the next message is
+  // the answer.
+  void notify(QString const &method, QJsonObject const &params);
+
 private:
   Session &m_session;
   bool     m_shutdown{};
