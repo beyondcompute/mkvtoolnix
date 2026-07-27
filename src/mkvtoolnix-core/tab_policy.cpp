@@ -3,6 +3,7 @@
 #include "common/list_utils.h"
 #include "common/qt.h"
 #include "mkvtoolnix-core/tab_policy.h"
+#include "mkvtoolnix-gui/util/file.h"
 #include "common/strings/formatting.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
 #include "mkvtoolnix-gui/merge/track.h"
@@ -119,6 +120,21 @@ checkMissingAudioTrack(Merge::MuxConfig const &config) {
   return Q("%1 %2")
     .arg(QY("With the current multiplex settings the destination file will not contain an audio track."))
     .arg(QY("Do you want to continue?"));
+}
+
+std::optional<QString>
+checkReadyToMux(Merge::MuxConfig const &config) {
+  // The GUI reads the destination out of its own widget; here it comes from
+  // the configuration, which is the same value by the time a mux is asked for.
+  auto destination = QDir::toNativeSeparators(config.m_destination);
+
+  if (destination.isEmpty())
+    return QY("You have to set the destination file name before you can start multiplexing or add a job to the job queue.");
+
+  if (destination != Util::removeInvalidPathCharacters(destination))
+    return QY("The destination file name is invalid and must be fixed before you can start multiplexing or add a job to the job queue.");
+
+  return {};
 }
 
 std::optional<QString>

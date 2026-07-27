@@ -551,13 +551,22 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.validate")) {
-    // An empty string means "no error"; the GUI shows the text in a dialog and
-    // refuses the mux. Returned as a separate flag so a front-end need not
-    // treat emptiness as meaningful.
-    auto error      = m_session.config->findErrorInStructure();
-    result[Q("ok")] = error.isEmpty();
-    if (!error.isEmpty())
-      result[Q("error")] = error;
+    // Two different questions, both of which the GUI asks before muxing.
+    //
+    // findErrorInStructure() checks that the object graph is internally
+    // consistent -- it catches a corrupting front-end, and an empty
+    // configuration passes it perfectly. isReadyToMux mirrors
+    // Tab::isReadyForMerging(): a destination that is set and usable. A
+    // front-end that only asked the first would happily start a mux with no
+    // destination at all.
+    auto structureError = m_session.config->findErrorInStructure();
+    auto readinessError = checkReadyToMux(*m_session.config);
+
+    result[Q("ok")] = structureError.isEmpty() && !readinessError;
+    if (!structureError.isEmpty())
+      result[Q("error")] = structureError;
+    else if (readinessError)
+      result[Q("error")] = *readinessError;
     return result;
   }
 

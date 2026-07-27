@@ -35,6 +35,12 @@ GROUPS = {
          "Track::setDefaultsOriginalLanguageFlag", "SourceFile::setDefaults"],
         95,
     ),
+    "RPC layer": (
+        ["Server::dispatch", "Server::handle", "Server::serve", "Server::notify",
+         "Session::refreshIds", "Session::reset", "Session::file", "Session::track",
+         "Session::idFor"],
+        0,   # no gate: reported for information, not gated on
+    ),
     "load/save/fixOlder": (
         ["MuxConfig::load", "MuxConfig::save", "MuxConfig::fixOlderVersions",
          "MuxConfig::fixOldVersion1", "MuxConfig::fixOldVersion2",
@@ -44,13 +50,16 @@ GROUPS = {
     ),
 }
 
-PREFIX = "mtx::gui::Merge::"
+PREFIXES = ("mtx::gui::Merge::", "mtx::gui::Core::")
 
 
 def owns(demangled, target):
     """True when this symbol is `target` itself or a lambda inside it."""
-    full = PREFIX + target
-    return demangled.startswith(full + "(") or (full + "(") in demangled
+    for prefix in PREFIXES:
+        full = prefix + target
+        if demangled.startswith(full + "(") or (full + "(") in demangled:
+            return True
+    return False
 
 
 # llvm-cov region kinds. 0 is ordinary code and 4 is a branch condition; the
@@ -135,9 +144,9 @@ def main(profdir):
             continue
         lp = 100 * (ln_tot - ln_miss) / ln_tot if ln_tot else float("nan")
         rp = 100 * (reg_tot - reg_miss) / reg_tot
-        verdict = "ok" if rp >= gate else f"UNDER by {gate - rp:.1f}"
+        verdict = "-" if not gate else ("ok" if rp >= gate else f"UNDER by {gate - rp:.1f}")
         print(f"{group:22s} {lp:6.1f}% ({ln_miss:3d} left)  "
-              f"{rp:6.1f}% ({reg_miss:3d} left)   {gate}%  {verdict}")
+              f"{rp:6.1f}% ({reg_miss:3d} left)   {str(gate) + '%' if gate else '   -':>4}  {verdict}")
         if "--kinds" in sys.argv:
             names = {0: "code", 1: "expansion", 2: "skipped(#if)", 3: "gap", 4: "branch"}
             detail = ", ".join(f"{names.get(k, k)}={v}" for k, v in sorted(kinds.items()))

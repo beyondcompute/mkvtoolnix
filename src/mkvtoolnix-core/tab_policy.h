@@ -54,6 +54,12 @@ bool ensureAtLeastOneTrackEnabled(Merge::MuxConfig &config);
 // a modal, a TUI might prompt inline, a batch runner might refuse outright.
 std::optional<QString> checkMissingAudioTrack(Merge::MuxConfig const &config);
 
+// Mirrors Tab::isReadyForMerging(). Returns why a mux cannot start, or nothing
+// when it can. Separate from MuxConfig::findErrorInStructure(), which only
+// checks that the object graph is internally consistent -- an empty
+// configuration is structurally perfect and still cannot be muxed.
+std::optional<QString> checkReadyToMux(Merge::MuxConfig const &config);
+
 // Mirrors Tab::findExistingDestination(). Returns a file the mux would
 // overwrite, or nothing.
 //

@@ -42,6 +42,8 @@ MEASURED=(
   src/mkvtoolnix-gui/merge/track.cpp
   src/mkvtoolnix-gui/merge/source_file.cpp
   src/mkvtoolnix-gui/merge/attachment.cpp
+  src/mkvtoolnix-core/rpc.cpp
+  src/mkvtoolnix-core/session.cpp
 )
 
 restore() {
@@ -84,8 +86,12 @@ PY
 touch "${MEASURED[@]}" src/mkvtoolnix-core/*.cpp
 rake apps:core >/dev/null
 
+# Every suite, not just the corpus. The RPC layer is only reached by rpc.rb,
+# and measuring the corpus alone would report it as dead code.
 echo "running the corpus..."
 LLVM_PROFILE_FILE="$PROFDIR/%p.profraw" ruby tests/corpus/run.rb | tail -1
+echo "running the RPC suite..."
+LLVM_PROFILE_FILE="$PROFDIR/%p.profraw" ruby tests/corpus/rpc.rb | tail -1
 
 xcrun llvm-profdata merge -sparse "$PROFDIR"/*.profraw -o "$PROFDIR/merged.profdata"
 

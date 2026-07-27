@@ -346,6 +346,27 @@ end
 # MTXCORE_FAKE_MUX_SCRIPT names the output to replay. Provoking a real warning
 # or a real failure on demand is awkward; the contract under test is the #GUI#
 # protocol and the exit code, not whatever produced them.
+# Canned identification, the way the corpus does it: fake-mkvmerge reads
+# <case dir>/identify/<basename>.json, and MTXCORE_FAKE_CASE_DIR points at the
+# scratch directory.
+def with_fake_identify(tmp_dir, basename, extra = {})
+  FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), File.join(tmp_dir, "mkvmerge"))
+  FileUtils.chmod(0o755, File.join(tmp_dir, "mkvmerge"))
+  FileUtils.mkdir_p(File.join(tmp_dir, "identify"))
+
+  document = {
+    "attachments" => [], "chapters" => [], "errors" => [], "warnings" => [],
+    "global_tags" => [], "track_tags" => [], "identification_format_version" => 20,
+    "file_name" => basename,
+    "container" => { "recognized" => true, "supported" => true, "type" => "Matroska",
+                     "properties" => { "container_type" => 17 } },
+    "tracks" => [],
+  }.merge(extra)
+
+  File.write(File.join(tmp_dir, "identify", "#{basename}.json"), JSON.generate(document))
+  FileUtils.touch(File.join(tmp_dir, basename))
+end
+
 def with_fake_mux(tmp_dir, script)
   FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), File.join(tmp_dir, "mkvmerge"))
   FileUtils.chmod(0o755, File.join(tmp_dir, "mkvmerge"))
@@ -399,6 +420,137 @@ scenario "removing a job that is not there is refused" do |c, tmp_dir|
   reply = c.call("jobs.remove", "uuid" => "00000000-0000-0000-0000-000000000000")
   expect(reply["error"], "expected an error")
   expect(reply["error"]["code"] == -32001, "expected UnknownObject, got #{reply['error']['code']}")
+end
+
+scenario "addFiles identifies, applies defaults and computes a destination" do |c, tmp_dir|
+  with_fake_identify(tmp_dir, "Feature.mkv",
+                     "tracks" => [ { "codec" => "AC-3", "id" => 0, "type" => "audio",
+                                     "properties" => { "language" => "ger", "number" => 1 } } ])
+
+  state = c.result("merge.addFiles", "paths" => [ File.join(tmp_dir, "Feature.mkv") ])
+
+  expect(state["files"].size == 1, "expected one file, got #{state['files'].size}")
+  expect(state["tracks"].size == 1, "expected one track")
+  expect(state["tracks"].first["language"] == "de", "expected the defaults engine to normalise ger to de")
+  expect(!state["global"]["destination"].empty?, "expected a destination to be computed")
+  expect(state["files"].first["id"], "an added file must get an id")
+end
+
+scenario "new discards the open configuration" do |c, tmp_dir|
+  before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  expect(!before["files"].empty?, "expected files after open")
+
+  after = c.result("merge.new")
+  expect(after["files"].empty?, "merge.new must leave nothing behind: #{after['files'].inspect}")
+
+  # Ids must not be recycled: one that meant something before must not now mean
+  # something else.
+  reply = c.call("merge.removeFiles", "ids" => [ before["files"].first["id"] ])
+  expect(reply["error"], "an id from the discarded configuration must not resolve")
+end
+
+scenario "save writes a configuration that loads back identically" do |c, tmp_dir|
+  before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+
+  saved = File.join(tmp_dir, "saved.mtxcfg")
+  c.result("merge.save", "path" => saved)
+  expect(File.exist?(saved), "merge.save did not write #{saved}")
+
+  reopened = c.result("merge.open", "path" => saved)
+  expect(reopened["files"].map { |f| f["fileName"] } == before["files"].map { |f| f["fileName"] },
+         "the saved configuration does not round-trip")
+end
+
+scenario "validate answers both questions the GUI asks before muxing" do |c, tmp_dir|
+  # Nothing is open. The object graph is perfectly consistent -- an empty
+  # configuration has nothing to be inconsistent about -- but it still cannot
+  # be muxed, and a front-end asking only about structure would start one.
+  verdict = c.result("merge.validate")
+  expect(verdict.key?("ok"), "expected an ok flag")
+  expect(verdict["ok"] == false, "an empty configuration should not validate")
+  expect(!verdict["error"].to_s.empty?, "expected the error to be described")
+
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  expect(c.result("merge.validate")["ok"] == true, "a loaded configuration should validate")
+end
+
+scenario "every settable key is applied" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+
+  c.result("merge.set", "key" => "title", "value" => "A Title")
+  c.result("merge.set", "key" => "webm",  "value" => "yes")
+  c.result("merge.set", "key" => "split-mode",    "value" => "1")
+  c.result("merge.set", "key" => "split-options", "value" => "500M")
+
+  state = c.result("merge.state")
+  expect(state["global"]["title"] == "A Title", "title not applied")
+  expect(state["global"]["webm"] == true, "webm not applied")
+  expect(state["global"]["splitting"] == true, "splitting not applied")
+
+  options = c.result("merge.buildOptions")["options"]
+  expect(options.include?("--webm"), "--webm missing from the command line")
+  expect(options.include?("size:500M"), "the split option missing: #{options.inspect}")
+
+  reply = c.call("merge.set", "key" => "no-such-key", "value" => "x")
+  expect(reply["error"], "an unknown key must be refused")
+  expect(reply["error"]["code"] == -32602, "expected InvalidParams, got #{reply['error']['code']}")
+end
+
+scenario "runPending runs a queued job and streams its output" do |c, tmp_dir|
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    The file 'out.mka' has been opened for writing.
+    #GUI#progress 100%
+    Multiplexing took 0 seconds.
+  SCRIPT
+
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  c.result("jobs.add", "description" => "queued", "startNow" => true)
+
+  ran = c.result("jobs.runPending")
+  expect(ran["ran"] == 1, "expected one job to run, got #{ran['ran'].inspect}")
+
+  progress = c.notifications.select { |n| n["method"] == "jobs.progress" }
+  expect(!progress.empty?, "expected jobs.progress notifications")
+
+  listed = c.result("jobs.list")["jobs"].first
+  expect(listed["status"] == "ok", "expected a finished job, got #{listed['status'].inspect}")
+end
+
+scenario "methods needing a path refuse an empty one" do |c|
+  [ "merge.open", "merge.save", "identify.file" ].each do |method|
+    reply = c.call(method, "path" => "")
+    expect(reply["error"], "#{method} accepted an empty path")
+    expect(reply["error"]["code"] == -32602, "#{method}: expected InvalidParams, got #{reply['error']['code']}")
+  end
+
+  reply = c.call("merge.addFiles", "paths" => [])
+  expect(reply["error"], "merge.addFiles accepted an empty list")
+end
+
+scenario "canDrop refuses an unknown target as well as an unknown track" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  known = state["tracks"].first["id"]
+
+  reply = c.call("merge.canDrop", "tracks" => [ known ], "target" => "t999")
+  expect(reply["error"], "an unknown target must be refused")
+  expect(reply["error"]["code"] == -32001, "expected UnknownObject, got #{reply['error']['code']}")
+
+  reply = c.call("merge.canDrop", "tracks" => [ "t999" ], "target" => "root")
+  expect(reply["error"], "an unknown track must be refused")
+end
+
+scenario "shutdown ends the session" do |c|
+  c.result("core.shutdown")
+  # The server must stop reading; anything sent after this gets no answer.
+  begin
+    c.notify("merge.state")
+    c.call("core.hello")
+    raise "the server answered after core.shutdown"
+  rescue Client::ProtocolError
+    # expected: the connection is gone
+  end
 end
 
 puts

@@ -97,6 +97,13 @@ main(int argc,
 
   auto args = QCoreApplication::arguments();
 
+  // Skip the parts of Settings::load() that need a live QApplication. This has
+  // to happen before any command runs, "serve" included: the settings drive the
+  // defaults engine and the destination policy, and a server started without
+  // them silently produced no destination at all.
+  Util::Settings::s_headless = true;
+  Util::Settings::get().load();
+
   // "serve" takes no configuration argument -- it is handed one over the
   // protocol -- so it has to be answered before the usage check that every
   // other command needs.
@@ -131,10 +138,6 @@ main(int argc,
   }
 
   auto command = args[1];
-
-  // Skip the parts of Settings::load() that need a live QApplication.
-  Util::Settings::s_headless = true;
-  Util::Settings::get().load();
 
   try {
     if (command == Q("build")) {
