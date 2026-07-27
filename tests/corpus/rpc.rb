@@ -285,6 +285,32 @@ scenario "setCopy reports the value applied, not the value asked for" do |c, tmp
   expect(applied == false, "including a child of an excluded parent must report false, got #{applied.inspect}")
 end
 
+scenario "identify.file inspects without adding" do |c, tmp_dir|
+  FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), File.join(tmp_dir, "mkvmerge"))
+  FileUtils.chmod(0o755, File.join(tmp_dir, "mkvmerge"))
+  FileUtils.mkdir_p(File.join(tmp_dir, "identify"))
+  File.write(File.join(tmp_dir, "identify", "Probe.mkv.json"), JSON.generate(
+    "attachments" => [], "chapters" => [], "errors" => [], "warnings" => [],
+    "global_tags" => [], "track_tags" => [], "identification_format_version" => 20,
+    "file_name" => "Probe.mkv",
+    "container" => { "recognized" => true, "supported" => true, "type" => "Matroska",
+                     "properties" => { "container_type" => 17 } },
+    "tracks" => [ { "codec" => "AC-3", "id" => 0, "type" => "audio",
+                    "properties" => { "language" => "eng", "number" => 1 } } ]))
+  FileUtils.touch(File.join(tmp_dir, "Probe.mkv"))
+
+  before = c.result("merge.state")
+  probed = c.result("identify.file", "path" => File.join(tmp_dir, "Probe.mkv"))
+
+  expect(probed["container"] == "Matroska", "expected the container, got #{probed['container'].inspect}")
+  expect(probed["tracks"].size == 1, "expected one track, got #{probed['tracks'].size}")
+  expect(probed["tracks"].first["language"] == "en", "expected BCP 47 normalisation, got #{probed['tracks'].first['language'].inspect}")
+
+  # Inspecting must not commit: addFiles applies defaults, sorts by type and
+  # recomputes the destination, and a file picker should be able to look first.
+  expect(c.result("merge.state") == before, "identify.file changed the configuration")
+end
+
 scenario "canDrop is a query, and says why" do |c, tmp_dir|
   state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
   appended = state["tracks"].find { |t| t["appended"] }

@@ -310,6 +310,47 @@ Server::dispatch(QString const &method,
     return result;
   }
 
+  if (method == Q("identify.file")) {
+    // Identify without adding. A front-end offering a file picker wants to
+    // show what a file contains before committing to it, and merge.addFiles
+    // is a one-way door -- it applies the defaults engine, sorts by type and
+    // recomputes the destination.
+    //
+    // Deliberately not identify.fromJson, which the plan sketched as a
+    // hermetic door for the corpus. Reaching that would mean moving
+    // FileIdentifierPrivate into a _p.h so a subclass could inject canned
+    // output, and that is an upstream-owned file. The corpus already gets
+    // hermetic identification by putting a fake mkvmerge on PATH, with no
+    // patch at all, so the door would buy a second route to a property we
+    // already have at a price we have been avoiding paying.
+    auto path = params[Q("path")].toString();
+    if (path.isEmpty())
+      return errorObject(RpcError::InvalidParams, Q("identify.file needs a path"));
+
+    QString error;
+    auto file = identifyFile(path, error);
+    if (!file)
+      return errorObject(RpcError::IdentifyFailed, Q("%1: %2").arg(path).arg(error));
+
+    // Described from the file itself rather than through the session, since
+    // nothing here is added to it and so nothing has an id.
+    result[Q("fileName")]  = file->m_fileName;
+    result[Q("container")] = file->container();
+
+    QJsonArray tracks;
+    for (auto const &track : file->m_tracks) {
+      QJsonObject object;
+      object[Q("type")]     = nameForType(track->m_type);
+      object[Q("codec")]    = track->m_codec;
+      object[Q("language")] = Q(track->m_language.format());
+      object[Q("name")]     = track->m_name;
+      object[Q("copy")]     = track->m_muxThis;
+      tracks << object;
+    }
+    result[Q("tracks")] = tracks;
+    return result;
+  }
+
   if (method == Q("merge.addFiles")) {
     auto paths = stringList(params[Q("paths")]);
     if (paths.isEmpty())

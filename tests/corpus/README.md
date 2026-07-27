@@ -550,3 +550,21 @@ Two of them are worth knowing about because sabotage found them wanting:
   destination with spaces — but see the note in the scenario: `effectiveOptions()`
   never shell-quotes at all, so what it really pins is that the destination
   reaches argv verbatim.
+
+### Why there is no `identify.fromJson`
+
+The plan sketched one as seam B's hermetic door: hand the core canned
+`mkvmerge -J` output instead of letting it run the real binary. It was dropped
+after measuring the price. `FileIdentifierPrivate` lives in
+`util/file_identifier.cpp`, so a subclass cannot set the output it parses;
+reaching it means moving that class into a `_p.h`, which is an upstream-owned
+file and a patch carried across every future rebase.
+
+The corpus already identifies hermetically, by copying `fake-mkvmerge` into the
+working directory and putting that directory first on `PATH` — `Settings::exeWithPath()`
+finds it there. No patch, and it exercises the real identification path
+including the cache. A second route to a property we already have is not worth
+a permanent change to a file upstream owns.
+
+`identify.file` exists instead, and answers a question a front-end actually has:
+what is in this file, without committing to adding it.

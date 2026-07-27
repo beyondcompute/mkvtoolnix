@@ -349,7 +349,12 @@ permanent.
 - **merge**: `merge.new/open/save/close/state` · `merge.patch {ops:[…]}` (batched — one RPC per
   keystroke is not a design) · `merge.buildOptions` · `merge.validate` (wraps
   `findErrorInStructure`, never `verifyStructure`)
-- **identify**: `identify.file` · `identify.fromJson` ← Seam B's hermetic door · `merge.addFiles`
+- **identify**: `identify.file` · `merge.addFiles`. **`identify.fromJson` was
+  dropped.** It was designed as seam B's hermetic door, but reaching it means
+  moving `FileIdentifierPrivate` into a `_p.h` so a subclass can inject canned
+  output — an upstream-owned file, and a permanent patch. The corpus already
+  identifies hermetically by putting a fake mkvmerge on `PATH`, at no patch
+  cost, so the door would have bought a second route to a property we have.
 - **structure** (Phase 3): `merge.removeFiles/moveFiles/moveTracks/setAppendTarget/reconstructSequences`
   · `merge.canMove` **as a query**, so the TUI can grey out illegal moves and `canDropMimeData`
   can share the predicate
