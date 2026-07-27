@@ -20,6 +20,7 @@
 
 #include <QCoreApplication>
 #include <QStandardPaths>
+#include <QJsonValue>
 #include <QStringList>
 
 #include <cstdio>
@@ -29,6 +30,7 @@
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/drop_rules.h"
 #include "mkvtoolnix-core/file_adder.h"
+#include "mkvtoolnix-core/global_props.h"
 #include "mkvtoolnix-core/file_mover.h"
 #include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-core/mux_runner.h"
@@ -311,21 +313,21 @@ main(int argc,
         return 2;
       }
 
-      auto key   = args[4];
-      auto value = args[5];
+      // The same table the RPC layer uses, so the two front doors cannot drift
+      // apart on which fields exist or what their values mean.
+      QString error;
+      auto applied = Core::setGlobalProperty(*config, args[4], QJsonValue{args[5]}, error);
 
-      if      (key == Q("destination")) { config->m_destination = value; config->m_destinationAuto.clear(); }
-      else if (key == Q("title"))         config->m_title = value;
-      else if (key == Q("webm"))          config->m_webmMode = value == Q("yes");
-      else if (key == Q("split-mode"))    config->m_splitMode = static_cast<Merge::MuxConfig::SplitMode>(value.toInt());
-      else if (key == Q("split-options")) config->m_splitOptions = value;
-      else {
-        std::fprintf(stderr, "error: unknown key %s\n", to_utf8(key).c_str());
+      if (!applied) {
+        std::fprintf(stderr, "error: %s\n", to_utf8(error).c_str());
         return 2;
       }
 
       config->save(args[3]);
-      std::printf("%s = %s\n", to_utf8(key).c_str(), to_utf8(value).c_str());
+      std::printf("%s = %s\n", to_utf8(args[4]).c_str(),
+                  to_utf8(applied->isBool() ? (applied->toBool() ? Q("yes") : Q("no"))
+                          : applied->isDouble() ? QString::number(applied->toInt())
+                          : applied->toString()).c_str());
       return 0;
     }
 

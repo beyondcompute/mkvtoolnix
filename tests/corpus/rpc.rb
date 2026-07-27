@@ -708,7 +708,9 @@ scenario "every settable key is applied" do |c, tmp_dir|
 
   c.result("merge.set", "key" => "title", "value" => "A Title")
   c.result("merge.set", "key" => "webm",  "value" => "yes")
-  c.result("merge.set", "key" => "split-mode",    "value" => "1")
+  # Named rather than the integer the format stores: a protocol that made
+  # callers know 1 means "after size" would be leaking a serialisation detail.
+  c.result("merge.set", "key" => "split-mode",    "value" => "size")
   c.result("merge.set", "key" => "split-options", "value" => "500M")
 
   state = c.result("merge.state")
@@ -723,6 +725,47 @@ scenario "every settable key is applied" do |c, tmp_dir|
   reply = c.call("merge.set", "key" => "no-such-key", "value" => "x")
   expect(reply["error"], "an unknown key must be refused")
   expect(reply["error"]["code"] == -32602, "expected InvalidParams, got #{reply['error']['code']}")
+end
+
+scenario "the global schema covers the output tab, not five hand-picked keys" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+
+  props  = c.result("merge.globalSchema")["properties"]
+  by_key = props.to_h { |p| [ p["key"], p ] }
+
+  expect(props.size >= 20, "expected the output tab's fields, got #{props.size}")
+  expect(by_key.keys.to_set.superset?(%w{chapters chapter-language segment-uids split-max-files link-files}.to_set),
+         "expected the fields merge.set could not reach before")
+
+  # Grouped the way the GUI groups them, so a front-end can lay out sections
+  # without inventing its own taxonomy.
+  expect(by_key["chapters"]["group"] == "chapters", "chapters belong to the chapters group")
+  expect(by_key["split-max-files"]["kind"] == "unsigned", "a count should declare itself a number")
+
+  # The schema carries current values, so one call renders the pane.
+  expect(by_key["title"].key?("value"), "the schema should include current values")
+
+  # And every one of them is settable, which is the point.
+  c.result("merge.set", "key" => "chapters",         "value" => "/tmp/chapters.xml")
+
+  # The reply reports the stored value, not the one sent -- asserting only on a
+  # later read would miss a setter that echoed its argument.
+  echoed = c.result("merge.set", "key" => "chapter-language", "value" => "ger")
+  expect(echoed["value"] == "de",
+         "merge.set should report the normalised value, got #{echoed['value'].inspect}")
+
+  c.result("merge.set", "key" => "split-max-files",  "value" => 3)
+  c.result("merge.set", "key" => "link-files",       "value" => true)
+
+  after = c.result("merge.globalSchema")["properties"].to_h { |p| [ p["key"], p["value"] ] }
+  expect(after["chapters"] == "/tmp/chapters.xml", "chapter file not stored")
+  expect(after["chapter-language"] == "de", "ger should normalise to de, got #{after['chapter-language'].inspect}")
+  expect(after["split-max-files"] == 3, "split-max-files not stored")
+  expect(after["link-files"] == true, "link-files not stored")
+
+  # An enum takes its name, never the integer the format happens to store.
+  reply = c.call("merge.set", "key" => "split-mode", "value" => "1")
+  expect(reply["error"], "a raw enum index must be refused")
 end
 
 scenario "runPending runs a queued job and streams its output" do |c, tmp_dir|

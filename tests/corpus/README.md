@@ -237,20 +237,22 @@ streamed progress, and manage a job queue.
 
 | Gap | Where the logic lives | State |
 |---|---|---|
-| Append files to an existing one | `Core::appendTracksTo` | in the core, **no RPC method** |
 | Additional parts | `SourceFile::m_additionalParts` | in the core, no RPC method |
 | Attachments: add, remove, rename, set MIME | `Core::prepareAttachment` | partly in the core, no RPC method |
-| Track detail — resolution, channels, sample rate | `TrackModel::summarizeProperties` | **not extracted at all** |
-| Chapters, segment info, global tags, split-max-files, linking, segment UIDs | `MuxConfig` members | `merge.set` reaches 5 of ~31 |
 | Job start / stop / acknowledge / output | `Jobs::Model` | not extracted |
+| Playlist selection for Blu-ray sources | `Tab::addDataFromIdentifiedBlurayFiles` | not extracted |
 
-The first and fourth rows are the ones a front-end notices immediately:
-appending is half the reason people open the merge tool, and without the
-property summary two audio tracks are indistinguishable in a list.
+Three gaps from the first version of this audit have since been closed:
+appending (`merge.appendFiles`), track detail (the identification properties now
+travel with every track in `merge.state`), and the output-tab fields —
+`merge.set` reached five of them and now reaches twenty-four, published by
+`merge.globalSchema`.
 
-`merge.set` reaching only five fields is the same shape of problem that
-`merge.setTrack` solved for tracks, and it wants the same answer — a schema the
-core publishes, rather than a hand-maintained list of keys on each side.
+That last one is worth the note. It began as a hand-written chain of five keys,
+which meant the set of things a front-end could change was decided by whoever
+last edited that chain. It is now a table both front doors walk, so the CLI and
+the RPC layer cannot drift on which fields exist or what their values mean, and
+adding a field is one row rather than an edit in two codebases.
 
 ## Negative cases
 

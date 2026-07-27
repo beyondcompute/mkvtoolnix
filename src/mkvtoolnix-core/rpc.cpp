@@ -18,6 +18,7 @@
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_mover.h"
 #include "mkvtoolnix-core/file_remover.h"
+#include "mkvtoolnix-core/global_props.h"
 #include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/rpc.h"
@@ -488,21 +489,52 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.set")) {
-    auto key   = params[Q("key")].toString();
-    auto value = params[Q("value")].toString();
-    auto &cfg  = *m_session.config;
+  if (method == Q("merge.globalSchema")) {
+    // The output-tab fields, published rather than hand-listed on both sides.
+    // Each carries its current value too, so a front-end can render the pane
+    // from one call instead of a schema call plus a state read.
+    QJsonArray properties;
 
-    if      (key == Q("destination"))   { cfg.m_destination = value; cfg.m_destinationAuto.clear(); }
-    else if (key == Q("title"))           cfg.m_title        = value;
-    else if (key == Q("webm"))            cfg.m_webmMode     = value == Q("yes");
-    else if (key == Q("split-mode"))      cfg.m_splitMode    = static_cast<Merge::MuxConfig::SplitMode>(value.toInt());
-    else if (key == Q("split-options"))   cfg.m_splitOptions = value;
-    else
-      return DispatchResult::error(RpcError::InvalidParams, Q("unknown key: %1").arg(key));
+    for (auto const &property : globalProperties()) {
+      QJsonObject object;
+      object[Q("key")]   = property.key;
+      object[Q("label")] = property.label;
+      object[Q("group")] = property.group;
+      object[Q("kind")]  = property.kind == GlobalKind::Bool     ? Q("bool")
+                         : property.kind == GlobalKind::Language ? Q("language")
+                         : property.kind == GlobalKind::Unsigned ? Q("unsigned")
+                         : property.kind == GlobalKind::Enum     ? Q("enum")
+                         :                                         Q("string");
+
+      if (!property.choices.isEmpty()) {
+        QJsonArray choices;
+        for (auto const &choice : property.choices)
+          choices << choice;
+        object[Q("choices")] = choices;
+      }
+
+      object[Q("value")] = globalValue(*m_session.config, property);
+
+      properties << object;
+    }
+
+    result[Q("properties")] = properties;
+    return DispatchResult::ok(result);
+  }
+
+  if (method == Q("merge.set")) {
+    auto key = params[Q("key")].toString();
+
+    QString error;
+    auto applied = setGlobalProperty(*m_session.config, key, params[Q("value")], error);
+
+    if (!applied)
+      return DispatchResult::error(RpcError::InvalidParams, error);
 
     result[Q("key")]   = key;
-    result[Q("value")] = value;
+    // The stored value, which is not always the one sent: a language is
+    // normalised, and an enum comes back as its canonical name.
+    result[Q("value")] = *applied;
     return DispatchResult::ok(result);
   }
 
