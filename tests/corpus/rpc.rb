@@ -252,6 +252,48 @@ scenario "a notification gets no reply" do |c|
   expect(c.result("core.hello")["protocol"], "expected the next request to answer normally")
 end
 
+scenario "a notification that fails is still silent" do |c|
+  # There is nobody waiting for an answer, so a failure has nowhere to go.
+  # Inventing an id to report it would be worse than saying nothing.
+  c.notify("merge.removeFiles", "ids" => [ "f999" ])
+  c.notify("nope.missing")
+
+  expect(c.result("core.hello")["protocol"], "expected the server to carry on after failed notifications")
+end
+
+scenario "a request with no method is refused, and one without an id is not answered" do |c|
+  body = JSON.generate("jsonrpc" => "2.0", "id" => 77, "params" => {})
+  c.write_raw("Content-Length: #{body.bytesize}\r\n\r\n#{body}")
+
+  reply = c.read_message
+  expect(reply["id"] == 77, "expected the reply to carry the request id")
+  expect(reply["error"], "a request with no method must be an error")
+  expect(reply["error"]["code"] == -32600, "expected InvalidRequest, got #{reply['error']['code']}")
+
+  # The same thing without an id is a malformed notification: nothing to answer.
+  body = JSON.generate("jsonrpc" => "2.0", "params" => {})
+  c.write_raw("Content-Length: #{body.bytesize}\r\n\r\n#{body}")
+  expect(c.result("core.hello")["protocol"], "expected silence, then normal service")
+end
+
+scenario "results and errors arrive under the right key" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  job = c.result("jobs.add", "description" => "a job", "startNow" => false)
+  expect(job["uuid"], "expected a job description under result")
+
+  reply = c.call("jobs.remove", "uuid" => "00000000-0000-0000-0000-000000000000")
+  expect(reply["error"] && !reply["result"], "an error must arrive under error")
+
+  # Note what this does *not* establish. The server used to tell the two apart
+  # by looking for "code" and "message" keys in what a method returned, which
+  # made those names unusable by any future method and would have turned a
+  # result carrying them into a failure. That is fixed -- errors are tagged at
+  # the source -- but no method returns those keys today, so restoring the old
+  # sniffing still passes this scenario. The fix removes a trap rather than
+  # changing behaviour, and only a method that returns "code" and "message"
+  # could pin it.
+end
+
 scenario "the configuration persists across requests" do |c, tmp_dir|
   config = fixture(tmp_dir, "input.mtxcfg")
   opened = c.result("merge.open", "path" => config)
@@ -589,6 +631,31 @@ scenario "methods needing a path refuse an empty one" do |c|
 
   reply = c.call("merge.addFiles", "paths" => [])
   expect(reply["error"], "merge.addFiles accepted an empty list")
+end
+
+scenario "identification failure is reported, not swallowed" do |c, tmp_dir|
+  # No fake mkvmerge and no such file: identification cannot succeed.
+  missing = File.join(tmp_dir, "not-here.mkv")
+
+  [ [ "identify.file", { "path" => missing } ],
+    [ "merge.addFiles", { "paths" => [ missing ] } ] ].each do |method, params|
+    reply = c.call(method, params)
+    expect(reply["error"], "#{method} should have failed")
+    expect(reply["error"]["code"] == -32002, "#{method}: expected IdentifyFailed, got #{reply['error']['code']}")
+    expect(reply["error"]["message"].include?("not-here.mkv"),
+           "#{method}: the message should name the file, got #{reply['error']['message'].inspect}")
+  end
+end
+
+scenario "operations naming an unknown object are refused" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+
+  [ [ "merge.setCopy",   { "track" => "t999", "copy" => true } ],
+    [ "merge.moveFiles", { "ids" => [ "f999" ], "direction" => "up" } ] ].each do |method, params|
+    reply = c.call(method, params)
+    expect(reply["error"], "#{method} accepted an unknown id")
+    expect(reply["error"]["code"] == -32001, "#{method}: expected UnknownObject, got #{reply['error']['code']}")
+  end
 end
 
 scenario "canDrop refuses an unknown target as well as an unknown track" do |c, tmp_dir|

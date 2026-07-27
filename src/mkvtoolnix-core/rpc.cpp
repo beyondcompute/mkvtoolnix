@@ -202,6 +202,12 @@ writeMessage(QJsonObject const &message) {
 
 } // anonymous namespace
 
+DispatchResult
+DispatchResult::error(RpcError code,
+                      QString const &message) {
+  return { errorObject(code, message), true };
+}
+
 Server::Server(Session &session)
   : m_session{session}
 {
@@ -242,7 +248,7 @@ describeMuxStatus(MuxOutcome::Status status) {
 
 } // anonymous namespace
 
-QJsonObject
+DispatchResult
 Server::dispatch(QString const &method,
                  QJsonObject const &params) {
   QJsonObject result;
@@ -259,24 +265,24 @@ Server::dispatch(QString const &method,
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("core.shutdown")) {
     m_shutdown = true;
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("merge.new")) {
     m_session.reset();
     m_session.refreshIds();
-    return stateObject(m_session);
+    return DispatchResult::ok(stateObject(m_session));
   }
 
   if (method == Q("merge.open")) {
     auto path = params[Q("path")].toString();
     if (path.isEmpty())
-      return errorObject(RpcError::InvalidParams, Q("merge.open needs a path"));
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.open needs a path"));
 
     // Loaded into a temporary and only adopted on success. Resetting first
     // would mean a front-end that opens a corrupt file loses whatever it had
@@ -285,27 +291,27 @@ Server::dispatch(QString const &method,
     try {
       loaded = Merge::MuxConfig::loadSettings(path);
     } catch (Merge::InvalidSettingsX const &) {
-      return errorObject(RpcError::InvalidConfig, Q("invalid settings in %1").arg(path));
+      return DispatchResult::error(RpcError::InvalidConfig, Q("invalid settings in %1").arg(path));
     }
 
     m_session.reset();
     m_session.config = loaded;
     m_session.refreshIds();
-    return stateObject(m_session);
+    return DispatchResult::ok(stateObject(m_session));
   }
 
   if (method == Q("merge.save")) {
     auto path = params[Q("path")].toString();
     if (path.isEmpty())
-      return errorObject(RpcError::InvalidParams, Q("merge.save needs a path"));
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.save needs a path"));
 
     m_session.config->save(path);
     result[Q("path")] = path;
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("merge.state"))
-    return stateObject(m_session);
+    return DispatchResult::ok(stateObject(m_session));
 
   if (method == Q("merge.buildOptions")) {
     // DontEscape, because a front-end receives an argv array and spawns
@@ -323,7 +329,7 @@ Server::dispatch(QString const &method,
     for (auto const &option : m_session.config->buildMkvmergeOptions().effectiveOptions(Util::DontEscape))
       options << option;
     result[Q("options")] = options;
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("identify.file")) {
@@ -341,12 +347,12 @@ Server::dispatch(QString const &method,
     // already have at a price we have been avoiding paying.
     auto path = params[Q("path")].toString();
     if (path.isEmpty())
-      return errorObject(RpcError::InvalidParams, Q("identify.file needs a path"));
+      return DispatchResult::error(RpcError::InvalidParams, Q("identify.file needs a path"));
 
     QString error;
     auto file = identifyFile(path, error);
     if (!file)
-      return errorObject(RpcError::IdentifyFailed, Q("%1: %2").arg(path).arg(error));
+      return DispatchResult::error(RpcError::IdentifyFailed, Q("%1: %2").arg(path).arg(error));
 
     // Described from the file itself rather than through the session, since
     // nothing here is added to it and so nothing has an id.
@@ -364,13 +370,13 @@ Server::dispatch(QString const &method,
       tracks << object;
     }
     result[Q("tracks")] = tracks;
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("merge.addFiles")) {
     auto paths = stringList(params[Q("paths")]);
     if (paths.isEmpty())
-      return errorObject(RpcError::InvalidParams, Q("merge.addFiles needs paths"));
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.addFiles needs paths"));
 
     QVector<Merge::SourceFilePtr> identified;
     for (auto const &path : paths) {
@@ -378,7 +384,7 @@ Server::dispatch(QString const &method,
       auto file = identifyFile(path, error);
 
       if (!file)
-        return errorObject(RpcError::IdentifyFailed, Q("%1: %2").arg(path).arg(error));
+        return DispatchResult::error(RpcError::IdentifyFailed, Q("%1: %2").arg(path).arg(error));
 
       identified << file;
     }
@@ -389,7 +395,7 @@ Server::dispatch(QString const &method,
                      computeDestination(*m_session.config, m_session.config->m_destination, false,
                                         DestinationEnv::defaults()));
     m_session.refreshIds();
-    return stateObject(m_session);
+    return DispatchResult::ok(stateObject(m_session));
   }
 
   if (method == Q("merge.removeFiles")) {
@@ -399,26 +405,25 @@ Server::dispatch(QString const &method,
     for (auto const &id : ids) {
       auto file = m_session.file(id);
       if (!file)
-        return errorObject(RpcError::UnknownObject, Q("no such file: %1").arg(id));
+        return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));
       files << file;
     }
 
     removeFiles(*m_session.config, files);
     m_session.refreshIds();
-    return stateObject(m_session);
+    return DispatchResult::ok(stateObject(m_session));
   }
 
   if (method == Q("merge.setCopy")) {
     auto track = m_session.track(params[Q("track")].toString());
     if (!track)
-      return errorObject(RpcError::UnknownObject,
-                         Q("no such track: %1").arg(params[Q("track")].toString()));
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(params[Q("track")].toString()));
 
     // The applied value is returned rather than assumed: asking for true on a
     // track whose parent is excluded yields false, and a front-end that
     // assumed otherwise would show a tick the configuration does not have.
     result[Q("applied")] = setMuxThis(*track, params[Q("copy")].toBool());
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("merge.set")) {
@@ -432,11 +437,11 @@ Server::dispatch(QString const &method,
     else if (key == Q("split-mode"))      cfg.m_splitMode    = static_cast<Merge::MuxConfig::SplitMode>(value.toInt());
     else if (key == Q("split-options"))   cfg.m_splitOptions = value;
     else
-      return errorObject(RpcError::InvalidParams, Q("unknown key: %1").arg(key));
+      return DispatchResult::error(RpcError::InvalidParams, Q("unknown key: %1").arg(key));
 
     result[Q("key")]   = key;
     result[Q("value")] = value;
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("merge.canDrop")) {
@@ -447,7 +452,7 @@ Server::dispatch(QString const &method,
     for (auto const &id : stringList(params[Q("tracks")])) {
       auto track = m_session.track(id);
       if (!track)
-        return errorObject(RpcError::UnknownObject, Q("no such track: %1").arg(id));
+        return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
       selected << track;
     }
 
@@ -457,14 +462,14 @@ Server::dispatch(QString const &method,
     if (!targetId.isEmpty() && (targetId != Q("root"))) {
       target = m_session.track(targetId);
       if (!target)
-        return errorObject(RpcError::UnknownObject, Q("no such track: %1").arg(targetId));
+        return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(targetId));
     }
 
     auto verdict         = canDropTracks(selected, target);
     result[Q("allowed")] = verdict.allowed();
     result[Q("reason")]  = verdict.slug();
     result[Q("message")] = verdict.describe();
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("merge.moveFiles")) {
@@ -472,13 +477,13 @@ Server::dispatch(QString const &method,
     for (auto const &id : stringList(params[Q("ids")])) {
       auto file = m_session.file(id);
       if (!file)
-        return errorObject(RpcError::UnknownObject, Q("no such file: %1").arg(id));
+        return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));
       files << file;
     }
 
     moveFilesUpOrDown(*m_session.config, files, params[Q("direction")].toString() == Q("up"));
     m_session.refreshIds();
-    return stateObject(m_session);
+    return DispatchResult::ok(stateObject(m_session));
   }
 
   if (method == Q("merge.run")) {
@@ -505,7 +510,7 @@ Server::dispatch(QString const &method,
     result[Q("exitCode")] = outcome.exitCode;
     result[Q("warnings")] = static_cast<int>(outcome.warnings);
     result[Q("errors")]   = static_cast<int>(outcome.errors);
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("jobs.list")) {
@@ -516,7 +521,7 @@ Server::dispatch(QString const &method,
     for (auto const &job : queue.jobs())
       jobs << describeJob(*job);
     result[Q("jobs")] = jobs;
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("jobs.add")) {
@@ -528,7 +533,7 @@ Server::dispatch(QString const &method,
                          params[Q("startNow")].toBool());
     queue.save();
 
-    return describeJob(*job);
+    return DispatchResult::ok(describeJob(*job));
   }
 
   if (method == Q("jobs.remove")) {
@@ -537,11 +542,11 @@ Server::dispatch(QString const &method,
 
     auto uuid = QUuid::fromString(params[Q("uuid")].toString());
     if (!queue.remove(uuid))
-      return errorObject(RpcError::UnknownObject, Q("no such job: %1").arg(params[Q("uuid")].toString()));
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such job: %1").arg(params[Q("uuid")].toString()));
 
     queue.save();
     result[Q("removed")] = params[Q("uuid")].toString();
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("jobs.runPending")) {
@@ -563,7 +568,7 @@ Server::dispatch(QString const &method,
 
     result[Q("ran")] = static_cast<int>(queue.runPending(callbacks));
     queue.save();
-    return result;
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("merge.validate")) {
@@ -583,10 +588,10 @@ Server::dispatch(QString const &method,
       result[Q("error")] = structureError;
     else if (readinessError)
       result[Q("error")] = *readinessError;
-    return result;
+    return DispatchResult::ok(result);
   }
 
-  return errorObject(RpcError::MethodNotFound, Q("unknown method: %1").arg(method));
+  return DispatchResult::error(RpcError::MethodNotFound, Q("unknown method: %1").arg(method));
 }
 
 std::optional<QJsonObject>
@@ -614,10 +619,7 @@ Server::handle(QJsonObject const &request) {
   if (!hasId)
     return {};
 
-  if (outcome.contains(Q("code")) && outcome.contains(Q("message")))
-    reply[Q("error")] = outcome;
-  else
-    reply[Q("result")] = outcome;
+  reply[outcome.isError ? Q("error") : Q("result")] = outcome.value;
 
   return reply;
 }

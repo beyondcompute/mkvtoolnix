@@ -49,6 +49,19 @@ enum class RpcError {
   InvalidConfig  = -32003,   // the .mtxcfg was refused
 };
 
+// What a method produced. Errors are tagged rather than inferred: the first
+// version distinguished them by looking for "code" and "message" keys in the
+// result, which quietly makes those two names unusable by any future method
+// and turns a legitimate result carrying them into a failure the caller never
+// asked for.
+struct DispatchResult {
+  QJsonObject value;
+  bool        isError{};
+
+  static DispatchResult ok(QJsonObject const &value = {})  { return { value, false }; }
+  static DispatchResult error(RpcError code, QString const &message);
+};
+
 class Server {
 public:
   explicit Server(Session &session);
@@ -72,7 +85,7 @@ private:
   Session &m_session;
   bool     m_shutdown{};
 
-  QJsonObject dispatch(QString const &method, QJsonObject const &params);
+  DispatchResult dispatch(QString const &method, QJsonObject const &params);
 };
 
 }
