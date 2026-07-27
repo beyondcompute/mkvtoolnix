@@ -102,7 +102,12 @@ def base_env(kase, tmp_dir)
     # a queue write into the developer's real MKVToolNix directory.
     "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
     "MTXCORE_TEST_MODE"          => "1",
-    "HOME"                       => tmp_dir,
+    # HOME is deliberately NOT overridden. Qt builds its test-mode paths from
+    # the home directory, so pointing HOME elsewhere puts the identification
+    # cache back in the user's real one -- the opposite of what setting it
+    # looks like it does. This suite did override it, and had been writing into
+    # ~/Library/Caches/bunkus.org/mkvtoolnix-gui for as long as it existed. The
+    # core now refuses to start when the relocation did not take.
   }
 end
 

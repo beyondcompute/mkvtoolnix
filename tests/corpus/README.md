@@ -161,6 +161,15 @@ lands in whatever `MKVTOOLNIX_GUI_CONFIG_FILE` names. Each run therefore gets a
 lets a run mutate its own input. That had already happened: a queue ordering
 from a development run was committed into `profiles/default.ini`.
 
+**Do not override `HOME`.** It looks like belt and braces and is the opposite:
+Qt builds its test-mode paths from the home directory, so pointing `HOME` at a
+scratch directory puts the identification cache back in the user's real one.
+Every suite here did override it, and had been writing into
+`~/Library/Caches/bunkus.org/mkvtoolnix-gui` for as long as they existed --
+silently, because nothing reports where a cache went. The core now refuses to
+start when `MTXCORE_TEST_MODE` is set and the relocation did not take, so this
+mistake fails loudly instead.
+
 Each was added after the corresponding leak was observed. The job queue one is
 the sharpest lesson: with only `CONFIG_FILE` set, queueing a job writes into
 `~/Library/Preferences/bunkus.org/mkvtoolnix-gui/jobQueue` — the directory the

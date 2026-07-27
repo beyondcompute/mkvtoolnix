@@ -95,6 +95,22 @@ main(int argc,
   QCoreApplication::setOrganizationDomain(Q("bunkus.org"));
   QCoreApplication::setApplicationName(   Q("mkvtoolnix-gui"));
 
+  // Verify the relocation took, rather than trusting that asking for it was
+  // enough -- and after the organisation and application names are set, since
+  // the cache path is built from them.
+  if (!qgetenv("MTXCORE_TEST_MODE").isEmpty()) {
+    auto cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+
+    if (!cacheDir.contains(Q(".qttest"))) {
+      std::fprintf(stderr,
+                   "mkvtoolnix-core: MTXCORE_TEST_MODE is set but the cache location was not\n"
+                   "relocated -- it is still %s.\n"
+                   "Refusing to run rather than write into the user's real cache.\n",
+                   to_utf8(cacheDir).c_str());
+      return 2;
+    }
+  }
+
   auto args = QCoreApplication::arguments();
 
   // Skip the parts of Settings::load() that need a live QApplication. This has

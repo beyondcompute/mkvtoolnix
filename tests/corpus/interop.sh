@@ -34,7 +34,9 @@ w = wave.open(sys.argv[1], "wb"); w.setnchannels(2); w.setsampwidth(2); w.setfra
 w.writeframes(b"\x00\x00\x00\x00" * 4800); w.close()
 PY
 
-export MTXCORE_TEST_MODE=1 HOME="$WORK"
+# HOME is deliberately not overridden: Qt builds its test-mode paths from it,
+# so relocating HOME puts the identification cache back in the real one.
+export MTXCORE_TEST_MODE=1
 export MKVTOOLNIX_GUI_STATE_DIR="$WORK/state" MKVTOOLNIX_GUI_CONFIG_FILE="$WORK/state/gui.ini"
 
 "$CORE" build "$WORK/job.mtxcfg" "$WORK/Clip.eng.wav" "$WORK/Clip.ger.srt" > /dev/null 2>&1

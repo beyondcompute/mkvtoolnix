@@ -52,7 +52,12 @@ def run(bin, tmp_dir, *argv)
     "MKVTOOLNIX_GUI_CONFIG_FILE" => profile_copy("default.ini", tmp_dir),
     "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
     "MTXCORE_TEST_MODE"          => "1",
-    "HOME"                       => tmp_dir,
+    # HOME is deliberately NOT overridden. Qt builds its test-mode paths from
+    # the home directory, so pointing HOME elsewhere puts the identification
+    # cache back in the user's real one -- the opposite of what setting it
+    # looks like it does. This suite did override it, and had been writing into
+    # ~/Library/Caches/bunkus.org/mkvtoolnix-gui for as long as it existed. The
+    # core now refuses to start when the relocation did not take.
   }
   _, stderr, status = Open3.capture3(env, bin, *argv)
   abort "#{File.basename(bin)} #{argv.first} failed:\n#{stderr}" unless status.success?
@@ -71,7 +76,12 @@ def verdict(bin, tmp_dir, config, target, tracks)
     "MKVTOOLNIX_GUI_CONFIG_FILE" => profile_copy("default.ini", tmp_dir),
     "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
     "MTXCORE_TEST_MODE"          => "1",
-    "HOME"                       => tmp_dir,
+    # HOME is deliberately NOT overridden. Qt builds its test-mode paths from
+    # the home directory, so pointing HOME elsewhere puts the identification
+    # cache back in the user's real one -- the opposite of what setting it
+    # looks like it does. This suite did override it, and had been writing into
+    # ~/Library/Caches/bunkus.org/mkvtoolnix-gui for as long as it existed. The
+    # core now refuses to start when the relocation did not take.
   }
   stdout, stderr, status = Open3.capture3(env, bin, "candrop", config, target, *tracks)
   abort "#{File.basename(bin)} candrop failed:\n#{stderr}" unless status.success?
@@ -246,8 +256,7 @@ Dir.mktmpdir("mtx-job-") do |tmp_dir|
       "MKVTOOLNIX_GUI_CONFIG_FILE" => profile_copy("default.ini", tmp_dir),
       "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
       "MTXCORE_TEST_MODE"          => "1",
-      "HOME"                       => tmp_dir,
-    }
+      }
     stdout, _, _ = Open3.capture3(env, HARNESS, "loadjob", job_file)
     verdict      = stdout.lines.grep(/^(loaded|rejected)/).first.to_s.strip
 
