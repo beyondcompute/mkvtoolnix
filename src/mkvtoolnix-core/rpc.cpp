@@ -11,7 +11,9 @@
 #include "common/qt.h"
 #include "common/version.h"
 #include "mkvtoolnix-core/destination.h"
+#include "mkvtoolnix-core/drop_rules.h"
 #include "mkvtoolnix-core/file_adder.h"
+#include "mkvtoolnix-core/file_mover.h"
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-core/mux_runner.h"
@@ -378,6 +380,48 @@ Server::dispatch(QString const &method,
     result[Q("key")]   = key;
     result[Q("value")] = value;
     return result;
+  }
+
+  if (method == Q("merge.canDrop")) {
+    // A query, not an attempt. A front-end asks before offering the move, so
+    // it can grey the option out rather than let a user try and be refused --
+    // which is the whole reason drop_rules returns a reason instead of a bool.
+    QList<Merge::Track *> selected;
+    for (auto const &id : stringList(params[Q("tracks")])) {
+      auto track = m_session.track(id);
+      if (!track)
+        return errorObject(RpcError::UnknownObject, Q("no such track: %1").arg(id));
+      selected << track;
+    }
+
+    // An absent or empty target means the root: "make these top-level".
+    Merge::Track *target = nullptr;
+    auto targetId        = params[Q("target")].toString();
+    if (!targetId.isEmpty() && (targetId != Q("root"))) {
+      target = m_session.track(targetId);
+      if (!target)
+        return errorObject(RpcError::UnknownObject, Q("no such track: %1").arg(targetId));
+    }
+
+    auto verdict         = canDropTracks(selected, target);
+    result[Q("allowed")] = verdict.allowed();
+    result[Q("reason")]  = verdict.slug();
+    result[Q("message")] = verdict.describe();
+    return result;
+  }
+
+  if (method == Q("merge.moveFiles")) {
+    QList<Merge::SourceFile *> files;
+    for (auto const &id : stringList(params[Q("ids")])) {
+      auto file = m_session.file(id);
+      if (!file)
+        return errorObject(RpcError::UnknownObject, Q("no such file: %1").arg(id));
+      files << file;
+    }
+
+    moveFilesUpOrDown(*m_session.config, files, params[Q("direction")].toString() == Q("up"));
+    m_session.refreshIds();
+    return stateObject(m_session);
   }
 
   if (method == Q("merge.run")) {

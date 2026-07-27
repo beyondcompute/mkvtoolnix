@@ -285,6 +285,36 @@ scenario "setCopy reports the value applied, not the value asked for" do |c, tmp
   expect(applied == false, "including a child of an excluded parent must report false, got #{applied.inspect}")
 end
 
+scenario "canDrop is a query, and says why" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  appended = state["tracks"].find { |t| t["appended"] }
+  expect(appended, "fixture needs an appended track")
+
+  # Moving an appended track to the top level is refused, and the reason is a
+  # slug a front-end can branch on rather than English it would have to parse.
+  verdict = c.result("merge.canDrop", "tracks" => [ appended["id"] ], "target" => "root")
+  expect(verdict["allowed"] == false, "an appended track cannot go to the root")
+  expect(verdict["reason"] == "appended-needs-a-target",
+         "expected a stable slug, got #{verdict['reason'].inspect}")
+  expect(verdict["message"] != verdict["reason"], "message should be prose, distinct from the slug")
+
+  # Asking must not change anything -- that is what makes it a query.
+  expect(c.result("merge.state")["tracks"] == state["tracks"], "canDrop modified the configuration")
+end
+
+scenario "moving files reorders them and keeps their ids" do |c, tmp_dir|
+  before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  expect(before["files"].size >= 2, "fixture needs two files")
+
+  ids_before = before["files"].map { |f| f["id"] }
+  after = c.result("merge.moveFiles", "ids" => [ ids_before[1] ], "direction" => "up")
+  ids_after = after["files"].map { |f| f["id"] }
+
+  expect(ids_after != ids_before, "expected the order to change")
+  expect(ids_after.sort == ids_before.sort, "moving must not mint or drop ids: #{ids_after.inspect}")
+  expect(ids_after.first == ids_before[1], "the moved file should now be first")
+end
+
 # A mux is faked the way the corpus fakes one: a copy of fake-mkvmerge in the
 # working directory beats the real binary to Settings::exeWithPath(), and
 # MTXCORE_FAKE_MUX_SCRIPT names the output to replay. Provoking a real warning

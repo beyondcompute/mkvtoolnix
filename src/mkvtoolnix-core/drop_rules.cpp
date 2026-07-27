@@ -24,6 +24,25 @@ DropVerdict::describe()
   return Q("unknown");
 }
 
+QString
+DropVerdict::slug()
+  const {
+  switch (reason) {
+    case Reason::Allowed:                    return Q("allowed");
+    case Reason::NothingSelected:            return Q("nothing-selected");
+    case Reason::NonRegularSelected:         return Q("non-regular-selected");
+    case Reason::MixedAppendedAndTopLevel:   return Q("mixed-appended-and-top-level");
+    case Reason::AppendedToDifferentParents: return Q("appended-to-different-parents");
+    case Reason::AppendedOfDifferentTypes:   return Q("appended-of-different-types");
+    case Reason::TargetIsAppended:           return Q("target-is-appended");
+    case Reason::TypeMismatch:               return Q("type-mismatch");
+    case Reason::AppendedNeedsATarget:       return Q("appended-needs-a-target");
+    case Reason::TopLevelNeedsTheRoot:       return Q("top-level-needs-the-root");
+  }
+
+  return Q("unknown");
+}
+
 DropVerdict
 canDropTracks(QList<Merge::Track *> const &selected,
               Merge::Track *target) {

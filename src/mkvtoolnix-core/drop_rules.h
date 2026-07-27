@@ -42,7 +42,14 @@ struct DropVerdict {
   Reason reason{Reason::Allowed};
 
   bool allowed() const { return Reason::Allowed == reason; }
+
+  // Prose, for showing a user.
   QString describe() const;
+
+  // A stable slug, for a front-end that wants to branch on the reason or
+  // translate it itself. Kept separate from describe() so the wording can be
+  // improved without breaking anything that reads it.
+  QString slug() const;
 };
 
 // target == nullptr means the root, i.e. "make these top-level".
