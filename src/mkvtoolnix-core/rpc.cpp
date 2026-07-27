@@ -1,5 +1,6 @@
 #include "common/common_pch.h"
 
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -66,6 +67,20 @@ describeTrack(Session const &session,
   if (track.m_appendedTo)
     object[Q("appendedTo")] = session.idFor(track.m_appendedTo);
 
+  // The identification output, verbatim: pixel_dimensions, audio_channels,
+  // audio_sampling_frequency, and whatever else mkvmerge reported. Without it
+  // two audio tracks are indistinguishable in a list.
+  //
+  // Raw rather than pre-formatted on purpose. TrackModel::summarizeProperties()
+  // renders these as "48000 Hz, 6 channels" for the GUI, but that is
+  // presentation, not a merge rule -- a terminal wants "48k 5.1" and something
+  // else wants it translated. Sending numbers duplicates no logic; sending
+  // sentences would decide the layout for every front-end at once.
+  QJsonObject properties;
+  for (auto it = track.m_properties.begin(); it != track.m_properties.end(); ++it)
+    properties[it.key()] = QJsonValue::fromVariant(it.value());
+  object[Q("properties")] = properties;
+
   return object;
 }
 
@@ -79,6 +94,18 @@ describeFile(Session const &session,
   object[Q("fileName")]  = file.m_fileName;
   object[Q("container")] = file.container();
   object[Q("appended")]  = appended;
+
+  // From the filesystem, because mkvmerge does not report it. Per-track byte
+  // sizes are not available at all unless the source carries statistics tags,
+  // in which case they turn up in the track properties as tag_number_of_bytes.
+  QFileInfo info{file.m_fileName};
+  if (info.exists())
+    object[Q("size")] = static_cast<qint64>(info.size());
+
+  QJsonObject properties;
+  for (auto it = file.m_properties.begin(); it != file.m_properties.end(); ++it)
+    properties[it.key()] = QJsonValue::fromVariant(it.value());
+  object[Q("properties")] = properties;
 
   return object;
 }

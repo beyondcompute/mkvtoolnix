@@ -184,6 +184,27 @@ def fixture(tmp_dir, name)
   target
 end
 
+# Canned identification, the way the corpus does it: fake-mkvmerge reads
+# <case dir>/identify/<basename>.json, and MTXCORE_FAKE_CASE_DIR points at the
+# scratch directory.
+def with_fake_identify(tmp_dir, basename, extra = {})
+  FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), File.join(tmp_dir, "mkvmerge"))
+  FileUtils.chmod(0o755, File.join(tmp_dir, "mkvmerge"))
+  FileUtils.mkdir_p(File.join(tmp_dir, "identify"))
+
+  document = {
+    "attachments" => [], "chapters" => [], "errors" => [], "warnings" => [],
+    "global_tags" => [], "track_tags" => [], "identification_format_version" => 20,
+    "file_name" => basename,
+    "container" => { "recognized" => true, "supported" => true, "type" => "Matroska",
+                     "properties" => { "container_type" => 17 } },
+    "tracks" => [],
+  }.merge(extra)
+
+  File.write(File.join(tmp_dir, "identify", "#{basename}.json"), JSON.generate(document))
+  FileUtils.touch(File.join(tmp_dir, basename))
+end
+
 puts "rpc: #{CORE}"
 
 scenario "hello announces a protocol version and capabilities" do |c|
@@ -389,6 +410,33 @@ scenario "setCopy reports the value applied, not the value asked for" do |c, tmp
   expect(applied == false, "including a child of an excluded parent must report false, got #{applied.inspect}")
 end
 
+scenario "state carries enough detail to tell two tracks apart" do |c, tmp_dir|
+  with_fake_identify(tmp_dir, "Feature.mkv",
+                     "tracks" => [
+                       { "codec" => "AC-3", "id" => 0, "type" => "audio",
+                         "properties" => { "language" => "eng", "number" => 1,
+                                           "audio_channels" => 6, "audio_sampling_frequency" => 48_000 } },
+                       { "codec" => "AC-3", "id" => 1, "type" => "audio",
+                         "properties" => { "language" => "eng", "number" => 2,
+                                           "audio_channels" => 2, "audio_sampling_frequency" => 48_000 } },
+                     ])
+
+  state = c.result("merge.addFiles", "paths" => [ File.join(tmp_dir, "Feature.mkv") ])
+
+  # Two English AC-3 tracks. Without the identification properties they are
+  # indistinguishable in a list, and choosing between them is guesswork.
+  first, second = state["tracks"]
+  expect(first["properties"]["audio_channels"] == 6, "expected 6 channels on the first track")
+  expect(second["properties"]["audio_channels"] == 2, "expected 2 channels on the second")
+
+  # Raw values, not rendered sentences: formatting belongs to the front-end.
+  expect(first["properties"]["audio_sampling_frequency"] == 48_000,
+         "the sampling frequency should arrive as a number")
+
+  # mkvmerge reports no per-file size, so the core reads it off the filesystem.
+  expect(state["files"].first["size"].is_a?(Integer), "expected a file size in bytes")
+end
+
 scenario "identify.file inspects without adding" do |c, tmp_dir|
   FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), File.join(tmp_dir, "mkvmerge"))
   FileUtils.chmod(0o755, File.join(tmp_dir, "mkvmerge"))
@@ -548,27 +596,6 @@ end
 # MTXCORE_FAKE_MUX_SCRIPT names the output to replay. Provoking a real warning
 # or a real failure on demand is awkward; the contract under test is the #GUI#
 # protocol and the exit code, not whatever produced them.
-# Canned identification, the way the corpus does it: fake-mkvmerge reads
-# <case dir>/identify/<basename>.json, and MTXCORE_FAKE_CASE_DIR points at the
-# scratch directory.
-def with_fake_identify(tmp_dir, basename, extra = {})
-  FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), File.join(tmp_dir, "mkvmerge"))
-  FileUtils.chmod(0o755, File.join(tmp_dir, "mkvmerge"))
-  FileUtils.mkdir_p(File.join(tmp_dir, "identify"))
-
-  document = {
-    "attachments" => [], "chapters" => [], "errors" => [], "warnings" => [],
-    "global_tags" => [], "track_tags" => [], "identification_format_version" => 20,
-    "file_name" => basename,
-    "container" => { "recognized" => true, "supported" => true, "type" => "Matroska",
-                     "properties" => { "container_type" => 17 } },
-    "tracks" => [],
-  }.merge(extra)
-
-  File.write(File.join(tmp_dir, "identify", "#{basename}.json"), JSON.generate(document))
-  FileUtils.touch(File.join(tmp_dir, basename))
-end
-
 def with_fake_mux(tmp_dir, script)
   FileUtils.cp(File.join(CORPUS_DIR, "fake-mkvmerge"), File.join(tmp_dir, "mkvmerge"))
   FileUtils.chmod(0o755, File.join(tmp_dir, "mkvmerge"))
