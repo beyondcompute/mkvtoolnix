@@ -36,6 +36,7 @@
 #include "mkvtoolnix-core/session.h"
 #include "mkvtoolnix-core/state.h"
 #include "mkvtoolnix-core/tab_policy.h"
+#include "mkvtoolnix-core/track_mover.h"
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
@@ -136,6 +137,7 @@ main(int argc,
                  "       %s roundtrip <file.mtxcfg>\n"
                  "       %s remove    <in.mtxcfg> <out.mtxcfg> <index>...\n"
                  "       %s move      <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
+                 "       %s movetracks <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
                  "       %s candrop   <in.mtxcfg> <target> <track>...\n"
                  "       %s muxthis   <in.mtxcfg> <out.mtxcfg> <track> yes|no\n"
                  "       %s preflight <in.mtxcfg> [<out.mtxcfg>]\n"
@@ -149,7 +151,7 @@ main(int argc,
                  "       %s set       <in.mtxcfg> <out.mtxcfg> <key> <value>\n"
                  "       %s serve\n",
                  argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
-                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -423,6 +425,33 @@ main(int argc,
       auto verdict = Core::canDropTracks(selected, resolveTrack(*config, args[3]));
 
       std::printf("%s: %s\n", verdict.allowed() ? "allowed" : "denied", to_utf8(verdict.describe()).c_str());
+      return 0;
+    }
+
+    if (command == Q("movetracks")) {
+      if (args.size() < 6) {
+        std::fprintf(stderr, "error: movetracks needs an output file, a direction and at least one index\n");
+        return 2;
+      }
+
+      auto up = args[4] == Q("up");
+      QList<Merge::Track *> toMove;
+
+      for (auto idx = 5; idx < args.size(); ++idx) {
+        auto track = resolveTrack(*config, args[idx]);
+
+        if (!track) {
+          std::fprintf(stderr, "error: cannot resolve track %s\n", to_utf8(args[idx]).c_str());
+          return 1;
+        }
+
+        toMove << track;
+      }
+
+      Core::moveTracksUpOrDown(*config, toMove, up);
+      config->save(args[3]);
+
+      std::printf("moved %d track(s) %s\n", static_cast<int>(toMove.size()), up ? "up" : "down");
       return 0;
     }
 

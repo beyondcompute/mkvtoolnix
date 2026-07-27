@@ -21,6 +21,7 @@
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/rpc.h"
 #include "mkvtoolnix-core/tab_policy.h"
+#include "mkvtoolnix-core/track_mover.h"
 #include "mkvtoolnix-core/track_props.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
@@ -562,6 +563,24 @@ Server::dispatch(QString const &method,
     }
 
     moveFilesUpOrDown(*m_session.config, files, params[Q("direction")].toString() == Q("up"));
+    m_session.refreshIds();
+    return DispatchResult::ok(stateObject(m_session));
+  }
+
+  if (method == Q("merge.moveTracks")) {
+    QList<Merge::Track *> tracks;
+
+    for (auto const &id : stringList(params[Q("tracks")])) {
+      auto track = m_session.track(id);
+      if (!track)
+        return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
+      tracks << track;
+    }
+
+    if (tracks.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveTracks needs tracks"));
+
+    moveTracksUpOrDown(*m_session.config, tracks, params[Q("direction")].toString() == Q("up"));
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }

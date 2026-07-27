@@ -160,6 +160,37 @@ SCENARIOS = [
   [ "move a sequence parent down",      %w{Clip.001.wav Clip.002.wav Zed.ger.srt}, [ %w{move down 0} ] ],
   [ "move then remove",                 %w{A.ger.srt B.eng.wav C.eng.wav},      [ %w{move down 0}, %w{remove 0} ] ],
 
+  # Track reordering. This is what becomes --track-order, and it is a separate
+  # implementation from file moving: the bands are a track's position among its
+  # parent's appended tracks, and migration between parents is restricted to
+  # parents of the same type.
+  [ "move a track up",                   %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks up 2} ] ],
+  [ "move a track down",                 %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks down 0} ] ],
+  [ "move the first track up (blocked)", %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks up 0} ] ],
+  [ "move the last track down (blocked)",%w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks down 2} ] ],
+  [ "move two tracks up",                %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks up 1 2} ] ],
+  [ "move two tracks up from the top",   %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks up 0 1} ] ],
+  [ "move all tracks down",              %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks down 0 1 2} ] ],
+  [ "move tracks listed high-to-low",    %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks up 2 1} ] ],
+  [ "move a track then a file",          %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{movetracks down 0}, %w{move up 2} ] ],
+
+  # Cross-parent migration. An appended track pushed off the end of its parent's
+  # list moves to the adjacent parent -- but only to one of the same type. Two
+  # sequences give two top-level tracks that each own an appended one, which is
+  # the only shape where that path runs at all; without it the type restriction
+  # is unreachable and a test cannot see whether it exists.
+  [ "appended audio track up, into the parent above",
+    %w{Clip.001.wav Clip.002.wav Song.001.wav Song.002.wav}, [ %w{movetracks up 1.0} ] ],
+  [ "appended audio track down, into the parent below",
+    %w{Clip.001.wav Clip.002.wav Song.001.wav Song.002.wav}, [ %w{movetracks down 0.0} ] ],
+
+  # The type restriction itself: a subtitle track cannot migrate into an audio
+  # parent, so it stays where it is.
+  [ "appended subtitle track cannot migrate into an audio parent",
+    %w{Clip.001.wav Clip.002.wav Sub.001.srt Sub.002.srt}, [ %w{movetracks up 1.0} ] ],
+  [ "appended track within its own parent",
+    %w{Clip.001.wav Clip.002.wav Clip.003.wav}, [ %w{movetracks down 0.0} ] ],
+
   # Selection order. sortSourceFiles() reorders the selection before moving, so
   # a descending selection is the only thing that notices whether it happened.
   [ "move two files up, listed high-to-low", %w{A.ger.srt B.eng.wav C.eng.wav}, [ %w{move up 2 1} ] ],

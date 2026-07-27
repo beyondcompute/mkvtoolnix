@@ -156,12 +156,13 @@ main(int argc,
 
   auto args = QCoreApplication::arguments();
 
-  if (((args.size() < 4) && (args[1] != Q("loadjob"))) || !mtx::included_in(args[1], Q("build"), Q("remove"), Q("move"), Q("candrop"), Q("loadjob"))) {
+  if (((args.size() < 4) && (args[1] != Q("loadjob"))) || !mtx::included_in(args[1], Q("build"), Q("remove"), Q("move"), Q("movetracks"), Q("candrop"), Q("loadjob"))) {
     std::fprintf(stderr,
                  "usage: %s build  <out.mtxcfg> <input>...\n"
                  "       %s remove <in.mtxcfg> <out.mtxcfg> <index>...\n"
-                 "       %s move   <in.mtxcfg> <out.mtxcfg> up|down <index>...\n",
-                 argv[0], argv[0], argv[0]);
+                 "       %s move   <in.mtxcfg> <out.mtxcfg> up|down <index>...\n"
+                 "       %s movetracks <in.mtxcfg> <out.mtxcfg> up|down <index>...\n",
+                 argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
 
@@ -274,6 +275,28 @@ main(int argc,
       }
 
       filesModel.moveSourceFilesUpOrDown(toMove, up);
+      config->save(args[3]);
+
+      std::printf("wrote %s\n", to_utf8(args[3]).c_str());
+      return 0;
+    }
+
+    if (command == Q("movetracks")) {
+      auto up = args[4] == Q("up");
+      QList<Merge::Track *> toMove;
+
+      for (auto idx = 5; idx < args.size(); ++idx) {
+        auto track = resolveTrack(*config, args[idx]);
+
+        if (!track) {
+          std::fprintf(stderr, "error: cannot resolve track %s\n", to_utf8(args[idx]).c_str());
+          return 1;
+        }
+
+        toMove << track;
+      }
+
+      tracksModel.moveTracksUpOrDown(toMove, up);
       config->save(args[3]);
 
       std::printf("wrote %s\n", to_utf8(args[3]).c_str());
