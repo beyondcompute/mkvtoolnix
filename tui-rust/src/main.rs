@@ -68,6 +68,12 @@ struct Options {
     /// at without running the app.
     #[arg(long, default_value_t = 0)]
     cursor: usize,
+
+    /// Print the table and then every track's details in full, and exit.
+    /// For judging what the panes should contain, which needs all of them
+    /// rather than one frame's worth.
+    #[arg(long)]
+    inspect: bool,
 }
 
 fn main() -> std::process::ExitCode {
@@ -141,6 +147,14 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, String> {
+    // An explicit choice beats the guess, and the guess is wrong on any terminal
+    // that does not set COLORFGBG -- which is most of them.
+    let mode = options
+        .theme
+        .as_deref()
+        .and_then(theme::Mode::parse)
+        .unwrap_or_else(theme::detect);
+
     let binary = options.core.clone().unwrap_or_else(default_core_path);
 
     if !binary.is_file() {
@@ -187,20 +201,19 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         serde_json::from_value(reply).map_err(|e| format!("could not read the state: {e}"))?
     };
 
+    if options.inspect {
+        let text = preview::inspect(&state, &Layout::default(), width, mode);
+        client.shutdown();
+        let _ = std::fs::remove_dir_all(&scratch);
+        return Ok(Some(text));
+    }
+
     if options.once {
         let frame = preview::render_state(&state, &Layout::default(), width, height, options.cursor.min(state.tracks.len().saturating_sub(1)));
         client.shutdown();
         let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(frame));
     }
-
-    // An explicit choice beats the guess, and the guess is wrong on any terminal
-    // that does not set COLORFGBG -- which is most of them.
-    let mode = options
-        .theme
-        .as_deref()
-        .and_then(theme::Mode::parse)
-        .unwrap_or_else(theme::detect);
 
     let outcome = interactive(client, state, mode);
     let _ = std::fs::remove_dir_all(&scratch);

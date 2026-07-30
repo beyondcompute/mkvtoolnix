@@ -130,6 +130,30 @@ fn render_view(
     terminal.backend().buffer().clone()
 }
 
+/// Every track's details at once, unclipped.
+///
+/// `--once` shows one frame, so it shows one track's pane and only as much of it
+/// as fits. Judging what the pane should contain needs all of them and all of
+/// each -- which is a different question from what a frame looks like, and gets
+/// a different tool rather than a taller frame.
+pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::Mode) -> String {
+    let theme = Theme::of(mode);
+    let pane = layout.editor_width.saturating_sub(2).max(20);
+    let mut out = vec![render_to_text(state, layout, width, 6 + state.tracks.len() as u16)];
+
+    for (index, track) in state.tracks.iter().enumerate() {
+        let heading = format!("── {index}: {} ", state.describe_track(track));
+        out.push(format!("\n{heading}{}", "─".repeat((pane as usize).saturating_sub(heading.chars().count()))));
+
+        for line in ui::editor::lines_for(state, layout, &theme, index, 1, pane) {
+            let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
+            out.push(text.trim_end().to_owned());
+        }
+    }
+
+    out.join("\n")
+}
+
 /// A state with enough shape to judge a layout by: a file with an appended one,
 /// several tracks of different types, an excluded track, and two audio tracks
 /// that differ only in their channel count -- the case the detail column exists
