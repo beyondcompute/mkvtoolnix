@@ -1,0 +1,20 @@
+╭ Files (3) ───────────────────────────────────────────────╮
+│Show.S01E01.part1.mkv                 Matroska     2.3 GiB│
+│  + Show.S01E01.part2.mkv             Matroska     1.8 GiB│
+│commentary.eng.ac3                    AC-3         176 MiB│
+╰──────────────────────────────────────────────────────────╯
+╭ Tracks (8) ──────────────────────────────────────────────╮
+│[x] video       AVC/H.264/MPE… und     D                  │
+│[x]   ↳video    AVC/H.264/MPE… und                        │
+│[x] audio       AC-3           en      D   Surround       │
+│[x] audio       AC-3           en          Stereo         │
+│[ ] audio       AC-3           en          Director's com…│
+╰──────────────────────────────────────────────────────────╯
+╭ Properties ──────────────────────────────────────────────╮
+│Type       video                                          │
+│Codec      AVC/H.264/MPEG-4p10                            │
+│Language   und                                            │
+│Name                                                      │
+│Copy       yes                                            │
+╰──────────────────────────────────────────────────────────╯
+ ↑↓ move  tab pane  space copy  ⌥↑↓ reorder  q quit

@@ -1,0 +1,18 @@
+ Files (3)
+Show.S01E01.part1.mkv                                                           Matroska     2.3 GiB
+  + Show.S01E01.part2.mkv                                                       Matroska     1.8 GiB
+commentary.eng.ac3                                                              AC-3         176 MiB
+ Tracks (8)                                                        Properties
+[x] video       AVC/H.264/MPE… und     D   1920x1080              Type       video
+[x]   ↳video    AVC/H.264/MPE… und         1920x1080              Codec      AVC/H.264/MPEG-4p10
+[x] audio       AC-3           en      D   5.1 48k     Surround   Language   und
+[x] audio       AC-3           en          stereo 48k  Stereo     Name
+[ ] audio       AC-3           en          stereo 48k  Director's…Copy       yes
+[x] subtitles   SubRip/SRT     en                                 Flags      default
+[x] subtitles   SubRip/SRT     de       F!             Forced
+[x] chapters                                                      Detail     1920x1080
+
+
+
+
+ ↑↓ move  tab pane  space copy  ⌥↑↓ reorder  enter edit  q quit  → Show.S01E01.mkv

@@ -1,0 +1,302 @@
+//! The shape of what the core sends back.
+//!
+//! Plain data with no behaviour beyond formatting for display. In particular
+//! there is nothing here that *decides* anything about a configuration — no
+//! "can this track be copied", no "what should the destination be". Those are
+//! merge rules and they live in the core; see the crate README.
+//!
+//! Deserialisation is permissive on purpose: unknown fields are ignored so that
+//! a core which grows a field does not break an older front-end. The tests pin
+//! the fields this crate actually reads.
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct State {
+    #[serde(default)]
+    pub global: Global,
+    #[serde(default)]
+    pub files: Vec<File>,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+}
+
+// These structs mirror what the core sends. Completeness is the point -- a
+// field is here because the protocol has it, not because a pane reads it yet --
+// so unread fields are expected until the panes that want them exist.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Global {
+    #[serde(default)]
+    pub destination: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub webm: bool,
+    #[serde(default)]
+    pub splitting: bool,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct File {
+    pub id: String,
+    #[serde(rename = "fileName", default)]
+    pub file_name: String,
+    #[serde(default)]
+    pub container: String,
+    #[serde(default)]
+    pub appended: bool,
+    /// Absent when the file is gone from disk, so this is an Option rather than
+    /// a 0 that would render as a real size.
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub properties: serde_json::Map<String, serde_json::Value>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Track {
+    pub id: String,
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub codec: String,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub copy: bool,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub default: bool,
+    #[serde(default)]
+    pub forced: bool,
+    #[serde(default)]
+    pub appended: bool,
+    #[serde(rename = "appendedTo", default)]
+    pub appended_to: Option<String>,
+    /// The identification output verbatim: pixel_dimensions, audio_channels and
+    /// so on. Sent raw by the core precisely so each front-end can format it to
+    /// fit; see `detail()`.
+    #[serde(default)]
+    pub properties: serde_json::Map<String, serde_json::Value>,
+}
+
+impl File {
+    pub fn base_name(&self) -> &str {
+        self.file_name.rsplit('/').next().unwrap_or(&self.file_name)
+    }
+
+    /// A size, or an empty string when the file is not on disk.
+    pub fn human_size(&self) -> String {
+        match self.size {
+            None => String::new(),
+            Some(bytes) => human_bytes(bytes),
+        }
+    }
+}
+
+impl Track {
+    /// Flags as three fixed positions: default, forced, and disabled.
+    ///
+    /// Written as glyphs rather than words because "default,forced" needs
+    /// fourteen columns, which is enough that a narrow table drops the column
+    /// entirely -- and then a disabled track becomes invisible. Three columns
+    /// always fit, so this information is never the thing that gets cut.
+    ///
+    /// Positions are fixed and absent flags are blank, so the letters line up
+    /// down the column and can be read without checking each row.
+    pub fn flag_glyphs(&self) -> String {
+        format!(
+            "{}{}{}",
+            if self.default { "D" } else { " " },
+            if self.forced { "F" } else { " " },
+            // The odd one out: it is *absence* that matters, because a disabled
+            // track is unusual and easy to miss.
+            if self.enabled { " " } else { "!" },
+        )
+    }
+
+    /// The same flags spelled out, for the editor, where there is room and no
+    /// legend to remember.
+    pub fn flag_words(&self) -> String {
+        let mut flags = Vec::new();
+        if self.default {
+            flags.push("default");
+        }
+        if self.forced {
+            flags.push("forced");
+        }
+        if !self.enabled {
+            flags.push("disabled");
+        }
+        flags.join(", ")
+    }
+
+    /// What distinguishes this track from another of the same type and codec.
+    ///
+    /// Formatted here rather than by the core, which sends raw numbers. The
+    /// GUI renders the same values as "48000 Hz, 6 channels"; a terminal column
+    /// cannot spare the width, so this is terser. That difference is exactly
+    /// why the core does not decide it.
+    pub fn detail(&self) -> String {
+        let mut parts = Vec::new();
+
+        if let Some(dimensions) = self.properties.get("pixel_dimensions").and_then(|v| v.as_str()) {
+            parts.push(dimensions.to_owned());
+        }
+
+        if let Some(channels) = self.properties.get("audio_channels").and_then(serde_json::Value::as_u64) {
+            // 6 channels is "5.1" to anyone who works with video, and two
+            // characters shorter.
+            parts.push(match channels {
+                1 => "mono".to_owned(),
+                2 => "stereo".to_owned(),
+                6 => "5.1".to_owned(),
+                8 => "7.1".to_owned(),
+                other => format!("{other}ch"),
+            });
+        }
+
+        if let Some(rate) = self.properties.get("audio_sampling_frequency").and_then(serde_json::Value::as_u64) {
+            parts.push(if rate % 1000 == 0 {
+                format!("{}k", rate / 1000)
+            } else {
+                format!("{rate}")
+            });
+        }
+
+        parts.join(" ")
+    }
+}
+
+/// Sizes for people, not for arithmetic. Binary units, since that is what a
+/// file manager shows and what a user will be comparing against.
+pub fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+
+    if unit == 0 {
+        format!("{bytes} B")
+    } else if value >= 100.0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track_from(json: &str) -> Track {
+        serde_json::from_str(json).expect("the fixture should deserialise")
+    }
+
+    #[test]
+    fn a_state_from_the_core_deserialises() {
+        // Shaped exactly as merge.state replies, including fields this crate
+        // does not read, which must be ignored rather than rejected.
+        let state: State = serde_json::from_str(
+            r#"{
+              "global": {"destination":"/tmp/out.mkv","title":"T","webm":false,"splitting":false},
+              "files": [{"id":"f0","fileName":"/tmp/a.mkv","container":"Matroska","appended":false,
+                         "size":1048576,"properties":{"duration":1000000000}}],
+              "tracks": [{"id":"t0","type":"audio","codec":"AC-3","language":"en","name":"Main",
+                          "copy":true,"enabled":true,"default":true,"forced":false,"appended":false,
+                          "properties":{"audio_channels":6},
+                          "somethingTheCoreAddedLater":42}]
+            }"#,
+        )
+        .expect("should deserialise");
+
+        assert_eq!(state.files[0].base_name(), "a.mkv");
+        assert_eq!(state.files[0].human_size(), "1.0 MiB");
+        assert_eq!(state.tracks[0].detail(), "5.1");
+    }
+
+    #[test]
+    fn detail_distinguishes_tracks_a_codec_column_cannot() {
+        // The case this exists for: two English AC-3 tracks.
+        let surround = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":6,"audio_sampling_frequency":48000}}"#);
+        let stereo = track_from(r#"{"id":"t1","type":"audio","properties":{"audio_channels":2,"audio_sampling_frequency":48000}}"#);
+
+        assert_eq!(surround.detail(), "5.1 48k");
+        assert_eq!(stereo.detail(), "stereo 48k");
+        assert_ne!(surround.detail(), stereo.detail(), "the whole point");
+    }
+
+    #[test]
+    fn video_detail_is_the_resolution() {
+        let track = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080"}}"#);
+        assert_eq!(track.detail(), "1920x1080");
+    }
+
+    #[test]
+    fn a_track_with_no_properties_has_no_detail() {
+        // Chapters and tags carry none, and an empty column is correct there.
+        assert_eq!(track_from(r#"{"id":"t0","type":"chapters"}"#).detail(), "");
+    }
+
+    #[test]
+    fn an_unusual_sampling_rate_is_not_rounded_away() {
+        let track = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_sampling_frequency":44100}}"#);
+        assert_eq!(track.detail(), "44100", "44.1 kHz must not become 44k");
+    }
+
+    #[test]
+    fn flag_glyphs_hold_a_fixed_position_each() {
+        // Fixed positions are what make a column of these scannable: the letter
+        // for "default" is always in the first slot.
+        assert_eq!(track_from(r#"{"id":"t0","enabled":true}"#).flag_glyphs(), "   ");
+        assert_eq!(track_from(r#"{"id":"t0","default":true,"enabled":true}"#).flag_glyphs(), "D  ");
+        assert_eq!(track_from(r#"{"id":"t0","forced":true,"enabled":true}"#).flag_glyphs(), " F ");
+        assert_eq!(track_from(r#"{"id":"t0","default":true,"forced":true,"enabled":true}"#).flag_glyphs(), "DF ");
+
+        // Disabled is marked by presence of "!", since absence is the surprise.
+        assert_eq!(track_from(r#"{"id":"t0","enabled":false}"#).flag_glyphs(), "  !");
+    }
+
+    #[test]
+    fn glyphs_are_always_three_columns_so_the_column_never_needs_dropping() {
+        for json in [
+            r#"{"id":"t0"}"#,
+            r#"{"id":"t0","default":true,"forced":true,"enabled":false}"#,
+            r#"{"id":"t0","enabled":true}"#,
+        ] {
+            assert_eq!(track_from(json).flag_glyphs().chars().count(), 3, "on {json}");
+        }
+    }
+
+    #[test]
+    fn the_editor_gets_words_where_there_is_room() {
+        let track = track_from(r#"{"id":"t0","default":true,"forced":true,"enabled":false}"#);
+        assert_eq!(track.flag_words(), "default, forced, disabled");
+    }
+
+    #[test]
+    fn a_missing_file_shows_no_size_rather_than_zero() {
+        let file: File = serde_json::from_str(r#"{"id":"f0","fileName":"/gone.mkv"}"#).unwrap();
+        assert_eq!(file.human_size(), "", "0 B would look like a real, empty file");
+    }
+
+    #[test]
+    fn sizes_read_the_way_a_file_manager_shows_them() {
+        assert_eq!(human_bytes(0), "0 B");
+        assert_eq!(human_bytes(999), "999 B");
+        assert_eq!(human_bytes(1024), "1.0 KiB");
+        assert_eq!(human_bytes(1536), "1.5 KiB");
+        assert_eq!(human_bytes(150 * 1024), "150 KiB", "three digits need no decimal");
+        assert_eq!(human_bytes(4 * 1024 * 1024 * 1024), "4.0 GiB");
+    }
+}

@@ -33,6 +33,10 @@ use super::framing::{read_frame, write_frame, FramingError};
 
 /// A message with a method and no id: progress, output lines, anything the
 /// server volunteers.
+//
+// Read by the integration tests today and by the event loop from M3; the fields
+// are the protocol's shape rather than this binary's current needs.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Notification {
     pub method: String,
@@ -55,6 +59,10 @@ impl std::fmt::Display for RpcError {
     }
 }
 
+// notify(), take_notifications(), is_unknown_object() and the Protocol variant
+// are used by the integration tests and by the event loop from M3. They are the
+// client's interface rather than this binary's current needs.
+#[allow(dead_code)]
 #[derive(Debug)]
 pub enum CallError {
     /// The server answered, and said no.
@@ -82,6 +90,7 @@ impl std::fmt::Display for CallError {
 
 impl std::error::Error for CallError {}
 
+#[allow(dead_code)]
 impl CallError {
     /// True when the server rejected an object id, which is the recoverable
     /// case: our mirror is stale and re-reading the state fixes it.
@@ -201,6 +210,7 @@ impl Client {
     }
 
     /// Sends a request with no id, which the server answers with silence.
+    #[allow(dead_code)]
     pub fn notify(&mut self, method: &str, params: Value) -> Result<(), CallError> {
         let request = json!({ "jsonrpc": "2.0", "method": method, "params": params });
         let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
@@ -208,6 +218,7 @@ impl Client {
     }
 
     /// Notifications collected since this was last called.
+    #[allow(dead_code)]
     pub fn take_notifications(&mut self) -> Vec<Notification> {
         std::mem::take(&mut self.notes)
     }

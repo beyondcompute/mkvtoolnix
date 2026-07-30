@@ -1,0 +1,205 @@
+//! Drawing. A pure function of state plus layout.
+//!
+//! `render` takes `&State` and `&Layout` and mutates nothing. That is what makes
+//! a frame snapshot-testable and what lets `--preview` produce the same picture
+//! without a terminal: anything the renderer would want to compute and remember
+//! (a scroll offset, say) is computed by the caller and passed in, or two runs
+//! over the same state could differ by render history.
+
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::Frame;
+
+use crate::layout::{BorderStyle, Layout};
+use crate::model::State;
+
+pub mod editor;
+pub mod files;
+pub mod status;
+pub mod tracks;
+
+/// Where the keyboard is pointing. Which pane has focus changes what the arrow
+/// keys do, so it is part of the drawing input rather than something the panes
+/// each work out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Files,
+    Tracks,
+}
+
+/// Everything the renderer needs. Grouped into one struct so adding an input
+/// does not mean changing the signature of every pane.
+pub struct View<'a> {
+    pub state: &'a State,
+    pub layout: &'a Layout,
+    pub focus: Focus,
+    /// Index into `state.tracks`, not a track id: the cursor is a position in a
+    /// list, and the caller is responsible for keeping it valid across a
+    /// refresh.
+    pub track_cursor: usize,
+    pub file_cursor: usize,
+    /// Ids of tracks the next edit would apply to.
+    pub selected: Vec<String>,
+    /// A transient message for the status bar.
+    pub message: Option<String>,
+}
+
+pub fn render(frame: &mut Frame, view: &View) {
+    let panes = view.layout.split(frame.area());
+
+    if let Some(area) = panes.files {
+        files::render(frame, area, view);
+    }
+
+    tracks::render(frame, panes.tracks, view);
+
+    if let Some(area) = panes.editor {
+        editor::render(frame, area, view);
+    }
+
+    if let Some(area) = panes.log {
+        // Deliberately a placeholder until there is something to log: an empty
+        // bordered box is more honest than a pane that pretends to work.
+        frame.render_widget(
+            Paragraph::new("").block(titled_block(view.layout, "Messages", false)),
+            area,
+        );
+    }
+
+    status::render(frame, panes.status, view);
+}
+
+/// A pane border, respecting the configured style. Centralised so a preset can
+/// change every pane at once.
+pub fn titled_block(layout: &Layout, title: &str, focused: bool) -> Block<'static> {
+    let title = format!(" {title} ");
+
+    match layout.borders {
+        BorderStyle::None => Block::default().title(title),
+        style => {
+            let border_type = if style == BorderStyle::Rounded { BorderType::Rounded } else { BorderType::Plain };
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(border_type)
+                // The focused pane is the only one that needs to stand out, and
+                // brightening its border costs no space -- a marker in the title
+                // would.
+                .border_style(if focused {
+                    Style::default().fg(Color::Cyan)
+                } else {
+                    Style::default().fg(Color::DarkGray)
+                })
+                .title(Span::styled(
+                    title,
+                    if focused {
+                        Style::default().add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default()
+                    },
+                ))
+        }
+    }
+}
+
+/// Shortens to fit, keeping the end. File names differ at the end far more often
+/// than at the start, so cutting the front is what preserves the distinguishing
+/// part.
+pub fn elide_start(text: &str, width: usize) -> String {
+    let characters: Vec<char> = text.chars().collect();
+
+    if characters.len() <= width {
+        return text.to_owned();
+    }
+
+    if width <= 1 {
+        return "…".repeat(width);
+    }
+
+    let kept: String = characters[characters.len() - (width - 1)..].iter().collect();
+    format!("…{kept}")
+}
+
+/// Shortens to fit, keeping the start. For anything read left to right.
+pub fn elide_end(text: &str, width: usize) -> String {
+    let characters: Vec<char> = text.chars().collect();
+
+    if characters.len() <= width {
+        return text.to_owned();
+    }
+
+    if width <= 1 {
+        return "…".repeat(width);
+    }
+
+    let kept: String = characters[..width - 1].iter().collect();
+    format!("{kept}…")
+}
+
+/// Pads or truncates to exactly `width`, so columns line up without every pane
+/// doing its own arithmetic.
+pub fn fit(text: &str, width: usize) -> String {
+    let shortened = elide_end(text, width);
+    let length = shortened.chars().count();
+    format!("{shortened}{}", " ".repeat(width.saturating_sub(length)))
+}
+
+/// A row that is a plain line of text, used by the simpler panes.
+pub fn plain_line(text: String, style: Style) -> Line<'static> {
+    Line::from(Span::styled(text, style))
+}
+
+/// Rectangle inset by the border, for panes that place their own content.
+pub fn inner(layout: &Layout, area: Rect) -> Rect {
+    match layout.borders {
+        BorderStyle::None => area,
+        _ => Rect {
+            x: area.x + 1,
+            y: area.y + 1,
+            width: area.width.saturating_sub(2),
+            height: area.height.saturating_sub(2),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eliding_a_path_keeps_the_end_where_names_differ() {
+        // "Show.S01E01.mkv" and "Show.S01E02.mkv" share every character but one,
+        // near the end. Cutting the start is what keeps them distinguishable.
+        let first = elide_start("/media/archive/Show.S01E01.mkv", 20);
+        let second = elide_start("/media/archive/Show.S01E02.mkv", 20);
+
+        assert_ne!(first, second, "elision must not merge two different files");
+        assert!(first.ends_with("E01.mkv"));
+        assert_eq!(first.chars().count(), 20);
+    }
+
+    #[test]
+    fn eliding_text_keeps_the_start() {
+        assert_eq!(elide_end("Director's commentary", 12), "Director's …");
+        assert_eq!(elide_end("short", 12), "short", "no marker when it already fits");
+    }
+
+    #[test]
+    fn fit_produces_exactly_the_asked_width() {
+        for text in ["", "a", "exactly-ten", "much longer than the column"] {
+            for width in [0, 1, 5, 11, 40] {
+                assert_eq!(fit(text, width).chars().count(), width, "{text:?} at {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn eliding_counts_characters_not_bytes() {
+        // A CJK track name is one character per two or three bytes; slicing by
+        // byte would panic or produce mojibake.
+        let name = "日本語音声トラック";
+        let elided = elide_end(name, 5);
+        assert_eq!(elided.chars().count(), 5, "got {elided:?}");
+    }
+}

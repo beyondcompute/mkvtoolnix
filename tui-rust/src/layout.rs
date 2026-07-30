@@ -1,0 +1,497 @@
+//! Where things go, and how big they are.
+//!
+//! Built before any pane, deliberately. A pane written against hardcoded
+//! geometry has to be unpicked before it can be made adjustable, so the knobs
+//! come first and every pane is written against them from the start.
+//!
+//! Two functions here are pure, and that is what makes the design iterable:
+//!
+//! * [`Layout::resolve`] turns a config file plus a preset name into a settled
+//!   set of numbers, and
+//! * [`Layout::split`] turns those numbers plus a terminal size into rectangles.
+//!
+//! Neither touches a terminal, so a test can pin an exact layout by building a
+//! [`Layout`] directly, and `--preview` can render any preset at any size to
+//! stdout without a terminal at all. Looking at a design should not require
+//! running an interactive program.
+
+use serde::Deserialize;
+
+use ratatui::layout::{Constraint, Direction, Layout as RatatuiLayout, Rect};
+
+/// Where the properties editor sits relative to the track table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EditorPosition {
+    Right,
+    Bottom,
+    Hidden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BorderStyle {
+    Plain,
+    Rounded,
+    None,
+}
+
+/// One settled set of numbers. Every field is something worth trying a different
+/// value for; anything not worth adjusting does not belong here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    /// Rows for the file list. 0 hides it — useful when every track comes from
+    /// one file and the pane is just a header.
+    pub files_height: u16,
+    pub editor_position: EditorPosition,
+    /// Columns for the editor when it is on the right.
+    pub editor_width: u16,
+    /// Rows for the editor when it is at the bottom.
+    pub editor_height: u16,
+    /// Rows for the message log. 0 hides it.
+    pub log_height: u16,
+    pub borders: BorderStyle,
+    /// A blank row between panes.
+    pub gutter: u16,
+    /// Rows of context kept above and below the cursor when scrolling.
+    pub scroll_off: u16,
+    /// Track table column widths. 0 means "take what is left".
+    pub columns: Columns,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Columns {
+    pub copy: u16,
+    pub kind: u16,
+    pub codec: u16,
+    pub language: u16,
+    pub flags: u16,
+    pub detail: u16,
+    /// 0 = flexible, taking the remaining width.
+    pub name: u16,
+}
+
+impl Default for Columns {
+    fn default() -> Self {
+        // Sized for what the values actually are: "subtitles" is the longest
+        // track type, language tags are 2-8 characters, "default,forced" is the
+        // widest flag list worth showing. Chosen after looking at a rendering --
+        // the first guesses were wide enough to starve the name column to
+        // nothing at 100 columns, which no test noticed and one glance did.
+        // flags is 3 because the values are glyphs, not words -- see
+        // Track::flag_glyphs(). At three columns it always fits, so it never
+        // appears in the drop order at all.
+        Self { copy: 3, kind: 11, codec: 14, language: 7, flags: 3, detail: 11, name: 0 }
+    }
+}
+
+/// Which columns to drop first when the table is too narrow for all of them.
+///
+/// Dropping beats squeezing: a name squeezed to nothing loses the only thing
+/// distinguishing two tracks. The four that identify a track are kept at any
+/// width; the rest go in this order, first listed first to go.
+///
+/// Detail goes before codec because AC-3 against DTS is the distinction you are
+/// usually scanning for -- an earlier version dropped codec first and left a
+/// 100-column table without it, which looked wrong the moment it was rendered.
+///
+/// Flags are not in this list: at three columns they always fit, which is the
+/// reason they are glyphs. Spelled out they were fourteen columns and got
+/// dropped at ordinary widths, and a dropped flag column means a disabled track
+/// is invisible.
+pub const COLUMN_DROP_ORDER: [Column; 2] = [Column::Detail, Column::Codec];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Copy,
+    Kind,
+    Codec,
+    Language,
+    Flags,
+    Detail,
+    Name,
+}
+
+/// The columns that fit in `width`, in display order.
+///
+/// `Name` is always last and always present: it takes whatever is left, and a
+/// table with no name column is a list of near-identical rows.
+pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
+    const GAP: u16 = 1;
+    const NAME_MINIMUM: u16 = 6;
+
+    let mut shown = vec![Column::Copy, Column::Kind, Column::Language, Column::Flags];
+    let mut used: u16 =
+        columns.copy + columns.kind + columns.language + columns.flags + 4 * GAP + NAME_MINIMUM;
+
+    // Added in reverse drop order, so the first to go is the last to arrive.
+    for candidate in COLUMN_DROP_ORDER.iter().rev() {
+        let cost = match candidate {
+            Column::Codec => columns.codec,
+            Column::Detail => columns.detail,
+            Column::Flags => columns.flags,
+            _ => 0,
+        } + GAP;
+
+        if used + cost <= width {
+            shown.push(*candidate);
+            used += cost;
+        }
+    }
+
+    // Display order, not the order they were added.
+    let order = [Column::Copy, Column::Kind, Column::Codec, Column::Language, Column::Flags, Column::Detail];
+    let mut result: Vec<(Column, u16)> = order
+        .iter()
+        .filter(|column| shown.contains(column))
+        .map(|column| {
+            let fixed = match column {
+                Column::Copy => columns.copy,
+                Column::Kind => columns.kind,
+                Column::Codec => columns.codec,
+                Column::Language => columns.language,
+                Column::Flags => columns.flags,
+                Column::Detail => columns.detail,
+                Column::Name => 0,
+            };
+            (*column, fixed)
+        })
+        .collect();
+
+    let fixed_total: u16 = result.iter().map(|(_, w)| w + GAP).sum();
+    let name_width = if columns.name > 0 {
+        columns.name
+    } else {
+        width.saturating_sub(fixed_total).max(NAME_MINIMUM)
+    };
+    result.push((Column::Name, name_width));
+
+    result
+}
+
+impl Default for Layout {
+    /// The values a first run gets. Chosen to be legible in an 80x24 terminal,
+    /// which is the smallest size worth supporting.
+    fn default() -> Self {
+        Self {
+            files_height: 5,
+            editor_position: EditorPosition::Right,
+            editor_width: 34,
+            editor_height: 9,
+            log_height: 0,
+            borders: BorderStyle::Rounded,
+            gutter: 0,
+            scroll_off: 2,
+            columns: Columns::default(),
+        }
+    }
+}
+
+/// The rectangles a frame is drawn into. Named rather than positional so adding
+/// a pane does not silently shift the meaning of an existing one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Panes {
+    pub files: Option<Rect>,
+    pub tracks: Rect,
+    pub editor: Option<Rect>,
+    pub log: Option<Rect>,
+    pub status: Rect,
+}
+
+impl Layout {
+    /// Divides a terminal-sized rectangle into panes.
+    ///
+    /// The rules that make this survive a small terminal, in order of priority:
+    /// the status bar always gets its row, the track table is never squeezed
+    /// below [`MINIMUM_TRACKS_HEIGHT`], and anything that cannot fit is dropped
+    /// entirely rather than rendered one row tall. A pane too small to read is
+    /// worse than no pane, because it costs the space that would have made
+    /// something else readable.
+    pub fn split(&self, area: Rect) -> Panes {
+        const MINIMUM_TRACKS_HEIGHT: u16 = 3;
+        const STATUS_HEIGHT: u16 = 1;
+
+        // The status bar comes off the bottom first and unconditionally: without
+        // it there is no way to discover any key.
+        let (body, status) = if area.height > STATUS_HEIGHT {
+            let rows = RatatuiLayout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Min(0), Constraint::Length(STATUS_HEIGHT)])
+                .split(area);
+            (rows[0], rows[1])
+        } else {
+            (Rect { height: 0, ..area }, area)
+        };
+
+        let mut remaining = body;
+
+        // Files, then the log, then whatever is left goes to tracks and editor.
+        let files = self.take_from_top(&mut remaining, self.files_height, MINIMUM_TRACKS_HEIGHT);
+        let log = self.take_from_bottom(&mut remaining, self.log_height, MINIMUM_TRACKS_HEIGHT);
+
+        let (tracks, editor) = match self.editor_position {
+            EditorPosition::Hidden => (remaining, None),
+
+            EditorPosition::Right => {
+                // Splitting sideways only helps if both halves stay usable.
+                let minimum_tracks_width = self.minimum_tracks_width();
+                if remaining.width >= self.editor_width + minimum_tracks_width {
+                    let columns = RatatuiLayout::default()
+                        .direction(Direction::Horizontal)
+                        .constraints([Constraint::Min(0), Constraint::Length(self.editor_width)])
+                        .split(remaining);
+                    (columns[0], Some(columns[1]))
+                } else {
+                    // Too narrow: fall back to the bottom rather than shrinking
+                    // the editor into uselessness.
+                    let stacked = self.stacked_editor_height(remaining.height);
+                    let editor = self.take_from_bottom(&mut remaining, stacked, MINIMUM_TRACKS_HEIGHT);
+                    (remaining, editor)
+                }
+            }
+
+            EditorPosition::Bottom => {
+                let stacked = self.stacked_editor_height(remaining.height);
+                let editor = self.take_from_bottom(&mut remaining, stacked, MINIMUM_TRACKS_HEIGHT);
+                (remaining, editor)
+            }
+        };
+
+        Panes { files, tracks, editor, log, status }
+    }
+
+    /// How many rows the editor may take when it sits *below* the table rather
+    /// than beside it.
+    ///
+    /// Side by side they do not compete, so `editor_height` is taken as asked.
+    /// Stacked they do, and the table is the surface you work in -- it holds
+    /// every track, while the editor holds one track's fields. So the editor
+    /// never takes more than half of what the two share. Without this rule a
+    /// 60x20 terminal gave the editor nine rows and the table three, which
+    /// showed three of eight tracks.
+    fn stacked_editor_height(&self, shared: u16) -> u16 {
+        self.editor_height.min(shared / 2)
+    }
+
+    /// The narrowest the track table is still worth having beside an editor.
+    ///
+    /// Deliberately generous: it includes the codec, because a table narrow
+    /// enough to drop that has stopped being the thing you scan. Below this the
+    /// editor moves underneath and the table gets the full width instead.
+    fn minimum_tracks_width(&self) -> u16 {
+        let c = &self.columns;
+        c.copy + c.kind + c.codec + c.language + 6 + 5
+    }
+
+    fn take_from_top(&self, remaining: &mut Rect, height: u16, keep: u16) -> Option<Rect> {
+        let height = self.with_gutter(height);
+        if height == 0 || remaining.height < height + keep {
+            return None;
+        }
+
+        let taken = Rect { height, ..*remaining };
+        remaining.y += height;
+        remaining.height -= height;
+        Some(Rect { height: height - self.gutter, ..taken })
+    }
+
+    fn take_from_bottom(&self, remaining: &mut Rect, height: u16, keep: u16) -> Option<Rect> {
+        let height = self.with_gutter(height);
+        if height == 0 || remaining.height < height + keep {
+            return None;
+        }
+
+        remaining.height -= height;
+        Some(Rect { y: remaining.y + remaining.height + self.gutter, height: height - self.gutter, ..*remaining })
+    }
+
+    fn with_gutter(&self, height: u16) -> u16 {
+        if height == 0 {
+            0
+        } else {
+            height + self.gutter
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(width: u16, height: u16) -> Rect {
+        Rect { x: 0, y: 0, width, height }
+    }
+
+    #[test]
+    fn the_status_bar_always_gets_its_row() {
+        // Without it nothing is discoverable, so it is the one pane that is
+        // never dropped.
+        for height in 2..40 {
+            let panes = Layout::default().split(area(80, height));
+            assert_eq!(panes.status.height, 1, "at height {height}");
+        }
+    }
+
+    #[test]
+    fn panes_do_not_overlap_and_stay_inside_the_area() {
+        let full = area(120, 40);
+        let panes = Layout::default().split(full);
+
+        let mut rows = vec![];
+        for pane in [panes.files, panes.editor, panes.log].into_iter().flatten() {
+            rows.push(pane);
+        }
+        rows.push(panes.tracks);
+        rows.push(panes.status);
+
+        for pane in &rows {
+            assert!(pane.y >= full.y && pane.bottom() <= full.bottom(), "{pane:?} escapes {full:?}");
+            assert!(pane.x >= full.x && pane.right() <= full.right(), "{pane:?} escapes {full:?}");
+        }
+
+        // The editor sits beside the tracks by default, so compare only the
+        // panes that stack vertically.
+        let mut stacked: Vec<Rect> = rows.iter().filter(|r| r.x == full.x && r.width == full.width).copied().collect();
+        stacked.sort_by_key(|r| r.y);
+        for pair in stacked.windows(2) {
+            assert!(pair[0].bottom() <= pair[1].y, "{:?} overlaps {:?}", pair[0], pair[1]);
+        }
+    }
+
+    #[test]
+    fn a_narrow_terminal_moves_the_editor_below_instead_of_squashing_it() {
+        let layout = Layout { editor_width: 40, ..Layout::default() };
+
+        let wide = layout.split(area(120, 30));
+        let editor = wide.editor.expect("the editor should fit beside the tracks");
+        assert_eq!(editor.width, 40, "a wide terminal keeps it on the right");
+        assert!(editor.x > wide.tracks.x, "and to the right of the tracks");
+
+        // At 50 columns, 40 for the editor would leave 10 for the table.
+        let narrow = layout.split(area(50, 30));
+        let editor = narrow.editor.expect("the editor should still appear");
+        assert_eq!(editor.width, narrow.tracks.width, "below, it takes the full width");
+        assert!(editor.y > narrow.tracks.y, "and sits under the tracks");
+    }
+
+    #[test]
+    fn panes_are_dropped_rather_than_rendered_too_small_to_read() {
+        // A one-row file list costs the row that would have made the track table
+        // readable, and shows nothing useful in exchange.
+        let panes = Layout::default().split(area(80, 8));
+        assert!(panes.tracks.height >= 3, "the tracks pane must stay usable: {:?}", panes.tracks);
+
+        let tiny = Layout::default().split(area(80, 5));
+        assert!(tiny.files.is_none(), "the file list should be dropped at 5 rows, got {:?}", tiny.files);
+    }
+
+    #[test]
+    fn a_stacked_editor_never_takes_more_than_half() {
+        // The table holds every track; the editor holds one track's fields. When
+        // they share vertical space the table has the stronger claim.
+        let layout = Layout { editor_position: EditorPosition::Bottom, ..Layout::default() };
+
+        for height in [14, 20, 30, 50] {
+            let panes = layout.split(area(80, height));
+            let editor = panes.editor.expect("the editor should appear at height {height}");
+
+            assert!(
+                panes.tracks.height >= editor.height,
+                "at {height} rows the table got {} and the editor {}",
+                panes.tracks.height,
+                editor.height
+            );
+        }
+    }
+
+    #[test]
+    fn a_side_by_side_editor_takes_the_width_it_asked_for() {
+        // Beside the table they do not compete for the same dimension, so the
+        // halving rule must not apply here.
+        let panes = Layout { editor_width: 30, ..Layout::default() }.split(area(140, 30));
+        assert_eq!(panes.editor.expect("should fit").width, 30);
+    }
+
+    #[test]
+    fn zero_height_hides_a_pane() {
+        let layout = Layout { files_height: 0, log_height: 0, ..Layout::default() };
+        let panes = layout.split(area(80, 24));
+        assert!(panes.files.is_none());
+        assert!(panes.log.is_none());
+    }
+
+    #[test]
+    fn hiding_the_editor_gives_its_space_to_the_tracks() {
+        let with = Layout::default().split(area(100, 30));
+        let without = Layout { editor_position: EditorPosition::Hidden, ..Layout::default() }.split(area(100, 30));
+
+        assert!(without.editor.is_none());
+        assert!(without.tracks.width > with.tracks.width, "the table should widen");
+    }
+
+    #[test]
+    fn a_gutter_costs_a_row_per_pane_but_does_not_move_the_status_bar() {
+        let tight = Layout { gutter: 0, ..Layout::default() }.split(area(80, 24));
+        let airy = Layout { gutter: 1, ..Layout::default() }.split(area(80, 24));
+
+        assert_eq!(tight.status, airy.status, "the status bar is unaffected");
+        assert!(
+            airy.tracks.height < tight.tracks.height,
+            "the gutter has to come from somewhere: {} vs {}",
+            airy.tracks.height,
+            tight.tracks.height
+        );
+    }
+
+    #[test]
+    fn the_name_column_survives_every_width() {
+        // The bug a rendering caught and the tests had not: fixed columns adding
+        // up to more than the pane leaves nothing for the name, and two tracks
+        // called "Surround" and "Stereo" become indistinguishable.
+        let columns = Columns::default();
+
+        for width in [30, 40, 50, 64, 80, 100, 200] {
+            let shown = columns_for_width(&columns, width);
+            let (last, name_width) = *shown.last().unwrap();
+
+            assert_eq!(last, Column::Name, "the name column must come last at width {width}");
+            assert!(name_width >= 6, "the name column starved to {name_width} at width {width}");
+        }
+    }
+
+    #[test]
+    fn the_identifying_columns_are_never_dropped() {
+        // At any width you can still see whether a track is copied, what kind it
+        // is, and its language -- which is the whole job when tagging.
+        for width in [20, 30, 45, 100] {
+            let shown: Vec<Column> = columns_for_width(&Columns::default(), width).into_iter().map(|(c, _)| c).collect();
+
+            for essential in [Column::Copy, Column::Kind, Column::Language, Column::Flags, Column::Name] {
+                assert!(shown.contains(&essential), "{essential:?} dropped at width {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_table_shows_everything_and_a_narrow_one_drops_in_order() {
+        let columns = Columns::default();
+
+        let wide: Vec<Column> = columns_for_width(&columns, 200).into_iter().map(|(c, _)| c).collect();
+        assert!(wide.contains(&Column::Codec) && wide.contains(&Column::Detail) && wide.contains(&Column::Flags));
+
+        // Narrow enough that only one optional column fits: it should be the
+        // codec, which is what you scan a track list for.
+        let narrow: Vec<Column> = columns_for_width(&columns, 52).into_iter().map(|(c, _)| c).collect();
+        assert!(narrow.contains(&Column::Codec), "codec survives longest: {narrow:?}");
+        assert!(narrow.contains(&Column::Flags), "glyph flags always fit: {narrow:?}");
+    }
+
+    #[test]
+    fn splitting_is_pure() {
+        // Relied on by the snapshot tests and by --preview: the same numbers and
+        // the same size must always give the same rectangles.
+        let layout = Layout::default();
+        assert_eq!(layout.split(area(100, 30)), layout.split(area(100, 30)));
+    }
+}

@@ -1,0 +1,146 @@
+//! Renders a frame to text, without a terminal.
+//!
+//! This exists because iterating on a terminal layout is otherwise slow and
+//! private: you run the program, look at it, change a number, run it again, and
+//! nobody else can see what you saw. Rendering to a string makes a design
+//! reviewable -- in a commit, in a conversation, in a test.
+//!
+//! It is the same `ui::render` the real application calls, drawn into ratatui's
+//! in-memory backend, so what this prints is what the application shows. That is
+//! only true because rendering is a pure function of state and layout; if a pane
+//! ever reached for the real terminal, this would quietly start lying.
+
+use ratatui::backend::TestBackend;
+use ratatui::Terminal;
+
+use crate::layout::Layout;
+use crate::model::State;
+use crate::ui::{self, Focus, View};
+
+/// Draws one frame of real state. Same renderer, same purity; only the source
+/// of the state differs from `render_to_text`.
+pub fn render_state(state: &State, layout: &Layout, width: u16, height: u16) -> String {
+    render_to_text(state, layout, width, height)
+}
+
+/// Draws one frame and returns it as lines of text, trailing blanks trimmed.
+pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
+
+    let view = View {
+        state,
+        layout,
+        focus: Focus::Tracks,
+        track_cursor: 0,
+        file_cursor: 0,
+        selected: state.tracks.first().map(|t| vec![t.id.clone()]).unwrap_or_default(),
+        message: None,
+    };
+
+    terminal.draw(|frame| ui::render(frame, &view)).expect("drawing cannot fail");
+
+    let buffer = terminal.backend().buffer().clone();
+    let mut rows: Vec<String> = Vec::new();
+
+    for y in 0..buffer.area.height {
+        let mut row = String::new();
+        for x in 0..buffer.area.width {
+            row.push_str(buffer[(x, y)].symbol());
+        }
+        rows.push(row.trim_end().to_owned());
+    }
+
+    rows.join("\n")
+}
+
+/// A state with enough shape to judge a layout by: a file with an appended one,
+/// several tracks of different types, an excluded track, and two audio tracks
+/// that differ only in their channel count -- the case the detail column exists
+/// for.
+pub fn sample_state() -> State {
+    serde_json::from_str(
+        r#"{
+          "global": {"destination":"/media/archive/Show.S01E01.mkv","title":"Show S01E01","webm":false,"splitting":false},
+          "files": [
+            {"id":"f0","fileName":"/media/incoming/Show.S01E01.part1.mkv","container":"Matroska","appended":false,"size":2483027968,"properties":{}},
+            {"id":"f1","fileName":"/media/incoming/Show.S01E01.part2.mkv","container":"Matroska","appended":true,"size":1936982016,"properties":{}},
+            {"id":"f2","fileName":"/media/incoming/commentary.eng.ac3","container":"AC-3","appended":false,"size":184549376,"properties":{}}
+          ],
+          "tracks": [
+            {"id":"t0","type":"video","codec":"AVC/H.264/MPEG-4p10","language":"und","name":"","copy":true,"enabled":true,"default":true,"forced":false,"appended":false,
+             "properties":{"pixel_dimensions":"1920x1080"}},
+            {"id":"t1","type":"video","codec":"AVC/H.264/MPEG-4p10","language":"und","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":true,"appendedTo":"t0",
+             "properties":{"pixel_dimensions":"1920x1080"}},
+            {"id":"t2","type":"audio","codec":"AC-3","language":"en","name":"Surround","copy":true,"enabled":true,"default":true,"forced":false,"appended":false,
+             "properties":{"audio_channels":6,"audio_sampling_frequency":48000}},
+            {"id":"t3","type":"audio","codec":"AC-3","language":"en","name":"Stereo","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,
+             "properties":{"audio_channels":2,"audio_sampling_frequency":48000}},
+            {"id":"t4","type":"audio","codec":"AC-3","language":"en","name":"Director's commentary","copy":false,"enabled":true,"default":false,"forced":false,"appended":false,
+             "properties":{"audio_channels":2,"audio_sampling_frequency":48000}},
+            {"id":"t5","type":"subtitles","codec":"SubRip/SRT","language":"en","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"properties":{}},
+            {"id":"t6","type":"subtitles","codec":"SubRip/SRT","language":"de","name":"Forced","copy":true,"enabled":false,"default":false,"forced":true,"appended":false,"properties":{}},
+            {"id":"t7","type":"chapters","codec":"","language":"","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"properties":{}}
+          ]
+        }"#,
+    )
+    .expect("the sample state should be valid")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::EditorPosition;
+
+    #[test]
+    fn a_frame_is_exactly_the_size_asked_for() {
+        let text = render_to_text(&sample_state(), &Layout::default(), 100, 24);
+        assert_eq!(text.lines().count(), 24);
+        assert!(text.lines().all(|l| l.chars().count() <= 100));
+    }
+
+    #[test]
+    fn rendering_is_deterministic() {
+        // Relied on by every snapshot: the same inputs must give the same
+        // picture, or a diff means nothing.
+        let state = sample_state();
+        let layout = Layout::default();
+        assert_eq!(
+            render_to_text(&state, &layout, 100, 30),
+            render_to_text(&state, &layout, 100, 30)
+        );
+    }
+
+    #[test]
+    fn the_detail_column_distinguishes_the_two_audio_tracks() {
+        // The reason the core sends identification properties at all. If this
+        // ever stops holding, the table has become a list of identical rows.
+        let text = render_to_text(&sample_state(), &Layout::default(), 120, 30);
+        assert!(text.contains("5.1"), "expected the surround track's detail:\n{text}");
+        assert!(text.contains("stereo"), "expected the stereo track's detail:\n{text}");
+    }
+
+    #[test]
+    fn an_appended_track_is_visibly_under_its_parent() {
+        let text = render_to_text(&sample_state(), &Layout::default(), 120, 30);
+        assert!(text.contains("↳video"), "an appended track should be indented:\n{text}");
+    }
+
+    #[test]
+    fn the_status_bar_is_present_at_every_size() {
+        for (width, height) in [(80, 24), (120, 40), (60, 10), (200, 60)] {
+            let text = render_to_text(&sample_state(), &Layout::default(), width, height);
+            assert!(text.contains("quit"), "no key hints at {width}x{height}:\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_hidden_editor_gives_its_width_to_the_table() {
+        let state = sample_state();
+        let wide = Layout { editor_position: EditorPosition::Hidden, ..Layout::default() };
+        let text = render_to_text(&state, &wide, 100, 24);
+
+        assert!(!text.contains("Properties"), "the editor should be gone:\n{text}");
+        // The longest track name only fits once the editor is out of the way.
+        assert!(text.contains("Director's commentary"), "the name column should have room:\n{text}");
+    }
+}
