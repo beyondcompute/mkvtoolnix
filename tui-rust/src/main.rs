@@ -208,7 +208,12 @@ fn release_unambiguous_keys() {
 fn report_keys() -> Result<(), String> {
     use crossterm::event::{self, Event};
 
-    crossterm::terminal::enable_raw_mode().map_err(|e| e.to_string())?;
+    // Reading keys needs a terminal. Piped or redirected, raw mode fails with
+    // "Device not configured", which explains nothing to anyone who has not seen
+    // it before.
+    crossterm::terminal::enable_raw_mode()
+        .map_err(|e| format!("--keys needs to run in a terminal, not a pipe ({e})"))?;
+
     let enhanced = request_unambiguous_keys();
 
     println!("Press keys to see how this terminal reports them. q to stop.\r");
@@ -262,7 +267,8 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
         previous_hook(info);
     }));
 
-    enable_raw_mode().map_err(|e| e.to_string())?;
+    enable_raw_mode()
+        .map_err(|e| format!("this needs a terminal; try --once to render a single frame instead ({e})"))?;
     request_unambiguous_keys();
     let mut out = std::io::stdout();
     crossterm::execute!(out, EnterAlternateScreen).map_err(|e| e.to_string())?;
