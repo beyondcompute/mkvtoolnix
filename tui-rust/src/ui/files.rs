@@ -6,11 +6,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{elide_start, fit, inner, style, titled_block, Focus, View};
+use super::{elide_start, fit, inner, titled_block, Focus, View};
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Files;
-    let block = titled_block(view.layout, &format!("Files ({})", view.state.files.len()), focused);
+    let block = titled_block(view.layout, view.theme, &format!("Files ({})", view.state.files.len()), focused);
     let body = inner(view.layout, area);
 
     // The name flexes, but the container and size stay together at the right
@@ -30,8 +30,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             "size",
             width = size_width
         ),
-        style::dim().add_modifier(Modifier::UNDERLINED),
+        view.theme.heading(),
     )));
+    lines.push(super::rule(view.theme, body.width));
 
     for (index, file) in view.state.files.iter().enumerate() {
         // "+" marks a file joined onto the one above rather than muxed beside
@@ -50,7 +51,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             width = size_width,
         );
 
-        let mut row = if file.appended { style::dim() } else { style::normal() };
+        let mut row = if file.appended { view.theme.dim() } else { view.theme.normal() };
         // As in the track table: no cursor at all unless this pane has focus.
         if index == view.file_cursor && focused {
             row = row.add_modifier(Modifier::REVERSED);
@@ -60,7 +61,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     }
 
     if lines.is_empty() {
-        lines.push(Line::from(Span::styled("(none)", style::dim())));
+        lines.push(Line::from(Span::styled("(none)", view.theme.dim())));
     }
 
     frame.render_widget(Paragraph::new(lines).block(block), area);

@@ -8,7 +8,7 @@ use ratatui::Frame;
 
 use crate::layout::{columns_for_width, Column};
 
-use super::{colour_for_kind, fit, inner, style, titled_block, Focus, View};
+use super::{colour_for_kind, fit, inner, titled_block, Focus, View};
 
 /// A set flag reads as a tick and an unset one as nothing. A column of "no"s
 /// carries no information, and the blank is what makes a set flag stand out.
@@ -18,7 +18,7 @@ fn tick(on: bool) -> String {
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Tracks;
-    let block = titled_block(view.layout, &format!("Tracks ({})", view.state.tracks.len()), focused);
+    let block = titled_block(view.layout, view.theme, &format!("Tracks ({})", view.state.tracks.len()), focused);
     let body = inner(view.layout, area);
 
     // Which columns fit is decided by the layout, not here: dropping the codec
@@ -52,21 +52,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .collect();
 
     // The caption over an editable column is at full strength; the rest are
-    // greyed, matching the cells beneath them. So the header repeats what the
-    // values already say rather than replacing it -- two weak signals pointing
-    // the same way, neither of which has to be decoded on its own.
+    // greyed, matching the cells beneath them.
     let mut header_spans: Vec<Span> = Vec::new();
     for (position, ((column, _), title)) in shown.iter().zip(header.iter()).enumerate() {
         header_spans.push(Span::styled(
             title.clone(),
-            if column.is_editable() { style::heading() } else { style::read_only() }
-                .add_modifier(Modifier::UNDERLINED),
+            if column.is_editable() { view.theme.heading() } else { view.theme.read_only() },
         ));
         if position + 1 < header.len() {
             header_spans.push(Span::raw(" "));
         }
     }
     lines.push(Line::from(header_spans));
+    lines.push(super::rule(view.theme, body.width));
 
     for (index, track) in view.state.tracks.iter().enumerate() {
         let selected = view.selected.contains(&track.id);
@@ -118,7 +116,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // An excluded track is still listed, because it can be brought back;
         // dimming the whole row says "not going into the output" without hiding
         // it.
-        let mut row = if track.copy { style::normal() } else { style::dim() };
+        let mut row = if track.copy { view.theme.normal() } else { view.theme.dim() };
         if selected {
             row = row.add_modifier(Modifier::BOLD);
         }
@@ -149,7 +147,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 // anything indirect is something to work out rather than
                 // something to see.
                 if !column.is_editable() {
-                    cell_style = cell_style.patch(style::read_only());
+                    cell_style = cell_style.patch(view.theme.read_only());
                 }
 
                 if *column == Column::Glyph {
@@ -171,7 +169,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     if lines.is_empty() {
         lines.push(Line::from(Span::styled(
             "no files yet — press a to add one",
-            style::dim(),
+            view.theme.dim(),
         )));
     }
 

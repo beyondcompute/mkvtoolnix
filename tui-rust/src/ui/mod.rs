@@ -8,12 +8,13 @@
 
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Span;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::layout::{BorderStyle, Layout};
 use crate::model::State;
+use crate::theme::Theme;
 
 pub mod editor;
 pub mod files;
@@ -34,6 +35,7 @@ pub enum Focus {
 pub struct View<'a> {
     pub state: &'a State,
     pub layout: &'a Layout,
+    pub theme: &'a Theme,
     pub focus: Focus,
     /// Index into `state.tracks`, not a track id: the cursor is a position in a
     /// list, and the caller is responsible for keeping it valid across a
@@ -67,7 +69,7 @@ pub fn render(frame: &mut Frame, view: &View) {
         // Deliberately a placeholder until there is something to log: an empty
         // bordered box is more honest than a pane that pretends to work.
         frame.render_widget(
-            Paragraph::new("").block(titled_block(view.layout, "Messages", false)),
+            Paragraph::new("").block(titled_block(view.layout, view.theme, "Messages", false)),
             area,
         );
     }
@@ -77,7 +79,7 @@ pub fn render(frame: &mut Frame, view: &View) {
 
 /// A pane border, respecting the configured style. Centralised so a preset can
 /// change every pane at once.
-pub fn titled_block(layout: &Layout, title: &str, focused: bool) -> Block<'static> {
+pub fn titled_block(layout: &Layout, theme: &Theme, title: &str, focused: bool) -> Block<'static> {
     let title = format!(" {title} ");
 
     match layout.borders {
@@ -91,9 +93,9 @@ pub fn titled_block(layout: &Layout, title: &str, focused: bool) -> Block<'stati
                 // brightening its border costs no space -- a marker in the title
                 // would.
                 .border_style(if focused {
-                    Style::default().fg(Color::Cyan)
+                    Style::default().fg(theme.focus)
                 } else {
-                    style::dim()
+                    theme.dim()
                 })
                 .title(Span::styled(
                     title,
@@ -218,6 +220,17 @@ pub fn colour_for_kind(kind: &str) -> Color {
         // Unknown type: the terminal's own foreground rather than a fixed grey.
         _ => Color::Reset,
     }
+}
+
+/// A horizontal rule, as a line of box-drawing characters.
+///
+/// Not `Modifier::UNDERLINED` on the header text, which is what this replaces:
+/// an underline is a text attribute and so takes each span's colour, so a
+/// header with columns in different colours came out as a line in different
+/// colours -- visibly jagged. A rule is its own row, in one colour, and owes
+/// nothing to whatever is above it.
+pub fn rule(theme: &Theme, width: u16) -> Line<'static> {
+    Line::from(Span::styled("─".repeat(width as usize), theme.dim()))
 }
 
 /// Rectangle inset by the border, for panes that place their own content.

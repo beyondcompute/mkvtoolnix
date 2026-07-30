@@ -288,6 +288,9 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
     let keymap = keys::default_keymap();
     let mut application = App::new(state);
     let settings = Layout::default();
+    // Detected once at startup. A terminal's background does not change while it
+    // is running, and re-checking every frame would mean a query per redraw.
+    let theme = mtx_tui::theme::Theme::of(mtx_tui::theme::detect());
 
     let outcome = loop {
         // A hint is live when *any* action it labels is: "reorder" should not
@@ -304,6 +307,7 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
         let view = ui::View {
             state: &application.state,
             layout: &settings,
+            theme: &theme,
             focus: application.focus,
             track_cursor: application.track_cursor,
             file_cursor: application.file_cursor,

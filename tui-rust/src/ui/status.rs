@@ -6,23 +6,16 @@
 //! one.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{elide_start, style, View};
+use super::{elide_start, View};
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let line = match &view.message {
-        // The one place an absolute foreground is defensible: a yellow
-        // background is light in every palette, so black on it reads on either
-        // theme. Reversing would be theme-safe too but would lose the yellow,
-        // which is what makes a message look like a message.
-        Some(message) => Line::from(Span::styled(
-            format!(" {message}"),
-            Style::default().fg(Color::Black).bg(Color::Yellow),
-        )),
+        Some(message) => Line::from(Span::styled(format!(" {message}"), view.theme.notice())),
 
         None => {
             let mut spans = vec![Span::raw(" ")];
@@ -48,12 +41,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 }
 
                 let (key_style, label_style) = if *available {
-                    (style::normal().add_modifier(Modifier::BOLD), style::normal())
+                    (view.theme.heading(), view.theme.normal())
                 } else {
                     // Dimmed, not hidden: the key still exists, it just would not
                     // do anything here, and a hint that vanishes and reappears is
                     // harder to learn than one that greys out.
-                    (style::dim(), style::dim())
+                    (view.theme.dim(), view.theme.dim())
                 };
 
                 spans.push(Span::styled(*hint, key_style));
@@ -70,7 +63,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     let name = destination.rsplit('/').next().unwrap_or(destination);
                     spans.push(Span::styled(
                         format!("→ {}", elide_start(name, room)),
-                        Style::default().fg(Color::Green),
+                        view.theme.dim(),
                     ));
                 }
             }

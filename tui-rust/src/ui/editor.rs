@@ -7,15 +7,15 @@
 //! values already present in the state.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{fit, inner, style, titled_block, View};
+use super::{fit, inner, titled_block, View};
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
-    let block = titled_block(view.layout, "Properties", false);
+    let block = titled_block(view.layout, view.theme, "Properties", false);
     let body = inner(view.layout, area);
 
     let label_width = 10usize;
@@ -24,7 +24,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let mut lines: Vec<Line> = Vec::new();
 
     match view.state.tracks.get(view.track_cursor) {
-        None => lines.push(Line::from(Span::styled("(no track)", style::dim()))),
+        None => lines.push(Line::from(Span::styled("(no track)", view.theme.dim()))),
 
         Some(track) => {
             // When several tracks are selected an edit applies to all of them,
@@ -38,18 +38,20 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 lines.push(Line::from(""));
             }
 
+            let theme = view.theme;
             let section = |lines: &mut Vec<Line>, title: &str| {
-                lines.push(Line::from(Span::styled(title.to_owned(), style::dim().add_modifier(Modifier::UNDERLINED))));
+                lines.push(Line::from(Span::styled(title.to_owned(), theme.heading())));
+                lines.push(super::rule(theme, body.width));
             };
 
             // Grouped *and* greyed: the heading says why a value cannot be
             // changed, the grey says which ones without reading the heading.
             let field = |lines: &mut Vec<Line>, label: &str, value: &str, editable: bool| {
                 lines.push(Line::from(vec![
-                    Span::styled(fit(label, label_width), style::dim()),
+                    Span::styled(fit(label, label_width), theme.dim()),
                     Span::styled(
                         fit(value, value_width),
-                        if editable { style::normal() } else { style::read_only() },
+                        if editable { theme.normal() } else { theme.read_only() },
                     ),
                 ]));
             };

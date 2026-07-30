@@ -15,6 +15,7 @@ use ratatui::Terminal;
 
 use crate::layout::Layout;
 use crate::model::State;
+use crate::theme::Theme;
 use crate::ui::{self, Focus, View};
 
 /// Draws one frame of real state. Same renderer, same purity; only the source
@@ -27,9 +28,11 @@ pub fn render_state(state: &State, layout: &Layout, width: u16, height: u16) -> 
 pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
 
+    let theme = Theme::dark();
     let view = View {
         state,
         layout,
+        theme: &theme,
         focus: Focus::Tracks,
         track_cursor: 0,
         file_cursor: 0,

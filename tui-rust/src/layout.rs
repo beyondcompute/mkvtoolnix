@@ -242,7 +242,7 @@ impl Default for Layout {
             editor_width: 30,
             editor_height: 9,
             log_height: 0,
-            borders: BorderStyle::Rounded,
+            borders: BorderStyle::Plain,
             gutter: 0,
             scroll_off: 2,
             columns: Columns::default(),

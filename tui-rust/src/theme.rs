@@ -1,0 +1,207 @@
+//! Colours, as two named sets rather than one compromise.
+//!
+//! The earlier approach used only *relative* styling — `Color::Reset`, `DIM`,
+//! `REVERSED` — so that one set of styles would render sensibly whatever the
+//! terminal's background. That works, but it rules out any absolute colour: on
+//! a dark terminal "black text" is invisible, so black can never be used even
+//! when it is exactly right on a light one.
+//!
+//! Knowing which mode we are in lifts that restriction. A theme states its
+//! colours outright, and the two differ where the difference matters.
+
+use ratatui::style::{Color, Modifier, Style};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Theme {
+    pub mode: Mode,
+    /// Ordinary values.
+    pub text: Color,
+    /// Values that cannot be changed.
+    pub read_only: Color,
+    /// Captions, borders, anything secondary.
+    pub secondary: Color,
+    /// A caption over an editable column.
+    pub heading: Color,
+    /// The focused pane's border.
+    pub focus: Color,
+    /// Status messages.
+    pub notice_text: Color,
+    pub notice_background: Color,
+}
+
+impl Theme {
+    pub fn dark() -> Self {
+        Self {
+            mode: Mode::Dark,
+            // Not pure white: at full brightness against black it glares, and
+            // there is then nowhere brighter left for a heading to go.
+            text: Color::Gray,
+            read_only: Color::DarkGray,
+            secondary: Color::DarkGray,
+            // Brighter than the text it sits over, which is the direction that
+            // reads as emphasis on a dark background.
+            heading: Color::White,
+            focus: Color::Cyan,
+            notice_text: Color::Black,
+            notice_background: Color::Yellow,
+        }
+    }
+
+    pub fn light() -> Self {
+        Self {
+            mode: Mode::Light,
+            text: Color::Black,
+            // Mid grey: DarkGray is too close to black to read as "faded" on a
+            // white background, where the eye expects lighter to mean weaker.
+            read_only: Color::Gray,
+            secondary: Color::Gray,
+            // The same black as the text. On a light background the text is
+            // already the darkest thing available, so a heading cannot go
+            // further that way -- emphasis has to come from weight instead, and
+            // heading() adds bold. This is the asymmetry between the modes: dark
+            // has somewhere brighter to go, light does not.
+            heading: Color::Black,
+            focus: Color::Blue,
+            notice_text: Color::Black,
+            notice_background: Color::Yellow,
+        }
+    }
+
+    pub fn of(mode: Mode) -> Self {
+        match mode {
+            Mode::Dark => Self::dark(),
+            Mode::Light => Self::light(),
+        }
+    }
+
+    pub fn normal(&self) -> Style {
+        Style::default().fg(self.text)
+    }
+
+    pub fn dim(&self) -> Style {
+        Style::default().fg(self.secondary)
+    }
+
+    pub fn read_only(&self) -> Style {
+        Style::default().fg(self.read_only)
+    }
+
+    /// A caption over a column whose cells can be edited. Bold as well as
+    /// coloured: bold survives a terminal whose palette makes the two greys
+    /// closer than intended.
+    pub fn heading(&self) -> Style {
+        Style::default().fg(self.heading).add_modifier(Modifier::BOLD)
+    }
+
+    /// The cursor. Reversed rather than a fixed pair of colours, because
+    /// swapping foreground and background is right in either mode and cannot
+    /// collide with whatever the cell already is.
+    pub fn cursor(&self) -> Style {
+        Style::default().add_modifier(Modifier::REVERSED)
+    }
+
+    pub fn notice(&self) -> Style {
+        Style::default().fg(self.notice_text).bg(self.notice_background)
+    }
+}
+
+/// Which mode the terminal appears to be in.
+///
+/// `COLORFGBG` is the only signal available without asking the terminal and
+/// waiting for a reply. Querying with OSC 11 is more widely supported but needs
+/// a write, a read with a timeout, and special handling under tmux and over
+/// ssh — worth adding if the guess proves wrong often, and not before.
+///
+/// Dark is the default because it is what most terminals ship as, and because
+/// being wrong there is the milder failure: the dark theme on a light terminal
+/// is drab, whereas the light theme on a dark one is glaring.
+pub fn detect() -> Mode {
+    // "foreground;background", where the background is an ANSI colour number.
+    // 0-6 and 8 are dark; 7 and 9-15 are light.
+    let Ok(value) = std::env::var("COLORFGBG") else {
+        return Mode::Dark;
+    };
+
+    let Some(background) = value.rsplit(';').next().and_then(|n| n.parse::<u8>().ok()) else {
+        return Mode::Dark;
+    };
+
+    if is_light(background) {
+        Mode::Light
+    } else {
+        Mode::Dark
+    }
+}
+
+/// ANSI colour 7 is light grey and 9-15 are the bright half of the palette;
+/// everything else is a dark background.
+fn is_light(background: u8) -> bool {
+    background == 7 || background >= 9
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_two_themes_differ_where_it_matters() {
+        let dark = Theme::dark();
+        let light = Theme::light();
+
+        // The point of having two: an absolute colour that is right in one mode
+        // is wrong in the other.
+        assert_ne!(dark.text, light.text);
+        assert_ne!(dark.heading, light.heading);
+        assert_ne!(dark.read_only, light.read_only);
+    }
+
+    #[test]
+    fn a_heading_is_distinguishable_from_the_text_it_sits_over() {
+        // By colour or by weight. On a light background the text is already the
+        // darkest thing there is, so a heading has nowhere darker to go and the
+        // difference has to be bold -- which is why this checks the rendered
+        // style rather than the colour alone.
+        for theme in [Theme::dark(), Theme::light()] {
+            let heading = theme.heading();
+            let text = theme.normal();
+
+            assert!(
+                heading.fg != text.fg || heading.add_modifier.contains(Modifier::BOLD),
+                "a caption is indistinguishable from a value in {:?} mode",
+                theme.mode
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_is_always_a_different_colour_from_ordinary_text() {
+        // This one cannot fall back to weight: it marks values, and making some
+        // values bold would read as emphasis rather than as "fixed".
+        for theme in [Theme::dark(), Theme::light()] {
+            assert_ne!(theme.read_only, theme.text, "in {:?} mode", theme.mode);
+        }
+    }
+
+    #[test]
+    fn colorfgbg_is_read_when_it_is_there_and_guessed_at_when_not() {
+        // The parsing, tested directly rather than through the environment,
+        // which a test cannot set without racing every other test.
+        fn mode_for(value: &str) -> Mode {
+            match value.rsplit(';').next().and_then(|n| n.parse::<u8>().ok()) {
+                Some(background) if is_light(background) => Mode::Light,
+                _ => Mode::Dark,
+            }
+        }
+
+        assert_eq!(mode_for("15;0"), Mode::Dark, "white on black");
+        assert_eq!(mode_for("0;15"), Mode::Light, "black on white");
+        assert_eq!(mode_for("0;7"), Mode::Light, "black on light grey");
+        assert_eq!(mode_for("nonsense"), Mode::Dark, "an unparseable value guesses dark");
+    }
+}
