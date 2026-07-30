@@ -66,7 +66,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let block = titled_block(view.layout, view.theme, "Properties", false);
     let body = inner(view.layout, area);
 
-    let label_width = 10usize;
+    // Wide enough for the longest label plus a gap: "Sample rate" and "Track
+    // number" are twelve, and at exactly twelve the value would touch the label.
+    let label_width = 13usize;
     let value_width = (body.width as usize).saturating_sub(label_width + 1);
 
     let mut lines: Vec<Line> = Vec::new();
@@ -131,14 +133,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             field(&mut lines, "Type", &track.kind, false);
             field(&mut lines, "Codec", &track.codec, false);
 
-            let detail = track.detail();
-            if !detail.is_empty() {
-                field(&mut lines, "Detail", &detail, false);
-            }
-
-            let size = track.human_size();
-            if !size.is_empty() {
-                field(&mut lines, "Size", &size, false);
+            // One row per fact. The table's detail column crams these into one
+            // string because it has one column; this pane has room, and a bit
+            // depth buried in "5.1 48k 24-bit" is something to hunt for.
+            for (label, value) in track.facts() {
+                field(&mut lines, label, &value, false);
             }
         }
     }

@@ -7,14 +7,14 @@
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ Tracks (8) ────────────────────────────────────────────────────────┐┌ Properties ────────────────┐
 │   copy   type       codec          lang    def   force name        ││You can change              │
-│────────────────────────────────────────────────────────────────────││Language  und               │
+│────────────────────────────────────────────────────────────────────││Language     und            │
 │⋮  ✓    ▣ video      AVC/H.264/MPE… und     ✓                       ││Name                        │
-│⋮  ✓    ▣   ↳video   AVC/H.264/MPE… und                             ││Copy      yes               │
-│⋮  ✓    ♪ audio      AC-3           en      ✓           Surround    ││Default   yes               │
-│⋮  ✓    ♪ audio      AC-3           en                  Stereo      ││Forced    no                │
-│⋮       ♪ audio      AC-3           en                  Director's …││Enabled   yes               │
+│⋮  ✓    ▣   ↳video   AVC/H.264/MPE… und                             ││Copy         yes            │
+│⋮  ✓    ♪ audio      AC-3           en      ✓           Surround    ││Default      yes            │
+│⋮  ✓    ♪ audio      AC-3           en                  Stereo      ││Forced       no             │
+│⋮       ♪ audio      AC-3           en                  Director's …││Enabled      yes            │
 │⋮  ✓    ¶ subtitles  SubRip/SRT     en                              ││                            │
 │⋮  ✓    ¶ subtitles  SubRip/SRT     de            ✓     Forced      ││From the file               │
-│   ✓    § chapters                                                  ││Type      video             │
+│   ✓    § chapters                                                  ││Type         video          │
 └────────────────────────────────────────────────────────────────────┘└────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv

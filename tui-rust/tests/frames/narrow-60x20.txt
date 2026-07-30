@@ -13,8 +13,8 @@
 └──────────────────────────────────────────────────────────┘
 ┌ Properties ──────────────────────────────────────────────┐
 │You can change                                            │
-│Language  und                                             │
+│Language     und                                          │
 │Name                                                      │
-│Copy      yes                                             │
+│Copy         yes                                          │
 └──────────────────────────────────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  f/t files  q quit

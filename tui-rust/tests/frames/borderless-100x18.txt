@@ -4,15 +4,15 @@ Show.S01E01.part1.mkv                                                           
   + Show.S01E01.part2.mkv                                                       Matroska      1.8 GB
  Tracks (8)                                                            Properties
    copy   type       codec          lang    def   force name          You can change
-──────────────────────────────────────────────────────────────────────Language  und
+──────────────────────────────────────────────────────────────────────Language     und
 ⋮  ✓    ▣ video      AVC/H.264/MPE… und     ✓                         Name
-⋮  ✓    ▣   ↳video   AVC/H.264/MPE… und                               Copy      yes
-⋮  ✓    ♪ audio      AC-3           en      ✓           Surround      Default   yes
-⋮  ✓    ♪ audio      AC-3           en                  Stereo        Forced    no
-⋮       ♪ audio      AC-3           en                  Director's co…Enabled   yes
+⋮  ✓    ▣   ↳video   AVC/H.264/MPE… und                               Copy         yes
+⋮  ✓    ♪ audio      AC-3           en      ✓           Surround      Default      yes
+⋮  ✓    ♪ audio      AC-3           en                  Stereo        Forced       no
+⋮       ♪ audio      AC-3           en                  Director's co…Enabled      yes
 ⋮  ✓    ¶ subtitles  SubRip/SRT     en
 ⋮  ✓    ¶ subtitles  SubRip/SRT     de            ✓     Forced        From the file
-   ✓    § chapters                                                    Type      video
-                                                                      Codec     AVC/H.264/MPEG-4p10
-                                                                      Detail    1920x1080
+   ✓    § chapters                                                    Type         video
+                                                                      Codec        AVC/H.264/MPEG-4
+                                                                                   p10
  ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv

@@ -179,6 +179,73 @@ impl Track {
         }
     }
 
+    /// Everything identification reported, one fact per row, for a pane with
+    /// room to show it.
+    ///
+    /// Separate from `detail()`, which crams the same facts into a single table
+    /// column. A merged string is right where there is one column and wrong
+    /// where there is space: "5.1 48k 24-bit" makes you parse a sentence to
+    /// find the bit depth.
+    pub fn facts(&self) -> Vec<(&'static str, String)> {
+        let mut facts = Vec::new();
+
+        let text = |key: &str| self.properties.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+        let number = |key: &str| self.properties.get(key).and_then(serde_json::Value::as_u64);
+
+        // How many pixels are stored, and how big it should be shown. They
+        // differ only for anamorphic video -- a DVD stores 720x576 and displays
+        // as 1024x576 -- so the second is listed only when it says something the
+        // first does not.
+        let stored = text("pixel_dimensions");
+        if let Some(dimensions) = stored.clone() {
+            facts.push(("Resolution", dimensions));
+        }
+
+        if let Some(dimensions) = text("display_dimensions") {
+            if Some(&dimensions) != stored.as_ref() {
+                facts.push(("Displayed as", dimensions));
+            }
+        }
+
+        if let Some(rate) = text("default_duration") {
+            facts.push(("Frame rate", rate));
+        }
+
+        if let Some(bits) = number("color_bits_per_channel") {
+            facts.push(("Bit depth", format!("{bits}-bit")));
+        }
+
+        if let Some(channels) = number("audio_channels") {
+            facts.push(("Channels", format!("{channels}")));
+        }
+
+        if let Some(rate) = number("audio_sampling_frequency") {
+            facts.push(("Sample rate", format!("{rate} Hz")));
+        }
+
+        if let Some(bits) = number("audio_bits_per_sample") {
+            facts.push(("Bit depth", format!("{bits}-bit")));
+        }
+
+        if let Some(duration) = text("tag_duration") {
+            facts.push(("Duration", duration));
+        }
+
+        if let Some(bps) = text("tag_bps").and_then(|v| v.parse::<u64>().ok()) {
+            facts.push(("Bitrate", format!("{} kb/s", bps / 1000)));
+        }
+
+        if let Some(bytes) = self.size_in_bytes() {
+            facts.push(("Stream size", human_bytes(bytes)));
+        }
+
+        if let Some(number) = number("number") {
+            facts.push(("Track number", format!("{number}")));
+        }
+
+        facts
+    }
+
     /// What distinguishes this track from another of the same type and codec.
     ///
     /// Formatted here rather than by the core, which sends raw numbers. The
@@ -199,7 +266,7 @@ impl Track {
         // appears only sometimes is worse than one that is occasionally
         // unsurprising.
         if let Some(bits) = self.properties.get("color_bits_per_channel").and_then(serde_json::Value::as_u64) {
-            parts.push(format!("{bits}-bit"));
+            parts.push(format!("{bits}b"));
         }
 
         if let Some(channels) = self.properties.get("audio_channels").and_then(serde_json::Value::as_u64) {
@@ -222,8 +289,11 @@ impl Track {
             });
         }
 
+        // "16b" rather than "16-bit": this is the table's cramped column, and
+        // three characters is the difference between fitting and being elided.
+        // The properties pane spells it out.
         if let Some(bits) = self.properties.get("audio_bits_per_sample").and_then(serde_json::Value::as_u64) {
-            parts.push(format!("{bits}-bit"));
+            parts.push(format!("{bits}b"));
         }
 
         parts.join(" ")
@@ -336,18 +406,41 @@ mod tests {
     }
 
     #[test]
+    fn the_pane_lists_each_fact_on_its_own_row() {
+        let track = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"audio_channels":6,"audio_sampling_frequency":48000,
+                "audio_bits_per_sample":24,"tag_bps":"4608000","tag_number_of_bytes":576000,"number":2}}"#,
+        );
+
+        let facts = track.facts();
+        assert!(facts.contains(&("Bit depth", "24-bit".to_owned())), "got {facts:?}");
+        assert!(facts.contains(&("Channels", "6".to_owned())));
+        assert!(facts.contains(&("Sample rate", "48000 Hz".to_owned())));
+        assert!(facts.contains(&("Bitrate", "4608 kb/s".to_owned())));
+        assert!(facts.contains(&("Stream size", "562 KB".to_owned())));
+    }
+
+    #[test]
+    fn a_fact_the_file_does_not_report_is_simply_absent() {
+        // Matroska records BitDepth only for lossless audio, so an AC-3 or AAC
+        // track genuinely has none and none is invented.
+        let lossy = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2}}"#);
+        assert!(!lossy.facts().iter().any(|(label, _)| *label == "Bit depth"));
+    }
+
+    #[test]
     fn bit_depth_shows_whenever_the_file_reports_it() {
         // Including the common values. Hiding 16-bit audio and 8-bit video made
         // the field invisible on almost every file, which reads as missing
         // rather than as unremarkable.
         let master = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":24}}"#);
-        assert_eq!(master.detail(), "stereo 24-bit");
+        assert_eq!(master.detail(), "stereo 24b");
 
         let ordinary = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":16}}"#);
-        assert_eq!(ordinary.detail(), "stereo 16-bit");
+        assert_eq!(ordinary.detail(), "stereo 16b");
 
         let hdr = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"3840x2160","color_bits_per_channel":10}}"#);
-        assert_eq!(hdr.detail(), "3840x2160 10-bit");
+        assert_eq!(hdr.detail(), "3840x2160 10b");
 
         // And nothing at all when the file does not say, which is common for
         // video: not every container records it.
