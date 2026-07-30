@@ -73,7 +73,7 @@ impl Theme {
             // reads as emphasis on a dark background.
             heading: Color::DarkGray,
             accent: Color::Cyan,
-            destination: Color::Indexed(143),
+            destination: Color::Yellow,
             cursor_idle: Color::Indexed(238),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
@@ -104,11 +104,10 @@ impl Theme {
             // white background -- 6 is too pale and 4 is the purple being
             // avoided.
             accent: Color::Indexed(31),
-            // An olive-leaning green rather than a pure one: pure green on white
-            // is a signal colour and reads as "this succeeded" rather than as
-            // "this is the file". ANSI 2 is no help either -- it runs from olive
-            // to bright depending on the profile.
-            destination: Color::Indexed(101),
+            // The notice yellow, dark enough to be text. ANSI 3 is that colour
+            // and is fine as a background under black, which is where it came
+            // from; as a foreground on white it is nearly invisible.
+            destination: Color::Indexed(136),
             cursor_idle: Color::Indexed(254),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
