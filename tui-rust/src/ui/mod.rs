@@ -184,6 +184,15 @@ pub mod style {
         Style::default().add_modifier(Modifier::REVERSED)
     }
 
+    /// A caption over a column whose cells can be edited.
+    ///
+    /// Full-strength rather than dim, so it stands against the greyed captions
+    /// of the columns that cannot be edited. Not an absolute colour: on a dark
+    /// terminal "black" would be the background.
+    pub fn heading() -> Style {
+        Style::default().add_modifier(Modifier::BOLD)
+    }
+
     /// A value that cannot be changed.
     ///
     /// A real grey rather than `Modifier::DIM`, because DIM is optional and some

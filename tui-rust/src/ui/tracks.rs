@@ -51,10 +51,22 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         })
         .collect();
 
-    lines.push(Line::from(Span::styled(
-        header.join(" "),
-        style::dim().add_modifier(Modifier::UNDERLINED),
-    )));
+    // The caption over an editable column is at full strength; the rest are
+    // greyed, matching the cells beneath them. So the header repeats what the
+    // values already say rather than replacing it -- two weak signals pointing
+    // the same way, neither of which has to be decoded on its own.
+    let mut header_spans: Vec<Span> = Vec::new();
+    for (position, ((column, _), title)) in shown.iter().zip(header.iter()).enumerate() {
+        header_spans.push(Span::styled(
+            title.clone(),
+            if column.is_editable() { style::heading() } else { style::read_only() }
+                .add_modifier(Modifier::UNDERLINED),
+        ));
+        if position + 1 < header.len() {
+            header_spans.push(Span::raw(" "));
+        }
+    }
+    lines.push(Line::from(header_spans));
 
     for (index, track) in view.state.tracks.iter().enumerate() {
         let selected = view.selected.contains(&track.id);
