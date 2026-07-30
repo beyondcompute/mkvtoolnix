@@ -308,12 +308,10 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, 
             .end_symbol(None)
             .track_symbol(Some("│"))
             .track_style(theme.dim())
-            // Bold *and* the accent hue, because a thumb that only differs in
-            // weight is easy to miss against a border made of the same stroke.
-            // The accent is chosen per theme, so this stays visible on a light
-            // terminal as well as a dark one.
+            // Bold *and* coloured, because a thumb that only differs in weight
+            // is easy to miss against a border made of the same stroke.
             .thumb_symbol("┃")
-            .thumb_style(Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+            .thumb_style(Style::default().fg(theme.scroll).add_modifier(Modifier::BOLD)),
         bar,
         &mut ScrollbarState::new(total - rows).position(offset),
     );
@@ -328,14 +326,16 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, 
 /// Only where content actually continues: a mark on both edges of a list you are
 /// in the middle of is right, and a mark below the last row would be a lie.
 pub fn overflow_marks(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, offset: usize, rows: usize, total: usize) {
-    const MARK: &str = "···";
+    // Long enough to read as a deliberate run rather than as three characters
+    // that happened to land in the border.
+    const MARK: &str = "·········";
 
-    if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width < 8 {
+    if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width < MARK.chars().count() as u16 + 4 {
         return;
     }
 
     let x = area.x + (area.width - MARK.chars().count() as u16) / 2;
-    let style = Style::default().fg(theme.accent).add_modifier(Modifier::BOLD);
+    let style = Style::default().fg(theme.scroll).add_modifier(Modifier::BOLD);
 
     let mut edges: Vec<u16> = Vec::new();
     if offset > 0 {

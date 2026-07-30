@@ -31,6 +31,16 @@ pub struct Theme {
     /// The interface's one hue: the focused pane's border, and the destination
     /// in the status bar. Nothing else, so that it keeps meaning "look here".
     pub accent: Color,
+    /// Everything that says a list continues out of sight -- the scrollbar thumb
+    /// and the marks on the edges it runs past. Deliberately *not* the accent:
+    /// those two say different things, and a reader who has learnt that the
+    /// accent means "the thing you are about to act on" should not find it on a
+    /// scrollbar as well.
+    ///
+    /// Worth knowing that magenta is also the video track's glyph colour. They
+    /// never share a column, so it has not been a collision in practice, but it
+    /// is the first thing to change if the palette gets crowded.
+    pub scroll: Color,
     /// Status messages.
     pub notice_text: Color,
     pub notice_background: Color,
@@ -52,6 +62,7 @@ impl Theme {
             // reads as emphasis on a dark background.
             heading: Color::DarkGray,
             accent: Color::Cyan,
+            scroll: Color::Magenta,
             notice_text: Color::Black,
             notice_background: Color::Yellow,
         }
@@ -69,6 +80,7 @@ impl Theme {
             // Grey. Recedes behind the values on a light background.
             heading: Color::Gray,
             accent: Color::Blue,
+            scroll: Color::Magenta,
             notice_text: Color::Black,
             notice_background: Color::Yellow,
         }

@@ -14,5 +14,5 @@
 │⋮  ✓   ♪ audio      AC-3           en             stereo 44.1k     96.0 MB  Stereo                ┃
 │⋮      ♪ audio      AC-3           en             stereo 48k                Director's commentary ┃
 │⋮  ✓   ¶ subtitles  SubRip/SRT     en                                                             │
-└───────────────────────────────────────────────···────────────────────────────────────────────────┘
+└────────────────────────────────────────────·········─────────────────────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv
