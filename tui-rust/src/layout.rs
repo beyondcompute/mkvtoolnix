@@ -100,6 +100,10 @@ pub struct Layout {
 #[serde(default, deny_unknown_fields)]
 pub struct Columns {
     /// The gutter marking rows that can be reordered. 0 hides it.
+    ///
+    /// One wide, so the gap to the copy tick is the single column that separates
+    /// every other pair of columns. Two put the grip a space away from its own
+    /// row and made the pair read as further apart than the rest of the table.
     pub grip: u16,
     pub copy: u16,
     /// The type glyph. One column, never dropped: it is the cheapest way to
@@ -142,7 +146,7 @@ impl Default for Columns {
             // Language is 4 -- the width of its own caption. Tags are almost
             // always 2 or 3 characters; a BCP 47 tag like "zh-Hant" would elide,
             // which is the cost of not sizing this column to its rare worst case.
-            grip: 2, copy: 3, glyph: 1, kind: 10, codec: 14, language: 4,
+            grip: 1, copy: 3, glyph: 1, kind: 10, codec: 14, language: 4,
             default_flag: 3, forced_flag: 5, enabled_flag: 3,
             detail: 16, size: 8, name: 0,
         }
