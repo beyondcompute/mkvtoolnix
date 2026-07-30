@@ -56,6 +56,51 @@ pub struct File {
 }
 
 impl State {
+    /// The track a tags row is about.
+    ///
+    /// A file can carry several tags rows -- one per track -- and they are
+    /// otherwise identical: same file, same empty codec, same empty name. This
+    /// is what tells them apart, and it is also where their contents are, since
+    /// mkvmerge flattens a track's tags into that track's properties rather than
+    /// reporting them with the row that counts them.
+    pub fn tagged_track(&self, tags_row: &Track) -> Option<&Track> {
+        if tags_row.kind != "tags" {
+            return None;
+        }
+
+        let (file, id) = (tags_row.file.as_deref()?, tags_row.track_id?);
+
+        self.tracks
+            .iter()
+            .find(|track| track.file.as_deref() == Some(file) && track.track_id == Some(id) && track.entries.is_none())
+    }
+
+    /// A phrase naming a track unambiguously *within its file*.
+    ///
+    /// `Track::describe` alone is enough when a name or a language separates the
+    /// tracks, which is the usual case -- "subtitles Portuguese (Brazil) (CC)"
+    /// needs no help. Two unnamed tracks of one type in one language do not, and
+    /// then mkvmerge's own id is added, which is the number you would pass to
+    /// `--tags 0:file` and which the pane shows as "Track ID".
+    ///
+    /// Only when needed, because a number on every row would be noise on all the
+    /// rows that were already clear.
+    pub fn describe_track(&self, track: &Track) -> String {
+        let base = track.describe();
+
+        let ambiguous = self
+            .tracks
+            .iter()
+            .filter(|other| other.entries.is_none() && other.file == track.file && other.describe() == base)
+            .count()
+            > 1;
+
+        match (ambiguous, track.track_id) {
+            (true, Some(id)) => format!("{base} #{id}"),
+            _ => base,
+        }
+    }
+
     /// The file a track came from.
     pub fn source_of(&self, track: &Track) -> Option<&File> {
         let id = track.file.as_deref()?;
@@ -96,6 +141,11 @@ pub struct Track {
     /// which have a codec instead.
     #[serde(default)]
     pub entries: Option<u64>,
+    /// mkvmerge's id for this track within its file -- not `id`, which
+    /// identifies an object in this session. A tags row carries the id of the
+    /// track its tags are *about*, which is the only thing linking the two.
+    #[serde(rename = "trackId", default)]
+    pub track_id: Option<u64>,
     /// The identification output verbatim: pixel_dimensions, audio_channels and
     /// so on. Sent raw by the core precisely so each front-end can format it to
     /// fit; see `detail()`.
@@ -152,6 +202,23 @@ impl Track {
             flags.push("disabled");
         }
         flags.join(", ")
+    }
+
+    /// A short phrase naming this track, for pointing at it from elsewhere.
+    ///
+    /// Type first because it is what separates the rows at a glance, then
+    /// whatever else the file gave: a name if there is one, otherwise the
+    /// language, which for a subtitle track is usually the only difference.
+    pub fn describe(&self) -> String {
+        let mut parts = vec![self.kind.clone()];
+
+        if !self.name.is_empty() {
+            parts.push(self.name.clone());
+        } else if !self.language.is_empty() && self.language != "und" {
+            parts.push(self.language.clone());
+        }
+
+        parts.join(" ")
     }
 
     /// What to show where a codec would go.
@@ -347,6 +414,12 @@ impl Track {
 
         if let Some(number) = number("number") {
             facts.push(("Track number", format!("{number}")));
+        }
+
+        // mkvmerge's id, which is not the Matroska number above: this is what
+        // goes in "--tags 0:file", and what a tags row points at.
+        if let Some(id) = self.track_id {
+            facts.push(("Track ID", format!("{id}")));
         }
 
         facts
@@ -760,6 +833,67 @@ mod tests {
     fn a_track_without_tags_has_none_rather_than_an_empty_one() {
         let track = track_from(r#"{"id":"t0","type":"chapters","properties":{}}"#);
         assert!(track.tags().is_empty());
+    }
+
+    fn state_from(json: &str) -> State {
+        serde_json::from_str(json).expect("the fixture should parse")
+    }
+
+    #[test]
+    fn a_tags_row_finds_the_track_its_tags_are_about() {
+        // Several tags rows can come from one file -- one per track -- and they
+        // are otherwise identical. mkvmerge reports only a count with each row
+        // and puts the tags themselves on the track they describe.
+        let state = state_from(
+            r#"{"global":{},"files":[{"id":"f0","fileName":"/x/multi.mkv"}],"tracks":[
+                 {"id":"t0","type":"video","file":"f0","trackId":0,"properties":{"tag_title":"Track one","tag_artist":"Someone"}},
+                 {"id":"t1","type":"audio","file":"f0","trackId":1,"name":"Commentary","properties":{"tag_note":"only one"}},
+                 {"id":"t2","type":"tags","file":"f0","trackId":0,"entries":2,"properties":{}},
+                 {"id":"t3","type":"tags","file":"f0","trackId":1,"entries":1,"properties":{}}]}"#,
+        );
+
+        let first = state.tagged_track(&state.tracks[2]).expect("t2 should point at t0");
+        assert_eq!(first.id, "t0");
+        assert_eq!(first.tags().len(), 2, "and its tags are where the values are");
+
+        let second = state.tagged_track(&state.tracks[3]).expect("t3 should point at t1");
+        assert_eq!(second.id, "t1");
+
+        // A real track is not a tags row and points at nothing.
+        assert!(state.tagged_track(&state.tracks[0]).is_none());
+    }
+
+    #[test]
+    fn global_tags_point_at_no_track_at_all() {
+        // They belong to the file, not to a track, so the core sends no trackId
+        // and a default of 0 must not be invented -- that would link them to
+        // whichever track happened to be first.
+        let state = state_from(
+            r#"{"global":{},"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[
+                 {"id":"t0","type":"video","file":"f0","trackId":0,"properties":{"tag_title":"Not these"}},
+                 {"id":"t1","type":"global-tags","file":"f0","entries":3,"properties":{}}]}"#,
+        );
+
+        assert!(state.tagged_track(&state.tracks[1]).is_none(), "global tags belong to no track");
+    }
+
+    #[test]
+    fn a_track_is_named_by_number_only_when_words_do_not_separate_it() {
+        let state = state_from(
+            r#"{"global":{},"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[
+                 {"id":"t0","type":"video","file":"f0","trackId":0,"language":"und","properties":{}},
+                 {"id":"t1","type":"video","file":"f0","trackId":1,"language":"und","properties":{}},
+                 {"id":"t2","type":"subtitles","file":"f0","trackId":2,"language":"pt","name":"Portuguese (Brazil)","properties":{}},
+                 {"id":"t3","type":"subtitles","file":"f0","trackId":3,"language":"pt","name":"Portuguese (Europe)","properties":{}}]}"#,
+        );
+
+        // Two unnamed video tracks in one language need the number.
+        assert_eq!(state.describe_track(&state.tracks[0]), "video #0");
+        assert_eq!(state.describe_track(&state.tracks[1]), "video #1");
+
+        // Named ones do not, and a number on them would be noise.
+        assert_eq!(state.describe_track(&state.tracks[2]), "subtitles Portuguese (Brazil)");
+        assert_eq!(state.describe_track(&state.tracks[3]), "subtitles Portuguese (Europe)");
     }
 
     #[test]

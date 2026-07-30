@@ -101,7 +101,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     // resolution, no channels -- so it shows where it came
                     // from, which is the one thing that separates two of them.
                     Column::Detail => {
-                        if track.entries.is_some() {
+                        if let Some(owner) = view.state.tagged_track(track) {
+                            // Several tags rows can come from one file, one per
+                            // track, so naming the file separates nothing. What
+                            // separates them is the track they are about.
+                            view.state.describe_track(owner)
+                        } else if track.entries.is_some() {
                             // Cut from the front, not the back: file names in one
                             // job differ at the end far more often than at the
                             // start, and this column is the only thing separating

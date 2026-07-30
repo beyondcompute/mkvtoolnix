@@ -76,6 +76,16 @@ describeTrack(Session const &session,
   if (track.m_file)
     object[Q("file")] = session.idFor(track.m_file);
 
+  // mkvmerge's own id for the track within its file, which is not the stable id
+  // above: that one identifies an object in this session, this one identifies a
+  // track in a file. It matters because a Tags row carries the id of the track
+  // it describes rather than one of its own (FileIdentifier::parseTrackTags), so
+  // it is the only thing linking "tags, 3 entries" to the track those tags are
+  // about. Left out when absent, which is the default of -1 -- global tags and
+  // chapters have no track to point at.
+  if (track.m_id >= 0)
+    object[Q("trackId")] = static_cast<qint64>(track.m_id);
+
   // For those same three types mkvmerge reports a count rather than a codec, and
   // the GUI shows it where the codec would go (TrackModel::setItemsFromTrack).
   // Sent as its own field rather than pushed into "codec": what it counts is a

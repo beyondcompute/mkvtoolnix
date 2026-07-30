@@ -699,6 +699,35 @@ scenario "a track says which file it came from" do |c, tmp_dir|
   # And a real track has no count: it has a codec instead.
   audio = state["tracks"].find { |t| t["type"] == "audio" }
   expect(audio["entries"].nil?, "an audio track should carry no entry count, got #{audio['entries']}")
+
+  # Global tags belong to the file, not to a track, so they must carry no
+  # trackId at all -- a default of 0 would tie them to whichever track was first.
+  expect(tag_rows.all? { |t| t["trackId"].nil? }, "global tags should point at no track")
+end
+
+scenario "a tags row points at the track its tags are about" do |c, tmp_dir|
+  # One file can carry several tags rows, one per track, and they are otherwise
+  # identical: same file, same empty codec, same empty name. mkvmerge reports
+  # only a count with each row and puts the tags themselves on the track they
+  # describe, so this is the only thing linking the two.
+  with_fake_identify(tmp_dir, "Multi.mkv",
+                     "tracks"     => [ { "codec" => "AVC/H.264", "id" => 0, "type" => "video", "properties" => { "number" => 1 } },
+                                       { "codec" => "AC-3",      "id" => 1, "type" => "audio", "properties" => { "number" => 2 } } ],
+                     "track_tags" => [ { "num_entries" => 3, "track_id" => 0 },
+                                       { "num_entries" => 1, "track_id" => 1 } ])
+
+  state = c.result("merge.addFiles", "paths" => [ File.join(tmp_dir, "Multi.mkv") ])
+
+  rows = state["tracks"].select { |t| t["type"] == "tags" }
+  expect(rows.size == 2, "expected two tags rows, got #{rows.size}")
+  expect(rows.map { |t| t["trackId"] }.sort == [ 0, 1 ], "expected one per track, got #{rows.map { |t| t['trackId'] }}")
+  expect(rows.map { |t| t["entries"] }.sort == [ 1, 3 ], "expected the counts, got #{rows.map { |t| t['entries'] }}")
+
+  # Each points at a real track in the same file, which is where its values are.
+  rows.each do |row|
+    owner = state["tracks"].find { |t| t["file"] == row["file"] && t["trackId"] == row["trackId"] && t["entries"].nil? }
+    expect(owner, "tags row #{row['id']} points at no track in its file")
+  end
 end
 
 scenario "new discards the open configuration" do |c, tmp_dir|

@@ -276,12 +276,31 @@ pub fn lines_for(
             // The file's own metadata, under its own heading: these are whatever
             // whoever made the file chose to write, not a fixed set, so they
             // cannot be folded in among the fields above.
-            let tags = track.tags();
+            //
+            // A tags row has none of its own -- mkvmerge flattens a track's tags
+            // into that track's properties and reports only a count with the row
+            // -- so it borrows them from the track it is about. Without this the
+            // pane could say "4 entries" and never say what they were.
+            let owner = state.tagged_track(track);
+            if let Some(owner) = owner {
+                fact(&mut lines, "Tags for", &state.describe_track(owner));
+            }
+
+            let tags = owner.unwrap_or(track).tags();
             if !tags.is_empty() {
                 section(&mut lines, "Tags");
                 for (label, value) in &tags {
                     fact(&mut lines, label, value);
                 }
+            } else if track.entries.is_some() {
+                // Global tags and chapters. mkvmerge reports a count for these
+                // and nothing else, so saying so is the honest answer -- better
+                // than a heading over an empty space that looks like a failure.
+                section(&mut lines, "Tags");
+                lines.push(Line::from(Span::styled(
+                    "mkvmerge reports only a count for these",
+                    theme.dim(),
+                )));
             }
         }
     }
