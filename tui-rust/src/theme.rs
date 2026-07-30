@@ -28,8 +28,10 @@ pub struct Theme {
     pub secondary: Color,
     /// A caption over an editable column.
     pub heading: Color,
-    /// The focused pane's border.
-    pub focus: Color,
+    /// The one hue the interface spends. It marks the destination in the status
+    /// bar -- the single thing worth checking before starting a mux -- and
+    /// nothing else, which is what keeps it meaning something.
+    pub accent: Color,
     /// Status messages.
     pub notice_text: Color,
     pub notice_background: Color,
@@ -50,7 +52,7 @@ impl Theme {
             // Brighter than the text it sits over, which is the direction that
             // reads as emphasis on a dark background.
             heading: Color::DarkGray,
-            focus: Color::Cyan,
+            accent: Color::Cyan,
             notice_text: Color::Black,
             notice_background: Color::Yellow,
         }
@@ -67,7 +69,7 @@ impl Theme {
             secondary: Color::Gray,
             // Grey. Recedes behind the values on a light background.
             heading: Color::Gray,
-            focus: Color::Blue,
+            accent: Color::Blue,
             notice_text: Color::Black,
             notice_background: Color::Yellow,
         }

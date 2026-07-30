@@ -89,11 +89,12 @@ pub fn titled_block(layout: &Layout, theme: &Theme, title: &str, focused: bool) 
             Block::default()
                 .borders(Borders::ALL)
                 .border_type(border_type)
-                // The focused pane is the only one that needs to stand out, and
-                // brightening its border costs no space -- a marker in the title
-                // would.
+                // Focus is weight, not colour: the border and title go bold
+                // while the others stay dim. Colour is spent once, on the
+                // destination, and a second use would dilute it -- "the blue
+                // thing" stops being an answer as soon as there are two.
                 .border_style(if focused {
-                    Style::default().fg(theme.focus)
+                    Style::default().add_modifier(Modifier::BOLD)
                 } else {
                     theme.dim()
                 })
@@ -102,7 +103,7 @@ pub fn titled_block(layout: &Layout, theme: &Theme, title: &str, focused: bool) 
                     if focused {
                         Style::default().add_modifier(Modifier::BOLD)
                     } else {
-                        Style::default()
+                        theme.dim()
                     },
                 ))
         }

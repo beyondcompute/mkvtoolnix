@@ -6,7 +6,7 @@
 //! one.
 
 use ratatui::layout::Rect;
-
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -61,9 +61,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 let room = (area.width as usize).saturating_sub(used + 4);
                 if room > 8 {
                     let name = destination.rsplit('/').next().unwrap_or(destination);
+                    // The accent, and the only place it is spent: this is what
+                    // you look for before pressing the key that writes a file.
+                    spans.push(Span::styled("→ ", view.theme.dim()));
                     spans.push(Span::styled(
-                        format!("→ {}", elide_start(name, room)),
-                        view.theme.dim(),
+                        elide_start(name, room),
+                        Style::default().fg(view.theme.accent),
                     ));
                 }
             }
