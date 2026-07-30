@@ -152,10 +152,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         }
 
         // The type column carries its own colour, so a mixed list can be scanned
-        // for "the audio tracks" by hue rather than by reading each row. Under
-        // the cursor the row's own highlight wins -- two competing emphases in
-        // one row is worse than one.
-        if cursor {
+        // for "the audio tracks" by hue rather than by reading each row.
+        //
+        // Only the *focused* cursor collapses the row into one span. A full
+        // reverse and a coloured glyph are two emphases fighting, and the
+        // reverse should win. The idle band is not an emphasis of that kind --
+        // it says "this is the row the details belong to" -- so the cells keep
+        // their colours and simply sit on it.
+        if cursor && focused {
             lines.push(Line::from(Span::styled(cells.join(" "), row)));
         } else {
             let mut spans: Vec<Span> = Vec::new();

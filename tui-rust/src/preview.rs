@@ -256,7 +256,7 @@ mod tests {
         // The properties pane describes whichever row the cursor is on, so
         // reading that pane while the row it describes is invisible is reading
         // an answer with the question missing.
-        use ratatui::style::{Modifier, Style};
+        use ratatui::style::{Color, Modifier, Style};
 
         let state = sample_state();
         let layout = Layout::default();
@@ -285,6 +285,20 @@ mod tests {
             Some(theme.cursor_idle),
             "but still a band, not nothing: the row must not vanish"
         );
+
+        // And the band does not flatten what it sits under. Scanning a list for
+        // "the audio tracks" by hue should not stop working on one row because
+        // the details pane happens to be describing it.
+        let buffer = render_focused(&state, &layout, 100, 24, Focus::Properties);
+        let cursor_row = (0..buffer.area.height)
+            .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].symbol() == "⋮"))
+            .expect("a row with a grip");
+        let glyph_x = (0..buffer.area.width)
+            .find(|&x| buffer[(x, cursor_row)].symbol() == "▣")
+            .expect("the cursor row's type glyph");
+
+        assert_eq!(buffer[(glyph_x, cursor_row)].fg, Color::Magenta, "the glyph keeps its type's colour on the band");
+        assert_eq!(buffer[(glyph_x, cursor_row)].bg, theme.cursor_idle, "and still sits on it");
     }
 
     #[test]
