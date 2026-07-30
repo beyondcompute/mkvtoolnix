@@ -3,16 +3,16 @@ file                                                                            
 Show.S01E01.part1.mkv                                                           Matroska      2.3 GB
   + Show.S01E01.part2.mkv                                                       Matroska      1.8 GB
  Tracks (10)                                                           Properties
-   cp    type       codec          lang def force name                You can change
-──────────────────────────────────────────────────────────────────────Language     und
-⋮  ✓   ▣ video      AVC/H.264/MPE… und  ✓                             Name
-⋮  ✓   ▣   ↳video   AVC/H.264/MPE… und                                Copy         ✓
-⋮  ✓   ♪ audio      AC-3           en   ✓         Surround            Default      ✓
-⋮  ✓   ♪ audio      AC-3           en             Stereo              Forced       -
-⋮      ♪ audio      AC-3           en             Director's commenta…Enabled      ✓
+   cp    type       codec          lang def force name                Type         ▣ video
+──────────────────────────────────────────────────────────────────────Codec        AVC/H.264/MPEG-
+⋮  ✓   ▣ video      AVC/H.264/MPE… und  ✓                                          4p10
+⋮  ✓   ▣   ↳video   AVC/H.264/MPE… und                                Source file  Show.S01E01.part1
+⋮  ✓   ♪ audio      AC-3           en   ✓         Surround                         .mkv
+⋮  ✓   ♪ audio      AC-3           en             Stereo              Resolution   1920x1080
+⋮      ♪ audio      AC-3           en             Director's commenta…
 ⋮  ✓   ¶ subtitles  SubRip/SRT     en
-⋮  ✓   ¶ subtitles  SubRip/SRT     de       ✓     Forced              From the file
-   ✓   § chapters   12 entries                                        Type         ▣ video
-   ✓   ⌗ global-ta… 3 entries                                         Codec        AVC/H.264/MPEG-
-   ✓   ⌗ global-ta… 1 entry                                                        4p10
- ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv
+⋮  ✓   ¶ subtitles  SubRip/SRT     de       ✓     Forced
+   ✓   § chapters   12 entries
+   ✓   ⌗ global-ta… 3 entries
+   ✓   ⌗ global-ta… 1 entry
+ ↑↓ move  tab cycle  shift+K/J reorder  f/t/d files  ←→ details  space copy  enter edit  q quit

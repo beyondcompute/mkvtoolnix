@@ -80,6 +80,7 @@ pub fn render_scrolled(
         file_cursor: 0,
         track_offset,
         file_offset: 0,
+        properties_offset: 0,
         selected: state.tracks.get(track_cursor).map(|t| vec![t.id.clone()]).unwrap_or_default(),
         message: None,
         // Derived from the keymap rather than written out. A hardcoded list had
@@ -158,10 +159,7 @@ mod tests {
 
         assert!(!text.contains("Codec  "), "a blank Codec row survived:\n{text}");
         assert!(text.contains("Type         § chapters"), "the type it does have should still show, with the table's glyph:\n{text}");
-
-        // But an editable row stays blank rather than vanishing: an empty Name
-        // is where you would type one.
-        assert!(text.contains("Name"), "the editable Name row should remain:\n{text}");
+        assert!(!text.contains("Resolution"), "a blank Resolution row survived:\n{text}");
     }
 
     #[test]

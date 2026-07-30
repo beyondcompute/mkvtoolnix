@@ -39,10 +39,41 @@ impl Direction {
     pub const BOTH: [Direction; 2] = [Direction::Up, Direction::Down];
 }
 
+/// Left or right. Paired for the same reason `Direction` is: a hint should cover
+/// both halves of a movement without a caller deciding which one to name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pane {
     Files,
     Tracks,
+    Properties,
+}
+
+impl Pane {
+    /// The panes in the order Tab walks them, which is the order they appear on
+    /// screen.
+    pub const RING: [Pane; 3] = [Pane::Files, Pane::Tracks, Pane::Properties];
+
+    fn focus(self) -> Focus {
+        match self {
+            Self::Files => Focus::Files,
+            Self::Tracks => Focus::Tracks,
+            Self::Properties => Focus::Properties,
+        }
+    }
+
+    fn of(focus: Focus) -> Self {
+        match focus {
+            Focus::Files => Self::Files,
+            Focus::Tracks => Self::Tracks,
+            Focus::Properties => Self::Properties,
+        }
+    }
 }
 
 /// Everything the keyboard can ask for.
@@ -57,6 +88,8 @@ pub enum Action {
     ReorderTrack(Direction),
     /// Step to the next or previous pane.
     CyclePane(Direction),
+    /// Step sideways: out of the table into the properties pane, and back.
+    CrossPane(Side),
     /// Jump straight to a named pane.
     Focus(Pane),
     ToggleCopy,
@@ -72,8 +105,10 @@ impl Action {
             Self::MoveCursor(_) => "move",
             Self::ReorderTrack(_) => "reorder",
             Self::CyclePane(_) => "cycle",
+            Self::CrossPane(_) => "details",
             Self::Focus(Pane::Files) => "files",
             Self::Focus(Pane::Tracks) => "tracks",
+            Self::Focus(Pane::Properties) => "details",
             Self::ToggleCopy => "copy",
             Self::Edit => "edit",
             Self::Quit => "quit",
@@ -94,8 +129,11 @@ impl Action {
             Self::MoveCursor(d) => Some(Self::MoveCursor(flip(d))),
             Self::ReorderTrack(d) => Some(Self::ReorderTrack(flip(d))),
             Self::CyclePane(d) => Some(Self::CyclePane(flip(d))),
+            Self::CrossPane(Side::Left) => Some(Self::CrossPane(Side::Right)),
+            Self::CrossPane(Side::Right) => Some(Self::CrossPane(Side::Left)),
             Self::Focus(Pane::Files) => Some(Self::Focus(Pane::Tracks)),
             Self::Focus(Pane::Tracks) => Some(Self::Focus(Pane::Files)),
+            Self::Focus(Pane::Properties) => None,
             Self::ToggleCopy | Self::Edit | Self::Quit => None,
         }
     }
@@ -124,6 +162,12 @@ pub struct App {
     /// not know the terminal's size.
     pub track_scroll: usize,
     pub file_scroll: usize,
+    /// First line of the properties pane on screen, and what the pane currently
+    /// measures. The extent is stored rather than computed because it depends on
+    /// the terminal's size and on wrapping -- see `set_viewport`.
+    pub properties_scroll: usize,
+    properties_rows: usize,
+    properties_lines: usize,
     pub message: Option<String>,
     pub running: bool,
 }
@@ -162,6 +206,9 @@ impl App {
             file_cursor: 0,
             track_scroll: 0,
             file_scroll: 0,
+            properties_scroll: 0,
+            properties_rows: 0,
+            properties_lines: 0,
             message: None,
             running: true,
         }
@@ -193,7 +240,42 @@ impl App {
     }
 
     /// Where the cursor would land, or nothing if it cannot move.
+    /// Whether a pane has anything to show. The properties pane describes the
+    /// track under the cursor, so it has content exactly when the tracks do.
+    fn has_content(&self, pane: Pane) -> bool {
+        match pane {
+            Pane::Files => !self.state.files.is_empty(),
+            Pane::Tracks | Pane::Properties => !self.state.tracks.is_empty(),
+        }
+    }
+
+    /// The next pane Tab would reach, skipping empty ones, or nothing when there
+    /// is no other pane worth landing in.
+    fn next_pane(&self, direction: Direction) -> Option<Pane> {
+        let ring = Pane::RING;
+        let here = ring.iter().position(|&pane| pane == Pane::of(self.focus))?;
+
+        (1..ring.len())
+            .map(|step| match direction {
+                Direction::Down => ring[(here + step) % ring.len()],
+                Direction::Up => ring[(here + ring.len() - step) % ring.len()],
+            })
+            .find(|&pane| self.has_content(pane))
+    }
+
+    /// How far the properties pane can scroll, given what it last measured.
+    fn properties_limit(&self) -> usize {
+        self.properties_lines.saturating_sub(self.properties_rows)
+    }
+
     fn cursor_destination(&self, direction: Direction) -> Option<(Focus, usize)> {
+        // Inside the properties pane the arrows scroll it rather than moving
+        // between rows: nothing in it is selectable, it is wrapped text about
+        // the track the table's cursor is on.
+        if self.focus == Focus::Properties {
+            return None;
+        }
+
         match (self.focus, direction) {
             // Up from the first track crosses into the files, landing on the
             // nearest row -- the last one.
@@ -214,6 +296,9 @@ impl App {
             (Focus::Files, Direction::Up) => {
                 (self.file_cursor > 0).then(|| (Focus::Files, self.file_cursor - 1))
             }
+
+            // Handled above; a pane that scrolls has no cursor to place.
+            (Focus::Properties, _) => None,
         }
     }
 
@@ -224,11 +309,21 @@ impl App {
 
             // Cycling into an empty pane is a dead end: nothing to point at, and
             // no way back if the pane you left is empty too.
-            Action::CyclePane(_) => match self.focus {
-                Focus::Tracks if self.state.files.is_empty() => Effect::Nothing,
-                Focus::Files if self.state.tracks.is_empty() => Effect::Nothing,
-                _ => Effect::Local,
+            Action::CyclePane(direction) => match self.next_pane(direction) {
+                Some(_) => Effect::Local,
+                None => Effect::Nothing,
             },
+
+            // Right steps out of the table into the details, left comes back.
+            // Only from the tracks pane: the properties describe a track, so
+            // stepping into them from the file list would be stepping into a
+            // description of something you were not looking at.
+            Action::CrossPane(Side::Right) => {
+                if self.focus == Focus::Tracks && !self.state.tracks.is_empty() { Effect::Local } else { Effect::Nothing }
+            }
+            Action::CrossPane(Side::Left) => {
+                if self.focus == Focus::Properties { Effect::Local } else { Effect::Nothing }
+            }
 
             // Nothing if the pane is empty, and nothing if it is already the
             // focused one -- a lit hint for a key that leaves the screen exactly
@@ -238,6 +333,17 @@ impl App {
             }
             Action::Focus(Pane::Tracks) => {
                 if self.state.tracks.is_empty() || self.focus == Focus::Tracks { Effect::Nothing } else { Effect::Local }
+            }
+            Action::Focus(Pane::Properties) => {
+                if self.state.tracks.is_empty() || self.focus == Focus::Properties { Effect::Nothing } else { Effect::Local }
+            }
+
+            Action::MoveCursor(direction) if self.focus == Focus::Properties => {
+                let room = match direction {
+                    Direction::Up => self.properties_scroll > 0,
+                    Direction::Down => self.properties_scroll < self.properties_limit(),
+                };
+                if room { Effect::Local } else { Effect::Nothing }
             }
 
             Action::MoveCursor(direction) => match self.cursor_destination(direction) {
@@ -298,22 +404,41 @@ impl App {
 
             Effect::Local => {
                 match action {
+                    Action::MoveCursor(direction) if self.focus == Focus::Properties => {
+                        self.properties_scroll = match direction {
+                            Direction::Up => self.properties_scroll.saturating_sub(1),
+                            Direction::Down => (self.properties_scroll + 1).min(self.properties_limit()),
+                        };
+                    }
+
                     Action::MoveCursor(direction) => {
                         if let Some((focus, index)) = self.cursor_destination(direction) {
                             self.focus = focus;
+                            // A different track means different text in the
+                            // pane, and a scroll position measured against the
+                            // old one is meaningless against the new.
+                            self.properties_scroll = 0;
+
                             match focus {
                                 Focus::Tracks => self.track_cursor = index,
                                 Focus::Files => self.file_cursor = index,
+                                Focus::Properties => {}
                             }
                         }
                     }
 
-                    Action::CyclePane(_) => {
-                        self.focus = if self.focus == Focus::Tracks { Focus::Files } else { Focus::Tracks };
+                    Action::CyclePane(direction) => {
+                        if let Some(pane) = self.next_pane(direction) {
+                            self.focus = pane.focus();
+                        }
                     }
+
+                    Action::CrossPane(Side::Right) => self.focus = Focus::Properties,
+                    Action::CrossPane(Side::Left) => self.focus = Focus::Tracks,
 
                     Action::Focus(Pane::Files) => self.focus = Focus::Files,
                     Action::Focus(Pane::Tracks) => self.focus = Focus::Tracks,
+                    Action::Focus(Pane::Properties) => self.focus = Focus::Properties,
 
                     Action::Edit => self.message = Some("editing arrives with M2".to_owned()),
 
@@ -322,6 +447,20 @@ impl App {
                 None
             }
         }
+    }
+
+    /// Tells the application how big each pane currently is.
+    ///
+    /// Called once per frame, before the keyboard is read. The properties pane's
+    /// extent has to be *stored* rather than worked out on demand because it
+    /// depends on the terminal's width and on where the text wraps -- and
+    /// whether the down arrow can scroll further is a question `effect_of` has
+    /// to answer without a renderer.
+    pub fn set_viewport(&mut self, track_rows: usize, file_rows: usize, properties_rows: usize, properties_lines: usize) {
+        self.properties_rows = properties_rows;
+        self.properties_lines = properties_lines;
+        self.properties_scroll = self.properties_scroll.min(self.properties_limit());
+        self.follow_cursors(track_rows, file_rows);
     }
 
     /// Scrolls each list so its cursor is on screen, given how many rows each
@@ -557,6 +696,7 @@ mod tests {
         match app.focus {
             Focus::Tracks => (Focus::Tracks, app.track_cursor),
             Focus::Files => (Focus::Files, app.file_cursor),
+            Focus::Properties => (Focus::Properties, app.properties_scroll),
         }
     }
 
@@ -593,7 +733,12 @@ mod tests {
             4 => any_direction().prop_map(Action::MoveCursor),
             2 => any_direction().prop_map(Action::ReorderTrack),
             2 => any_direction().prop_map(Action::CyclePane),
-            1 => prop_oneof![Just(Action::Focus(Pane::Files)), Just(Action::Focus(Pane::Tracks))],
+            2 => prop_oneof![
+                Just(Action::Focus(Pane::Files)),
+                Just(Action::Focus(Pane::Tracks)),
+                Just(Action::Focus(Pane::Properties)),
+            ],
+            2 => prop_oneof![Just(Action::CrossPane(Side::Left)), Just(Action::CrossPane(Side::Right))],
             1 => Just(Action::ToggleCopy),
             1 => Just(Action::Edit),
         ]
@@ -666,9 +811,19 @@ mod tests {
         /// it has to survive crossing a pane boundary -- the case where up and
         /// down are implemented by different branches.
         #[test]
-        fn a_move_is_undone_by_the_opposite_move(mut app in any_app(), actions in proptest::collection::vec(any_action(), 0..20), direction in any_direction()) {
+        fn a_move_is_undone_by_the_opposite_move(
+            mut app in any_app(),
+            actions in proptest::collection::vec(any_action(), 0..20),
+            direction in any_direction(),
+            pane_lines in 0usize..20,
+        ) {
+            // A real extent, or the properties pane could never scroll and this
+            // would pass without ever entering it.
+            app.set_viewport(4, 4, 4, pane_lines);
+
             for action in actions {
                 app.act(action);
+                app.set_viewport(4, 4, 4, pane_lines);
             }
 
             let before = position(&app);
@@ -692,10 +847,19 @@ mod tests {
             mut app in any_app(),
             actions in proptest::collection::vec(any_action(), 0..30),
             rows in 1usize..6,
+            pane_lines in 0usize..20,
         ) {
             for action in actions {
                 app.act(action);
-                app.follow_cursors(rows, rows);
+                app.set_viewport(rows, rows, rows, pane_lines);
+
+                // The properties pane is wrapped text rather than rows, but the
+                // same rule holds: never scrolled past what there is to show.
+                prop_assert!(
+                    app.properties_scroll <= pane_lines.saturating_sub(rows),
+                    "properties scrolled to {} with {pane_lines} lines in {rows} rows",
+                    app.properties_scroll
+                );
 
                 if !app.state.tracks.is_empty() {
                     let visible = app.track_scroll..app.track_scroll + rows;
@@ -790,6 +954,108 @@ mod tests {
         app.track_cursor = 0;
         app.follow_cursors(4, 0);
         assert_eq!(app.track_scroll, 0, "everything fits again");
+    }
+
+    #[test]
+    fn the_details_pane_is_reached_sideways_and_left_the_same_way() {
+        let mut app = app_with(1, &["video", "audio"]);
+        assert_eq!(app.focus, Focus::Tracks);
+
+        app.act(Action::CrossPane(Side::Right));
+        assert_eq!(app.focus, Focus::Properties);
+
+        app.act(Action::CrossPane(Side::Left));
+        assert_eq!(app.focus, Focus::Tracks, "and back to the table, not to the files");
+
+        // Not from the file list: the pane describes a track, and stepping into
+        // it from there would describe something you were not looking at.
+        app.focus = Focus::Files;
+        assert!(!app.is_available(Action::CrossPane(Side::Right)));
+    }
+
+    #[test]
+    fn there_is_nothing_to_detail_without_a_track() {
+        let mut app = app_with(2, &[]);
+
+        for action in [Action::CrossPane(Side::Right), Action::Focus(Pane::Properties)] {
+            assert!(!app.is_available(action), "{action:?} should be unavailable with no tracks");
+        }
+
+        // And Tab skips it rather than landing somewhere empty.
+        app.act(Action::CyclePane(Direction::Down));
+        assert_eq!(app.focus, Focus::Files, "the only pane with anything in it");
+    }
+
+    #[test]
+    fn tab_walks_all_three_panes_in_screen_order() {
+        let mut app = app_with(1, &["video"]);
+        app.focus = Focus::Files;
+
+        for expected in [Focus::Tracks, Focus::Properties, Focus::Files] {
+            app.act(Action::CyclePane(Direction::Down));
+            assert_eq!(app.focus, expected);
+        }
+    }
+
+    #[test]
+    fn arrows_scroll_the_details_rather_than_moving_between_rows() {
+        let mut app = app_with(0, &["video", "audio"]);
+        app.act(Action::CrossPane(Side::Right));
+        app.set_viewport(10, 0, 4, 9); // nine lines of text in four rows
+
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.properties_scroll, 1);
+        assert_eq!(app.track_cursor, 0, "the track under the cursor must not change");
+
+        for _ in 0..10 {
+            app.act(Action::MoveCursor(Direction::Down));
+        }
+        assert_eq!(app.properties_scroll, 5, "stops with the last line at the bottom");
+        assert!(!app.is_available(Action::MoveCursor(Direction::Down)));
+    }
+
+    #[test]
+    fn a_growing_pane_pulls_the_details_back_into_range() {
+        // The pane is remeasured every frame against the terminal's current
+        // size, so a scroll position that was valid in a short window has to be
+        // reconsidered in a tall one -- otherwise the pane shows blank space
+        // with its text scrolled off the top.
+        let mut app = app_with(0, &["video"]);
+        app.act(Action::CrossPane(Side::Right));
+
+        app.set_viewport(10, 0, 3, 12);
+        for _ in 0..20 {
+            app.act(Action::MoveCursor(Direction::Down));
+        }
+        assert_eq!(app.properties_scroll, 9, "the last line sits at the bottom");
+
+        // The window grows: all twelve lines fit, so there is nothing to scroll.
+        app.set_viewport(10, 0, 12, 12);
+        assert_eq!(app.properties_scroll, 0);
+
+        // And a text that shrinks -- a track with fewer facts -- does the same.
+        app.set_viewport(10, 0, 3, 12);
+        for _ in 0..20 {
+            app.act(Action::MoveCursor(Direction::Down));
+        }
+        app.set_viewport(10, 0, 3, 4);
+        assert_eq!(app.properties_scroll, 1);
+    }
+
+    #[test]
+    fn moving_to_another_track_starts_its_details_from_the_top() {
+        // A scroll position measured against one track's text means nothing
+        // against another's.
+        let mut app = app_with(0, &["video", "audio"]);
+        app.act(Action::CrossPane(Side::Right));
+        app.set_viewport(10, 0, 2, 20);
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.properties_scroll, 1);
+
+        app.act(Action::CrossPane(Side::Left));
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.track_cursor, 1);
+        assert_eq!(app.properties_scroll, 0, "the new track's details start at the top");
     }
 
     #[test]

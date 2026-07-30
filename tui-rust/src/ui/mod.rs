@@ -28,6 +28,12 @@ pub mod tracks;
 pub enum Focus {
     Files,
     Tracks,
+    /// The properties pane. Not a peer of the other two: it describes whichever
+    /// track the table's cursor is on, so it is reached by stepping right out of
+    /// the table rather than by a jump key. `f` and `t` mean "go to that pane
+    /// instead", and this pane cannot be instead of the table -- leaving the
+    /// table would leave it describing nothing.
+    Properties,
 }
 
 /// Everything the renderer needs. Grouped into one struct so adding an input
@@ -46,6 +52,9 @@ pub struct View<'a> {
     /// piece of render history -- two runs over the same state must not differ.
     pub track_offset: usize,
     pub file_offset: usize,
+    /// First line of the properties pane to draw. Lines, not fields: the pane is
+    /// wrapped text, and a field can be three rows tall.
+    pub properties_offset: usize,
     /// Ids of tracks the next edit would apply to.
     pub selected: Vec<String>,
     /// A transient message for the status bar.

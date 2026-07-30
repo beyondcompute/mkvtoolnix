@@ -12,7 +12,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::app::{Action, Direction, Pane};
+use crate::app::{Action, Direction, Pane, Side};
 
 /// One binding. `hint` is what the status bar shows.
 pub struct Binding {
@@ -92,8 +92,15 @@ pub fn default_keymap() -> Vec<Binding> {
 
         // Jump straight to a pane. Stepping there with arrows already works, so
         // these are for going directly, and a letter cannot be intercepted.
-        plain(KeyCode::Char('f'), Action::Focus(Pane::Files), Some("f/t")),
+        plain(KeyCode::Char('f'), Action::Focus(Pane::Files), Some("f/t/d")),
         plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), None),
+        plain(KeyCode::Char('d'), Action::Focus(Pane::Properties), None),
+
+        // Right steps out of the table into the details, left steps back. The
+        // pane is literally to the right, and this is the same rule the vertical
+        // arrows already follow: you cross a pane boundary at its edge.
+        plain(KeyCode::Right, Action::CrossPane(Side::Right), Some("←→")),
+        plain(KeyCode::Left, Action::CrossPane(Side::Left), None),
 
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
         plain(KeyCode::Enter, Action::Edit, Some("enter")),

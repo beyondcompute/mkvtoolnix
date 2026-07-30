@@ -7,12 +7,16 @@
 //! values already present in the state.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{fit, inner, titled_block, View};
+use crate::layout::Layout;
+use crate::model::State;
+use crate::theme::Theme;
+
+use super::{fit, inner, titled_block, Focus, View};
 
 /// Characters after which a value may be broken across lines.
 ///
@@ -118,8 +122,39 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
-    let block = titled_block(view.layout, view.theme, "Properties", false);
+    let focused = view.focus == Focus::Properties;
     let body = inner(view.layout, area);
+
+    let lines = lines_for(view.state, view.layout, view.theme, view.track_cursor, view.selected.len(), body.width);
+    let rows = body.height as usize;
+    let offset = view.properties_offset.min(lines.len().saturating_sub(rows));
+
+    let block = titled_block(view.layout, view.theme, "Properties", focused);
+    let visible: Vec<Line> = lines.iter().skip(offset).take(rows).cloned().collect();
+
+    frame.render_widget(Paragraph::new(visible).block(block), area);
+    // No header rows to skip past: this pane's content starts at its border.
+    super::scrollbar(frame, view.layout, view.theme, area, 0, offset, rows, lines.len());
+    super::overflow_marks(frame, view.layout, view.theme, focused, area, offset, rows, lines.len());
+}
+
+/// The whole pane as lines, before any of it is clipped.
+///
+/// Separate from drawing because the caller has to know how many lines there
+/// are to decide how far the pane may scroll, and counting them any other way
+/// would mean a second implementation that could disagree with this one.
+/// Takes the pieces it reads rather than a whole `View`, so the caller can
+/// measure the pane before it has built one -- the extent has to be known before
+/// the offset, and the offset is what a `View` carries.
+pub fn lines_for(
+    state: &State,
+    layout: &Layout,
+    theme: &Theme,
+    track_cursor: usize,
+    selected: usize,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let body = Rect { x: 0, y: 0, width, height: 0 };
 
     // Wide enough for the longest label plus a gap: "Sample rate" and "Track
     // number" are twelve, and at exactly twelve the value would touch the label.
@@ -133,23 +168,22 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     let mut lines: Vec<Line> = Vec::new();
 
-    match view.state.tracks.get(view.track_cursor) {
-        None => lines.push(Line::from(Span::styled("(no track)", view.theme.dim()))),
+    match state.tracks.get(track_cursor) {
+        None => lines.push(Line::from(Span::styled("(no track)", theme.dim()))),
 
         Some(track) => {
             // When several tracks are selected an edit applies to all of them,
             // so say so rather than showing one track's values as if they were
             // the whole story.
-            if view.selected.len() > 1 {
+            if selected > 1 {
                 lines.push(Line::from(Span::styled(
-                    format!("editing {} tracks", view.selected.len()),
+                    format!("editing {selected} tracks"),
                     Style::default().fg(Color::Yellow),
                 )));
                 lines.push(Line::from(""));
             }
 
-            let theme = view.theme;
-            let header_style = view.layout.header;
+            let header_style = layout.header;
             let section = |lines: &mut Vec<Line>, title: &str| {
                 // Not padded to the pane width: these caption a short list of
                 // fields rather than a table, so an underline running the full
@@ -161,9 +195,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             };
 
             // Every value at full strength, editable or not. The greying was
-            // doing the same job as the "You can change" / "From the file"
-            // headings it sits under, and doing it worse: a value you cannot
-            // edit is still a value you came here to read. Deliberately unlike
+            // doing the same job as the headings it sat under, and doing it
+            // worse: a value you cannot edit is still a value you came here to
+            // read. Deliberately unlike
             // the table, which has no headings to group by and so needs the
             // grey to carry that meaning on its own.
             //
@@ -185,46 +219,23 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 }
             };
 
-            // A tick and a dash rather than "yes" and "no", and the tick bold,
-            // exactly as the table draws it: the same fact should not look like
-            // two different things depending on which pane you read it in. The
-            // dash rather than a blank because this is a labelled row -- an
-            // empty value here would read as "not known" instead of "no".
-            let flag = |lines: &mut Vec<Line>, label: &str, on: bool| {
-                let value = if on {
-                    Span::styled("✓", theme.normal().add_modifier(Modifier::BOLD))
-                } else {
-                    Span::styled("-", theme.normal())
-                };
-
-                lines.push(Line::from(vec![
-                    Span::styled(fit(label, label_width), theme.dim()),
-                    value,
-                    Span::styled(" ".repeat(value_width.saturating_sub(1)), theme.normal()),
-                ]));
-            };
-
-            section(&mut lines, "You can change");
-            field(&mut lines, "Language", &track.language);
-            field(&mut lines, "Name", &track.name);
-            flag(&mut lines, "Copy", track.copy);
-            flag(&mut lines, "Default", track.default);
-            flag(&mut lines, "Forced", track.forced);
-            flag(&mut lines, "Enabled", track.enabled);
-
-            lines.push(Line::from(""));
-            // A read-only row with nothing in it is noise: "Codec" against a
-            // blank is a question, not an answer, and a chapters track has no
-            // codec, no resolution and no sample rate. Editable rows are the
-            // opposite -- an empty Name is where you would type one, so it
-            // stays.
+            // A row with nothing in it is noise: "Codec" against a blank is a
+            // question, not an answer, and a chapters track has no codec, no
+            // resolution and no sample rate. Everything in this pane is read
+            // from the file, so this applies to all of it -- there is no longer
+            // an editable row whose blank would be the place to type.
             let fact = |lines: &mut Vec<Line>, label: &str, value: &str| {
                 if !value.is_empty() {
                     field(lines, label, value);
                 }
             };
 
-            section(&mut lines, "From the file");
+            // No heading over these. Everything editable lives in the table,
+            // where it is edited in place, so "From the file" came to describe
+            // the whole pane except the tags -- and a heading everything sits
+            // under separates nothing. Tags keep theirs, being the part it does
+            // distinguish.
+            //
             // The same glyph the table uses, so a glance at either says the same
             // thing. The pane has the room the table's one-character column does
             // not, so it gets both the glyph and the word.
@@ -246,7 +257,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             // For every track, not only the ambiguous ones: the Qt GUI gives
             // this a column, and "which file is this from" is a question worth
             // answering before excluding anything.
-            if let Some(file) = view.state.source_of(track) {
+            if let Some(file) = state.source_of(track) {
                 fact(&mut lines, "Source file", file.base_name());
             }
 
@@ -271,7 +282,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         }
     }
 
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    lines
 }
 
 #[cfg(test)]

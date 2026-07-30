@@ -12,9 +12,9 @@
 │⋮  ✓   ▣   ↳video   AVC/H.264/MPE… und                    │
 └──────────────────────────······──────────────────────────┘
 ┌ Properties ──────────────────────────────────────────────┐
-│You can change                                            │
-│Language     und                                          │
-│Name                                                      │
-│Copy         ✓                                            │
+│Type         ▣ video                                      │
+│Codec        AVC/H.264/MPEG-4p10                          │
+│Source file  Show.S01E01.part1.mkv                        │
+│Resolution   1920x1080                                    │
 └──────────────────────────────────────────────────────────┘
- ↑↓ move  tab cycle  shift+K/J reorder  f/t files  q quit
+ ↑↓ move  tab cycle  shift+K/J reorder  ←→ details  q quit

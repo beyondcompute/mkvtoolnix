@@ -350,7 +350,28 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
             .files
             .map(|area| ui::inner(&settings, area).height.saturating_sub(settings.header.height()) as usize)
             .unwrap_or(0);
-        application.follow_cursors(track_rows, file_rows);
+        let properties = panes.editor.map(|area| ui::inner(&settings, area));
+        let properties_rows = properties.map(|area| area.height as usize).unwrap_or(0);
+
+        // Measured before the view is built, because the extent decides the
+        // offset and the offset is what the view carries. Same function the
+        // renderer uses, so "how far can this scroll" and "what is on screen"
+        // cannot disagree.
+        let properties_lines = properties
+            .map(|area| {
+                ui::editor::lines_for(
+                    &application.state,
+                    &settings,
+                    &theme,
+                    application.track_cursor,
+                    application.selected().len(),
+                    area.width,
+                )
+                .len()
+            })
+            .unwrap_or(0);
+
+        application.set_viewport(track_rows, file_rows, properties_rows, properties_lines);
 
         let view = ui::View {
             state: &application.state,
@@ -361,6 +382,7 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
             file_cursor: application.file_cursor,
             track_offset: application.track_scroll,
             file_offset: application.file_scroll,
+            properties_offset: application.properties_scroll,
             selected: application.selected(),
             message: application.message.clone(),
             hints,
