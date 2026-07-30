@@ -140,3 +140,22 @@ single request outstanding the id always matches, so removing the check passes
 the entire suite — verified by trying it. It is defence against a future that
 pipelines requests and against a server bug, and what *is* tested is that the
 reader reports the id it actually saw, so a mismatch is detectable at all.
+
+## Asked for, not built yet
+
+Recorded here rather than left in a conversation, since each is a decision
+already taken and only the work is outstanding.
+
+**The output file name should be navigable.** It sits in the status bar and is
+the one value you check before starting a mux, but the cursor cannot reach it —
+arrows move between the files and tracks panes only. It needs to be a cursor
+stop like any other cell, and editable there. Note that `App::cursor_destination`
+currently models the screen as two lists; a third stop is a change to that shape,
+not another branch in the same match.
+
+**Open and Add in the files pane.** The app can only show files given on the
+command line. Deferred deliberately until editing works.
+
+**Multi-select.** `App::selected` returns one track today. `merge.setTrack` takes
+a list precisely so that the core does the per-track type filtering, so this is a
+front-end change only.

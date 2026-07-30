@@ -147,14 +147,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 lines.extend(super::header_lines(header_style, theme, format!("{title}  "), body.width));
             };
 
-            // Grouped *and* greyed: the heading says why a value cannot be
-            // changed, the grey says which ones without reading the heading.
+            // Every value at full strength, editable or not. The greying was
+            // doing the same job as the "You can change" / "From the file"
+            // headings it sits under, and doing it worse: a value you cannot
+            // edit is still a value you came here to read. Deliberately unlike
+            // the table, which has no headings to group by and so needs the
+            // grey to carry that meaning on its own.
+            //
             // A value too long for the column wraps rather than being cut. This
             // pane exists to show the whole value -- the table already shows an
             // elided one -- so truncating here would leave nowhere to read a
             // long codec name in full.
-            let field = |lines: &mut Vec<Line>, label: &str, value: &str, editable: bool| {
-                let style = if editable { theme.normal() } else { theme.read_only() };
+            let field = |lines: &mut Vec<Line>, label: &str, value: &str| {
+                let style = theme.normal();
                 let chunks = wrap(value, value_width);
 
                 for (index, chunk) in chunks.iter().enumerate() {
@@ -168,23 +173,23 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             };
 
             section(&mut lines, "You can change");
-            field(&mut lines, "Language", &track.language, true);
-            field(&mut lines, "Name", &track.name, true);
-            field(&mut lines, "Copy", if track.copy { "yes" } else { "no" }, true);
-            field(&mut lines, "Default", if track.default { "yes" } else { "no" }, true);
-            field(&mut lines, "Forced", if track.forced { "yes" } else { "no" }, true);
-            field(&mut lines, "Enabled", if track.enabled { "yes" } else { "no" }, true);
+            field(&mut lines, "Language", &track.language);
+            field(&mut lines, "Name", &track.name);
+            field(&mut lines, "Copy", if track.copy { "yes" } else { "no" });
+            field(&mut lines, "Default", if track.default { "yes" } else { "no" });
+            field(&mut lines, "Forced", if track.forced { "yes" } else { "no" });
+            field(&mut lines, "Enabled", if track.enabled { "yes" } else { "no" });
 
             lines.push(Line::from(""));
             section(&mut lines, "From the file");
-            field(&mut lines, "Type", &track.kind, false);
-            field(&mut lines, "Codec", &track.codec, false);
+            field(&mut lines, "Type", &track.kind);
+            field(&mut lines, "Codec", &track.codec);
 
             // One row per fact. The table's detail column crams these into one
             // string because it has one column; this pane has room, and a bit
             // depth buried in "5.1 48k 24-bit" is something to hunt for.
             for (label, value) in track.facts() {
-                field(&mut lines, label, &value, false);
+                field(&mut lines, label, &value);
             }
         }
     }
