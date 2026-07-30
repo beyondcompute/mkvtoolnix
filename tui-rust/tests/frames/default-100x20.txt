@@ -15,6 +15,6 @@
 │⋮      ♪ audio      AC-3           en             Director's commen…││Enabled      yes            │
 │⋮  ✓   ¶ subtitles  SubRip/SRT     en                               ││                            │
 │⋮  ✓   ¶ subtitles  SubRip/SRT     de       ✓     Forced            ││From the file               │
-│   ✓   § chapters                                                   ││Type         video          │
+│   ✓   § chapters                                                   ││Type         ▣ video        │
 └────────────────────────────────────────────────────────────────────┘└────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv

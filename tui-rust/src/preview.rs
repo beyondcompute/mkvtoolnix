@@ -110,6 +110,26 @@ mod tests {
     use crate::layout::EditorPosition;
 
     #[test]
+    fn the_pane_omits_read_only_rows_that_have_nothing_in_them() {
+        // A chapters track has no codec, no resolution and no sample rate.
+        // Labelling each of those against a blank asks a question rather than
+        // answering one.
+        let state = sample_state();
+        let chapters = state.tracks.iter().position(|t| t.kind == "chapters").expect("the sample has a chapters track");
+
+        let mut view_state = state.clone();
+        view_state.tracks.rotate_left(chapters); // put it under the cursor
+        let text = render_to_text(&view_state, &Layout::default(), 100, 24);
+
+        assert!(!text.contains("Codec  "), "a blank Codec row survived:\n{text}");
+        assert!(text.contains("Type         § chapters"), "the type it does have should still show, with the table's glyph:\n{text}");
+
+        // But an editable row stays blank rather than vanishing: an empty Name
+        // is where you would type one.
+        assert!(text.contains("Name"), "the editable Name row should remain:\n{text}");
+    }
+
+    #[test]
     fn a_frame_is_exactly_the_size_asked_for() {
         let text = render_to_text(&sample_state(), &Layout::default(), 100, 24);
         assert_eq!(text.lines().count(), 24);

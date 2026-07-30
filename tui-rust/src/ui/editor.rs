@@ -186,15 +186,29 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             field(&mut lines, "Enabled", if track.enabled { "yes" } else { "no" });
 
             lines.push(Line::from(""));
+            // A read-only row with nothing in it is noise: "Codec" against a
+            // blank is a question, not an answer, and a chapters track has no
+            // codec, no resolution and no sample rate. Editable rows are the
+            // opposite -- an empty Name is where you would type one, so it
+            // stays.
+            let fact = |lines: &mut Vec<Line>, label: &str, value: &str| {
+                if !value.is_empty() {
+                    field(lines, label, value);
+                }
+            };
+
             section(&mut lines, "From the file");
-            field(&mut lines, "Type", &track.kind);
-            field(&mut lines, "Codec", &track.codec);
+            // The same glyph the table uses, so a glance at either says the same
+            // thing. The pane has the room the table's one-character column does
+            // not, so it gets both the glyph and the word.
+            fact(&mut lines, "Type", &format!("{} {}", track.glyph(), track.kind));
+            fact(&mut lines, "Codec", &track.codec);
 
             // One row per fact. The table's detail column crams these into one
             // string because it has one column; this pane has room, and a bit
             // depth buried in "5.1 48k 24-bit" is something to hunt for.
             for (label, value) in track.facts() {
-                field(&mut lines, label, &value);
+                fact(&mut lines, label, &value);
             }
         }
     }
