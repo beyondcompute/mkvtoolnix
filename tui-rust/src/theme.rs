@@ -73,7 +73,7 @@ impl Theme {
             // reads as emphasis on a dark background.
             heading: Color::DarkGray,
             accent: Color::Cyan,
-            destination: Color::Yellow,
+            destination: Color::Indexed(114),
             cursor_idle: Color::Indexed(238),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
@@ -104,10 +104,9 @@ impl Theme {
             // white background -- 6 is too pale and 4 is the purple being
             // avoided.
             accent: Color::Indexed(31),
-            // The notice yellow, dark enough to be text. ANSI 3 is that colour
-            // and is fine as a background under black, which is where it came
-            // from; as a foreground on white it is nearly invisible.
-            destination: Color::Indexed(136),
+            // A leaf green: enough blue in it not to be the signal green of a
+            // passing test, dark enough to read on white.
+            destination: Color::Indexed(28),
             cursor_idle: Color::Indexed(254),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
