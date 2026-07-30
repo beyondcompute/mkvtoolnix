@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use mtx_tui::layout::Layout;
+use mtx_tui::model::State;
+
 // The crate is a binary, so the modules are reached through the source rather
 // than through a library target. Kept to one place so there is one thing to
 // change if the crate later grows a lib.rs.
@@ -177,6 +180,77 @@ fn notifications_arrive_interleaved_with_a_reply_in_flight() {
         // And the file is really there.
         assert!(destination.is_file(), "the mux reported ok but wrote nothing");
     });
+}
+
+#[test]
+fn a_measurement_reaches_the_table() {
+    with_core!(client, scratch, {
+        // A Matroska file with no statistics tags, which is what a file from
+        // any other muxer looks like: mkvmerge writes them into everything it
+        // produces, so this has to ask it not to.
+        let source = matroska_without_statistics(scratch);
+
+        let state = client
+            .call("merge.addFiles", json!({ "paths": [ source ] }))
+            .expect("adding should work");
+
+        let before: State = serde_json::from_value(state).expect("the state should parse");
+        let track = before.tracks.first().expect("one track");
+        assert!(track.size_in_bytes().is_none(), "the fixture must carry no size of its own");
+        assert_eq!(track.human_size(), "", "so the table shows nothing for it");
+
+        let started = client.call("merge.measure", json!({})).expect("measuring should start");
+        assert_eq!(started["started"].as_array().map(Vec::len), Some(1), "one file: {started}");
+
+        // Polled rather than waited on: the point is that the session keeps
+        // answering while the scan runs, so asking it repeatedly *is* the test.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let after = loop {
+            assert!(std::time::Instant::now() < deadline, "the measurement never arrived");
+
+            let value = client.call("merge.state", json!({})).expect("the session should answer during a scan");
+            let state: State = serde_json::from_value(value).expect("the state should parse");
+
+            if state.tracks.first().and_then(|track| track.measured_bytes).is_some() {
+                break state;
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+
+        let track = after.tracks.first().expect("one track");
+        let measured = track.measured_bytes.expect("a byte count");
+        // 0.1 s of 48 kHz stereo 16-bit is 19,200 bytes of samples; the blocks
+        // carry a little framing on top.
+        assert!((19_000..25_000).contains(&measured), "expected roughly the sample data, got {measured}");
+        assert_eq!(track.size_in_bytes(), Some(measured), "the measurement should stand in for the missing tag");
+
+        // And it reaches the screen, which is the part the protocol tests
+        // cannot see.
+        let frame = mtx_tui::preview::render_state(&after, &Layout::default(), 130, 12, 0);
+        let human = track.human_size();
+        assert!(!human.is_empty(), "the table should have a size to show");
+        assert!(frame.contains(&human), "expected {human:?} in the table:\n{frame}");
+    });
+}
+
+/// A tiny Matroska file that carries no statistics tags, so that measuring it
+/// is the only way to learn its track's size.
+fn matroska_without_statistics(directory: &Path) -> String {
+    let wav = generate_inputs(directory, &["Measured.wav"]);
+    let target = directory.join("Measured.mkv");
+
+    let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("src/mkvmerge");
+    let ok = std::process::Command::new(mkvmerge)
+        .args(["-q", "--disable-track-statistics-tags", "-o"])
+        .arg(&target)
+        .arg(&wav[0])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+
+    assert!(ok, "could not build the fixture (rake apps:mkvmerge)");
+    target.to_str().unwrap().to_owned()
 }
 
 /// A WAV of silence and an SRT, generated rather than checked in — the same
