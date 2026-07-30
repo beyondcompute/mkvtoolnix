@@ -92,9 +92,12 @@ pub fn default_keymap() -> Vec<Binding> {
 
         // Jump straight to a pane. Stepping there with arrows already works, so
         // these are for going directly, and a letter cannot be intercepted.
-        plain(KeyCode::Char('f'), Action::Focus(Pane::Files), Some("f/t/d")),
+        // One letter per pane, named after the pane. `o` for the output and `h`
+        // for help are deliberately not bound yet: there is no output pane and no
+        // help screen, and a key that answers nothing is worse than no key.
+        plain(KeyCode::Char('i'), Action::Focus(Pane::Files), Some("i/t/p")),
         plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), None),
-        plain(KeyCode::Char('d'), Action::Focus(Pane::Properties), None),
+        plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), None),
 
         // Right steps out of the table into the details, left steps back. The
         // pane is literally to the right, and this is the same rule the vertical

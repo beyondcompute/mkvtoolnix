@@ -106,9 +106,10 @@ impl Action {
             Self::ReorderTrack(_) => "reorder",
             Self::CyclePane(_) => "cycle",
             Self::CrossPane(_) => "details",
-            Self::Focus(Pane::Files) => "files",
-            Self::Focus(Pane::Tracks) => "tracks",
-            Self::Focus(Pane::Properties) => "details",
+            // One label for all three, because they share one hint: naming the
+            // first of them would say "files" over a key that also goes to two
+            // other places.
+            Self::Focus(_) => "pane",
             Self::ToggleCopy => "copy",
             Self::Edit => "edit",
             Self::Quit => "quit",

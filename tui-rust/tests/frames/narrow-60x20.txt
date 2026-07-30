@@ -17,4 +17,4 @@
 │Source file  Show.S01E01.part1.mkv                        │
 │Resolution   1920x1080                                    │
 └──────────────────────────────────────────────────────────┘
- ↑↓ move  tab cycle  shift+K/J reorder  ←→ details  q quit
+ ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  q quit

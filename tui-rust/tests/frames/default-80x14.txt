@@ -11,4 +11,4 @@
 ┌ Properties ──────────────────────────────────────────────────────────────────┐
 │Type         ▣ video                                                          ┃
 └────────────────────────────────────······────────────────────────────────────┘
- ↑↓ move  tab cycle  shift+K/J reorder  f/t/d files  ←→ details  q quit
+ ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  ←→ details  q quit

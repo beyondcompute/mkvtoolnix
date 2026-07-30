@@ -148,7 +148,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 /// the offset, and the offset is what a `View` carries.
 pub fn lines_for(
     state: &State,
-    layout: &Layout,
+    _layout: &Layout,
     theme: &Theme,
     track_cursor: usize,
     selected: usize,
@@ -183,15 +183,20 @@ pub fn lines_for(
                 lines.push(Line::from(""));
             }
 
-            let header_style = layout.header;
+            // A heading that runs into a rule, rather than one on its own line
+            // with a blank above it. It is the only heading left in the pane, so
+            // its whole job is to divide -- and a divider that draws the line
+            // itself does not need a blank row to separate what it separates.
             let section = |lines: &mut Vec<Line>, title: &str| {
-                // Not padded to the pane width: these caption a short list of
-                // fields rather than a table, so an underline running the full
-                // width would draw a line across the pane and read as a
-                // divider instead of as a heading. Two trailing spaces so the
-                // rule overshoots the word slightly, which stops it looking
-                // like an accident of the text length.
-                lines.extend(super::header_lines(header_style, theme, format!("{title}  "), body.width));
+                // A rule on both sides, not just after: the word then sits *in*
+                // the line rather than starting it, which is what makes it read
+                // as a divider rather than as another labelled row.
+                let filled = (body.width as usize).saturating_sub(title.chars().count() + 1);
+                lines.push(Line::from(vec![
+                    Span::styled("─", theme.dim()),
+                    Span::styled(title.to_owned(), theme.heading()),
+                    Span::styled("─".repeat(filled), theme.dim()),
+                ]));
             };
 
             // Every value at full strength, editable or not. The greying was
@@ -273,7 +278,6 @@ pub fn lines_for(
             // cannot be folded in among the fields above.
             let tags = track.tags();
             if !tags.is_empty() {
-                lines.push(Line::from(""));
                 section(&mut lines, "Tags");
                 for (label, value) in &tags {
                     fact(&mut lines, label, value);

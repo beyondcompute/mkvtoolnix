@@ -15,4 +15,4 @@
 │⋮      ♪ audio      AC-3           en             stereo 48k                Director's commentary │
 │⋮  ✓   ¶ subtitles  SubRip/SRT     en                                                             │
 └──────────────────────────────────────────────······──────────────────────────────────────────────┘
- ↑↓ move  tab cycle  shift+K/J reorder  f/t/d files  ←→ details  space copy  enter edit  q quit
+ ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  ←→ details  space copy  enter edit  q quit
