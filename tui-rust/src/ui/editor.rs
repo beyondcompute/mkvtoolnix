@@ -38,42 +38,43 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 lines.push(Line::from(""));
             }
 
-            // Grouped rather than styled. Marking read-only fields by dimming
-            // them made most of the pane faint, and washing text out to say
-            // "you cannot change this" costs more than a heading does. A
-            // heading also says *why* they cannot be changed.
             let section = |lines: &mut Vec<Line>, title: &str| {
                 lines.push(Line::from(Span::styled(title.to_owned(), style::dim().add_modifier(Modifier::UNDERLINED))));
             };
 
-            let field = |lines: &mut Vec<Line>, label: &str, value: &str| {
+            // Grouped *and* greyed: the heading says why a value cannot be
+            // changed, the grey says which ones without reading the heading.
+            let field = |lines: &mut Vec<Line>, label: &str, value: &str, editable: bool| {
                 lines.push(Line::from(vec![
                     Span::styled(fit(label, label_width), style::dim()),
-                    Span::styled(fit(value, value_width), style::normal()),
+                    Span::styled(
+                        fit(value, value_width),
+                        if editable { style::normal() } else { style::read_only() },
+                    ),
                 ]));
             };
 
             section(&mut lines, "You can change");
-            field(&mut lines, "Language", &track.language);
-            field(&mut lines, "Name", &track.name);
-            field(&mut lines, "Copy", if track.copy { "yes" } else { "no" });
-            field(&mut lines, "Default", if track.default { "yes" } else { "no" });
-            field(&mut lines, "Forced", if track.forced { "yes" } else { "no" });
-            field(&mut lines, "Enabled", if track.enabled { "yes" } else { "no" });
+            field(&mut lines, "Language", &track.language, true);
+            field(&mut lines, "Name", &track.name, true);
+            field(&mut lines, "Copy", if track.copy { "yes" } else { "no" }, true);
+            field(&mut lines, "Default", if track.default { "yes" } else { "no" }, true);
+            field(&mut lines, "Forced", if track.forced { "yes" } else { "no" }, true);
+            field(&mut lines, "Enabled", if track.enabled { "yes" } else { "no" }, true);
 
             lines.push(Line::from(""));
             section(&mut lines, "From the file");
-            field(&mut lines, "Type", &track.kind);
-            field(&mut lines, "Codec", &track.codec);
+            field(&mut lines, "Type", &track.kind, false);
+            field(&mut lines, "Codec", &track.codec, false);
 
             let detail = track.detail();
             if !detail.is_empty() {
-                field(&mut lines, "Detail", &detail);
+                field(&mut lines, "Detail", &detail, false);
             }
 
             let size = track.human_size();
             if !size.is_empty() {
-                field(&mut lines, "Size", &size);
+                field(&mut lines, "Size", &size, false);
             }
         }
     }

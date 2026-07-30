@@ -51,27 +51,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         })
         .collect();
 
-    // Editability is marked in the caption, not in the cells. Marking every
-    // read-only cell meant washing out most of the table to say something that
-    // is the same for a whole column and learned after one session; marking the
-    // caption says it once, costs nothing per row, and leaves the values at full
-    // strength.
-    let mut header_spans: Vec<Span> = Vec::new();
-    for (position, ((column, _), title)) in shown.iter().zip(header.iter()).enumerate() {
-        header_spans.push(Span::styled(
-            title.clone(),
-            if column.is_editable() {
-                // Underlined: this column's cells can be edited.
-                style::dim().add_modifier(Modifier::UNDERLINED)
-            } else {
-                style::dim()
-            },
-        ));
-        if position + 1 < header.len() {
-            header_spans.push(Span::raw(" "));
-        }
-    }
-    lines.push(Line::from(header_spans));
+    lines.push(Line::from(Span::styled(
+        header.join(" "),
+        style::dim().add_modifier(Modifier::UNDERLINED),
+    )));
 
     for (index, track) in view.state.tracks.iter().enumerate() {
         let selected = view.selected.contains(&track.id);
@@ -149,13 +132,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     cell_style = cell_style.fg(colour_for_kind(&track.kind));
                 }
 
-                // No editable/read-only styling in the table. Which columns are
-                // editable is fixed and quickly learned, and marking it here
-                // meant every read-only value rendered faint -- most of the
-                // table, unreadably washed out, to convey something a user knows
-                // after one session. The editor pane makes the distinction
-                // instead, by grouping, where the fields are unfamiliar and the
-                // answer is not obvious.
+                // Values that cannot be changed are grey. On the cell itself,
+                // because it has to be apparent while looking at the value:
+                // anything indirect is something to work out rather than
+                // something to see.
+                if !column.is_editable() {
+                    cell_style = cell_style.patch(style::read_only());
+                }
+
                 if *column == Column::Glyph {
                     cell_style = cell_style.fg(colour_for_kind(&track.kind));
                 }

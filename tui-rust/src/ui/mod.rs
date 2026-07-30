@@ -167,7 +167,7 @@ pub fn fit(text: &str, width: usize) -> String {
 /// meaning that is required -- every distinction they draw is also drawn by a
 /// glyph or a position, so nothing is lost to a monochrome terminal.
 pub mod style {
-    use ratatui::style::{Modifier, Style};
+    use ratatui::style::{Color, Modifier, Style};
 
     /// Ordinary text: the terminal's own foreground.
     pub fn normal() -> Style {
@@ -182,6 +182,17 @@ pub mod style {
     /// The row or cell the keyboard is pointing at.
     pub fn cursor() -> Style {
         Style::default().add_modifier(Modifier::REVERSED)
+    }
+
+    /// A value that cannot be changed.
+    ///
+    /// A real grey rather than `Modifier::DIM`, because DIM is optional and some
+    /// terminals ignore it entirely -- a distinction that silently fails to
+    /// render is not a distinction. `DarkGray` is ANSI colour 8, which every
+    /// terminal maps to a mid grey suited to its own theme, so it stays legible
+    /// on light and dark alike.
+    pub fn read_only() -> Style {
+        Style::default().fg(Color::DarkGray)
     }
 }
 
