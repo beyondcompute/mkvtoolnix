@@ -598,4 +598,22 @@ mod tests {
         // it was intended: mkvtoolnix itself would call this 1.0 GiB.
         assert_eq!(human_bytes(1_073_741_824), "1.0 GB");
     }
+
+    proptest::proptest! {
+        /// Trimming only ever removes from the end, so the result is a prefix of
+        /// what mkvmerge wrote. This is the whole claim: no digit is rewritten,
+        /// rounded or reordered, which is what went wrong when it truncated to
+        /// milliseconds as well.
+        #[test]
+        fn a_tidied_duration_is_a_prefix_of_the_original(
+            hours in 0u32..99, minutes in 0u32..60, seconds in 0u32..60, nanoseconds in 0u32..1_000_000_000,
+        ) {
+            let raw = format!("{hours:02}:{minutes:02}:{seconds:02}.{nanoseconds:09}");
+            let tidied = tidy_duration(&raw);
+
+            proptest::prop_assert!(raw.starts_with(&tidied), "{tidied:?} is not a prefix of {raw:?}");
+            proptest::prop_assert!(!tidied.contains('.') || !tidied.ends_with('0'), "a zero survived: {tidied:?}");
+            proptest::prop_assert!(!tidied.ends_with('.'), "a bare decimal point: {tidied:?}");
+        }
+    }
 }

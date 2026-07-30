@@ -61,8 +61,11 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         return vec![String::new()];
     }
 
+    // Trimmed, so the short path agrees with the wrapping path below: a break
+    // consumes the space that caused it, and a value that fits should not be the
+    // one case that keeps its padding.
     if text.chars().count() <= width {
-        return vec![text.to_owned()];
+        return vec![text.trim().to_owned()];
     }
 
     let mut lines: Vec<String> = Vec::new();
@@ -191,6 +194,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::wrap;
 
     #[test]
@@ -244,6 +249,65 @@ mod tests {
                     assert!(line.chars().count() <= width, "{value:?} at {width}: {line:?}");
                 }
             }
+        }
+    }
+
+    /// A source of the characters that actually turn up in these values: ASCII,
+    /// the separators the algorithm cares about, spaces, and multi-byte
+    /// characters, which are what a byte-based implementation panics on.
+    fn interesting_text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![
+                4 => proptest::char::range('a', 'z'),
+                2 => Just(' '),
+                3 => prop_oneof![Just('/'), Just('-'), Just('_'), Just('.'), Just('@')],
+                1 => prop_oneof![Just('日'), Just('é'), Just('→')],
+            ],
+            0..40usize,
+        )
+        .prop_map(|characters| characters.into_iter().collect())
+    }
+
+    proptest! {
+        /// The invariant the pane depends on: a line wider than its column
+        /// overflows into the next one and corrupts the layout.
+        #[test]
+        fn no_wrapped_line_is_wider_than_the_column(text in interesting_text(), width in 1usize..30) {
+            for line in wrap(&text, width) {
+                prop_assert!(line.chars().count() <= width, "{line:?} exceeds {width}");
+            }
+        }
+
+        /// Nothing may be lost. Spaces are excepted because a break consumes the
+        /// space that caused it; everything else must survive, in order.
+        #[test]
+        fn wrapping_loses_nothing_but_spaces(text in interesting_text(), width in 1usize..30) {
+            let kept: String = wrap(&text, width).concat().chars().filter(|c| *c != ' ').collect();
+            let original: String = text.chars().filter(|c| *c != ' ').collect();
+            prop_assert_eq!(kept, original);
+        }
+
+        /// This is the property that would have caught the hard-split bug by
+        /// construction rather than by a lucky example: a remainder of one space
+        /// became a line starting with a space.
+        #[test]
+        fn no_wrapped_line_is_padded_or_empty(text in interesting_text(), width in 1usize..30) {
+            let lines = wrap(&text, width);
+
+            for line in &lines {
+                prop_assert_eq!(line.trim(), line, "a line carries whitespace at an edge");
+                // A blank line is only ever the whole result -- a field with no
+                // value still needs a row to put its label on.
+                prop_assert!(!line.is_empty() || lines.len() == 1, "an empty line inside a value");
+            }
+        }
+
+        /// Wrapping is greedy, so a narrower column never needs fewer lines.
+        #[test]
+        fn a_narrower_column_never_needs_fewer_lines(text in interesting_text(), width in 2usize..30) {
+            let wide = wrap(&text, width).len();
+            let narrow = wrap(&text, width - 1).len();
+            prop_assert!(narrow >= wide, "{narrow} lines at {} but {wide} at {width}", width - 1);
         }
     }
 

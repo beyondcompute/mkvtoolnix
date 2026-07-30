@@ -20,6 +20,12 @@ clap       = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
 tempfile = "3"
+# Property tests for the text algorithms -- wrapping, eliding, fitting. Those
+# take arbitrary strings from arbitrary files at arbitrary terminal widths, which
+# is exactly the shape hand-picked examples under-cover. Shrinking is the reason
+# for a library rather than a hand-rolled generator: a failure arrives as the
+# smallest string that reproduces it.
+proptest = "1"
 
 # Lints are failures, not suggestions. A warning nobody reads is a warning that
 # accumulates -- and the whole reason clippy went unused for the first four

@@ -271,7 +271,58 @@ pub fn inner(layout: &Layout, area: Rect) -> Rect {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+
+    fn interesting_text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![
+                6 => proptest::char::range('a', 'z'),
+                2 => Just(' '),
+                1 => prop_oneof![Just('日'), Just('é'), Just('→')],
+            ],
+            0..30usize,
+        )
+        .prop_map(|characters| characters.into_iter().collect())
+    }
+
+    proptest! {
+        /// Every column in the table is laid out by `fit`, so a result of the
+        /// wrong length shifts everything to its right on that row only -- a
+        /// ragged table rather than a visibly broken one.
+        #[test]
+        fn fit_always_produces_exactly_the_width(text in interesting_text(), width in 0usize..40) {
+            prop_assert_eq!(fit(&text, width).chars().count(), width);
+        }
+
+        #[test]
+        fn eliding_never_exceeds_the_width(text in interesting_text(), width in 0usize..40) {
+            prop_assert!(elide_end(&text, width).chars().count() <= width);
+            prop_assert!(elide_start(&text, width).chars().count() <= width);
+        }
+
+        /// Text that fits must come back untouched. An elision marker on a value
+        /// that was already whole says the value is longer than it is.
+        #[test]
+        fn text_that_fits_is_returned_unchanged(text in interesting_text()) {
+            let width = text.chars().count();
+            prop_assert_eq!(elide_end(&text, width), text.clone());
+            prop_assert_eq!(elide_start(&text, width), text);
+        }
+
+        /// The direction each one exists for: `elide_start` keeps the end, where
+        /// file names differ, and `elide_end` keeps the start, for anything read
+        /// left to right.
+        #[test]
+        fn eliding_keeps_the_end_it_promises(text in interesting_text(), width in 2usize..40) {
+            let from_start = elide_start(&text, width);
+            let from_end = elide_end(&text, width);
+
+            prop_assert!(text.ends_with(from_start.trim_start_matches('…')));
+            prop_assert!(text.starts_with(from_end.trim_end_matches('…')));
+        }
+    }
 
     #[test]
     fn eliding_a_path_keeps_the_end_where_names_differ() {
