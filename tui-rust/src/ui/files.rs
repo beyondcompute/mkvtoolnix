@@ -35,8 +35,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         (0u16, "file".to_owned()),
         ((name_width + 1) as u16, "container".to_owned()),
         // Right-aligned, because the sizes under it are: a caption flush left
-        // over figures flush right points at empty space.
-        ((name_width + container_width + 2 + size_width - "size".len()) as u16, "size".to_owned()),
+        // over figures flush right points at empty space. One short of flush,
+        // so a rule character closes it off rather than the corner running
+        // straight into the "e".
+        ((name_width + container_width + 1 + size_width - "size".len()) as u16, "size".to_owned()),
     ];
 
     for (index, file) in view.state.files.iter().enumerate().skip(offset).take(rows) {
