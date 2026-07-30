@@ -28,9 +28,15 @@ pub struct Theme {
     pub secondary: Color,
     /// A caption over an editable column.
     pub heading: Color,
-    /// The interface's one hue: the focused pane's border, and the destination
-    /// in the status bar. Nothing else, so that it keeps meaning "look here".
+    /// The focused pane's border.
     pub accent: Color,
+    /// The file that is about to be written.
+    ///
+    /// Its own hue rather than the accent's. The two answer different questions
+    /// -- "which pane am I in" and "what am I about to produce" -- and while
+    /// they shared a colour, the second was easy to read as more of the first.
+    /// Green because it is the output, and because nothing else here is green.
+    pub destination: Color,
     /// The cursor row while its pane is not the focused one.
     ///
     /// A band rather than a full reverse: the properties pane describes whatever
@@ -77,6 +83,7 @@ impl Theme {
             // reads as emphasis on a dark background.
             heading: Color::DarkGray,
             accent: Color::Cyan,
+            destination: Color::LightGreen,
             scroll: Color::Magenta,
             cursor_idle: Color::Indexed(238),
             notice_text: Color::Black,
@@ -101,12 +108,16 @@ impl Theme {
             read_only: Color::Indexed(242),
             secondary: Color::Indexed(247),
             heading: Color::Indexed(238),
-            // A teal rather than ANSI blue. Terminal.app renders blue distinctly
-            // purple, and on white it reads as a violet frame rather than as
-            // "this pane is live". Numbered for the same reason as the greys
-            // above: the sixteen do not have a blue-green that survives a white
-            // background -- 6 is too pale and 4 is the purple being avoided.
-            accent: Color::Indexed(30),
+            // A blue-leaning teal rather than ANSI blue. Terminal.app renders
+            // blue distinctly purple, and on white it reads as a violet frame
+            // rather than as "this pane is live". Numbered for the same reason
+            // as the greys above: the sixteen have no blue-green that survives a
+            // white background -- 6 is too pale and 4 is the purple being
+            // avoided.
+            accent: Color::Indexed(31),
+            // A dark green: ANSI 2 varies from olive to bright depending on the
+            // profile, and this has to stay legible on white.
+            destination: Color::Indexed(28),
             scroll: Color::Magenta,
             cursor_idle: Color::Indexed(254),
             notice_text: Color::Black,
