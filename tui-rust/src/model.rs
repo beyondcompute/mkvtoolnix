@@ -204,6 +204,27 @@ impl Track {
         flags.join(", ")
     }
 
+    /// Whether this track's stated bit depth means anything.
+    ///
+    /// Matroska's BitDepth describes the samples in the file, which for a
+    /// lossless codec is the source's word length -- 16 or 24 bit FLAC, and the
+    /// reason anyone looks. For a lossy codec there is no word length: the
+    /// samples are coefficients, and what a muxer writes there is whatever its
+    /// decoder happened to output. ffmpeg writes 32, its float width, so an AAC
+    /// track claims to be 32 bit and no AAC track is.
+    ///
+    /// An allowlist rather than a list of lossy codecs, so a codec nobody
+    /// thought of is treated as lossy and says nothing, instead of repeating a
+    /// number that might be meaningless.
+    fn has_a_real_bit_depth(&self) -> bool {
+        let Some(codec_id) = self.properties.get("codec_id").and_then(serde_json::Value::as_str) else {
+            return false;
+        };
+
+        codec_id.starts_with("A_PCM")
+            || matches!(codec_id, "A_FLAC" | "A_ALAC" | "A_TRUEHD" | "A_MLP" | "A_TTA1" | "A_WAVPACK4")
+    }
+
     /// A short phrase naming this track, for pointing at it from elsewhere.
     ///
     /// Type first because it is what separates the rows at a glance, then
@@ -375,7 +396,7 @@ impl Track {
             facts.push(("Sample rate", format!("{} kHz", kilohertz(rate))));
         }
 
-        if let Some(bits) = number("audio_bits_per_sample") {
+        if let Some(bits) = number("audio_bits_per_sample").filter(|_| self.has_a_real_bit_depth()) {
             facts.push(("Bit depth", format!("{bits}-bit")));
         }
 
@@ -468,6 +489,7 @@ impl Track {
         let bits = self
             .properties
             .get("audio_bits_per_sample")
+            .filter(|_| self.has_a_real_bit_depth())
             .or_else(|| self.properties.get("video_bit_depth"))
             .and_then(serde_json::Value::as_u64);
 
@@ -673,7 +695,7 @@ mod tests {
     fn the_pane_lists_each_fact_on_its_own_row() {
         let track = track_from(
             r#"{"id":"t0","type":"audio","properties":{"audio_channels":6,"audio_sampling_frequency":48000,
-                "audio_bits_per_sample":24,"tag_bps":"4608000","tag_number_of_bytes":576000,"number":2}}"#,
+                "audio_bits_per_sample":24,"codec_id":"A_FLAC","tag_bps":"4608000","tag_number_of_bytes":576000,"number":2}}"#,
         );
 
         let facts = track.facts();
@@ -710,14 +732,47 @@ mod tests {
     }
 
     #[test]
+    fn a_lossy_codecs_bit_depth_is_not_reported() {
+        // ffmpeg writes its decoder's float width into Matroska's BitDepth, so
+        // a real AAC track claims 32 bit. There is no word length in a lossy
+        // stream to report.
+        let aac = track_from(r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_AAC","audio_bits_per_sample":32,"audio_channels":2}}"#);
+        assert!(!aac.facts().iter().any(|(label, _)| *label == "Bit depth"), "got {:?}", aac.facts());
+        assert!(!aac.detail().contains("32b"), "nor in the table: {}", aac.detail());
+
+        // Lossless is where it means something, and is the reason anyone looks.
+        let flac = track_from(r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_FLAC","audio_bits_per_sample":24,"audio_channels":2}}"#);
+        assert!(flac.facts().contains(&("Bit depth", "24-bit".to_owned())), "got {:?}", flac.facts());
+
+        let pcm = track_from(r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_PCM/INT/LIT","audio_bits_per_sample":16}}"#);
+        assert!(pcm.facts().contains(&("Bit depth", "16-bit".to_owned())));
+
+        // An unknown codec says nothing rather than repeating a number that may
+        // mean nothing.
+        let odd = track_from(r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_SOMETHING_NEW","audio_bits_per_sample":24}}"#);
+        assert!(!odd.facts().iter().any(|(label, _)| *label == "Bit depth"));
+
+        // Video is unaffected: its depth comes from the SPS, not the container.
+        let video = track_from(r#"{"id":"t0","type":"video","properties":{"video_bit_depth":10}}"#);
+        assert!(video.facts().contains(&("Bit depth", "10-bit".to_owned())));
+    }
+
+    #[test]
+    fn a_lossless_track_that_says_nothing_shows_nothing() {
+        // The container may simply not carry it, even for FLAC.
+        let quiet = track_from(r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_FLAC","audio_channels":2}}"#);
+        assert!(!quiet.facts().iter().any(|(label, _)| *label == "Bit depth"));
+    }
+
+    #[test]
     fn bit_depth_shows_whenever_the_file_reports_it() {
         // Including the common values. Hiding 16-bit audio and 8-bit video made
         // the field invisible on almost every file, which reads as missing
         // rather than as unremarkable.
-        let master = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":24}}"#);
+        let master = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":24,"codec_id":"A_FLAC"}}"#);
         assert_eq!(master.detail(), "stereo 24b");
 
-        let ordinary = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":16}}"#);
+        let ordinary = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":16,"codec_id":"A_FLAC"}}"#);
         assert_eq!(ordinary.detail(), "stereo 16b");
 
         let hdr = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"3840x2160","color_bits_per_channel":10}}"#);
