@@ -1228,6 +1228,11 @@ namespace :tests do
     run "./tests/corpus/run.rb --create"
   end
 
+  desc "Check what mkvmerge --identify reports, against the real binary (needs 'rake apps:mkvmerge')"
+  task :identification do
+    run "./tests/corpus/identification.rb"
+  end
+
   desc "Drive the JSON-RPC seam: framing, session state and stable ids (needs 'rake apps:core')"
   task :rpc do
     run "./tests/corpus/rpc.rb"

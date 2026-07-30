@@ -861,6 +861,44 @@ handle_sei_payload(mm_mem_io_c &byte_reader,
 
    \return A \c par_extraction_t structure.
 */
+
+/** \brief The luma bit depth, read out of the SPS in the codec private data
+
+   Matroska has a place for this -- Colour/BitsPerChannel -- but few muxers
+   write it, so identifying an HEVC track out of a container usually reports no
+   bit depth at all even though the SPS carries it. The SPS is in the codec
+   private data (the avcC/hvcC configuration record), so this needs no frame
+   data and stays a header-only operation.
+
+   Returns nothing when the codec private data is absent or unparseable, which
+   is the honest answer: an assumed 8 is indistinguishable from a measured one.
+ */
+std::optional<unsigned int>
+get_bit_depth(memory_cptr const &codec_private) {
+  if (!codec_private)
+    return {};
+
+  try {
+    auto hevcc = hevcc_c::unpack(codec_private);
+
+    // The VPS list first: parse_sps_list feeds it to parse_sps, and an SPS
+    // parsed without it comes back with zeroed fields rather than an error --
+    // which reads as a bit depth of 8 for a 10 bit stream.
+    hevcc.parse_vps_list(true);
+
+    // The hvcC record carries a bit depth of its own, but the SPS is the
+    // authority: the record is written by whoever muxed the file and the SPS by
+    // whoever encoded it.
+    if (hevcc.parse_sps_list(true) && !hevcc.m_sps_info_list.empty())
+      return hevcc.m_sps_info_list[0].bit_depth_luma_minus8 + 8;
+
+    return {};
+
+  } catch (...) {
+    return {};
+  }
+}
+
 par_extraction_t
 extract_par(memory_cptr const &buffer) {
   static debugging_option_c s_debug_ar{"extract_par|hevc_sps|sps_aspect_ratio"};

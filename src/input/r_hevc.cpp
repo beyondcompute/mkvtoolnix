@@ -51,8 +51,9 @@ hevc_es_reader_c::probe_file() {
     if (!parser.headers_parsed())
       continue;
 
-    m_width  = parser.get_width();
-    m_height = parser.get_height();
+    m_width     = parser.get_width();
+    m_height    = parser.get_height();
+    m_bit_depth = parser.get_bit_depth();
 
     if (parser.has_stream_default_duration())
       m_default_duration = parser.get_stream_default_duration();
@@ -100,6 +101,8 @@ hevc_es_reader_c::identify() {
   info.add(mtx::id::packetizer,       mtx::id::mpegh_p2_es_video);
   info.add(mtx::id::default_duration, m_default_duration);
   info.add_joined(mtx::id::pixel_dimensions, "x"s, m_width, m_height);
+  if (m_bit_depth)
+    info.set(mtx::id::video_bit_depth, *m_bit_depth);
 
   id_result_container();
   id_result_track(0, ID_RESULT_TRACK_VIDEO, codec_c::get_name(codec_c::type_e::V_MPEGH_P2, "HEVC"), info.get());

@@ -29,6 +29,8 @@
 #include "common/alac.h"
 #include "common/at_scope_exit.h"
 #include "common/avc/es_parser.h"
+#include "common/avc/util.h"
+#include "common/hevc/util.h"
 #include "common/chapters/chapters.h"
 #include "common/codec.h"
 #include "common/construct.h"
@@ -2259,6 +2261,13 @@ qtmp4_reader_c::identify() {
 
     if (dmx.is_video()) {
       info.add_joined(mtx::id::pixel_dimensions, "x"s, dmx.v_width, dmx.v_height);
+
+      auto configuration_record = dmx.priv.empty() ? memory_cptr{} : dmx.priv[0];
+      auto bit_depth            = dmx.codec.is(codec_c::type_e::V_MPEG4_P10) ? mtx::avc::get_bit_depth(configuration_record)
+                                : dmx.codec.is(codec_c::type_e::V_MPEGH_P2)  ? mtx::hevc::get_bit_depth(configuration_record)
+                                :                                              std::optional<unsigned int>{};
+      if (bit_depth)
+        info.set(mtx::id::video_bit_depth, *bit_depth);
 
       if (dmx.v_color_primaries != 2)
         info.set(mtx::id::color_primaries, dmx.v_color_primaries);

@@ -69,6 +69,15 @@ public:
     return m_sps_info_list.begin()->height;
   }
 
+  /// The luma bit depth. Absent for the profiles that do not carry one in the
+  /// bitstream, which are 8 bit by definition -- reporting an assumed 8 would be
+  /// indistinguishable from a measured one.
+  std::optional<unsigned int> get_bit_depth() const {
+    if (m_sps_info_list.empty())
+      return {};
+    return m_sps_info_list.begin()->bit_depth_luma_minus8 + 8;
+  }
+
   virtual void handle_nalu(memory_cptr const &nalu, uint64_t nalu_pos) override;
 
   bool headers_parsed() const;

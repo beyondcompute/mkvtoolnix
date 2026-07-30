@@ -60,6 +60,10 @@ struct sps_info_t {
   unsigned int profile_compat{};
   unsigned int level_idc{};
   unsigned int chroma_format_idc{};
+  // Only present in the bitstream for the high profiles; the baseline and main
+  // profiles are 8 bit, which is what the zero initialiser leaves here.
+  unsigned int bit_depth_luma_minus8{};
+  unsigned int bit_depth_chroma_minus8{};
   unsigned int log2_max_frame_num{};
   unsigned int pic_order_cnt_type{};
   unsigned int log2_max_pic_order_cnt_lsb{};

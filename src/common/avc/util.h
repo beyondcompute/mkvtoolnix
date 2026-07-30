@@ -24,6 +24,7 @@ memory_cptr parse_sps(memory_cptr const &buffer, sps_info_t &sps, bool keep_ar_i
 bool parse_pps(memory_cptr const &buffer, pps_info_t &pps);
 
 par_extraction_t extract_par(memory_cptr const &buffer);
+std::optional<unsigned int> get_bit_depth(memory_cptr const &codec_private);
 memory_cptr fix_sps_fps(memory_cptr const &buffer, int64_t duration);
 bool is_avc_fourcc(const char *fourcc);
 memory_cptr avcc_to_nalus(const uint8_t *buffer, size_t size);

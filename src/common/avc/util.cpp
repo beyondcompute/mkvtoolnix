@@ -238,8 +238,8 @@ parse_sps_impl(memory_cptr const &buffer,
   if (s_high_level_profile_ids[sps.profile_idc]) {   // high profile
     if ((sps.chroma_format_idc = w.copy_unsigned_golomb(r)) == 3) // chroma_format_idc
       w.copy_bits(1, r);                  // separate_color_plane_flag
-    w.copy_unsigned_golomb(r);                         // bit_depth_luma_minus8
-    w.copy_unsigned_golomb(r);                         // bit_depth_chroma_minus8
+    sps.bit_depth_luma_minus8   = w.copy_unsigned_golomb(r); // bit_depth_luma_minus8
+    sps.bit_depth_chroma_minus8 = w.copy_unsigned_golomb(r); // bit_depth_chroma_minus8
     w.copy_bits(1, r);                    // qpprime_y_zero_transform_bypass_flag
     if (w.copy_bits(1, r) == 1)           // seq_scaling_matrix_present_flag
       for (i = 0; i < 8; ++i)
@@ -514,6 +514,36 @@ parse_pps(memory_cptr const &buffer,
 
    \return A \c par_extraction_t structure.
 */
+
+/** \brief The luma bit depth, read out of the SPS in the codec private data
+
+   Matroska has a place for this -- Colour/BitsPerChannel -- but few muxers
+   write it, so identifying an AVC track out of a container usually reports no
+   bit depth at all even though the SPS carries it. The SPS is in the codec
+   private data (the avcC/hvcC configuration record), so this needs no frame
+   data and stays a header-only operation.
+
+   Returns nothing when the codec private data is absent or unparseable, which
+   is the honest answer: an assumed 8 is indistinguishable from a measured one.
+ */
+std::optional<unsigned int>
+get_bit_depth(memory_cptr const &codec_private) {
+  if (!codec_private)
+    return {};
+
+  try {
+    auto avcc = avcc_c::unpack(codec_private);
+
+    if (!avcc.parse_sps_list(true) || avcc.m_sps_info_list.empty())
+      return {};
+
+    return avcc.m_sps_info_list[0].bit_depth_luma_minus8 + 8;
+
+  } catch (...) {
+    return {};
+  }
+}
+
 par_extraction_t
 extract_par(memory_cptr const &buffer) {
   static debugging_option_c s_debug_ar{"extract_par|avc_sps|sps_aspect_ratio"};

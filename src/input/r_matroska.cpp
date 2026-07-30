@@ -12,6 +12,8 @@
    Modified by Steve Lhomme <steve.lhomme@free.fr>.
 */
 
+#include "common/avc/util.h"
+#include "common/hevc/util.h"
 #include "common/common_pch.h"
 
 #include <cmath>
@@ -2945,6 +2947,15 @@ kax_reader_c::identify() {
       }
 
     } else if ('v' == track->type) {
+      // Matroska has a place for this -- Colour/BitsPerChannel -- but few
+      // muxers write it, so the SPS in the codec private data is where the
+      // answer usually has to come from.
+      auto bit_depth = track->codec.is(codec_c::type_e::V_MPEG4_P10) ? mtx::avc::get_bit_depth(track->private_data)
+                     : track->codec.is(codec_c::type_e::V_MPEGH_P2)  ? mtx::hevc::get_bit_depth(track->private_data)
+                     :                                                 std::optional<unsigned int>{};
+      if (bit_depth)
+        info.set(mtx::id::video_bit_depth, *bit_depth);
+
       auto maybe_set_int = [&info](std::string const &key, std::optional<uint64_t> const &v1, std::optional<uint64_t> const &v2) {
         if (v1 || v2)
           info.set(key, fmt::format("{0},{1}", v1.value_or(0), v2.value_or(0)));

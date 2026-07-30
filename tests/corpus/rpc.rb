@@ -167,6 +167,10 @@ def scenario(description, extra_env = {})
   end
 end
 
+# Read from the header rather than written down here, which is how it came to
+# claim 20 after mkvmerge had moved to 21.
+ID_JSON_FORMAT_VERSION = File.read(File.join(CORPUS_DIR, "..", "..", "src", "merge", "id_result.h"))[/ID_JSON_FORMAT_VERSION\s*=\s*(\d+)/, 1].to_i
+
 def expect(condition, message)
   raise message unless condition
 end
@@ -194,7 +198,7 @@ def with_fake_identify(tmp_dir, basename, extra = {})
 
   document = {
     "attachments" => [], "chapters" => [], "errors" => [], "warnings" => [],
-    "global_tags" => [], "track_tags" => [], "identification_format_version" => 20,
+    "global_tags" => [], "track_tags" => [], "identification_format_version" => ID_JSON_FORMAT_VERSION,
     "file_name" => basename,
     "container" => { "recognized" => true, "supported" => true, "type" => "Matroska",
                      "properties" => { "container_type" => 17 } },
@@ -443,7 +447,7 @@ scenario "identify.file inspects without adding" do |c, tmp_dir|
   FileUtils.mkdir_p(File.join(tmp_dir, "identify"))
   File.write(File.join(tmp_dir, "identify", "Probe.mkv.json"), JSON.generate(
     "attachments" => [], "chapters" => [], "errors" => [], "warnings" => [],
-    "global_tags" => [], "track_tags" => [], "identification_format_version" => 20,
+    "global_tags" => [], "track_tags" => [], "identification_format_version" => ID_JSON_FORMAT_VERSION,
     "file_name" => "Probe.mkv",
     "container" => { "recognized" => true, "supported" => true, "type" => "Matroska",
                      "properties" => { "container_type" => 17 } },

@@ -37,6 +37,7 @@ bool handle_sei_payload(mm_mem_io_c &byte_reader, unsigned int sei_payload_type,
 bool parse_dovi_rpu(memory_cptr const &buffer, mtx::dovi::dovi_rpu_data_header_t &dovi_rpu_data_header);
 
 par_extraction_t extract_par(memory_cptr const &buffer);
+std::optional<unsigned int> get_bit_depth(memory_cptr const &codec_private);
 bool is_fourcc(const char *fourcc);
 memory_cptr hevcc_to_nalus(const uint8_t *buffer, size_t size);
 

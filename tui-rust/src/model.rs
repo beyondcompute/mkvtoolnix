@@ -207,7 +207,11 @@ impl Track {
             }
         }
 
-        if let Some(bits) = number("color_bits_per_channel") {
+        // video_bit_depth comes from the SPS, color_bits_per_channel from the
+        // container. The SPS wins: it was written by whoever encoded the video,
+        // and the container field by whoever muxed it -- and few muxers write it
+        // at all, which is why the SPS is read in the first place.
+        if let Some(bits) = number("video_bit_depth").or_else(|| number("color_bits_per_channel")) {
             facts.push(("Bit depth", format!("{bits}-bit")));
         }
 
@@ -321,7 +325,13 @@ impl Track {
         // "16b" rather than "16-bit": this is the table's cramped column, and
         // three characters is the difference between fitting and being elided.
         // The properties pane spells it out.
-        if let Some(bits) = self.properties.get("audio_bits_per_sample").and_then(serde_json::Value::as_u64) {
+        let bits = self
+            .properties
+            .get("audio_bits_per_sample")
+            .or_else(|| self.properties.get("video_bit_depth"))
+            .and_then(serde_json::Value::as_u64);
+
+        if let Some(bits) = bits {
             parts.push(format!("{bits}b"));
         }
 
@@ -509,6 +519,23 @@ mod tests {
         // track genuinely has none and none is invented.
         let lossy = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2}}"#);
         assert!(!lossy.facts().iter().any(|(label, _)| *label == "Bit depth"));
+    }
+
+    #[test]
+    fn a_video_bit_depth_from_the_sps_beats_the_containers() {
+        // The container field is usually absent; when both are there the SPS is
+        // the one written by the encoder.
+        let both = track_from(
+            r#"{"id":"t0","type":"video","properties":{"video_bit_depth":10,"color_bits_per_channel":8}}"#,
+        );
+        assert!(both.facts().contains(&("Bit depth", "10-bit".to_owned())), "got {:?}", both.facts());
+        assert!(both.detail().contains("10b"), "the table should show it too: {}", both.detail());
+
+        let container_only = track_from(r#"{"id":"t0","type":"video","properties":{"color_bits_per_channel":8}}"#);
+        assert!(container_only.facts().contains(&("Bit depth", "8-bit".to_owned())));
+
+        let neither = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080"}}"#);
+        assert!(!neither.facts().iter().any(|(label, _)| *label == "Bit depth"), "absent, not assumed");
     }
 
     #[test]

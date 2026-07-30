@@ -100,6 +100,7 @@ char const * const timestamp_scale                 = "timestamp_scale";         
 char const * const title                           = "title";                           // container unicoode-string
 char const * const track_name                      = "track_name";                      // track unicoode-string
 char const * const uid                             = "uid";                             // track attachments unsigned-integer
+char const * const video_bit_depth                 = "video_bit_depth";                 // track unsigned-integer
 char const * const white_color_coordinates         = "white_color_coordinates";         // track ascii-string format:^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$
 char const * const writing_application             = "writing_application";             // container unicode-string
 
