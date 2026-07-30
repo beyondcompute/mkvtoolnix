@@ -83,7 +83,7 @@ impl Theme {
             // reads as emphasis on a dark background.
             heading: Color::DarkGray,
             accent: Color::Cyan,
-            destination: Color::LightGreen,
+            destination: Color::Indexed(107),
             scroll: Color::Magenta,
             cursor_idle: Color::Indexed(238),
             notice_text: Color::Black,
@@ -115,9 +115,11 @@ impl Theme {
             // white background -- 6 is too pale and 4 is the purple being
             // avoided.
             accent: Color::Indexed(31),
-            // A dark green: ANSI 2 varies from olive to bright depending on the
-            // profile, and this has to stay legible on white.
-            destination: Color::Indexed(28),
+            // An olive-leaning green rather than a pure one: pure green on white
+            // is a signal colour and reads as "this succeeded" rather than as
+            // "this is the file". ANSI 2 is no help either -- it runs from olive
+            // to bright depending on the profile.
+            destination: Color::Indexed(64),
             scroll: Color::Magenta,
             cursor_idle: Color::Indexed(254),
             notice_text: Color::Black,

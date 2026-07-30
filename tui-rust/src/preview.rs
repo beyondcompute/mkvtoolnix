@@ -301,7 +301,7 @@ mod tests {
             "video" => Color::Magenta,
             "audio" => Color::Cyan,
             "subtitles" => Color::Yellow,
-            _ => Color::LightBlue,
+            _ => Color::Indexed(27),
         };
 
         // The pane, once per track. Checked separately from the table because an

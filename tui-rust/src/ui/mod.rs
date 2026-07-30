@@ -260,12 +260,12 @@ pub fn colour_for_kind(kind: &str) -> Color {
         "video" => Color::Magenta,
         "audio" => Color::Cyan,
         "subtitles" => Color::Yellow,
-        // The bright blue, where the others are the plain hues. Plain blue is
-        // the one colour in this set that a light terminal flattens: on white it
-        // renders as dark navy and reads as ordinary black text rather than as a
-        // colour at all. The bright one is visibly blue on either background,
-        // which is what the rest of the set already manages.
-        "chapters" | "tags" | "global-tags" => Color::LightBlue,
+        // Numbered, where the others are ANSI names, because blue is the one
+        // hue the sixteen do not give in a form that survives both backgrounds:
+        // plain blue renders as dark navy on white and reads as ordinary text,
+        // and the bright one comes out violet in several common profiles --
+        // Terminal.app's among them. This is unambiguously blue on either.
+        "chapters" | "tags" | "global-tags" => Color::Indexed(27),
         "attachment" => Color::Green,
         // Unknown type: the terminal's own foreground rather than a fixed grey.
         _ => Color::Reset,
@@ -400,12 +400,13 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: boo
             // second line down a pane that already has one.
             .track_symbol(Some("│"))
             .track_style(if focused { Style::default().fg(theme.accent) } else { theme.dim() })
-            // A half block, not the heavy vertical: heavy is the thickest stroke
-            // the box-drawing set has, and next to a border of the same family
-            // it still read as "the same line, slightly more". The block
-            // elements are the next step up -- ▌ here, and █ if this is still
-            // too quiet.
-            .thumb_symbol("▌")
+            // The full block. Box-drawing characters are designed to tile, so
+            // they join between rows; block elements are not, and the partial
+            // ones (▌ ▐ ▊) leave gaps in fonts that draw them narrower than the
+            // cell. The full block is the exception -- terminals draw it edge to
+            // edge because it is what a block cursor is made of -- so it is the
+            // one way to be both thicker than ┃ and continuous.
+            .thumb_symbol("█")
             .thumb_style(Style::default().fg(theme.scroll).add_modifier(Modifier::BOLD)),
         bar,
         &mut ScrollbarState::new(total - rows).position(offset),
