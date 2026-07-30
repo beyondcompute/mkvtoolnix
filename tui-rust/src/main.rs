@@ -185,13 +185,48 @@ fn parse_size(text: &str) -> (u16, u16) {
         .unwrap_or((100, 24))
 }
 
+/// Asks the terminal to report keys without translating them.
+///
+/// Terminals that speak the newer keyboard protocol (kitty, foot, ghostty,
+/// WezTerm, recent iTerm2) will then forward combinations they would otherwise
+/// have acted on themselves, and will distinguish shift+alt+up from alt+up.
+/// Terminals that do not simply ignore the request.
+///
+/// This is the only lever available: a key the terminal handles itself never
+/// reaches us as bytes, so it cannot be captured after the fact -- it can only
+/// be asked for in advance.
+fn request_unambiguous_keys() -> bool {
+    use crossterm::event::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+
+    crossterm::execute!(
+        std::io::stdout(),
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    )
+    .is_ok()
+        && crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
+}
+
+fn release_unambiguous_keys() {
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::PopKeyboardEnhancementFlags);
+}
+
 /// Prints what the terminal actually delivers.
 fn report_keys() -> Result<(), String> {
     use crossterm::event::{self, Event};
 
     crossterm::terminal::enable_raw_mode().map_err(|e| e.to_string())?;
+    let enhanced = request_unambiguous_keys();
+
     println!("Press keys to see how this terminal reports them. q to stop.\r");
-    println!("Try: up, alt+up, shift+up, shift+alt+up, ctrl+up.\r");
+    println!(
+        "Unambiguous key reporting: {}\r",
+        if enhanced {
+            "supported — modifier combinations should arrive intact"
+        } else {
+            "not supported — the terminal may keep some combinations for itself"
+        }
+    );
+    println!("Try: up, shift+up, alt+up, shift+alt+up, ctrl+up.\r");
 
     loop {
         if let Ok(Event::Key(key)) = event::read() {
@@ -209,6 +244,7 @@ fn report_keys() -> Result<(), String> {
         }
     }
 
+    release_unambiguous_keys();
     crossterm::terminal::disable_raw_mode().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -233,6 +269,7 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
     }));
 
     enable_raw_mode().map_err(|e| e.to_string())?;
+    request_unambiguous_keys();
     let mut out = std::io::stdout();
     crossterm::execute!(out, EnterAlternateScreen).map_err(|e| e.to_string())?;
 
@@ -321,6 +358,7 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
         }
     };
 
+    release_unambiguous_keys();
     disable_raw_mode().map_err(|e| e.to_string())?;
     crossterm::execute!(terminal.backend_mut(), LeaveAlternateScreen).map_err(|e| e.to_string())?;
     client.shutdown();

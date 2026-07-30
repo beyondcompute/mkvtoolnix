@@ -32,8 +32,8 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 
 /// The default keymap.
 ///
-/// Arrows move and cross between panes at an edge; f and t jump straight to a
-/// pane. The reorder binding is still open -- see the comment on it.
+/// Arrows move and cross between panes at an edge; shift+arrow reorders; f and t
+/// jump straight to a pane.
 pub fn default_keymap() -> Vec<Binding> {
     vec![
         plain(KeyCode::Up, Action::Up, Some("↑↓")),
@@ -41,11 +41,19 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Tab, Action::NextPane, Some("tab")),
         plain(KeyCode::BackTab, Action::PreviousPane, None),
 
-        // Reorder. Undecided: alt+arrow is eaten by some terminals before the
-        // application sees it, and a key the terminal swallows cannot be
-        // reclaimed from inside the program. Left on alt+arrow for now with no
-        // second binding invented to paper over it.
-        with(KeyModifiers::ALT, KeyCode::Up, Action::MoveUp, Some("alt+↑↓")),
+        // Reorder. Shift+arrow rather than alt+arrow: the arrow already means
+        // "move", and shift makes it move the thing rather than the cursor.
+        //
+        // The practical reason for choosing it over alt is that terminals treat
+        // the two differently. Option+arrow on macOS is usually bound to a
+        // terminal action of its own -- word-jump, scrolling, switching panes --
+        // so the terminal acts on it and forwards nothing; there are no bytes to
+        // decode. Shift+arrow is not generally claimed that way.
+        with(KeyModifiers::SHIFT, KeyCode::Up, Action::MoveUp, Some("shift+↑↓")),
+        with(KeyModifiers::SHIFT, KeyCode::Down, Action::MoveDown, None),
+
+        // Kept as an alias for terminals that do forward it.
+        with(KeyModifiers::ALT, KeyCode::Up, Action::MoveUp, None),
         with(KeyModifiers::ALT, KeyCode::Down, Action::MoveDown, None),
 
         // Jump straight to a pane. Stepping there with arrows already works, so
@@ -56,7 +64,17 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
         plain(KeyCode::Enter, Action::Edit, Some("enter")),
         plain(KeyCode::Char('q'), Action::Quit, Some("q")),
-        plain(KeyCode::Esc, Action::Quit, None),
+
+        // Esc is deliberately NOT bound to quit.
+        //
+        // With "Option as Meta" enabled -- common on macOS -- alt+up is sent as
+        // ESC followed by ESC[A, and a decoder has to guess on a timeout whether
+        // that first ESC is an Escape keypress or an Alt prefix. When it guesses
+        // wrong, an Esc-quits binding exits the application mid-keystroke, which
+        // looks from the outside like the terminal swallowing alt+arrow.
+        //
+        // Esc belongs to cancelling a prompt or an edit, where it means "back
+        // out of this", not "discard the session".
     ]
 }
 
@@ -101,6 +119,21 @@ mod tests {
     }
 
     #[test]
+    fn shift_arrow_reorders_and_a_plain_arrow_does_not() {
+        let keymap = default_keymap();
+
+        assert_eq!(
+            action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
+            Some(Action::MoveUp)
+        );
+        assert_eq!(
+            action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
+            Some(Action::Up),
+            "the same arrow without shift must still just move the cursor"
+        );
+    }
+
+    #[test]
     fn modifiers_are_matched_exactly() {
         // shift+alt+up must not fall through to alt+up: while deciding whether a
         // terminal distinguishes them, a loose match would hide the answer.
@@ -108,6 +141,14 @@ mod tests {
         let both = KeyModifiers::ALT | KeyModifiers::SHIFT;
 
         assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Up, both)), None);
+    }
+
+    #[test]
+    fn escape_does_not_quit() {
+        // An alt+key sequence can arrive as a bare Esc when the terminal sends
+        // Meta as an ESC prefix, so quitting on Esc means quitting by accident.
+        let keymap = default_keymap();
+        assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), None);
     }
 
     #[test]
