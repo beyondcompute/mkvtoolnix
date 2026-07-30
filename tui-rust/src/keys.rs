@@ -32,8 +32,10 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 
 /// The default keymap.
 ///
-/// Arrows move and cross between panes at an edge; f and t jump straight to a
-/// pane. The reorder binding is open -- see the comment where it would go.
+/// Arrows move and cross between panes at an edge; `<` and `>` reorder; f and t
+/// jump straight to a pane. Every binding here avoids modifiers, because
+/// measurement showed a terminal can strip, steal or mangle each of them -- see
+/// the comment on the reorder binding.
 pub fn default_keymap() -> Vec<Binding> {
     vec![
         plain(KeyCode::Up, Action::Up, Some("↑↓")),
@@ -41,23 +43,37 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Tab, Action::NextPane, Some("tab")),
         plain(KeyCode::BackTab, Action::PreviousPane, None),
 
-        // Reorder. No modifier-plus-arrow binding, because measurement on a
-        // macOS terminal showed all three are unusable there:
+        // Reorder, on unmodified punctuation.
         //
-        //   shift+up  arrives as a plain Up -- the modifier is stripped, so it
-        //             cannot be told apart from moving the cursor
-        //   alt+up    arrives as a bare Esc followed by Up, because Option is
-        //             configured as Meta and sends an ESC prefix
-        //   ctrl+up   never arrives; macOS takes it for Mission Control
+        // Every modifier-plus-arrow combination was measured on a macOS terminal
+        // with --keys and none of them works:
         //
-        // So the binding has to be a key the terminal passes through untouched.
-        // Left unbound here pending that choice rather than pointing at a key
-        // that cannot work: the hint bar is generated from this table, and a
-        // hint for a dead key is worse than no hint.
+        //   shift+up      the modifier is stripped; arrives as a plain Up and so
+        //                 cannot be told apart from moving the cursor
+        //   ctrl+up       never arrives; macOS takes it
+        //   alt+up        Option is configured as Meta, so it sends an ESC
+        //                 prefix. crossterm emits the lone Esc, loses sync, and
+        //                 hands the rest over as literal characters -- one press
+        //                 arriving as Esc, then '[', then 'A'
+        //   ctrl+alt+up   the same, with more bytes: Esc, '[', '1', ';', '5', 'A'
         //
-        // Kept as an alias for terminals that do forward alt+arrow intact.
-        with(KeyModifiers::ALT, KeyCode::Up, Action::MoveUp, None),
-        with(KeyModifiers::ALT, KeyCode::Down, Action::MoveDown, None),
+        // That last behaviour is why the binding is '<' and '>' rather than the
+        // more conventional '[' and ']'. A press of alt+up emits a phantom '['
+        // on this terminal, so a bracket binding would reorder a track by
+        // accident, from a malformed escape sequence. The characters that appear
+        // in those sequences -- '[', 'O', 'A' to 'D', ';', '~', digits -- are all
+        // unsafe for the same reason.
+        //
+        // The alt+arrow alias that used to sit here is gone: it could not fire,
+        // and the same press produced characters that could.
+        //
+        // Angle brackets need shift, but shift on punctuation is delivered
+        // normally; it is only shift+arrow that gets stripped. This is a default
+        // rather than a decision -- the table is data, and the keymap becomes
+        // configurable with the layout config.
+        // Unbound. Angle brackets were wrong: horizontal glyphs for vertical
+        // motion. See the note above -- the arrows are the right keys, and what
+        // is actually missing is a way to say "move the row, not the cursor".
 
         // Jump straight to a pane. Stepping there with arrows already works, so
         // these are for going directly, and a letter cannot be intercepted.
@@ -107,21 +123,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_plain_arrow_moves_and_alt_arrow_reorders() {
-        let keymap = default_keymap();
-
-        assert_eq!(
-            action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
-            Some(Action::Up)
-        );
-        assert_eq!(
-            action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::ALT)),
-            Some(Action::MoveUp)
-        );
-
-    }
-
-    #[test]
     fn a_plain_arrow_only_ever_moves_the_cursor() {
         // Measured: some terminals strip shift from an arrow entirely, so a
         // shift+arrow binding would fire on every plain arrow press. Nothing may
@@ -137,6 +138,31 @@ mod tests {
             None,
             "nothing should be bound to shift+arrow: the modifier does not survive everywhere"
         );
+    }
+
+    #[test]
+    fn nothing_is_bound_to_a_character_that_escape_sequences_contain() {
+        // A malformed alt+arrow arrives as Esc followed by the literal characters
+        // of its own escape sequence, so a binding on any of them fires by
+        // accident. Measured, not theoretical: alt+up produced Esc, '[', 'A'.
+        let keymap = default_keymap();
+
+        for character in ['[', ']', 'O', 'A', 'B', 'C', 'D', ';', '~', '0', '1', '5'] {
+            assert_eq!(
+                action_for(&keymap, KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE)),
+                None,
+                "{character:?} can arrive as a phantom keypress from a mangled sequence"
+            );
+        }
+    }
+
+    #[test]
+    fn reordering_is_not_bound_to_a_horizontal_glyph() {
+        let keymap = default_keymap();
+
+        // Nothing yet: the binding is an open question, and a wrong one in
+        // place is worse than none.
+        assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('<'), KeyModifiers::NONE)), None);
     }
 
     #[test]

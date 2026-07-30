@@ -192,11 +192,14 @@ fn parse_size(text: &str) -> (u16, u16) {
 fn request_unambiguous_keys() -> bool {
     use crossterm::event::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
 
-    crossterm::execute!(
-        std::io::stdout(),
-        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-    )
-    .is_ok()
+    // Ask for release events as well as disambiguation. Release events are what
+    // would make "is this key currently held" answerable at all -- ordinary
+    // terminal input is a stream of characters with no key-up, so a held
+    // modifier simply does not exist to be read.
+    let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        | KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
+
+    crossterm::execute!(std::io::stdout(), PushKeyboardEnhancementFlags(flags)).is_ok()
         && crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
 }
 
@@ -216,16 +219,22 @@ fn report_keys() -> Result<(), String> {
 
     let enhanced = request_unambiguous_keys();
 
-    println!("Press keys to see how this terminal reports them. q to stop.\r");
+    println!("terminal: TERM={} TERM_PROGRAM={}\r",
+        std::env::var("TERM").unwrap_or_else(|_| "(unset)".into()),
+        std::env::var("TERM_PROGRAM").unwrap_or_else(|_| "(unset)".into()));
     println!(
-        "Unambiguous key reporting: {}\r",
+        "enhanced keyboard protocol: {}\r",
         if enhanced {
-            "supported — modifier combinations should arrive intact"
+            "YES — modifiers arrive intact, and key releases are reported"
         } else {
-            "not supported — the terminal may keep some combinations for itself"
+            "NO — modifiers may be stripped or mangled, and there are no key releases"
         }
     );
-    println!("Try: up, shift+up, alt+up, shift+alt+up, ctrl+up.\r");
+    println!("\r");
+    println!("Press keys; each line shows what arrived. q to stop.\r");
+    println!("Worth trying: up, alt+up, then hold d and press up.\r");
+    println!("If 'Release' ever appears in the kind column, holding a key is detectable.\r");
+    println!("\r");
 
     loop {
         if let Ok(Event::Key(key)) = event::read() {
@@ -235,7 +244,9 @@ fn report_keys() -> Result<(), String> {
                 format!("{:?}", key.modifiers).replace("KeyModifiers(", "").replace(')', "")
             };
 
-            println!("  code {:?}  modifiers {}\r", key.code, modifiers);
+            // The kind is the whole point of the probe: without Release events
+            // there is no such thing as a held key.
+            println!("  code {:<12?} modifiers {:<20} kind {:?}\r", key.code, modifiers, key.kind);
 
             if key.code == crossterm::event::KeyCode::Char('q') {
                 break;
