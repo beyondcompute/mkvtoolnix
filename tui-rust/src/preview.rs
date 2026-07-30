@@ -18,6 +18,11 @@ use crate::model::State;
 use crate::theme::Theme;
 use crate::ui::{self, Focus, View};
 
+/// Renders with an explicit layout, for comparing designs side by side.
+pub fn render_with(layout: &Layout, width: u16, height: u16) -> String {
+    render_to_text(&sample_state(), layout, width, height)
+}
+
 /// Draws one frame of real state. Same renderer, same purity; only the source
 /// of the state differs from `render_to_text`.
 pub fn render_state(state: &State, layout: &Layout, width: u16, height: u16) -> String {

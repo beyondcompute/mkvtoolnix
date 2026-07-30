@@ -49,7 +49,7 @@ impl Theme {
             secondary: Color::DarkGray,
             // Brighter than the text it sits over, which is the direction that
             // reads as emphasis on a dark background.
-            heading: Color::Reset,
+            heading: Color::DarkGray,
             focus: Color::Cyan,
             notice_text: Color::Black,
             notice_background: Color::Yellow,
@@ -65,10 +65,8 @@ impl Theme {
             // white background, where the eye expects lighter to mean weaker.
             read_only: Color::Gray,
             secondary: Color::Gray,
-            // The text colour plus bold. With the foreground left to the
-            // terminal there is no absolute colour to push towards, so emphasis
-            // is weight -- which is what a heading wants anyway.
-            heading: Color::Reset,
+            // Grey. Recedes behind the values on a light background.
+            heading: Color::Gray,
             focus: Color::Blue,
             notice_text: Color::Black,
             notice_background: Color::Yellow,
@@ -185,6 +183,7 @@ mod tests {
                 "a caption is indistinguishable from a value in {:?} mode",
                 theme.mode
             );
+            assert_ne!(heading.fg, text.fg, "a caption should recede, not match");
         }
     }
 

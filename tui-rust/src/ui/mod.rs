@@ -222,6 +222,29 @@ pub fn colour_for_kind(kind: &str) -> Color {
     }
 }
 
+/// A table header, styled as the layout asks.
+///
+/// Returns one or two lines, which is why it returns a Vec: the choice between
+/// an underline and a rule is a choice about how many rows a header occupies,
+/// and a caller that assumed one would silently lose the other.
+pub fn header_lines(style: crate::layout::HeaderStyle, theme: &Theme, caption: String, width: u16) -> Vec<Line<'static>> {
+    use crate::layout::HeaderStyle;
+
+    match style {
+        HeaderStyle::Bare => vec![Line::from(Span::styled(caption, theme.heading()))],
+
+        HeaderStyle::Underline => vec![Line::from(Span::styled(
+            caption,
+            theme.heading().add_modifier(Modifier::UNDERLINED),
+        ))],
+
+        HeaderStyle::Rule => vec![
+            Line::from(Span::styled(caption, theme.heading())),
+            rule(theme, width),
+        ],
+    }
+}
+
 /// A horizontal rule, as a line of box-drawing characters.
 ///
 /// Not `Modifier::UNDERLINED` on the header text, which is what this replaces:

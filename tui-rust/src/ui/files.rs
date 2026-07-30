@@ -22,7 +22,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     let mut lines: Vec<Line> = Vec::new();
 
-    lines.push(Line::from(Span::styled(
+    lines.extend(super::header_lines(
+        view.layout.header,
+        view.theme,
         format!(
             "{} {} {:>width$}",
             fit("file", name_width),
@@ -30,9 +32,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             "size",
             width = size_width
         ),
-        view.theme.heading(),
-    )));
-    lines.push(super::rule(view.theme, body.width));
+        body.width,
+    ));
 
     for (index, file) in view.state.files.iter().enumerate() {
         // "+" marks a file joined onto the one above rather than muxed beside

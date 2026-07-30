@@ -51,20 +51,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         })
         .collect();
 
-    // The caption over an editable column is at full strength; the rest are
-    // greyed, matching the cells beneath them.
-    let mut header_spans: Vec<Span> = Vec::new();
-    for (position, ((column, _), title)) in shown.iter().zip(header.iter()).enumerate() {
-        header_spans.push(Span::styled(
-            title.clone(),
-            if column.is_editable() { view.theme.heading() } else { view.theme.read_only() },
-        ));
-        if position + 1 < header.len() {
-            header_spans.push(Span::raw(" "));
-        }
-    }
-    lines.push(Line::from(header_spans));
-    lines.push(super::rule(view.theme, body.width));
+    // One colour, whichever style is in force: an underline takes the colour of
+    // the text it sits under, so a header in two colours gives a line in two
+    // colours. The editable/read-only distinction is carried by the cells,
+    // where it is greyed -- saying it in the header too was a second copy of
+    // the same signal.
+    lines.extend(super::header_lines(view.layout.tracks_header, view.theme, header.join(" "), body.width));
 
     for (index, track) in view.state.tracks.iter().enumerate() {
         let selected = view.selected.contains(&track.id);

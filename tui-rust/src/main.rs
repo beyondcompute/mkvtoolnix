@@ -22,6 +22,10 @@ struct Options {
     /// Media files to add.
     files: Vec<PathBuf>,
 
+    /// Render several layout variants side by side, for comparing designs.
+    #[arg(long)]
+    variants: bool,
+
     /// Render a sample layout and exit, without touching the core. For working
     /// on the design: a layout should be reviewable without running anything.
     #[arg(long)]
@@ -52,6 +56,38 @@ struct Options {
 fn main() -> std::process::ExitCode {
     let options = Options::parse();
     let (width, height) = parse_size(&options.size);
+
+    if options.variants {
+        use mtx_tui::layout::{BorderStyle, EditorPosition};
+
+        use mtx_tui::layout::HeaderStyle;
+
+        for (name, layout) in [
+            ("underlined header — one row", Layout::default()),
+            ("rule under header — one row more per pane", Layout {
+                header: HeaderStyle::Rule,
+                ..Layout::default()
+            }),
+            ("bare header — least furniture", Layout {
+                header: HeaderStyle::Bare,
+                ..Layout::default()
+            }),
+            ("no borders", Layout {
+                borders: BorderStyle::None,
+                gutter: 1,
+                files_height: 4,
+                ..Layout::default()
+            }),
+            ("no side pane", Layout {
+                editor_position: EditorPosition::Hidden,
+                ..Layout::default()
+            }),
+        ] {
+            println!("\n════ {name} ════\n");
+            println!("{}", preview::render_with(&layout, width, height));
+        }
+        return std::process::ExitCode::SUCCESS;
+    }
 
     if options.preview {
         println!("{}", preview::render_to_text(&preview::sample_state(), &Layout::default(), width, height));

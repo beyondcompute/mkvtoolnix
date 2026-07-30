@@ -28,6 +28,24 @@ pub enum EditorPosition {
     Hidden,
 }
 
+/// How a table's header is set apart from its rows.
+///
+/// A knob rather than a decision, because the trade is real in both directions
+/// and only looks settled until you see it: an underline costs no row but takes
+/// the colour of the text it sits under, so a multi-coloured header gives a
+/// multi-coloured line; a rule is uniform but costs a row per pane, which on a
+/// laptop screen is two or three tracks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HeaderStyle {
+    /// Underlined caption. One row.
+    Underline,
+    /// A separate line of box-drawing characters. Two rows, uniform.
+    Rule,
+    /// Bold caption, nothing under it. One row, least furniture.
+    Bare,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BorderStyle {
@@ -51,6 +69,13 @@ pub struct Layout {
     /// Rows for the message log. 0 hides it.
     pub log_height: u16,
     pub borders: BorderStyle,
+    /// The track table's header. Deliberately not the same as the others: it is
+    /// the surface you work in, it has the most columns, and a rule under it
+    /// reads as a table rather than as a list with a label. The inconsistency
+    /// is the point -- the panes are not peers.
+    pub tracks_header: HeaderStyle,
+    /// Every other pane's header. Lighter, because they are secondary.
+    pub header: HeaderStyle,
     /// A blank row between panes.
     pub gutter: u16,
     /// Rows of context kept above and below the cursor when scrolling.
@@ -243,6 +268,8 @@ impl Default for Layout {
             editor_height: 9,
             log_height: 0,
             borders: BorderStyle::Plain,
+            tracks_header: HeaderStyle::Rule,
+            header: HeaderStyle::Underline,
             gutter: 0,
             scroll_off: 2,
             columns: Columns::default(),

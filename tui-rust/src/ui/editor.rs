@@ -39,9 +39,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             }
 
             let theme = view.theme;
+            let header_style = view.layout.header;
             let section = |lines: &mut Vec<Line>, title: &str| {
-                lines.push(Line::from(Span::styled(title.to_owned(), theme.heading())));
-                lines.push(super::rule(theme, body.width));
+                lines.extend(super::header_lines(
+                    header_style,
+                    theme,
+                    fit(title, label_width + value_width),
+                    body.width,
+                ));
             };
 
             // Grouped *and* greyed: the heading says why a value cannot be
