@@ -171,7 +171,7 @@ mod tests {
     fn flags_render_as_ticks_rather_than_letters() {
         let text = render_to_text(&sample_state(), &Layout::default(), 110, 24);
         assert!(text.contains('✓'), "flags should be ticks:\n{text}");
-        assert!(text.contains(" d "), "the default column should be captioned:\n{text}");
+        assert!(text.contains("def force"), "the flag columns should be captioned:\n{text}");
     }
 
     #[test]

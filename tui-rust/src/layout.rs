@@ -96,8 +96,12 @@ pub struct Columns {
     pub kind: u16,
     pub codec: u16,
     pub language: u16,
-    /// Each of the flag columns. They are ticks, and each is edited in place.
-    pub flag: u16,
+    /// The flag columns. They hold a tick, so each is only as wide as its own
+    /// caption; they get separate fields rather than one shared width because
+    /// "def" and "force" are not the same length.
+    pub default_flag: u16,
+    pub forced_flag: u16,
+    pub enabled_flag: u16,
     pub detail: u16,
     /// Track size, when the file's statistics tags say.
     pub size: u16,
@@ -113,13 +117,14 @@ impl Default for Columns {
         // name column to nothing at 100 columns, which no test noticed and one
         // glance did.
         //
-        // Each flag gets its own narrow column rather than sharing one. They are
-        // edited in place, and a cell you can put the cursor on has to be a cell.
-        // The flag columns are one wide: they hold a tick or nothing, and the
-        // captions are shortened to match rather than the columns widened to
-        // fit the captions. Two of them plus their gap costs three columns
-        // instead of eleven.
-        Self { grip: 2, copy: 3, glyph: 1, kind: 10, codec: 14, language: 7, flag: 1, detail: 14, size: 8, name: 0 }
+        // Each flag gets its own column rather than sharing one. They are edited
+        // in place, and a cell you can put the cursor on has to be a cell. Each
+        // is as narrow as its caption, since the value below is a single tick.
+        Self {
+            grip: 2, copy: 3, glyph: 1, kind: 10, codec: 14, language: 7,
+            default_flag: 3, forced_flag: 5, enabled_flag: 3,
+            detail: 14, size: 8, name: 0,
+        }
     }
 }
 
@@ -192,7 +197,8 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
         + columns.glyph
         + columns.kind
         + columns.language
-        + 2 * columns.flag
+        + columns.default_flag
+        + columns.forced_flag
         + 7 * GAP
         + NAME_MINIMUM;
 
@@ -242,7 +248,9 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
                 Column::Kind => columns.kind,
                 Column::Codec => columns.codec,
                 Column::Language => columns.language,
-                Column::Default | Column::Forced | Column::Enabled => columns.flag,
+                Column::Default => columns.default_flag,
+                Column::Forced => columns.forced_flag,
+                Column::Enabled => columns.enabled_flag,
                 Column::Detail => columns.detail,
                 Column::Size => columns.size,
                 Column::Name => 0,
@@ -376,7 +384,7 @@ impl Layout {
     /// editor moves underneath and the table gets the full width instead.
     fn minimum_tracks_width(&self) -> u16 {
         let c = &self.columns;
-        c.grip + c.copy + c.glyph + c.kind + c.codec + c.language + 2 * c.flag + 6 + 9
+        c.grip + c.copy + c.glyph + c.kind + c.codec + c.language + c.default_flag + c.forced_flag + 6 + 9
     }
 
     fn take_from_top(&self, remaining: &mut Rect, height: u16, keep: u16) -> Option<Rect> {
