@@ -138,18 +138,24 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         if selected {
             row = row.add_modifier(Modifier::BOLD);
         }
-        // Only the focused pane shows a cursor at all. A greyed one in the pane
-        // you are not in reads as a second, weaker cursor and makes you look
-        // twice to find which is live.
-        if cursor && focused {
-            row = row.add_modifier(Modifier::REVERSED);
+        // The cursor row is marked whether or not this pane has focus: the
+        // properties pane describes whichever row it is, so losing it while
+        // reading that pane loses the link between the two. Quieter when the
+        // focus is elsewhere -- a band rather than a full reverse -- because two
+        // cursors at full strength are two answers to "where am I".
+        if cursor {
+            row = if focused {
+                row.add_modifier(Modifier::REVERSED)
+            } else {
+                row.bg(view.theme.cursor_idle)
+            };
         }
 
         // The type column carries its own colour, so a mixed list can be scanned
         // for "the audio tracks" by hue rather than by reading each row. Under
         // the cursor the row's own highlight wins -- two competing emphases in
         // one row is worse than one.
-        if cursor && focused {
+        if cursor {
             lines.push(Line::from(Span::styled(cells.join(" "), row)));
         } else {
             let mut spans: Vec<Span> = Vec::new();

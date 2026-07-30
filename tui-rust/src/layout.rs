@@ -297,7 +297,7 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             // Four rows of files plus the caption row and two borders.
-            files_height: 7,
+            files_height: 5,
             editor_position: EditorPosition::Right,
             editor_width: 30,
             editor_height: 9,

@@ -31,6 +31,21 @@ pub struct Theme {
     /// The interface's one hue: the focused pane's border, and the destination
     /// in the status bar. Nothing else, so that it keeps meaning "look here".
     pub accent: Color,
+    /// The cursor row while its pane is not the focused one.
+    ///
+    /// A band rather than a full reverse: the properties pane describes whatever
+    /// row this is, so losing it while reading that pane loses the link between
+    /// the two. Quieter than the focused cursor, because two full-strength
+    /// cursors on one screen is two answers to "where am I".
+    ///
+    /// The one place this file uses a 256-colour index rather than an ANSI name,
+    /// and deliberately. The rule elsewhere is about *text*: a fixed foreground
+    /// is unreadable on the wrong background. This is a background, and the two
+    /// ANSI greys are the wrong distances -- 8 is nearly the dark theme's own
+    /// background and 7 is nearly the light theme's foreground. What is wanted
+    /// is a shade just off the terminal's own, which the greyscale ramp has and
+    /// the sixteen colours do not.
+    pub cursor_idle: Color,
     /// Everything that says a list continues out of sight -- the scrollbar thumb
     /// and the marks on the edges it runs past. Deliberately *not* the accent:
     /// those two say different things, and a reader who has learnt that the
@@ -63,6 +78,7 @@ impl Theme {
             heading: Color::DarkGray,
             accent: Color::Cyan,
             scroll: Color::Magenta,
+            cursor_idle: Color::Indexed(238),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
         }
@@ -81,6 +97,7 @@ impl Theme {
             heading: Color::Gray,
             accent: Color::Blue,
             scroll: Color::Magenta,
+            cursor_idle: Color::Indexed(253),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
         }

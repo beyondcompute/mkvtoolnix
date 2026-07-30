@@ -55,6 +55,12 @@ pub fn render_to_buffer(state: &State, layout: &Layout, width: u16, height: u16)
     render_scrolled(state, layout, width, height, 0, 0)
 }
 
+/// The same, with the focus somewhere of the caller's choosing. For testing what
+/// a pane looks like when you are not in it.
+pub fn render_focused(state: &State, layout: &Layout, width: u16, height: u16, focus: Focus) -> ratatui::buffer::Buffer {
+    render_view(state, layout, width, height, 0, 0, focus)
+}
+
 /// The same, from a given cursor and scroll position.
 ///
 /// Exists so that what a partly-scrolled pane looks like is testable at all: the
@@ -68,6 +74,18 @@ pub fn render_scrolled(
     track_cursor: usize,
     track_offset: usize,
 ) -> ratatui::buffer::Buffer {
+    render_view(state, layout, width, height, track_cursor, track_offset, Focus::Tracks)
+}
+
+fn render_view(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    track_cursor: usize,
+    track_offset: usize,
+    focus: Focus,
+) -> ratatui::buffer::Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
 
     let theme = Theme::dark();
@@ -75,7 +93,7 @@ pub fn render_scrolled(
         state,
         layout,
         theme: &theme,
-        focus: Focus::Tracks,
+        focus,
         track_cursor,
         file_cursor: 0,
         track_offset,
@@ -181,9 +199,17 @@ mod tests {
         assert!(total > rows, "the sample needs more tracks than the pane shows");
         let last = total - rows;
 
+        // The tracks pane's own borders, found per render: the files pane above
+        // it has marks of its own, and searching the whole frame would test
+        // whichever pane happened to overflow.
+        let tracks_edges = |lines: &[String]| -> (usize, usize) {
+            let top = lines.iter().position(|line| line.contains("Tracks (")).expect("a tracks pane");
+            let bottom = lines[top..].iter().position(|line| line.starts_with('└')).expect("its bottom") + top;
+            (top, bottom)
+        };
+
         let top = text_of(render_scrolled(&state, &layout, 100, 18, 0, 0));
-        let tracks_top = top.iter().position(|line| line.contains("Tracks (")).expect("a tracks pane");
-        let tracks_bottom = top[tracks_top..].iter().position(|line| line.starts_with('└')).expect("its bottom") + tracks_top;
+        let (tracks_top, tracks_bottom) = tracks_edges(&top);
 
         assert!(!top[tracks_top].contains("···"), "nothing is above the first row:\n{}", top[tracks_top]);
         assert!(top[tracks_bottom].contains("···"), "the list continues below:\n{}", top[tracks_bottom]);
@@ -195,10 +221,11 @@ mod tests {
 
         // And a pane with room for everything is marked on neither edge.
         let roomy = text_of(render_scrolled(&state, &layout, 100, (total + 12) as u16, 0, 0));
+        let (roomy_top, roomy_bottom) = tracks_edges(&roomy);
         assert!(
-            !roomy.iter().any(|line| line.contains("···")),
+            !roomy[roomy_top].contains("···") && !roomy[roomy_bottom].contains("···"),
             "a list that fits should carry no marks:\n{}",
-            roomy.join("\n")
+            roomy[roomy_top..=roomy_bottom].join("\n")
         );
     }
 
@@ -222,6 +249,42 @@ mod tests {
         // And what separates them is the file each came from.
         assert!(tag_rows[0].contains("part1.mkv"), "{}", tag_rows[0]);
         assert!(tag_rows[1].contains("eng.ac3"), "{}", tag_rows[1]);
+    }
+
+    #[test]
+    fn the_cursor_row_stays_marked_when_its_pane_is_not_focused() {
+        // The properties pane describes whichever row the cursor is on, so
+        // reading that pane while the row it describes is invisible is reading
+        // an answer with the question missing.
+        use ratatui::style::{Modifier, Style};
+
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        let row_style = |focus: Focus| -> Style {
+            let buffer = render_focused(&state, &layout, 100, 24, focus);
+            // Found by the grip, which only the table draws. Looking for the
+            // type glyph finds the properties pane first -- it shows one too.
+            let y = (0..buffer.area.height)
+                .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].symbol() == "⋮"))
+                .expect("a row with a grip");
+            buffer[(2, y)].style()
+        };
+
+        let looking_at_it = row_style(Focus::Tracks);
+        assert!(looking_at_it.add_modifier.contains(Modifier::REVERSED), "the focused cursor is a full reverse");
+
+        let looking_elsewhere = row_style(Focus::Properties);
+        assert!(
+            !looking_elsewhere.add_modifier.contains(Modifier::REVERSED),
+            "and the idle one is quieter than that"
+        );
+        assert_eq!(
+            looking_elsewhere.bg,
+            Some(theme.cursor_idle),
+            "but still a band, not nothing: the row must not vanish"
+        );
     }
 
     #[test]

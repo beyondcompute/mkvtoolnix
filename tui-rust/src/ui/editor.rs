@@ -259,11 +259,20 @@ pub fn lines_for(
                 ]));
             }
             fact(&mut lines, "Codec", &track.codec_display());
-            // For every track, not only the ambiguous ones: the Qt GUI gives
-            // this a column, and "which file is this from" is a question worth
-            // answering before excluding anything.
-            if let Some(file) = state.source_of(track) {
-                fact(&mut lines, "Source file", file.base_name());
+
+            // Only when there is more than one file. With a single file every
+            // row came from it, so the answer is on the screen already and this
+            // spent seven wrapped rows repeating it -- release names are long
+            // and the pane is narrow.
+            //
+            // Elided in the middle rather than wrapped: the title is at the
+            // front and the extension at the back, and the forty characters of
+            // codec inventory between them are what nobody is reading.
+            if state.files.len() > 1 {
+                if let Some(file) = state.source_of(track) {
+                    let room = (body.width as usize).saturating_sub(label_width);
+                    fact(&mut lines, "Source file", &super::elide_middle(file.base_name(), room));
+                }
             }
 
             // One row per fact. The table's detail column crams these into one
@@ -297,10 +306,11 @@ pub fn lines_for(
                 // and nothing else, so saying so is the honest answer -- better
                 // than a heading over an empty space that looks like a failure.
                 section(&mut lines, "Tags");
-                lines.push(Line::from(Span::styled(
-                    "mkvmerge reports only a count for these",
-                    theme.dim(),
-                )));
+                // Through `wrap`, like every other value: pushed as one line it
+                // was cut at the pane's edge and read as a truncated error.
+                for chunk in wrap("mkvmerge reports only how many there are", body.width as usize) {
+                    lines.push(Line::from(Span::styled(chunk, theme.dim())));
+                }
             }
         }
     }

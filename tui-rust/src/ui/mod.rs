@@ -142,6 +142,36 @@ pub fn elide_start(text: &str, width: usize) -> String {
     format!("…{kept}")
 }
 
+/// Shortens to fit, keeping both ends and dropping the middle.
+///
+/// For values whose two ends each carry meaning and whose middle does not -- a
+/// release name like "Suzume.2022.1080p.CR.WEB-DL.AAC2.0.Eng-Jpn-Ger-Spa-Fra-
+/// Ita-Por-Rus.H.264.MSubs-ToonsHub.mkv", where the title is at the front, the
+/// extension at the back, and forty characters of codec inventory in between.
+/// Cutting either end alone loses one of the two things you were reading it for.
+pub fn elide_middle(text: &str, width: usize) -> String {
+    let characters: Vec<char> = text.chars().collect();
+
+    if characters.len() <= width {
+        return text.to_owned();
+    }
+
+    if width <= 2 {
+        return "…".repeat(width);
+    }
+
+    // The tail gets the odd character: extensions and release-group suffixes
+    // live there, and they are shorter than titles.
+    let keep = width - 1;
+    let head = keep / 2;
+    let tail = keep - head;
+
+    let start: String = characters[..head].iter().collect();
+    let end: String = characters[characters.len() - tail..].iter().collect();
+
+    format!("{start}…{end}")
+}
+
 /// Shortens to fit, keeping the start. For anything read left to right.
 pub fn elide_end(text: &str, width: usize) -> String {
     let characters: Vec<char> = text.chars().collect();
@@ -443,6 +473,19 @@ mod tests {
         assert_ne!(first, second, "elision must not merge two different files");
         assert!(first.ends_with("E01.mkv"));
         assert_eq!(first.chars().count(), 20);
+    }
+
+    #[test]
+    fn eliding_the_middle_keeps_both_ends() {
+        let name = "Suzume.2022.1080p.CR.WEB-DL.AAC2.0.Eng-Jpn-Ger-Spa.H.264-ToonsHub.mkv";
+        let short = elide_middle(name, 28);
+
+        assert_eq!(short.chars().count(), 28);
+        assert!(short.starts_with("Suzume"), "the title is at the front: {short}");
+        assert!(short.ends_with(".mkv"), "the extension is at the back: {short}");
+        assert!(short.contains('…'));
+
+        assert_eq!(elide_middle("short.mkv", 28), "short.mkv", "no marker when it already fits");
     }
 
     #[test]
