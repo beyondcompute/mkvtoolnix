@@ -14,10 +14,48 @@ use ratatui::Frame;
 
 use super::{fit, inner, titled_block, View};
 
-/// Splits a value into lines of at most `width`, breaking at a space where
-/// there is one and mid-word where there is not -- a codec name like
-/// "AVC/H.264/MPEG-4p10" has no spaces to break at, and is exactly what this
-/// pane is for.
+/// Characters after which a value may be broken across lines.
+///
+/// The values in this pane are frequently one long word with no space in it, and
+/// breaking those by character count lands mid-token: "V_MPEG4/ISO/AVC" in a
+/// narrow column came out as "V_MPEG4/ISO/AV" and "C". A separator is a better
+/// place, and the break goes *after* it -- "V_MPEG4/ISO/" then "AVC" -- which is
+/// the convention browsers use for long URLs. A trailing separator reads as
+/// "this continues below"; a leading one reads as the start of something new.
+///
+/// A full stop is deliberately absent: it would break "H.264" into "H." and
+/// "264", which is worse than not breaking there at all.
+const BREAK_AFTER: [char; 3] = ['/', '-', '_'];
+
+/// Cuts a value at its break opportunities, each piece keeping the separator
+/// that ends it.
+fn segments(text: &str) -> Vec<String> {
+    let characters: Vec<char> = text.chars().collect();
+    let mut pieces = Vec::new();
+    let mut current = String::new();
+
+    for (index, &character) in characters.iter().enumerate() {
+        current.push(character);
+
+        // A separator with nothing before it on this piece is not an
+        // opportunity, or "-100 ms" would break into "-" and "100 ms".
+        let breakable = character == ' ' || (current.chars().count() > 1 && BREAK_AFTER.contains(&character));
+
+        if breakable && index + 1 < characters.len() {
+            pieces.push(std::mem::take(&mut current));
+        }
+    }
+
+    if !current.is_empty() {
+        pieces.push(current);
+    }
+
+    pieces
+}
+
+/// Splits a value into lines of at most `width`, breaking at a space or a
+/// separator where there is one and mid-token only when a single piece is wider
+/// than the column.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return vec![String::new()];
@@ -27,36 +65,42 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         return vec![text.to_owned()];
     }
 
-    let mut lines = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
 
-    for word in text.split(' ') {
-        let candidate = if current.is_empty() { word.chars().count() } else { current.chars().count() + 1 + word.chars().count() };
+    for piece in segments(text) {
+        // A break swallows the space that caused it, so a continuation line
+        // never starts indented.
+        let piece = if current.is_empty() { piece.trim_start().to_owned() } else { piece };
 
-        if candidate <= width {
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
+        if piece.is_empty() {
+            continue;
+        }
+
+        if current.chars().count() + piece.chars().count() <= width {
+            current.push_str(&piece);
             continue;
         }
 
         if !current.is_empty() {
-            lines.push(std::mem::take(&mut current));
+            lines.push(current.trim_end().to_owned());
+            current.clear();
         }
 
-        // A single word wider than the column: split it, since there is nowhere
-        // else to break.
-        let mut remaining: Vec<char> = word.chars().collect();
+        // Wider than the column even on its own: split it, since there is
+        // nowhere else to break.
+        let mut remaining: Vec<char> = piece.trim_start().chars().collect();
         while remaining.len() > width {
             lines.push(remaining[..width].iter().collect());
             remaining = remaining[width..].to_vec();
         }
-        current = remaining.into_iter().collect();
+        // Trimmed, because a hard split can leave the piece's trailing space as
+        // the whole remainder, and that would indent the next line.
+        current = remaining.into_iter().collect::<String>().trim_start().to_owned();
     }
 
-    if !current.is_empty() {
-        lines.push(current);
+    if !current.trim_end().is_empty() {
+        lines.push(current.trim_end().to_owned());
     }
 
     lines
@@ -155,13 +199,36 @@ mod tests {
     }
 
     #[test]
-    fn a_long_codec_name_breaks_mid_word_because_there_is_nowhere_else() {
+    fn a_long_codec_name_breaks_after_a_separator() {
         // The case this exists for: no spaces to break at, and the table shows
         // an elided version, so this pane has to be able to show it whole.
         let lines = wrap("AVC/H.264/MPEG-4p10", 12);
 
-        assert_eq!(lines, vec!["AVC/H.264/MP", "EG-4p10"]);
+        assert_eq!(lines, vec!["AVC/H.264/", "MPEG-4p10"]);
         assert_eq!(lines.concat(), "AVC/H.264/MPEG-4p10", "nothing may be lost");
+
+        // The codec id that prompted this. Breaking by character count put the
+        // break inside "AVC".
+        assert_eq!(wrap("V_MPEG4/ISO/AVC", 14), vec!["V_MPEG4/ISO/", "AVC"]);
+    }
+
+    #[test]
+    fn a_leading_separator_is_not_a_break_opportunity() {
+        // Otherwise a negative delay breaks into "-" and the number.
+        assert_eq!(wrap("-100 ms", 4), vec!["-100", "ms"]);
+    }
+
+    #[test]
+    fn a_full_stop_is_not_a_break_opportunity() {
+        // "H." on its own line is worse than not breaking there, so the break
+        // goes at the space instead even though the stop comes earlier.
+        assert_eq!(wrap("H.264 High@L4.0", 10), vec!["H.264", "High@L4.0"]);
+    }
+
+    #[test]
+    fn a_piece_wider_than_the_column_still_splits() {
+        // No separator, no space, nothing to do but cut it.
+        assert_eq!(wrap("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
     }
 
     #[test]

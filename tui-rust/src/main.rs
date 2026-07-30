@@ -370,10 +370,10 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
 
         let Some(action) = keys::action_for(&keymap, key) else { continue };
 
-        // Refuse rather than silently ignore: the hint was dimmed, and saying so
-        // is what makes the dimming legible.
+        // Silently, because the hint bar already dims what is unavailable. A
+        // banner for every arrow press at the end of a list is noise about
+        // something the screen was already saying.
         if !application.is_available(action) {
-            application.message = Some(format!("{} is not available here", action.label()));
             continue;
         }
 
