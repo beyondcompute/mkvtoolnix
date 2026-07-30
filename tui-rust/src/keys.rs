@@ -32,32 +32,20 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 
 /// The default keymap.
 ///
-/// Arrows move and cross between panes at an edge. Reordering and pane jumps use
-/// plain letters, because those are the two things a terminal cannot intercept:
-/// alt+arrow is claimed by many terminal emulators and ctrl+arrow by macOS
-/// itself, and neither can be reclaimed from inside the application.
+/// Arrows move and cross between panes at an edge; f and t jump straight to a
+/// pane. The reorder binding is still open -- see the comment on it.
 pub fn default_keymap() -> Vec<Binding> {
     vec![
         plain(KeyCode::Up, Action::Up, Some("↑↓")),
         plain(KeyCode::Down, Action::Down, None),
-        plain(KeyCode::Char('k'), Action::Up, None),
-        plain(KeyCode::Char('j'), Action::Down, None),
-
         plain(KeyCode::Tab, Action::NextPane, Some("tab")),
         plain(KeyCode::BackTab, Action::PreviousPane, None),
 
-        // Reorder. Shift+letter is the primary binding rather than alt+arrow,
-        // because a terminal emulator can swallow alt+arrow before the
-        // application ever sees it -- and a binding the terminal eats cannot be
-        // taken back from inside the program. A plain shifted letter always
-        // arrives. Capital J and K also read as "move this line" to anyone who
-        // has used vim.
-        plain(KeyCode::Char('K'), Action::MoveUp, Some("J/K")),
-        plain(KeyCode::Char('J'), Action::MoveDown, None),
-
-        // Kept as an alias for terminals that do deliver it. Harmless where they
-        // do not: the key simply never arrives.
-        with(KeyModifiers::ALT, KeyCode::Up, Action::MoveUp, None),
+        // Reorder. Undecided: alt+arrow is eaten by some terminals before the
+        // application sees it, and a key the terminal swallows cannot be
+        // reclaimed from inside the program. Left on alt+arrow for now with no
+        // second binding invented to paper over it.
+        with(KeyModifiers::ALT, KeyCode::Up, Action::MoveUp, Some("alt+↑↓")),
         with(KeyModifiers::ALT, KeyCode::Down, Action::MoveDown, None),
 
         // Jump straight to a pane. Stepping there with arrows already works, so
@@ -109,11 +97,7 @@ mod tests {
             action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::ALT)),
             Some(Action::MoveUp)
         );
-        // And the binding that cannot be intercepted.
-        assert_eq!(
-            action_for(&keymap, KeyEvent::new(KeyCode::Char('K'), KeyModifiers::NONE)),
-            Some(Action::MoveUp)
-        );
+
     }
 
     #[test]
