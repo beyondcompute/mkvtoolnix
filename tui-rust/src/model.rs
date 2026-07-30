@@ -272,10 +272,6 @@ impl Track {
             facts.push(("Track number", format!("{number}")));
         }
 
-        if let Some(uid) = number("uid") {
-            facts.push(("Track UID", format!("{uid}")));
-        }
-
         facts
     }
 
@@ -333,34 +329,20 @@ impl Track {
     }
 }
 
-/// Trims the nanosecond tail off a duration.
+/// Drops the trailing zeros from a duration.
 ///
-/// mkvmerge writes "00:00:00.999998496", which is nine decimal places of
-/// precision nobody reading a track list wants. An hour and a half of film
-/// deserves "1:31:07", and a one-second clip deserves "1.0 s" rather than
-/// "0:00:01" -- the leading zeros are as much noise as the trailing ones.
+/// mkvmerge writes nanoseconds, so a round duration arrives as
+/// "00:01:30.000000000". Only the zeros go -- every digit that carries
+/// information stays, so "00:00:00.999998496" is unchanged. A fraction that was
+/// nothing but zeros takes the decimal point with it.
 pub fn tidy_duration(raw: &str) -> String {
     let Some((clock, fraction)) = raw.split_once('.') else {
         return raw.to_owned();
     };
 
-    let parts: Vec<u64> = clock.split(':').filter_map(|p| p.parse().ok()).collect();
-    let [hours, minutes, seconds] = parts[..] else {
-        return raw.to_owned();
-    };
-
-    // Round rather than truncate: 00:00:00.999998496 is a second, and calling
-    // it zero would be worse than calling it one.
-    let tenths = fraction.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(0) as u64;
-    let rounded = seconds + u64::from(tenths >= 5 && fraction.len() > 1 && &fraction[..1] == "9");
-
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{rounded:02}")
-    } else if minutes > 0 {
-        format!("{minutes}:{rounded:02}")
-    } else {
-        // Under a minute, tenths are the interesting part.
-        format!("{seconds}.{tenths} s")
+    match fraction.trim_end_matches('0') {
+        "" => clock.to_owned(),
+        kept => format!("{clock}.{kept}"),
     }
 }
 
@@ -470,12 +452,11 @@ mod tests {
     }
 
     #[test]
-    fn a_duration_loses_its_nanoseconds() {
-        // What mkvmerge writes, and what a person wants to read.
-        assert_eq!(tidy_duration("00:00:00.999998496"), "0.9 s");
-        assert_eq!(tidy_duration("00:01:30.000000000"), "1:30");
-        assert_eq!(tidy_duration("01:31:07.123456789"), "1:31:07");
-        assert_eq!(tidy_duration("00:00:05.500000000"), "5.5 s");
+    fn a_duration_loses_only_its_trailing_zeros() {
+        assert_eq!(tidy_duration("00:00:00.999998496"), "00:00:00.999998496", "no zeros to drop");
+        assert_eq!(tidy_duration("01:31:07.123456789"), "01:31:07.123456789");
+        assert_eq!(tidy_duration("00:00:05.500000000"), "00:00:05.5");
+        assert_eq!(tidy_duration("00:01:30.000000000"), "00:01:30", "an all-zero fraction goes entirely");
     }
 
     #[test]
