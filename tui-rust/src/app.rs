@@ -113,6 +113,7 @@ pub enum Request {
     MoveTracks { tracks: Vec<String>, up: bool },
 }
 
+#[derive(Debug)]
 pub struct App {
     pub state: State,
     pub focus: Focus,
@@ -143,11 +144,15 @@ pub enum Effect {
 
 impl App {
     pub fn new(state: State) -> Self {
+        // Tracks, not files: it is the pane you work in, and starting there
+        // saves a keypress on every session -- but only if it has rows. Opening
+        // with the cursor in an empty pane strands it: there is nothing to move
+        // between, and stepping out of it is a move that cannot be stepped back.
+        let focus = if state.tracks.is_empty() && !state.files.is_empty() { Focus::Files } else { Focus::Tracks };
+
         Self {
             state,
-            // Tracks, not files: it is the pane you work in, and starting there
-            // saves a keypress on every session.
-            focus: Focus::Tracks,
+            focus,
             track_cursor: 0,
             file_cursor: 0,
             message: None,
@@ -210,13 +215,22 @@ impl App {
         match action {
             Action::Quit => Effect::Stop,
 
-            Action::CyclePane(_) => Effect::Local,
+            // Cycling into an empty pane is a dead end: nothing to point at, and
+            // no way back if the pane you left is empty too.
+            Action::CyclePane(_) => match self.focus {
+                Focus::Tracks if self.state.files.is_empty() => Effect::Nothing,
+                Focus::Files if self.state.tracks.is_empty() => Effect::Nothing,
+                _ => Effect::Local,
+            },
 
+            // Nothing if the pane is empty, and nothing if it is already the
+            // focused one -- a lit hint for a key that leaves the screen exactly
+            // as it was is the hint bar lying.
             Action::Focus(Pane::Files) => {
-                if self.state.files.is_empty() { Effect::Nothing } else { Effect::Local }
+                if self.state.files.is_empty() || self.focus == Focus::Files { Effect::Nothing } else { Effect::Local }
             }
             Action::Focus(Pane::Tracks) => {
-                if self.state.tracks.is_empty() { Effect::Nothing } else { Effect::Local }
+                if self.state.tracks.is_empty() || self.focus == Focus::Tracks { Effect::Nothing } else { Effect::Local }
             }
 
             Action::MoveCursor(direction) => match self.cursor_destination(direction) {
@@ -323,6 +337,14 @@ impl App {
 
         self.track_cursor = self.track_cursor.min(self.state.tracks.len().saturating_sub(1));
         self.file_cursor = self.file_cursor.min(self.state.files.len().saturating_sub(1));
+
+        // The focused pane can empty out underneath us -- removing the last file
+        // while the cursor is in that pane. Same reasoning as at startup.
+        self.focus = match self.focus {
+            Focus::Files if self.state.files.is_empty() && !self.state.tracks.is_empty() => Focus::Tracks,
+            Focus::Tracks if self.state.tracks.is_empty() && !self.state.files.is_empty() => Focus::Files,
+            unchanged => unchanged,
+        };
     }
 
     /// The ids an edit applies to. One track for now; M2 adds multi-select.
@@ -333,6 +355,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn app_with(files: usize, tracks: &[&str]) -> App {
@@ -486,6 +510,174 @@ mod tests {
         let alone = app_with(0, &["video"]);
         assert!(!alone.is_available(Action::ReorderTrack(Direction::Up)));
         assert!(!alone.is_available(Action::ReorderTrack(Direction::Down)));
+    }
+
+    // ---- properties ------------------------------------------------------
+    //
+    // Navigation is a state machine over a list of rows, so the interesting
+    // claims are about *every* sequence of keys rather than the handful anyone
+    // thinks to write down. The examples above pin specific behaviours; these
+    // pin the rules those behaviours have to obey.
+
+    /// Where the cursor visibly is: the focused pane and that pane's index. The
+    /// other pane's index is deliberately excluded -- crossing panes overwrites
+    /// it, and it is not what the user is looking at.
+    fn position(app: &App) -> (Focus, usize) {
+        match app.focus {
+            Focus::Tracks => (Focus::Tracks, app.track_cursor),
+            Focus::Files => (Focus::Files, app.file_cursor),
+        }
+    }
+
+    /// Everything an action could observably change, minus the status message.
+    ///
+    /// The message is excluded because `act` clears it on *every* keypress,
+    /// available or not -- any key dismisses a notice, which is right and is not
+    /// the action having an effect.
+    fn observable(app: &App) -> (Focus, usize, usize, bool) {
+        (app.focus, app.track_cursor, app.file_cursor, app.running)
+    }
+
+    fn any_kind() -> impl Strategy<Value = &'static str> {
+        prop_oneof![
+            Just("video"),
+            Just("audio"),
+            Just("subtitles"),
+            // The types with no place in the track order, which is what makes
+            // reordering conditional.
+            Just("chapters"),
+            Just("tags"),
+            Just("attachment"),
+        ]
+    }
+
+    fn any_direction() -> impl Strategy<Value = Direction> {
+        prop_oneof![Just(Direction::Up), Just(Direction::Down)]
+    }
+
+    /// Quit is left out on purpose: it ends the session, and a sequence after it
+    /// says nothing interesting. It has its own example above.
+    fn any_action() -> impl Strategy<Value = Action> {
+        prop_oneof![
+            4 => any_direction().prop_map(Action::MoveCursor),
+            2 => any_direction().prop_map(Action::ReorderTrack),
+            2 => any_direction().prop_map(Action::CyclePane),
+            1 => prop_oneof![Just(Action::Focus(Pane::Files)), Just(Action::Focus(Pane::Tracks))],
+            1 => Just(Action::ToggleCopy),
+            1 => Just(Action::Edit),
+        ]
+    }
+
+    fn any_app() -> impl Strategy<Value = App> {
+        (0usize..4, proptest::collection::vec(any_kind(), 0..5))
+            .prop_map(|(files, kinds)| app_with(files, &kinds))
+    }
+
+    proptest! {
+        /// The invariant everything else rests on. A cursor past the end is an
+        /// index into an empty pane -- and `current_track` returning None where
+        /// the screen shows a highlighted row.
+        #[test]
+        fn no_sequence_of_keys_puts_a_cursor_out_of_range(mut app in any_app(), actions in proptest::collection::vec(any_action(), 0..30)) {
+            for action in actions {
+                app.act(action);
+
+                prop_assert!(
+                    app.track_cursor < app.state.tracks.len() || app.state.tracks.is_empty(),
+                    "track cursor {} against {} tracks", app.track_cursor, app.state.tracks.len()
+                );
+                prop_assert!(
+                    app.file_cursor < app.state.files.len() || app.state.files.is_empty(),
+                    "file cursor {} against {} files", app.file_cursor, app.state.files.len()
+                );
+            }
+        }
+
+        /// The hint bar dims on `is_available`, so a dimmed key that does
+        /// something -- or a lit key that does nothing -- is the bar lying.
+        ///
+        /// Both directions matter, and they are asserted separately because the
+        /// status message counts for one and not the other: a refused key still
+        /// clears a notice, while `Edit` currently does nothing *but* set one.
+        #[test]
+        fn a_key_does_something_exactly_when_the_hint_says_it_will(mut app in any_app(), actions in proptest::collection::vec(any_action(), 0..30)) {
+            for action in actions {
+                let available = app.is_available(action);
+                let before = observable(&app);
+                let message_before = app.message.clone();
+                let request = app.act(action);
+
+                // Edit is a placeholder until M2: its whole effect is a notice,
+                // so pressing it twice leaves the screen identical the second
+                // time. The exemption goes when Edit opens an editor.
+                if available && action != Action::Edit {
+                    let changed = observable(&app) != before || request.is_some() || app.message != message_before;
+                    prop_assert!(changed, "{action:?}: the hint was lit and the key did nothing");
+                } else if !available {
+                    prop_assert_eq!(observable(&app), before, "{:?}: the hint was dimmed and the key acted", action);
+                    prop_assert!(request.is_none(), "{action:?}: a dimmed key asked the core");
+                }
+            }
+        }
+
+        /// Asking what a key would do must not do it. `is_available` is called
+        /// once per hint on every frame.
+        #[test]
+        fn asking_what_a_key_would_do_changes_nothing(app in any_app(), action in any_action()) {
+            let before = observable(&app);
+            let _ = app.effect_of(action);
+            let _ = app.is_available(action);
+            prop_assert_eq!(observable(&app), before);
+        }
+
+        /// A move that worked is undone by the opposite move. This is what makes
+        /// the arrows feel like a position rather than a sequence of jumps, and
+        /// it has to survive crossing a pane boundary -- the case where up and
+        /// down are implemented by different branches.
+        #[test]
+        fn a_move_is_undone_by_the_opposite_move(mut app in any_app(), actions in proptest::collection::vec(any_action(), 0..20), direction in any_direction()) {
+            for action in actions {
+                app.act(action);
+            }
+
+            let before = position(&app);
+            if app.is_available(Action::MoveCursor(direction)) {
+                app.act(Action::MoveCursor(direction));
+                app.act(Action::MoveCursor(match direction {
+                    Direction::Up => Direction::Down,
+                    Direction::Down => Direction::Up,
+                }));
+                prop_assert_eq!(position(&app), before, "moving {:?} and back did not return", direction);
+            }
+        }
+
+        /// From the top, pressing down reaches every row exactly once and then
+        /// stops. One property covering three rules at once: nothing wraps,
+        /// nothing is skipped, and no row is unreachable -- including the ones
+        /// in the pane you did not start in.
+        #[test]
+        fn pressing_down_from_the_top_visits_every_row_once(mut app in any_app()) {
+            let rows = app.state.files.len() + app.state.tracks.len();
+            prop_assume!(rows > 0);
+
+            let mut guard = 0;
+            while app.is_available(Action::MoveCursor(Direction::Up)) {
+                app.act(Action::MoveCursor(Direction::Up));
+                guard += 1;
+                prop_assert!(guard <= rows, "going up did not terminate");
+            }
+
+            let mut visited = vec![position(&app)];
+            while app.is_available(Action::MoveCursor(Direction::Down)) {
+                app.act(Action::MoveCursor(Direction::Down));
+                visited.push(position(&app));
+                prop_assert!(visited.len() <= rows, "going down did not terminate: {visited:?}");
+            }
+
+            let repeated = visited.iter().enumerate().any(|(index, row)| visited[..index].contains(row));
+            prop_assert!(!repeated, "a row was visited twice: {visited:?}");
+            prop_assert_eq!(visited.len(), rows, "not every row was reachable: {:?}", visited);
+        }
     }
 
     #[test]

@@ -28,9 +28,8 @@ pub struct Theme {
     pub secondary: Color,
     /// A caption over an editable column.
     pub heading: Color,
-    /// The one hue the interface spends. It marks the destination in the status
-    /// bar -- the single thing worth checking before starting a mux -- and
-    /// nothing else, which is what keeps it meaning something.
+    /// The interface's one hue: the focused pane's border, and the destination
+    /// in the status bar. Nothing else, so that it keeps meaning "look here".
     pub accent: Color,
     /// Status messages.
     pub notice_text: Color,
