@@ -55,7 +55,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     )));
 
     for (index, track) in view.state.tracks.iter().enumerate() {
-        let selected = view.selected.iter().any(|id| *id == track.id);
+        let selected = view.selected.contains(&track.id);
         let cursor = index == view.track_cursor;
         // Only tracks with a position in the track order can move. Presentation,
         // not a merge rule: the core still decides, and declines regardless.

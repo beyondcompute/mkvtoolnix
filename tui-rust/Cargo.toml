@@ -20,3 +20,14 @@ clap       = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+# Lints are failures, not suggestions. A warning nobody reads is a warning that
+# accumulates -- and the whole reason clippy went unused for the first four
+# commits of this crate is that nothing made it run.
+[lints.rust]
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+# Allowed with reasons, rather than left to argue with on every run:
+too_many_arguments = "allow"   # a renderer legitimately takes a lot of context

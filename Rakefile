@@ -1233,10 +1233,15 @@ namespace :tests do
     run "./tests/corpus/rpc.rb"
   end
 
-  desc "Run the Rust front-end's tests (needs a cargo on PATH)"
+  desc "Run the Rust front-end's tests and lints (needs a cargo on PATH)"
   task :tui do
     # Deliberately not a hard dependency of anything: the Rust toolchain is not
     # required to build or test mkvtoolnix itself.
+    #
+    # Clippy runs first and its lints are denied, so a lint fails the task
+    # rather than printing something nobody reads. It went unused for the first
+    # several commits of that crate purely because nothing made it run.
+    run "cd tui-rust && cargo clippy --all-targets"
     run "cd tui-rust && cargo test"
   end
 

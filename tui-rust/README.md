@@ -3,8 +3,16 @@
 A terminal front-end for MKVToolNix, driving `mkvtoolnix-core` over JSON-RPC.
 
 ```sh
-cd tui-rust && cargo test          # or: rake tests:tui
+rake tests:tui                     # clippy, then the tests
+cd tui-rust && cargo test          # tests alone
+cargo run -- --preview --size 120x30   # look at a layout without running the app
+cargo run -- --keys                # see what key combinations this terminal delivers
 ```
+
+Clippy lints are **denied**, not warned: `Cargo.toml` sets `clippy::all` to deny, so
+a lint fails the build. That is deliberate — clippy went unrun for the first
+several commits here simply because nothing made it run, and a warning nobody
+reads is a warning that accumulates.
 
 ## The rule this crate is built around
 

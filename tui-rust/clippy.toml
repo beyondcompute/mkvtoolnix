@@ -1,0 +1,3 @@
+# Empty on purpose: the defaults are what we want, and the point of the file is
+# to make it obvious that clippy is part of the build rather than something to
+# remember to run.
