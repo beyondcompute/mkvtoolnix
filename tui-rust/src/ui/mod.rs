@@ -260,7 +260,12 @@ pub fn colour_for_kind(kind: &str) -> Color {
         "video" => Color::Magenta,
         "audio" => Color::Cyan,
         "subtitles" => Color::Yellow,
-        "chapters" | "tags" | "global-tags" => Color::Blue,
+        // The bright blue, where the others are the plain hues. Plain blue is
+        // the one colour in this set that a light terminal flattens: on white it
+        // renders as dark navy and reads as ordinary black text rather than as a
+        // colour at all. The bright one is visibly blue on either background,
+        // which is what the rest of the set already manages.
+        "chapters" | "tags" | "global-tags" => Color::LightBlue,
         "attachment" => Color::Green,
         // Unknown type: the terminal's own foreground rather than a fixed grey.
         _ => Color::Reset,

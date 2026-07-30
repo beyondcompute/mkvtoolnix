@@ -294,31 +294,82 @@ mod tests {
         // having a column of its own and inherited the read-only grey.
         use ratatui::style::Color;
 
-        let buffer = render_to_buffer(&sample_state(), &Layout::default(), 100, 26);
+        let state = sample_state();
+        let layout = Layout::default();
 
-        let colours_of = |glyph: &str| -> Vec<Color> {
-            (0..buffer.area.height)
-                .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
-                .filter(|&(x, y)| buffer[(x, y)].symbol() == glyph)
-                .map(|(x, y)| buffer[(x, y)].fg)
-                .collect()
+        let expected_for = |kind: &str| match kind {
+            "video" => Color::Magenta,
+            "audio" => Color::Cyan,
+            "subtitles" => Color::Yellow,
+            _ => Color::LightBlue,
         };
 
-        for (glyph, expected) in [("▣", Color::Magenta), ("♪", Color::Cyan), ("¶", Color::Yellow)] {
-            let colours = colours_of(glyph);
+        // The pane, once per track. Checked separately from the table because an
+        // earlier version searched the whole frame and took the first match, so
+        // a pane that had stopped colouring anything passed on the table's
+        // evidence -- which is the bug that prompted this.
+        for (index, track) in state.tracks.iter().enumerate() {
+            let buffer = render_scrolled(&state, &layout, 120, 30, index, 0);
+            let pane_left = properties_pane_left(&buffer);
+            let glyph = track.glyph();
 
-            assert!(!colours.is_empty(), "no {glyph} in the frame at all");
-            assert!(colours.contains(&expected), "{glyph} should be {expected:?}, found {colours:?}");
+            let in_pane = (0..buffer.area.height)
+                .flat_map(|y| (pane_left..buffer.area.width).map(move |x| (x, y)))
+                .find(|&(x, y)| buffer[(x, y)].symbol() == glyph)
+                .map(|(x, y)| buffer[(x, y)].fg);
 
-            // The signature of the regression: the read-only grey that the type
-            // column patches over its cells swallowing the glyph with them.
-            assert!(!colours.contains(&Color::DarkGray), "{glyph} was greyed out, found {colours:?}");
+            assert_eq!(in_pane, Some(expected_for(&track.kind)), "the pane's {glyph} for a {} track", track.kind);
         }
 
-        // Reset appears too, and correctly: under the cursor the row is drawn as
-        // one span so that its highlight wins, rather than as cells competing
-        // with it.
-        assert!(colours_of("▣").contains(&Color::Reset), "the cursor row should not colour its cells");
+        // The table, with the cursor parked on the first track. Its own row is
+        // drawn as a single span so that the highlight wins over the cell
+        // colours, which is why one occurrence is allowed to be Reset -- and why
+        // this is not run with the cursor on each track in turn: on an excluded
+        // one the row is dimmed, and dimmed is what the failure looks like.
+        let buffer = render_scrolled(&state, &layout, 120, 30, 0, 0);
+        let pane_left = properties_pane_left(&buffer);
+
+        for glyph in ["▣", "♪", "¶", "§", "⌗"] {
+            let expected = expected_for(match glyph {
+                "▣" => "video",
+                "♪" => "audio",
+                "¶" => "subtitles",
+                _ => "tags",
+            });
+
+            let found: Vec<Color> = (0..buffer.area.height)
+                .flat_map(|y| (0..pane_left).map(move |x| (x, y)))
+                .filter(|&(x, y)| buffer[(x, y)].symbol() == glyph)
+                .map(|(x, y)| buffer[(x, y)].fg)
+                .collect();
+
+            assert!(!found.is_empty(), "no {glyph} in the table at all");
+            assert!(
+                found.iter().all(|colour| *colour == expected || *colour == Color::Reset),
+                "the table's {glyph} is not {expected:?} everywhere: {found:?}"
+            );
+            assert!(
+                !found.contains(&Color::DarkGray),
+                "{glyph} was greyed out -- the read-only patch reached it: {found:?}"
+            );
+        }
+    }
+
+    /// Where the properties pane starts, found by its title.
+    fn properties_pane_left(buffer: &ratatui::buffer::Buffer) -> u16 {
+        let title: Vec<char> = "Properties".chars().collect();
+
+        (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                x + title.len() as u16 <= buffer.area.width
+                    && title
+                        .iter()
+                        .enumerate()
+                        .all(|(i, c)| buffer[(x + i as u16, y)].symbol() == c.to_string())
+            })
+            .map(|(x, _)| x)
+            .expect("a properties pane")
     }
 
     #[test]
