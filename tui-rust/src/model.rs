@@ -412,12 +412,10 @@ impl Track {
             facts.push(("Codec delay", format!("{delay} ns")));
         }
 
-        if let Some(number) = number("number") {
-            facts.push(("Track number", format!("{number}")));
-        }
-
-        // mkvmerge's id, which is not the Matroska number above: this is what
-        // goes in "--tags 0:file", and what a tags row points at.
+        // mkvmerge's id, which is what goes in "--tags 0:file" and what a tags
+        // row points at. Matroska's own TrackNumber is deliberately not shown:
+        // it is an internal index, nothing takes it as input, and the Qt GUI
+        // does not display it either.
         if let Some(id) = self.track_id {
             facts.push(("Track ID", format!("{id}")));
         }
