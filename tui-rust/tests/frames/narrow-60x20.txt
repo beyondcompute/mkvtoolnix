@@ -17,4 +17,4 @@
 │Language   und                                            │
 │Name                                                      │
 ╰──────────────────────────────────────────────────────────╯
- ↑↓ move  tab cycle  shift+↑↓ reorder  f/t files  q quit
+ ↑↓ move  tab cycle  f/t files  space copy  q quit

@@ -15,4 +15,4 @@
 │⋮  ✓    subtitles   SubRip/SRT     en              ✓                                              │
 │⋮  ✓    subtitles   SubRip/SRT     de          ✓                   Forced                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- ↑↓ move  tab cycle  shift+↑↓ reorder  f/t files  space copy  enter edit  q quit  → …ow.S01E01.mkv
+ ↑↓ move  tab cycle  f/t files  space copy  enter edit  q quit  → Show.S01E01.mkv

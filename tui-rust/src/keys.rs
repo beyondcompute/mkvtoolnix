@@ -32,8 +32,8 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 
 /// The default keymap.
 ///
-/// Arrows move and cross between panes at an edge; shift+arrow reorders; f and t
-/// jump straight to a pane.
+/// Arrows move and cross between panes at an edge; f and t jump straight to a
+/// pane. The reorder binding is open -- see the comment where it would go.
 pub fn default_keymap() -> Vec<Binding> {
     vec![
         plain(KeyCode::Up, Action::Up, Some("↑↓")),
@@ -41,18 +41,21 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Tab, Action::NextPane, Some("tab")),
         plain(KeyCode::BackTab, Action::PreviousPane, None),
 
-        // Reorder. Shift+arrow rather than alt+arrow: the arrow already means
-        // "move", and shift makes it move the thing rather than the cursor.
+        // Reorder. No modifier-plus-arrow binding, because measurement on a
+        // macOS terminal showed all three are unusable there:
         //
-        // The practical reason for choosing it over alt is that terminals treat
-        // the two differently. Option+arrow on macOS is usually bound to a
-        // terminal action of its own -- word-jump, scrolling, switching panes --
-        // so the terminal acts on it and forwards nothing; there are no bytes to
-        // decode. Shift+arrow is not generally claimed that way.
-        with(KeyModifiers::SHIFT, KeyCode::Up, Action::MoveUp, Some("shift+↑↓")),
-        with(KeyModifiers::SHIFT, KeyCode::Down, Action::MoveDown, None),
-
-        // Kept as an alias for terminals that do forward it.
+        //   shift+up  arrives as a plain Up -- the modifier is stripped, so it
+        //             cannot be told apart from moving the cursor
+        //   alt+up    arrives as a bare Esc followed by Up, because Option is
+        //             configured as Meta and sends an ESC prefix
+        //   ctrl+up   never arrives; macOS takes it for Mission Control
+        //
+        // So the binding has to be a key the terminal passes through untouched.
+        // Left unbound here pending that choice rather than pointing at a key
+        // that cannot work: the hint bar is generated from this table, and a
+        // hint for a dead key is worse than no hint.
+        //
+        // Kept as an alias for terminals that do forward alt+arrow intact.
         with(KeyModifiers::ALT, KeyCode::Up, Action::MoveUp, None),
         with(KeyModifiers::ALT, KeyCode::Down, Action::MoveDown, None),
 
@@ -119,17 +122,20 @@ mod tests {
     }
 
     #[test]
-    fn shift_arrow_reorders_and_a_plain_arrow_does_not() {
+    fn a_plain_arrow_only_ever_moves_the_cursor() {
+        // Measured: some terminals strip shift from an arrow entirely, so a
+        // shift+arrow binding would fire on every plain arrow press. Nothing may
+        // depend on the modifier surviving.
         let keymap = default_keymap();
 
         assert_eq!(
-            action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
-            Some(Action::MoveUp)
+            action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
+            Some(Action::Up)
         );
         assert_eq!(
-            action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
-            Some(Action::Up),
-            "the same arrow without shift must still just move the cursor"
+            action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
+            None,
+            "nothing should be bound to shift+arrow: the modifier does not survive everywhere"
         );
     }
 
