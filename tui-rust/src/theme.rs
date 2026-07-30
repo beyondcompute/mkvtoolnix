@@ -89,13 +89,24 @@ impl Theme {
             mode: Mode::Light,
             // Likewise: whatever the terminal is set to.
             text: Color::Reset,
-            // Mid grey: DarkGray is too close to black to read as "faded" on a
-            // white background, where the eye expects lighter to mean weaker.
-            read_only: Color::Gray,
-            secondary: Color::Gray,
-            // Grey. Recedes behind the values on a light background.
-            heading: Color::Gray,
-            accent: Color::Blue,
+            // Numbered rather than named, because the ANSI greys are at the
+            // wrong distances on white: 7 is so pale it reads as washed out
+            // rather than as secondary, and 8 is so dark it reads as ordinary
+            // text. The greyscale ramp has the middle these want.
+            //
+            // Three different greys, because they are three different jobs:
+            // a value you cannot edit is still a value to read, a border is
+            // furniture, and a heading is the darkest of the three because it
+            // has to be found before what it labels.
+            read_only: Color::Indexed(242),
+            secondary: Color::Indexed(247),
+            heading: Color::Indexed(238),
+            // A teal rather than ANSI blue. Terminal.app renders blue distinctly
+            // purple, and on white it reads as a violet frame rather than as
+            // "this pane is live". Numbered for the same reason as the greys
+            // above: the sixteen do not have a blue-green that survives a white
+            // background -- 6 is too pale and 4 is the purple being avoided.
+            accent: Color::Indexed(30),
             scroll: Color::Magenta,
             cursor_idle: Color::Indexed(254),
             notice_text: Color::Black,
