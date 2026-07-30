@@ -31,6 +31,27 @@ pub fn render_state(state: &State, layout: &Layout, width: u16, height: u16) -> 
 
 /// Draws one frame and returns it as lines of text, trailing blanks trimmed.
 pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -> String {
+    let buffer = render_to_buffer(state, layout, width, height);
+    let mut rows: Vec<String> = Vec::new();
+
+    for y in 0..buffer.area.height {
+        let mut row = String::new();
+        for x in 0..buffer.area.width {
+            row.push_str(buffer[(x, y)].symbol());
+        }
+        rows.push(row.trim_end().to_owned());
+    }
+
+    rows.join("\n")
+}
+
+/// The same frame with its styling intact.
+///
+/// `render_to_text` throws colour away, so a golden frame cannot catch a colour
+/// regression -- and one has now slipped through twice, most recently when the
+/// type glyph moved into the type column and the read-only grey swallowed it.
+/// Anything that cares about colour goes through here instead.
+pub fn render_to_buffer(state: &State, layout: &Layout, width: u16, height: u16) -> ratatui::buffer::Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
 
     let theme = Theme::dark();
@@ -57,18 +78,7 @@ pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -
 
     terminal.draw(|frame| ui::render(frame, &view)).expect("drawing cannot fail");
 
-    let buffer = terminal.backend().buffer().clone();
-    let mut rows: Vec<String> = Vec::new();
-
-    for y in 0..buffer.area.height {
-        let mut row = String::new();
-        for x in 0..buffer.area.width {
-            row.push_str(buffer[(x, y)].symbol());
-        }
-        rows.push(row.trim_end().to_owned());
-    }
-
-    rows.join("\n")
+    terminal.backend().buffer().clone()
 }
 
 /// A state with enough shape to judge a layout by: a file with an appended one,
@@ -130,6 +140,40 @@ mod tests {
         // But an editable row stays blank rather than vanishing: an empty Name
         // is where you would type one.
         assert!(text.contains("Name"), "the editable Name row should remain:\n{text}");
+    }
+
+    #[test]
+    fn the_type_glyph_carries_its_types_colour() {
+        // Golden frames compare symbols only, so this is the one test that would
+        // notice the colour going away -- as it did when the glyph stopped
+        // having a column of its own and inherited the read-only grey.
+        use ratatui::style::Color;
+
+        let buffer = render_to_buffer(&sample_state(), &Layout::default(), 100, 26);
+
+        let colours_of = |glyph: &str| -> Vec<Color> {
+            (0..buffer.area.height)
+                .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+                .filter(|&(x, y)| buffer[(x, y)].symbol() == glyph)
+                .map(|(x, y)| buffer[(x, y)].fg)
+                .collect()
+        };
+
+        for (glyph, expected) in [("▣", Color::Magenta), ("♪", Color::Cyan), ("¶", Color::Yellow)] {
+            let colours = colours_of(glyph);
+
+            assert!(!colours.is_empty(), "no {glyph} in the frame at all");
+            assert!(colours.contains(&expected), "{glyph} should be {expected:?}, found {colours:?}");
+
+            // The signature of the regression: the read-only grey that the type
+            // column patches over its cells swallowing the glyph with them.
+            assert!(!colours.contains(&Color::DarkGray), "{glyph} was greyed out, found {colours:?}");
+        }
+
+        // Reset appears too, and correctly: under the cursor the row is drawn as
+        // one span so that its highlight wins, rather than as cells competing
+        // with it.
+        assert!(colours_of("▣").contains(&Color::Reset), "the cursor row should not colour its cells");
     }
 
     #[test]

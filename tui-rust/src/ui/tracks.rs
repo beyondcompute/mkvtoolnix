@@ -134,10 +134,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             for (position, ((column, _), cell)) in shown.iter().zip(cells.iter()).enumerate() {
                 let mut cell_style = row;
 
-                if *column == Column::Kind && track.copy {
-                    cell_style = cell_style.fg(colour_for_kind(&track.kind));
-                }
-
                 // Values that cannot be changed are grey. On the cell itself,
                 // because it has to be apparent while looking at the value:
                 // anything indirect is something to work out rather than
@@ -155,7 +151,24 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 if !cell.trim().is_empty() && matches!(column, Column::Copy | Column::Default | Column::Forced | Column::Enabled) {
                     cell_style = cell_style.add_modifier(Modifier::BOLD);
                 }
-                spans.push(Span::styled(cell.clone(), cell_style));
+                // The glyph keeps its type's colour where the word beside it
+                // does not: the word is a read-only value like any other, and
+                // the glyph is what you scan the column for.
+                //
+                // Split into two spans rather than styled as one, and styled
+                // *after* the read-only patch above -- which is what swallowed
+                // the colour when the glyph moved into this column. It used to
+                // survive only because it had a column of its own, styled later.
+                if *column == Column::Kind && !track.kind.is_empty() {
+                    let mut characters = cell.chars();
+                    let glyph: String = characters.by_ref().take(1).collect();
+
+                    spans.push(Span::styled(glyph, cell_style.fg(colour_for_kind(&track.kind))));
+                    spans.push(Span::styled(characters.collect::<String>(), cell_style));
+                } else {
+                    spans.push(Span::styled(cell.clone(), cell_style));
+                }
+
                 if position + 1 < cells.len() {
                     spans.push(Span::styled(" ", row));
                 }
