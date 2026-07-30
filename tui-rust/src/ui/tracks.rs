@@ -41,7 +41,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             let title = match column {
                 Column::Grip => "",
                 Column::Copy => "cp",
-                Column::Glyph => "",
                 Column::Kind => "type",
                 Column::Codec => "codec",
                 Column::Language => "lang",
@@ -71,11 +70,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         let reorderable = matches!(track.kind.as_str(), "video" | "audio" | "subtitles" | "buttons");
 
         // An appended track is indented, so the tree is visible without a
-        // separate column claiming space for it.
+        // separate column claiming space for it. The glyph leads, in the same
+        // cell rather than its own column: one fact, one column.
         let kind = if track.appended {
-            format!("  ↳{}", track.kind)
+            format!("{}   ↳{}", track.glyph(), track.kind)
         } else {
-            track.kind.clone()
+            format!("{} {}", track.glyph(), track.kind)
         };
 
         let cells: Vec<String> = shown
@@ -90,7 +90,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     // and toggles in place, so they should read as values rather
                     // than as widgets.
                     Column::Copy => tick(track.copy),
-                    Column::Glyph => track.glyph().to_owned(),
                     Column::Kind => kind.clone(),
                     Column::Codec => track.codec.clone(),
                     Column::Language => track.language.clone(),
@@ -147,12 +146,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     cell_style = cell_style.patch(view.theme.read_only());
                 }
 
-                if *column == Column::Glyph {
-                    cell_style = cell_style.fg(colour_for_kind(&track.kind));
-                }
-
                 if *column == Column::Grip {
                     cell_style = cell_style.add_modifier(Modifier::DIM);
+                }
+
+                // A set flag is what you scan a list of ticks for, so it is
+                // drawn heavier than the blanks and text around it.
+                if !cell.trim().is_empty() && matches!(column, Column::Copy | Column::Default | Column::Forced | Column::Enabled) {
+                    cell_style = cell_style.add_modifier(Modifier::BOLD);
                 }
                 spans.push(Span::styled(cell.clone(), cell_style));
                 if position + 1 < cells.len() {

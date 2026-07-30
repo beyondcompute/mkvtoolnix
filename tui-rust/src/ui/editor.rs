@@ -201,7 +201,20 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             // The same glyph the table uses, so a glance at either says the same
             // thing. The pane has the room the table's one-character column does
             // not, so it gets both the glyph and the word.
-            fact(&mut lines, "Type", &format!("{} {}", track.glyph(), track.kind));
+            // Written out rather than passed to `fact`, because the glyph
+            // carries its type's colour exactly as the table's does. The pane
+            // saying the same thing more quietly than the table would be a
+            // difference with no meaning behind it.
+            if !track.kind.is_empty() {
+                lines.push(Line::from(vec![
+                    Span::styled(fit("Type", label_width), theme.dim()),
+                    Span::styled(
+                        format!("{} ", track.glyph()),
+                        Style::default().fg(super::colour_for_kind(&track.kind)),
+                    ),
+                    Span::styled(fit(&track.kind, value_width.saturating_sub(2)), theme.normal()),
+                ]));
+            }
             fact(&mut lines, "Codec", &track.codec);
 
             // One row per fact. The table's detail column crams these into one
@@ -209,6 +222,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             // depth buried in "5.1 48k 24-bit" is something to hunt for.
             for (label, value) in track.facts() {
                 fact(&mut lines, label, &value);
+            }
+
+            // The file's own metadata, under its own heading: these are whatever
+            // whoever made the file chose to write, not a fixed set, so they
+            // cannot be folded in among the fields above.
+            let tags = track.tags();
+            if !tags.is_empty() {
+                lines.push(Line::from(""));
+                section(&mut lines, "Tags");
+                for (label, value) in &tags {
+                    fact(&mut lines, label, value);
+                }
             }
         }
     }

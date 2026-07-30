@@ -160,6 +160,48 @@ impl Track {
         self.size_in_bytes().map(human_bytes).unwrap_or_default()
     }
 
+    /// The track's own tags, as the file carries them.
+    ///
+    /// mkvmerge flattens every SimpleTag targeting a track into a property named
+    /// `tag_<lowercased name>`, so these arrive with the rest of identification
+    /// and cost no extra call. Note what is *not* available this way: the tags on
+    /// the file as a whole come back as a bare count, so a global tag's content
+    /// would need `mkvextract` and a new method on the core.
+    ///
+    /// Two groups are left out. The `_statistics_*` ones say who wrote the
+    /// statistics rather than anything about the track, and the four figures they
+    /// describe are already shown as size, duration, bitrate and frames -- twice
+    /// is not clearer than once.
+    pub fn tags(&self) -> Vec<(String, String)> {
+        const ALREADY_SHOWN: [&str; 4] = ["bps", "duration", "number_of_bytes", "number_of_frames"];
+
+        let mut tags: Vec<(String, String)> = self
+            .properties
+            .iter()
+            .filter_map(|(key, value)| {
+                let name = key.strip_prefix("tag_")?;
+
+                // "_statistics_tags" and friends. A leading underscore is how
+                // Matroska marks a tag as bookkeeping.
+                if name.starts_with('_') || ALREADY_SHOWN.contains(&name) {
+                    return None;
+                }
+
+                let text = match value {
+                    serde_json::Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                };
+
+                Some((tag_label(name), text))
+            })
+            .collect();
+
+        // Sorted, because a JSON object has no order worth showing and an
+        // arbitrary one would shuffle between refreshes.
+        tags.sort();
+        tags
+    }
+
     /// A glyph for the track type.
     ///
     /// Colour alone was not carrying enough: it distinguishes types only if you
@@ -349,6 +391,18 @@ pub fn tidy_duration(raw: &str) -> String {
     match fraction.trim_end_matches('0') {
         "" => clock.to_owned(),
         kept => format!("{clock}.{kept}"),
+    }
+}
+
+/// "encoder_settings" as "Encoder settings" -- a tag name is SCREAMING_SNAKE in
+/// the file and lowercased by the identifier, and neither is how a label reads.
+fn tag_label(name: &str) -> String {
+    let spaced = name.replace('_', " ");
+    let mut characters = spaced.chars();
+
+    match characters.next() {
+        None => String::new(),
+        Some(first) => first.to_uppercase().chain(characters).collect(),
     }
 }
 
@@ -639,6 +693,42 @@ mod tests {
         // The divergence, stated as an assertion so nobody has to guess whether
         // it was intended: mkvtoolnix itself would call this 1.0 GiB.
         assert_eq!(human_bytes(1_073_741_824), "1.0 GB");
+    }
+
+    #[test]
+    fn tags_are_the_files_own_metadata_minus_the_bookkeeping() {
+        let track = track_from(
+            r#"{"id":"t0","type":"audio","properties":{
+                 "tag_title":"Surround 5.1","tag_encoder_settings":"aften -b 640",
+                 "tag_bps":"640000","tag_number_of_bytes":"402653184","tag_duration":"00:01:00.0",
+                 "tag_number_of_frames":"84375",
+                 "tag__statistics_tags":"BPS DURATION","tag__statistics_writing_app":"mkvmerge v98.0",
+                 "audio_channels":6}}"#,
+        );
+
+        assert_eq!(
+            track.tags(),
+            vec![
+                ("Encoder settings".to_owned(), "aften -b 640".to_owned()),
+                ("Title".to_owned(), "Surround 5.1".to_owned()),
+            ],
+            "only the tags a person wrote, sorted"
+        );
+    }
+
+    #[test]
+    fn tags_that_are_already_shown_as_fields_are_not_repeated() {
+        // Size, duration, bitrate and frame count each have a row of their own.
+        // Listing them again under Tags would be the same number twice.
+        let track = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":"1024","tag_bps":"640000"}}"#);
+        assert!(track.tags().is_empty(), "got {:?}", track.tags());
+        assert_eq!(track.human_size(), "1.0 kB", "but it is still shown as a size");
+    }
+
+    #[test]
+    fn a_track_without_tags_has_none_rather_than_an_empty_one() {
+        let track = track_from(r#"{"id":"t0","type":"chapters","properties":{}}"#);
+        assert!(track.tags().is_empty());
     }
 
     #[test]

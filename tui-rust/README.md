@@ -156,6 +156,15 @@ not another branch in the same match.
 **Open and Add in the files pane.** The app can only show files given on the
 command line. Deferred deliberately until editing works.
 
+**A projected size for the output, in the bottom right corner.** Beside the
+destination in the status bar, since the two are read together: what is being
+written, and how big it will be. Summing `tag_number_of_bytes` over the included
+tracks gets most of the way there, but note that it is a projection and not a
+measurement -- tracks without statistics tags contribute nothing, container
+overhead is unaccounted for, and splitting changes the answer entirely. It should
+read as an estimate rather than as a figure, or the first person to compare it
+with `ls -l` will file a bug.
+
 **Multi-select.** `App::selected` returns one track today. `merge.setTrack` takes
 a list precisely so that the core does the per-track type filtering, so this is a
 front-end change only.

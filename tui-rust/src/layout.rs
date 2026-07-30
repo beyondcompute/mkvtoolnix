@@ -102,9 +102,6 @@ pub struct Columns {
     /// The gutter marking rows that can be reordered. 0 hides it.
     pub grip: u16,
     pub copy: u16,
-    /// The type glyph. One column, never dropped: it is the cheapest way to
-    /// tell track types apart and works without colour.
-    pub glyph: u16,
     pub kind: u16,
     pub codec: u16,
     pub language: u16,
@@ -136,7 +133,9 @@ impl Default for Columns {
             // Language is 4 -- the width of its own caption. Tags are almost
             // always 2 or 3 characters; a BCP 47 tag like "zh-Hant" would elide,
             // which is the cost of not sizing this column to its rare worst case.
-            grip: 2, copy: 3, glyph: 1, kind: 10, codec: 14, language: 4,
+            // Kind holds "▣ video" and "▣   ↳video": two for the glyph and its
+            // space, ten for the word.
+            grip: 2, copy: 3, kind: 12, codec: 14, language: 4,
             default_flag: 3, forced_flag: 5, enabled_flag: 3,
             detail: 16, size: 8, name: 0,
         }
@@ -165,8 +164,8 @@ pub enum Column {
     /// The reorder gutter. Not a cell: nothing to edit, it only marks.
     Grip,
     Copy,
-    /// The type glyph, beside the type name.
-    Glyph,
+    /// The type, glyph and word together. One column rather than two: they are
+    /// one fact, and separating them bought a gap between them and nothing else.
     Kind,
     Codec,
     Language,
@@ -201,7 +200,6 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     let mut shown = vec![
         Column::Grip,
         Column::Copy,
-        Column::Glyph,
         Column::Kind,
         Column::Language,
         Column::Default,
@@ -209,12 +207,11 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     ];
     let mut used: u16 = columns.grip
         + columns.copy
-        + columns.glyph
         + columns.kind
         + columns.language
         + columns.default_flag
         + columns.forced_flag
-        + 7 * GAP
+        + 6 * GAP
         + NAME_MINIMUM;
 
     // Added in reverse drop order, so the first to go is the last to arrive.
@@ -243,7 +240,6 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     let order = [
         Column::Grip,
         Column::Copy,
-        Column::Glyph,
         Column::Kind,
         Column::Codec,
         Column::Language,
@@ -259,7 +255,6 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
             let fixed = match column {
                 Column::Grip => columns.grip,
                 Column::Copy => columns.copy,
-                Column::Glyph => columns.glyph,
                 Column::Kind => columns.kind,
                 Column::Codec => columns.codec,
                 Column::Language => columns.language,
@@ -399,7 +394,7 @@ impl Layout {
     /// editor moves underneath and the table gets the full width instead.
     fn minimum_tracks_width(&self) -> u16 {
         let c = &self.columns;
-        c.grip + c.copy + c.glyph + c.kind + c.codec + c.language + c.default_flag + c.forced_flag + 6 + 9
+        c.grip + c.copy + c.kind + c.codec + c.language + c.default_flag + c.forced_flag + 5 + 9
     }
 
     fn take_from_top(&self, remaining: &mut Rect, height: u16, keep: u16) -> Option<Rect> {
