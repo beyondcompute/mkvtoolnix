@@ -129,3 +129,4 @@ BROWSE
 Makefile
 TAGS
 lib*.a
+/tui-rust/target

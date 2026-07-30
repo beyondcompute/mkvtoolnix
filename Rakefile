@@ -1233,6 +1233,13 @@ namespace :tests do
     run "./tests/corpus/rpc.rb"
   end
 
+  desc "Run the Rust front-end's tests (needs a cargo on PATH)"
+  task :tui do
+    # Deliberately not a hard dependency of anything: the Rust toolchain is not
+    # required to build or test mkvtoolnix itself.
+    run "cd tui-rust && cargo test"
+  end
+
   desc "Report how much of the logic under test the corpus exercises"
   task :coverage do
     run "./tests/corpus/coverage.sh"

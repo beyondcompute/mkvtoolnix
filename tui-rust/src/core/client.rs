@@ -1,0 +1,396 @@
+//! A client for `mkvtoolnix-core serve`.
+//!
+//! One child process, one conversation. The design choice worth explaining is
+//! that this uses **threads, not async**: there is exactly one pipe to talk to
+//! and one request outstanding at a time, and the only call that takes longer
+//! than a millisecond is `merge.run`, which streams for the duration of a mux.
+//! An executor exists to interleave many I/O operations; here there is one, so
+//! it would be machinery without a job.
+//!
+//! A reader thread owns the child's stdout and sorts every frame into one of
+//! two channels by whether it carries an `id`. That sorting is the whole trick:
+//! **notifications arrive interleaved with a reply in flight**, so a client that
+//! read one frame and assumed it was the answer would mistake the first
+//! `merge.progress` for the result of `merge.run`. Waiting for a reply means
+//! waiting for one bearing *your own* id, and the notifications that pass on the
+//! way are kept rather than dropped.
+//!
+//! The child's stderr is piped and drained on its own thread. Both halves of
+//! that matter: inherited, the identification chatter the core writes would
+//! scribble over the display; undrained, the child eventually blocks on a full
+//! pipe.
+
+use std::collections::HashMap;
+use std::io::{BufReader, BufWriter, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use serde_json::{json, Value};
+
+use super::framing::{read_frame, write_frame, FramingError};
+
+/// A message with a method and no id: progress, output lines, anything the
+/// server volunteers.
+#[derive(Debug, Clone)]
+pub struct Notification {
+    pub method: String,
+    pub params: Value,
+}
+
+/// An error the server reported, as opposed to one the transport did. The code
+/// is kept because behaviour depends on it — `UnknownObject` means our cached
+/// ids are stale and a refresh will fix it, whereas `InvalidParams` means this
+/// client has a bug.
+#[derive(Debug, Clone)]
+pub struct RpcError {
+    pub code: i64,
+    pub message: String,
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} (code {})", self.message, self.code)
+    }
+}
+
+#[derive(Debug)]
+pub enum CallError {
+    /// The server answered, and said no.
+    Rpc(RpcError),
+    /// The conversation is over: the child exited or the pipe broke. Kept
+    /// separate from `Rpc` because it is not recoverable by trying something
+    /// else, and separate from a timeout because a closed connection and a
+    /// server gone quiet call for different responses.
+    Disconnected(String),
+    Io(String),
+    /// A reply that does not match the request, or is not shaped like a reply.
+    Protocol(String),
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rpc(e) => write!(f, "{e}"),
+            Self::Disconnected(m) => write!(f, "disconnected: {m}"),
+            Self::Io(m) => write!(f, "io error: {m}"),
+            Self::Protocol(m) => write!(f, "protocol error: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for CallError {}
+
+impl CallError {
+    /// True when the server rejected an object id, which is the recoverable
+    /// case: our mirror is stale and re-reading the state fixes it.
+    pub fn is_unknown_object(&self) -> bool {
+        matches!(self, Self::Rpc(e) if e.code == -32001)
+    }
+}
+
+/// What the reader thread produces.
+#[derive(Debug)]
+enum Incoming {
+    Reply { id: u64, outcome: Result<Value, RpcError> },
+    Note(Notification),
+    /// The stream ended, cleanly or otherwise.
+    Gone(String),
+}
+
+pub struct Client {
+    child: Child,
+    stdin: BufWriter<ChildStdin>,
+    incoming: Receiver<Incoming>,
+    /// Replies that arrived while waiting for a different id. This cannot
+    /// happen with one request outstanding at a time, but holding them rather
+    /// than discarding them means a future change that pipelines requests fails
+    /// loudly instead of losing an answer.
+    stashed: HashMap<u64, Result<Value, RpcError>>,
+    notes: Vec<Notification>,
+    stderr: Arc<Mutex<Vec<String>>>,
+    next_id: u64,
+}
+
+impl Client {
+    /// Spawns `binary serve` with the given environment overrides.
+    pub fn spawn(binary: &std::path::Path, env: &[(&str, &str)], working_dir: &std::path::Path) -> Result<Self, CallError> {
+        let mut command = Command::new(binary);
+        command
+            .arg("serve")
+            .current_dir(working_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            // Piped, not inherited: see the module comment.
+            .stderr(Stdio::piped());
+
+        for (key, value) in env {
+            command.env(key, value);
+        }
+
+        let mut child = command.spawn().map_err(|e| CallError::Io(e.to_string()))?;
+
+        let stdout = child.stdout.take().expect("stdout was requested");
+        let stdin = child.stdin.take().expect("stdin was requested");
+        let child_stderr = child.stderr.take().expect("stderr was requested");
+
+        let (sender, incoming) = channel();
+        thread::spawn(move || read_loop(BufReader::new(stdout), sender));
+
+        let stderr = Arc::new(Mutex::new(Vec::new()));
+        let stderr_sink = Arc::clone(&stderr);
+        thread::spawn(move || {
+            use std::io::BufRead;
+            for line in BufReader::new(child_stderr).lines().map_while(Result::ok) {
+                if let Ok(mut sink) = stderr_sink.lock() {
+                    // Bounded: the core is chatty during identification and this
+                    // would otherwise grow for the life of the session.
+                    if sink.len() >= 500 {
+                        sink.remove(0);
+                    }
+                    sink.push(line);
+                }
+            }
+        });
+
+        Ok(Self {
+            child,
+            stdin: BufWriter::new(stdin),
+            incoming,
+            stashed: HashMap::new(),
+            notes: Vec::new(),
+            stderr,
+            next_id: 0,
+        })
+    }
+
+    /// Issues a request and waits for the reply bearing its id.
+    pub fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
+        self.next_id += 1;
+        let id = self.next_id;
+
+        let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
+
+        write_frame(&mut self.stdin, &body).map_err(|e| CallError::Io(e.to_string()))?;
+
+        if let Some(outcome) = self.stashed.remove(&id) {
+            return outcome.map_err(CallError::Rpc);
+        }
+
+        loop {
+            match self.incoming.recv() {
+                Ok(Incoming::Reply { id: got, outcome }) if got == id => {
+                    return outcome.map_err(CallError::Rpc)
+                }
+
+                // Keeping it rather than dropping it: see `stashed`.
+                Ok(Incoming::Reply { id: got, outcome }) => {
+                    self.stashed.insert(got, outcome);
+                }
+
+                Ok(Incoming::Note(note)) => self.notes.push(note),
+
+                Ok(Incoming::Gone(why)) => return Err(CallError::Disconnected(why)),
+
+                // The reader thread ended without saying why.
+                Err(_) => return Err(CallError::Disconnected("the reader thread stopped".into())),
+            }
+        }
+    }
+
+    /// Sends a request with no id, which the server answers with silence.
+    pub fn notify(&mut self, method: &str, params: Value) -> Result<(), CallError> {
+        let request = json!({ "jsonrpc": "2.0", "method": method, "params": params });
+        let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
+        write_frame(&mut self.stdin, &body).map_err(|e| CallError::Io(e.to_string()))
+    }
+
+    /// Notifications collected since this was last called.
+    pub fn take_notifications(&mut self) -> Vec<Notification> {
+        std::mem::take(&mut self.notes)
+    }
+
+    /// Whatever the child last wrote to stderr. Worth showing when something
+    /// fails: the core explains itself there.
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.stderr.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// Asks the server to stop, then makes sure it did.
+    pub fn shutdown(&mut self) {
+        let _ = self.call("core.shutdown", json!({}));
+        // Closing stdin ends the server's read loop even if the request did not
+        // land, and the wait keeps a zombie out of the process table.
+        let _ = self.stdin.flush();
+        if let Some(stdin) = self.child.stdin.take() {
+            drop(stdin);
+        }
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        // A dropped client must not leave a child behind, however it was
+        // dropped -- including by a panic unwinding past it.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn read_loop<R: std::io::BufRead>(mut input: R, sender: Sender<Incoming>) {
+    loop {
+        let frame = match read_frame(&mut input) {
+            Ok(frame) => frame,
+            Err(FramingError::Closed) => {
+                let _ = sender.send(Incoming::Gone("the server closed the connection".into()));
+                return;
+            }
+            Err(error) => {
+                let _ = sender.send(Incoming::Gone(error.to_string()));
+                return;
+            }
+        };
+
+        let message: Value = match serde_json::from_slice(&frame) {
+            Ok(message) => message,
+            Err(error) => {
+                let _ = sender.send(Incoming::Gone(format!("unparseable frame: {error}")));
+                return;
+            }
+        };
+
+        // The one classification that matters: an id means it answers something
+        // we asked, no id means the server volunteered it.
+        let outgoing = match message.get("id").and_then(Value::as_u64) {
+            Some(id) => {
+                let outcome = match message.get("error") {
+                    Some(error) => Err(RpcError {
+                        code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
+                        message: error
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("(no message)")
+                            .to_owned(),
+                    }),
+                    None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
+                };
+                Incoming::Reply { id, outcome }
+            }
+
+            None => match message.get("method").and_then(Value::as_str) {
+                Some(method) => Incoming::Note(Notification {
+                    method: method.to_owned(),
+                    params: message.get("params").cloned().unwrap_or(Value::Null),
+                }),
+                // Neither an id nor a method. Reporting rather than ignoring:
+                // silently dropping frames is how a session desynchronises for
+                // good.
+                None => Incoming::Gone(format!("a frame with neither id nor method: {message}")),
+            },
+        };
+
+        if sender.send(outgoing).is_err() {
+            return; // the client is gone
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    /// Runs the reader over a crafted stream and returns how it classified each
+    /// frame. Testing the reader directly is the only way to reach the cases a
+    /// well-behaved server never produces.
+    fn classify(stream: &str) -> Vec<Incoming> {
+        let (sender, receiver) = channel();
+        read_loop(Cursor::new(stream.as_bytes().to_vec()), sender);
+        receiver.into_iter().collect()
+    }
+
+    fn frame(body: &str) -> String {
+        format!("Content-Length: {}\r\n\r\n{}", body.len(), body)
+    }
+
+    #[test]
+    fn an_id_makes_it_a_reply_and_no_id_makes_it_a_notification() {
+        let stream = format!(
+            "{}{}",
+            frame(r#"{"jsonrpc":"2.0","id":7,"result":{"ok":true}}"#),
+            frame(r#"{"jsonrpc":"2.0","method":"merge.progress","params":{"percent":50}}"#)
+        );
+
+        let messages = classify(&stream);
+
+        assert!(
+            matches!(&messages[0], Incoming::Reply { id: 7, outcome: Ok(_) }),
+            "a frame with an id is a reply"
+        );
+        assert!(
+            matches!(&messages[1], Incoming::Note(n) if n.method == "merge.progress"),
+            "a frame without one is a notification"
+        );
+    }
+
+    #[test]
+    fn an_error_reply_keeps_its_code() {
+        // The code drives behaviour -- UnknownObject means refresh, InvalidParams
+        // means this client is wrong -- so losing it would flatten two very
+        // different situations into one.
+        let messages = classify(&frame(
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"no such track: t9"}}"#,
+        ));
+
+        match &messages[0] {
+            Incoming::Reply { outcome: Err(error), .. } => {
+                assert_eq!(error.code, -32001);
+                assert!(error.message.contains("t9"));
+            }
+            other => panic!("expected an error reply, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_reply_bearing_an_unexpected_id_is_still_delivered_as_that_id() {
+        // A well-behaved server cannot produce this while only one request is
+        // outstanding, which is why `call`'s id check cannot be falsified by any
+        // test that talks to the real core -- removing the check passes the whole
+        // suite. It is defence against a future that pipelines requests, and
+        // against a server bug. What *is* testable is that the reader reports the
+        // id it actually saw rather than the one we hoped for, so the mismatch is
+        // detectable at all.
+        let messages = classify(&frame(r#"{"jsonrpc":"2.0","id":999,"result":null}"#));
+        assert!(matches!(&messages[0], Incoming::Reply { id: 999, .. }));
+    }
+
+    #[test]
+    fn a_frame_with_neither_id_nor_method_ends_the_session() {
+        // Ignoring it would leave the client waiting for a reply that will never
+        // come, with no explanation.
+        //
+        // Asserting on the *reason* rather than just on Gone: skipping the frame
+        // also ends in Gone, because the stream then runs out. Only the message
+        // distinguishes "the server sent something malformed" from "the server
+        // finished", and those call for different responses.
+        let messages = classify(&frame(r#"{"jsonrpc":"2.0","params":{}}"#));
+
+        match &messages[0] {
+            Incoming::Gone(why) => assert!(
+                why.contains("neither id nor method"),
+                "the reason should name the malformed frame, got {why:?}"
+            ),
+            other => panic!("expected the session to end, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn end_of_stream_is_reported_once() {
+        let messages = classify("");
+        assert_eq!(messages.len(), 1);
+        assert!(matches!(&messages[0], Incoming::Gone(_)));
+    }
+}
