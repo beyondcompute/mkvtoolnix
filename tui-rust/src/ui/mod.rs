@@ -412,7 +412,11 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: boo
             // has one. That is the only way the box-drawing set offers to grow
             // past ┃, which is its thickest single stroke.
             .thumb_symbol("║")
-            .thumb_style(Style::default().fg(theme.scroll).add_modifier(Modifier::BOLD)),
+            // The text colour, not a hue of its own. It has to stand against the
+            // track, which is the frame -- and the frame changes colour with
+            // focus, so anything coloured would clash with one state or the
+            // other. Black on either.
+            .thumb_style(Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
         bar,
         &mut ScrollbarState::new(total - rows).position(offset),
     );

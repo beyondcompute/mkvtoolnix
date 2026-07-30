@@ -52,16 +52,6 @@ pub struct Theme {
     /// is a shade just off the terminal's own, which the greyscale ramp has and
     /// the sixteen colours do not.
     pub cursor_idle: Color,
-    /// Everything that says a list continues out of sight -- the scrollbar thumb
-    /// and the marks on the edges it runs past. Deliberately *not* the accent:
-    /// those two say different things, and a reader who has learnt that the
-    /// accent means "the thing you are about to act on" should not find it on a
-    /// scrollbar as well.
-    ///
-    /// Worth knowing that magenta is also the video track's glyph colour. They
-    /// never share a column, so it has not been a collision in practice, but it
-    /// is the first thing to change if the palette gets crowded.
-    pub scroll: Color,
     /// Status messages.
     pub notice_text: Color,
     pub notice_background: Color,
@@ -83,8 +73,7 @@ impl Theme {
             // reads as emphasis on a dark background.
             heading: Color::DarkGray,
             accent: Color::Cyan,
-            destination: Color::Indexed(107),
-            scroll: Color::Magenta,
+            destination: Color::Indexed(143),
             cursor_idle: Color::Indexed(238),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
@@ -119,8 +108,7 @@ impl Theme {
             // is a signal colour and reads as "this succeeded" rather than as
             // "this is the file". ANSI 2 is no help either -- it runs from olive
             // to bright depending on the profile.
-            destination: Color::Indexed(64),
-            scroll: Color::Magenta,
+            destination: Color::Indexed(101),
             cursor_idle: Color::Indexed(254),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
