@@ -23,10 +23,24 @@ pub fn render_with(layout: &Layout, width: u16, height: u16) -> String {
     render_to_text(&sample_state(), layout, width, height)
 }
 
-/// Draws one frame of real state. Same renderer, same purity; only the source
-/// of the state differs from `render_to_text`.
-pub fn render_state(state: &State, layout: &Layout, width: u16, height: u16) -> String {
-    render_to_text(state, layout, width, height)
+/// Draws one frame of real state, with the cursor wherever the caller wants it.
+///
+/// The cursor position is what decides the whole right-hand pane, so a preview
+/// fixed at the first track can only ever show one track's details -- and the
+/// rows worth looking at (a tags row, a track with statistics) are rarely first.
+pub fn render_state(state: &State, layout: &Layout, width: u16, height: u16, cursor: usize) -> String {
+    let buffer = render_scrolled(state, layout, width, height, cursor, 0);
+    let mut rows: Vec<String> = Vec::new();
+
+    for y in 0..buffer.area.height {
+        let mut row = String::new();
+        for x in 0..buffer.area.width {
+            row.push_str(buffer[(x, y)].symbol());
+        }
+        rows.push(row.trim_end().to_owned());
+    }
+
+    rows.join("\n")
 }
 
 /// Draws one frame and returns it as lines of text, trailing blanks trimmed.

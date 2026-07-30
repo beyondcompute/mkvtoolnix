@@ -62,6 +62,12 @@ struct Options {
     /// Print which theme was chosen and what decided it, then exit.
     #[arg(long)]
     theme_probe: bool,
+
+    /// Which track the cursor is on, for --once. The right-hand pane shows
+    /// whatever it is, so this is how a particular track's details get looked
+    /// at without running the app.
+    #[arg(long, default_value_t = 0)]
+    cursor: usize,
 }
 
 fn main() -> std::process::ExitCode {
@@ -182,7 +188,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     };
 
     if options.once {
-        let frame = preview::render_state(&state, &Layout::default(), width, height);
+        let frame = preview::render_state(&state, &Layout::default(), width, height, options.cursor.min(state.tracks.len().saturating_sub(1)));
         client.shutdown();
         let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(frame));
