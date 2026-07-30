@@ -39,14 +39,17 @@ impl Theme {
     pub fn dark() -> Self {
         Self {
             mode: Mode::Dark,
-            // Not pure white: at full brightness against black it glares, and
-            // there is then nowhere brighter left for a heading to go.
-            text: Color::Gray,
+            // The terminal's own foreground, whatever the user set it to.
+            // Overriding this with a fixed grey was a mistake: it dulled every
+            // value on screen in order to leave headroom for a brighter
+            // heading, which is not a trade worth making with someone else's
+            // colour scheme.
+            text: Color::Reset,
             read_only: Color::DarkGray,
             secondary: Color::DarkGray,
             // Brighter than the text it sits over, which is the direction that
             // reads as emphasis on a dark background.
-            heading: Color::White,
+            heading: Color::Reset,
             focus: Color::Cyan,
             notice_text: Color::Black,
             notice_background: Color::Yellow,
@@ -56,17 +59,16 @@ impl Theme {
     pub fn light() -> Self {
         Self {
             mode: Mode::Light,
-            text: Color::Black,
+            // Likewise: whatever the terminal is set to.
+            text: Color::Reset,
             // Mid grey: DarkGray is too close to black to read as "faded" on a
             // white background, where the eye expects lighter to mean weaker.
             read_only: Color::Gray,
             secondary: Color::Gray,
-            // The same black as the text. On a light background the text is
-            // already the darkest thing available, so a heading cannot go
-            // further that way -- emphasis has to come from weight instead, and
-            // heading() adds bold. This is the asymmetry between the modes: dark
-            // has somewhere brighter to go, light does not.
-            heading: Color::Black,
+            // The text colour plus bold. With the foreground left to the
+            // terminal there is no absolute colour to push towards, so emphasis
+            // is weight -- which is what a heading wants anyway.
+            heading: Color::Reset,
             focus: Color::Blue,
             notice_text: Color::Black,
             notice_background: Color::Yellow,
@@ -150,15 +152,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_two_themes_differ_where_it_matters() {
-        let dark = Theme::dark();
-        let light = Theme::light();
+    fn ordinary_text_is_the_terminals_own_foreground() {
+        // Not a colour of ours. Someone chose their terminal's foreground; a
+        // front-end that repaints every value in a grey of its own is
+        // second-guessing that for no reason.
+        for theme in [Theme::dark(), Theme::light()] {
+            assert_eq!(theme.text, Color::Reset, "in {:?} mode", theme.mode);
+        }
+    }
 
-        // The point of having two: an absolute colour that is right in one mode
-        // is wrong in the other.
-        assert_ne!(dark.text, light.text);
-        assert_ne!(dark.heading, light.heading);
-        assert_ne!(dark.read_only, light.read_only);
+    #[test]
+    fn the_two_themes_differ_where_it_matters() {
+        // The greys are where they must differ: a grey that reads as "faded"
+        // against black is nearly invisible against white, and the other way
+        // round.
+        assert_ne!(Theme::dark().read_only, Theme::light().read_only);
+        assert_ne!(Theme::dark().secondary, Theme::light().secondary);
     }
 
     #[test]
