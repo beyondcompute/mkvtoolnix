@@ -6,13 +6,13 @@
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ Tracks (8) ──────────────────────────────────────────────────────────────────────────────────────┐
-│   copy   type       codec          lang    def frc enb detail      size     name                 │
+│   copy   type       codec          lang    def   force detail         size     name              │
 │──────────────────────────────────────────────────────────────────────────────────────────────────│
-│⋮  ✓    ▣ video      AVC/H.264/MPE… und     ✓       ✓   1920x1080                                 │
-│⋮  ✓    ▣   ↳video   AVC/H.264/MPE… und             ✓   1920x1080                                 │
-│⋮  ✓    ♪ audio      AC-3           en      ✓       ✓   5.1 48k              Surround             │
-│⋮  ✓    ♪ audio      AC-3           en              ✓   stereo 48k           Stereo               │
-│⋮       ♪ audio      AC-3           en              ✓   stereo 48k           Director's commentary│
-│⋮  ✓    ¶ subtitles  SubRip/SRT     en              ✓                                             │
+│⋮  ✓    ▣ video      AVC/H.264/MPE… und     ✓           1920x1080                                 │
+│⋮  ✓    ▣   ↳video   AVC/H.264/MPE… und                 1920x1080                                 │
+│⋮  ✓    ♪ audio      AC-3           en      ✓           5.1 48k                 Surround          │
+│⋮  ✓    ♪ audio      AC-3           en                  stereo 48k              Stereo            │
+│⋮       ♪ audio      AC-3           en                  stereo 48k              Director's commen…│
+│⋮  ✓    ¶ subtitles  SubRip/SRT     en                                                            │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv

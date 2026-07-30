@@ -115,7 +115,9 @@ impl Default for Columns {
         //
         // Each flag gets its own narrow column rather than sharing one. They are
         // edited in place, and a cell you can put the cursor on has to be a cell.
-        Self { grip: 2, copy: 4, glyph: 1, kind: 10, codec: 14, language: 7, flag: 3, detail: 11, size: 8, name: 0 }
+        // flag is 5, the width of the widest caption ("force"). The tick
+        // itself needs one.
+        Self { grip: 2, copy: 4, glyph: 1, kind: 10, codec: 14, language: 7, flag: 5, detail: 14, size: 8, name: 0 }
     }
 }
 
@@ -134,7 +136,7 @@ impl Default for Columns {
 /// rare flag. Copy, default and forced are not droppable at all -- they are
 /// edited in place, and dropping a column would remove a cell the cursor stops
 /// on.
-pub const COLUMN_DROP_ORDER: [Column; 4] = [Column::Enabled, Column::Size, Column::Detail, Column::Codec];
+pub const COLUMN_DROP_ORDER: [Column; 3] = [Column::Size, Column::Detail, Column::Codec];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
@@ -170,6 +172,10 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     const GAP: u16 = 1;
     const NAME_MINIMUM: u16 = 6;
 
+    // Enabled is not here and not in the drop order: hidden for now. It is a
+    // flag written into the output file rather than a decision about the merge,
+    // it is on for essentially every track, and the properties pane still shows
+    // it for the track under the cursor.
     let mut shown = vec![
         Column::Grip,
         Column::Copy,
@@ -194,7 +200,6 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
             Column::Codec => columns.codec,
             Column::Detail => columns.detail,
             Column::Size => columns.size,
-            Column::Enabled => columns.flag,
             _ => 0,
         } + GAP;
 
@@ -221,7 +226,6 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
         Column::Language,
         Column::Default,
         Column::Forced,
-        Column::Enabled,
         Column::Detail,
         Column::Size,
     ];
@@ -589,11 +593,20 @@ mod tests {
         let columns = Columns::default();
 
         let wide: Vec<Column> = columns_for_width(&columns, 200).into_iter().map(|(c, _)| c).collect();
-        assert!(wide.contains(&Column::Codec) && wide.contains(&Column::Detail) && wide.contains(&Column::Enabled));
+        assert!(wide.contains(&Column::Codec) && wide.contains(&Column::Detail) && wide.contains(&Column::Size));
+        assert!(!wide.contains(&Column::Enabled), "enabled is hidden for now, at any width");
 
-        // Narrow enough that only one optional column fits: it should be the
-        // codec, which is what you scan a track list for.
-        let narrow: Vec<Column> = columns_for_width(&columns, 60).into_iter().map(|(c, _)| c).collect();
+        // Narrow enough that exactly one optional column fits. Derived rather
+        // than written down: a fixed number goes stale the moment a column
+        // changes width, which is how this test broke when the flag columns
+        // grew to fit their captions.
+        let narrowest = (30..200)
+            .map(|width| (width, columns_for_width(&columns, width)))
+            .find(|(_, shown)| shown.iter().any(|(column, _)| *column == Column::Codec))
+            .map(|(width, _)| width)
+            .expect("the codec column should fit at some width");
+
+        let narrow: Vec<Column> = columns_for_width(&columns, narrowest).into_iter().map(|(c, _)| c).collect();
         assert!(narrow.contains(&Column::Codec), "codec survives longest: {narrow:?}");
         assert!(narrow.contains(&Column::Default), "the editable tick columns always fit: {narrow:?}");
         assert!(narrow.contains(&Column::Forced), "the editable tick columns always fit: {narrow:?}");

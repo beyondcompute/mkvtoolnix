@@ -41,7 +41,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 Column::Codec => "codec",
                 Column::Language => "lang",
                 Column::Default => "def",
-                Column::Forced => "frc",
+                Column::Forced => "force",
                 Column::Enabled => "enb",
                 Column::Detail => "detail",
                 Column::Size => "size",

@@ -192,14 +192,14 @@ impl Track {
             parts.push(dimensions.to_owned());
         }
 
-        // Video bit depth. Reported only when the file says so, and 8 is so
-        // nearly universal that showing it would be noise -- 10-bit is the
-        // thing worth seeing, because it is what distinguishes an HDR or
-        // high-quality encode from an ordinary one.
+        // Shown whenever the file reports it. An earlier version hid the
+        // common values -- 8-bit video, 16-bit audio -- on the grounds that
+        // they say nothing, which meant bit depth was invisible on almost every
+        // file and looked like it had not been implemented. A value that
+        // appears only sometimes is worse than one that is occasionally
+        // unsurprising.
         if let Some(bits) = self.properties.get("color_bits_per_channel").and_then(serde_json::Value::as_u64) {
-            if bits != 8 {
-                parts.push(format!("{bits}-bit"));
-            }
+            parts.push(format!("{bits}-bit"));
         }
 
         if let Some(channels) = self.properties.get("audio_channels").and_then(serde_json::Value::as_u64) {
@@ -222,13 +222,8 @@ impl Track {
             });
         }
 
-        // Audio bit depth, on the same reasoning: 16 is the default everywhere,
-        // and 24 is what tells you a track came from a master rather than a
-        // consumer source.
         if let Some(bits) = self.properties.get("audio_bits_per_sample").and_then(serde_json::Value::as_u64) {
-            if bits != 16 {
-                parts.push(format!("{bits}-bit"));
-            }
+            parts.push(format!("{bits}-bit"));
         }
 
         parts.join(" ")
@@ -341,21 +336,23 @@ mod tests {
     }
 
     #[test]
-    fn bit_depth_shows_when_it_is_not_the_usual_one() {
-        // 24-bit audio and 10-bit video are worth seeing; 16 and 8 are what
-        // nearly everything is, and printing them on every row would be noise
-        // in the column that is already first to be squeezed.
+    fn bit_depth_shows_whenever_the_file_reports_it() {
+        // Including the common values. Hiding 16-bit audio and 8-bit video made
+        // the field invisible on almost every file, which reads as missing
+        // rather than as unremarkable.
         let master = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":24}}"#);
         assert_eq!(master.detail(), "stereo 24-bit");
 
         let ordinary = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":16}}"#);
-        assert_eq!(ordinary.detail(), "stereo", "16-bit is the default and says nothing");
+        assert_eq!(ordinary.detail(), "stereo 16-bit");
 
         let hdr = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"3840x2160","color_bits_per_channel":10}}"#);
         assert_eq!(hdr.detail(), "3840x2160 10-bit");
 
-        let sdr = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080","color_bits_per_channel":8}}"#);
-        assert_eq!(sdr.detail(), "1920x1080", "8-bit video is the default");
+        // And nothing at all when the file does not say, which is common for
+        // video: not every container records it.
+        let quiet = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080"}}"#);
+        assert_eq!(quiet.detail(), "1920x1080");
     }
 
     #[test]

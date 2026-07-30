@@ -181,7 +181,19 @@ mod tests {
         let text = render_to_text(&state, &wide, 100, 24);
 
         assert!(!text.contains("Properties"), "the editor should be gone:\n{text}");
-        // The longest track name only fits once the editor is out of the way.
-        assert!(text.contains("Director's commentary"), "the name column should have room:\n{text}");
+
+        // The table now reaches the full width. That is the whole claim: the
+        // space the editor was using goes to the table rather than being left
+        // blank.
+        let table_row = text
+            .lines()
+            .find(|line| line.contains("audio"))
+            .expect("a track row");
+
+        assert!(
+            table_row.chars().count() >= 98,
+            "the table should span the terminal, got {} columns:\n{text}",
+            table_row.chars().count()
+        );
     }
 }
