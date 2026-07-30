@@ -194,8 +194,8 @@ impl Track {
 
         // How many pixels are stored, and how big it should be shown. They
         // differ only for anamorphic video -- a DVD stores 720x576 and displays
-        // as 1024x576 -- so the second is listed only when it says something the
-        // first does not.
+        // as 1024x576 -- so the second is listed only when it says something
+        // the first does not.
         let stored = text("pixel_dimensions");
         if let Some(dimensions) = stored.clone() {
             facts.push(("Resolution", dimensions));
@@ -207,12 +207,20 @@ impl Track {
             }
         }
 
-        if let Some(rate) = text("default_duration") {
-            facts.push(("Frame rate", rate));
-        }
-
         if let Some(bits) = number("color_bits_per_channel") {
             facts.push(("Bit depth", format!("{bits}-bit")));
+        }
+
+        for (key, label) in [
+            ("color_space", "Colour space"),
+            ("color_range", "Colour range"),
+            ("color_transfer_characteristics", "Transfer"),
+            ("color_primaries", "Primaries"),
+            ("stereo_mode", "Stereoscopy"),
+        ] {
+            if let Some(value) = text(key) {
+                facts.push((label, value));
+            }
         }
 
         if let Some(channels) = number("audio_channels") {
@@ -227,8 +235,17 @@ impl Track {
             facts.push(("Bit depth", format!("{bits}-bit")));
         }
 
+        // default_duration is nanoseconds per frame, which is a frame rate
+        // turned inside out. Video people think in frames per second.
+        if let Some(nanoseconds) = number("default_duration") {
+            if nanoseconds > 0 {
+                let fps = 1_000_000_000.0 / nanoseconds as f64;
+                facts.push(("Frame rate", format!("{fps:.3} fps")));
+            }
+        }
+
         if let Some(duration) = text("tag_duration") {
-            facts.push(("Duration", duration));
+            facts.push(("Duration", tidy_duration(&duration)));
         }
 
         if let Some(bps) = text("tag_bps").and_then(|v| v.parse::<u64>().ok()) {
@@ -239,8 +256,24 @@ impl Track {
             facts.push(("Stream size", human_bytes(bytes)));
         }
 
+        if let Some(frames) = text("tag_number_of_frames").and_then(|v| v.parse::<u64>().ok()) {
+            facts.push(("Frames", format!("{frames}")));
+        }
+
+        if let Some(codec) = text("codec_id") {
+            facts.push(("Codec ID", codec));
+        }
+
+        if let Some(delay) = number("codec_delay") {
+            facts.push(("Codec delay", format!("{delay} ns")));
+        }
+
         if let Some(number) = number("number") {
             facts.push(("Track number", format!("{number}")));
+        }
+
+        if let Some(uid) = number("uid") {
+            facts.push(("Track UID", format!("{uid}")));
         }
 
         facts
@@ -297,6 +330,37 @@ impl Track {
         }
 
         parts.join(" ")
+    }
+}
+
+/// Trims the nanosecond tail off a duration.
+///
+/// mkvmerge writes "00:00:00.999998496", which is nine decimal places of
+/// precision nobody reading a track list wants. An hour and a half of film
+/// deserves "1:31:07", and a one-second clip deserves "1.0 s" rather than
+/// "0:00:01" -- the leading zeros are as much noise as the trailing ones.
+pub fn tidy_duration(raw: &str) -> String {
+    let Some((clock, fraction)) = raw.split_once('.') else {
+        return raw.to_owned();
+    };
+
+    let parts: Vec<u64> = clock.split(':').filter_map(|p| p.parse().ok()).collect();
+    let [hours, minutes, seconds] = parts[..] else {
+        return raw.to_owned();
+    };
+
+    // Round rather than truncate: 00:00:00.999998496 is a second, and calling
+    // it zero would be worse than calling it one.
+    let tenths = fraction.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(0) as u64;
+    let rounded = seconds + u64::from(tenths >= 5 && fraction.len() > 1 && &fraction[..1] == "9");
+
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{rounded:02}")
+    } else if minutes > 0 {
+        format!("{minutes}:{rounded:02}")
+    } else {
+        // Under a minute, tenths are the interesting part.
+        format!("{seconds}.{tenths} s")
     }
 }
 
@@ -403,6 +467,44 @@ mod tests {
             assert_ne!(*glyph, " ", "{} should have a glyph", kinds[index]);
             assert_eq!(glyphs.iter().filter(|other| *other == glyph).count(), 1, "{glyph} is used twice");
         }
+    }
+
+    #[test]
+    fn a_duration_loses_its_nanoseconds() {
+        // What mkvmerge writes, and what a person wants to read.
+        assert_eq!(tidy_duration("00:00:00.999998496"), "0.9 s");
+        assert_eq!(tidy_duration("00:01:30.000000000"), "1:30");
+        assert_eq!(tidy_duration("01:31:07.123456789"), "1:31:07");
+        assert_eq!(tidy_duration("00:00:05.500000000"), "5.5 s");
+    }
+
+    #[test]
+    fn a_duration_that_is_not_a_clock_is_left_alone() {
+        assert_eq!(tidy_duration("unknown"), "unknown");
+    }
+
+    #[test]
+    fn a_frame_rate_is_shown_rather_than_nanoseconds_per_frame() {
+        // default_duration is a frame rate turned inside out.
+        let track = track_from(r#"{"id":"t0","type":"video","properties":{"default_duration":41708333}}"#);
+        assert!(
+            track.facts().iter().any(|(label, value)| *label == "Frame rate" && value.starts_with("23.976")),
+            "got {:?}",
+            track.facts()
+        );
+    }
+
+    #[test]
+    fn display_dimensions_are_skipped_when_they_match_the_stored_ones() {
+        let square = track_from(
+            r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080","display_dimensions":"1920x1080"}}"#,
+        );
+        assert!(!square.facts().iter().any(|(label, _)| *label == "Displayed as"));
+
+        let anamorphic = track_from(
+            r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"720x576","display_dimensions":"1024x576"}}"#,
+        );
+        assert!(anamorphic.facts().iter().any(|(label, value)| *label == "Displayed as" && value == "1024x576"));
     }
 
     #[test]

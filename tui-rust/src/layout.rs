@@ -115,9 +115,11 @@ impl Default for Columns {
         //
         // Each flag gets its own narrow column rather than sharing one. They are
         // edited in place, and a cell you can put the cursor on has to be a cell.
-        // flag is 5, the width of the widest caption ("force"). The tick
-        // itself needs one.
-        Self { grip: 2, copy: 4, glyph: 1, kind: 10, codec: 14, language: 7, flag: 5, detail: 14, size: 8, name: 0 }
+        // The flag columns are one wide: they hold a tick or nothing, and the
+        // captions are shortened to match rather than the columns widened to
+        // fit the captions. Two of them plus their gap costs three columns
+        // instead of eleven.
+        Self { grip: 2, copy: 3, glyph: 1, kind: 10, codec: 14, language: 7, flag: 1, detail: 14, size: 8, name: 0 }
     }
 }
 

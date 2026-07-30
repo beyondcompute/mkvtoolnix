@@ -6,15 +6,15 @@
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ Tracks (8) ────────────────────────────────────────────────────────┐┌ Properties ────────────────┐
-│   copy   type       codec          lang    def   force name        ││You can change              │
+│   cp    type       codec          lang    d f detail         name  ││You can change              │
 │────────────────────────────────────────────────────────────────────││Language     und            │
-│⋮  ✓    ▣ video      AVC/H.264/MPE… und     ✓                       ││Name                        │
-│⋮  ✓    ▣   ↳video   AVC/H.264/MPE… und                             ││Copy         yes            │
-│⋮  ✓    ♪ audio      AC-3           en      ✓           Surround    ││Default      yes            │
-│⋮  ✓    ♪ audio      AC-3           en                  Stereo      ││Forced       no             │
-│⋮       ♪ audio      AC-3           en                  Director's …││Enabled      yes            │
-│⋮  ✓    ¶ subtitles  SubRip/SRT     en                              ││                            │
-│⋮  ✓    ¶ subtitles  SubRip/SRT     de            ✓     Forced      ││From the file               │
-│   ✓    § chapters                                                  ││Type         video          │
+│⋮  ✓   ▣ video      AVC/H.264/MPE… und     ✓   1920x1080            ││Name                        │
+│⋮  ✓   ▣   ↳video   AVC/H.264/MPE… und         1920x1080            ││Copy         yes            │
+│⋮  ✓   ♪ audio      AC-3           en      ✓   5.1 48k        Surro…││Default      yes            │
+│⋮  ✓   ♪ audio      AC-3           en          stereo 48k     Stereo││Forced       no             │
+│⋮      ♪ audio      AC-3           en          stereo 48k     Direc…││Enabled      yes            │
+│⋮  ✓   ¶ subtitles  SubRip/SRT     en                               ││                            │
+│⋮  ✓   ¶ subtitles  SubRip/SRT     de        ✓                Forced││From the file               │
+│   ✓   § chapters                                                   ││Type         video          │
 └────────────────────────────────────────────────────────────────────┘└────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv

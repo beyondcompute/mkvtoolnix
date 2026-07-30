@@ -35,13 +35,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .map(|(column, width)| {
             let title = match column {
                 Column::Grip => "",
-                Column::Copy => "copy",
+                Column::Copy => "cp",
                 Column::Glyph => "",
                 Column::Kind => "type",
                 Column::Codec => "codec",
                 Column::Language => "lang",
-                Column::Default => "def",
-                Column::Forced => "force",
+                Column::Default => "d",
+                Column::Forced => "f",
                 Column::Enabled => "enb",
                 Column::Detail => "detail",
                 Column::Size => "size",
