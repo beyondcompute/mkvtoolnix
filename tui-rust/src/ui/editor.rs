@@ -41,12 +41,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             let theme = view.theme;
             let header_style = view.layout.header;
             let section = |lines: &mut Vec<Line>, title: &str| {
-                lines.extend(super::header_lines(
-                    header_style,
-                    theme,
-                    fit(title, label_width + value_width),
-                    body.width,
-                ));
+                // Not padded to the pane width: these caption a short list of
+                // fields rather than a table, so an underline running the full
+                // width would draw a line across the pane and read as a
+                // divider instead of as a heading.
+                lines.extend(super::header_lines(header_style, theme, title.to_owned(), body.width));
             };
 
             // Grouped *and* greyed: the heading says why a value cannot be
