@@ -18,8 +18,13 @@ fn tick(on: bool) -> String {
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Tracks;
-    let block = titled_block(view.layout, view.theme, &format!("Tracks ({})", view.state.tracks.len()), focused);
     let body = inner(view.layout, area);
+
+    let total = view.state.tracks.len();
+    let rows = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
+    let offset = view.track_offset.min(total.saturating_sub(rows));
+
+    let block = titled_block(view.layout, view.theme, &super::list_title("Tracks", offset, rows, total), focused);
 
     // Which columns fit is decided by the layout, not here: dropping the codec
     // at 60 columns is a layout decision and belongs with the other ones.
@@ -58,7 +63,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // the same signal.
     lines.extend(super::header_lines(view.layout.tracks_header, view.theme, header.join(" "), body.width));
 
-    for (index, track) in view.state.tracks.iter().enumerate() {
+    for (index, track) in view.state.tracks.iter().enumerate().skip(offset).take(rows) {
         let selected = view.selected.contains(&track.id);
         let cursor = index == view.track_cursor;
         // Only tracks with a position in the track order can move. Presentation,
@@ -95,7 +100,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     Column::Detail => track.detail(),
                     // Left, like every other column. Right-aligning was meant to
                     // line the numbers up, but the unit suffix defeats it: "1 B"
-                    // and "562 KB" flushed right put the B under the K, so
+                    // and "562 kB" flushed right put the B under the k, so
                     // nothing aligns and the column just looks unlike its
                     // neighbours.
                     Column::Size => track.human_size(),
@@ -166,4 +171,5 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     }
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
+    super::scrollbar(frame, view.layout, area, view.layout.tracks_header.height(), offset, rows, total);
 }

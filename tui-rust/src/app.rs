@@ -119,6 +119,11 @@ pub struct App {
     pub focus: Focus,
     pub track_cursor: usize,
     pub file_cursor: usize,
+    /// First row shown in each list. Not part of `act`: the same keypress in a
+    /// taller window scrolls differently, and the action layer deliberately does
+    /// not know the terminal's size.
+    pub track_scroll: usize,
+    pub file_scroll: usize,
     pub message: Option<String>,
     pub running: bool,
 }
@@ -155,6 +160,8 @@ impl App {
             focus,
             track_cursor: 0,
             file_cursor: 0,
+            track_scroll: 0,
+            file_scroll: 0,
             message: None,
             running: true,
         }
@@ -314,6 +321,30 @@ impl App {
                 }
                 None
             }
+        }
+    }
+
+    /// Scrolls each list so its cursor is on screen, given how many rows each
+    /// can currently show. Called once per frame, before drawing.
+    pub fn follow_cursors(&mut self, track_rows: usize, file_rows: usize) {
+        Self::follow(&mut self.track_scroll, self.track_cursor, self.state.tracks.len(), track_rows);
+        Self::follow(&mut self.file_scroll, self.file_cursor, self.state.files.len(), file_rows);
+    }
+
+    fn follow(scroll: &mut usize, cursor: usize, total: usize, rows: usize) {
+        if rows == 0 || total == 0 {
+            *scroll = 0;
+            return;
+        }
+
+        // Never leave blank rows at the bottom while there is content scrolled
+        // off the top -- that reads as the end of the list.
+        *scroll = (*scroll).min(total.saturating_sub(rows));
+
+        if cursor < *scroll {
+            *scroll = cursor;
+        } else if cursor >= *scroll + rows {
+            *scroll = cursor + 1 - rows;
         }
     }
 
@@ -651,6 +682,42 @@ mod tests {
             }
         }
 
+        /// The cursor is on screen after every keypress, at every window size.
+        ///
+        /// The failure this prevents is a cursor that has moved somewhere the
+        /// list is not showing: the keys work, the highlight is invisible, and
+        /// the application looks frozen.
+        #[test]
+        fn the_cursor_is_never_scrolled_off_screen(
+            mut app in any_app(),
+            actions in proptest::collection::vec(any_action(), 0..30),
+            rows in 1usize..6,
+        ) {
+            for action in actions {
+                app.act(action);
+                app.follow_cursors(rows, rows);
+
+                if !app.state.tracks.is_empty() {
+                    let visible = app.track_scroll..app.track_scroll + rows;
+                    prop_assert!(visible.contains(&app.track_cursor),
+                                 "track cursor {} outside {:?}", app.track_cursor, visible);
+                }
+
+                if !app.state.files.is_empty() {
+                    let visible = app.file_scroll..app.file_scroll + rows;
+                    prop_assert!(visible.contains(&app.file_cursor),
+                                 "file cursor {} outside {:?}", app.file_cursor, visible);
+                }
+
+                // And never scrolled past what there is to show: blank rows
+                // below a list that continues above reads as the list ending.
+                prop_assert!(app.track_scroll == 0 || app.track_scroll + rows <= app.state.tracks.len(),
+                             "{} blank rows at the bottom of the tracks", app.track_scroll + rows - app.state.tracks.len());
+                prop_assert!(app.file_scroll == 0 || app.file_scroll + rows <= app.state.files.len(),
+                             "blank rows at the bottom of the files");
+            }
+        }
+
         /// From the top, pressing down reaches every row exactly once and then
         /// stops. One property covering three rules at once: nothing wraps,
         /// nothing is skipped, and no row is unreachable -- including the ones
@@ -678,6 +745,51 @@ mod tests {
             prop_assert!(!repeated, "a row was visited twice: {visited:?}");
             prop_assert_eq!(visited.len(), rows, "not every row was reachable: {:?}", visited);
         }
+    }
+
+    #[test]
+    fn scrolling_follows_the_cursor_and_stops_at_the_ends() {
+        let mut app = app_with(0, &["video", "audio", "subtitles", "audio", "audio"]);
+
+        app.follow_cursors(2, 0);
+        assert_eq!(app.track_scroll, 0, "no reason to scroll yet");
+
+        app.track_cursor = 3;
+        app.follow_cursors(2, 0);
+        assert_eq!(app.track_scroll, 2, "should show rows 2 and 3");
+
+        app.track_cursor = 0;
+        app.follow_cursors(2, 0);
+        assert_eq!(app.track_scroll, 0, "back to the top");
+
+        // At the end, the last row sits at the bottom rather than the top --
+        // scrolling further would show blank rows below a list that continues
+        // above, which reads as the end of a shorter list.
+        app.track_cursor = 4;
+        app.follow_cursors(2, 0);
+        assert_eq!(app.track_scroll, 3);
+    }
+
+    #[test]
+    fn a_list_that_fits_never_scrolls() {
+        let mut app = app_with(0, &["video", "audio"]);
+        app.track_cursor = 1;
+        app.follow_cursors(10, 0);
+        assert_eq!(app.track_scroll, 0, "two rows in ten cannot need scrolling");
+    }
+
+    #[test]
+    fn a_shrinking_window_pulls_the_view_back() {
+        // The list is redrawn at whatever size the terminal now is, so an offset
+        // computed for a taller window has to be reconsidered rather than kept.
+        let mut app = app_with(0, &["video", "audio", "subtitles", "audio"]);
+        app.track_cursor = 3;
+        app.follow_cursors(1, 0);
+        assert_eq!(app.track_scroll, 3);
+
+        app.track_cursor = 0;
+        app.follow_cursors(4, 0);
+        assert_eq!(app.track_scroll, 0, "everything fits again");
     }
 
     #[test]

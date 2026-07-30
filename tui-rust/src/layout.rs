@@ -35,6 +35,18 @@ pub enum EditorPosition {
 /// the colour of the text it sits under, so a multi-coloured header gives a
 /// multi-coloured line; a rule is uniform but costs a row per pane, which on a
 /// laptop screen is two or three tracks.
+impl HeaderStyle {
+    /// Rows the header occupies. A rule is its own line; an underline is not.
+    /// Needed to work out how many rows are left for content, which is what
+    /// decides when a list has to scroll.
+    pub fn height(self) -> u16 {
+        match self {
+            Self::Rule => 2,
+            Self::Bare | Self::Underline => 1,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HeaderStyle {
@@ -126,7 +138,7 @@ impl Default for Columns {
             // which is the cost of not sizing this column to its rare worst case.
             grip: 2, copy: 3, glyph: 1, kind: 10, codec: 14, language: 4,
             default_flag: 3, forced_flag: 5, enabled_flag: 3,
-            detail: 14, size: 8, name: 0,
+            detail: 16, size: 8, name: 0,
         }
     }
 }

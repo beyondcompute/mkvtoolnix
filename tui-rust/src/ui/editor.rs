@@ -116,7 +116,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // Wide enough for the longest label plus a gap: "Sample rate" and "Track
     // number" are twelve, and at exactly twelve the value would touch the label.
     let label_width = 13usize;
-    let value_width = (body.width as usize).saturating_sub(label_width + 1);
+    // Not label_width + 1. The gap between a label and its value is already
+    // inside label_width -- the longest label is twelve characters padded to
+    // thirteen -- so reserving another column reserved it twice, leaving one
+    // column of the pane permanently blank and wrapping the last character of
+    // any value that would otherwise have fitted exactly.
+    let value_width = (body.width as usize).saturating_sub(label_width);
 
     let mut lines: Vec<Line> = Vec::new();
 

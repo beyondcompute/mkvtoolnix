@@ -41,6 +41,8 @@ pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -
         focus: Focus::Tracks,
         track_cursor: 0,
         file_cursor: 0,
+        track_offset: 0,
+        file_offset: 0,
         selected: state.tracks.first().map(|t| vec![t.id.clone()]).unwrap_or_default(),
         message: None,
         // Derived from the keymap rather than written out. A hardcoded list had

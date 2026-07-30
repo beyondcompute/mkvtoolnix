@@ -10,6 +10,7 @@ use mtx_tui::{app, core, keys, layout, model, preview, ui};
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use ratatui::layout::Rect;
 use serde_json::json;
 
 use core::client::Client;
@@ -340,6 +341,17 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
             })
             .collect();
 
+        // Scrolling depends on the terminal's current size, so it is settled
+        // here, against the same split the renderer will use, rather than in the
+        // action layer -- which is deliberately size-unaware.
+        let panes = settings.split(terminal.size().map(|size| Rect::new(0, 0, size.width, size.height)).unwrap_or_default());
+        let track_rows = ui::inner(&settings, panes.tracks).height.saturating_sub(settings.tracks_header.height()) as usize;
+        let file_rows = panes
+            .files
+            .map(|area| ui::inner(&settings, area).height.saturating_sub(settings.header.height()) as usize)
+            .unwrap_or(0);
+        application.follow_cursors(track_rows, file_rows);
+
         let view = ui::View {
             state: &application.state,
             layout: &settings,
@@ -347,6 +359,8 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
             focus: application.focus,
             track_cursor: application.track_cursor,
             file_cursor: application.file_cursor,
+            track_offset: application.track_scroll,
+            file_offset: application.file_scroll,
             selected: application.selected(),
             message: application.message.clone(),
             hints,

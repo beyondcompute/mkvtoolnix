@@ -232,7 +232,7 @@ impl Track {
         }
 
         if let Some(rate) = number("audio_sampling_frequency") {
-            facts.push(("Sample rate", format!("{rate} Hz")));
+            facts.push(("Sample rate", format!("{} kHz", kilohertz(rate))));
         }
 
         if let Some(bits) = number("audio_bits_per_sample") {
@@ -315,11 +315,7 @@ impl Track {
         }
 
         if let Some(rate) = self.properties.get("audio_sampling_frequency").and_then(serde_json::Value::as_u64) {
-            parts.push(if rate % 1000 == 0 {
-                format!("{}k", rate / 1000)
-            } else {
-                format!("{rate}")
-            });
+            parts.push(format!("{}k", kilohertz(rate)));
         }
 
         // "16b" rather than "16-bit": this is the table's cramped column, and
@@ -356,11 +352,28 @@ pub fn tidy_duration(raw: &str) -> String {
     }
 }
 
+/// A sampling frequency in kilohertz, without a trailing ".0".
+///
+/// 44100 Hz is what the file says and "44.1" is what anyone reading it thinks,
+/// including the people who write "48 kHz" on a spec sheet. Rates that are not
+/// a round number of kilohertz keep their decimals -- 22050 becomes 22.05 --
+/// because rounding a sample rate makes two different rates look like one.
+pub fn kilohertz(hertz: u64) -> String {
+    if hertz.is_multiple_of(1000) {
+        return format!("{}", hertz / 1000);
+    }
+
+    format!("{:.3}", hertz as f64 / 1000.0)
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
 /// Sizes for people, not for arithmetic.
 ///
 /// **A deliberate divergence from the rest of mkvtoolnix**, which says KiB, MiB
 /// and GiB -- `format_file_size` in `src/common/strings/formatting.cpp`. This
-/// says KB, MB and GB while still dividing by 1024, which is the Windows and
+/// says kB, MB and GB while still dividing by 1024, which is the Windows and
 /// consumer convention rather than the strictly correct one.
 ///
 /// So the label understates by about 2.4% at GB, and that is known and
@@ -369,7 +382,9 @@ pub fn tidy_duration(raw: &str) -> String {
 /// a standards document. Please do not "fix" this back without asking -- it is a
 /// choice, not an oversight, and the divergence from the GUI is the price of it.
 pub fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    // A lowercase k, as the SI prefix is written -- the capital belongs to
+    // kelvin. M, G and T are capitals in their own right.
+    const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
     let mut unit = 0;
 
@@ -433,7 +448,7 @@ mod tests {
         // mkvmerge writes these into everything it produces.
         let numeric = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":576000}}"#);
         assert_eq!(numeric.size_in_bytes(), Some(576_000));
-        assert_eq!(numeric.human_size(), "562 KB");
+        assert_eq!(numeric.human_size(), "562 kB");
 
         // The same value as a string, which is how it sits in the file.
         let textual = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":"576000"}}"#);
@@ -508,9 +523,9 @@ mod tests {
         let facts = track.facts();
         assert!(facts.contains(&("Bit depth", "24-bit".to_owned())), "got {facts:?}");
         assert!(facts.contains(&("Channels", "6".to_owned())));
-        assert!(facts.contains(&("Sample rate", "48000 Hz".to_owned())));
+        assert!(facts.contains(&("Sample rate", "48 kHz".to_owned())));
         assert!(facts.contains(&("Bitrate", "4608 kb/s".to_owned())));
-        assert!(facts.contains(&("Stream size", "562 KB".to_owned())));
+        assert!(facts.contains(&("Stream size", "562 kB".to_owned())));
     }
 
     #[test]
@@ -573,7 +588,7 @@ mod tests {
     #[test]
     fn an_unusual_sampling_rate_is_not_rounded_away() {
         let track = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_sampling_frequency":44100}}"#);
-        assert_eq!(track.detail(), "44100", "44.1 kHz must not become 44k");
+        assert_eq!(track.detail(), "44.1k", "44.1 kHz must not be rounded to 44k");
     }
 
     #[test]
@@ -616,9 +631,9 @@ mod tests {
     fn sizes_use_familiar_units_even_though_the_maths_is_binary() {
         assert_eq!(human_bytes(0), "0 B");
         assert_eq!(human_bytes(999), "999 B");
-        assert_eq!(human_bytes(1024), "1.0 KB", "1024 bytes, labelled KB on purpose");
-        assert_eq!(human_bytes(1536), "1.5 KB");
-        assert_eq!(human_bytes(150 * 1024), "150 KB", "three digits need no decimal");
+        assert_eq!(human_bytes(1024), "1.0 kB", "1024 bytes, labelled kB on purpose");
+        assert_eq!(human_bytes(1536), "1.5 kB");
+        assert_eq!(human_bytes(150 * 1024), "150 kB", "three digits need no decimal");
         assert_eq!(human_bytes(4 * 1024 * 1024 * 1024), "4.0 GB");
 
         // The divergence, stated as an assertion so nobody has to guess whether
@@ -626,7 +641,26 @@ mod tests {
         assert_eq!(human_bytes(1_073_741_824), "1.0 GB");
     }
 
+    #[test]
+    fn a_sample_rate_reads_in_kilohertz() {
+        assert_eq!(kilohertz(48_000), "48");
+        assert_eq!(kilohertz(44_100), "44.1", "the commonest non-round rate there is");
+        assert_eq!(kilohertz(22_050), "22.05");
+        assert_eq!(kilohertz(8_000), "8");
+        assert_eq!(kilohertz(192_000), "192");
+    }
+
     proptest::proptest! {
+        /// Never a trailing zero and never a bare point, at any rate a file
+        /// might carry -- the two ways a formatted number looks unfinished.
+        #[test]
+        fn a_kilohertz_reading_is_never_left_untidy(hertz in 1u64..400_000) {
+            let text = kilohertz(hertz);
+            proptest::prop_assert!(!text.ends_with('0') || !text.contains('.'), "trailing zero: {text:?}");
+            proptest::prop_assert!(!text.ends_with('.'), "bare decimal point: {text:?}");
+            proptest::prop_assert!(!text.is_empty());
+        }
+
         /// Trimming only ever removes from the end, so the result is a prefix of
         /// what mkvmerge wrote. This is the whole claim: no digit is rewritten,
         /// rounded or reordered, which is what went wrong when it truncated to

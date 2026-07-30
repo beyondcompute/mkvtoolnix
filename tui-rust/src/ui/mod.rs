@@ -42,6 +42,10 @@ pub struct View<'a> {
     /// refresh.
     pub track_cursor: usize,
     pub file_cursor: usize,
+    /// First row of each list to draw. Computed by the caller, like every other
+    /// piece of render history -- two runs over the same state must not differ.
+    pub track_offset: usize,
+    pub file_offset: usize,
     /// Ids of tracks the next edit would apply to.
     pub selected: Vec<String>,
     /// A transient message for the status bar.
@@ -256,6 +260,57 @@ pub fn header_lines(style: crate::layout::HeaderStyle, theme: &Theme, caption: S
 /// nothing to whatever is above it.
 pub fn rule(theme: &Theme, width: u16) -> Line<'static> {
     Line::from(Span::styled("─".repeat(width as usize), theme.dim()))
+}
+
+/// A pane title that says which rows are on screen when not all of them are.
+///
+/// "Tracks (8)" is a lie the moment the eighth row is below the fold, and a list
+/// that silently ends is the failure this exists to prevent. Costs no rows,
+/// unlike a marker line, and reads without being decoded.
+pub fn list_title(what: &str, offset: usize, rows: usize, total: usize) -> String {
+    if rows == 0 || total <= rows {
+        return format!("{what} ({total})");
+    }
+
+    format!("{what} ({}-{} of {total})", offset + 1, (offset + rows).min(total))
+}
+
+/// A scrollbar drawn *into* the pane's right border.
+///
+/// The track symbol is the border character itself, so nothing is covered up and
+/// no column is taken from the content; only the thumb differs, as a heavier
+/// stroke on the same line. The default block symbols were tried first and read
+/// as a broken border rather than as a scrollbar.
+///
+/// Confined to the rows the list occupies, below the title and the column
+/// captions -- a thumb beside the header would be pointing at a row that is not
+/// part of the list.
+///
+/// Skipped entirely when there is no border to draw in: it would have to take a
+/// column of content instead, and the title already says the same thing.
+pub fn scrollbar(frame: &mut Frame, layout: &Layout, area: Rect, header_height: u16, offset: usize, rows: usize, total: usize) {
+    use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
+
+    if layout.borders == BorderStyle::None || rows == 0 || total <= rows {
+        return;
+    }
+
+    let bar = Rect {
+        x: area.x,
+        y: area.y + 1 + header_height,
+        width: area.width,
+        height: rows as u16,
+    };
+
+    frame.render_stateful_widget(
+        Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(Some("│"))
+            .thumb_symbol("┃"),
+        bar,
+        &mut ScrollbarState::new(total - rows).position(offset),
+    );
 }
 
 /// Rectangle inset by the border, for panes that place their own content.

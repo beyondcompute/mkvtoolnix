@@ -10,8 +10,13 @@ use super::{elide_start, fit, inner, titled_block, Focus, View};
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Files;
-    let block = titled_block(view.layout, view.theme, &format!("Files ({})", view.state.files.len()), focused);
     let body = inner(view.layout, area);
+
+    let total = view.state.files.len();
+    let rows = body.height.saturating_sub(view.layout.header.height()) as usize;
+    let offset = view.file_offset.min(total.saturating_sub(rows));
+
+    let block = titled_block(view.layout, view.theme, &super::list_title("Files", offset, rows, total), focused);
 
     // The name flexes, but the container and size stay together at the right
     // edge rather than drifting apart: they are read as a pair, and an earlier
@@ -35,7 +40,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         body.width,
     ));
 
-    for (index, file) in view.state.files.iter().enumerate() {
+    for (index, file) in view.state.files.iter().enumerate().skip(offset).take(rows) {
         // "+" marks a file joined onto the one above rather than muxed beside
         // it. Two very different things that otherwise look identical in a list.
         let prefix = if file.appended { "  + " } else { "" };
@@ -66,4 +71,5 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     }
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
+    super::scrollbar(frame, view.layout, area, view.layout.header.height(), offset, rows, total);
 }
