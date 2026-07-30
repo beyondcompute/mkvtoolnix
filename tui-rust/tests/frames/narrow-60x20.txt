@@ -6,7 +6,7 @@
 │                                                          │
 └──────────────────────────────────────────────────────────┘
 ┌ Tracks (1-2 of 8) ───────────────────────────────────────┐
-│   cp  type         codec          lang def force name    │
+│   cp    type       codec          lang def force name    │
 │──────────────────────────────────────────────────────────│
 │⋮  ✓   ▣ video      AVC/H.264/MPE… und  ✓                 ┃
 │⋮  ✓   ▣   ↳video   AVC/H.264/MPE… und                    │

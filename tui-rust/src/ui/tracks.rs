@@ -41,6 +41,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             let title = match column {
                 Column::Grip => "",
                 Column::Copy => "cp",
+                Column::Glyph => "",
                 Column::Kind => "type",
                 Column::Codec => "codec",
                 Column::Language => "lang",
@@ -70,12 +71,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         let reorderable = matches!(track.kind.as_str(), "video" | "audio" | "subtitles" | "buttons");
 
         // An appended track is indented, so the tree is visible without a
-        // separate column claiming space for it. The glyph leads, in the same
-        // cell rather than its own column: one fact, one column.
+        // separate column claiming space for it.
         let kind = if track.appended {
-            format!("{}   ↳{}", track.glyph(), track.kind)
+            format!("  ↳{}", track.kind)
         } else {
-            format!("{} {}", track.glyph(), track.kind)
+            track.kind.clone()
         };
 
         let cells: Vec<String> = shown
@@ -90,6 +90,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     // and toggles in place, so they should read as values rather
                     // than as widgets.
                     Column::Copy => tick(track.copy),
+                    Column::Glyph => track.glyph().to_owned(),
                     Column::Kind => kind.clone(),
                     Column::Codec => track.codec.clone(),
                     Column::Language => track.language.clone(),
@@ -151,23 +152,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 if !cell.trim().is_empty() && matches!(column, Column::Copy | Column::Default | Column::Forced | Column::Enabled) {
                     cell_style = cell_style.add_modifier(Modifier::BOLD);
                 }
-                // The glyph keeps its type's colour where the word beside it
-                // does not: the word is a read-only value like any other, and
-                // the glyph is what you scan the column for.
-                //
-                // Split into two spans rather than styled as one, and styled
-                // *after* the read-only patch above -- which is what swallowed
-                // the colour when the glyph moved into this column. It used to
-                // survive only because it had a column of its own, styled later.
-                if *column == Column::Kind && !track.kind.is_empty() {
-                    let mut characters = cell.chars();
-                    let glyph: String = characters.by_ref().take(1).collect();
-
-                    spans.push(Span::styled(glyph, cell_style.fg(colour_for_kind(&track.kind))));
-                    spans.push(Span::styled(characters.collect::<String>(), cell_style));
-                } else {
-                    spans.push(Span::styled(cell.clone(), cell_style));
+                // After the read-only patch, deliberately: the type column is
+                // read-only and its grey would otherwise take the glyph with it.
+                // That is exactly what happened while the two shared a cell.
+                if *column == Column::Glyph {
+                    cell_style = cell_style.fg(colour_for_kind(&track.kind));
                 }
+
+                spans.push(Span::styled(cell.clone(), cell_style));
 
                 if position + 1 < cells.len() {
                     spans.push(Span::styled(" ", row));
