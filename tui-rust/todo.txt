@@ -1,3 +1,0 @@
-Table when overflowing should show “——…——” (“——···——” ?) in the center (if possible) on sides (top, bottom) where content does not fit
-Try replacing yes/no in the right pane with checkmark and “-”, for example (checkmark same style: e.g. bold as in table)
-Scroll bars should be prominent (perhaps, they should be both bold and in different color: consider ligh/dark themes, etc.)

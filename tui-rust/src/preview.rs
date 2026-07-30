@@ -52,6 +52,22 @@ pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -
 /// type glyph moved into the type column and the read-only grey swallowed it.
 /// Anything that cares about colour goes through here instead.
 pub fn render_to_buffer(state: &State, layout: &Layout, width: u16, height: u16) -> ratatui::buffer::Buffer {
+    render_scrolled(state, layout, width, height, 0, 0)
+}
+
+/// The same, from a given cursor and scroll position.
+///
+/// Exists so that what a partly-scrolled pane looks like is testable at all: the
+/// offset is the caller's to supply, so a preview that always passed zero could
+/// only ever show the top of a list.
+pub fn render_scrolled(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    track_cursor: usize,
+    track_offset: usize,
+) -> ratatui::buffer::Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
 
     let theme = Theme::dark();
@@ -60,11 +76,11 @@ pub fn render_to_buffer(state: &State, layout: &Layout, width: u16, height: u16)
         layout,
         theme: &theme,
         focus: Focus::Tracks,
-        track_cursor: 0,
+        track_cursor,
         file_cursor: 0,
-        track_offset: 0,
+        track_offset,
         file_offset: 0,
-        selected: state.tracks.first().map(|t| vec![t.id.clone()]).unwrap_or_default(),
+        selected: state.tracks.get(track_cursor).map(|t| vec![t.id.clone()]).unwrap_or_default(),
         message: None,
         // Derived from the keymap rather than written out. A hardcoded list had
         // already drifted -- it still advertised alt+arrow for reordering after
@@ -140,6 +156,39 @@ mod tests {
         // But an editable row stays blank rather than vanishing: an empty Name
         // is where you would type one.
         assert!(text.contains("Name"), "the editable Name row should remain:\n{text}");
+    }
+
+    #[test]
+    fn a_list_that_runs_past_its_pane_says_so_on_the_edge_it_runs_past() {
+        let state = sample_state();
+        let layout = Layout::default();
+
+        let text_of = |buffer: ratatui::buffer::Buffer| -> Vec<String> {
+            (0..buffer.area.height)
+                .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+                .collect()
+        };
+
+        // Eight tracks in a pane with room for six: more below, nothing above.
+        let top = text_of(render_scrolled(&state, &layout, 100, 18, 0, 0));
+        let tracks_top = top.iter().position(|line| line.contains("Tracks (")).expect("a tracks pane");
+        let tracks_bottom = top[tracks_top..].iter().position(|line| line.starts_with('└')).expect("its bottom") + tracks_top;
+
+        assert!(!top[tracks_top].contains("···"), "nothing is above the first row:\n{}", top[tracks_top]);
+        assert!(top[tracks_bottom].contains("···"), "the list continues below:\n{}", top[tracks_bottom]);
+
+        // Scrolled to the end: the marks swap.
+        let end = text_of(render_scrolled(&state, &layout, 100, 18, 7, 2));
+        assert!(end[tracks_top].contains("···"), "the list continues above:\n{}", end[tracks_top]);
+        assert!(!end[tracks_bottom].contains("···"), "nothing is below the last row:\n{}", end[tracks_bottom]);
+
+        // And a pane with room for everything is marked on neither edge.
+        let roomy = text_of(render_scrolled(&state, &layout, 100, 30, 0, 0));
+        assert!(
+            !roomy.iter().any(|line| line.contains("···")),
+            "a list that fits should carry no marks:\n{}",
+            roomy.join("\n")
+        );
     }
 
     #[test]

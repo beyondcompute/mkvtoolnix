@@ -7,7 +7,7 @@
 //! values already present in the state.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -106,6 +106,14 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         lines.push(current.trim_end().to_owned());
     }
 
+    // A value always gets at least one line, even when every piece of it was
+    // whitespace that the breaks consumed. Returning nothing would drop the
+    // row entirely -- and with it the label, and for an editable field the
+    // place you would type.
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+
     lines
 }
 
@@ -177,13 +185,32 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 }
             };
 
+            // A tick and a dash rather than "yes" and "no", and the tick bold,
+            // exactly as the table draws it: the same fact should not look like
+            // two different things depending on which pane you read it in. The
+            // dash rather than a blank because this is a labelled row -- an
+            // empty value here would read as "not known" instead of "no".
+            let flag = |lines: &mut Vec<Line>, label: &str, on: bool| {
+                let value = if on {
+                    Span::styled("✓", theme.normal().add_modifier(Modifier::BOLD))
+                } else {
+                    Span::styled("-", theme.normal())
+                };
+
+                lines.push(Line::from(vec![
+                    Span::styled(fit(label, label_width), theme.dim()),
+                    value,
+                    Span::styled(" ".repeat(value_width.saturating_sub(1)), theme.normal()),
+                ]));
+            };
+
             section(&mut lines, "You can change");
             field(&mut lines, "Language", &track.language);
             field(&mut lines, "Name", &track.name);
-            field(&mut lines, "Copy", if track.copy { "yes" } else { "no" });
-            field(&mut lines, "Default", if track.default { "yes" } else { "no" });
-            field(&mut lines, "Forced", if track.forced { "yes" } else { "no" });
-            field(&mut lines, "Enabled", if track.enabled { "yes" } else { "no" });
+            flag(&mut lines, "Copy", track.copy);
+            flag(&mut lines, "Default", track.default);
+            flag(&mut lines, "Forced", track.forced);
+            flag(&mut lines, "Enabled", track.enabled);
 
             lines.push(Line::from(""));
             // A read-only row with nothing in it is noise: "Codec" against a
@@ -246,6 +273,16 @@ mod tests {
     use proptest::prelude::*;
 
     use super::wrap;
+
+    #[test]
+    fn a_value_of_nothing_but_spaces_still_gets_a_row() {
+        // Found by the "a narrower column never needs fewer lines" property:
+        // at width 2 this returned one blank line and at width 1 it returned no
+        // lines at all, which would take the label away with them.
+        assert_eq!(wrap("  ", 1), vec![""]);
+        assert_eq!(wrap("  ", 2), vec![""]);
+        assert_eq!(wrap("", 10), vec![""]);
+    }
 
     #[test]
     fn a_short_value_stays_on_one_line() {

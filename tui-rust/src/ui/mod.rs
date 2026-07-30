@@ -288,7 +288,7 @@ pub fn list_title(what: &str, offset: usize, rows: usize, total: usize) -> Strin
 ///
 /// Skipped entirely when there is no border to draw in: it would have to take a
 /// column of content instead, and the title already says the same thing.
-pub fn scrollbar(frame: &mut Frame, layout: &Layout, area: Rect, header_height: u16, offset: usize, rows: usize, total: usize) {
+pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, header_height: u16, offset: usize, rows: usize, total: usize) {
     use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
 
     if layout.borders == BorderStyle::None || rows == 0 || total <= rows {
@@ -307,10 +307,49 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, area: Rect, header_height: 
             .begin_symbol(None)
             .end_symbol(None)
             .track_symbol(Some("│"))
-            .thumb_symbol("┃"),
+            .track_style(theme.dim())
+            // Bold *and* the accent hue, because a thumb that only differs in
+            // weight is easy to miss against a border made of the same stroke.
+            // The accent is chosen per theme, so this stays visible on a light
+            // terminal as well as a dark one.
+            .thumb_symbol("┃")
+            .thumb_style(Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
         bar,
         &mut ScrollbarState::new(total - rows).position(offset),
     );
+}
+
+/// Marks the edges of a pane whose list runs past them.
+///
+/// A scrollbar says how much there is; this says which way it goes, in the place
+/// you are already looking when a list appears to stop. Drawn into the border
+/// rather than taking a row, so nothing is displaced by it.
+///
+/// Only where content actually continues: a mark on both edges of a list you are
+/// in the middle of is right, and a mark below the last row would be a lie.
+pub fn overflow_marks(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, offset: usize, rows: usize, total: usize) {
+    const MARK: &str = "···";
+
+    if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width < 8 {
+        return;
+    }
+
+    let x = area.x + (area.width - MARK.chars().count() as u16) / 2;
+    let style = Style::default().fg(theme.accent).add_modifier(Modifier::BOLD);
+
+    let mut edges: Vec<u16> = Vec::new();
+    if offset > 0 {
+        edges.push(area.y);
+    }
+    if offset + rows < total {
+        edges.push(area.y + area.height - 1);
+    }
+
+    for y in edges {
+        for (index, character) in MARK.chars().enumerate() {
+            frame.buffer_mut()[(x + index as u16, y)].set_symbol(&character.to_string()).set_style(style);
+        }
+    }
 }
 
 /// Rectangle inset by the border, for panes that place their own content.

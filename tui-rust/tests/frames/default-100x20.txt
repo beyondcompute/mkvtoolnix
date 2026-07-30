@@ -9,10 +9,10 @@
 │   cp    type       codec          lang def force name              ││You can change              │
 │────────────────────────────────────────────────────────────────────││Language     und            │
 │⋮  ✓   ▣ video      AVC/H.264/MPE… und  ✓                           ││Name                        │
-│⋮  ✓   ▣   ↳video   AVC/H.264/MPE… und                              ││Copy         yes            │
-│⋮  ✓   ♪ audio      AC-3           en   ✓         Surround          ││Default      yes            │
-│⋮  ✓   ♪ audio      AC-3           en             Stereo            ││Forced       no             │
-│⋮      ♪ audio      AC-3           en             Director's commen…││Enabled      yes            │
+│⋮  ✓   ▣   ↳video   AVC/H.264/MPE… und                              ││Copy         ✓              │
+│⋮  ✓   ♪ audio      AC-3           en   ✓         Surround          ││Default      ✓              │
+│⋮  ✓   ♪ audio      AC-3           en             Stereo            ││Forced       -              │
+│⋮      ♪ audio      AC-3           en             Director's commen…││Enabled      ✓              │
 │⋮  ✓   ¶ subtitles  SubRip/SRT     en                               ││                            │
 │⋮  ✓   ¶ subtitles  SubRip/SRT     de       ✓     Forced            ││From the file               │
 │   ✓   § chapters                                                   ││Type         ▣ video        │

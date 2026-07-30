@@ -177,5 +177,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     }
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
-    super::scrollbar(frame, view.layout, area, view.layout.tracks_header.height(), offset, rows, total);
+    super::scrollbar(frame, view.layout, view.theme, area, view.layout.tracks_header.height(), offset, rows, total);
+    super::overflow_marks(frame, view.layout, view.theme, area, offset, rows, total);
 }
