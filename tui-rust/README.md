@@ -141,24 +141,33 @@ the entire suite — verified by trying it. It is defence against a future that
 pipelines requests and against a server bug, and what *is* tested is that the
 reader reports the id it actually saw, so a mismatch is detectable at all.
 
-## The theme is guessed, and the guess is usually wrong
+## The theme is asked for, not guessed
 
-`theme::detect` reads `COLORFGBG`, which is a urxvt convention that a handful of
-terminals copied. **Terminal.app and iTerm2 do not set it**, so both fall through
-to the dark theme no matter what the screen actually looks like — which went
-unnoticed for a long stretch of design work, during which every colour was being
-judged against a theme the user was not in.
+`theme::detected` tries three things in order, and reports which one answered:
 
-Until that is fixed, say so explicitly:
+1. `MTXTUI_THEME=light` or `--theme light`, if set.
+2. **OSC 11** — `\x1b]11;?` — which asks the terminal what colour its background
+   actually is. Answered by essentially everything modern.
+3. `COLORFGBG`, a urxvt convention that a handful of terminals copied.
+   Terminal.app and iTerm2 do not set it.
 
-```
-mtx-tui --theme light        # or MTXTUI_THEME=light
-```
+`--theme-probe` prints the answer and the reason, so "why is it dark" needs no
+source reading.
 
-The real fix is OSC 11 — `\x1b]11;?` — which asks the terminal for its
-background colour and is answered by essentially everything modern. It needs a
-raw-mode read with a deadline, because a terminal that does not implement it
-replies with nothing at all rather than with an error.
+It was COLORFGBG alone for a long time, which meant Terminal.app and iTerm2
+silently got the dark theme whatever their background — through a stretch of
+design work where colours were being judged against a theme the user was not in.
+
+Three things make OSC 11 fiddly, and each is a way to get it wrong:
+
+- The reply arrives on **stdin**, so the terminal must be in raw mode or the line
+  discipline holds it until Enter and echoes it across the screen.
+- A terminal that does not implement OSC 11 replies with **nothing at all**
+  rather than refusing, so the read needs a deadline. A blocking read would hang
+  until the user pressed a key — and would then eat that keypress.
+- Components are **one to four hex digits** and terminals differ on which they
+  send. `rgb:f/f/f` and `rgb:ffff/ffff/ffff` are the same white; reading the
+  first as 15/65535 calls white black.
 
 ## Asked for, not built yet
 

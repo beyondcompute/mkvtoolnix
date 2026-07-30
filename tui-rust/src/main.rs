@@ -58,6 +58,10 @@ struct Options {
     /// screen actually looks like.
     #[arg(long)]
     theme: Option<String>,
+
+    /// Print which theme was chosen and what decided it, then exit.
+    #[arg(long)]
+    theme_probe: bool,
 }
 
 fn main() -> std::process::ExitCode {
@@ -98,6 +102,12 @@ fn main() -> std::process::ExitCode {
 
     if options.preview {
         println!("{}", preview::render_to_text(&preview::sample_state(), &Layout::default(), width, height));
+        return std::process::ExitCode::SUCCESS;
+    }
+
+    if options.theme_probe {
+        let (reason, mode) = theme::detected();
+        println!("theme: {mode:?}\nfrom:  {reason}");
         return std::process::ExitCode::SUCCESS;
     }
 

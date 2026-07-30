@@ -151,6 +151,106 @@ impl Theme {
 /// Dark is the default because it is what most terminals ship as, and because
 /// being wrong there is the milder failure: the dark theme on a light terminal
 /// is drab, whereas the light theme on a dark one is glaring.
+/// Asks the terminal what colour its background is, and works out which theme
+/// that means.
+///
+/// This is the detection that works. COLORFGBG below is a urxvt convention that
+/// a handful of terminals copied and Terminal.app and iTerm2 do not; OSC 11 is
+/// answered by essentially everything modern, and answers with the actual
+/// colour rather than a palette index.
+///
+/// Three things make it fiddly, and all three are why it lives apart from
+/// `detect`:
+///
+/// * The reply arrives on stdin, so the terminal has to be in raw mode or the
+///   line discipline holds it until Enter and echoes it onto the screen.
+/// * A terminal that does not implement OSC 11 says *nothing at all* rather
+///   than refusing, so the read needs a deadline. A blocking read would hang
+///   until the user pressed a key -- and would then eat that keypress.
+/// * It is I/O, and `detect` is called from tests.
+#[cfg(unix)]
+pub fn query_background() -> Option<Mode> {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+
+    let mut terminal = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
+
+    // Raw mode for the duration, so the reply is readable rather than buffered
+    // into a line nobody will complete.
+    crossterm::terminal::enable_raw_mode().ok()?;
+    let outcome = (|| {
+        terminal.write_all(b"\x1b]11;?\x07").ok()?;
+        terminal.flush().ok()?;
+
+        let fd = terminal.as_raw_fd();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
+        let mut reply = Vec::new();
+
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+
+            let mut poller = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            // SAFETY: one initialised pollfd, and a count that matches it.
+            let ready = unsafe { libc::poll(&mut poller, 1, left.as_millis() as libc::c_int) };
+            if ready <= 0 {
+                return None;
+            }
+
+            let mut chunk = [0u8; 64];
+            match terminal.read(&mut chunk) {
+                Ok(0) | Err(_) => return None,
+                Ok(read) => reply.extend_from_slice(&chunk[..read]),
+            }
+
+            // BEL or ST ends it, depending on the terminal.
+            if reply.contains(&0x07) || reply.windows(2).any(|pair| pair == [0x1b, b'\\']) {
+                return parse_background(&String::from_utf8_lossy(&reply));
+            }
+        }
+    })();
+    let _ = crossterm::terminal::disable_raw_mode();
+
+    outcome
+}
+
+#[cfg(not(unix))]
+pub fn query_background() -> Option<Mode> {
+    None
+}
+
+/// Reads "\x1b]11;rgb:1c1c/1c1c/1c1c" and decides light or dark.
+///
+/// Components are one to four hex digits wide and terminals differ on which
+/// they send, so each is scaled by its own width rather than assumed to be two
+/// bytes -- "rgb:f/f/f" and "rgb:ffff/ffff/ffff" are the same white.
+pub fn parse_background(reply: &str) -> Option<Mode> {
+    let body = reply.split("rgb:").nth(1)?;
+    let mut components = body.split('/').map(str::trim);
+
+    let mut channel = || -> Option<f64> {
+        let digits: String = components.next()?.chars().take_while(char::is_ascii_hexdigit).collect();
+        if digits.is_empty() {
+            return None;
+        }
+
+        let value = u32::from_str_radix(&digits, 16).ok()? as f64;
+        let full = (16u64.pow(digits.len() as u32) - 1) as f64;
+        Some(value / full)
+    };
+
+    let (red, green, blue) = (channel()?, channel()?, channel()?);
+
+    // Relative luminance, the sRGB weights. A mid grey lands near 0.5 and could
+    // go either way; erring towards dark keeps the previous behaviour for the
+    // ambiguous case rather than flipping it.
+    let luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+
+    Some(if luminance > 0.5 { Mode::Light } else { Mode::Dark })
+}
+
 /// The theme to use, from an explicit choice if there is one and a guess if not.
 ///
 /// The guess is bad and cannot be made good from inside this function. COLORFGBG
@@ -164,27 +264,34 @@ impl Theme {
 /// nothing at all. Until that exists, an explicit choice is what makes the app
 /// usable on a light terminal: MTXTUI_THEME=light, or --theme light.
 pub fn detect() -> Mode {
+    detected().1
+}
+
+/// The same, with the reason. For `--theme-probe`, so "why is it dark" is
+/// answerable without reading this file.
+pub fn detected() -> (&'static str, Mode) {
     if let Ok(chosen) = std::env::var("MTXTUI_THEME") {
         if let Some(mode) = Mode::parse(&chosen) {
-            return mode;
+            return ("MTXTUI_THEME", mode);
         }
+    }
+
+    // Before COLORFGBG, because it asks rather than guesses.
+    if let Some(mode) = query_background() {
+        return ("the terminal's own background (OSC 11)", mode);
     }
 
     // "foreground;background", where the background is an ANSI colour number.
     // 0-6 and 8 are dark; 7 and 9-15 are light.
     let Ok(value) = std::env::var("COLORFGBG") else {
-        return Mode::Dark;
+        return ("nothing -- neither the terminal nor the environment said", Mode::Dark);
     };
 
     let Some(background) = value.rsplit(';').next().and_then(|n| n.parse::<u8>().ok()) else {
-        return Mode::Dark;
+        return ("COLORFGBG, which did not parse", Mode::Dark);
     };
 
-    if is_light(background) {
-        Mode::Light
-    } else {
-        Mode::Dark
-    }
+    ("COLORFGBG", if is_light(background) { Mode::Light } else { Mode::Dark })
 }
 
 impl Mode {
@@ -209,6 +316,41 @@ fn is_light(background: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_background_colour_becomes_a_theme() {
+        // What the terminals actually send.
+        assert_eq!(parse_background("\x1b]11;rgb:ffff/ffff/ffff\x07"), Some(Mode::Light), "white");
+        assert_eq!(parse_background("\x1b]11;rgb:0000/0000/0000\x1b\\"), Some(Mode::Dark), "black");
+        assert_eq!(parse_background("\x1b]11;rgb:1c1c/1c1c/1c1c\x07"), Some(Mode::Dark), "a dark grey");
+        assert_eq!(parse_background("\x1b]11;rgb:fdfd/f6f6/e3e3\x07"), Some(Mode::Light), "solarized light");
+        assert_eq!(parse_background("\x1b]11;rgb:0000/2b2b/3636\x07"), Some(Mode::Dark), "solarized dark");
+
+        // Green is most of luminance and blue is almost none, so neither a
+        // bright blue nor a dark green may be judged by brightness alone.
+        assert_eq!(parse_background("\x1b]11;rgb:0000/0000/ffff\x07"), Some(Mode::Dark), "pure blue is dark");
+        assert_eq!(parse_background("\x1b]11;rgb:0000/ffff/0000\x07"), Some(Mode::Light), "pure green is light");
+    }
+
+    #[test]
+    fn components_are_scaled_by_their_own_width() {
+        // Terminals differ on how many hex digits they send, and "f" and "ffff"
+        // are the same white. Reading both as 15/65535 would call white black.
+        for digits in ["f", "ff", "fff", "ffff"] {
+            let reply = format!("\x1b]11;rgb:{digits}/{digits}/{digits}\x07");
+            assert_eq!(parse_background(&reply), Some(Mode::Light), "{digits} should be white");
+        }
+    }
+
+    #[test]
+    fn a_reply_that_is_not_one_is_no_answer() {
+        // Nothing, or something else entirely: better to fall through to the
+        // next source than to invent a theme from noise.
+        assert_eq!(parse_background(""), None);
+        assert_eq!(parse_background("\x1b]11;?\x07"), None, "our own question echoed back");
+        assert_eq!(parse_background("\x1b]11;rgb:zz/zz/zz\x07"), None);
+        assert_eq!(parse_background("\x1b]11;rgb:ffff/ffff\x07"), None, "two components is not a colour");
+    }
 
     #[test]
     fn an_explicit_theme_beats_the_guess() {
