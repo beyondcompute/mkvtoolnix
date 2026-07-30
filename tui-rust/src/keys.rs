@@ -32,10 +32,13 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 
 /// The default keymap.
 ///
-/// Arrows move and cross between panes at an edge; `<` and `>` reorder; f and t
-/// jump straight to a pane. Every binding here avoids modifiers, because
-/// measurement showed a terminal can strip, steal or mangle each of them -- see
-/// the comment on the reorder binding.
+/// Arrows move and cross between panes at an edge; shift+K and shift+J reorder;
+/// f and t jump straight to a pane.
+///
+/// No binding depends on a modifier surviving *on an arrow key*: measurement with
+/// --keys on Terminal.app showed shift stripped, ctrl taken by the system, and
+/// alt decomposed into the literal bytes of its own escape sequence. Shift on a
+/// letter is delivered normally.
 pub fn default_keymap() -> Vec<Binding> {
     vec![
         plain(KeyCode::Up, Action::Up, Some("↑↓")),
@@ -71,9 +74,21 @@ pub fn default_keymap() -> Vec<Binding> {
         // normally; it is only shift+arrow that gets stripped. This is a default
         // rather than a decision -- the table is data, and the keymap becomes
         // configurable with the layout config.
-        // Unbound. Angle brackets were wrong: horizontal glyphs for vertical
-        // motion. See the note above -- the arrows are the right keys, and what
-        // is actually missing is a way to say "move the row, not the cursor".
+        // Reorder: shift+K up, shift+J down.
+        //
+        // Bound for both SHIFT and no modifier. A capital arrives as Char('J')
+        // and terminals differ on whether they also report the SHIFT flag --
+        // Terminal.app does, as --keys showed with Char('A') modifiers SHIFT --
+        // and the matcher below is exact, so binding only one form would leave
+        // the key dead on the other kind of terminal.
+        //
+        // J and K are safe from the phantom-keypress problem that rules out
+        // brackets and A-D: those are final bytes of arrow escape sequences,
+        // which a mangled alt+arrow emits as literal characters. J and K are not.
+        with(KeyModifiers::SHIFT, KeyCode::Char('K'), Action::MoveUp, Some("shift+K/J")),
+        with(KeyModifiers::SHIFT, KeyCode::Char('J'), Action::MoveDown, None),
+        plain(KeyCode::Char('K'), Action::MoveUp, None),
+        plain(KeyCode::Char('J'), Action::MoveDown, None),
 
         // Jump straight to a pane. Stepping there with arrows already works, so
         // these are for going directly, and a letter cannot be intercepted.
@@ -157,12 +172,36 @@ mod tests {
     }
 
     #[test]
-    fn reordering_is_not_bound_to_a_horizontal_glyph() {
+    fn reordering_works_whether_or_not_shift_is_reported() {
+        // A capital arrives as Char('J'); whether the SHIFT flag comes with it
+        // varies by terminal, and the matcher is exact. Both forms are bound, or
+        // the key would be dead on half of them.
         let keymap = default_keymap();
 
-        // Nothing yet: the binding is an open question, and a wrong one in
-        // place is worse than none.
-        assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('<'), KeyModifiers::NONE)), None);
+        for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+            assert_eq!(
+                action_for(&keymap, KeyEvent::new(KeyCode::Char('K'), modifiers)),
+                Some(Action::MoveUp),
+                "shift+K should reorder upwards with modifiers {modifiers:?}"
+            );
+            assert_eq!(
+                action_for(&keymap, KeyEvent::new(KeyCode::Char('J'), modifiers)),
+                Some(Action::MoveDown)
+            );
+        }
+    }
+
+    #[test]
+    fn lowercase_j_and_k_do_nothing() {
+        // Only the shifted pair reorders. Plain j and k are not navigation here.
+        let keymap = default_keymap();
+
+        for character in ['j', 'k'] {
+            assert_eq!(
+                action_for(&keymap, KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE)),
+                None
+            );
+        }
     }
 
     #[test]

@@ -15,4 +15,4 @@ Show.S01E01.part1.mkv                                                           
                                                                       Detail     1920x1080
 
 
- ↑↓ move  tab cycle  f/t files  space copy  enter edit  q quit  → Show.S01E01.mkv
+ ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv

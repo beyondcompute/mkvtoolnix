@@ -11,4 +11,4 @@
 ╭ Properties ──────────────────────────────────────────────────────────────────╮
 │Type       video                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- ↑↓ move  tab cycle  f/t files  space copy  enter edit  q quit  → ….S01E01.mkv
+ ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  q quit
