@@ -15,6 +15,10 @@ use super::{elide_start, style, View};
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let line = match &view.message {
+        // The one place an absolute foreground is defensible: a yellow
+        // background is light in every palette, so black on it reads on either
+        // theme. Reversing would be theme-safe too but would lose the yellow,
+        // which is what makes a message look like a message.
         Some(message) => Line::from(Span::styled(
             format!(" {message}"),
             Style::default().fg(Color::Black).bg(Color::Yellow),

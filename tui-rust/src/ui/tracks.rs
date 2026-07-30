@@ -1,7 +1,7 @@
 //! The track table — the surface you live in.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -140,7 +140,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 }
 
                 if *column == Column::Grip {
-                    cell_style = cell_style.fg(Color::DarkGray);
+                    cell_style = cell_style.add_modifier(Modifier::DIM);
                 }
                 spans.push(Span::styled(cell.clone(), cell_style));
                 if position + 1 < cells.len() {

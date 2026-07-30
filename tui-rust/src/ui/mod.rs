@@ -93,7 +93,7 @@ pub fn titled_block(layout: &Layout, title: &str, focused: bool) -> Block<'stati
                 .border_style(if focused {
                     Style::default().fg(Color::Cyan)
                 } else {
-                    Style::default().fg(Color::DarkGray)
+                    style::dim()
                 })
                 .title(Span::styled(
                     title,
@@ -195,7 +195,8 @@ pub fn colour_for_kind(kind: &str) -> Color {
         "subtitles" => Color::Yellow,
         "chapters" | "tags" | "global-tags" => Color::Blue,
         "attachment" => Color::Green,
-        _ => Color::Gray,
+        // Unknown type: the terminal's own foreground rather than a fixed grey.
+        _ => Color::Reset,
     }
 }
 
