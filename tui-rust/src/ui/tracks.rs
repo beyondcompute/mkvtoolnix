@@ -51,10 +51,27 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         })
         .collect();
 
-    lines.push(Line::from(Span::styled(
-        header.join(" "),
-        style::dim().add_modifier(Modifier::UNDERLINED),
-    )));
+    // Editability is marked in the caption, not in the cells. Marking every
+    // read-only cell meant washing out most of the table to say something that
+    // is the same for a whole column and learned after one session; marking the
+    // caption says it once, costs nothing per row, and leaves the values at full
+    // strength.
+    let mut header_spans: Vec<Span> = Vec::new();
+    for (position, ((column, _), title)) in shown.iter().zip(header.iter()).enumerate() {
+        header_spans.push(Span::styled(
+            title.clone(),
+            if column.is_editable() {
+                // Underlined: this column's cells can be edited.
+                style::dim().add_modifier(Modifier::UNDERLINED)
+            } else {
+                style::dim()
+            },
+        ));
+        if position + 1 < header.len() {
+            header_spans.push(Span::raw(" "));
+        }
+    }
+    lines.push(Line::from(header_spans));
 
     for (index, track) in view.state.tracks.iter().enumerate() {
         let selected = view.selected.contains(&track.id);
@@ -91,8 +108,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     Column::Forced => tick(track.forced),
                     Column::Enabled => tick(track.enabled),
                     Column::Detail => track.detail(),
-                    // Right-aligned: sizes are compared with each other.
-                    Column::Size => format!("{:>width$}", track.human_size(), width = *width as usize),
+                    // Left, like every other column. Right-aligning was meant to
+                    // line the numbers up, but the unit suffix defeats it: "1 B"
+                    // and "562 KB" flushed right put the B under the K, so
+                    // nothing aligns and the column just looks unlike its
+                    // neighbours.
+                    Column::Size => track.human_size(),
                     Column::Name => track.name.clone(),
                 };
                 fit(&value, *width as usize)

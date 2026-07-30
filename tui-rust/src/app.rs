@@ -12,43 +12,101 @@
 use crate::model::State;
 use crate::ui::Focus;
 
-/// Everything the keyboard can ask for. A closed list, so the keymap and the
-/// hint bar are both derived from one place rather than kept in step by hand.
+/// Up or down. Modelled as data rather than as two unrelated variants, because
+/// almost everything here comes in a pair and the pairing is a fact about the
+/// domain, not a coincidence of naming.
+///
+/// The version with `MoveUp` and `MoveDown` as separate variants let a hint
+/// label one of them and silently ignore the other, and that is exactly what
+/// happened: "reorder" greyed out on the first track because availability was
+/// read from the up direction alone. With the direction inside the action there
+/// is no first direction to accidentally privilege.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
+pub enum Direction {
     Up,
     Down,
-    /// Jump straight to a pane by name, rather than stepping towards it.
-    FocusFiles,
-    FocusTracks,
-    NextPane,
-    PreviousPane,
-    /// Reorder the track under the cursor.
-    MoveUp,
-    MoveDown,
+}
+
+impl Direction {
+    /// +1 or -1, for arithmetic on an index.
+    pub fn delta(self) -> i32 {
+        match self {
+            Self::Up => -1,
+            Self::Down => 1,
+        }
+    }
+
+    pub const BOTH: [Direction; 2] = [Direction::Up, Direction::Down];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pane {
+    Files,
+    Tracks,
+}
+
+/// Everything the keyboard can ask for.
+///
+/// A closed list, so the keymap and the hint bar are both derived from one place
+/// rather than kept in step by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Move the cursor, crossing into the neighbouring pane at an edge.
+    MoveCursor(Direction),
+    /// Move the *track* under the cursor.
+    ReorderTrack(Direction),
+    /// Step to the next or previous pane.
+    CyclePane(Direction),
+    /// Jump straight to a named pane.
+    Focus(Pane),
     ToggleCopy,
     Edit,
     Quit,
 }
 
 impl Action {
-    /// What the hint bar calls it.
+    /// What the hint bar calls it. Directional actions share a label, which is
+    /// what makes one hint able to cover both.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Up | Self::Down => "move",
-            Self::FocusFiles => "files",
-            Self::FocusTracks => "tracks",
-            Self::NextPane | Self::PreviousPane => "cycle",
-            Self::MoveUp | Self::MoveDown => "reorder",
+            Self::MoveCursor(_) => "move",
+            Self::ReorderTrack(_) => "reorder",
+            Self::CyclePane(_) => "cycle",
+            Self::Focus(Pane::Files) => "files",
+            Self::Focus(Pane::Tracks) => "tracks",
             Self::ToggleCopy => "copy",
             Self::Edit => "edit",
             Self::Quit => "quit",
+        }
+    }
+
+    /// The same action in the other direction, if it has one.
+    ///
+    /// This is what a hint uses to cover its pair without needing to know which
+    /// actions are pairs -- the action itself says.
+    pub fn counterpart(self) -> Option<Action> {
+        let flip = |direction: Direction| match direction {
+            Direction::Up => Direction::Down,
+            Direction::Down => Direction::Up,
+        };
+
+        match self {
+            Self::MoveCursor(d) => Some(Self::MoveCursor(flip(d))),
+            Self::ReorderTrack(d) => Some(Self::ReorderTrack(flip(d))),
+            Self::CyclePane(d) => Some(Self::CyclePane(flip(d))),
+            Self::Focus(Pane::Files) => Some(Self::Focus(Pane::Tracks)),
+            Self::Focus(Pane::Tracks) => Some(Self::Focus(Pane::Files)),
+            Self::ToggleCopy | Self::Edit | Self::Quit => None,
         }
     }
 }
 
 /// A request the core has to answer. Returned rather than performed, so that
 /// navigation stays pure and testable and every RPC happens in one place.
+///
+/// `must_use` because dropping one silently means the user pressed a key and
+/// nothing happened.
+#[must_use]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     SetCopy { track: String, copy: bool },
@@ -62,6 +120,25 @@ pub struct App {
     pub file_cursor: usize,
     pub message: Option<String>,
     pub running: bool,
+}
+
+/// What an action would do, worked out without doing it.
+///
+/// This exists so that "is this key available" and "what does this key do" are
+/// the *same computation*. They used to be two functions that could disagree,
+/// and they did: a hint dimmed while the key it described worked fine. Anything
+/// derived from `Effect::Nothing` is now correct by construction rather than by
+/// two implementations agreeing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// The action would change nothing. The hint bar dims on exactly this.
+    Nothing,
+    /// Purely local: move the cursor, change focus.
+    Local,
+    /// The core has to be told, and its answer adopted.
+    Ask(Request),
+    /// Stop.
+    Stop,
 }
 
 impl App {
@@ -83,153 +160,145 @@ impl App {
         self.state.tracks.get(self.track_cursor)
     }
 
-    /// Whether an action would do anything right now. The hint bar dims what it
-    /// cannot do, so the keys on offer are always the keys that work — a hint
-    /// that silently does nothing is worse than no hint.
+    /// Whether an action would do anything right now.
+    ///
+    /// Derived from [`Self::effect_of`] rather than computed separately, which is
+    /// the point: a hint cannot claim something the key will not do.
     pub fn is_available(&self, action: Action) -> bool {
-        match action {
-            Action::Quit | Action::NextPane | Action::PreviousPane => true,
-
-            Action::FocusFiles => !self.state.files.is_empty(),
-            Action::FocusTracks => !self.state.tracks.is_empty(),
-
-            Action::Up => match self.focus {
-                // Never a dead end: at the top of the tracks the cursor crosses
-                // into the file list.
-                Focus::Tracks => self.track_cursor > 0 || !self.state.files.is_empty(),
-                Focus::Files => self.file_cursor > 0,
-            },
-
-            Action::Down => match self.focus {
-                Focus::Files => !self.state.files.is_empty() || !self.state.tracks.is_empty(),
-                Focus::Tracks => self.track_cursor + 1 < self.state.tracks.len(),
-            },
-
-            Action::ToggleCopy | Action::Edit => self.focus == Focus::Tracks && self.current_track().is_some(),
-
-            Action::MoveUp => self.can_reorder() && self.track_cursor > 0,
-            Action::MoveDown => self.can_reorder() && self.track_cursor + 1 < self.state.tracks.len(),
-        }
+        self.effect_of(action) != Effect::Nothing
     }
 
     /// Reordering only means something for tracks that have a position in the
     /// track order. Chapters, tags and attachments do not.
     ///
     /// This is the one place a track *type* is interpreted on this side, and it
-    /// is a presentation decision — whether to offer the key — not a merge rule.
-    /// The core is still the authority: it declines the move regardless of what
-    /// the hint bar showed.
-    fn can_reorder(&self) -> bool {
-        self.focus == Focus::Tracks
-            && self
-                .current_track()
-                .is_some_and(|track| matches!(track.kind.as_str(), "video" | "audio" | "subtitles" | "buttons"))
+    /// is a presentation decision -- whether to offer the key -- not a merge
+    /// rule. The core is still the authority: it declines the move regardless of
+    /// what the hint bar showed.
+    fn track_has_a_position(&self) -> bool {
+        self.current_track()
+            .is_some_and(|track| matches!(track.kind.as_str(), "video" | "audio" | "subtitles" | "buttons"))
+    }
+
+    /// Where the cursor would land, or nothing if it cannot move.
+    fn cursor_destination(&self, direction: Direction) -> Option<(Focus, usize)> {
+        match (self.focus, direction) {
+            // Up from the first track crosses into the files, landing on the
+            // nearest row -- the last one.
+            (Focus::Tracks, Direction::Up) if self.track_cursor == 0 => {
+                (!self.state.files.is_empty()).then(|| (Focus::Files, self.state.files.len() - 1))
+            }
+            (Focus::Tracks, Direction::Up) => Some((Focus::Tracks, self.track_cursor - 1)),
+
+            (Focus::Tracks, Direction::Down) => (self.track_cursor + 1 < self.state.tracks.len())
+                .then(|| (Focus::Tracks, self.track_cursor + 1)),
+
+            // Down from the last file crosses into the tracks, landing first.
+            (Focus::Files, Direction::Down) if self.file_cursor + 1 >= self.state.files.len() => {
+                (!self.state.tracks.is_empty()).then_some((Focus::Tracks, 0))
+            }
+            (Focus::Files, Direction::Down) => Some((Focus::Files, self.file_cursor + 1)),
+
+            (Focus::Files, Direction::Up) => {
+                (self.file_cursor > 0).then(|| (Focus::Files, self.file_cursor - 1))
+            }
+        }
+    }
+
+    /// What `action` would do. Pure.
+    pub fn effect_of(&self, action: Action) -> Effect {
+        match action {
+            Action::Quit => Effect::Stop,
+
+            Action::CyclePane(_) => Effect::Local,
+
+            Action::Focus(Pane::Files) => {
+                if self.state.files.is_empty() { Effect::Nothing } else { Effect::Local }
+            }
+            Action::Focus(Pane::Tracks) => {
+                if self.state.tracks.is_empty() { Effect::Nothing } else { Effect::Local }
+            }
+
+            Action::MoveCursor(direction) => match self.cursor_destination(direction) {
+                Some(_) => Effect::Local,
+                None => Effect::Nothing,
+            },
+
+            Action::ToggleCopy => match (self.focus, self.current_track()) {
+                (Focus::Tracks, Some(track)) => Effect::Ask(Request::SetCopy {
+                    track: track.id.clone(),
+                    copy: !track.copy,
+                }),
+                _ => Effect::Nothing,
+            },
+
+            Action::Edit => {
+                if self.focus == Focus::Tracks && self.current_track().is_some() {
+                    Effect::Local
+                } else {
+                    Effect::Nothing
+                }
+            }
+
+            Action::ReorderTrack(direction) => {
+                if self.focus != Focus::Tracks || !self.track_has_a_position() {
+                    return Effect::Nothing;
+                }
+
+                let room = match direction {
+                    Direction::Up => self.track_cursor > 0,
+                    Direction::Down => self.track_cursor + 1 < self.state.tracks.len(),
+                };
+
+                match (room, self.current_track()) {
+                    (true, Some(track)) => Effect::Ask(Request::MoveTracks {
+                        tracks: vec![track.id.clone()],
+                        up: direction == Direction::Up,
+                    }),
+                    _ => Effect::Nothing,
+                }
+            }
+        }
     }
 
     /// Applies an action. Returns a request when the core has to be told.
     pub fn act(&mut self, action: Action) -> Option<Request> {
         self.message = None;
 
-        match action {
-            Action::Quit => {
+        match self.effect_of(action) {
+            Effect::Nothing => None,
+
+            Effect::Stop => {
                 self.running = false;
                 None
             }
 
-            Action::NextPane => {
-                self.focus = if self.focus == Focus::Tracks { Focus::Files } else { Focus::Tracks };
-                None
-            }
-            Action::PreviousPane => {
-                self.focus = if self.focus == Focus::Files { Focus::Tracks } else { Focus::Files };
-                None
-            }
+            Effect::Ask(request) => Some(request),
 
-            Action::FocusFiles => {
-                if !self.state.files.is_empty() {
-                    self.focus = Focus::Files;
-                }
-                None
-            }
-            Action::FocusTracks => {
-                if !self.state.tracks.is_empty() {
-                    self.focus = Focus::Tracks;
-                }
-                None
-            }
-
-            Action::Up => {
-                self.move_cursor(-1);
-                None
-            }
-            Action::Down => {
-                self.move_cursor(1);
-                None
-            }
-
-            Action::ToggleCopy => self.current_track().map(|track| Request::SetCopy {
-                track: track.id.clone(),
-                copy: !track.copy,
-            }),
-
-            Action::MoveUp | Action::MoveDown => {
-                let up = action == Action::MoveUp;
-                self.current_track().map(|track| Request::MoveTracks {
-                    tracks: vec![track.id.clone()],
-                    up,
-                })
-            }
-
-            Action::Edit => {
-                self.message = Some("editing arrives with M2".to_owned());
-                None
-            }
-        }
-    }
-
-    /// Moves the cursor, crossing into the neighbouring pane at an edge.
-    ///
-    /// Crossing rather than stopping: a cursor that sticks at the top of a list
-    /// makes you reach for a different key to get out of it, and the arrow key
-    /// you are already holding is the obvious way. Coming *into* a pane the
-    /// cursor lands on the nearest row -- the last when arriving from below,
-    /// the first when arriving from above -- so movement stays continuous.
-    fn move_cursor(&mut self, delta: i32) {
-        match self.focus {
-            Focus::Tracks => {
-                let last = self.state.tracks.len().saturating_sub(1);
-
-                if delta < 0 && self.track_cursor == 0 {
-                    if !self.state.files.is_empty() {
-                        self.focus = Focus::Files;
-                        self.file_cursor = self.state.files.len() - 1;
+            Effect::Local => {
+                match action {
+                    Action::MoveCursor(direction) => {
+                        if let Some((focus, index)) = self.cursor_destination(direction) {
+                            self.focus = focus;
+                            match focus {
+                                Focus::Tracks => self.track_cursor = index,
+                                Focus::Files => self.file_cursor = index,
+                            }
+                        }
                     }
-                    return;
-                }
 
-                if delta > 0 && self.track_cursor >= last {
-                    return; // the bottom of the last pane: nowhere to go
-                }
-
-                self.track_cursor = (self.track_cursor as i32 + delta).clamp(0, last as i32) as usize;
-            }
-
-            Focus::Files => {
-                let last = self.state.files.len().saturating_sub(1);
-
-                if delta > 0 && self.file_cursor >= last {
-                    if !self.state.tracks.is_empty() {
-                        self.focus = Focus::Tracks;
-                        self.track_cursor = 0;
+                    Action::CyclePane(_) => {
+                        self.focus = if self.focus == Focus::Tracks { Focus::Files } else { Focus::Tracks };
                     }
-                    return;
-                }
 
-                if delta < 0 && self.file_cursor == 0 {
-                    return; // the top of the first pane
-                }
+                    Action::Focus(Pane::Files) => self.focus = Focus::Files,
+                    Action::Focus(Pane::Tracks) => self.focus = Focus::Tracks,
 
-                self.file_cursor = (self.file_cursor as i32 + delta).clamp(0, last as i32) as usize;
+                    Action::Edit => self.message = Some("editing arrives with M2".to_owned()),
+
+                    _ => {}
+                }
+                None
             }
         }
     }
@@ -289,11 +358,11 @@ mod tests {
     fn arrows_move_within_the_track_list() {
         let mut app = app_with(1, &["video", "audio", "subtitles"]);
 
-        app.act(Action::Down);
+        app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.track_cursor, 1);
-        app.act(Action::Down);
+        app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.track_cursor, 2);
-        app.act(Action::Up);
+        app.act(Action::MoveCursor(Direction::Up));
         assert_eq!(app.track_cursor, 1);
     }
 
@@ -304,11 +373,11 @@ mod tests {
         let mut app = app_with(2, &["video", "audio"]);
         assert_eq!(app.focus, Focus::Tracks);
 
-        app.act(Action::Up); // at the top of the tracks
+        app.act(Action::MoveCursor(Direction::Up)); // at the top of the tracks
         assert_eq!(app.focus, Focus::Files, "should have crossed into the files");
         assert_eq!(app.file_cursor, 1, "and landed on the nearest row, the last one");
 
-        app.act(Action::Down);
+        app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.focus, Focus::Tracks, "and back again");
         assert_eq!(app.track_cursor, 0, "landing on the nearest row, the first");
     }
@@ -320,13 +389,13 @@ mod tests {
         let mut app = app_with(1, &["video", "audio"]);
         app.track_cursor = 1;
 
-        app.act(Action::Down);
+        app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.track_cursor, 1, "the bottom should stay put");
         assert_eq!(app.focus, Focus::Tracks);
 
         app.focus = Focus::Files;
         app.file_cursor = 0;
-        app.act(Action::Up);
+        app.act(Action::MoveCursor(Direction::Up));
         assert_eq!(app.focus, Focus::Files, "the top should stay put");
     }
 
@@ -335,12 +404,12 @@ mod tests {
         let mut app = app_with(0, &["video", "audio"]);
 
         // No files, so there is nowhere above the first track.
-        assert!(!app.is_available(Action::Up), "up should be dimmed with no files above");
-        assert!(app.is_available(Action::Down));
+        assert!(!app.is_available(Action::MoveCursor(Direction::Up)), "up should be dimmed with no files above");
+        assert!(app.is_available(Action::MoveCursor(Direction::Down)));
 
         app.track_cursor = 1;
-        assert!(app.is_available(Action::Up));
-        assert!(!app.is_available(Action::Down), "down should be dimmed at the last track");
+        assert!(app.is_available(Action::MoveCursor(Direction::Up)));
+        assert!(!app.is_available(Action::MoveCursor(Direction::Down)), "down should be dimmed at the last track");
     }
 
     #[test]
@@ -350,11 +419,11 @@ mod tests {
         let mut app = app_with(0, &["video", "chapters"]);
 
         app.track_cursor = 0;
-        assert!(app.is_available(Action::MoveDown), "a video track can be reordered");
+        assert!(app.is_available(Action::ReorderTrack(Direction::Down)), "a video track can be reordered");
 
         app.track_cursor = 1;
-        assert!(!app.is_available(Action::MoveUp), "a chapters track cannot");
-        assert!(!app.is_available(Action::MoveDown));
+        assert!(!app.is_available(Action::ReorderTrack(Direction::Up)), "a chapters track cannot");
+        assert!(!app.is_available(Action::ReorderTrack(Direction::Down)));
     }
 
     #[test]
@@ -406,17 +475,17 @@ mod tests {
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
 
         app.track_cursor = 0;
-        assert!(!app.is_available(Action::MoveUp), "nothing above the first row");
-        assert!(app.is_available(Action::MoveDown), "but it can still go down");
+        assert!(!app.is_available(Action::ReorderTrack(Direction::Up)), "nothing above the first row");
+        assert!(app.is_available(Action::ReorderTrack(Direction::Down)), "but it can still go down");
 
         app.track_cursor = 2;
-        assert!(app.is_available(Action::MoveUp));
-        assert!(!app.is_available(Action::MoveDown), "nothing below the last row");
+        assert!(app.is_available(Action::ReorderTrack(Direction::Up)));
+        assert!(!app.is_available(Action::ReorderTrack(Direction::Down)), "nothing below the last row");
 
         // Only a single reorderable track has neither direction available.
         let alone = app_with(0, &["video"]);
-        assert!(!alone.is_available(Action::MoveUp));
-        assert!(!alone.is_available(Action::MoveDown));
+        assert!(!alone.is_available(Action::ReorderTrack(Direction::Up)));
+        assert!(!alone.is_available(Action::ReorderTrack(Direction::Down)));
     }
 
     #[test]

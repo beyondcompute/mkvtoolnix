@@ -12,7 +12,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::app::Action;
+use crate::app::{Action, Direction, Pane};
 
 /// One binding. `hint` is what the status bar shows.
 pub struct Binding {
@@ -41,10 +41,10 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 /// letter is delivered normally.
 pub fn default_keymap() -> Vec<Binding> {
     vec![
-        plain(KeyCode::Up, Action::Up, Some("↑↓")),
-        plain(KeyCode::Down, Action::Down, None),
-        plain(KeyCode::Tab, Action::NextPane, Some("tab")),
-        plain(KeyCode::BackTab, Action::PreviousPane, None),
+        plain(KeyCode::Up, Action::MoveCursor(Direction::Up), Some("↑↓")),
+        plain(KeyCode::Down, Action::MoveCursor(Direction::Down), None),
+        plain(KeyCode::Tab, Action::CyclePane(Direction::Down), Some("tab")),
+        plain(KeyCode::BackTab, Action::CyclePane(Direction::Up), None),
 
         // Reorder, on unmodified punctuation.
         //
@@ -85,15 +85,15 @@ pub fn default_keymap() -> Vec<Binding> {
         // J and K are safe from the phantom-keypress problem that rules out
         // brackets and A-D: those are final bytes of arrow escape sequences,
         // which a mangled alt+arrow emits as literal characters. J and K are not.
-        with(KeyModifiers::SHIFT, KeyCode::Char('K'), Action::MoveUp, Some("shift+K/J")),
-        with(KeyModifiers::SHIFT, KeyCode::Char('J'), Action::MoveDown, None),
-        plain(KeyCode::Char('K'), Action::MoveUp, None),
-        plain(KeyCode::Char('J'), Action::MoveDown, None),
+        with(KeyModifiers::SHIFT, KeyCode::Char('K'), Action::ReorderTrack(Direction::Up), Some("shift+K/J")),
+        with(KeyModifiers::SHIFT, KeyCode::Char('J'), Action::ReorderTrack(Direction::Down), None),
+        plain(KeyCode::Char('K'), Action::ReorderTrack(Direction::Up), None),
+        plain(KeyCode::Char('J'), Action::ReorderTrack(Direction::Down), None),
 
         // Jump straight to a pane. Stepping there with arrows already works, so
         // these are for going directly, and a letter cannot be intercepted.
-        plain(KeyCode::Char('f'), Action::FocusFiles, Some("f/t")),
-        plain(KeyCode::Char('t'), Action::FocusTracks, None),
+        plain(KeyCode::Char('f'), Action::Focus(Pane::Files), Some("f/t")),
+        plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), None),
 
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
         plain(KeyCode::Enter, Action::Edit, Some("enter")),
@@ -124,31 +124,31 @@ pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
         .map(|binding| binding.action)
 }
 
-/// The bindings worth showing, in order, each with **every** action it labels.
+/// The bindings worth showing, in order, each with every action it labels.
 ///
-/// A hint covers the binding that carries it and every unhinted binding after it,
-/// which is how the table is written: `Up` carries "↑↓" and `Down` follows it
-/// unhinted, so both belong to that hint.
+/// A hint covers its own action and that action's counterpart, which the action
+/// type supplies: `ReorderTrack(Up)` knows its opposite is `ReorderTrack(Down)`.
+/// So a hint labelling a pair is available when either direction is, and the
+/// caller cannot accidentally ask about only one -- there is no "first" action
+/// in a pair to privilege, because the pair is one value with a direction inside
+/// it.
 ///
-/// The grouping is what makes dimming correct. Reading availability from the
-/// first action alone meant "shift+K/J reorder" greyed out on the first row --
-/// where up is impossible but down is perfectly fine -- and "↑↓ move" did the
-/// same. A hint labelling two directions is available when either works.
+/// The earlier shape, `(hint, Action)` with the directions as separate variants,
+/// is what let "reorder" grey out on the first track: up was impossible, down
+/// was fine, and the hint only knew about up.
 pub fn hints(keymap: &[Binding]) -> Vec<(&'static str, Vec<Action>)> {
-    let mut groups: Vec<(&'static str, Vec<Action>)> = Vec::new();
-
-    for binding in keymap {
-        match binding.hint {
-            Some(hint) => groups.push((hint, vec![binding.action])),
-            None => {
-                if let Some((_, actions)) = groups.last_mut() {
-                    actions.push(binding.action);
+    keymap
+        .iter()
+        .filter_map(|binding| {
+            binding.hint.map(|hint| {
+                let mut actions = vec![binding.action];
+                if let Some(counterpart) = binding.action.counterpart() {
+                    actions.push(counterpart);
                 }
-            }
-        }
-    }
-
-    groups
+                (hint, actions)
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -164,7 +164,7 @@ mod tests {
 
         assert_eq!(
             action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
-            Some(Action::Up)
+            Some(Action::MoveCursor(Direction::Up))
         );
         assert_eq!(
             action_for(&keymap, KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
@@ -199,12 +199,12 @@ mod tests {
         for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
             assert_eq!(
                 action_for(&keymap, KeyEvent::new(KeyCode::Char('K'), modifiers)),
-                Some(Action::MoveUp),
+                Some(Action::ReorderTrack(Direction::Up)),
                 "shift+K should reorder upwards with modifiers {modifiers:?}"
             );
             assert_eq!(
                 action_for(&keymap, KeyEvent::new(KeyCode::Char('J'), modifiers)),
-                Some(Action::MoveDown)
+                Some(Action::ReorderTrack(Direction::Down))
             );
         }
     }
@@ -268,9 +268,9 @@ mod tests {
         let hints = hints(&default_keymap());
 
         let reorder = hints.iter().find(|(hint, _)| hint.contains('K')).expect("a reorder hint");
-        assert!(reorder.1.contains(&Action::MoveUp) && reorder.1.contains(&Action::MoveDown));
+        assert!(reorder.1.contains(&Action::ReorderTrack(Direction::Up)) && reorder.1.contains(&Action::ReorderTrack(Direction::Down)));
 
         let movement = hints.iter().find(|(hint, _)| hint.contains('↑')).expect("a movement hint");
-        assert!(movement.1.contains(&Action::Up) && movement.1.contains(&Action::Down));
+        assert!(movement.1.contains(&Action::MoveCursor(Direction::Up)) && movement.1.contains(&Action::MoveCursor(Direction::Down)));
     }
 }
