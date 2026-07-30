@@ -145,11 +145,6 @@ pub fn fit(text: &str, width: usize) -> String {
     format!("{shortened}{}", " ".repeat(width.saturating_sub(length)))
 }
 
-/// A row that is a plain line of text, used by the simpler panes.
-pub fn plain_line(text: String, style: Style) -> Line<'static> {
-    Line::from(Span::styled(text, style))
-}
-
 /// Rectangle inset by the border, for panes that place their own content.
 pub fn inner(layout: &Layout, area: Rect) -> Rect {
     match layout.borders {
