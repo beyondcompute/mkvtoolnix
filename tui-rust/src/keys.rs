@@ -124,13 +124,31 @@ pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
         .map(|binding| binding.action)
 }
 
-/// The bindings worth showing, in order, each with the action it triggers so the
-/// bar can dim the ones that would do nothing.
-pub fn hints(keymap: &[Binding]) -> Vec<(&'static str, Action)> {
-    keymap
-        .iter()
-        .filter_map(|binding| binding.hint.map(|hint| (hint, binding.action)))
-        .collect()
+/// The bindings worth showing, in order, each with **every** action it labels.
+///
+/// A hint covers the binding that carries it and every unhinted binding after it,
+/// which is how the table is written: `Up` carries "↑↓" and `Down` follows it
+/// unhinted, so both belong to that hint.
+///
+/// The grouping is what makes dimming correct. Reading availability from the
+/// first action alone meant "shift+K/J reorder" greyed out on the first row --
+/// where up is impossible but down is perfectly fine -- and "↑↓ move" did the
+/// same. A hint labelling two directions is available when either works.
+pub fn hints(keymap: &[Binding]) -> Vec<(&'static str, Vec<Action>)> {
+    let mut groups: Vec<(&'static str, Vec<Action>)> = Vec::new();
+
+    for binding in keymap {
+        match binding.hint {
+            Some(hint) => groups.push((hint, vec![binding.action])),
+            None => {
+                if let Some((_, actions)) = groups.last_mut() {
+                    actions.push(binding.action);
+                }
+            }
+        }
+    }
+
+    groups
 }
 
 #[cfg(test)]
@@ -235,7 +253,24 @@ mod tests {
         let keymap = default_keymap();
         let hints = hints(&keymap);
 
-        assert!(hints.iter().any(|(_, action)| *action == Action::Quit), "quit must be listed");
+        assert!(
+            hints.iter().any(|(_, actions)| actions.contains(&Action::Quit)),
+            "quit must be listed"
+        );
         assert!(hints.len() >= 5, "expected the common actions to be hinted, got {hints:?}");
+    }
+
+    #[test]
+    fn a_hint_covers_both_directions_it_names() {
+        // "shift+K/J" and "↑↓" each label two opposite actions. If a hint only
+        // knew about the first, it would grey out at the top of a list where
+        // going up is impossible but going down is not.
+        let hints = hints(&default_keymap());
+
+        let reorder = hints.iter().find(|(hint, _)| hint.contains('K')).expect("a reorder hint");
+        assert!(reorder.1.contains(&Action::MoveUp) && reorder.1.contains(&Action::MoveDown));
+
+        let movement = hints.iter().find(|(hint, _)| hint.contains('↑')).expect("a movement hint");
+        assert!(movement.1.contains(&Action::Up) && movement.1.contains(&Action::Down));
     }
 }

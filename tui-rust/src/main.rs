@@ -290,9 +290,15 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
     let settings = Layout::default();
 
     let outcome = loop {
+        // A hint is live when *any* action it labels is: "reorder" should not
+        // grey out at the top of the list, where up is impossible but down is
+        // not.
         let hints: Vec<(&'static str, &'static str, bool)> = keys::hints(&keymap)
             .into_iter()
-            .map(|(hint, action)| (hint, action.label(), application.is_available(action)))
+            .map(|(hint, actions)| {
+                let available = actions.iter().any(|action| application.is_available(*action));
+                (hint, actions[0].label(), available)
+            })
             .collect();
 
         let view = ui::View {

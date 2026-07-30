@@ -41,7 +41,7 @@ pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -
         // application does not have is worse than no preview.
         hints: crate::keys::hints(&crate::keys::default_keymap())
             .into_iter()
-            .map(|(hint, action)| (hint, action.label(), true))
+            .map(|(hint, actions)| (hint, actions[0].label(), true))
             .collect(),
     };
 

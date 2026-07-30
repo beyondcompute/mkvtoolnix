@@ -399,6 +399,27 @@ mod tests {
     }
 
     #[test]
+    fn a_reorder_hint_stays_live_at_the_top_of_the_list() {
+        // The reported bug: the first video track is perfectly reorderable --
+        // downwards -- but the hint greyed out because availability was read
+        // from the up direction alone.
+        let mut app = app_with(0, &["video", "audio", "subtitles"]);
+
+        app.track_cursor = 0;
+        assert!(!app.is_available(Action::MoveUp), "nothing above the first row");
+        assert!(app.is_available(Action::MoveDown), "but it can still go down");
+
+        app.track_cursor = 2;
+        assert!(app.is_available(Action::MoveUp));
+        assert!(!app.is_available(Action::MoveDown), "nothing below the last row");
+
+        // Only a single reorderable track has neither direction available.
+        let alone = app_with(0, &["video"]);
+        assert!(!alone.is_available(Action::MoveUp));
+        assert!(!alone.is_available(Action::MoveDown));
+    }
+
+    #[test]
     fn quitting_stops_the_loop() {
         let mut app = app_with(0, &["video"]);
         assert!(app.running);
