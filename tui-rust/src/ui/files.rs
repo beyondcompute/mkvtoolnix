@@ -22,6 +22,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     let mut lines: Vec<Line> = Vec::new();
 
+    lines.push(Line::from(Span::styled(
+        format!(
+            "{} {} {:>width$}",
+            fit("file", name_width),
+            fit("container", container_width),
+            "size",
+            width = size_width
+        ),
+        Style::default().fg(Color::DarkGray).add_modifier(Modifier::UNDERLINED),
+    )));
+
     for (index, file) in view.state.files.iter().enumerate() {
         // "+" marks a file joined onto the one above rather than muxed beside
         // it. Two very different things that otherwise look identical in a list.
@@ -43,6 +54,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         if file.appended {
             style = style.fg(Color::DarkGray);
         }
+        // As in the track table: no cursor at all unless this pane has focus.
         if index == view.file_cursor && focused {
             style = style.bg(Color::Cyan).fg(Color::Black).add_modifier(Modifier::BOLD);
         }

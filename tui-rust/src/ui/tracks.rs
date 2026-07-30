@@ -21,6 +21,33 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     let mut lines: Vec<Line> = Vec::new();
 
+    // A caption row. Without it the glyph columns are a puzzle -- "D" and "F"
+    // mean nothing until something names them, and the detail column looks like
+    // stray text rather than a field.
+    let header: Vec<String> = shown
+        .iter()
+        .map(|(column, width)| {
+            let title = match column {
+                Column::Copy => "",
+                Column::Kind => "type",
+                Column::Codec => "codec",
+                Column::Language => "lang",
+                // The caption *is* the legend: each letter sits over the position
+                // it occupies, so "D" in a row means default without anything
+                // needing to be memorised.
+                Column::Flags => "DF!",
+                Column::Detail => "detail",
+                Column::Name => "name",
+            };
+            fit(title, *width as usize)
+        })
+        .collect();
+
+    lines.push(Line::from(Span::styled(
+        header.join(" "),
+        Style::default().fg(Color::DarkGray).add_modifier(Modifier::UNDERLINED),
+    )));
+
     for (index, track) in view.state.tracks.iter().enumerate() {
         let selected = view.selected.iter().any(|id| *id == track.id);
         let cursor = index == view.track_cursor;
@@ -58,10 +85,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         if selected {
             style = style.add_modifier(Modifier::BOLD);
         }
+        // Only the focused pane shows a cursor at all. A greyed one in the pane
+        // you are not in reads as a second, weaker cursor and makes you look
+        // twice to find which is live.
         if cursor && focused {
             style = style.bg(Color::Cyan).fg(Color::Black);
-        } else if cursor {
-            style = style.bg(Color::DarkGray);
         }
 
         // The type column carries its own colour, so a mixed list can be scanned

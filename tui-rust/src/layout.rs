@@ -175,7 +175,8 @@ impl Default for Layout {
     /// which is the smallest size worth supporting.
     fn default() -> Self {
         Self {
-            files_height: 5,
+            // Four rows of files plus the caption row and two borders.
+            files_height: 7,
             editor_position: EditorPosition::Right,
             editor_width: 34,
             editor_height: 9,

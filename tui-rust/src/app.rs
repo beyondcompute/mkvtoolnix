@@ -18,9 +18,9 @@ use crate::ui::Focus;
 pub enum Action {
     Up,
     Down,
-    /// Explicit pane movement, for jumping without walking to an edge.
-    PaneUp,
-    PaneDown,
+    /// Jump straight to a pane by name, rather than stepping towards it.
+    FocusFiles,
+    FocusTracks,
     NextPane,
     PreviousPane,
     /// Reorder the track under the cursor.
@@ -36,7 +36,8 @@ impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Self::Up | Self::Down => "move",
-            Self::PaneUp | Self::PaneDown => "pane",
+            Self::FocusFiles => "files",
+            Self::FocusTracks => "tracks",
             Self::NextPane | Self::PreviousPane => "cycle",
             Self::MoveUp | Self::MoveDown => "reorder",
             Self::ToggleCopy => "copy",
@@ -89,14 +90,17 @@ impl App {
         match action {
             Action::Quit | Action::NextPane | Action::PreviousPane => true,
 
-            Action::Up | Action::PaneUp => match self.focus {
+            Action::FocusFiles => !self.state.files.is_empty(),
+            Action::FocusTracks => !self.state.tracks.is_empty(),
+
+            Action::Up => match self.focus {
                 // Never a dead end: at the top of the tracks the cursor crosses
                 // into the file list.
                 Focus::Tracks => self.track_cursor > 0 || !self.state.files.is_empty(),
                 Focus::Files => self.file_cursor > 0,
             },
 
-            Action::Down | Action::PaneDown => match self.focus {
+            Action::Down => match self.focus {
                 Focus::Files => !self.state.files.is_empty() || !self.state.tracks.is_empty(),
                 Focus::Tracks => self.track_cursor + 1 < self.state.tracks.len(),
             },
@@ -141,14 +145,14 @@ impl App {
                 None
             }
 
-            Action::PaneUp => {
-                if self.focus == Focus::Tracks && !self.state.files.is_empty() {
+            Action::FocusFiles => {
+                if !self.state.files.is_empty() {
                     self.focus = Focus::Files;
                 }
                 None
             }
-            Action::PaneDown => {
-                if self.focus == Focus::Files && !self.state.tracks.is_empty() {
+            Action::FocusTracks => {
+                if !self.state.tracks.is_empty() {
                     self.focus = Focus::Tracks;
                 }
                 None

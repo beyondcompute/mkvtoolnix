@@ -1,9 +1,10 @@
 ╭ Files (3) ───────────────────────────────────────────────────────────────────────────────────────╮
+│file                                                                          container       size│
 │Show.S01E01.part1.mkv                                                         Matroska     2.3 GiB│
 │  + Show.S01E01.part2.mkv                                                     Matroska     1.8 GiB│
-│commentary.eng.ac3                                                            AC-3         176 MiB│
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Tracks (8) ──────────────────────────────────────────────────────────────────────────────────────╮
+│    type        codec          lang    dfe detail      name                                       │
 │[x] video       AVC/H.264/MPE… und     D   1920x1080                                              │
 │[x]   ↳video    AVC/H.264/MPE… und         1920x1080                                              │
 │[x] audio       AC-3           en      D   5.1 48k     Surround                                   │
@@ -12,7 +13,6 @@
 │[x] subtitles   SubRip/SRT     en                                                                 │
 │[x] subtitles   SubRip/SRT     de       F!             Forced                                     │
 │[x] chapters                                                                                      │
-│                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
  ↑↓ move  tab pane  space copy  alt+↑↓ reorder  enter edit  q quit  → Show.S01E01.mkv
