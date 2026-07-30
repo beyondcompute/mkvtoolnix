@@ -234,6 +234,43 @@ fn a_measurement_reaches_the_table() {
     });
 }
 
+#[test]
+fn a_notification_arrives_without_being_asked_for() {
+    // The bug this exists for: only `call` drained the channel, so a
+    // notification that arrived while no request was outstanding sat unread --
+    // and the previous test polled `merge.state` in a loop, so it was making
+    // calls the whole time and never exercised this at all.
+    //
+    // So: no calls after the measurement starts. Nothing but waiting.
+    with_core!(client, scratch, {
+        let source = matroska_without_statistics(scratch);
+        client.call("merge.addFiles", json!({ "paths": [ source ] })).expect("adding should work");
+        client.call("merge.measure", json!({})).expect("measuring should start");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let note = loop {
+            assert!(std::time::Instant::now() < deadline, "no notification arrived while the client sat idle");
+
+            if let Some(note) = client
+                .take_notifications()
+                .into_iter()
+                .find(|note| note.method == "merge.measured")
+            {
+                break note;
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+
+        assert!(note.params["file"].is_string(), "the notification should name a file: {:?}", note.params);
+        assert!(
+            note.params["tracks"].as_object().is_some_and(|tracks| !tracks.is_empty()),
+            "and carry the numbers: {:?}",
+            note.params
+        );
+    });
+}
+
 /// A tiny Matroska file that carries no statistics tags, so that measuring it
 /// is the only way to learn its track's size.
 fn matroska_without_statistics(directory: &Path) -> String {

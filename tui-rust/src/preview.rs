@@ -113,6 +113,8 @@ fn render_view(
         track_offset,
         file_offset: 0,
         properties_offset: 0,
+        measuring: Vec::new(),
+        elapsed_ms: 0,
         selected: state.tracks.get(track_cursor).map(|t| vec![t.id.clone()]).unwrap_or_default(),
         message: None,
         // Derived from the keymap rather than written out. A hardcoded list had

@@ -50,6 +50,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // The size is right-aligned: sizes are compared against each other, and
         // a ragged left edge makes that harder than it needs to be.
         let size = file.human_size();
+
         let cells = format!(
             "{} {} {:>width$}",
             fit(&elide_start(&label, name_width), name_width),

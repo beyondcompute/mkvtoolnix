@@ -55,6 +55,12 @@ pub struct View<'a> {
     /// First line of the properties pane to draw. Lines, not fields: the pane is
     /// wrapped text, and a field can be three rows tall.
     pub properties_offset: usize,
+    /// Ids of files a scan is running on and has been for long enough to say so.
+    pub measuring: Vec<String>,
+    /// Milliseconds since the application started, for anything that animates.
+    /// Passed in rather than read here, so a frame stays a pure function of its
+    /// inputs and a snapshot test still means something.
+    pub elapsed_ms: u128,
     /// Ids of tracks the next edit would apply to.
     pub selected: Vec<String>,
     /// A transient message for the status bar.
@@ -293,6 +299,18 @@ pub fn header_lines(style: crate::layout::HeaderStyle, theme: &Theme, caption: S
             rule(theme, width),
         ],
     }
+}
+
+/// One frame of a spinner, chosen by elapsed time rather than by a counter, so
+/// two spinners on one screen turn together and a dropped frame does not slow it
+/// down.
+///
+/// Braille dots: they are what every modern command-line tool spins, so a font
+/// that cannot draw them is a font that cannot draw cargo either.
+pub fn spinner_frame(elapsed_ms: u128) -> &'static str {
+    const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+    FRAMES[(elapsed_ms / 90) as usize % FRAMES.len()]
 }
 
 /// Writes a list pane's column captions into its top border.

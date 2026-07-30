@@ -35,6 +35,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // A caption row. Without it the glyph columns are a puzzle -- "D" and "F"
     // mean nothing until something names them, and the detail column looks like
     // stray text rather than a field.
+    let spinning_size = if view.measuring.is_empty() {
+        "size".to_owned()
+    } else {
+        format!("size {}", super::spinner_frame(view.elapsed_ms))
+    };
+
     let header: Vec<String> = shown
         .iter()
         .map(|(column, width)| {
@@ -49,7 +55,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 Column::Forced => "force",
                 Column::Enabled => "enabled",
                 Column::Detail => "detail",
-                Column::Size => "size",
+                // The spinner rides the size caption, because sizes are what a
+                // scan is filling in. One in the header rather than one per
+                // row: the scan is per file, the column is what it produces,
+                // and a spinner beside fifty rows is one fact fifty times.
+                Column::Size => spinning_size.as_str(),
                 Column::Name => "name",
             };
             fit(title, *width as usize)

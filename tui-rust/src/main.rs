@@ -205,13 +205,6 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
             .call("merge.addFiles", json!({ "paths": paths }))
             .map_err(|e| describe(&client, e))?;
 
-        // Started here and not waited for. The reply says which files it
-        // started on; the numbers arrive later as notifications, and the table
-        // fills in when they do.
-        if !options.no_measure {
-            let _ = client.call("merge.measure", json!({}));
-        }
-
         serde_json::from_value(reply).map_err(|e| format!("could not read the state: {e}"))?
     };
 
@@ -229,7 +222,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         return Ok(Some(frame));
     }
 
-    let outcome = interactive(client, state, mode);
+    let outcome = interactive(client, state, mode, !options.no_measure);
     let _ = std::fs::remove_dir_all(&scratch);
     outcome.map(|()| None)
 }
@@ -241,13 +234,22 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
 /// as every other change -- the numbers reach the table through `merge.state`,
 /// so there is one path from the core to the screen and not two.
 fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool {
-    let interesting = client
+    let finished: Vec<String> = client
         .take_notifications()
         .iter()
-        .any(|note| note.method == "merge.measured");
+        .filter(|note| note.method == "merge.measured")
+        .filter_map(|note| note.params["file"].as_str().map(str::to_owned))
+        .collect();
 
-    if !interesting {
+    if finished.is_empty() {
         return false;
+    }
+
+    // Cleared whether or not the scan found anything: the core reports a
+    // failure as a measurement with an error rather than by saying nothing, so
+    // that a spinner cannot outlive the thing it describes.
+    for file in &finished {
+        application.measuring_ended(file);
     }
 
     if let Ok(value) = client.call("merge.state", json!({})) {
@@ -380,7 +382,7 @@ fn report_keys() -> Result<(), String> {
 }
 
 /// Takes over the terminal and runs until quit.
-fn interactive(mut client: Client, state: State, mode: theme::Mode) -> Result<(), String> {
+fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: bool) -> Result<(), String> {
     use crossterm::event::{self, Event};
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
     use ratatui::backend::CrosstermBackend;
@@ -407,6 +409,22 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode) -> Result<()
     let mut terminal = Terminal::new(CrosstermBackend::new(out)).map_err(|e| e.to_string())?;
     let keymap = keys::default_keymap();
     let mut application = App::new(state);
+    // One clock for everything that animates, so two spinners turn together.
+    let started_at = std::time::Instant::now();
+
+    // Started here rather than before the application exists, because the reply
+    // says which files it began on and that list is what the spinners are drawn
+    // from. Not waited for: the numbers arrive later, as notifications.
+    if measure && !application.state.files.is_empty() {
+        if let Ok(reply) = client.call("merge.measure", json!({})) {
+            let started: Vec<String> = reply["started"]
+                .as_array()
+                .map(|files| files.iter().filter_map(|f| f.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default();
+
+            application.measuring_began(&started);
+        }
+    }
     let settings = Layout::default();
     // Detected once at startup. A terminal's background does not change while it
     // is running, and re-checking every frame would mean a query per redraw.
@@ -467,6 +485,8 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode) -> Result<()
             track_offset: application.track_scroll,
             file_offset: application.file_scroll,
             properties_offset: application.properties_scroll,
+            measuring: application.spinning(),
+            elapsed_ms: started_at.elapsed().as_millis(),
             selected: application.selected(),
             message: application.message.clone(),
             hints,

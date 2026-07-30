@@ -464,11 +464,15 @@ Server::dispatch(QString const &method,
         QProcess mkvinfo;
         mkvinfo.start(Util::Settings::exeWithPath(Q("mkvinfo")), { Q("--track-info"), Q("--ui-language"), Q("en_US"), path });
 
-        if (!mkvinfo.waitForStarted(-1) || !mkvinfo.waitForFinished(-1))
-          return;
+        QHash<uint64_t, Session::Measurement> measured;
+        QString failure;
 
-        auto measured = parseTrackStatistics(QString::fromUtf8(mkvinfo.readAllStandardOutput()));
-        m_session.recordMeasurements(id, measured);
+        if (!mkvinfo.waitForStarted(-1) || !mkvinfo.waitForFinished(-1))
+          failure = Q("mkvinfo could not be run");
+        else {
+          measured = parseTrackStatistics(QString::fromUtf8(mkvinfo.readAllStandardOutput()));
+          m_session.recordMeasurements(id, measured);
+        }
 
         QJsonObject tracks;
         for (auto it = measured.constBegin(); it != measured.constEnd(); ++it)
@@ -478,9 +482,14 @@ Server::dispatch(QString const &method,
             { Q("blocks"),  static_cast<qint64>(it->blocks) },
           };
 
+        // Sent whether it worked or not. A front-end showing that a scan is
+        // running has to be told it stopped, and silence on failure leaves it
+        // showing that forever.
         QJsonObject params;
         params[Q("file")]   = id;
         params[Q("tracks")] = tracks;
+        if (!failure.isEmpty())
+          params[Q("error")] = failure;
         notify(Q("merge.measured"), params);
       }}.detach();
     }

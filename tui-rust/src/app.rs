@@ -167,6 +167,11 @@ pub struct App {
     /// measures. The extent is stored rather than computed because it depends on
     /// the terminal's size and on wrapping -- see `set_viewport`.
     pub properties_scroll: usize,
+    /// Files a scan is running on, and when each started. The time is kept
+    /// because a spinner should not flash: a small file is measured in
+    /// milliseconds, and something that appears and vanishes reads as a glitch
+    /// rather than as work.
+    measuring: std::collections::HashMap<String, std::time::Instant>,
     properties_rows: usize,
     properties_lines: usize,
     pub message: Option<String>,
@@ -208,6 +213,7 @@ impl App {
             track_scroll: 0,
             file_scroll: 0,
             properties_scroll: 0,
+            measuring: std::collections::HashMap::new(),
             properties_rows: 0,
             properties_lines: 0,
             message: None,
@@ -448,6 +454,41 @@ impl App {
                 None
             }
         }
+    }
+
+    /// A scan has begun on these files.
+    pub fn measuring_began(&mut self, files: &[String]) {
+        let now = std::time::Instant::now();
+        for file in files {
+            self.measuring.entry(file.clone()).or_insert(now);
+        }
+    }
+
+    /// And has finished, whether or not it found anything.
+    pub fn measuring_ended(&mut self, file: &str) {
+        self.measuring.remove(file);
+    }
+
+    /// The files worth showing a spinner against.
+    ///
+    /// Not simply the ones being scanned: a scan that finishes in a tenth of a
+    /// second would put a spinner on screen and take it off again, which reads
+    /// as a glitch rather than as work. Nothing is shown until a scan has been
+    /// running long enough to be worth mentioning.
+    pub fn spinning(&self) -> Vec<String> {
+        const GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+
+        self.measuring
+            .iter()
+            .filter(|(_, started)| started.elapsed() >= GRACE)
+            .map(|(file, _)| file.clone())
+            .collect()
+    }
+
+    /// Whether anything is animating, and so whether the screen has to be
+    /// redrawn without waiting for a keystroke.
+    pub fn is_busy(&self) -> bool {
+        !self.measuring.is_empty()
     }
 
     /// Tells the application how big each pane currently is.

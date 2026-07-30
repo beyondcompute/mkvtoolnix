@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -100,6 +100,17 @@ impl CallError {
 }
 
 /// What the reader thread produces.
+///
+/// Two kinds, and they travel on two channels, which is the point. They used to
+/// share one, and then whichever function happened to be reading it consumed
+/// both -- so `call`, waiting for a reply, was the only thing that ever moved a
+/// notification out of the channel, and a notification arriving while nothing
+/// was outstanding sat there unread. A scan finishing while the user was not
+/// typing changed nothing on screen.
+///
+/// Separate channels make that unrepresentable rather than merely fixed: `call`
+/// cannot see a notification and `take_notifications` cannot see a reply,
+/// because neither has a receiver that carries the other.
 #[derive(Debug)]
 enum Incoming {
     Reply { id: u64, outcome: Result<Value, RpcError> },
@@ -108,16 +119,27 @@ enum Incoming {
     Gone(String),
 }
 
+/// What can arrive on the reply channel. Deliberately *not* `Incoming`: a
+/// channel typed to carry notifications lets a caller write an arm for one, and
+/// then the question of who consumes it is back.
+#[derive(Debug)]
+enum Reply {
+    Answer { id: u64, outcome: Result<Value, RpcError> },
+    /// The stream ended. On this channel because it is what a caller blocked on
+    /// a reply has to be told; a notification receiver can simply run dry.
+    Gone(String),
+}
+
 pub struct Client {
     child: Child,
     stdin: BufWriter<ChildStdin>,
-    incoming: Receiver<Incoming>,
+    replies: Receiver<Reply>,
+    notifications: Receiver<Notification>,
     /// Replies that arrived while waiting for a different id. This cannot
     /// happen with one request outstanding at a time, but holding them rather
     /// than discarding them means a future change that pipelines requests fails
     /// loudly instead of losing an answer.
     stashed: HashMap<u64, Result<Value, RpcError>>,
-    notes: Vec<Notification>,
     #[allow(dead_code)]
     stderr: Arc<Mutex<Vec<String>>>,
     next_id: u64,
@@ -145,8 +167,18 @@ impl Client {
         let stdin = child.stdin.take().expect("stdin was requested");
         let child_stderr = child.stderr.take().expect("stderr was requested");
 
-        let (sender, incoming) = channel();
-        thread::spawn(move || read_loop(BufReader::new(stdout), sender));
+        let (reply_sender, replies) = channel();
+        let (note_sender, notifications) = channel();
+
+        // The one place that owns both channels, and so the one place that
+        // decides which carries what.
+        thread::spawn(move || {
+            read_loop(BufReader::new(stdout), |incoming| match incoming {
+                Incoming::Note(note) => note_sender.send(note).is_ok(),
+                Incoming::Reply { id, outcome } => reply_sender.send(Reply::Answer { id, outcome }).is_ok(),
+                Incoming::Gone(why) => reply_sender.send(Reply::Gone(why)).is_ok(),
+            })
+        });
 
         let stderr = Arc::new(Mutex::new(Vec::new()));
         let stderr_sink = Arc::clone(&stderr);
@@ -167,9 +199,9 @@ impl Client {
         Ok(Self {
             child,
             stdin: BufWriter::new(stdin),
-            incoming,
+            replies,
+            notifications,
             stashed: HashMap::new(),
-            notes: Vec::new(),
             stderr,
             next_id: 0,
         })
@@ -190,19 +222,17 @@ impl Client {
         }
 
         loop {
-            match self.incoming.recv() {
-                Ok(Incoming::Reply { id: got, outcome }) if got == id => {
+            match self.replies.recv() {
+                Ok(Reply::Answer { id: got, outcome }) if got == id => {
                     return outcome.map_err(CallError::Rpc)
                 }
 
                 // Keeping it rather than dropping it: see `stashed`.
-                Ok(Incoming::Reply { id: got, outcome }) => {
+                Ok(Reply::Answer { id: got, outcome }) => {
                     self.stashed.insert(got, outcome);
                 }
 
-                Ok(Incoming::Note(note)) => self.notes.push(note),
-
-                Ok(Incoming::Gone(why)) => return Err(CallError::Disconnected(why)),
+                Ok(Reply::Gone(why)) => return Err(CallError::Disconnected(why)),
 
                 // The reader thread ended without saying why.
                 Err(_) => return Err(CallError::Disconnected("the reader thread stopped".into())),
@@ -218,10 +248,12 @@ impl Client {
         write_frame(&mut self.stdin, &body).map_err(|e| CallError::Io(e.to_string()))
     }
 
-    /// Notifications collected since this was last called.
-    #[allow(dead_code)]
+    /// Whatever the server has volunteered since this was last called.
+    ///
+    /// Reads its own channel, so it cannot be starved by a call in progress and
+    /// cannot swallow a reply.
     pub fn take_notifications(&mut self) -> Vec<Notification> {
-        std::mem::take(&mut self.notes)
+        self.notifications.try_iter().collect()
     }
 
     /// Whatever the child last wrote to stderr. Worth showing when something
@@ -253,16 +285,23 @@ impl Drop for Client {
     }
 }
 
-fn read_loop<R: std::io::BufRead>(mut input: R, sender: Sender<Incoming>) {
+/// Reads frames, classifies each, and hands it to `emit`. Returns when the
+/// stream ends or `emit` says the other side is gone.
+///
+/// A sink rather than two senders, so that the split between replies and
+/// notifications happens at the one call site that owns both channels -- and so
+/// that a test can watch the classification in the order it happened, which two
+/// channels cannot show.
+fn read_loop<R: std::io::BufRead>(mut input: R, mut emit: impl FnMut(Incoming) -> bool) {
     loop {
         let frame = match read_frame(&mut input) {
             Ok(frame) => frame,
             Err(FramingError::Closed) => {
-                let _ = sender.send(Incoming::Gone("the server closed the connection".into()));
+                emit(Incoming::Gone("the server closed the connection".into()));
                 return;
             }
             Err(error) => {
-                let _ = sender.send(Incoming::Gone(error.to_string()));
+                emit(Incoming::Gone(error.to_string()));
                 return;
             }
         };
@@ -270,7 +309,7 @@ fn read_loop<R: std::io::BufRead>(mut input: R, sender: Sender<Incoming>) {
         let message: Value = match serde_json::from_slice(&frame) {
             Ok(message) => message,
             Err(error) => {
-                let _ = sender.send(Incoming::Gone(format!("unparseable frame: {error}")));
+                emit(Incoming::Gone(format!("unparseable frame: {error}")));
                 return;
             }
         };
@@ -305,7 +344,7 @@ fn read_loop<R: std::io::BufRead>(mut input: R, sender: Sender<Incoming>) {
             },
         };
 
-        if sender.send(outgoing).is_err() {
+        if !emit(outgoing) {
             return; // the client is gone
         }
     }
@@ -320,9 +359,12 @@ mod tests {
     /// frame. Testing the reader directly is the only way to reach the cases a
     /// well-behaved server never produces.
     fn classify(stream: &str) -> Vec<Incoming> {
-        let (sender, receiver) = channel();
-        read_loop(Cursor::new(stream.as_bytes().to_vec()), sender);
-        receiver.into_iter().collect()
+        let mut seen = Vec::new();
+        read_loop(Cursor::new(stream.as_bytes().to_vec()), |incoming| {
+            seen.push(incoming);
+            true
+        });
+        seen
     }
 
     fn frame(body: &str) -> String {
