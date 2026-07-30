@@ -1,7 +1,7 @@
  Files (3)
 file                                                                            container       size
-Show.S01E01.part1.mkv                                                           Matroska     2.3 GiB
-  + Show.S01E01.part2.mkv                                                       Matroska     1.8 GiB
+Show.S01E01.part1.mkv                                                           Matroska      2.3 GB
+  + Show.S01E01.part2.mkv                                                       Matroska      1.8 GB
  Tracks (8)                                                            Properties
    copy   type       codec          lang    def frc detail      name  Type       video
 ⋮  ✓    ▣ video      AVC/H.264/MPE… und     ✓       1920x1080         Codec      AVC/H.264/MPEG-4p…

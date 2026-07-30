@@ -19,6 +19,13 @@ real GUI will pick up and run (finding 20).
 The tree operations are validated against the real Qt item models by a differential check
 (51 scenarios); behaviour is pinned by an 84-case corpus, and the RPC seam by 40 more.
 
+**A front-end now exists.** `tui-rust/` is a terminal front-end driving the
+protocol — files and tracks rendered from `merge.state`, reordering, copy
+toggling, and a real mux. It holds no merge logic: the applicability rules come
+from `merge.trackSchema`, state is replaced from what a mutating call returns
+rather than patched, and applied values are displayed rather than requested
+ones. See `tui-rust/README.md`, including the divergences it takes deliberately.
+
 **Not done:** concurrency and a design for two processes sharing one queue directory; the
 RPC layer, which was deliberately deferred; and any front-end at all — which remains the
 largest unvalidated assumption, since nothing has yet tested whether this seam is a good

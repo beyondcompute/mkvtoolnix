@@ -216,10 +216,20 @@ impl Track {
     }
 }
 
-/// Sizes for people, not for arithmetic. Binary units, since that is what a
-/// file manager shows and what a user will be comparing against.
+/// Sizes for people, not for arithmetic.
+///
+/// **A deliberate divergence from the rest of mkvtoolnix**, which says KiB, MiB
+/// and GiB -- `format_file_size` in `src/common/strings/formatting.cpp`. This
+/// says KB, MB and GB while still dividing by 1024, which is the Windows and
+/// consumer convention rather than the strictly correct one.
+///
+/// So the label understates by about 2.4% at GB, and that is known and
+/// accepted: the audience for a terminal front-end to a video tool is better
+/// served by a unit they read without pausing than by one that is defensible in
+/// a standards document. Please do not "fix" this back without asking -- it is a
+/// choice, not an oversight, and the divergence from the GUI is the price of it.
 pub fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
     let mut unit = 0;
 
@@ -263,7 +273,7 @@ mod tests {
         .expect("should deserialise");
 
         assert_eq!(state.files[0].base_name(), "a.mkv");
-        assert_eq!(state.files[0].human_size(), "1.0 MiB");
+        assert_eq!(state.files[0].human_size(), "1.0 MB");
         assert_eq!(state.tracks[0].detail(), "5.1");
     }
 
@@ -283,7 +293,7 @@ mod tests {
         // mkvmerge writes these into everything it produces.
         let numeric = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":576000}}"#);
         assert_eq!(numeric.size_in_bytes(), Some(576_000));
-        assert_eq!(numeric.human_size(), "562 KiB");
+        assert_eq!(numeric.human_size(), "562 KB");
 
         // The same value as a string, which is how it sits in the file.
         let textual = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":"576000"}}"#);
@@ -366,12 +376,16 @@ mod tests {
     }
 
     #[test]
-    fn sizes_read_the_way_a_file_manager_shows_them() {
+    fn sizes_use_familiar_units_even_though_the_maths_is_binary() {
         assert_eq!(human_bytes(0), "0 B");
         assert_eq!(human_bytes(999), "999 B");
-        assert_eq!(human_bytes(1024), "1.0 KiB");
-        assert_eq!(human_bytes(1536), "1.5 KiB");
-        assert_eq!(human_bytes(150 * 1024), "150 KiB", "three digits need no decimal");
-        assert_eq!(human_bytes(4 * 1024 * 1024 * 1024), "4.0 GiB");
+        assert_eq!(human_bytes(1024), "1.0 KB", "1024 bytes, labelled KB on purpose");
+        assert_eq!(human_bytes(1536), "1.5 KB");
+        assert_eq!(human_bytes(150 * 1024), "150 KB", "three digits need no decimal");
+        assert_eq!(human_bytes(4 * 1024 * 1024 * 1024), "4.0 GB");
+
+        // The divergence, stated as an assertion so nobody has to guess whether
+        // it was intended: mkvtoolnix itself would call this 1.0 GiB.
+        assert_eq!(human_bytes(1_073_741_824), "1.0 GB");
     }
 }

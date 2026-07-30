@@ -39,6 +39,66 @@ The concrete shape of that discipline:
   to `ger` stores `de`, and echoing the request would show a configuration that
   does not exist.
 
+There is exactly one place a track *type* is interpreted here: whether to offer
+the reorder key and the `⋮` grip, since chapters and attachments have no
+position in the track order. That is a decision about what to put on screen, not
+about what a merge means, and the core still declines the move regardless of
+what was offered.
+
+## Reading the table
+
+```
+   copy   type       codec       lang  def frc  detail     size    name
+⋮  ✓    ♪ audio      AC-3        en    ✓        5.1 48k    562 KB  Surround
+⋮         ↳audio     AC-3        en             stereo     188 KB  Commentary
+   ✓    § chapters
+```
+
+| | |
+|---|---|
+| `⋮` | this row can be reordered; blank means it has no position in the track order |
+| `✓` under **copy** | goes into the output file at all |
+| `✓` under **def** / **frc** | flags written *into* the output for players to read |
+| `↳` | appended to the track above rather than muxed beside it |
+| dim row | not being copied — still listed, because it can be brought back |
+| bright cell | editable; dim ones come from the file and cannot be changed |
+| glyph + colour | the track type, twice over, so it survives a monochrome terminal |
+
+**copy and enabled are different things.** *Copy* decides whether the track
+reaches the output at all. *Enabled* is the Matroska `FlagEnabled` element
+written into the finished file, telling players whether to consider the track.
+A track can be copied and marked disabled. That is why `enb` is the first column
+dropped when the table is narrow: it is almost always on, and matters far less
+than whether the track is being included.
+
+**Per-track sizes come from the file's statistics tags**, which mkvmerge writes
+into everything it produces. A file carrying none shows nothing rather than
+zero — the size is genuinely unknown without reading the file, and
+`mkvinfo --track-info` is what would read it, at the cost of a pass over it.
+
+## Deliberate divergences from the rest of mkvtoolnix
+
+Kept here rather than only in code comments, so they are findable before someone
+"corrects" one.
+
+**Sizes say KB, MB and GB while dividing by 1024.** mkvtoolnix says KiB, MiB and
+GiB — `format_file_size` in `src/common/strings/formatting.cpp`. This front-end
+uses the familiar labels instead, which understates by about 2.4% at GB. That is
+known and accepted: the audience is better served by a unit read without pausing
+than by one defensible in a standards document. The cost is that the same file
+reads as "2.3 GB" here and "2.3 GiB" in the GUI.
+
+**Reordering is shift+K and shift+J, not ctrl+arrow.** The Qt GUI uses
+ctrl+arrow. Measured with `--keys` on Terminal.app: ctrl+arrow never arrives —
+macOS takes it — shift+arrow arrives with the modifier stripped, and alt+arrow
+decomposes into the literal bytes of its own escape sequence, so a single press
+surfaces as `Esc`, `[`, `A`. Nothing that depends on a modifier reaching an
+arrow key can work there.
+
+That last point rules out a whole family of bindings: `[`, `]`, `O`, `A`–`D`,
+`;`, `~` and digits can all arrive as phantom keypresses from a mangled
+sequence, so binding any of them means a stray alt+arrow silently triggering it.
+
 ## What is here
 
 | | |
