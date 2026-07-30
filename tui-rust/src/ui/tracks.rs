@@ -1,14 +1,14 @@
 //! The track table — the surface you live in.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Modifier};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::layout::{columns_for_width, Column};
 
-use super::{colour_for_kind, fit, inner, titled_block, Focus, View};
+use super::{colour_for_kind, fit, inner, style, titled_block, Focus, View};
 
 /// A set flag reads as a tick and an unset one as nothing. A column of "no"s
 /// carries no information, and the blank is what makes a set flag stand out.
@@ -53,7 +53,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     lines.push(Line::from(Span::styled(
         header.join(" "),
-        Style::default().fg(Color::DarkGray).add_modifier(Modifier::UNDERLINED),
+        style::dim().add_modifier(Modifier::UNDERLINED),
     )));
 
     for (index, track) in view.state.tracks.iter().enumerate() {
@@ -99,24 +99,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             })
             .collect();
 
-        let mut style = Style::default();
-        if !track.copy {
-            // An excluded track is still listed, because it can be brought back.
-            // Marked by dimming the *whole row* -- which is why read-only cells
-            // cannot also be marked by dimming: inside an excluded row the two
-            // would be the same colour and neither would be readable. Editable
-            // cells are brightened instead, so the two distinctions stay
-            // independent.
-            style = style.fg(Color::DarkGray);
-        }
+        // An excluded track is still listed, because it can be brought back;
+        // dimming the whole row says "not going into the output" without hiding
+        // it.
+        let mut row = if track.copy { style::normal() } else { style::dim() };
         if selected {
-            style = style.add_modifier(Modifier::BOLD);
+            row = row.add_modifier(Modifier::BOLD);
         }
         // Only the focused pane shows a cursor at all. A greyed one in the pane
         // you are not in reads as a second, weaker cursor and makes you look
         // twice to find which is live.
         if cursor && focused {
-            style = style.bg(Color::Cyan).fg(Color::Black);
+            row = row.add_modifier(Modifier::REVERSED);
         }
 
         // The type column carries its own colour, so a mixed list can be scanned
@@ -124,24 +118,23 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // the cursor the row's own highlight wins -- two competing emphases in
         // one row is worse than one.
         if cursor && focused {
-            lines.push(Line::from(Span::styled(cells.join(" "), style)));
+            lines.push(Line::from(Span::styled(cells.join(" "), row)));
         } else {
             let mut spans: Vec<Span> = Vec::new();
             for (position, ((column, _), cell)) in shown.iter().zip(cells.iter()).enumerate() {
-                let mut cell_style = style;
+                let mut cell_style = row;
 
                 if *column == Column::Kind && track.copy {
                     cell_style = cell_style.fg(colour_for_kind(&track.kind));
                 }
 
-                // Editable cells are brightened rather than read-only ones being
-                // dimmed. Marking the negative would collide with the row-level
-                // dimming above, and a positive mark also says the more useful
-                // thing: these are the cells you can put a cursor on.
-                if column.is_editable() && track.copy {
-                    cell_style = cell_style.fg(Color::White);
-                }
-
+                // No editable/read-only styling in the table. Which columns are
+                // editable is fixed and quickly learned, and marking it here
+                // meant every read-only value rendered faint -- most of the
+                // table, unreadably washed out, to convey something a user knows
+                // after one session. The editor pane makes the distinction
+                // instead, by grouping, where the fields are unfamiliar and the
+                // answer is not obvious.
                 if *column == Column::Glyph {
                     cell_style = cell_style.fg(colour_for_kind(&track.kind));
                 }
@@ -151,7 +144,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 }
                 spans.push(Span::styled(cell.clone(), cell_style));
                 if position + 1 < cells.len() {
-                    spans.push(Span::styled(" ", style));
+                    spans.push(Span::styled(" ", row));
                 }
             }
             lines.push(Line::from(spans));
@@ -161,7 +154,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     if lines.is_empty() {
         lines.push(Line::from(Span::styled(
             "no files yet — press a to add one",
-            Style::default().fg(Color::DarkGray),
+            style::dim(),
         )));
     }
 

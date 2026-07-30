@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{elide_start, View};
+use super::{elide_start, style, View};
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let line = match &view.message {
@@ -44,18 +44,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 }
 
                 let (key_style, label_style) = if *available {
-                    (
-                        Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-                        Style::default().fg(Color::Gray),
-                    )
+                    (style::normal().add_modifier(Modifier::BOLD), style::normal())
                 } else {
                     // Dimmed, not hidden: the key still exists, it just would not
                     // do anything here, and a hint that vanishes and reappears is
                     // harder to learn than one that greys out.
-                    (
-                        Style::default().fg(Color::DarkGray),
-                        Style::default().fg(Color::DarkGray),
-                    )
+                    (style::dim(), style::dim())
                 };
 
                 spans.push(Span::styled(*hint, key_style));

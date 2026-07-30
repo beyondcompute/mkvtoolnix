@@ -1,12 +1,12 @@
 //! The source files, with appended ones shown under their parent.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{elide_start, fit, inner, titled_block, Focus, View};
+use super::{elide_start, fit, inner, style, titled_block, Focus, View};
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Files;
@@ -30,7 +30,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             "size",
             width = size_width
         ),
-        Style::default().fg(Color::DarkGray).add_modifier(Modifier::UNDERLINED),
+        style::dim().add_modifier(Modifier::UNDERLINED),
     )));
 
     for (index, file) in view.state.files.iter().enumerate() {
@@ -50,20 +50,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             width = size_width,
         );
 
-        let mut style = Style::default();
-        if file.appended {
-            style = style.fg(Color::DarkGray);
-        }
+        let mut row = if file.appended { style::dim() } else { style::normal() };
         // As in the track table: no cursor at all unless this pane has focus.
         if index == view.file_cursor && focused {
-            style = style.bg(Color::Cyan).fg(Color::Black).add_modifier(Modifier::BOLD);
+            row = row.add_modifier(Modifier::REVERSED);
         }
 
-        lines.push(Line::from(Span::styled(cells, style)));
+        lines.push(Line::from(Span::styled(cells, row)));
     }
 
     if lines.is_empty() {
-        lines.push(Line::from(Span::styled("(none)", Style::default().fg(Color::DarkGray))));
+        lines.push(Line::from(Span::styled("(none)", style::dim())));
     }
 
     frame.render_widget(Paragraph::new(lines).block(block), area);

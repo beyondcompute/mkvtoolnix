@@ -149,6 +149,42 @@ pub fn fit(text: &str, width: usize) -> String {
     format!("{shortened}{}", " ".repeat(width.saturating_sub(length)))
 }
 
+/// Styles, chosen so the same screen works on a light and a dark terminal.
+///
+/// The rule: **no absolute foreground colours for text.** `Color::White` is
+/// invisible on a white background and `Color::Black` on a black one, and a
+/// terminal front-end does not get to assume which it is in. So normal text uses
+/// `Color::Reset` -- whatever the terminal's own foreground is -- and anything
+/// secondary uses `Modifier::DIM`, which terminals render as reduced intensity
+/// *relative to* the current theme rather than as a fixed grey.
+///
+/// The cursor uses `Modifier::REVERSED` for the same reason: swapping foreground
+/// and background is correct on any theme, whereas a cyan block with black text
+/// is only correct on some.
+///
+/// The named hues below are the ANSI palette, which terminals remap to
+/// theme-appropriate values. They carry meaning that is nice to have, never
+/// meaning that is required -- every distinction they draw is also drawn by a
+/// glyph or a position, so nothing is lost to a monochrome terminal.
+pub mod style {
+    use ratatui::style::{Modifier, Style};
+
+    /// Ordinary text: the terminal's own foreground.
+    pub fn normal() -> Style {
+        Style::default()
+    }
+
+    /// Secondary text -- captions, borders, values that came from the file.
+    pub fn dim() -> Style {
+        Style::default().add_modifier(Modifier::DIM)
+    }
+
+    /// The row or cell the keyboard is pointing at.
+    pub fn cursor() -> Style {
+        Style::default().add_modifier(Modifier::REVERSED)
+    }
+}
+
 /// A colour per track type. Scanning a mixed list for "the audio tracks" is the
 /// commonest thing anyone does here, and hue does that faster than reading a
 /// word in a column.

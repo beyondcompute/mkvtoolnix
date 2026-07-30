@@ -3,16 +3,16 @@ file                                                                            
 Show.S01E01.part1.mkv                                                           Matroska      2.3 GB
   + Show.S01E01.part2.mkv                                                       Matroska      1.8 GB
  Tracks (8)                                                            Properties
-   copy   type       codec          lang    def frc detail      name  Type       video
-⋮  ✓    ▣ video      AVC/H.264/MPE… und     ✓       1920x1080         Codec      AVC/H.264/MPEG-4p…
-⋮  ✓    ▣   ↳video   AVC/H.264/MPE… und             1920x1080         Language   und
-⋮  ✓    ♪ audio      AC-3           en      ✓       5.1 48k     Surro…Name
-⋮  ✓    ♪ audio      AC-3           en              stereo 48k  StereoCopy       yes
-⋮       ♪ audio      AC-3           en              stereo 48k  Direc…Default    yes
-⋮  ✓    ¶ subtitles  SubRip/SRT     en                                Forced     no
-⋮  ✓    ¶ subtitles  SubRip/SRT     de          ✓               ForcedEnabled    yes
-   ✓    § chapters
-                                                                      Detail     1920x1080
-
-
+   copy   type       codec          lang    def frc detail      name  You can change
+⋮  ✓    ▣ video      AVC/H.264/MPE… und     ✓       1920x1080         Language  und
+⋮  ✓    ▣   ↳video   AVC/H.264/MPE… und             1920x1080         Name
+⋮  ✓    ♪ audio      AC-3           en      ✓       5.1 48k     Surro…Copy      yes
+⋮  ✓    ♪ audio      AC-3           en              stereo 48k  StereoDefault   yes
+⋮       ♪ audio      AC-3           en              stereo 48k  Direc…Forced    no
+⋮  ✓    ¶ subtitles  SubRip/SRT     en                                Enabled   yes
+⋮  ✓    ¶ subtitles  SubRip/SRT     de          ✓               Forced
+   ✓    § chapters                                                    From the file
+                                                                      Type      video
+                                                                      Codec     AVC/H.264/MPEG-4p10
+                                                                      Detail    1920x1080
  ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv

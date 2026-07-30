@@ -45,6 +45,28 @@ position in the track order. That is a decision about what to put on screen, not
 about what a merge means, and the core still declines the move regardless of
 what was offered.
 
+## Light and dark terminals
+
+The screen has to work on both, and a terminal front-end does not get to know
+which it is in. So:
+
+- **No absolute foreground colours for text.** `Color::White` is invisible on a
+  white background and `Color::Black` on a black one. Ordinary text uses
+  `Color::Reset` — the terminal's own foreground — and secondary text uses
+  `Modifier::DIM`, which is reduced intensity *relative to* the current theme
+  rather than a fixed grey.
+- **The cursor is `Modifier::REVERSED`**, swapping foreground and background,
+  which is correct on any theme. A cyan block with black text is only correct on
+  some of them.
+- The named hues are the ANSI palette, which terminals remap to theme-appropriate
+  values. They carry meaning that is nice to have, never meaning that is
+  required: every distinction they draw is also drawn by a glyph or a position,
+  so nothing is lost on a monochrome terminal.
+
+`src/ui/mod.rs` has a `style` module with `normal()`, `dim()` and `cursor()`.
+Panes use those rather than building styles themselves, so the rules hold in one
+place.
+
 ## Reading the table
 
 ```
@@ -61,7 +83,7 @@ what was offered.
 | `✓` under **def** / **frc** | flags written *into* the output for players to read |
 | `↳` | appended to the track above rather than muxed beside it |
 | dim row | not being copied — still listed, because it can be brought back |
-| bright cell | editable; dim ones come from the file and cannot be changed |
+| dim cell | secondary — a caption, or a row not being copied |
 | glyph + colour | the track type, twice over, so it survives a monochrome terminal |
 
 **copy and enabled are different things.** *Copy* decides whether the track
