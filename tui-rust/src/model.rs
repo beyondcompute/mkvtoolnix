@@ -55,6 +55,14 @@ pub struct File {
     pub properties: serde_json::Map<String, serde_json::Value>,
 }
 
+impl State {
+    /// The file a track came from.
+    pub fn source_of(&self, track: &Track) -> Option<&File> {
+        let id = track.file.as_deref()?;
+        self.files.iter().find(|file| file.id == id)
+    }
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Track {
@@ -79,6 +87,15 @@ pub struct Track {
     pub appended: bool,
     #[serde(rename = "appendedTo", default)]
     pub appended_to: Option<String>,
+    /// The file this track came from. Chapters, tags and global tags carry no
+    /// codec, no name and no properties, so two of them from two files are the
+    /// same row twice -- this is the only thing that tells them apart.
+    #[serde(default)]
+    pub file: Option<String>,
+    /// How many chapters, tags or global tags there are. Absent for real tracks,
+    /// which have a codec instead.
+    #[serde(default)]
+    pub entries: Option<u64>,
     /// The identification output verbatim: pixel_dimensions, audio_channels and
     /// so on. Sent raw by the core precisely so each front-end can format it to
     /// fit; see `detail()`.
@@ -135,6 +152,20 @@ impl Track {
             flags.push("disabled");
         }
         flags.join(", ")
+    }
+
+    /// What to show where a codec would go.
+    ///
+    /// Chapters, tags and global tags have no codec; mkvmerge counts their
+    /// entries instead, and the Qt GUI puts that count in its codec column
+    /// (TrackModel::setItemsFromTrack). Following it, so the same file described
+    /// by either front-end reads the same way.
+    pub fn codec_display(&self) -> String {
+        match self.entries {
+            Some(1) => "1 entry".to_owned(),
+            Some(count) => format!("{count} entries"),
+            None => self.codec.clone(),
+        }
     }
 
     /// This track's size in bytes, when it can be known without reading the file.

@@ -242,7 +242,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     Span::styled(fit(&track.kind, value_width.saturating_sub(2)), theme.normal()),
                 ]));
             }
-            fact(&mut lines, "Codec", &track.codec);
+            fact(&mut lines, "Codec", &track.codec_display());
+            // For every track, not only the ambiguous ones: the Qt GUI gives
+            // this a column, and "which file is this from" is a question worth
+            // answering before excluding anything.
+            if let Some(file) = view.state.source_of(track) {
+                fact(&mut lines, "Source file", file.base_name());
+            }
 
             // One row per fact. The table's detail column crams these into one
             // string because it has one column; this pane has room, and a bit

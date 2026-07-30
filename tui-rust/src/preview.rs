@@ -111,11 +111,11 @@ pub fn sample_state() -> State {
             {"id":"f2","fileName":"/media/incoming/commentary.eng.ac3","container":"AC-3","appended":false,"size":184549376,"properties":{}}
           ],
           "tracks": [
-            {"id":"t0","type":"video","codec":"AVC/H.264/MPEG-4p10","language":"und","name":"","copy":true,"enabled":true,"default":true,"forced":false,"appended":false,
+            {"id":"t0","type":"video","codec":"AVC/H.264/MPEG-4p10","language":"und","name":"","copy":true,"enabled":true,"default":true,"forced":false,"appended":false,"file":"f0",
              "properties":{"pixel_dimensions":"1920x1080"}},
             {"id":"t1","type":"video","codec":"AVC/H.264/MPEG-4p10","language":"und","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":true,"appendedTo":"t0",
              "properties":{"pixel_dimensions":"1920x1080"}},
-            {"id":"t2","type":"audio","codec":"AC-3","language":"en","name":"Surround","copy":true,"enabled":true,"default":true,"forced":false,"appended":false,
+            {"id":"t2","type":"audio","codec":"AC-3","language":"en","name":"Surround","copy":true,"enabled":true,"default":true,"forced":false,"appended":false,"file":"f0",
              "properties":{"audio_channels":6,"audio_sampling_frequency":48000,
                            "tag_number_of_bytes":"402653184","tag_bps":"640000","tag_number_of_frames":"84375",
                            "tag_title":"Surround 5.1","tag_encoder_settings":"aften -b 640",
@@ -126,7 +126,9 @@ pub fn sample_state() -> State {
              "properties":{"audio_channels":2,"audio_sampling_frequency":48000}},
             {"id":"t5","type":"subtitles","codec":"SubRip/SRT","language":"en","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"properties":{}},
             {"id":"t6","type":"subtitles","codec":"SubRip/SRT","language":"de","name":"Forced","copy":true,"enabled":false,"default":false,"forced":true,"appended":false,"properties":{}},
-            {"id":"t7","type":"chapters","codec":"","language":"","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"properties":{}}
+            {"id":"t7","type":"chapters","codec":"","language":"","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"file":"f0","entries":12,"properties":{}},
+            {"id":"t8","type":"global-tags","codec":"","language":"","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"file":"f0","entries":3,"properties":{}},
+            {"id":"t9","type":"global-tags","codec":"","language":"","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"file":"f2","entries":1,"properties":{}}
           ]
         }"#,
     )
@@ -140,15 +142,19 @@ mod tests {
 
     #[test]
     fn the_pane_omits_read_only_rows_that_have_nothing_in_them() {
-        // A chapters track has no codec, no resolution and no sample rate.
-        // Labelling each of those against a blank asks a question rather than
-        // answering one.
-        let state = sample_state();
-        let chapters = state.tracks.iter().position(|t| t.kind == "chapters").expect("the sample has a chapters track");
+        // A track with nothing on the read-only side: no codec, no resolution,
+        // no sample rate. Labelling each of those against a blank asks a
+        // question rather than answering one.
+        //
+        // Built here rather than taken from the sample, which grew a codec
+        // substitute for chapters and quietly stopped being an example of this.
+        let state: State = serde_json::from_str(
+            r#"{"global":{},"files":[],"tracks":[
+                 {"id":"t0","type":"chapters","codec":"","language":"","name":"","copy":true,"properties":{}}]}"#,
+        )
+        .expect("the fixture should parse");
 
-        let mut view_state = state.clone();
-        view_state.tracks.rotate_left(chapters); // put it under the cursor
-        let text = render_to_text(&view_state, &Layout::default(), 100, 24);
+        let text = render_to_text(&state, &Layout::default(), 100, 24);
 
         assert!(!text.contains("Codec  "), "a blank Codec row survived:\n{text}");
         assert!(text.contains("Type         § chapters"), "the type it does have should still show, with the table's glyph:\n{text}");
@@ -169,7 +175,14 @@ mod tests {
                 .collect()
         };
 
-        // Eight tracks in a pane with room for six: more below, nothing above.
+        // A pane with room for six rows, and more tracks than that. Derived
+        // from the state rather than written down, so growing the sample does
+        // not silently turn this into a test of something else.
+        let rows = 6usize;
+        let total = state.tracks.len();
+        assert!(total > rows, "the sample needs more tracks than the pane shows");
+        let last = total - rows;
+
         let top = text_of(render_scrolled(&state, &layout, 100, 18, 0, 0));
         let tracks_top = top.iter().position(|line| line.contains("Tracks (")).expect("a tracks pane");
         let tracks_bottom = top[tracks_top..].iter().position(|line| line.starts_with('└')).expect("its bottom") + tracks_top;
@@ -178,17 +191,39 @@ mod tests {
         assert!(top[tracks_bottom].contains("···"), "the list continues below:\n{}", top[tracks_bottom]);
 
         // Scrolled to the end: the marks swap.
-        let end = text_of(render_scrolled(&state, &layout, 100, 18, 7, 2));
+        let end = text_of(render_scrolled(&state, &layout, 100, 18, total - 1, last));
         assert!(end[tracks_top].contains("···"), "the list continues above:\n{}", end[tracks_top]);
         assert!(!end[tracks_bottom].contains("···"), "nothing is below the last row:\n{}", end[tracks_bottom]);
 
         // And a pane with room for everything is marked on neither edge.
-        let roomy = text_of(render_scrolled(&state, &layout, 100, 30, 0, 0));
+        let roomy = text_of(render_scrolled(&state, &layout, 100, (total + 12) as u16, 0, 0));
         assert!(
             !roomy.iter().any(|line| line.contains("···")),
             "a list that fits should carry no marks:\n{}",
             roomy.join("\n")
         );
+    }
+
+    #[test]
+    fn two_tag_rows_from_two_files_are_told_apart() {
+        // The situation this exists for: chapters, tags and global tags have no
+        // codec, no name and no properties, so two of them were the same row
+        // twice and excluding "the right one" was a guess.
+        let text = render_to_text(&sample_state(), &Layout::default(), 130, 30);
+
+        assert!(text.contains("3 entries"), "the count belongs where the codec would be:\n{text}");
+        assert!(text.contains("1 entry"), "and it is singular when there is one:\n{text}");
+        assert!(text.contains("12 entries"), "chapters are counted too:\n{text}");
+
+        // The claim, stated as the thing that was wrong: the two global-tags
+        // rows are no longer the same row twice.
+        let tag_rows: Vec<&str> = text.lines().filter(|line| line.contains("global-ta")).collect();
+        assert_eq!(tag_rows.len(), 2, "expected two global-tags rows, got {tag_rows:#?}");
+        assert_ne!(tag_rows[0], tag_rows[1], "two global-tags rows still look identical:\n{tag_rows:#?}");
+
+        // And what separates them is the file each came from.
+        assert!(tag_rows[0].contains("part1.mkv"), "{}", tag_rows[0]);
+        assert!(tag_rows[1].contains("eng.ac3"), "{}", tag_rows[1]);
     }
 
     #[test]

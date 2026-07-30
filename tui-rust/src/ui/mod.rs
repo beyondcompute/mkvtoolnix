@@ -325,18 +325,21 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, 
 ///
 /// Only where content actually continues: a mark on both edges of a list you are
 /// in the middle of is right, and a mark below the last row would be a lie.
-pub fn overflow_marks(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, offset: usize, rows: usize, total: usize) {
+pub fn overflow_marks(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: bool, area: Rect, offset: usize, rows: usize, total: usize) {
     // Long enough to read as a deliberate run rather than as a few characters
     // that happened to land in the border, short enough not to look like a
     // second title. Nine was tried and read as a gap in the border.
-    const MARK: &str = "·····";
+    const MARK: &str = "······";
 
     if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width < MARK.chars().count() as u16 + 4 {
         return;
     }
 
     let x = area.x + (area.width - MARK.chars().count() as u16) / 2;
-    let style = Style::default().fg(theme.scroll).add_modifier(Modifier::BOLD);
+    // The border's own colour, so the mark reads as part of the line rather
+    // than as something sitting on top of it. That means following focus, since
+    // the border does: see `titled_block`.
+    let style = if focused { Style::default().fg(theme.accent) } else { theme.dim() };
 
     let mut edges: Vec<u16> = Vec::new();
     if offset > 0 {

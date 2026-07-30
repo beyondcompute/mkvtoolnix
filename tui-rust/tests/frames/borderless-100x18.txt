@@ -2,7 +2,7 @@
 file                                                                            container       size
 Show.S01E01.part1.mkv                                                           Matroska      2.3 GB
   + Show.S01E01.part2.mkv                                                       Matroska      1.8 GB
- Tracks (8)                                                            Properties
+ Tracks (10)                                                           Properties
    cp    type       codec          lang def force name                You can change
 ──────────────────────────────────────────────────────────────────────Language     und
 ⋮  ✓   ▣ video      AVC/H.264/MPE… und  ✓                             Name
@@ -12,7 +12,7 @@ Show.S01E01.part1.mkv                                                           
 ⋮      ♪ audio      AC-3           en             Director's commenta…Enabled      ✓
 ⋮  ✓   ¶ subtitles  SubRip/SRT     en
 ⋮  ✓   ¶ subtitles  SubRip/SRT     de       ✓     Forced              From the file
-   ✓   § chapters                                                     Type         ▣ video
-                                                                      Codec        AVC/H.264/MPEG-
-                                                                                   4p10
+   ✓   § chapters   12 entries                                        Type         ▣ video
+   ✓   ⌗ global-ta… 3 entries                                         Codec        AVC/H.264/MPEG-
+   ✓   ⌗ global-ta… 1 entry                                                        4p10
  ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv

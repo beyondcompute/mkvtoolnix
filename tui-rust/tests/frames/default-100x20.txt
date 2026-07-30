@@ -5,16 +5,16 @@
 │commentary.eng.ac3                                                            AC-3          176 MB│
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-┌ Tracks (8) ────────────────────────────────────────────────────────┐┌ Properties ────────────────┐
+┌ Tracks (1-8 of 10) ────────────────────────────────────────────────┐┌ Properties ────────────────┐
 │   cp    type       codec          lang def force name              ││You can change              │
 │────────────────────────────────────────────────────────────────────││Language     und            │
-│⋮  ✓   ▣ video      AVC/H.264/MPE… und  ✓                           ││Name                        │
-│⋮  ✓   ▣   ↳video   AVC/H.264/MPE… und                              ││Copy         ✓              │
-│⋮  ✓   ♪ audio      AC-3           en   ✓         Surround          ││Default      ✓              │
-│⋮  ✓   ♪ audio      AC-3           en             Stereo            ││Forced       -              │
-│⋮      ♪ audio      AC-3           en             Director's commen…││Enabled      ✓              │
-│⋮  ✓   ¶ subtitles  SubRip/SRT     en                               ││                            │
-│⋮  ✓   ¶ subtitles  SubRip/SRT     de       ✓     Forced            ││From the file               │
-│   ✓   § chapters                                                   ││Type         ▣ video        │
-└────────────────────────────────────────────────────────────────────┘└────────────────────────────┘
+│⋮  ✓   ▣ video      AVC/H.264/MPE… und  ✓                           ┃│Name                        │
+│⋮  ✓   ▣   ↳video   AVC/H.264/MPE… und                              ┃│Copy         ✓              │
+│⋮  ✓   ♪ audio      AC-3           en   ✓         Surround          ┃│Default      ✓              │
+│⋮  ✓   ♪ audio      AC-3           en             Stereo            ┃│Forced       -              │
+│⋮      ♪ audio      AC-3           en             Director's commen…┃│Enabled      ✓              │
+│⋮  ✓   ¶ subtitles  SubRip/SRT     en                               ┃│                            │
+│⋮  ✓   ¶ subtitles  SubRip/SRT     de       ✓     Forced            ┃│From the file               │
+│   ✓   § chapters   12 entries                                      ││Type         ▣ video        │
+└───────────────────────────────······───────────────────────────────┘└────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  f/t files  space copy  enter edit  q quit  → …w.S01E01.mkv

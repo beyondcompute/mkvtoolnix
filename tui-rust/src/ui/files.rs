@@ -72,5 +72,5 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
     super::scrollbar(frame, view.layout, view.theme, area, view.layout.header.height(), offset, rows, total);
-    super::overflow_marks(frame, view.layout, view.theme, area, offset, rows, total);
+    super::overflow_marks(frame, view.layout, view.theme, focused, area, offset, rows, total);
 }

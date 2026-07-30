@@ -669,6 +669,38 @@ scenario "addFiles identifies, applies defaults and computes a destination" do |
   expect(state["files"].first["id"], "an added file must get an id")
 end
 
+scenario "a track says which file it came from" do |c, tmp_dir|
+  # Chapters, tags and global tags carry no codec, no name and no properties, so
+  # two of them from two files are the same row twice. The file is the only thing
+  # that tells them apart -- the Qt GUI gives it a column of its own.
+  with_fake_identify(tmp_dir, "One.mkv",
+                     "tracks" => [ { "codec" => "AC-3", "id" => 0, "type" => "audio", "properties" => { "number" => 1 } } ],
+                     "global_tags" => [ { "num_entries" => 3 } ])
+
+  first = File.join(tmp_dir, "One.mkv")
+  FileUtils.cp(first, File.join(tmp_dir, "Two.mkv"))
+  FileUtils.cp(File.join(tmp_dir, "identify", "One.mkv.json"), File.join(tmp_dir, "identify", "Two.mkv.json"))
+
+  state = c.result("merge.addFiles", "paths" => [ first, File.join(tmp_dir, "Two.mkv") ])
+
+  files = state["files"].map { |f| f["id"] }
+  expect(files.size == 2, "expected two files")
+
+  state["tracks"].each do |track|
+    expect(track["file"], "track #{track['id']} (#{track['type']}) does not say which file it came from")
+    expect(files.include?(track["file"]), "track #{track['id']} names a file that is not in the state")
+  end
+
+  tag_rows = state["tracks"].select { |t| t["type"] == "global-tags" }
+  expect(tag_rows.size == 2, "expected one global-tags row per file, got #{tag_rows.size}")
+  expect(tag_rows[0]["file"] != tag_rows[1]["file"], "both global-tags rows claim the same file")
+  expect(tag_rows.all? { |t| t["entries"] == 3 }, "expected the entry count, got #{tag_rows.map { |t| t['entries'] }}")
+
+  # And a real track has no count: it has a codec instead.
+  audio = state["tracks"].find { |t| t["type"] == "audio" }
+  expect(audio["entries"].nil?, "an audio track should carry no entry count, got #{audio['entries']}")
+end
+
 scenario "new discards the open configuration" do |c, tmp_dir|
   before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
   expect(!before["files"].empty?, "expected files after open")

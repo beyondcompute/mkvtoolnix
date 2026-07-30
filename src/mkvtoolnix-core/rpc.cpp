@@ -68,6 +68,22 @@ describeTrack(Session const &session,
   if (track.m_appendedTo)
     object[Q("appendedTo")] = session.idFor(track.m_appendedTo);
 
+  // Which file it came from. The Qt GUI gives this a column of its own
+  // (TrackModel, "Source file"), and without it two tracks from two files can be
+  // indistinguishable -- chapters, tags and global tags carry no codec, no name
+  // and no properties at all, so two of them are the same row twice and
+  // excluding "the right one" is a guess.
+  if (track.m_file)
+    object[Q("file")] = session.idFor(track.m_file);
+
+  // For those same three types mkvmerge reports a count rather than a codec, and
+  // the GUI shows it where the codec would go (TrackModel::setItemsFromTrack).
+  // Sent as its own field rather than pushed into "codec": what it counts is a
+  // fact, and calling three tag entries a codec would be a front-end's decision
+  // made here.
+  if (track.isChapters() || track.isGlobalTags() || track.isTags())
+    object[Q("entries")] = static_cast<qint64>(track.m_size);
+
   // The identification output, verbatim: pixel_dimensions, audio_channels,
   // audio_sampling_frequency, and whatever else mkvmerge reported. Without it
   // two audio tracks are indistinguishable in a list.

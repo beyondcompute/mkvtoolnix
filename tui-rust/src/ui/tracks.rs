@@ -8,7 +8,7 @@ use ratatui::Frame;
 
 use crate::layout::{columns_for_width, Column};
 
-use super::{colour_for_kind, fit, inner, titled_block, Focus, View};
+use super::{colour_for_kind, elide_start, fit, inner, titled_block, Focus, View};
 
 /// A set flag reads as a tick and an unset one as nothing. A column of "no"s
 /// carries no information, and the blank is what makes a set flag stand out.
@@ -92,12 +92,28 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     Column::Copy => tick(track.copy),
                     Column::Glyph => track.glyph().to_owned(),
                     Column::Kind => kind.clone(),
-                    Column::Codec => track.codec.clone(),
+                    Column::Codec => track.codec_display(),
                     Column::Language => track.language.clone(),
                     Column::Default => tick(track.default),
                     Column::Forced => tick(track.forced),
                     Column::Enabled => tick(track.enabled),
-                    Column::Detail => track.detail(),
+                    // A chapters or tags row has nothing to detail -- no
+                    // resolution, no channels -- so it shows where it came
+                    // from, which is the one thing that separates two of them.
+                    Column::Detail => {
+                        if track.entries.is_some() {
+                            // Cut from the front, not the back: file names in one
+                            // job differ at the end far more often than at the
+                            // start, and this column is the only thing separating
+                            // two tag rows. `fit` below would cut the other way.
+                            view.state
+                                .source_of(track)
+                                .map(|file| elide_start(file.base_name(), *width as usize))
+                                .unwrap_or_default()
+                        } else {
+                            track.detail()
+                        }
+                    }
                     // Left, like every other column. Right-aligning was meant to
                     // line the numbers up, but the unit suffix defeats it: "1 B"
                     // and "562 kB" flushed right put the B under the k, so
@@ -178,5 +194,5 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
     super::scrollbar(frame, view.layout, view.theme, area, view.layout.tracks_header.height(), offset, rows, total);
-    super::overflow_marks(frame, view.layout, view.theme, area, offset, rows, total);
+    super::overflow_marks(frame, view.layout, view.theme, focused, area, offset, rows, total);
 }
