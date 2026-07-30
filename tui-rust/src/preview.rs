@@ -315,7 +315,7 @@ mod tests {
             "video" => Color::Magenta,
             "audio" => Color::Cyan,
             "subtitles" => Color::Yellow,
-            _ => Color::Indexed(27),
+            _ => Color::Indexed(19),
         };
 
         // The pane, once per track. Checked separately from the table because an

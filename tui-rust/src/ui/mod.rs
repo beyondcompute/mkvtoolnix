@@ -265,7 +265,7 @@ pub fn colour_for_kind(kind: &str) -> Color {
         // plain blue renders as dark navy on white and reads as ordinary text,
         // and the bright one comes out violet in several common profiles --
         // Terminal.app's among them. This is unambiguously blue on either.
-        "chapters" | "tags" | "global-tags" => Color::Indexed(27),
+        "chapters" | "tags" | "global-tags" => Color::Indexed(19),
         "attachment" => Color::Green,
         // Unknown type: the terminal's own foreground rather than a fixed grey.
         _ => Color::Reset,
