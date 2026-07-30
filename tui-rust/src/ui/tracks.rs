@@ -170,8 +170,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     cell_style = cell_style.patch(view.theme.read_only());
                 }
 
+                // Full strength, and after the read-only patch that would
+                // otherwise grey it. It was carrying both that grey and DIM on
+                // top, which left it almost invisible -- and it is an
+                // affordance: "this row can be moved" is worth nothing if you
+                // cannot see which rows have it.
                 if *column == Column::Grip {
-                    cell_style = cell_style.add_modifier(Modifier::DIM);
+                    cell_style = cell_style.fg(view.theme.text);
                 }
 
                 // A set flag is what you scan a list of ticks for, so it is

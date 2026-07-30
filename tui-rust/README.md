@@ -141,6 +141,25 @@ the entire suite — verified by trying it. It is defence against a future that
 pipelines requests and against a server bug, and what *is* tested is that the
 reader reports the id it actually saw, so a mismatch is detectable at all.
 
+## The theme is guessed, and the guess is usually wrong
+
+`theme::detect` reads `COLORFGBG`, which is a urxvt convention that a handful of
+terminals copied. **Terminal.app and iTerm2 do not set it**, so both fall through
+to the dark theme no matter what the screen actually looks like — which went
+unnoticed for a long stretch of design work, during which every colour was being
+judged against a theme the user was not in.
+
+Until that is fixed, say so explicitly:
+
+```
+mtx-tui --theme light        # or MTXTUI_THEME=light
+```
+
+The real fix is OSC 11 — `\x1b]11;?` — which asks the terminal for its
+background colour and is answered by essentially everything modern. It needs a
+raw-mode read with a deadline, because a terminal that does not implement it
+replies with nothing at all rather than with an error.
+
 ## Asked for, not built yet
 
 Recorded here rather than left in a conversation, since each is a decision

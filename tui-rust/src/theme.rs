@@ -97,7 +97,7 @@ impl Theme {
             heading: Color::Gray,
             accent: Color::Blue,
             scroll: Color::Magenta,
-            cursor_idle: Color::Indexed(253),
+            cursor_idle: Color::Indexed(254),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
         }
@@ -151,7 +151,25 @@ impl Theme {
 /// Dark is the default because it is what most terminals ship as, and because
 /// being wrong there is the milder failure: the dark theme on a light terminal
 /// is drab, whereas the light theme on a dark one is glaring.
+/// The theme to use, from an explicit choice if there is one and a guess if not.
+///
+/// The guess is bad and cannot be made good from inside this function. COLORFGBG
+/// is a urxvt convention that a handful of terminals copied; Terminal.app and
+/// iTerm2 do not set it, so every user of those got the dark theme regardless of
+/// what they were actually looking at -- which is exactly what happened here,
+/// and it meant every colour decision was being judged against the wrong theme.
+///
+/// Asking the terminal directly (OSC 11) is the real answer and needs a raw-mode
+/// read with a deadline, since a terminal that does not implement it says
+/// nothing at all. Until that exists, an explicit choice is what makes the app
+/// usable on a light terminal: MTXTUI_THEME=light, or --theme light.
 pub fn detect() -> Mode {
+    if let Ok(chosen) = std::env::var("MTXTUI_THEME") {
+        if let Some(mode) = Mode::parse(&chosen) {
+            return mode;
+        }
+    }
+
     // "foreground;background", where the background is an ANSI colour number.
     // 0-6 and 8 are dark; 7 and 9-15 are light.
     let Ok(value) = std::env::var("COLORFGBG") else {
@@ -169,6 +187,19 @@ pub fn detect() -> Mode {
     }
 }
 
+impl Mode {
+    /// From a name, for the flag and the environment variable. Anything else is
+    /// no answer rather than a wrong one, so a typo falls through to the guess
+    /// instead of silently choosing.
+    pub fn parse(name: &str) -> Option<Mode> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "light" => Some(Mode::Light),
+            "dark" => Some(Mode::Dark),
+            _ => None,
+        }
+    }
+}
+
 /// ANSI colour 7 is light grey and 9-15 are the bright half of the palette;
 /// everything else is a dark background.
 fn is_light(background: u8) -> bool {
@@ -178,6 +209,18 @@ fn is_light(background: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_explicit_theme_beats_the_guess() {
+        assert_eq!(Mode::parse("light"), Some(Mode::Light));
+        assert_eq!(Mode::parse("Dark"), Some(Mode::Dark));
+        assert_eq!(Mode::parse("  LIGHT "), Some(Mode::Light));
+
+        // A typo is no answer rather than a wrong one: it falls through to the
+        // guess instead of silently choosing the opposite of what was meant.
+        assert_eq!(Mode::parse("lite"), None);
+        assert_eq!(Mode::parse(""), None);
+    }
 
     #[test]
     fn ordinary_text_is_the_terminals_own_foreground() {

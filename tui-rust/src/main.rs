@@ -5,7 +5,7 @@
 //! rather than a pretty shell over nothing -- the state on screen comes from the
 //! core, through the protocol, with no merge logic on this side.
 
-use mtx_tui::{app, core, keys, layout, model, preview, ui};
+use mtx_tui::{app, core, keys, layout, model, preview, theme, ui};
 
 use std::path::{Path, PathBuf};
 
@@ -52,6 +52,12 @@ struct Options {
     /// the tests.
     #[arg(long)]
     once: bool,
+
+    /// light or dark. Detection is a guess: it reads COLORFGBG, which
+    /// Terminal.app and iTerm2 do not set, so those default to dark whatever the
+    /// screen actually looks like.
+    #[arg(long)]
+    theme: Option<String>,
 }
 
 fn main() -> std::process::ExitCode {
@@ -172,7 +178,15 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         return Ok(Some(frame));
     }
 
-    let outcome = interactive(client, state);
+    // An explicit choice beats the guess, and the guess is wrong on any terminal
+    // that does not set COLORFGBG -- which is most of them.
+    let mode = options
+        .theme
+        .as_deref()
+        .and_then(theme::Mode::parse)
+        .unwrap_or_else(theme::detect);
+
+    let outcome = interactive(client, state, mode);
     let _ = std::fs::remove_dir_all(&scratch);
     outcome.map(|()| None)
 }
@@ -297,7 +311,7 @@ fn report_keys() -> Result<(), String> {
 }
 
 /// Takes over the terminal and runs until quit.
-fn interactive(mut client: Client, state: State) -> Result<(), String> {
+fn interactive(mut client: Client, state: State, mode: theme::Mode) -> Result<(), String> {
     use crossterm::event::{self, Event};
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
     use ratatui::backend::CrosstermBackend;
@@ -327,7 +341,7 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
     let settings = Layout::default();
     // Detected once at startup. A terminal's background does not change while it
     // is running, and re-checking every frame would mean a query per redraw.
-    let theme = mtx_tui::theme::Theme::of(mtx_tui::theme::detect());
+    let theme = mtx_tui::theme::Theme::of(mode);
 
     let outcome = loop {
         // A hint is live when *any* action it labels is: "reorder" should not
