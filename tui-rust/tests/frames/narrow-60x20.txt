@@ -17,4 +17,4 @@
 │Name                                                      │
 │Copy       yes                                            │
 ╰──────────────────────────────────────────────────────────╯
- ↑↓ move  tab pane  space copy  ⌥↑↓ reorder  q quit
+ ↑↓ move  tab pane  space copy  alt+↑↓ reorder  q quit

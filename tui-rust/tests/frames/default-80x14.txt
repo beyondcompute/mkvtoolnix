@@ -11,4 +11,4 @@
 │[ ] audio       en          Director's comm…││Copy       yes                  │
 │[x] subtitles   en                          ││Flags      default              │
 ╰────────────────────────────────────────────╯╰────────────────────────────────╯
- ↑↓ move  tab pane  space copy  ⌥↑↓ reorder  enter edit  q quit  → …S01E01.mkv
+ ↑↓ move  tab pane  space copy  alt+↑↓ reorder  enter edit  q quit

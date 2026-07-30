@@ -5,7 +5,9 @@
 //! rather than a pretty shell over nothing -- the state on screen comes from the
 //! core, through the protocol, with no merge logic on this side.
 
+mod app;
 mod core;
+mod keys;
 mod layout;
 mod model;
 mod preview;
@@ -38,6 +40,19 @@ struct Options {
     /// Path to the core binary. Defaults to the one built in this tree.
     #[arg(long)]
     core: Option<PathBuf>,
+
+    /// Print every key press with its modifiers and exit on q.
+    ///
+    /// Whether a terminal distinguishes alt+up from shift+alt+up depends on the
+    /// terminal, so this settles it by measurement rather than by guessing which
+    /// binding will work.
+    #[arg(long)]
+    keys: bool,
+
+    /// Render one frame and exit instead of taking over the terminal. Used by
+    /// the tests.
+    #[arg(long)]
+    once: bool,
 }
 
 fn main() -> std::process::ExitCode {
@@ -49,11 +64,22 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
 
+    if options.keys {
+        return match report_keys() {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("mtx-tui: {message}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
+
     match run(&options, width, height) {
-        Ok(frame) => {
+        Ok(Some(frame)) => {
             println!("{frame}");
             std::process::ExitCode::SUCCESS
         }
+        Ok(None) => std::process::ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("mtx-tui: {message}");
             std::process::ExitCode::FAILURE
@@ -61,7 +87,7 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-fn run(options: &Options, width: u16, height: u16) -> Result<String, String> {
+fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, String> {
     let binary = options.core.clone().unwrap_or_else(default_core_path);
 
     if !binary.is_file() {
@@ -108,12 +134,16 @@ fn run(options: &Options, width: u16, height: u16) -> Result<String, String> {
         serde_json::from_value(reply).map_err(|e| format!("could not read the state: {e}"))?
     };
 
-    let frame = preview::render_state(&state, &Layout::default(), width, height);
+    if options.once {
+        let frame = preview::render_state(&state, &Layout::default(), width, height);
+        client.shutdown();
+        let _ = std::fs::remove_dir_all(&scratch);
+        return Ok(Some(frame));
+    }
 
-    client.shutdown();
+    let outcome = interactive(client, state);
     let _ = std::fs::remove_dir_all(&scratch);
-
-    Ok(frame)
+    outcome.map(|()| None)
 }
 
 /// Adds the core's own explanation to an error. It writes the useful detail --
@@ -153,4 +183,147 @@ fn parse_size(text: &str) -> (u16, u16) {
     text.split_once('x')
         .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
         .unwrap_or((100, 24))
+}
+
+/// Prints what the terminal actually delivers.
+fn report_keys() -> Result<(), String> {
+    use crossterm::event::{self, Event};
+
+    crossterm::terminal::enable_raw_mode().map_err(|e| e.to_string())?;
+    println!("Press keys to see how this terminal reports them. q to stop.\r");
+    println!("Try: up, alt+up, shift+up, shift+alt+up, ctrl+up.\r");
+
+    loop {
+        if let Ok(Event::Key(key)) = event::read() {
+            let modifiers = if key.modifiers.is_empty() {
+                "none".to_owned()
+            } else {
+                format!("{:?}", key.modifiers).replace("KeyModifiers(", "").replace(')', "")
+            };
+
+            println!("  code {:?}  modifiers {}\r", key.code, modifiers);
+
+            if key.code == crossterm::event::KeyCode::Char('q') {
+                break;
+            }
+        }
+    }
+
+    crossterm::terminal::disable_raw_mode().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Takes over the terminal and runs until quit.
+fn interactive(mut client: Client, state: State) -> Result<(), String> {
+    use crossterm::event::{self, Event};
+    use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
+    use ratatui::backend::CrosstermBackend;
+    use ratatui::Terminal;
+
+    use app::{App, Request};
+
+    // Restore the terminal before printing anything, however we leave -- a panic
+    // inside draw() while in raw mode otherwise leaves the shell unusable, and
+    // that is the first thing anyone remembers about a TUI.
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = disable_raw_mode();
+        let _ = crossterm::execute!(std::io::stdout(), LeaveAlternateScreen);
+        previous_hook(info);
+    }));
+
+    enable_raw_mode().map_err(|e| e.to_string())?;
+    let mut out = std::io::stdout();
+    crossterm::execute!(out, EnterAlternateScreen).map_err(|e| e.to_string())?;
+
+    let mut terminal = Terminal::new(CrosstermBackend::new(out)).map_err(|e| e.to_string())?;
+    let keymap = keys::default_keymap();
+    let mut application = App::new(state);
+    let settings = Layout::default();
+
+    let outcome = loop {
+        let hints: Vec<(&'static str, &'static str, bool)> = keys::hints(&keymap)
+            .into_iter()
+            .map(|(hint, action)| (hint, action.label(), application.is_available(action)))
+            .collect();
+
+        let view = ui::View {
+            state: &application.state,
+            layout: &settings,
+            focus: application.focus,
+            track_cursor: application.track_cursor,
+            file_cursor: application.file_cursor,
+            selected: application.selected(),
+            message: application.message.clone(),
+            hints,
+        };
+
+        if let Err(error) = terminal.draw(|frame| ui::render(frame, &view)) {
+            break Err(error.to_string());
+        }
+
+        let event = match event::read() {
+            Ok(event) => event,
+            Err(error) => break Err(error.to_string()),
+        };
+
+        let Event::Key(key) = event else { continue };
+        // Some terminals report releases and repeats too; acting on a release
+        // would double every keystroke.
+        if key.kind != crossterm::event::KeyEventKind::Press {
+            continue;
+        }
+
+        let Some(action) = keys::action_for(&keymap, key) else { continue };
+
+        // Refuse rather than silently ignore: the hint was dimmed, and saying so
+        // is what makes the dimming legible.
+        if !application.is_available(action) {
+            application.message = Some(format!("{} is not available here", action.label()));
+            continue;
+        }
+
+        if let Some(request) = application.act(action) {
+            let reply = match request {
+                Request::SetCopy { track, copy } => client
+                    .call("merge.setCopy", json!({ "track": track, "copy": copy }))
+                    .map(|_| None),
+
+                Request::MoveTracks { tracks, up } => client
+                    .call("merge.moveTracks", json!({ "tracks": tracks, "direction": if up { "up" } else { "down" } }))
+                    .map(Some),
+            };
+
+            match reply {
+                // Every mutating call returns the new state; adopt it rather than
+                // patching, because patching means knowing rules the core owns.
+                Ok(Some(state)) => match serde_json::from_value(state) {
+                    Ok(state) => application.adopt(state),
+                    Err(error) => application.message = Some(format!("unreadable state: {error}")),
+                },
+
+                // setCopy answers with what it applied rather than a state, so
+                // re-read it.
+                Ok(None) => match client.call("merge.state", json!({})) {
+                    Ok(state) => match serde_json::from_value(state) {
+                        Ok(state) => application.adopt(state),
+                        Err(error) => application.message = Some(format!("unreadable state: {error}")),
+                    },
+                    Err(error) => application.message = Some(error.to_string()),
+                },
+
+                Err(error) => application.message = Some(error.to_string()),
+            }
+        }
+
+        if !application.running {
+            break Ok(());
+        }
+    };
+
+    disable_raw_mode().map_err(|e| e.to_string())?;
+    crossterm::execute!(terminal.backend_mut(), LeaveAlternateScreen).map_err(|e| e.to_string())?;
+    client.shutdown();
+
+    outcome
 }

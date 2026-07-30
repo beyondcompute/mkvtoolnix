@@ -1,4 +1,9 @@
 //! The one row that is never dropped: what the keys do, and what just happened.
+//!
+//! Hints come from the keymap, and each is dimmed when its action would do
+//! nothing right now -- at the last track, "reorder" is greyed rather than
+//! offered. A hint that silently does nothing costs more trust than a missing
+//! one.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -7,18 +12,6 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::{elide_start, View};
-
-/// Shown when there is nothing more urgent to say. Without this the app is
-/// undiscoverable, which is the failure mode of every terminal program that
-/// assumes you already know it.
-const HINTS: &[(&str, &str)] = &[
-    ("↑↓", "move"),
-    ("tab", "pane"),
-    ("space", "copy"),
-    ("⌥↑↓", "reorder"),
-    ("enter", "edit"),
-    ("q", "quit"),
-];
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let line = match &view.message {
@@ -31,29 +24,47 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             let mut spans = vec![Span::raw(" ")];
             let mut used = 1usize;
 
-            // Fitted rather than truncated. A hint cut mid-word ("q qu") is
-            // worse than a missing one, and "quit" is the hint you must never
-            // lose -- so it is reserved before anything else is added, and
-            // HINTS is ordered least-essential-last.
-            let quit = HINTS.last().expect("there is always a quit hint");
-            let quit_cost = quit.0.chars().count() + quit.1.chars().count() + 3;
+            // "quit" is reserved before anything else is fitted: it is the one
+            // hint you must never lose, and dropping hints beats truncating one
+            // mid-word.
+            let quit_cost = view
+                .hints
+                .last()
+                .map(|(hint, _, _)| hint.chars().count() + 7)
+                .unwrap_or(0);
 
-            for (key, what) in &HINTS[..HINTS.len() - 1] {
-                let cost = key.chars().count() + what.chars().count() + 3;
-                if used + cost + quit_cost > area.width as usize {
-                    break;
+            let count = view.hints.len();
+
+            for (index, (hint, label, available)) in view.hints.iter().enumerate() {
+                let is_last = index + 1 == count;
+                let cost = hint.chars().count() + label.chars().count() + 3;
+
+                if !is_last && used + cost + quit_cost > area.width as usize {
+                    continue;
                 }
-                spans.push(Span::styled(*key, Style::default().add_modifier(Modifier::BOLD)));
-                spans.push(Span::styled(format!(" {what}  "), Style::default().fg(Color::DarkGray)));
+
+                let (key_style, label_style) = if *available {
+                    (
+                        Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                        Style::default().fg(Color::Gray),
+                    )
+                } else {
+                    // Dimmed, not hidden: the key still exists, it just would not
+                    // do anything here, and a hint that vanishes and reappears is
+                    // harder to learn than one that greys out.
+                    (
+                        Style::default().fg(Color::DarkGray),
+                        Style::default().fg(Color::DarkGray),
+                    )
+                };
+
+                spans.push(Span::styled(*hint, key_style));
+                spans.push(Span::styled(format!(" {label}  "), label_style));
                 used += cost;
             }
 
-            spans.push(Span::styled(quit.0, Style::default().add_modifier(Modifier::BOLD)));
-            spans.push(Span::styled(format!(" {}  ", quit.1), Style::default().fg(Color::DarkGray)));
-            used += quit_cost;
-
             // The destination earns the right-hand end: it is the one thing you
-            // want to check before starting a mux.
+            // check before starting a mux.
             let destination = &view.state.global.destination;
             if !destination.is_empty() {
                 let room = (area.width as usize).saturating_sub(used + 4);

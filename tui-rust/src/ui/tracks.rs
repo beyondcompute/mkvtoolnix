@@ -8,7 +8,7 @@ use ratatui::Frame;
 
 use crate::layout::{columns_for_width, Column};
 
-use super::{fit, inner, titled_block, Focus, View};
+use super::{colour_for_kind, fit, inner, titled_block, Focus, View};
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Tracks;
@@ -64,7 +64,26 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             style = style.bg(Color::DarkGray);
         }
 
-        lines.push(Line::from(Span::styled(cells.join(" "), style)));
+        // The type column carries its own colour, so a mixed list can be scanned
+        // for "the audio tracks" by hue rather than by reading each row. Under
+        // the cursor the row's own highlight wins -- two competing emphases in
+        // one row is worse than one.
+        if cursor && focused {
+            lines.push(Line::from(Span::styled(cells.join(" "), style)));
+        } else {
+            let mut spans: Vec<Span> = Vec::new();
+            for (position, ((column, _), cell)) in shown.iter().zip(cells.iter()).enumerate() {
+                let mut cell_style = style;
+                if *column == Column::Kind && track.copy {
+                    cell_style = cell_style.fg(colour_for_kind(&track.kind));
+                }
+                spans.push(Span::styled(cell.clone(), cell_style));
+                if position + 1 < cells.len() {
+                    spans.push(Span::styled(" ", style));
+                }
+            }
+            lines.push(Line::from(spans));
+        }
     }
 
     if lines.is_empty() {

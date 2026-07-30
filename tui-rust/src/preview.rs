@@ -35,6 +35,14 @@ pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -
         file_cursor: 0,
         selected: state.tracks.first().map(|t| vec![t.id.clone()]).unwrap_or_default(),
         message: None,
+        hints: vec![
+            ("↑↓", "move", true),
+            ("tab", "pane", true),
+            ("space", "copy", true),
+            ("alt+↑↓", "reorder", true),
+            ("enter", "edit", true),
+            ("q", "quit", true),
+        ],
     };
 
     terminal.draw(|frame| ui::render(frame, &view)).expect("drawing cannot fail");

@@ -17,4 +17,4 @@
 │                                                                ││                                │
 │                                                                ││                                │
 ╰────────────────────────────────────────────────────────────────╯╰────────────────────────────────╯
- ↑↓ move  tab pane  space copy  ⌥↑↓ reorder  enter edit  q quit  → Show.S01E01.mkv
+ ↑↓ move  tab pane  space copy  alt+↑↓ reorder  enter edit  q quit  → Show.S01E01.mkv

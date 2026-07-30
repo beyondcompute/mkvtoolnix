@@ -8,7 +8,7 @@
 
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::Span;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
@@ -44,6 +44,10 @@ pub struct View<'a> {
     pub selected: Vec<String>,
     /// A transient message for the status bar.
     pub message: Option<String>,
+    /// Key hints as (key, what it does, whether it would work now). Passed in
+    /// rather than derived here, because availability depends on application
+    /// state and the renderer is not allowed to reach for it.
+    pub hints: Vec<(&'static str, &'static str, bool)>,
 }
 
 pub fn render(frame: &mut Frame, view: &View) {
@@ -143,6 +147,20 @@ pub fn fit(text: &str, width: usize) -> String {
     let shortened = elide_end(text, width);
     let length = shortened.chars().count();
     format!("{shortened}{}", " ".repeat(width.saturating_sub(length)))
+}
+
+/// A colour per track type. Scanning a mixed list for "the audio tracks" is the
+/// commonest thing anyone does here, and hue does that faster than reading a
+/// word in a column.
+pub fn colour_for_kind(kind: &str) -> Color {
+    match kind {
+        "video" => Color::Magenta,
+        "audio" => Color::Cyan,
+        "subtitles" => Color::Yellow,
+        "chapters" | "tags" | "global-tags" => Color::Blue,
+        "attachment" => Color::Green,
+        _ => Color::Gray,
+    }
 }
 
 /// Rectangle inset by the border, for panes that place their own content.
