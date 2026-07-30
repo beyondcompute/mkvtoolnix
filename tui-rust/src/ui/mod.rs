@@ -326,9 +326,10 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, 
 /// Only where content actually continues: a mark on both edges of a list you are
 /// in the middle of is right, and a mark below the last row would be a lie.
 pub fn overflow_marks(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, offset: usize, rows: usize, total: usize) {
-    // Long enough to read as a deliberate run rather than as three characters
-    // that happened to land in the border.
-    const MARK: &str = "·········";
+    // Long enough to read as a deliberate run rather than as a few characters
+    // that happened to land in the border, short enough not to look like a
+    // second title. Nine was tried and read as a gap in the border.
+    const MARK: &str = "·····";
 
     if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width < MARK.chars().count() as u16 + 4 {
         return;
