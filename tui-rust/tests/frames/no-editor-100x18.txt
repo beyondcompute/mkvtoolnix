@@ -6,13 +6,13 @@
 ┌ Tracks (1-8 of 10) ──────────────────────────────────────────────────────────────────────────────┐
 │  cp    type       codec          lang def force detail           size     name                   │
 │──────────────────────────────────────────────────────────────────────────────────────────────────│
-│⋮ ✓   ▣ video      AVC/H.264/MPE… und  ✓         1920x1080                                        ┃
-│⋮ ✓   ▣   ↳video   AVC/H.264/MPE… und            1920x1080                                        ┃
-│⋮ ✓   ♪ audio      AC-3           en   ✓         5.1 48k          384 MB   Surround               ┃
-│⋮ ✓   ♪ audio      AC-3           en             stereo 44.1k     96.0 MB  Stereo                 ┃
-│⋮     ♪ audio      AC-3           en             stereo 48k                Director's commentary  ┃
-│⋮ ✓   ¶ subtitles  SubRip/SRT     en                                                              ┃
-│⋮ ✓   ¶ subtitles  SubRip/SRT     de       ✓                               Forced                 ┃
+│⋮ ✓   ▣ video      AVC/H.264/MPE… und  ✓         1920x1080                                        ▌
+│⋮ ✓   ▣   ↳video   AVC/H.264/MPE… und            1920x1080                                        ▌
+│⋮ ✓   ♪ audio      AC-3           en   ✓         5.1 48k          384 MB   Surround               ▌
+│⋮ ✓   ♪ audio      AC-3           en             stereo 44.1k     96.0 MB  Stereo                 ▌
+│⋮     ♪ audio      AC-3           en             stereo 48k                Director's commentary  ▌
+│⋮ ✓   ¶ subtitles  SubRip/SRT     en                                                              ▌
+│⋮ ✓   ¶ subtitles  SubRip/SRT     de       ✓                               Forced                 ▌
 │  ✓   § chapters   12 entries                    …01E01.part1.mkv                                 │
 └──────────────────────────────────────────────······──────────────────────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  ←→ details  space copy  enter edit  q quit

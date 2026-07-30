@@ -377,7 +377,7 @@ pub fn list_title(what: &str, offset: usize, rows: usize, total: usize) -> Strin
 ///
 /// Skipped entirely when there is no border to draw in: it would have to take a
 /// column of content instead, and the title already says the same thing.
-pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, header_height: u16, offset: usize, rows: usize, total: usize) {
+pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: bool, area: Rect, header_height: u16, offset: usize, rows: usize, total: usize) {
     use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
 
     if layout.borders == BorderStyle::None || rows == 0 || total <= rows {
@@ -395,11 +395,17 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, 
         Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
             .end_symbol(None)
+            // The track is the border, so it is the border's colour -- which
+            // follows focus, as `titled_block` does. Anything else draws a
+            // second line down a pane that already has one.
             .track_symbol(Some("│"))
-            .track_style(theme.dim())
-            // Bold *and* coloured, because a thumb that only differs in weight
-            // is easy to miss against a border made of the same stroke.
-            .thumb_symbol("┃")
+            .track_style(if focused { Style::default().fg(theme.accent) } else { theme.dim() })
+            // A half block, not the heavy vertical: heavy is the thickest stroke
+            // the box-drawing set has, and next to a border of the same family
+            // it still read as "the same line, slightly more". The block
+            // elements are the next step up -- ▌ here, and █ if this is still
+            // too quiet.
+            .thumb_symbol("▌")
             .thumb_style(Style::default().fg(theme.scroll).add_modifier(Modifier::BOLD)),
         bar,
         &mut ScrollbarState::new(total - rows).position(offset),

@@ -134,7 +134,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     frame.render_widget(Paragraph::new(visible).block(block), area);
     // No header rows to skip past: this pane's content starts at its border.
-    super::scrollbar(frame, view.layout, view.theme, area, 0, offset, rows, lines.len());
+    super::scrollbar(frame, view.layout, view.theme, focused, area, 0, offset, rows, lines.len());
     super::overflow_marks(frame, view.layout, view.theme, focused, area, offset, rows, lines.len());
 }
 
