@@ -3,15 +3,15 @@ file                                                                            
 Show.S01E01.part1.mkv                                                           Matroska      2.3 GB
   + Show.S01E01.part2.mkv                                                       Matroska      1.8 GB
  Tracks (8)                                                            Properties
-   cp    type       codec          lang    def force name             You can change
+   cp    type       codec          lang def force name                You can change
 ──────────────────────────────────────────────────────────────────────Language     und
-⋮  ✓   ▣ video      AVC/H.264/MPE… und     ✓                          Name
+⋮  ✓   ▣ video      AVC/H.264/MPE… und  ✓                             Name
 ⋮  ✓   ▣   ↳video   AVC/H.264/MPE… und                                Copy         yes
-⋮  ✓   ♪ audio      AC-3           en      ✓         Surround         Default      yes
-⋮  ✓   ♪ audio      AC-3           en                Stereo           Forced       no
-⋮      ♪ audio      AC-3           en                Director's comme…Enabled      yes
+⋮  ✓   ♪ audio      AC-3           en   ✓         Surround            Default      yes
+⋮  ✓   ♪ audio      AC-3           en             Stereo              Forced       no
+⋮      ♪ audio      AC-3           en             Director's commenta…Enabled      yes
 ⋮  ✓   ¶ subtitles  SubRip/SRT     en
-⋮  ✓   ¶ subtitles  SubRip/SRT     de          ✓     Forced           From the file
+⋮  ✓   ¶ subtitles  SubRip/SRT     de       ✓     Forced              From the file
    ✓   § chapters                                                     Type         video
                                                                       Codec        AVC/H.264/MPEG-4
                                                                                    p10

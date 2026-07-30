@@ -121,7 +121,10 @@ impl Default for Columns {
         // in place, and a cell you can put the cursor on has to be a cell. Each
         // is as narrow as its caption, since the value below is a single tick.
         Self {
-            grip: 2, copy: 3, glyph: 1, kind: 10, codec: 14, language: 7,
+            // Language is 4 -- the width of its own caption. Tags are almost
+            // always 2 or 3 characters; a BCP 47 tag like "zh-Hant" would elide,
+            // which is the cost of not sizing this column to its rare worst case.
+            grip: 2, copy: 3, glyph: 1, kind: 10, codec: 14, language: 4,
             default_flag: 3, forced_flag: 5, enabled_flag: 3,
             detail: 14, size: 8, name: 0,
         }
