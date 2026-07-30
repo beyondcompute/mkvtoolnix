@@ -36,6 +36,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             let title = match column {
                 Column::Grip => "",
                 Column::Copy => "copy",
+                Column::Glyph => "",
                 Column::Kind => "type",
                 Column::Codec => "codec",
                 Column::Language => "lang",
@@ -43,6 +44,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 Column::Forced => "frc",
                 Column::Enabled => "enb",
                 Column::Detail => "detail",
+                Column::Size => "size",
                 Column::Name => "name",
             };
             fit(title, *width as usize)
@@ -81,6 +83,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     // and toggles in place, so they should read as values rather
                     // than as widgets.
                     Column::Copy => tick(track.copy),
+                    Column::Glyph => track.glyph().to_owned(),
                     Column::Kind => kind.clone(),
                     Column::Codec => track.codec.clone(),
                     Column::Language => track.language.clone(),
@@ -88,6 +91,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     Column::Forced => tick(track.forced),
                     Column::Enabled => tick(track.enabled),
                     Column::Detail => track.detail(),
+                    // Right-aligned: sizes are compared with each other.
+                    Column::Size => format!("{:>width$}", track.human_size(), width = *width as usize),
                     Column::Name => track.name.clone(),
                 };
                 fit(&value, *width as usize)
@@ -96,8 +101,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
         let mut style = Style::default();
         if !track.copy {
-            // An excluded track is still listed, because it can be brought back;
-            // dimming says "not going into the output" without hiding it.
+            // An excluded track is still listed, because it can be brought back.
+            // Marked by dimming the *whole row* -- which is why read-only cells
+            // cannot also be marked by dimming: inside an excluded row the two
+            // would be the same colour and neither would be readable. Editable
+            // cells are brightened instead, so the two distinctions stay
+            // independent.
             style = style.fg(Color::DarkGray);
         }
         if selected {
@@ -125,10 +134,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     cell_style = cell_style.fg(colour_for_kind(&track.kind));
                 }
 
-                // Values that come from the file itself cannot be changed, and
-                // dimming them says so without adding anything to the screen.
-                if !column.is_editable() {
-                    cell_style = cell_style.fg(Color::DarkGray);
+                // Editable cells are brightened rather than read-only ones being
+                // dimmed. Marking the negative would collide with the row-level
+                // dimming above, and a positive mark also says the more useful
+                // thing: these are the cells you can put a cursor on.
+                if column.is_editable() && track.copy {
+                    cell_style = cell_style.fg(Color::White);
+                }
+
+                if *column == Column::Glyph {
+                    cell_style = cell_style.fg(colour_for_kind(&track.kind));
                 }
 
                 if *column == Column::Grip {

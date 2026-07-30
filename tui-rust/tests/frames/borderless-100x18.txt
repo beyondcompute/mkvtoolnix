@@ -3,15 +3,15 @@ file                                                                            
 Show.S01E01.part1.mkv                                                           Matroska     2.3 GiB
   + Show.S01E01.part2.mkv                                                       Matroska     1.8 GiB
  Tracks (8)                                                            Properties
-   copy type        codec          lang    def frc detail      name   Type       video
-⋮  ✓    video       AVC/H.264/MPE… und     ✓       1920x1080          Codec      AVC/H.264/MPEG-4p…
-⋮  ✓      ↳video    AVC/H.264/MPE… und             1920x1080          Language   und
-⋮  ✓    audio       AC-3           en      ✓       5.1 48k     Surrou…Name
-⋮  ✓    audio       AC-3           en              stereo 48k  Stereo Copy       yes
-⋮       audio       AC-3           en              stereo 48k  Direct…Default    yes
-⋮  ✓    subtitles   SubRip/SRT     en                                 Forced     no
-⋮  ✓    subtitles   SubRip/SRT     de          ✓               Forced Enabled    yes
-   ✓    chapters
+   copy   type       codec          lang    def frc detail      name  Type       video
+⋮  ✓    ▣ video      AVC/H.264/MPE… und     ✓       1920x1080         Codec      AVC/H.264/MPEG-4p…
+⋮  ✓    ▣   ↳video   AVC/H.264/MPE… und             1920x1080         Language   und
+⋮  ✓    ♪ audio      AC-3           en      ✓       5.1 48k     Surro…Name
+⋮  ✓    ♪ audio      AC-3           en              stereo 48k  StereoCopy       yes
+⋮       ♪ audio      AC-3           en              stereo 48k  Direc…Default    yes
+⋮  ✓    ¶ subtitles  SubRip/SRT     en                                Forced     no
+⋮  ✓    ¶ subtitles  SubRip/SRT     de          ✓               ForcedEnabled    yes
+   ✓    § chapters
                                                                       Detail     1920x1080
 
 

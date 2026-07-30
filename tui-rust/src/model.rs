@@ -137,6 +137,48 @@ impl Track {
         flags.join(", ")
     }
 
+    /// This track's size in bytes, when it can be known without reading the file.
+    ///
+    /// mkvmerge reports no per-track size of its own. What it does report is the
+    /// statistics tags a file may carry -- mkvmerge writes them into everything
+    /// it produces, but an arbitrary file may have none, and then this is
+    /// rightly empty rather than guessed at. `mkvinfo --track-info` computes the
+    /// real figure by scanning, which costs a pass over the file and so belongs
+    /// behind an explicit request rather than in every identification.
+    pub fn size_in_bytes(&self) -> Option<u64> {
+        let value = self.properties.get("tag_number_of_bytes")?;
+
+        // Statistics tags are strings in the Matroska file, but the identifier
+        // may hand them over already converted. Accept either.
+        value
+            .as_u64()
+            .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+    }
+
+    /// The size for display, or nothing when the file does not say.
+    pub fn human_size(&self) -> String {
+        self.size_in_bytes().map(human_bytes).unwrap_or_default()
+    }
+
+    /// A glyph for the track type.
+    ///
+    /// Colour alone was not carrying enough: it distinguishes types only if you
+    /// can see it, and it is the first thing lost to a monochrome terminal, a
+    /// screenshot, or a colour-blind reader. A shape works in all of those and
+    /// costs one column.
+    pub fn glyph(&self) -> &'static str {
+        match self.kind.as_str() {
+            "video" => "▣",
+            "audio" => "♪",
+            "subtitles" => "¶",
+            "buttons" => "◉",
+            "chapters" => "§",
+            "tags" | "global-tags" => "⌗",
+            "attachment" => "@",
+            _ => " ",
+        }
+    }
+
     /// What distinguishes this track from another of the same type and codec.
     ///
     /// Formatted here rather than by the core, which sends raw numbers. The
@@ -234,6 +276,39 @@ mod tests {
         assert_eq!(surround.detail(), "5.1 48k");
         assert_eq!(stereo.detail(), "stereo 48k");
         assert_ne!(surround.detail(), stereo.detail(), "the whole point");
+    }
+
+    #[test]
+    fn a_track_size_is_read_from_the_statistics_tags() {
+        // mkvmerge writes these into everything it produces.
+        let numeric = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":576000}}"#);
+        assert_eq!(numeric.size_in_bytes(), Some(576_000));
+        assert_eq!(numeric.human_size(), "562 KiB");
+
+        // The same value as a string, which is how it sits in the file.
+        let textual = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":"576000"}}"#);
+        assert_eq!(textual.size_in_bytes(), Some(576_000));
+    }
+
+    #[test]
+    fn a_track_without_statistics_tags_reports_no_size() {
+        // Not zero, and not a guess: an arbitrary file may carry no statistics,
+        // and the honest answer is that this is unknown without reading it.
+        let track = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2}}"#);
+        assert_eq!(track.size_in_bytes(), None);
+        assert_eq!(track.human_size(), "");
+    }
+
+    #[test]
+    fn every_track_type_has_its_own_glyph() {
+        // Distinctness is the point, so no two may collide.
+        let kinds = ["video", "audio", "subtitles", "buttons", "chapters", "tags", "attachment"];
+        let glyphs: Vec<&str> = kinds.iter().map(|kind| track_from(&format!(r#"{{"id":"t0","type":"{kind}"}}"#)).glyph()).collect();
+
+        for (index, glyph) in glyphs.iter().enumerate() {
+            assert_ne!(*glyph, " ", "{} should have a glyph", kinds[index]);
+            assert_eq!(glyphs.iter().filter(|other| *other == glyph).count(), 1, "{glyph} is used twice");
+        }
     }
 
     #[test]

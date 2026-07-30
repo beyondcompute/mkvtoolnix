@@ -65,12 +65,17 @@ pub struct Columns {
     /// The gutter marking rows that can be reordered. 0 hides it.
     pub grip: u16,
     pub copy: u16,
+    /// The type glyph. One column, never dropped: it is the cheapest way to
+    /// tell track types apart and works without colour.
+    pub glyph: u16,
     pub kind: u16,
     pub codec: u16,
     pub language: u16,
     /// Each of the flag columns. They are ticks, and each is edited in place.
     pub flag: u16,
     pub detail: u16,
+    /// Track size, when the file's statistics tags say.
+    pub size: u16,
     /// 0 = flexible, taking the remaining width.
     pub name: u16,
 }
@@ -85,7 +90,7 @@ impl Default for Columns {
         //
         // Each flag gets its own narrow column rather than sharing one. They are
         // edited in place, and a cell you can put the cursor on has to be a cell.
-        Self { grip: 2, copy: 4, kind: 11, codec: 14, language: 7, flag: 3, detail: 11, name: 0 }
+        Self { grip: 2, copy: 4, glyph: 1, kind: 10, codec: 14, language: 7, flag: 3, detail: 11, size: 8, name: 0 }
     }
 }
 
@@ -104,13 +109,15 @@ impl Default for Columns {
 /// rare flag. Copy, default and forced are not droppable at all -- they are
 /// edited in place, and dropping a column would remove a cell the cursor stops
 /// on.
-pub const COLUMN_DROP_ORDER: [Column; 3] = [Column::Enabled, Column::Detail, Column::Codec];
+pub const COLUMN_DROP_ORDER: [Column; 4] = [Column::Enabled, Column::Size, Column::Detail, Column::Codec];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
     /// The reorder gutter. Not a cell: nothing to edit, it only marks.
     Grip,
     Copy,
+    /// The type glyph, beside the type name.
+    Glyph,
     Kind,
     Codec,
     Language,
@@ -118,6 +125,7 @@ pub enum Column {
     Forced,
     Enabled,
     Detail,
+    Size,
     Name,
 }
 
@@ -140,6 +148,7 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     let mut shown = vec![
         Column::Grip,
         Column::Copy,
+        Column::Glyph,
         Column::Kind,
         Column::Language,
         Column::Default,
@@ -147,10 +156,11 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     ];
     let mut used: u16 = columns.grip
         + columns.copy
+        + columns.glyph
         + columns.kind
         + columns.language
         + 2 * columns.flag
-        + 6 * GAP
+        + 7 * GAP
         + NAME_MINIMUM;
 
     // Added in reverse drop order, so the first to go is the last to arrive.
@@ -158,20 +168,29 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
         let cost = match candidate {
             Column::Codec => columns.codec,
             Column::Detail => columns.detail,
+            Column::Size => columns.size,
             Column::Enabled => columns.flag,
             _ => 0,
         } + GAP;
 
-        if used + cost <= width {
-            shown.push(*candidate);
-            used += cost;
+        // Stop at the first that does not fit, rather than skipping it and
+        // taking something narrower from further down. Skipping made a small
+        // low-priority column beat a wider high-priority one -- the size column
+        // was dropped while "enabled", which is deliberately the first thing
+        // that should go, survived by being three columns narrower.
+        if used + cost > width {
+            break;
         }
+
+        shown.push(*candidate);
+        used += cost;
     }
 
     // Display order, not the order they were added.
     let order = [
         Column::Grip,
         Column::Copy,
+        Column::Glyph,
         Column::Kind,
         Column::Codec,
         Column::Language,
@@ -179,6 +198,7 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
         Column::Forced,
         Column::Enabled,
         Column::Detail,
+        Column::Size,
     ];
     let mut result: Vec<(Column, u16)> = order
         .iter()
@@ -187,11 +207,13 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
             let fixed = match column {
                 Column::Grip => columns.grip,
                 Column::Copy => columns.copy,
+                Column::Glyph => columns.glyph,
                 Column::Kind => columns.kind,
                 Column::Codec => columns.codec,
                 Column::Language => columns.language,
                 Column::Default | Column::Forced | Column::Enabled => columns.flag,
                 Column::Detail => columns.detail,
+                Column::Size => columns.size,
                 Column::Name => 0,
             };
             (*column, fixed)
@@ -321,7 +343,7 @@ impl Layout {
     /// editor moves underneath and the table gets the full width instead.
     fn minimum_tracks_width(&self) -> u16 {
         let c = &self.columns;
-        c.grip + c.copy + c.kind + c.codec + c.language + 2 * c.flag + 6 + 8
+        c.grip + c.copy + c.glyph + c.kind + c.codec + c.language + 2 * c.flag + 6 + 9
     }
 
     fn take_from_top(&self, remaining: &mut Rect, height: u16, keep: u16) -> Option<Rect> {
@@ -514,6 +536,28 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_column_never_jumps_the_queue() {
+        // Priority is strict: if the next column in order does not fit, nothing
+        // behind it gets in either. Otherwise a three-column flag beats an
+        // eight-column size purely by being small, which inverts the order the
+        // drop list exists to express.
+        let columns = Columns::default();
+
+        for width in 40..140 {
+            let shown: Vec<Column> = columns_for_width(&columns, width).into_iter().map(|(c, _)| c).collect();
+            let optional: Vec<Column> = COLUMN_DROP_ORDER
+                .iter()
+                .rev()
+                .copied()
+                .filter(|column| shown.contains(column))
+                .collect();
+
+            let expected: Vec<Column> = COLUMN_DROP_ORDER.iter().rev().copied().take(optional.len()).collect();
+            assert_eq!(optional, expected, "at width {width} the optional columns skipped one");
+        }
+    }
+
+    #[test]
     fn a_wide_table_shows_everything_and_a_narrow_one_drops_in_order() {
         let columns = Columns::default();
 
@@ -521,9 +565,7 @@ mod tests {
         assert!(wide.contains(&Column::Codec) && wide.contains(&Column::Detail) && wide.contains(&Column::Enabled));
 
         // Narrow enough that only one optional column fits: it should be the
-        // codec, which is what you scan a track list for. 60 is chosen because
-        // the fixed columns need 42 and the codec is 15 -- wide enough for one
-        // optional column and not two.
+        // codec, which is what you scan a track list for.
         let narrow: Vec<Column> = columns_for_width(&columns, 60).into_iter().map(|(c, _)| c).collect();
         assert!(narrow.contains(&Column::Codec), "codec survives longest: {narrow:?}");
         assert!(narrow.contains(&Column::Default), "the editable tick columns always fit: {narrow:?}");
