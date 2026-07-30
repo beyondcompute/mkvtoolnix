@@ -13,10 +13,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let body = inner(view.layout, area);
 
     let total = view.state.files.len();
-    let rows = body.height.saturating_sub(view.layout.header.height()) as usize;
+    let rows = body.height as usize;
     let offset = view.file_offset.min(total.saturating_sub(rows));
 
-    let block = titled_block(view.layout, view.theme, &super::list_title("Files", offset, rows, total), focused);
+    let title = super::list_title("Files", offset, rows, total);
+    let block = titled_block(view.layout, view.theme, &title, focused);
 
     // The name flexes, but the container and size stay together at the right
     // edge rather than drifting apart: they are read as a pair, and an earlier
@@ -27,18 +28,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     let mut lines: Vec<Line> = Vec::new();
 
-    lines.extend(super::header_lines(
-        view.layout.header,
-        view.theme,
-        format!(
-            "{} {} {:>width$}",
-            fit("file", name_width),
-            fit("container", container_width),
-            "size",
-            width = size_width
-        ),
-        body.width,
-    ));
+    // In the border rather than on a row of their own. "file" is dropped when
+    // the pane's own title reaches it, which it does: "Files" over the file
+    // names says the same thing.
+    let captions = vec![
+        (0u16, "file".to_owned()),
+        ((name_width + 1) as u16, "container".to_owned()),
+        // Right-aligned, because the sizes under it are: a caption flush left
+        // over figures flush right points at empty space.
+        ((name_width + container_width + 2 + size_width - "size".len()) as u16, "size".to_owned()),
+    ];
 
     for (index, file) in view.state.files.iter().enumerate().skip(offset).take(rows) {
         // "+" marks a file joined onto the one above rather than muxed beside
@@ -71,6 +70,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     }
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
-    super::scrollbar(frame, view.layout, view.theme, area, view.layout.header.height(), offset, rows, total);
+    super::captions_in_border(frame, view.layout, view.theme, area, &title, &captions);
+    super::scrollbar(frame, view.layout, view.theme, area, 0, offset, rows, total);
     super::overflow_marks(frame, view.layout, view.theme, focused, area, offset, rows, total);
 }

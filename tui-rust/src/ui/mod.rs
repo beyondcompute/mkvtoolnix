@@ -290,6 +290,51 @@ pub fn header_lines(style: crate::layout::HeaderStyle, theme: &Theme, caption: S
     }
 }
 
+/// Writes a list pane's column captions into its top border.
+///
+/// The captions had a row, and under them the border had drawn a line: two rows
+/// saying one thing between them -- "these are the columns, and the pane starts
+/// here". Sharing one gives the other back to the list, which is the part
+/// anyone is actually reading.
+///
+/// A caption that would run into the pane's title is dropped rather than
+/// shortened. The first column of a list is the one its title already names --
+/// "Files" over the file names, "Tracks" over the tracks -- so the caption it
+/// displaces is the one that was saying the least.
+pub fn captions_in_border(
+    frame: &mut Frame,
+    layout: &Layout,
+    theme: &Theme,
+    area: Rect,
+    title: &str,
+    captions: &[(u16, String)],
+) {
+    if layout.borders == BorderStyle::None || area.width < 4 || area.height == 0 {
+        return;
+    }
+
+    // What `titled_block` draws: a space, the title, a space, starting one in
+    // from the corner.
+    let title_end = area.x + 2 + title.chars().count() as u16 + 1;
+    let last = area.x + area.width - 1;
+    let style = theme.heading();
+
+    for (offset, caption) in captions {
+        let start = area.x + 1 + offset;
+        if start < title_end {
+            continue;
+        }
+
+        for (index, character) in caption.chars().enumerate() {
+            let x = start + index as u16;
+            if x >= last {
+                break;
+            }
+            frame.buffer_mut()[(x, area.y)].set_symbol(&character.to_string()).set_style(style);
+        }
+    }
+}
+
 /// A horizontal rule, as a line of box-drawing characters.
 ///
 /// Not `Modifier::UNDERLINED` on the header text, which is what this replaces:

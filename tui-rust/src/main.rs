@@ -348,7 +348,8 @@ fn interactive(mut client: Client, state: State) -> Result<(), String> {
         let track_rows = ui::inner(&settings, panes.tracks).height.saturating_sub(settings.tracks_header.height()) as usize;
         let file_rows = panes
             .files
-            .map(|area| ui::inner(&settings, area).height.saturating_sub(settings.header.height()) as usize)
+            // No header row: the files pane's captions live in its border.
+            .map(|area| ui::inner(&settings, area).height as usize)
             .unwrap_or(0);
         let properties = panes.editor.map(|area| ui::inner(&settings, area));
         let properties_rows = properties.map(|area| area.height as usize).unwrap_or(0);
