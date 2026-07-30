@@ -69,6 +69,13 @@ struct Options {
     #[arg(long, default_value_t = 0)]
     cursor: usize,
 
+    /// Do not measure per-track sizes. Measuring reads each file once, in the
+    /// background, and is the only way to know for files that carry no
+    /// statistics tags -- but it is a pass over every byte, which is not always
+    /// what you want on a network share.
+    #[arg(long)]
+    no_measure: bool,
+
     /// Print the table and then every track's details in full, and exit.
     /// For judging what the panes should contain, which needs all of them
     /// rather than one frame's worth.
@@ -198,6 +205,13 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
             .call("merge.addFiles", json!({ "paths": paths }))
             .map_err(|e| describe(&client, e))?;
 
+        // Started here and not waited for. The reply says which files it
+        // started on; the numbers arrive later as notifications, and the table
+        // fills in when they do.
+        if !options.no_measure {
+            let _ = client.call("merge.measure", json!({}));
+        }
+
         serde_json::from_value(reply).map_err(|e| format!("could not read the state: {e}"))?
     };
 
@@ -218,6 +232,32 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     let outcome = interactive(client, state, mode);
     let _ = std::fs::remove_dir_all(&scratch);
     outcome.map(|()| None)
+}
+
+/// Applies whatever the core has said since the last look.
+///
+/// Only one notification changes what is on screen today: a finished
+/// measurement. It is answered by refetching rather than by patching, the same
+/// as every other change -- the numbers reach the table through `merge.state`,
+/// so there is one path from the core to the screen and not two.
+fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool {
+    let interesting = client
+        .take_notifications()
+        .iter()
+        .any(|note| note.method == "merge.measured");
+
+    if !interesting {
+        return false;
+    }
+
+    if let Ok(value) = client.call("merge.state", json!({})) {
+        if let Ok(state) = serde_json::from_value(value) {
+            application.adopt(state);
+            return true;
+        }
+    }
+
+    false
 }
 
 /// Adds the core's own explanation to an error. It writes the useful detail --
@@ -436,10 +476,29 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode) -> Result<()
             break Err(error.to_string());
         }
 
+        // Polled rather than blocked on, because keystrokes are not the only
+        // thing that changes the screen. A measurement finishing arrives as a
+        // notification on the client's own thread, and a blocking read would
+        // hold the old frame until the next key -- the numbers would appear
+        // whenever you happened to press something, which reads as a bug.
+        match event::poll(std::time::Duration::from_millis(120)) {
+            Ok(false) => {
+                // Nothing typed. Anything the core said in the meantime?
+                if drain_notifications(&mut client, &mut application) {
+                    continue;
+                }
+                continue;
+            }
+            Err(error) => break Err(error.to_string()),
+            Ok(true) => {}
+        }
+
         let event = match event::read() {
             Ok(event) => event,
             Err(error) => break Err(error.to_string()),
         };
+
+        drain_notifications(&mut client, &mut application);
 
         let Event::Key(key) = event else { continue };
         // Some terminals report releases and repeats too; acting on a release

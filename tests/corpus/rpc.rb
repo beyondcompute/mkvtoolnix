@@ -17,6 +17,7 @@
 # should read as a failed assertion naming the rule it broke.
 
 require "json"
+require "timeout"
 require "open3"
 require "tmpdir"
 require "fileutils"
@@ -121,6 +122,22 @@ class Client
       raise ProtocolError, "a notification with no method: #{message.inspect}" unless message["method"]
 
       @notifications << message
+    end
+  end
+
+  # Reads until a notification with this method turns up, keeping anything else
+  # it passes. For the ones that arrive on their own rather than while a request
+  # is in flight -- a scan finishing has no reply to ride along with.
+  def wait_for_notification(method)
+    found = @notifications.find { |n| n["method"] == method }
+    return found if found
+
+    loop do
+      message = read_message
+      next if message.key?("id")
+
+      @notifications << message
+      return message if message["method"] == method
     end
   end
 
@@ -728,6 +745,43 @@ scenario "a tags row points at the track its tags are about" do |c, tmp_dir|
     owner = state["tracks"].find { |t| t["file"] == row["file"] && t["trackId"] == row["trackId"] && t["entries"].nil? }
     expect(owner, "tags row #{row['id']} points at no track in its file")
   end
+end
+
+scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
+  # The point of the whole thing: a scan is a pass over every byte of the file,
+  # so a reply that waited for it would stall every other request behind it --
+  # the dispatch loop reads one message at a time.
+  wav = File.join(tmp_dir, "Silence.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 192_000, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 192_000 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 192_000))
+
+  source = File.join(tmp_dir, "Measured.mkv")
+  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "-o", source, wav, out: File::NULL, err: File::NULL) ||
+    raise("could not build the fixture")
+
+  state = c.result("merge.addFiles", "paths" => [ source ])
+  expect(state["tracks"].size == 1, "expected one track")
+
+  started = c.result("merge.measure", {})
+  expect(started["started"].is_a?(Array), "measure should report what it started on")
+  expect(started["started"].size == 1, "expected one file, got #{started['started'].size}")
+
+  # The session answers while the scan is running.
+  expect(c.result("merge.state", {})["tracks"].size == 1, "the session should answer during a scan")
+
+  measured = nil
+  Timeout.timeout(60) { measured = c.wait_for_notification("merge.measured") }
+
+  expect(measured["params"]["file"] == started["started"].first, "the notification should name the file")
+  numbers = measured["params"]["tracks"].values.first
+  expect(numbers["bytes"].to_i > 0, "expected a byte count, got #{numbers['bytes']}")
+  expect(numbers["bitrate"].to_i > 0, "expected a bitrate, got #{numbers['bitrate']}")
+
+  # And the state carries them afterwards, so there is one path to a front-end
+  # rather than two.
+  track = c.result("merge.state", {})["tracks"].first
+  expect(track["measuredBytes"].to_i == numbers["bytes"].to_i,
+         "state says #{track['measuredBytes']}, the notification said #{numbers['bytes']}")
 end
 
 scenario "new discards the open configuration" do |c, tmp_dir|

@@ -1,5 +1,11 @@
 #include "common/common_pch.h"
 
+#include <mutex>
+#include <thread>
+
+#include <QProcess>
+#include <QRegularExpression>
+
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -28,6 +34,7 @@
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/command_line_options.h"
+#include "mkvtoolnix-gui/util/settings.h"
 #include "mkvtoolnix-gui/util/string.h"
 
 namespace mtx::gui::Core {
@@ -85,6 +92,18 @@ describeTrack(Session const &session,
   // chapters have no track to point at.
   if (track.m_id >= 0)
     object[Q("trackId")] = static_cast<qint64>(track.m_id);
+
+  // What a scan found, when one has run. Sent under their own names rather than
+  // merged into the tag_* properties: those are what the file says about
+  // itself, these are what reading it showed, and a front-end that could not
+  // tell them apart could not explain where a number came from.
+  if (track.m_file) {
+    auto number = track.m_properties.value(Q("number")).toULongLong();
+    if (auto measured = session.measurementFor(session.idFor(track.m_file), number); measured) {
+      object[Q("measuredBytes")]   = static_cast<qint64>(measured->bytes);
+      object[Q("measuredBitrate")] = static_cast<qint64>(measured->bitrate);
+    }
+  }
 
   // For those same three types mkvmerge reports a count rather than a codec, and
   // the GUI shows it where the codec would go (TrackModel::setItemsFromTrack).
@@ -248,12 +267,48 @@ readMessage(std::string &body) {
   return length == 0 ? true : (std::fread(body.data(), 1, length, stdin) == length);
 }
 
+// Guards stdout. Notifications are written from scan threads while the dispatch
+// thread may be writing a reply, and two interleaved payloads are two corrupt
+// messages rather than one late one.
+std::mutex s_outputMutex;
+
 void
 writeMessage(QJsonObject const &message) {
+  std::lock_guard<std::mutex> lock{s_outputMutex};
+
   auto payload = QJsonDocument{message}.toJson(QJsonDocument::Compact);
   std::fprintf(stdout, "Content-Length: %d\r\n\r\n", static_cast<int>(payload.size()));
   std::fwrite(payload.constData(), 1, payload.size(), stdout);
   std::fflush(stdout);
+}
+
+} // anonymous namespace
+
+namespace {
+
+// "Statistics for track number 7: number of blocks: 313440; size in bytes:
+// 116449002; duration in seconds: 7278.039; approximate bitrate in
+// bits/second: 128000"
+QHash<uint64_t, Session::Measurement>
+parseTrackStatistics(QString const &output) {
+  static QRegularExpression const line{
+    Q("Statistics for track number (\\d+): number of blocks: (\\d+); size in bytes: (\\d+); .*?bitrate in bits/second: (\\d+)")
+  };
+
+  QHash<uint64_t, Session::Measurement> measured;
+
+  auto matches = line.globalMatch(output);
+  while (matches.hasNext()) {
+    auto match = matches.next();
+    Session::Measurement measurement;
+    measurement.blocks  = match.captured(2).toULongLong();
+    measurement.bytes   = match.captured(3).toULongLong();
+    measurement.bitrate = match.captured(4).toULongLong();
+
+    measured[match.captured(1).toULongLong()] = measurement;
+  }
+
+  return measured;
 }
 
 } // anonymous namespace
@@ -368,6 +423,60 @@ Server::dispatch(QString const &method,
 
   if (method == Q("merge.state"))
     return DispatchResult::ok(stateObject(m_session));
+
+  if (method == Q("merge.measure")) {
+    // Per-track byte counts and bitrates, for the files that carry no
+    // statistics tags. mkvmerge writes those into everything it produces; a
+    // file from another muxer has none, and then the only way to know is to
+    // read the file. mkvinfo already does exactly that.
+    //
+    // Started rather than performed: it is a pass over the whole file -- around
+    // half a minute for eight gigabytes -- and a reply that took that long
+    // would stall every other request behind it, since the dispatch loop reads
+    // one message at a time.
+    auto files = m_session.config->m_files;
+    QJsonArray started;
+
+    for (auto const &file : files) {
+      if (!file)
+        continue;
+
+      auto id   = m_session.idFor(file.get());
+      auto path = file->m_fileName;
+      started.push_back(id);
+
+      // Detached, and holding nothing but two strings. It never touches the
+      // session's configuration -- only recordMeasurements, which takes a lock
+      // -- so there is nothing here for the dispatch thread to race with.
+      std::thread{[this, id, path]() {
+        QProcess mkvinfo;
+        mkvinfo.start(Util::Settings::exeWithPath(Q("mkvinfo")), { Q("--track-info"), Q("--ui-language"), Q("en_US"), path });
+
+        if (!mkvinfo.waitForStarted(-1) || !mkvinfo.waitForFinished(-1))
+          return;
+
+        auto measured = parseTrackStatistics(QString::fromUtf8(mkvinfo.readAllStandardOutput()));
+        m_session.recordMeasurements(id, measured);
+
+        QJsonObject tracks;
+        for (auto it = measured.constBegin(); it != measured.constEnd(); ++it)
+          tracks[QString::number(it.key())] = QJsonObject{
+            { Q("bytes"),   static_cast<qint64>(it->bytes) },
+            { Q("bitrate"), static_cast<qint64>(it->bitrate) },
+            { Q("blocks"),  static_cast<qint64>(it->blocks) },
+          };
+
+        QJsonObject params;
+        params[Q("file")]   = id;
+        params[Q("tracks")] = tracks;
+        notify(Q("merge.measured"), params);
+      }}.detach();
+    }
+
+    QJsonObject result;
+    result[Q("started")] = started;
+    return DispatchResult::ok(result);
+  }
 
   if (method == Q("merge.buildOptions")) {
     // DontEscape, because a front-end receives an argv array and spawns

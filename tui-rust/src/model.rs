@@ -146,6 +146,14 @@ pub struct Track {
     /// track its tags are *about*, which is the only thing linking the two.
     #[serde(rename = "trackId", default)]
     pub track_id: Option<u64>,
+    /// What a scan of the file found, when one has run. Kept apart from the
+    /// tag_* properties, which are what the file says about itself: these are
+    /// what reading it showed, and a front-end that could not tell them apart
+    /// could not explain where a number came from.
+    #[serde(rename = "measuredBytes", default)]
+    pub measured_bytes: Option<u64>,
+    #[serde(rename = "measuredBitrate", default)]
+    pub measured_bitrate: Option<u64>,
     /// The identification output verbatim: pixel_dimensions, audio_channels and
     /// so on. Sent raw by the core precisely so each front-end can format it to
     /// fit; see `detail()`.
@@ -265,13 +273,16 @@ impl Track {
     /// real figure by scanning, which costs a pass over the file and so belongs
     /// behind an explicit request rather than in every identification.
     pub fn size_in_bytes(&self) -> Option<u64> {
-        let value = self.properties.get("tag_number_of_bytes")?;
+        // The file's own claim first, a measurement second. The tag was written
+        // by whoever muxed the file and costs nothing to read; the measurement
+        // cost a pass over the whole file, and where both exist they agree.
+        let stated = self.properties.get("tag_number_of_bytes").and_then(|value| {
+            // Statistics tags are strings in the Matroska file, but the
+            // identifier may hand them over already converted. Accept either.
+            value.as_u64().or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+        });
 
-        // Statistics tags are strings in the Matroska file, but the identifier
-        // may hand them over already converted. Accept either.
-        value
-            .as_u64()
-            .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+        stated.or(self.measured_bytes)
     }
 
     /// The size for display, or nothing when the file does not say.
@@ -413,7 +424,7 @@ impl Track {
             facts.push(("Duration", tidy_duration(&duration)));
         }
 
-        if let Some(bps) = text("tag_bps").and_then(|v| v.parse::<u64>().ok()) {
+        if let Some(bps) = text("tag_bps").and_then(|v| v.parse::<u64>().ok()).or(self.measured_bitrate) {
             facts.push(("Bitrate", format!("{} kb/s", bps / 1000)));
         }
 

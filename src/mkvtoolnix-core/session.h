@@ -23,6 +23,9 @@
 
 #pragma once
 
+#include <mutex>
+#include <optional>
+
 #include "common/common_pch.h"
 
 #include <QHash>
@@ -73,7 +76,28 @@ public:
 
   void reset();
 
+  // ---- measurements -------------------------------------------------------
+  //
+  // What a scan of a file found: real per-track byte counts and bitrates, for
+  // the files that carry no statistics tags. Kept beside the configuration
+  // rather than in it -- they describe the source on disk, not the mux -- and
+  // behind a mutex, because a scan runs on its own thread while the dispatch
+  // thread is serving other requests.
+  struct Measurement {
+    uint64_t bytes{};
+    uint64_t bitrate{};
+    uint64_t blocks{};
+  };
+
+  // Keyed by file id and then by Matroska track number, which is what mkvinfo
+  // reports and what identification hands back in `properties.number`.
+  void recordMeasurements(QString const &fileId, QHash<uint64_t, Measurement> const &measured);
+  std::optional<Measurement> measurementFor(QString const &fileId, uint64_t trackNumber) const;
+
 private:
+  mutable std::mutex m_measurementsMutex;
+  QHash<QString, QHash<uint64_t, Measurement>> m_measurements;
+
   QHash<Merge::SourceFile const *, QString> m_fileIds;
   QHash<Merge::Track const *, QString>      m_trackIds;
   QHash<QString, Merge::SourceFile *>       m_filesById;

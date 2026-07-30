@@ -164,4 +164,26 @@ Session::track(QString const &id)
   return m_tracksById.value(id, nullptr);
 }
 
+
+void
+Session::recordMeasurements(QString const &fileId,
+                            QHash<uint64_t, Measurement> const &measured) {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+  m_measurements[fileId] = measured;
+}
+
+std::optional<Session::Measurement>
+Session::measurementFor(QString const &fileId,
+                        uint64_t trackNumber)
+  const {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+
+  auto file = m_measurements.constFind(fileId);
+  if (file == m_measurements.constEnd())
+    return {};
+
+  auto track = file->constFind(trackNumber);
+  return track == file->constEnd() ? std::optional<Measurement>{} : *track;
+}
+
 }
