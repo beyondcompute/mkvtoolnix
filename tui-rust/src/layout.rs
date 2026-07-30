@@ -62,11 +62,14 @@ pub struct Layout {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Columns {
+    /// The gutter marking rows that can be reordered. 0 hides it.
+    pub grip: u16,
     pub copy: u16,
     pub kind: u16,
     pub codec: u16,
     pub language: u16,
-    pub flags: u16,
+    /// Each of the flag columns. They are ticks, and each is edited in place.
+    pub flag: u16,
     pub detail: u16,
     /// 0 = flexible, taking the remaining width.
     pub name: u16,
@@ -75,14 +78,14 @@ pub struct Columns {
 impl Default for Columns {
     fn default() -> Self {
         // Sized for what the values actually are: "subtitles" is the longest
-        // track type, language tags are 2-8 characters, "default,forced" is the
-        // widest flag list worth showing. Chosen after looking at a rendering --
-        // the first guesses were wide enough to starve the name column to
-        // nothing at 100 columns, which no test noticed and one glance did.
-        // flags is 3 because the values are glyphs, not words -- see
-        // Track::flag_glyphs(). At three columns it always fits, so it never
-        // appears in the drop order at all.
-        Self { copy: 3, kind: 11, codec: 14, language: 7, flags: 3, detail: 11, name: 0 }
+        // track type and language tags are 2-8 characters. Chosen after looking
+        // at a rendering -- the first guesses were wide enough to starve the
+        // name column to nothing at 100 columns, which no test noticed and one
+        // glance did.
+        //
+        // Each flag gets its own narrow column rather than sharing one. They are
+        // edited in place, and a cell you can put the cursor on has to be a cell.
+        Self { grip: 2, copy: 4, kind: 11, codec: 14, language: 7, flag: 3, detail: 11, name: 0 }
     }
 }
 
@@ -96,21 +99,34 @@ impl Default for Columns {
 /// usually scanning for -- an earlier version dropped codec first and left a
 /// 100-column table without it, which looked wrong the moment it was rendered.
 ///
-/// Flags are not in this list: at three columns they always fit, which is the
-/// reason they are glyphs. Spelled out they were fourteen columns and got
-/// dropped at ordinary widths, and a dropped flag column means a disabled track
-/// is invisible.
-pub const COLUMN_DROP_ORDER: [Column; 2] = [Column::Detail, Column::Codec];
+/// "Enabled" leads because it is almost always on and the editor shows it
+/// anyway; losing the ability to tell 5.1 from stereo costs more than losing a
+/// rare flag. Copy, default and forced are not droppable at all -- they are
+/// edited in place, and dropping a column would remove a cell the cursor stops
+/// on.
+pub const COLUMN_DROP_ORDER: [Column; 3] = [Column::Enabled, Column::Detail, Column::Codec];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
+    /// The reorder gutter. Not a cell: nothing to edit, it only marks.
+    Grip,
     Copy,
     Kind,
     Codec,
     Language,
-    Flags,
+    Default,
+    Forced,
+    Enabled,
     Detail,
     Name,
+}
+
+impl Column {
+    /// Whether this column's cell is edited in place. The cursor only stops on
+    /// cells that are, so a horizontal move never lands somewhere inert.
+    pub fn is_editable(self) -> bool {
+        matches!(self, Self::Copy | Self::Language | Self::Default | Self::Forced | Self::Enabled | Self::Name)
+    }
 }
 
 /// The columns that fit in `width`, in display order.
@@ -121,16 +137,28 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     const GAP: u16 = 1;
     const NAME_MINIMUM: u16 = 6;
 
-    let mut shown = vec![Column::Copy, Column::Kind, Column::Language, Column::Flags];
-    let mut used: u16 =
-        columns.copy + columns.kind + columns.language + columns.flags + 4 * GAP + NAME_MINIMUM;
+    let mut shown = vec![
+        Column::Grip,
+        Column::Copy,
+        Column::Kind,
+        Column::Language,
+        Column::Default,
+        Column::Forced,
+    ];
+    let mut used: u16 = columns.grip
+        + columns.copy
+        + columns.kind
+        + columns.language
+        + 2 * columns.flag
+        + 6 * GAP
+        + NAME_MINIMUM;
 
     // Added in reverse drop order, so the first to go is the last to arrive.
     for candidate in COLUMN_DROP_ORDER.iter().rev() {
         let cost = match candidate {
             Column::Codec => columns.codec,
             Column::Detail => columns.detail,
-            Column::Flags => columns.flags,
+            Column::Enabled => columns.flag,
             _ => 0,
         } + GAP;
 
@@ -141,17 +169,28 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     }
 
     // Display order, not the order they were added.
-    let order = [Column::Copy, Column::Kind, Column::Codec, Column::Language, Column::Flags, Column::Detail];
+    let order = [
+        Column::Grip,
+        Column::Copy,
+        Column::Kind,
+        Column::Codec,
+        Column::Language,
+        Column::Default,
+        Column::Forced,
+        Column::Enabled,
+        Column::Detail,
+    ];
     let mut result: Vec<(Column, u16)> = order
         .iter()
         .filter(|column| shown.contains(column))
         .map(|column| {
             let fixed = match column {
+                Column::Grip => columns.grip,
                 Column::Copy => columns.copy,
                 Column::Kind => columns.kind,
                 Column::Codec => columns.codec,
                 Column::Language => columns.language,
-                Column::Flags => columns.flags,
+                Column::Default | Column::Forced | Column::Enabled => columns.flag,
                 Column::Detail => columns.detail,
                 Column::Name => 0,
             };
@@ -178,7 +217,7 @@ impl Default for Layout {
             // Four rows of files plus the caption row and two borders.
             files_height: 7,
             editor_position: EditorPosition::Right,
-            editor_width: 34,
+            editor_width: 30,
             editor_height: 9,
             log_height: 0,
             borders: BorderStyle::Rounded,
@@ -282,7 +321,7 @@ impl Layout {
     /// editor moves underneath and the table gets the full width instead.
     fn minimum_tracks_width(&self) -> u16 {
         let c = &self.columns;
-        c.copy + c.kind + c.codec + c.language + 6 + 5
+        c.grip + c.copy + c.kind + c.codec + c.language + 2 * c.flag + 6 + 8
     }
 
     fn take_from_top(&self, remaining: &mut Rect, height: u16, keep: u16) -> Option<Rect> {
@@ -468,7 +507,7 @@ mod tests {
         for width in [20, 30, 45, 100] {
             let shown: Vec<Column> = columns_for_width(&Columns::default(), width).into_iter().map(|(c, _)| c).collect();
 
-            for essential in [Column::Copy, Column::Kind, Column::Language, Column::Flags, Column::Name] {
+            for essential in [Column::Copy, Column::Kind, Column::Language, Column::Default, Column::Name] {
                 assert!(shown.contains(&essential), "{essential:?} dropped at width {width}");
             }
         }
@@ -479,13 +518,16 @@ mod tests {
         let columns = Columns::default();
 
         let wide: Vec<Column> = columns_for_width(&columns, 200).into_iter().map(|(c, _)| c).collect();
-        assert!(wide.contains(&Column::Codec) && wide.contains(&Column::Detail) && wide.contains(&Column::Flags));
+        assert!(wide.contains(&Column::Codec) && wide.contains(&Column::Detail) && wide.contains(&Column::Enabled));
 
         // Narrow enough that only one optional column fits: it should be the
-        // codec, which is what you scan a track list for.
-        let narrow: Vec<Column> = columns_for_width(&columns, 52).into_iter().map(|(c, _)| c).collect();
+        // codec, which is what you scan a track list for. 60 is chosen because
+        // the fixed columns need 42 and the codec is 15 -- wide enough for one
+        // optional column and not two.
+        let narrow: Vec<Column> = columns_for_width(&columns, 60).into_iter().map(|(c, _)| c).collect();
         assert!(narrow.contains(&Column::Codec), "codec survives longest: {narrow:?}");
-        assert!(narrow.contains(&Column::Flags), "glyph flags always fit: {narrow:?}");
+        assert!(narrow.contains(&Column::Default), "the editable tick columns always fit: {narrow:?}");
+        assert!(narrow.contains(&Column::Forced), "the editable tick columns always fit: {narrow:?}");
     }
 
     #[test]

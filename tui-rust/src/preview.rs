@@ -142,6 +142,31 @@ mod tests {
     }
 
     #[test]
+    fn the_grip_marks_only_rows_that_can_be_reordered() {
+        // The affordance: "you can move this" should be visible without pressing
+        // anything, and absent where pressing would do nothing. Chapters have no
+        // position in the track order.
+        let text = render_to_text(&sample_state(), &Layout::default(), 110, 24);
+
+        // The pane border is the first character, so strip it before looking at
+        // the gutter.
+        let gutter = |line: &str| line.trim_start_matches(['│', ' ']).starts_with('⋮');
+
+        let chapters = text.lines().find(|line| line.contains("chapters")).expect("a chapters row");
+        let audio = text.lines().find(|line| line.contains("audio")).expect("an audio row");
+
+        assert!(gutter(audio), "an audio track should be grippable: {audio:?}");
+        assert!(!gutter(chapters), "a chapters track should not be: {chapters:?}");
+    }
+
+    #[test]
+    fn flags_render_as_ticks_rather_than_letters() {
+        let text = render_to_text(&sample_state(), &Layout::default(), 110, 24);
+        assert!(text.contains('✓'), "flags should be ticks:\n{text}");
+        assert!(text.contains("def"), "and the column should be captioned:\n{text}");
+    }
+
+    #[test]
     fn a_hidden_editor_gives_its_width_to_the_table() {
         let state = sample_state();
         let wide = Layout { editor_position: EditorPosition::Hidden, ..Layout::default() };

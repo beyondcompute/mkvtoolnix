@@ -10,6 +10,12 @@ use crate::layout::{columns_for_width, Column};
 
 use super::{colour_for_kind, fit, inner, titled_block, Focus, View};
 
+/// A set flag reads as a tick and an unset one as nothing. A column of "no"s
+/// carries no information, and the blank is what makes a set flag stand out.
+fn tick(on: bool) -> String {
+    if on { "✓".to_owned() } else { String::new() }
+}
+
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Tracks;
     let block = titled_block(view.layout, &format!("Tracks ({})", view.state.tracks.len()), focused);
@@ -28,14 +34,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .iter()
         .map(|(column, width)| {
             let title = match column {
-                Column::Copy => "",
+                Column::Grip => "",
+                Column::Copy => "copy",
                 Column::Kind => "type",
                 Column::Codec => "codec",
                 Column::Language => "lang",
-                // The caption *is* the legend: each letter sits over the position
-                // it occupies, so "D" in a row means default without anything
-                // needing to be memorised.
-                Column::Flags => "DF!",
+                Column::Default => "def",
+                Column::Forced => "frc",
+                Column::Enabled => "enb",
                 Column::Detail => "detail",
                 Column::Name => "name",
             };
@@ -51,6 +57,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     for (index, track) in view.state.tracks.iter().enumerate() {
         let selected = view.selected.iter().any(|id| *id == track.id);
         let cursor = index == view.track_cursor;
+        // Only tracks with a position in the track order can move. Presentation,
+        // not a merge rule: the core still decides, and declines regardless.
+        let reorderable = matches!(track.kind.as_str(), "video" | "audio" | "subtitles" | "buttons");
 
         // An appended track is indented, so the tree is visible without a
         // separate column claiming space for it.
@@ -64,11 +73,20 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             .iter()
             .map(|(column, width)| {
                 let value = match column {
-                    Column::Copy => if track.copy { "[x]".to_owned() } else { "[ ]".to_owned() },
+                    // Marks a row that can be reordered. Chapters and attachments
+                    // have no place in the track order, so theirs stays blank --
+                    // "you can move this" is visible without pressing anything.
+                    Column::Grip => if reorderable { "⋮".to_owned() } else { String::new() },
+                    // A tick, not a checkbox: these are cells the cursor stops on
+                    // and toggles in place, so they should read as values rather
+                    // than as widgets.
+                    Column::Copy => tick(track.copy),
                     Column::Kind => kind.clone(),
                     Column::Codec => track.codec.clone(),
                     Column::Language => track.language.clone(),
-                    Column::Flags => track.flag_glyphs(),
+                    Column::Default => tick(track.default),
+                    Column::Forced => tick(track.forced),
+                    Column::Enabled => tick(track.enabled),
                     Column::Detail => track.detail(),
                     Column::Name => track.name.clone(),
                 };
@@ -102,8 +120,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             let mut spans: Vec<Span> = Vec::new();
             for (position, ((column, _), cell)) in shown.iter().zip(cells.iter()).enumerate() {
                 let mut cell_style = style;
+
                 if *column == Column::Kind && track.copy {
                     cell_style = cell_style.fg(colour_for_kind(&track.kind));
+                }
+
+                // Values that come from the file itself cannot be changed, and
+                // dimming them says so without adding anything to the screen.
+                if !column.is_editable() {
+                    cell_style = cell_style.fg(Color::DarkGray);
+                }
+
+                if *column == Column::Grip {
+                    cell_style = cell_style.fg(Color::DarkGray);
                 }
                 spans.push(Span::styled(cell.clone(), cell_style));
                 if position + 1 < cells.len() {

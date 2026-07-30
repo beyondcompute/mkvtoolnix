@@ -6,10 +6,10 @@
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
 ╭ Tracks (8) ──────────────────────────────────────────────╮
-│    type        codec          lang    DF! name           │
-│[x] video       AVC/H.264/MPE… und     D                  │
-│[x]   ↳video    AVC/H.264/MPE… und                        │
-│[x] audio       AC-3           en      D   Surround       │
+│   copy type        codec          lang    def frc name   │
+│⋮  ✓    video       AVC/H.264/MPE… und     ✓              │
+│⋮  ✓      ↳video    AVC/H.264/MPE… und                    │
+│⋮  ✓    audio       AC-3           en      ✓       Surrou…│
 ╰──────────────────────────────────────────────────────────╯
 ╭ Properties ──────────────────────────────────────────────╮
 │Type       video                                          │

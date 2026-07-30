@@ -6,13 +6,13 @@
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Tracks (8) ──────────────────────────────────────────────────────────────────────────────────────╮
-│    type        codec          lang    DF! detail      name                                       │
-│[x] video       AVC/H.264/MPE… und     D   1920x1080                                              │
-│[x]   ↳video    AVC/H.264/MPE… und         1920x1080                                              │
-│[x] audio       AC-3           en      D   5.1 48k     Surround                                   │
-│[x] audio       AC-3           en          stereo 48k  Stereo                                     │
-│[ ] audio       AC-3           en          stereo 48k  Director's commentary                      │
-│[x] subtitles   SubRip/SRT     en                                                                 │
-│[x] subtitles   SubRip/SRT     de       F!             Forced                                     │
+│   copy type        codec          lang    def frc enb detail      name                           │
+│⋮  ✓    video       AVC/H.264/MPE… und     ✓       ✓   1920x1080                                  │
+│⋮  ✓      ↳video    AVC/H.264/MPE… und             ✓   1920x1080                                  │
+│⋮  ✓    audio       AC-3           en      ✓       ✓   5.1 48k     Surround                       │
+│⋮  ✓    audio       AC-3           en              ✓   stereo 48k  Stereo                         │
+│⋮       audio       AC-3           en              ✓   stereo 48k  Director's commentary          │
+│⋮  ✓    subtitles   SubRip/SRT     en              ✓                                              │
+│⋮  ✓    subtitles   SubRip/SRT     de          ✓                   Forced                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
  ↑↓ move  tab cycle  shift+↑↓ reorder  f/t files  space copy  enter edit  q quit  → …ow.S01E01.mkv

@@ -118,6 +118,7 @@ pub struct Client {
     /// loudly instead of losing an answer.
     stashed: HashMap<u64, Result<Value, RpcError>>,
     notes: Vec<Notification>,
+    #[allow(dead_code)]
     stderr: Arc<Mutex<Vec<String>>>,
     next_id: u64,
 }
@@ -225,6 +226,7 @@ impl Client {
 
     /// Whatever the child last wrote to stderr. Worth showing when something
     /// fails: the core explains itself there.
+    #[allow(dead_code)]
     pub fn stderr_tail(&self) -> Vec<String> {
         self.stderr.lock().map(|s| s.clone()).unwrap_or_default()
     }

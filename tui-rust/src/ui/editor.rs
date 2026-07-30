@@ -38,24 +38,32 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 lines.push(Line::from(""));
             }
 
+            // The third element is whether the value can be changed. Read-only
+            // fields come from the file itself -- identification output rather
+            // than configuration -- and are dimmed so the difference is visible
+            // without a legend.
             let rows = [
-                ("Type", track.kind.clone()),
-                ("Codec", track.codec.clone()),
-                ("Language", track.language.clone()),
-                ("Name", track.name.clone()),
-                ("Copy", if track.copy { "yes".into() } else { "no".into() }),
-                // Spelled out here, where there is room -- the table shows the
-                // same three as glyphs and this is the legend for them.
-                ("Flags", {
-                    let words = track.flag_words();
-                    if words.is_empty() { "—".to_owned() } else { words }
-                }),
+                ("Type", track.kind.clone(), false),
+                ("Codec", track.codec.clone(), false),
+                ("Language", track.language.clone(), true),
+                ("Name", track.name.clone(), true),
+                ("Copy", if track.copy { "yes".into() } else { "no".into() }, true),
+                ("Default", if track.default { "yes".into() } else { "no".into() }, true),
+                ("Forced", if track.forced { "yes".into() } else { "no".into() }, true),
+                ("Enabled", if track.enabled { "yes".into() } else { "no".into() }, true),
             ];
 
-            for (label, value) in rows {
+            for (label, value, editable) in rows {
                 lines.push(Line::from(vec![
                     Span::styled(fit(label, label_width), Style::default().fg(Color::DarkGray)),
-                    Span::raw(fit(&value, value_width)),
+                    Span::styled(
+                        fit(&value, value_width),
+                        if editable {
+                            Style::default()
+                        } else {
+                            Style::default().fg(Color::DarkGray)
+                        },
+                    ),
                 ]));
             }
 
@@ -64,7 +72,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 lines.push(Line::from(""));
                 lines.push(Line::from(vec![
                     Span::styled(fit("Detail", label_width), Style::default().fg(Color::DarkGray)),
-                    Span::raw(fit(&detail, value_width)),
+                    // Also from the file, so also dimmed.
+                    Span::styled(fit(&detail, value_width), Style::default().fg(Color::DarkGray)),
                 ]));
             }
         }
