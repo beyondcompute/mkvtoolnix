@@ -412,13 +412,13 @@ impl Track {
             facts.push(("Codec delay", format!("{delay} ns")));
         }
 
-        // mkvmerge's id, which is what goes in "--tags 0:file" and what a tags
-        // row points at. Matroska's own TrackNumber is deliberately not shown:
-        // it is an internal index, nothing takes it as input, and the Qt GUI
-        // does not display it either.
-        if let Some(id) = self.track_id {
-            facts.push(("Track ID", format!("{id}")));
-        }
+        // Not shown: mkvmerge's track id, and Matroska's TrackNumber. The
+        // second is an internal index nothing takes as input. The first is real
+        // -- it is what goes in "--tags 0:file" -- but the pane is for reading a
+        // track, not for driving the command line, and it is still doing its
+        // other job either way: linking a tags row to the track it describes,
+        // and disambiguating two rows that words cannot separate.
+
 
         facts
     }
