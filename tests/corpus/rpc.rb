@@ -755,8 +755,11 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
   File.binwrite(wav, [ "RIFF", 36 + 192_000, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 192_000 ]
                        .pack("a4Va8VvvVVvva4V") + ("\0" * 192_000))
 
+  # Without statistics tags, which is what a file from any other muxer looks
+  # like -- mkvmerge writes them into its own output, so this has to ask it not
+  # to, or there would be nothing to measure.
   source = File.join(tmp_dir, "Measured.mkv")
-  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "-o", source, wav, out: File::NULL, err: File::NULL) ||
+  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "--disable-track-statistics-tags", "-o", source, wav, out: File::NULL, err: File::NULL) ||
     raise("could not build the fixture")
 
   state = c.result("merge.addFiles", "paths" => [ source ])
@@ -782,6 +785,29 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
   track = c.result("merge.state", {})["tracks"].first
   expect(track["measuredBytes"].to_i == numbers["bytes"].to_i,
          "state says #{track['measuredBytes']}, the notification said #{numbers['bytes']}")
+end
+
+scenario "a file that already states its sizes is not read again" do |c, tmp_dir|
+  # mkvmerge writes statistics tags into everything it produces, so its own
+  # output is the common case. Reading five gigabytes to arrive at a number
+  # already in the header is the one thing measuring must not do.
+  wav = File.join(tmp_dir, "Silence.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 19_200, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 19_200 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 19_200))
+
+  mkvmerge = File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge")
+  stated   = File.join(tmp_dir, "Stated.mkv")
+  bare     = File.join(tmp_dir, "Bare.mkv")
+
+  system(mkvmerge, "-q", "-o", stated, wav, out: File::NULL, err: File::NULL) || raise("could not build the fixture")
+  system(mkvmerge, "-q", "--disable-track-statistics-tags", "-o", bare, wav, out: File::NULL, err: File::NULL) || raise("could not build the fixture")
+
+  state = c.result("merge.addFiles", "paths" => [ stated, bare ])
+  ids   = state["files"].each_with_object({}) { |f, h| h[File.basename(f["fileName"])] = f["id"] }
+
+  started = c.result("merge.measure", {})["started"]
+  expect(started == [ ids["Bare.mkv"] ],
+         "expected only Bare.mkv to be measured, got #{started.inspect} (Stated=#{ids['Stated.mkv']}, Bare=#{ids['Bare.mkv']})")
 end
 
 scenario "new discards the open configuration" do |c, tmp_dir|

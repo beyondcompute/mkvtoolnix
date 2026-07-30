@@ -441,6 +441,18 @@ Server::dispatch(QString const &method,
       if (!file)
         continue;
 
+      // Nothing to learn from a file that already says. mkvmerge writes
+      // statistics tags into everything it produces, so its own output is the
+      // common case, and reading five gigabytes to arrive at a number already
+      // in the header is the one thing this must not do.
+      auto states_its_sizes = !file->m_tracks.isEmpty()
+        && std::all_of(file->m_tracks.begin(), file->m_tracks.end(), [](auto const &track) {
+             return !track->isRegular() || track->m_properties.contains(Q("tag_number_of_bytes"));
+           });
+
+      if (states_its_sizes)
+        continue;
+
       auto id   = m_session.idFor(file.get());
       auto path = file->m_fileName;
       started.push_back(id);
