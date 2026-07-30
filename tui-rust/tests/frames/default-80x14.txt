@@ -2,13 +2,13 @@
 │file                                                      container       size│
 │Show.S01E01.part1.mkv                                     Matroska     2.3 GiB│
 │  + Show.S01E01.part2.mkv                                 Matroska     1.8 GiB│
+│commentary.eng.ac3                                        AC-3         176 MiB│
+│                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭ Tracks (8) ────────────────────────────────╮╭ Properties ────────────────────╮
-│    type        lang    dfe name            ││Type       video                │
+│    type        lang    DF! name            ││Type       video                │
 │[x] video       und     D                   ││Codec      AVC/H.264/MPEG-4p10  │
 │[x]   ↳video    und                         ││Language   und                  │
 │[x] audio       en      D   Surround        ││Name                            │
-│[x] audio       en          Stereo          ││Copy       yes                  │
-│[ ] audio       en          Director's comm…││Flags      default              │
 ╰────────────────────────────────────────────╯╰────────────────────────────────╯
- ↑↓ move  tab pane  space copy  alt+↑↓ reorder  enter edit  q quit
+ ↑↓ move  tab cycle  shift+↑↓ reorder  f/t files  space copy  q quit

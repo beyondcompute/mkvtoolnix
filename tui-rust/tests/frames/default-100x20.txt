@@ -2,9 +2,11 @@
 │file                                                                          container       size│
 │Show.S01E01.part1.mkv                                                         Matroska     2.3 GiB│
 │  + Show.S01E01.part2.mkv                                                     Matroska     1.8 GiB│
+│commentary.eng.ac3                                                            AC-3         176 MiB│
+│                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Tracks (8) ────────────────────────────────────────────────────╮╭ Properties ────────────────────╮
-│    type        codec          lang    dfe detail      name     ││Type       video                │
+│    type        codec          lang    DF! detail      name     ││Type       video                │
 │[x] video       AVC/H.264/MPE… und     D   1920x1080            ││Codec      AVC/H.264/MPEG-4p10  │
 │[x]   ↳video    AVC/H.264/MPE… und         1920x1080            ││Language   und                  │
 │[x] audio       AC-3           en      D   5.1 48k     Surround ││Name                            │
@@ -14,7 +16,5 @@
 │[x] subtitles   SubRip/SRT     de       F!             Forced   ││Detail     1920x1080            │
 │[x] chapters                                                    ││                                │
 │                                                                ││                                │
-│                                                                ││                                │
-│                                                                ││                                │
 ╰────────────────────────────────────────────────────────────────╯╰────────────────────────────────╯
- ↑↓ move  tab pane  space copy  alt+↑↓ reorder  enter edit  q quit  → Show.S01E01.mkv
+ ↑↓ move  tab cycle  shift+↑↓ reorder  f/t files  space copy  enter edit  q quit  → …ow.S01E01.mkv

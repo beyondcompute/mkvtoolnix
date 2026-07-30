@@ -5,13 +5,7 @@
 //! rather than a pretty shell over nothing -- the state on screen comes from the
 //! core, through the protocol, with no merge logic on this side.
 
-mod app;
-mod core;
-mod keys;
-mod layout;
-mod model;
-mod preview;
-mod ui;
+use mtx_tui::{app, core, keys, layout, model, preview, ui};
 
 use std::path::{Path, PathBuf};
 

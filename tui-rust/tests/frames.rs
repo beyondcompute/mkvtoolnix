@@ -15,16 +15,8 @@
 
 use std::path::PathBuf;
 
-#[path = "../src/layout.rs"]
-mod layout;
-#[path = "../src/model.rs"]
-mod model;
-#[path = "../src/preview.rs"]
-mod preview;
-#[path = "../src/ui/mod.rs"]
-mod ui;
-
-use layout::{BorderStyle, EditorPosition, Layout};
+use mtx_tui::layout::{BorderStyle, EditorPosition, Layout};
+use mtx_tui::preview;
 
 fn golden_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/frames").join(format!("{name}.txt"))
