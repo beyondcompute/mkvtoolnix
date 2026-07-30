@@ -309,7 +309,6 @@ pub fn header_lines(style: crate::layout::HeaderStyle, theme: &Theme, caption: S
 pub fn captions_in_border(
     frame: &mut Frame,
     layout: &Layout,
-    theme: &Theme,
     area: Rect,
     title: &str,
     captions: &[(u16, String)],
@@ -322,7 +321,12 @@ pub fn captions_in_border(
     // from the corner.
     let title_end = area.x + 2 + title.chars().count() as u16 + 1;
     let last = area.x + area.width - 1;
-    let style = theme.heading();
+    // The style an unfocused pane title carries: the terminal's own foreground,
+    // no weight of its own. These sit in the border beside the title and are the
+    // same kind of thing as it -- furniture naming what is below -- so drawing
+    // them heavier than the title made them read as the more important of the
+    // two.
+    let style = Style::default();
 
     for (offset, caption) in captions {
         let start = area.x + 1 + offset;
@@ -400,13 +404,14 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: boo
             // second line down a pane that already has one.
             .track_symbol(Some("│"))
             .track_style(if focused { Style::default().fg(theme.accent) } else { theme.dim() })
-            // The full block. Box-drawing characters are designed to tile, so
-            // they join between rows; block elements are not, and the partial
-            // ones (▌ ▐ ▊) leave gaps in fonts that draw them narrower than the
-            // cell. The full block is the exception -- terminals draw it edge to
-            // edge because it is what a block cursor is made of -- so it is the
-            // one way to be both thicker than ┃ and continuous.
-            .thumb_symbol("█")
+            // The double vertical. Box-drawing characters are designed to tile,
+            // so they join between rows where block elements do not -- ▌ ▐ ▊ and
+            // even █ leave gaps in fonts that draw them short of the cell.
+            //
+            // It is wider rather than heavier: two thin strokes where the track
+            // has one. That is the only way the box-drawing set offers to grow
+            // past ┃, which is its thickest single stroke.
+            .thumb_symbol("║")
             .thumb_style(Style::default().fg(theme.scroll).add_modifier(Modifier::BOLD)),
         bar,
         &mut ScrollbarState::new(total - rows).position(offset),
