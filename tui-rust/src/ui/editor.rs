@@ -136,7 +136,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .and_then(|row| row.track())
         .and_then(|at| view.state.tracks.get(at));
 
-    let pane = lines_for(view.state, view.layout, view.theme, on, view.selected.len(), body.width);
+    let pane = lines_for(view.state, view.layout, view.theme, on, view.selected.len(), body.width, focused);
     let rows = body.height as usize;
     let offset = view.properties_offset.min(pane.lines.len().saturating_sub(rows));
 
@@ -201,6 +201,7 @@ pub fn lines_for(
     track: Option<&crate::model::Track>,
     selected: usize,
     width: u16,
+    focused: bool,
 ) -> Body {
     let body = Rect { x: 0, y: 0, width, height: 0 };
 
@@ -248,12 +249,18 @@ pub fn lines_for(
                 // something says that once, saying it again in bold or with an
                 // underline is another thing to keep in step -- both were tried
                 // and dropped.
+                // Lit when the pane has focus, like the frame and the tee that
+                // joins this row to it. The heading is the pane's own furniture,
+                // so it should say what the pane says: dim when you are working
+                // elsewhere, awake when you are here.
+                let style = if focused { Style::default().fg(theme.accent) } else { theme.dim() };
+
                 lines.push(Line::from(vec![
                     // A space, not a rule character. The tee is the mark; a
                     // second one continuing it made a short line pointing at the
                     // word, and the word does not need pointing at.
                     Span::raw(" "),
-                    Span::styled(format!("{title}:"), theme.dim()),
+                    Span::styled(format!("{title}:"), style),
                 ]));
             };
 

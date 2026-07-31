@@ -157,7 +157,7 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
         let heading = format!("── {index}: {} ", state.describe_track(track));
         out.push(format!("\n{heading}{}", "─".repeat((pane as usize).saturating_sub(heading.chars().count()))));
 
-        for line in ui::editor::lines_for(state, layout, &theme, Some(track), 1, pane).lines {
+        for line in ui::editor::lines_for(state, layout, &theme, Some(track), 1, pane, false).lines {
             let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
             out.push(text.trim_end().to_owned());
         }
@@ -477,7 +477,7 @@ mod tests {
         let theme = Theme::dark();
 
         let chapters = state.tracks.iter().position(|track| track.kind == "chapters").expect("the sample has one");
-        let lines = ui::editor::lines_for(&state, &layout, &theme, state.tracks.get(chapters), 1, 28);
+        let lines = ui::editor::lines_for(&state, &layout, &theme, state.tracks.get(chapters), 1, 28, false);
         let text: Vec<String> =
             lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
 
@@ -486,7 +486,7 @@ mod tests {
 
         // A global-tags row is the case that sentence is for, and keeps it.
         let global = state.tracks.iter().position(|track| track.kind == "global-tags").expect("the sample has one");
-        let lines = ui::editor::lines_for(&state, &layout, &theme, state.tracks.get(global), 1, 28);
+        let lines = ui::editor::lines_for(&state, &layout, &theme, state.tracks.get(global), 1, 28, false);
         let text: Vec<String> =
             lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
 
@@ -510,7 +510,7 @@ mod tests {
             .or_else(|| state.tracks.iter().position(|track| track.is_tags_row()))
             .expect("the sample has a tags row");
 
-        let lines = ui::editor::lines_for(&state, &layout, &theme, state.tracks.get(at), 1, 30);
+        let lines = ui::editor::lines_for(&state, &layout, &theme, state.tracks.get(at), 1, 30, false);
         let text: Vec<String> =
             lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
 
@@ -562,6 +562,35 @@ mod tests {
                 track.kind
             );
         }
+    }
+
+    #[test]
+    fn the_section_heading_lights_up_with_its_pane() {
+        // It is the pane's own furniture, so it says what the pane says: dim
+        // while you work elsewhere, awake when you are here -- like the frame
+        // and like the tee that joins the heading to it.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        let tagged = state.tracks.iter().position(|track| track.is_tags_row()).expect("a tags row");
+        let at = row_of(&state, tagged, &layout);
+
+        let heading_colour = |focus: Focus| -> Option<ratatui::style::Color> {
+            let buffer = render_view(&state, &layout, 130, 30, at, 0, focus, false);
+            let pane_left = properties_pane_left(&buffer);
+            (0..buffer.area.height)
+                .flat_map(|y| (pane_left..buffer.area.width).map(move |x| (x, y)))
+                .find(|&(x, y)| {
+                    buffer[(x, y)].symbol() == "T"
+                        && (x + 4 < buffer.area.width)
+                        && buffer[(x + 4, y)].symbol() == ":"
+                })
+                .map(|(x, y)| buffer[(x, y)].fg)
+        };
+
+        assert_eq!(heading_colour(Focus::Properties), Some(theme.accent), "awake in the focused pane");
+        assert_eq!(heading_colour(Focus::Tracks), Some(theme.secondary), "and dim when the focus is elsewhere");
     }
 
     #[test]

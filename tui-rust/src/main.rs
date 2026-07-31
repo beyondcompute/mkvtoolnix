@@ -516,6 +516,7 @@ fn interactive(
                     application.current_track(),
                     application.selected().len(),
                     area.width,
+                    false,
                 )
                 .lines
                 .len()
