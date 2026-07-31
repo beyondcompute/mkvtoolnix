@@ -384,12 +384,12 @@ fn report_keys() -> Result<(), String> {
 /// Takes over the terminal and runs until quit.
 fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: bool) -> Result<(), String> {
     use crossterm::event::{self, Event};
-    use crossterm::event::{DisableMouseCapture, EnableMouseCapture, MouseButton, MouseEventKind};
+    use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
     use ratatui::backend::CrosstermBackend;
     use ratatui::Terminal;
 
-    use app::{Action, App, Direction, Request};
+    use app::{Action, App, Request};
 
     // Restore the terminal before printing anything, however we leave -- a panic
     // inside draw() while in raw mode otherwise leaves the shell unusable, and
@@ -421,6 +421,7 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
     let mut terminal = Terminal::new(CrosstermBackend::new(out)).map_err(|e| e.to_string())?;
     let keymap = keys::default_keymap();
     let mut application = App::new(state);
+    let mut pointer = mouse::Pointer::default();
     // One clock for everything that animates, so two spinners turn together.
     let started_at = std::time::Instant::now();
 
@@ -532,14 +533,14 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
 
         drain_notifications(&mut client, &mut application);
 
-        let action = match event {
+        let actions: Vec<Action> = match event {
             Event::Key(key) => {
                 // Some terminals report releases and repeats too; acting on a
                 // release would double every keystroke.
                 if key.kind != crossterm::event::KeyEventKind::Press {
                     continue;
                 }
-                keys::action_for(&keymap, key)
+                keys::action_for(&keymap, key).into_iter().collect()
             }
 
             // The pointer's geometry is worked out against the same split and
@@ -549,29 +550,27 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
                 let offsets = mouse::Offsets { tracks: application.track_scroll, files: application.file_scroll };
                 let landed = mouse::hit(&settings, terminal.get_frame().area(), offsets, mouse.column, mouse.row);
 
-                match (mouse.kind, landed) {
-                    (MouseEventKind::Down(MouseButton::Left), Some(landed)) => {
-                        Some(Action::Point(landed.pane, landed.row))
-                    }
-                    (MouseEventKind::ScrollUp, Some(landed)) => Some(Action::Wheel(landed.pane, Direction::Up)),
-                    (MouseEventKind::ScrollDown, Some(landed)) => Some(Action::Wheel(landed.pane, Direction::Down)),
-                    _ => None,
-                }
+                pointer.actions(mouse.kind, landed, application.track_cursor)
             }
 
-            _ => None,
+            _ => Vec::new(),
         };
 
-        let Some(action) = action else { continue };
+        // A list, because one event can mean more than one action: clicking a
+        // tick both moves the cursor there and toggles it, and a drag that
+        // crosses three rows is three moves. Each is carried out in order and
+        // each is checked for availability on its own, so a sequence cannot do
+        // by accident what a single action would have been refused.
+        for action in actions {
+            if !application.is_available(action) {
+                // Silently, because the hint bar already dims what is
+                // unavailable. A banner for every arrow press at the end of a
+                // list is noise about something the screen was already saying.
+                continue;
+            }
 
-        // Silently, because the hint bar already dims what is unavailable. A
-        // banner for every arrow press at the end of a list is noise about
-        // something the screen was already saying.
-        if !application.is_available(action) {
-            continue;
-        }
+            let Some(request) = application.act(action) else { continue };
 
-        if let Some(request) = application.act(action) {
             let reply = match request {
                 Request::SetCopy { track, copy } => client
                     .call("merge.setCopy", json!({ "track": track, "copy": copy }))
@@ -583,8 +582,9 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
             };
 
             match reply {
-                // Every mutating call returns the new state; adopt it rather than
-                // patching, because patching means knowing rules the core owns.
+                // Every mutating call returns the new state; adopt it rather
+                // than patching, because patching means knowing rules the core
+                // owns.
                 Ok(Some(state)) => match serde_json::from_value(state) {
                     Ok(state) => application.adopt(state),
                     Err(error) => application.message = Some(format!("unreadable state: {error}")),

@@ -10,9 +10,10 @@
 //! them -- which is also why the row arithmetic mirrors `ui::inner` rather than
 //! adding one for the border on its own.
 
+use crossterm::event::{MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
 
-use crate::app::Pane;
+use crate::app::{Action, Direction, Pane};
 use crate::layout::{columns_for_width, Column, Layout};
 use crate::ui::inner;
 
@@ -101,12 +102,157 @@ fn column_in(layout: &Layout, body: Rect, x: u16) -> Option<Column> {
     None
 }
 
+
+/// The pointer's state between events.
+///
+/// Terminal mouse reporting has no notion of a drag: it says "a button went
+/// down", then "a motion happened while a button was held". Which of those
+/// motions is a drag of *something*, and of what, is ours to remember -- so it
+/// is remembered here, where it can be tested, rather than in the event loop
+/// where it cannot.
+#[derive(Debug, Default)]
+pub struct Pointer {
+    /// Set when the button went down on a grip and not yet released.
+    dragging: bool,
+}
+
+impl Pointer {
+    /// What an event means, as actions to carry out in order.
+    ///
+    /// A list because one event can mean more than one thing: clicking a tick
+    /// both places the cursor and toggles it, and a drag that crosses three rows
+    /// is three moves. `track_cursor` is where the table's cursor is now, which
+    /// is what a drag is measured from.
+    pub fn actions(&mut self, kind: MouseEventKind, landed: Option<Hit>, track_cursor: usize) -> Vec<Action> {
+        let on_track = |landed: &Hit, column| landed.pane == Pane::Tracks && landed.row.is_some() && landed.column == Some(column);
+
+        match (kind, landed) {
+            (MouseEventKind::Down(MouseButton::Left), Some(landed)) => {
+                self.dragging = on_track(&landed, Column::Grip);
+
+                let mut actions = vec![Action::Point(landed.pane, landed.row)];
+
+                // The cell that is a control. The cursor is placed first and the
+                // toggle applied second, in that order, because the toggle acts
+                // on the track under the cursor -- the same path a keypress
+                // takes, rather than a second way of saying it.
+                if on_track(&landed, Column::Copy) {
+                    actions.push(Action::ToggleCopy);
+                }
+
+                actions
+            }
+
+            // Dragging the grip carries the track to the row under the pointer,
+            // a step at a time, because a step is what the core offers -- and
+            // each step is a question the core may answer no to.
+            (MouseEventKind::Drag(MouseButton::Left), Some(landed)) if self.dragging => match landed.row {
+                Some(target) if landed.pane == Pane::Tracks => {
+                    let direction = if target > track_cursor { Direction::Down } else { Direction::Up };
+                    vec![Action::ReorderTrack(direction); target.abs_diff(track_cursor)]
+                }
+                // Off the table, or on its header: hold the track where it is
+                // rather than guessing which end was meant.
+                _ => Vec::new(),
+            },
+
+            (MouseEventKind::Up(MouseButton::Left), _) => {
+                self.dragging = false;
+                Vec::new()
+            }
+
+            (MouseEventKind::ScrollUp, Some(landed)) => vec![Action::Wheel(landed.pane, Direction::Up)],
+            (MouseEventKind::ScrollDown, Some(landed)) => vec![Action::Wheel(landed.pane, Direction::Down)],
+
+            _ => Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn area() -> Rect {
         Rect { x: 0, y: 0, width: 100, height: 24 }
+    }
+
+    fn on(pane: Pane, row: Option<usize>, column: Option<Column>) -> Option<Hit> {
+        Some(Hit { pane, row, column })
+    }
+
+    #[test]
+    fn clicking_a_tick_places_the_cursor_and_then_toggles_it() {
+        // In that order, and as two actions rather than one: the toggle acts on
+        // the track under the cursor, which is the path a keypress takes too.
+        let mut pointer = Pointer::default();
+        let actions = pointer.actions(
+            MouseEventKind::Down(MouseButton::Left),
+            on(Pane::Tracks, Some(4), Some(Column::Copy)),
+            0,
+        );
+
+        assert_eq!(actions, vec![Action::Point(Pane::Tracks, Some(4)), Action::ToggleCopy]);
+
+        // Any other cell of the same row places the cursor and nothing more.
+        let actions = pointer.actions(
+            MouseEventKind::Down(MouseButton::Left),
+            on(Pane::Tracks, Some(4), Some(Column::Name)),
+            0,
+        );
+        assert_eq!(actions, vec![Action::Point(Pane::Tracks, Some(4))]);
+    }
+
+    #[test]
+    fn a_drag_from_the_grip_is_one_step_per_row_crossed() {
+        let mut pointer = Pointer::default();
+
+        // Nothing is dragged until the button goes down on a grip.
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), 2), vec![]);
+
+        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Grip)), 0);
+
+        let down = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), 2);
+        assert_eq!(down, vec![Action::ReorderTrack(Direction::Down); 3]);
+
+        let up = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(1), None), 4);
+        assert_eq!(up, vec![Action::ReorderTrack(Direction::Up); 3]);
+
+        // Dragged off the table: the track waits where it is rather than being
+        // carried to whichever end the pointer is nearest.
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Files, Some(0), None), 4), vec![]);
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), None, 4), vec![]);
+
+        // And the button coming up ends it, so a later motion moves nothing.
+        pointer.actions(MouseEventKind::Up(MouseButton::Left), None, 4);
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(9), None), 4), vec![]);
+    }
+
+    #[test]
+    fn a_drag_that_starts_anywhere_but_the_grip_drags_nothing() {
+        // Otherwise selecting a row and moving the pointer would reorder the
+        // list, which is a destructive answer to an innocent gesture.
+        let mut pointer = Pointer::default();
+        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Name)), 0);
+
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), 2), vec![]);
+    }
+
+    #[test]
+    fn the_wheel_names_the_pane_under_the_pointer() {
+        let mut pointer = Pointer::default();
+
+        assert_eq!(
+            pointer.actions(MouseEventKind::ScrollDown, on(Pane::Files, Some(0), None), 0),
+            vec![Action::Wheel(Pane::Files, Direction::Down)]
+        );
+        assert_eq!(
+            pointer.actions(MouseEventKind::ScrollUp, on(Pane::Properties, None, None), 0),
+            vec![Action::Wheel(Pane::Properties, Direction::Up)]
+        );
+        // Over nothing at all -- the status bar -- it is not a scroll of the
+        // pane that happens to be nearest.
+        assert_eq!(pointer.actions(MouseEventKind::ScrollUp, None, 0), vec![]);
     }
 
     #[test]

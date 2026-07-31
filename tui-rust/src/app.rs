@@ -354,6 +354,9 @@ impl App {
             (Focus::Files, Direction::Down) if self.file_cursor + 1 >= self.state.files.len() => {
                 (!self.state.tracks.is_empty()).then_some(match self.column {
                     Side::Left => Movement::To { focus: Focus::Tracks, index: 0, take_focus: true },
+                    // Entering from above lands at the top of the pane, which
+                    // is what makes the move reversible: up from a pane that has
+                    // nothing above it leaves the pane.
                     Side::Right => Movement::To { focus: Focus::Properties, index: 0, take_focus: true },
                 })
             }
@@ -384,7 +387,10 @@ impl App {
         let index = match pane {
             Pane::Files => row.filter(|&row| row < self.state.files.len()).unwrap_or(self.file_cursor),
             Pane::Tracks => row.filter(|&row| row < self.state.tracks.len()).unwrap_or(self.track_cursor),
-            Pane::Properties => 0,
+            // The properties pane's cursor is its scroll position -- there is
+            // nothing in it to select -- so clicking into it lands where it
+            // already was.
+            Pane::Properties => self.properties_scroll,
         };
 
         let unmoved = self.focus == pane.focus()
@@ -454,7 +460,9 @@ impl App {
                 match focus {
                     Focus::Tracks => self.track_cursor = index,
                     Focus::Files => self.file_cursor = index,
-                    Focus::Properties => {}
+                    // For this pane the index *is* the scroll position, being
+                    // the only thing in it that a cursor could mean.
+                    Focus::Properties => self.properties_scroll = index.min(self.properties_limit()),
                 }
             }
         }
