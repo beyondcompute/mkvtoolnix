@@ -248,14 +248,17 @@ pub fn lines_for(
             // carries its type's colour exactly as the table's does. The pane
             // saying the same thing more quietly than the table would be a
             // difference with no meaning behind it.
+            // It sits at the right edge of the label column, one space clear of
+            // the value, rather than in front of the word. Every other row in
+            // this pane starts its value at the same column; a glyph indenting
+            // this one made "Type" the row that did not line up, for a mark that
+            // belongs with the label it qualifies rather than with the answer.
             if !track.kind.is_empty() {
                 lines.push(Line::from(vec![
-                    Span::styled(fit("Type", label_width), theme.dim()),
-                    Span::styled(
-                        format!("{} ", track.glyph()),
-                        Style::default().fg(super::colour_for_kind(&track.kind)),
-                    ),
-                    Span::styled(fit(&track.kind, value_width.saturating_sub(2)), theme.normal()),
+                    Span::styled(fit("Type", label_width.saturating_sub(2)), theme.dim()),
+                    Span::styled(track.glyph(), Style::default().fg(super::colour_for_kind(&track.kind))),
+                    Span::raw(" "),
+                    Span::styled(fit(&track.kind, value_width), theme.normal()),
                 ]));
             }
             fact(&mut lines, "Codec", &track.codec_display());

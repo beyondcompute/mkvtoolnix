@@ -216,7 +216,9 @@ mod tests {
         let text = render_to_text(&state, &Layout::default(), 100, 24);
 
         assert!(!text.contains("Codec  "), "a blank Codec row survived:\n{text}");
-        assert!(text.contains("Type         § chapters"), "the type it does have should still show, with the table's glyph:\n{text}");
+        // The glyph rides the right edge of the label column, one space clear of
+        // the value, so this row's value starts where every other row's does.
+        assert!(text.contains("Type       § chapters"), "the type it does have should still show, with the table's glyph:\n{text}");
         assert!(!text.contains("Resolution"), "a blank Resolution row survived:\n{text}");
     }
 

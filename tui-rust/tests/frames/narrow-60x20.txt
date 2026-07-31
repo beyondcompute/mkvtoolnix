@@ -11,7 +11,7 @@
 │⋮ ✓   ♪ audio      AC-3           en   ✓         Surround │
 └──────────────────────────······──────────────────────────┘
 ┌ Properties ──────────────────────────────────────────────┐
-│Type         ▣ video                                      │
+│Type       ▣ video                                        │
 │Codec        AVC/H.264/MPEG-4p10                          │
 │Source file  Show.S01E01.part1.mkv                        │
 │Resolution   1920x1080                                    │
