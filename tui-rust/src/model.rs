@@ -693,7 +693,11 @@ pub fn tidy_duration(raw: &str) -> String {
 /// "encoder_settings" as "Encoder settings" -- a tag name is SCREAMING_SNAKE in
 /// the file and lowercased by the identifier, and neither is how a label reads.
 fn tag_label(name: &str) -> String {
-    let spaced = name.replace('_', " ");
+    // A leading underscore is how Matroska marks a tag as bookkeeping --
+    // "_STATISTICS_WRITING_APP" -- and turning it into a space gave a label that
+    // began with one, which elides to " statistics …" and sorts before
+    // everything. The mark is worth keeping; the indent is not.
+    let spaced = name.trim_start_matches('_').replace('_', " ");
     let mut characters = spaced.chars();
 
     match characters.next() {

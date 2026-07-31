@@ -595,6 +595,43 @@ mod tests {
     }
 
     #[test]
+    fn the_pane_lists_every_tag_the_row_has() {
+        // The confusion this ends: the count said two and the pane listed one,
+        // because it hid the tags it had already shown as facts -- and hid them
+        // on a track but not on that track's own tags row, so the same two tags
+        // were "one" or "two" depending on which row you were looking at.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        for track in &state.tracks {
+            let expected = match state.classify(track) {
+                crate::model::RowKind::TrackTags { owner: Some(owner) } => owner.all_tags(),
+                _ => track.all_tags(),
+            };
+            if expected.is_empty() {
+                continue;
+            }
+
+            let lines = ui::editor::lines_for(&state, &layout, &theme, Some(track), 1, 40, false);
+            let text: Vec<String> =
+                lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
+
+            // On a prefix, because a long label is elided in a thirteen-column
+            // gutter -- the claim is that every tag is listed, not that every
+            // label fits.
+            for (name, _) in &expected {
+                let head: String = name.chars().take(8).collect();
+                assert!(
+                    text.iter().any(|line| line.starts_with(&head)),
+                    "{name} is missing from the pane for {}: {text:?}",
+                    track.id
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_held_row_is_marked_at_both_ends() {
         // At both, because the row is wide: a single mark at the left is easy to
         // lose while looking at the name on the right. The right-hand one

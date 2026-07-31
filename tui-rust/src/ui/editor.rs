@@ -376,14 +376,13 @@ pub fn lines_for(
                 fact(&mut lines, "Tags for", &state.describe_track(owner));
             }
 
-            // Everything, on a tags row: this pane hides duration and bitrate on a
-            // *track* because it has just shown them as facts, and a tags row
-            // has no facts section -- so it was hiding things it never showed,
-            // and listing two under a count of three.
-            let tags = match owner {
-                Some(owner) => owner.all_tags(),
-                None => track.tags(),
-            };
+            // Everything the file says, on every row. The facts above are a
+            // formatted view of four of these -- duration, bitrate, size, frames
+            // -- and hiding them here meant the section listed fewer tags than
+            // the file has, differently depending on which row you were on: a
+            // track showed one, its own tags row showed two, and the table
+            // counted two. One rule now, and the count always matches the list.
+            let tags = owner.unwrap_or(track).all_tags();
             if !tags.is_empty() {
                 section(&mut lines, &mut headings, "Tags");
                 for (label, value) in &tags {
