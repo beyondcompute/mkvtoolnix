@@ -231,12 +231,12 @@ pub fn lines_for(
                 // every other row is a label and a value -- so the one thing
                 // that was not a label was also the loudest thing on screen.
                 //
-                // No bold and no underline either; both were tried. Written out
-                // rather than passed to `theme.heading()`, which is bold for a
-                // reason belonging to the table's column captions and would
-                // otherwise arrive here silently with the next reuse of that
-                // helper -- which is exactly how it arrived the first time.
-                lines.push(Line::from(Span::styled(format!("{title}:"), Style::default().fg(theme.heading))));
+                // Ordinary text: same weight, same colour as the values it
+                // labels. The tee in the border is what says it is a heading,
+                // and once something says it once, saying it three more ways is
+                // three things to keep in step. Bold, a heading grey and an
+                // underline were each tried and each dropped.
+                lines.push(Line::from(Span::styled(format!("{title}:"), theme.normal())));
             };
 
             // Every value at full strength, editable or not. The greying was
