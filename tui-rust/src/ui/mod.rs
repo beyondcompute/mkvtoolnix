@@ -496,11 +496,11 @@ pub fn overflow_marks(
     total: usize,
 ) {
     // Arrowheads rather than dots: a dotted run says "something continues" and
-    // leaves you to work out which way from where it sits. These say it. Four is
+    // leaves you to work out which way from where it sits. These say it. Five is
     // long enough to read as a deliberate run rather than as characters that
     // happened to land in the border.
-    const UP: &str = "⌃⌃⌃⌃";
-    const DOWN: &str = "⌄⌄⌄⌄";
+    const UP: &str = "⌃⌃⌃⌃⌃";
+    const DOWN: &str = "⌄⌄⌄⌄⌄";
 
     let width = UP.chars().count() as u16;
     if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width < width + 4 {
@@ -508,20 +508,25 @@ pub fn overflow_marks(
     }
 
     let x = area.x + (area.width - width) / 2;
-    // The border's own colour, so the mark reads as part of the line rather
-    // than as something sitting on top of it. That means following focus, since
-    // the border does: see `titled_block`.
-    let style = if focused { Style::default().fg(theme.accent) } else { theme.dim() };
+    // Each mark takes the colour of the line it interrupts, so it reads as part
+    // of that line rather than as something sitting on top of it. The border
+    // follows focus (see `titled_block`); the rule under the captions does not,
+    // and a mark on it that lit up with focus would be the one thing on that
+    // line that did.
+    let on_border = if focused { Style::default().fg(theme.accent) } else { theme.dim() };
 
-    let mut edges: Vec<(u16, &str)> = Vec::new();
+    let mut edges: Vec<(u16, &str, Style)> = Vec::new();
     if offset > 0 {
-        edges.push((rule_row.unwrap_or(area.y), UP));
+        match rule_row {
+            Some(y) => edges.push((y, UP, theme.dim())),
+            None => edges.push((area.y, UP, on_border)),
+        }
     }
     if offset + rows < total {
-        edges.push((area.y + area.height - 1, DOWN));
+        edges.push((area.y + area.height - 1, DOWN, on_border));
     }
 
-    for (y, mark) in edges {
+    for (y, mark, style) in edges {
         for (index, character) in mark.chars().enumerate() {
             frame.buffer_mut()[(x + index as u16, y)].set_symbol(&character.to_string()).set_style(style);
         }

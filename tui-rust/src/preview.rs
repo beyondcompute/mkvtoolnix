@@ -260,6 +260,17 @@ mod tests {
         assert!(!top[rule].contains("⌃"), "nothing is above the first row:\n{}", top[rule]);
         assert!(top[tracks_bottom].contains("⌄"), "the list continues below:\n{}", top[tracks_bottom]);
 
+        // Centred in its pane, to the column: an odd mark in an even pane cannot
+        // be exactly centred, and one column off is the closest there is.
+        let border = &top[tracks_bottom];
+        let left = border.chars().position(|character| character == '⌄').expect("a mark");
+        let right = border.chars().position(|character| character == '┘').expect("the pane's corner");
+        let marked = border.chars().filter(|&character| character == '⌄').count();
+        assert!(
+            (left as isize - (right - (left + marked)) as isize).abs() <= 1,
+            "the mark should sit in the middle of the pane:\n{border}"
+        );
+
         // Scrolled to the end: the marks swap, and each says which way.
         let end = text_of(render_scrolled(&state, &layout, 100, 18, total - 1, last));
         assert!(end[rule].contains("⌃"), "the list continues above:\n{}", end[rule]);
@@ -272,6 +283,40 @@ mod tests {
             !roomy[roomy_top..=roomy_bottom].iter().any(|line| line.contains("⌃") || line.contains("⌄")),
             "a list that fits should carry no marks:\n{}",
             roomy[roomy_top..=roomy_bottom].join("\n")
+        );
+    }
+
+    #[test]
+    fn each_overflow_mark_takes_the_colour_of_the_line_it_interrupts() {
+        // The golden frames record symbols and discard styling, so this is the
+        // only place the marks' colours can be checked. The border follows
+        // focus; the rule under the captions does not, and an up-mark that lit
+        // up with focus would be the one thing on that line that did.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        let total = state.tracks.len();
+        let buffer = render_scrolled(&state, &layout, 100, 18, total - 1, total - 6);
+
+        let cells_of = |symbol: &str| -> Vec<ratatui::style::Style> {
+            (0..buffer.area.height)
+                .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+                .filter(|&(x, y)| buffer[(x, y)].symbol() == symbol)
+                .map(|(x, y)| buffer[(x, y)].style())
+                .collect()
+        };
+
+        let up = cells_of("⌃");
+        assert_eq!(up.len(), 5, "five of them, on the rule");
+        assert!(up.iter().all(|style| style.fg == theme.dim().fg), "the up-mark wears the rule's colour: {up:?}");
+
+        // And the tracks pane is the focused one here, so its border -- and
+        // anything drawn into it -- is the accent.
+        let down = cells_of("⌄");
+        assert!(
+            down.iter().all(|style| style.fg == Some(theme.accent)),
+            "a down-mark in a focused pane's border wears the border's colour: {down:?}"
         );
     }
 
