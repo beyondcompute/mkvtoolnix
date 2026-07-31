@@ -241,7 +241,7 @@ pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> String {
                 // "tag" rather than "#": a bare hash over a bare number is a
                 // puzzle, and three columns is all a count needs until one
                 // track carries a thousand tags.
-                Column::Tags => "tag",
+                Column::Tags => "tags",
                 // The spinner rides the size caption, because sizes are what a
                 // scan is filling in. One in the header rather than one per
                 // row: the scan is per file, the column is what it produces,

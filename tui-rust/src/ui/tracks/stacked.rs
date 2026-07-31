@@ -88,9 +88,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 // Drawn where it falls, as a row, when it has not yet reached
                 // the top. The same text either way, so the moment it goes
                 // sticky nothing about it changes but its position.
+                // Underlined, which is safe here and not in the track table:
+                // an underline takes each span's colour, and this row is one
+                // span in one colour where that one is many.
                 Line::from(Span::styled(
                     fit(&tags_captions(body.width, &tags, view), body.width as usize),
-                    view.theme.dim().add_modifier(Modifier::BOLD),
+                    view.theme.dim().add_modifier(Modifier::UNDERLINED),
                 ))
             }
             Row::Tags(tags_row) => tags_line(tags_row, body.width, view, cursor),
@@ -133,17 +136,22 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
     let _ = view;
     let about = fit("for track", ABOUT_WIDTH);
     let rest = (width as usize).saturating_sub(ABOUT_WIDTH + 12);
-    format!("  {all}  {}{}{:>3} {}", fit("", 2), about, "#", fit("what they say", rest))
+    format!("  {all}  {}{}{:>3} {}", fit("", 2), about, "qty", fit("values", rest))
 }
 
 /// One tags row: the track it belongs to, how many it carries, and what they
-/// are. The names rather than the values, because the names are what tell junk
-/// from meaning — "Handler name" and "Encoder settings" are ffmpeg talking about
-/// itself, and you can see that without reading a single value.
+/// say.
+///
+/// Names *and* values, run together and cut where the column ends. A tag is a
+/// pair and half of one answers nothing -- "Encoder" could be anything, while
+/// "Encoder=Lavc59.37.100 libx264" is plainly ffmpeg talking about itself. What
+/// does not fit is what you open the properties pane for.
 fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> Line<'a> {
     let owner = view.state.tagged_track(tags_row);
     let about = owner.map(|track| view.state.describe_track(track)).unwrap_or_else(|| "the file".to_owned());
-    let names: Vec<String> = owner.map(|track| track.tags().into_iter().map(|(name, _)| name).collect()).unwrap_or_default();
+    let said: Vec<String> = owner
+        .map(|track| track.tags().into_iter().map(|(name, value)| format!("{name}={value}")).collect())
+        .unwrap_or_default();
 
     let mut style = if tags_row.copy { view.theme.normal() } else { view.theme.dim() };
     if cursor {
@@ -157,7 +165,7 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
         Span::styled("⌗ ", style.fg(colour_for_kind("tags"))),
         Span::styled(fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH), style),
         Span::styled(format!("{:>3} ", tags_row.entries.unwrap_or(0)), style),
-        Span::styled(fit(&elide_end(&names.join(", "), rest), rest), style),
+        Span::styled(fit(&elide_end(&said.join(", "), rest), rest), style),
     ])
 }
 
