@@ -364,6 +364,11 @@ impl Track {
                     other => other.to_string(),
                 };
 
+                // The one value worth tidying here: a tag duration arrives as
+                // "02:01:17.999000000", nine digits of which six are zero.
+                // Trailing zeros only -- the milliseconds are information.
+                let text = if name == "duration" { tidy_duration(&text) } else { text };
+
                 Some((tag_label(name), text))
             })
             .collect();
@@ -373,9 +378,18 @@ impl Track {
         // last. They are the longest and the least distinguishing thing a track
         // carries, and alphabetical order put "Duration: 02:01:17.999000000"
         // in front of the one tag that says who made the file.
+        // Three ranks. Duration is last of all: it is the longest value a track
+        // carries and the one that says least about it -- every track in a file
+        // has the same one.
         tags.sort_by_key(|(name, _)| {
-            let dull = ALREADY_SHOWN.iter().any(|shown| tag_label(shown) == *name) || name.starts_with('_');
-            (dull, name.clone())
+            let rank = if *name == tag_label("duration") {
+                2
+            } else if ALREADY_SHOWN.iter().any(|shown| tag_label(shown) == *name) || name.starts_with('_') {
+                1
+            } else {
+                0
+            };
+            (rank, name.clone())
         });
         tags
     }
