@@ -101,6 +101,21 @@ impl State {
         }
     }
 
+    /// The track at a position in `tracks`.
+    ///
+    /// The only way to reach one by number. `state.tracks.get(n)` is still legal
+    /// Rust, of course, but nothing outside this module does it -- so a row
+    /// number cannot be spent as a track number without saying `TrackIndex`
+    /// out loud, and saying it out loud is the review.
+    pub fn track(&self, at: TrackIndex) -> Option<&Track> {
+        self.tracks.get(at.0)
+    }
+
+    /// Where a track sits in `tracks`, by id.
+    pub fn position_of(&self, id: &str) -> Option<TrackIndex> {
+        self.tracks.iter().position(|track| track.id == id).map(TrackIndex)
+    }
+
     /// What a row *is*, decided once.
     ///
     /// Every bug in this pane and this table came from deciding it again at each
@@ -159,6 +174,18 @@ impl State {
         self.files.iter().find(|file| file.id == id)
     }
 }
+
+/// A position in `State::tracks`.
+///
+/// A newtype because the other position in this application -- a row of the
+/// track pane, which `App::rows` produces -- is also a `usize`, and passing one
+/// where the other belongs compiled. It cost three bugs: the cursor jumping on
+/// every toggle, the properties pane describing a different track than the
+/// highlighted row, and two tests quietly asserting against the wrong row. Each
+/// was fixed where it was found; this is the fix that makes the next one a
+/// compile error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TrackIndex(pub usize);
 
 /// How many rows of each kind a file holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -70,17 +70,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     lines.extend(super::super::header_lines(view.layout.tracks_header, view.theme, header, body.width));
 
     for (index, row) in listed.iter().copied().enumerate().skip(offset).take(height) {
-        let cursor = index == view.track_cursor;
+        let cursor = index == view.row_cursor;
 
         let line = match row {
             // The arrangement already decided which kind of row this is, so
             // nothing here re-derives it from the track's own fields.
             crate::app::Row::Stream(at) => {
-                let Some(track) = view.state.tracks.get(at) else { continue };
+                let Some(track) = view.state.track(at) else { continue };
                 super::row_for(track, &shown, view, cursor, view.dragging)
             }
             crate::app::Row::Tags(at) => {
-                let Some(track) = view.state.tracks.get(at) else { continue };
+                let Some(track) = view.state.track(at) else { continue };
                 tags_line(track, body.width, view, cursor, true)
             }
             crate::app::Row::TagsCaptions => {

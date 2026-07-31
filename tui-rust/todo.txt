@@ -28,18 +28,15 @@ point the bug stopped being possible rather than merely absent.
     "drop all tags", a count labelled Codec, a pane listing fewer tags than it
     counted. Every one of those was this entry, unwritten.
 
-[!] A row index and a track index are both `usize`. NEXT. This is the one that keeps
-    biting. The cursor is a position in the arrangement `rows_of` produces; a
-    track is a position in `state.tracks`; the two stopped being the same list
-    the moment the tags section added a captions row, and every place that
-    passed one where the other belongs still compiles.
+[x] A row index and a track index are both `usize`. Fixed at the type.
+    `TrackIndex(usize)` is the only way to reach `State::tracks` by number --
+    `State::track(TrackIndex)` and `State::position_of(id)` are the accessors,
+    and `Row::Stream`/`Row::Tags` carry it. The cursor is `row_cursor` now,
+    named for the list it indexes.
 
-    It has now caused: the cursor jumping on every toggle (adopt), the
-    properties pane describing a different track than the highlighted row, and
-    two tests that were quietly asserting against the wrong row. Each was fixed
-    where it was found, which is not a fix -- `RowIndex(usize)` and
-    `TrackIndex(usize)` would make the next one a compile error. Do this before
-    anything else touches the cursor.
+    Verified the way it should be: reintroducing two of the three bugs it caused
+    -- the pane indexing tracks with the cursor, and adopt() putting a track
+    position into the cursor -- fails to compile rather than failing a test.
 
 [ ] Cursor and scroll offset are independent `usize`s. Nothing in the type stops
     `track_cursor` pointing outside `track_scroll .. track_scroll + rows`, or

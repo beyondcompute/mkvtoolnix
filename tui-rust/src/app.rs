@@ -203,24 +203,23 @@ pub enum Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     /// A stream: video, audio, subtitles, buttons, chapters, attachments -- a
-    /// row of the track table proper. Index into `state.tracks`.
-    Stream(usize),
-    /// A tags row: one bit and a count, drawn with columns of its own. Index
-    /// into `state.tracks`.
+    /// row of the track table proper.
+    Stream(crate::model::TrackIndex),
+    /// A tags row: one bit and a count, drawn with columns of its own.
     ///
     /// Separate from `Stream` because the two are drawn differently and mean
     /// different things, and a single variant made "which is this?" a question
     /// every reader had to re-answer from the track's kind. The arrangement
     /// already knows; saying so in the type means the renderer cannot draw a
     /// tags row as a track with nine empty columns, which it did.
-    Tags(usize),
+    Tags(crate::model::TrackIndex),
     /// The tags section's captions, which carry the keep-or-drop-all tick.
     TagsCaptions,
 }
 
 impl Row {
     /// The track this row is about, if it is about one.
-    pub fn track(self) -> Option<usize> {
+    pub fn track(self) -> Option<crate::model::TrackIndex> {
         match self {
             Self::Stream(index) | Self::Tags(index) => Some(index),
             Self::TagsCaptions => None,
@@ -232,8 +231,13 @@ impl Row {
 pub struct App {
     pub state: State,
     pub focus: Focus,
-    /// Index into [`App::rows`], not into `state.tracks`.
-    pub track_cursor: usize,
+    /// Which row of [`App::rows`] the cursor is on.
+    ///
+    /// Named for what it indexes. It was `track_cursor` and indexed rows, which
+    /// is how it came to be spent as a position in `state.tracks` three
+    /// separate times; `TrackIndex` now makes that a compile error and the name
+    /// makes it a misreading nobody has to make first.
+    pub row_cursor: usize,
     pub file_cursor: usize,
     /// First row shown in each list. Not part of `act`: the same keypress in a
     /// taller window scrolls differently, and the action layer deliberately does
@@ -300,7 +304,7 @@ impl App {
         Self {
             state,
             focus,
-            track_cursor: 0,
+            row_cursor: 0,
             file_cursor: 0,
             track_scroll: 0,
             file_scroll: 0,
@@ -345,7 +349,10 @@ pub fn rows_of(state: &State, tags: crate::layout::TagsTreatment) -> Vec<Row> {
             .tracks
             .iter()
             .enumerate()
-            .map(|(index, track)| if track.is_tags_row() { Row::Tags(index) } else { Row::Stream(index) })
+            .map(|(index, track)| {
+                let at = crate::model::TrackIndex(index);
+                if track.is_tags_row() { Row::Tags(at) } else { Row::Stream(at) }
+            })
             .collect(),
 
         // Each tags row under the track it belongs to.
@@ -358,10 +365,11 @@ pub fn rows_of(state: &State, tags: crate::layout::TagsTreatment) -> Vec<Row> {
                 if track.kind == "tags" && state.tagged_track(track).is_some() {
                     continue;
                 }
-                rows.push(if track.is_tags_row() { Row::Tags(index) } else { Row::Stream(index) });
+                let at = crate::model::TrackIndex(index);
+                rows.push(if track.is_tags_row() { Row::Tags(at) } else { Row::Stream(at) });
 
                 if let Some(tags) = state.tags_row_for(track) {
-                    if let Some(at) = state.tracks.iter().position(|other| other.id == tags.id) {
+                    if let Some(at) = state.position_of(&tags.id) {
                         rows.push(Row::Tags(at));
                     }
                 }
@@ -376,7 +384,7 @@ pub fn rows_of(state: &State, tags: crate::layout::TagsTreatment) -> Vec<Row> {
                 .iter()
                 .enumerate()
                 .filter(|(_, track)| !is_tags(track))
-                .map(|(index, _)| Row::Stream(index))
+                .map(|(index, _)| Row::Stream(crate::model::TrackIndex(index)))
                 .collect();
 
             let tags_rows: Vec<Row> = state
@@ -384,7 +392,7 @@ pub fn rows_of(state: &State, tags: crate::layout::TagsTreatment) -> Vec<Row> {
                 .iter()
                 .enumerate()
                 .filter(|(_, track)| is_tags(track))
-                .map(|(index, _)| Row::Tags(index))
+                .map(|(index, _)| Row::Tags(crate::model::TrackIndex(index)))
                 .collect();
 
             if !tags_rows.is_empty() {
@@ -399,12 +407,12 @@ pub fn rows_of(state: &State, tags: crate::layout::TagsTreatment) -> Vec<Row> {
 impl App {
     /// Which track a row of the pane is, if it is one.
     pub fn track_at(&self, row: usize) -> Option<&crate::model::Track> {
-        self.state.tracks.get(self.rows().get(row)?.track()?)
+        self.state.track(self.rows().get(row)?.track()?)
     }
 
     /// The track the cursor is on, if any.
     pub fn current_track(&self) -> Option<&crate::model::Track> {
-        self.track_at(self.track_cursor)
+        self.track_at(self.row_cursor)
     }
 
     /// Whether an action would do anything right now.
@@ -479,13 +487,13 @@ impl App {
 
             // Up from the first track crosses into the files, landing on the
             // nearest row -- the last one.
-            (Focus::Tracks, Direction::Up) if self.track_cursor == 0 => {
+            (Focus::Tracks, Direction::Up) if self.row_cursor == 0 => {
                 (!self.state.files.is_empty()).then(|| Movement::To { focus: Focus::Files, index: self.state.files.len() - 1, take_focus: true })
             }
-            (Focus::Tracks, Direction::Up) => Some(Movement::To { focus: Focus::Tracks, index: self.track_cursor - 1, take_focus: true }),
+            (Focus::Tracks, Direction::Up) => Some(Movement::To { focus: Focus::Tracks, index: self.row_cursor - 1, take_focus: true }),
 
-            (Focus::Tracks, Direction::Down) => (self.track_cursor + 1 < self.rows().len())
-                .then(|| Movement::To { focus: Focus::Tracks, index: self.track_cursor + 1, take_focus: true }),
+            (Focus::Tracks, Direction::Down) => (self.row_cursor + 1 < self.rows().len())
+                .then(|| Movement::To { focus: Focus::Tracks, index: self.row_cursor + 1, take_focus: true }),
 
             // Down from the last file crosses into whichever lower pane the
             // cursor was last in, landing on the first row of the table.
@@ -524,7 +532,7 @@ impl App {
 
         let index = match pane {
             Pane::Files => row.filter(|&row| row < self.state.files.len()).unwrap_or(self.file_cursor),
-            Pane::Tracks => row.filter(|&row| row < self.rows().len()).unwrap_or(self.track_cursor),
+            Pane::Tracks => row.filter(|&row| row < self.rows().len()).unwrap_or(self.row_cursor),
             // The properties pane's cursor is its scroll position -- there is
             // nothing in it to select -- so clicking into it lands where it
             // already was.
@@ -534,7 +542,7 @@ impl App {
         let unmoved = self.focus == pane.focus()
             && match pane {
                 Pane::Files => index == self.file_cursor,
-                Pane::Tracks => index == self.track_cursor,
+                Pane::Tracks => index == self.row_cursor,
                 Pane::Properties => true,
             };
 
@@ -558,7 +566,7 @@ impl App {
         match pane {
             Pane::Files => step(self.file_cursor, self.state.files.len())
                 .map(|index| Movement::To { focus: Focus::Files, index, take_focus: false }),
-            Pane::Tracks => step(self.track_cursor, self.rows().len())
+            Pane::Tracks => step(self.row_cursor, self.rows().len())
                 .map(|index| Movement::To { focus: Focus::Tracks, index, take_focus: false }),
             // The one pane with a viewport rather than a cursor.
             Pane::Properties => {
@@ -591,12 +599,12 @@ impl App {
                 // a pane you have scrolled, or moving about the file list, does
                 // not change what the pane is describing, and throwing the
                 // scroll away there would undo the reader's own scrolling.
-                if focus == Focus::Tracks && index != self.track_cursor {
+                if focus == Focus::Tracks && index != self.row_cursor {
                     self.properties_scroll = 0;
                 }
 
                 match focus {
-                    Focus::Tracks => self.track_cursor = index,
+                    Focus::Tracks => self.row_cursor = index,
                     Focus::Files => self.file_cursor = index,
                     // For this pane the index *is* the scroll position, being
                     // the only thing in it that a cursor could mean.
@@ -683,7 +691,7 @@ impl App {
             // keep-or-drop-all one, so the key that toggles a tick toggles that.
             // Anything else would put a control on screen that the obvious
             // gesture does not work on.
-            Action::ToggleCopy if self.rows().get(self.track_cursor) == Some(&Row::TagsCaptions) => {
+            Action::ToggleCopy if self.rows().get(self.row_cursor) == Some(&Row::TagsCaptions) => {
                 self.effect_of(Action::ToggleAllTags)
             }
 
@@ -709,8 +717,8 @@ impl App {
                 }
 
                 let room = match direction {
-                    Direction::Up => self.track_cursor > 0,
-                    Direction::Down => self.track_cursor + 1 < self.rows().len(),
+                    Direction::Up => self.row_cursor > 0,
+                    Direction::Down => self.row_cursor + 1 < self.rows().len(),
                 };
 
                 match (room, self.current_track()) {
@@ -849,7 +857,7 @@ impl App {
     /// can currently show. Called once per frame, before drawing.
     pub fn follow_cursors(&mut self, track_rows: usize, file_rows: usize) {
         let rows = self.rows().len();
-        Self::follow(&mut self.track_scroll, self.track_cursor, rows, track_rows);
+        Self::follow(&mut self.track_scroll, self.row_cursor, rows, track_rows);
         Self::follow(&mut self.file_scroll, self.file_cursor, self.state.files.len(), file_rows);
     }
 
@@ -888,15 +896,15 @@ impl App {
         // every refetch -- which is every toggle -- while the properties pane
         // went on describing whatever row the index really pointed at.
         if let Some(id) = was_on {
-            let at = self.state.tracks.iter().position(|track| track.id == id);
+            let at = self.state.position_of(&id);
             if let Some(at) = at {
                 if let Some(row) = self.rows().iter().position(|row| row.track() == Some(at)) {
-                    self.track_cursor = row;
+                    self.row_cursor = row;
                 }
             }
         }
 
-        self.track_cursor = self.track_cursor.min(self.rows().len().saturating_sub(1));
+        self.row_cursor = self.row_cursor.min(self.rows().len().saturating_sub(1));
         self.file_cursor = self.file_cursor.min(self.state.files.len().saturating_sub(1));
 
         // The focused pane can empty out underneath us -- removing the last file
@@ -919,6 +927,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::model::TrackIndex;
 
     fn app_with(files: usize, tracks: &[&str]) -> App {
         let files: Vec<String> = (0..files)
@@ -949,11 +958,11 @@ mod tests {
         let mut app = app_with(1, &["video", "audio", "subtitles"]);
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.track_cursor, 1);
+        assert_eq!(app.row_cursor, 1);
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.track_cursor, 2);
+        assert_eq!(app.row_cursor, 2);
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.track_cursor, 1);
+        assert_eq!(app.row_cursor, 1);
     }
 
     #[test]
@@ -969,7 +978,7 @@ mod tests {
 
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.focus, Focus::Tracks, "and back again");
-        assert_eq!(app.track_cursor, 0, "landing on the nearest row, the first");
+        assert_eq!(app.row_cursor, 0, "landing on the nearest row, the first");
     }
 
     #[test]
@@ -1048,10 +1057,7 @@ mod tests {
             let app = tagged_app(treatment);
             let rows = app.rows();
 
-            let mut seen: Vec<usize> = rows
-                .iter()
-                .filter_map(|row| row.track())
-                .collect();
+            let mut seen: Vec<usize> = rows.iter().filter_map(|row| row.track()).map(|at| at.0).collect();
             seen.sort_unstable();
 
             assert_eq!(seen, (0..app.state.tracks.len()).collect::<Vec<_>>(), "{treatment:?} lost or repeated a track");
@@ -1069,9 +1075,9 @@ mod tests {
         // Each tags row follows the track it is about, so the row after the
         // video is the video's tags.
         let sub = tagged_app(Sub);
-        assert_eq!(sub.rows()[0], Row::Stream(0), "the video");
-        assert_eq!(sub.rows()[1], Row::Tags(4), "then its tags");
-        assert_eq!(sub.rows()[2], Row::Stream(1), "then the audio, which has none");
+        assert_eq!(sub.rows()[0], Row::Stream(TrackIndex(0)), "the video");
+        assert_eq!(sub.rows()[1], Row::Tags(TrackIndex(4)), "then its tags");
+        assert_eq!(sub.rows()[2], Row::Stream(TrackIndex(1)), "then the audio, which has none");
 
         // A section, behind captions that exist only because tags do.
         let stacked = tagged_app(Stacked);
@@ -1092,7 +1098,7 @@ mod tests {
         for _ in 0..3 {
             app.act(Action::MoveCursor(Direction::Down));
         }
-        assert_eq!(app.track_cursor, captions, "three steps from the top lands on it");
+        assert_eq!(app.row_cursor, captions, "three steps from the top lands on it");
         assert!(app.current_track().is_none(), "and it is not a track");
 
         // Space there means what the tick under the cursor means.
@@ -1145,21 +1151,21 @@ mod tests {
         let mut app = app_with(2, &["video", "audio", "subtitles"]);
 
         app.act(Action::Point(Pane::Tracks, Some(2)));
-        assert_eq!((app.focus, app.track_cursor), (Focus::Tracks, 2));
+        assert_eq!((app.focus, app.row_cursor), (Focus::Tracks, 2));
 
         app.act(Action::Point(Pane::Files, Some(1)));
         assert_eq!((app.focus, app.file_cursor), (Focus::Files, 1));
-        assert_eq!(app.track_cursor, 2, "the other pane keeps its own cursor");
+        assert_eq!(app.row_cursor, 2, "the other pane keeps its own cursor");
 
         // A pane named without a row -- its border, its header, the blank under
         // a short list -- says "work here" and leaves the cursor alone.
         app.act(Action::Point(Pane::Tracks, None));
-        assert_eq!((app.focus, app.track_cursor), (Focus::Tracks, 2));
+        assert_eq!((app.focus, app.row_cursor), (Focus::Tracks, 2));
 
         // And a row the list does not have is the same thing, rather than a
         // click that drags the cursor to the end.
         app.act(Action::Point(Pane::Tracks, Some(99)));
-        assert_eq!(app.track_cursor, 2);
+        assert_eq!(app.row_cursor, 2);
 
         // Clicking where the cursor already is changes nothing, so the hint bar
         // and the click agree about it.
@@ -1173,14 +1179,14 @@ mod tests {
         let mut app = app_with(2, &["video", "audio", "subtitles", "chapters", "tags"]);
 
         app.act(Action::Wheel(Pane::Tracks, Direction::Down));
-        assert_eq!(app.track_cursor, 3);
+        assert_eq!(app.row_cursor, 3);
 
         app.act(Action::Wheel(Pane::Tracks, Direction::Down));
-        assert_eq!(app.track_cursor, 4, "and it stops at the last row rather than overshooting");
+        assert_eq!(app.row_cursor, 4, "and it stops at the last row rather than overshooting");
 
         app.act(Action::Wheel(Pane::Tracks, Direction::Up));
         app.act(Action::Wheel(Pane::Tracks, Direction::Up));
-        assert_eq!((app.focus, app.track_cursor), (Focus::Tracks, 0), "the top is where it stops");
+        assert_eq!((app.focus, app.row_cursor), (Focus::Tracks, 0), "the top is where it stops");
         assert_eq!(app.effect_of(Action::Wheel(Pane::Tracks, Direction::Up)), Effect::Nothing);
 
         // Over another pane it moves that pane's cursor and leaves the focus
@@ -1213,10 +1219,10 @@ mod tests {
         // Wrapping from the last track to the first file would make holding an
         // arrow key cycle forever, which hides where the list ends.
         let mut app = app_with(1, &["video", "audio"]);
-        app.track_cursor = 1;
+        app.row_cursor = 1;
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.track_cursor, 1, "the bottom should stay put");
+        assert_eq!(app.row_cursor, 1, "the bottom should stay put");
         assert_eq!(app.focus, Focus::Tracks);
 
         app.focus = Focus::Files;
@@ -1233,7 +1239,7 @@ mod tests {
         assert!(!app.is_available(Action::MoveCursor(Direction::Up)), "up should be dimmed with no files above");
         assert!(app.is_available(Action::MoveCursor(Direction::Down)));
 
-        app.track_cursor = 1;
+        app.row_cursor = 1;
         assert!(app.is_available(Action::MoveCursor(Direction::Up)));
         assert!(!app.is_available(Action::MoveCursor(Direction::Down)), "down should be dimmed at the last track");
     }
@@ -1244,10 +1250,10 @@ mod tests {
         // be offering something that does nothing.
         let mut app = app_with(0, &["video", "chapters"]);
 
-        app.track_cursor = 0;
+        app.row_cursor = 0;
         assert!(app.is_available(Action::ReorderTrack(Direction::Down)), "a video track can be reordered");
 
-        app.track_cursor = 1;
+        app.row_cursor = 1;
         assert!(!app.is_available(Action::ReorderTrack(Direction::Up)), "a chapters track cannot");
         assert!(!app.is_available(Action::ReorderTrack(Direction::Down)));
     }
@@ -1266,7 +1272,7 @@ mod tests {
     #[test]
     fn adopting_state_keeps_the_cursor_on_the_same_track_after_a_reorder() {
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
-        app.track_cursor = 2; // on t2
+        app.row_cursor = 2; // on t2
 
         // The core reports the same tracks in a different order.
         let reordered = serde_json::from_str(
@@ -1278,19 +1284,19 @@ mod tests {
         .unwrap();
 
         app.adopt(reordered);
-        assert_eq!(app.track_cursor, 0, "the cursor should follow t2 to its new row");
+        assert_eq!(app.row_cursor, 0, "the cursor should follow t2 to its new row");
         assert_eq!(app.current_track().unwrap().id, "t2");
     }
 
     #[test]
     fn adopting_a_shorter_state_pulls_the_cursor_back_into_range() {
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
-        app.track_cursor = 2;
+        app.row_cursor = 2;
 
         let fewer = serde_json::from_str(r#"{"global":{},"files":[],"tracks":[{"id":"t9","type":"video"}]}"#).unwrap();
         app.adopt(fewer);
 
-        assert_eq!(app.track_cursor, 0, "a stale index would point past the end");
+        assert_eq!(app.row_cursor, 0, "a stale index would point past the end");
     }
 
     #[test]
@@ -1300,11 +1306,11 @@ mod tests {
         // from the up direction alone.
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
 
-        app.track_cursor = 0;
+        app.row_cursor = 0;
         assert!(!app.is_available(Action::ReorderTrack(Direction::Up)), "nothing above the first row");
         assert!(app.is_available(Action::ReorderTrack(Direction::Down)), "but it can still go down");
 
-        app.track_cursor = 2;
+        app.row_cursor = 2;
         assert!(app.is_available(Action::ReorderTrack(Direction::Up)));
         assert!(!app.is_available(Action::ReorderTrack(Direction::Down)), "nothing below the last row");
 
@@ -1326,7 +1332,7 @@ mod tests {
     /// it, and it is not what the user is looking at.
     fn position(app: &App) -> (Focus, usize) {
         match app.focus {
-            Focus::Tracks => (Focus::Tracks, app.track_cursor),
+            Focus::Tracks => (Focus::Tracks, app.row_cursor),
             Focus::Files => (Focus::Files, app.file_cursor),
             Focus::Properties => (Focus::Properties, app.properties_scroll),
         }
@@ -1338,7 +1344,7 @@ mod tests {
     /// available or not -- any key dismisses a notice, which is right and is not
     /// the action having an effect.
     fn observable(app: &App) -> (Focus, usize, usize, bool) {
-        (app.focus, app.track_cursor, app.file_cursor, app.running)
+        (app.focus, app.row_cursor, app.file_cursor, app.running)
     }
 
     fn any_kind() -> impl Strategy<Value = &'static str> {
@@ -1407,7 +1413,7 @@ mod tests {
             app.tags = treatment;
             let rows = app.rows();
 
-            let mut seen: Vec<usize> = rows.iter().filter_map(|row| row.track()).collect();
+            let mut seen: Vec<usize> = rows.iter().filter_map(|row| row.track()).map(|at| at.0).collect();
             let listed = seen.len();
             seen.sort_unstable();
             seen.dedup();
@@ -1438,7 +1444,7 @@ mod tests {
                 if rows == 0 {
                     continue;
                 }
-                prop_assert!(app.track_cursor < rows, "cursor {} past {} rows", app.track_cursor, rows);
+                prop_assert!(app.row_cursor < rows, "cursor {} past {} rows", app.row_cursor, rows);
             }
         }
 
@@ -1451,8 +1457,8 @@ mod tests {
                 app.act(action);
 
                 prop_assert!(
-                    app.track_cursor < app.state.tracks.len() || app.state.tracks.is_empty(),
-                    "track cursor {} against {} tracks", app.track_cursor, app.state.tracks.len()
+                    app.row_cursor < app.state.tracks.len() || app.state.tracks.is_empty(),
+                    "track cursor {} against {} tracks", app.row_cursor, app.state.tracks.len()
                 );
                 prop_assert!(
                     app.file_cursor < app.state.files.len() || app.state.files.is_empty(),
@@ -1555,8 +1561,8 @@ mod tests {
 
                 if !app.state.tracks.is_empty() {
                     let visible = app.track_scroll..app.track_scroll + rows;
-                    prop_assert!(visible.contains(&app.track_cursor),
-                                 "track cursor {} outside {:?}", app.track_cursor, visible);
+                    prop_assert!(visible.contains(&app.row_cursor),
+                                 "track cursor {} outside {:?}", app.row_cursor, visible);
                 }
 
                 if !app.state.files.is_empty() {
@@ -1610,18 +1616,18 @@ mod tests {
         app.follow_cursors(2, 0);
         assert_eq!(app.track_scroll, 0, "no reason to scroll yet");
 
-        app.track_cursor = 3;
+        app.row_cursor = 3;
         app.follow_cursors(2, 0);
         assert_eq!(app.track_scroll, 2, "should show rows 2 and 3");
 
-        app.track_cursor = 0;
+        app.row_cursor = 0;
         app.follow_cursors(2, 0);
         assert_eq!(app.track_scroll, 0, "back to the top");
 
         // At the end, the last row sits at the bottom rather than the top --
         // scrolling further would show blank rows below a list that continues
         // above, which reads as the end of a shorter list.
-        app.track_cursor = 4;
+        app.row_cursor = 4;
         app.follow_cursors(2, 0);
         assert_eq!(app.track_scroll, 3);
     }
@@ -1629,7 +1635,7 @@ mod tests {
     #[test]
     fn a_list_that_fits_never_scrolls() {
         let mut app = app_with(0, &["video", "audio"]);
-        app.track_cursor = 1;
+        app.row_cursor = 1;
         app.follow_cursors(10, 0);
         assert_eq!(app.track_scroll, 0, "two rows in ten cannot need scrolling");
     }
@@ -1639,11 +1645,11 @@ mod tests {
         // The list is redrawn at whatever size the terminal now is, so an offset
         // computed for a taller window has to be reconsidered rather than kept.
         let mut app = app_with(0, &["video", "audio", "subtitles", "audio"]);
-        app.track_cursor = 3;
+        app.row_cursor = 3;
         app.follow_cursors(1, 0);
         assert_eq!(app.track_scroll, 3);
 
-        app.track_cursor = 0;
+        app.row_cursor = 0;
         app.follow_cursors(4, 0);
         assert_eq!(app.track_scroll, 0, "everything fits again");
     }
@@ -1697,7 +1703,7 @@ mod tests {
 
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.properties_scroll, 1);
-        assert_eq!(app.track_cursor, 0, "the track under the cursor must not change");
+        assert_eq!(app.row_cursor, 0, "the track under the cursor must not change");
 
         for _ in 0..10 {
             app.act(Action::MoveCursor(Direction::Down));
@@ -1746,7 +1752,7 @@ mod tests {
 
         app.act(Action::CrossPane(Side::Left));
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.track_cursor, 1);
+        assert_eq!(app.row_cursor, 1);
         assert_eq!(app.properties_scroll, 0, "the new track's details start at the top");
     }
 

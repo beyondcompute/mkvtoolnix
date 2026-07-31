@@ -85,18 +85,18 @@ pub fn render_scrolled(
     layout: &Layout,
     width: u16,
     height: u16,
-    track_cursor: usize,
+    row_cursor: usize,
     track_offset: usize,
 ) -> ratatui::buffer::Buffer {
-    render_view(state, layout, width, height, track_cursor, track_offset, Focus::Tracks, false)
+    render_view(state, layout, width, height, row_cursor, track_offset, Focus::Tracks, false)
 }
 
 /// The same, with the track under the cursor held by the pointer. The mark a
 /// drag leaves is on that row and nowhere else, which is the thing worth
 /// checking and the thing a golden frame never shows -- goldens are rendered
 /// with nothing held.
-pub fn render_dragged(state: &State, layout: &Layout, width: u16, height: u16, track_cursor: usize) -> ratatui::buffer::Buffer {
-    render_view(state, layout, width, height, track_cursor, 0, Focus::Tracks, true)
+pub fn render_dragged(state: &State, layout: &Layout, width: u16, height: u16, row_cursor: usize) -> ratatui::buffer::Buffer {
+    render_view(state, layout, width, height, row_cursor, 0, Focus::Tracks, true)
 }
 
 fn render_view(
@@ -104,7 +104,7 @@ fn render_view(
     layout: &Layout,
     width: u16,
     height: u16,
-    track_cursor: usize,
+    row_cursor: usize,
     track_offset: usize,
     focus: Focus,
     dragging: bool,
@@ -117,7 +117,7 @@ fn render_view(
         layout,
         theme: &theme,
         focus,
-        track_cursor,
+        row_cursor,
         file_cursor: 0,
         track_offset,
         file_offset: 0,
@@ -125,7 +125,7 @@ fn render_view(
         measuring: Vec::new(),
         dragging,
         elapsed_ms: 0,
-        selected: state.tracks.get(track_cursor).map(|t| vec![t.id.clone()]).unwrap_or_default(),
+        selected: state.tracks.get(row_cursor).map(|t| vec![t.id.clone()]).unwrap_or_default(),
         message: None,
         // Derived from the keymap rather than written out. A hardcoded list had
         // already drifted -- it still advertised alt+arrow for reordering after
@@ -528,7 +528,7 @@ mod tests {
     fn row_of(state: &State, track: usize, layout: &Layout) -> usize {
         crate::app::rows_of(state, layout.tags)
             .iter()
-            .position(|row| row.track() == Some(track))
+            .position(|row| row.track() == Some(crate::model::TrackIndex(track)))
             .expect("the track is on some row")
     }
 
@@ -549,7 +549,7 @@ mod tests {
                 .collect();
 
             let Some(index) = row.track() else { continue };
-            let track = &state.tracks[index];
+            let track = state.track(index).expect("the row names a track");
 
             // The pane's first row names the type of whatever it is describing.
             let described = text

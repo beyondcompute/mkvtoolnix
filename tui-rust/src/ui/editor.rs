@@ -132,9 +132,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // is exactly what it did once the tags section put a captions row between
     // the two numbering schemes.
     let on = crate::app::rows_of(view.state, view.layout.tags)
-        .get(view.track_cursor)
+        .get(view.row_cursor)
         .and_then(|row| row.track())
-        .and_then(|at| view.state.tracks.get(at));
+        .and_then(|at| view.state.track(at));
 
     let pane = lines_for(view.state, view.layout, view.theme, on, view.selected.len(), body.width, focused);
     let rows = body.height as usize;

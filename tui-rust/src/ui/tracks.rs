@@ -270,10 +270,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     lines.extend(super::header_lines(view.layout.tracks_header, view.theme, header, body.width));
 
     for (index, row) in listed.iter().copied().enumerate().skip(offset).take(rows) {
-        let cursor = index == view.track_cursor;
+        let cursor = index == view.row_cursor;
 
         let Some(at) = row.track() else { continue };
-        let Some(track) = view.state.tracks.get(at) else { continue };
+        let Some(track) = view.state.track(at) else { continue };
 
         // Which kind of row this is was decided when the list was arranged, so
         // nothing here asks the track about itself -- a tags row drawn with the

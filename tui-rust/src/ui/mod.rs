@@ -46,7 +46,7 @@ pub struct View<'a> {
     /// Index into `state.tracks`, not a track id: the cursor is a position in a
     /// list, and the caller is responsible for keeping it valid across a
     /// refresh.
-    pub track_cursor: usize,
+    pub row_cursor: usize,
     pub file_cursor: usize,
     /// First row of each list to draw. Computed by the caller, like every other
     /// piece of render history -- two runs over the same state must not differ.

@@ -530,7 +530,7 @@ fn interactive(
             layout: &settings,
             theme: &theme,
             focus: application.focus,
-            track_cursor: application.track_cursor,
+            row_cursor: application.row_cursor,
             file_cursor: application.file_cursor,
             track_offset: application.track_scroll,
             file_offset: application.file_scroll,
@@ -596,7 +596,7 @@ fn interactive(
                     .and_then(|row| application.state.tracks.get(row))
                     .is_some_and(model::Track::has_a_place_in_the_order);
 
-                pointer.actions(mouse.kind, landed, application.track_cursor, movable)
+                pointer.actions(mouse.kind, landed, application.row_cursor, movable)
             }
 
             _ => Vec::new(),
