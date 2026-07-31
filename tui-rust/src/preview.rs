@@ -308,7 +308,7 @@ mod tests {
         };
 
         let up = cells_of("⌃");
-        assert_eq!(up.len(), 5, "five of them, on the rule");
+        assert_eq!(up.len(), 4, "four of them, on the rule");
         assert!(up.iter().all(|style| style.fg == theme.dim().fg), "the up-mark wears the rule's colour: {up:?}");
 
         // And the tracks pane is the focused one here, so its border -- and

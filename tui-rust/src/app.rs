@@ -47,6 +47,19 @@ pub enum Side {
     Right,
 }
 
+/// What an arrow key resolves to. Distinct from `Action` because it is an
+/// answer, not a request: the same key means "scroll" in one pane and "go to
+/// that row" in another, and the difference is the application's to work out
+/// once rather than each caller's to re-derive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Movement {
+    /// Move the properties pane's viewport by a line. Only that pane scrolls;
+    /// the lists move a cursor instead.
+    Scroll(Direction),
+    /// Land on a row of a pane, which may be the pane we are already in.
+    To(Focus, usize),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pane {
     Files,
@@ -172,6 +185,17 @@ pub struct App {
     /// milliseconds, and something that appears and vanishes reads as a glitch
     /// rather than as work.
     measuring: std::collections::HashMap<String, std::time::Instant>,
+    /// Which of the two lower panes the cursor belongs to.
+    ///
+    /// The files pane spans the full width; the table and the properties sit
+    /// side by side underneath it. So "down from the files" has two answers, and
+    /// without remembering which side you left from, going up out of the
+    /// properties and back down lands you in the table -- a move that does not
+    /// undo itself, which is the one thing arrow navigation must never do.
+    ///
+    /// Not history: it is where the cursor is in the horizontal sense, kept
+    /// while the cursor is somewhere that has no horizontal sense.
+    column: Side,
     properties_rows: usize,
     properties_lines: usize,
     pub message: Option<String>,
@@ -214,6 +238,7 @@ impl App {
             file_scroll: 0,
             properties_scroll: 0,
             measuring: std::collections::HashMap::new(),
+            column: Side::Left,
             properties_rows: 0,
             properties_lines: 0,
             message: None,
@@ -275,37 +300,51 @@ impl App {
         self.properties_lines.saturating_sub(self.properties_rows)
     }
 
-    fn cursor_destination(&self, direction: Direction) -> Option<(Focus, usize)> {
-        // Inside the properties pane the arrows scroll it rather than moving
-        // between rows: nothing in it is selectable, it is wrapped text about
-        // the track the table's cursor is on.
-        if self.focus == Focus::Properties {
-            return None;
-        }
-
+    /// What an arrow key would do from wherever the cursor is.
+    ///
+    /// One function rather than a rule for the table and a separate rule for the
+    /// properties pane: those were two matches on the same focus in two places,
+    /// and "up leaves the pane when it cannot scroll further" is a fact that only
+    /// makes sense stated once. `None` is a dead end -- the edge of the screen,
+    /// or a neighbour with nothing in it.
+    fn movement(&self, direction: Direction) -> Option<Movement> {
         match (self.focus, direction) {
+            // The properties pane is wrapped text about the track the table's
+            // cursor is on, so there is nothing in it to move between: the arrows
+            // scroll it. Only once it has no more to show does up leave -- into
+            // the files, which is the pane above it on screen. Down at the bottom
+            // is the bottom of the screen, so it is a dead end.
+            (Focus::Properties, Direction::Up) if self.properties_scroll > 0 => Some(Movement::Scroll(direction)),
+            (Focus::Properties, Direction::Up) => {
+                (!self.state.files.is_empty()).then(|| Movement::To(Focus::Files, self.state.files.len() - 1))
+            }
+            (Focus::Properties, Direction::Down) => {
+                (self.properties_scroll < self.properties_limit()).then_some(Movement::Scroll(direction))
+            }
+
             // Up from the first track crosses into the files, landing on the
             // nearest row -- the last one.
             (Focus::Tracks, Direction::Up) if self.track_cursor == 0 => {
-                (!self.state.files.is_empty()).then(|| (Focus::Files, self.state.files.len() - 1))
+                (!self.state.files.is_empty()).then(|| Movement::To(Focus::Files, self.state.files.len() - 1))
             }
-            (Focus::Tracks, Direction::Up) => Some((Focus::Tracks, self.track_cursor - 1)),
+            (Focus::Tracks, Direction::Up) => Some(Movement::To(Focus::Tracks, self.track_cursor - 1)),
 
             (Focus::Tracks, Direction::Down) => (self.track_cursor + 1 < self.state.tracks.len())
-                .then(|| (Focus::Tracks, self.track_cursor + 1)),
+                .then(|| Movement::To(Focus::Tracks, self.track_cursor + 1)),
 
-            // Down from the last file crosses into the tracks, landing first.
+            // Down from the last file crosses into whichever lower pane the
+            // cursor was last in, landing on the first row of the table.
             (Focus::Files, Direction::Down) if self.file_cursor + 1 >= self.state.files.len() => {
-                (!self.state.tracks.is_empty()).then_some((Focus::Tracks, 0))
+                (!self.state.tracks.is_empty()).then_some(match self.column {
+                    Side::Left => Movement::To(Focus::Tracks, 0),
+                    Side::Right => Movement::To(Focus::Properties, 0),
+                })
             }
-            (Focus::Files, Direction::Down) => Some((Focus::Files, self.file_cursor + 1)),
+            (Focus::Files, Direction::Down) => Some(Movement::To(Focus::Files, self.file_cursor + 1)),
 
             (Focus::Files, Direction::Up) => {
-                (self.file_cursor > 0).then(|| (Focus::Files, self.file_cursor - 1))
+                (self.file_cursor > 0).then(|| Movement::To(Focus::Files, self.file_cursor - 1))
             }
-
-            // Handled above; a pane that scrolls has no cursor to place.
-            (Focus::Properties, _) => None,
         }
     }
 
@@ -345,15 +384,7 @@ impl App {
                 if self.state.tracks.is_empty() || self.focus == Focus::Properties { Effect::Nothing } else { Effect::Local }
             }
 
-            Action::MoveCursor(direction) if self.focus == Focus::Properties => {
-                let room = match direction {
-                    Direction::Up => self.properties_scroll > 0,
-                    Direction::Down => self.properties_scroll < self.properties_limit(),
-                };
-                if room { Effect::Local } else { Effect::Nothing }
-            }
-
-            Action::MoveCursor(direction) => match self.cursor_destination(direction) {
+            Action::MoveCursor(direction) => match self.movement(direction) {
                 Some(_) => Effect::Local,
                 None => Effect::Nothing,
             },
@@ -411,15 +442,14 @@ impl App {
 
             Effect::Local => {
                 match action {
-                    Action::MoveCursor(direction) if self.focus == Focus::Properties => {
-                        self.properties_scroll = match direction {
-                            Direction::Up => self.properties_scroll.saturating_sub(1),
-                            Direction::Down => (self.properties_scroll + 1).min(self.properties_limit()),
-                        };
-                    }
-
-                    Action::MoveCursor(direction) => {
-                        if let Some((focus, index)) = self.cursor_destination(direction) {
+                    Action::MoveCursor(direction) => match self.movement(direction) {
+                        Some(Movement::Scroll(Direction::Up)) => {
+                            self.properties_scroll = self.properties_scroll.saturating_sub(1);
+                        }
+                        Some(Movement::Scroll(Direction::Down)) => {
+                            self.properties_scroll = (self.properties_scroll + 1).min(self.properties_limit());
+                        }
+                        Some(Movement::To(focus, index)) => {
                             self.focus = focus;
                             // A different track means different text in the
                             // pane, and a scroll position measured against the
@@ -432,7 +462,8 @@ impl App {
                                 Focus::Properties => {}
                             }
                         }
-                    }
+                        None => {}
+                    },
 
                     Action::CyclePane(direction) => {
                         if let Some(pane) = self.next_pane(direction) {
@@ -451,6 +482,18 @@ impl App {
 
                     _ => {}
                 }
+
+                // Once, here, rather than at each of the six places that set
+                // focus: every one of them would otherwise have to remember, and
+                // the one that forgot would be a navigation bug nobody could see
+                // in the diff.
+                self.column = match self.focus {
+                    Focus::Tracks => Side::Left,
+                    Focus::Properties => Side::Right,
+                    // The files pane has no side; leaving it should return you
+                    // to the one you came from.
+                    Focus::Files => self.column,
+                };
                 None
             }
         }
@@ -616,6 +659,51 @@ mod tests {
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.focus, Focus::Tracks, "and back again");
         assert_eq!(app.track_cursor, 0, "landing on the nearest row, the first");
+    }
+
+    #[test]
+    fn the_properties_pane_is_left_upwards_and_returned_to_downwards() {
+        // The files pane spans the full width, so "down from the files" has two
+        // answers. Landing in the table after leaving the properties would be a
+        // move that does not undo itself.
+        let mut app = app_with(2, &["video", "audio"]);
+        app.act(Action::CrossPane(Side::Right));
+        assert_eq!(app.focus, Focus::Properties);
+
+        // Nothing below the fold, so up leaves rather than scrolling.
+        app.set_viewport(4, 4, 8, 3);
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(app.focus, Focus::Files, "up out of the properties reaches the files");
+        assert_eq!(app.file_cursor, 1, "landing on the nearest row");
+
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.focus, Focus::Properties, "and down returns to the side it came from");
+
+        // Whereas leaving sideways puts the cursor back in the left column, and
+        // the round trip follows it there.
+        app.act(Action::CrossPane(Side::Left));
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(app.focus, Focus::Files);
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.focus, Focus::Tracks, "the column follows the cursor, not the last visit");
+    }
+
+    #[test]
+    fn the_properties_pane_scrolls_before_it_is_left() {
+        // Arrows in that pane move its viewport, because nothing in it is
+        // selectable. Only once there is no more above does up become a move.
+        let mut app = app_with(1, &["video"]);
+        app.act(Action::CrossPane(Side::Right));
+        app.set_viewport(4, 4, 3, 9);
+
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!((app.focus, app.properties_scroll), (Focus::Properties, 1), "down scrolls");
+
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!((app.focus, app.properties_scroll), (Focus::Properties, 0), "and up scrolls back");
+
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(app.focus, Focus::Files, "only then does up leave the pane");
     }
 
     #[test]

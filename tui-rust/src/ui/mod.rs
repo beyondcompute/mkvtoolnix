@@ -496,11 +496,11 @@ pub fn overflow_marks(
     total: usize,
 ) {
     // Arrowheads rather than dots: a dotted run says "something continues" and
-    // leaves you to work out which way from where it sits. These say it. Five is
+    // leaves you to work out which way from where it sits. These say it. Four is
     // long enough to read as a deliberate run rather than as characters that
     // happened to land in the border.
-    const UP: &str = "⌃⌃⌃⌃⌃";
-    const DOWN: &str = "⌄⌄⌄⌄⌄";
+    const UP: &str = "⌃⌃⌃⌃";
+    const DOWN: &str = "⌄⌄⌄⌄";
 
     let width = UP.chars().count() as u16;
     if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width < width + 4 {

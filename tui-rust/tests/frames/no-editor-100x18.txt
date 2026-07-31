@@ -14,5 +14,5 @@
 │⋮ ✓   ¶ subtitles  SubRip/SRT     en                                                              ║
 │⋮ ✓   ¶ subtitles  SubRip/SRT     de       ✓                               Forced                 ║
 │  ✓   § chapters   12 entries                    …01E01.part1.mkv                                 │
-└──────────────────────────────────────────────⌄⌄⌄⌄⌄───────────────────────────────────────────────┘
+└───────────────────────────────────────────────⌄⌄⌄⌄───────────────────────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  ←→ details  space copy  enter edit  q quit
