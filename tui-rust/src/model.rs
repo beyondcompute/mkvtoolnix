@@ -413,6 +413,16 @@ impl Track {
         }
     }
 
+    /// Whether this row is tags rather than a stream.
+    ///
+    /// Global tags count: they are tags, and they carry the same single bit
+    /// (`--no-global-tags` against `--no-track-tags`). Written once because
+    /// three copies of it lost the global-tags row from one arrangement and left
+    /// it out of "drop all tags" in another -- both found by the same test.
+    pub fn is_tags_row(&self) -> bool {
+        matches!(self.kind.as_str(), "tags" | "global-tags")
+    }
+
     /// Whether this row has a place in the track order.
     ///
     /// Presentation, not a merge rule: it decides whether the row shows a grip

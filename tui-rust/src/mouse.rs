@@ -203,14 +203,14 @@ mod tests {
         /// by one here means selecting the track above the one you clicked.
         #[test]
         fn a_hit_names_a_row_the_pane_has_on_screen(
-            width in 20u16..200,
-            height in 6u16..60,
+            // The point is generated inside the terminal rather than filtered
+            // into it. Assuming x < width threw away most of what it generated
+            // and tripped proptest's reject limit, which fails the test without
+            // finding anything.
+            (width, height, x, y) in (20u16..200, 6u16..60)
+                .prop_flat_map(|(width, height)| (Just(width), Just(height), 0..width, 0..height)),
             offset in 0usize..40,
-            x in 0u16..200,
-            y in 0u16..60,
         ) {
-            prop_assume!(x < width && y < height);
-
             let layout = Layout::default();
             let area = Rect { x: 0, y: 0, width, height };
             let panes = layout.split(area);

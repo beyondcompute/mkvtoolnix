@@ -272,15 +272,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Tracks;
     let body = inner(view.layout, area);
 
-    // Which rows the table lists at all. A tags row is a bit belonging to a
-    // track, so under any treatment but `Rows` it is drawn on that track instead
-    // of beside it.
-    let listed: Vec<&crate::model::Track> = view
-        .state
-        .tracks
-        .iter()
-        .filter(|track| view.layout.tags.as_rows() || track.kind != "tags")
-        .collect();
+    // The same list the cursor counts: one implementation of "what is the third
+    // row", asked by the renderer here and by App::rows for navigation.
+    let listed: Vec<crate::app::Row> = crate::app::rows_of(view.state, view.layout.tags);
 
     let total = listed.len();
     let rows = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
@@ -307,15 +301,26 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // the same signal.
     lines.extend(super::header_lines(view.layout.tracks_header, view.theme, header, body.width));
 
-    for (index, track) in listed.iter().copied().enumerate().skip(offset).take(rows) {
+    for (index, row) in listed.iter().copied().enumerate().skip(offset).take(rows) {
         let cursor = index == view.track_cursor;
-        lines.push(row_for(track, &shown, view, cursor, view.dragging));
 
-        // The tags bit, under the track it belongs to and reachable from it.
-        if view.layout.tags.in_a_cell() {
-            if let Some(tags) = view.state.tags_row_for(track) {
-                lines.push(tags_row(tags, track, view, body.width, view.theme.normal()));
+        let Some(at) = row.track() else { continue };
+        let Some(track) = view.state.tracks.get(at) else { continue };
+
+        // Which kind of row this is was decided when the list was arranged, so
+        // nothing here asks the track about itself -- a tags row drawn with the
+        // track columns is nine empty cells, and that is what happened while the
+        // two shared a variant.
+        match row {
+            crate::app::Row::Tags(_) if view.layout.tags.in_a_cell() => {
+                let mut style = view.theme.normal();
+                if cursor {
+                    style = style.bg(if focused { view.theme.cursor_focused } else { view.theme.cursor_idle });
+                }
+                let owner = view.state.tagged_track(track);
+                lines.push(tags_row(track, owner.unwrap_or(track), view, body.width, style));
             }
+            _ => lines.push(row_for(track, &shown, view, cursor, view.dragging)),
         }
     }
 

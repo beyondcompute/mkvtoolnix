@@ -192,10 +192,47 @@ pub enum Request {
     MoveTracks { tracks: Vec<String>, up: bool },
 }
 
+/// One line of the track pane, as the application counts them.
+///
+/// The cursor and the scroll are indexes into *this*, not into `state.tracks`.
+/// They used to be the same list; they stopped being the same list the moment
+/// the tags treatment could reorder it or add a row of its own, and the symptom
+/// was a scroll one row out and a captions row nothing could select. The screen
+/// and the cursor now read from one list, so they cannot disagree about what is
+/// where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    /// A stream: video, audio, subtitles, buttons, chapters, attachments -- a
+    /// row of the track table proper. Index into `state.tracks`.
+    Stream(usize),
+    /// A tags row: one bit and a count, drawn with columns of its own. Index
+    /// into `state.tracks`.
+    ///
+    /// Separate from `Stream` because the two are drawn differently and mean
+    /// different things, and a single variant made "which is this?" a question
+    /// every reader had to re-answer from the track's kind. The arrangement
+    /// already knows; saying so in the type means the renderer cannot draw a
+    /// tags row as a track with nine empty columns, which it did.
+    Tags(usize),
+    /// The tags section's captions, which carry the keep-or-drop-all tick.
+    TagsCaptions,
+}
+
+impl Row {
+    /// The track this row is about, if it is about one.
+    pub fn track(self) -> Option<usize> {
+        match self {
+            Self::Stream(index) | Self::Tags(index) => Some(index),
+            Self::TagsCaptions => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct App {
     pub state: State,
     pub focus: Focus,
+    /// Index into [`App::rows`], not into `state.tracks`.
     pub track_cursor: usize,
     pub file_cursor: usize,
     /// First row shown in each list. Not part of `act`: the same keypress in a
@@ -211,6 +248,10 @@ pub struct App {
     /// because a spinner should not flash: a small file is measured in
     /// milliseconds, and something that appears and vanishes reads as a glitch
     /// rather than as work.
+    /// How the tags rows are arranged. Application state rather than layout:
+    /// it decides what the list *contains*, which the cursor has to agree with,
+    /// where the layout only decides how wide things are drawn.
+    pub tags: crate::layout::TagsTreatment,
     measuring: std::collections::HashMap<String, std::time::Instant>,
     /// Which of the two lower panes the cursor belongs to.
     ///
@@ -264,6 +305,7 @@ impl App {
             track_scroll: 0,
             file_scroll: 0,
             properties_scroll: 0,
+            tags: crate::layout::TagsTreatment::Rows,
             measuring: std::collections::HashMap::new(),
             column: Side::Left,
             properties_rows: 0,
@@ -273,9 +315,96 @@ impl App {
         }
     }
 
+    /// The rows of the track pane, in the order they are drawn.
+    ///
+    /// The one place that order is decided. The renderer draws this list and the
+    /// pointer maps clicks onto it, so "what is the third row" has one answer.
+    pub fn rows(&self) -> Vec<Row> {
+        rows_of(&self.state, self.tags)
+    }
+
+    /// Which track a row of the pane is, if it is one.
+    pub fn track_at_row(&self, row: usize) -> Option<&crate::model::Track> {
+        self.track_at(row)
+    }
+}
+
+/// The rows of the track pane, in the order they are drawn.
+///
+/// Free-standing because the renderer needs the same answer as the cursor, and
+/// two implementations of "what is the third row" is exactly the disagreement
+/// this exists to end.
+pub fn rows_of(state: &State, tags: crate::layout::TagsTreatment) -> Vec<Row> {
+    use crate::layout::TagsTreatment;
+
+    let is_tags = crate::model::Track::is_tags_row;
+
+    match tags {
+        // As mkvmerge reports them: every track in its own order.
+        TagsTreatment::Rows => state
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| if track.is_tags_row() { Row::Tags(index) } else { Row::Stream(index) })
+            .collect(),
+
+        // Each tags row under the track it belongs to.
+        TagsTreatment::Sub => {
+            let mut rows = Vec::new();
+            for (index, track) in state.tracks.iter().enumerate() {
+                // Only the rows that get re-attached below are skipped here.
+                // Global tags belong to no track, so skipping them dropped them
+                // from the list entirely.
+                if track.kind == "tags" && state.tagged_track(track).is_some() {
+                    continue;
+                }
+                rows.push(if track.is_tags_row() { Row::Tags(index) } else { Row::Stream(index) });
+
+                if let Some(tags) = state.tags_row_for(track) {
+                    if let Some(at) = state.tracks.iter().position(|other| other.id == tags.id) {
+                        rows.push(Row::Tags(at));
+                    }
+                }
+            }
+            rows
+        }
+
+        // All of them in a section of their own, behind their captions.
+        TagsTreatment::Stacked => {
+            let mut rows: Vec<Row> = state
+                .tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, track)| !is_tags(track))
+                .map(|(index, _)| Row::Stream(index))
+                .collect();
+
+            let tags_rows: Vec<Row> = state
+                .tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, track)| is_tags(track))
+                .map(|(index, _)| Row::Tags(index))
+                .collect();
+
+            if !tags_rows.is_empty() {
+                rows.push(Row::TagsCaptions);
+                rows.extend(tags_rows);
+            }
+            rows
+        }
+    }
+}
+
+impl App {
+    /// Which track a row of the pane is, if it is one.
+    pub fn track_at(&self, row: usize) -> Option<&crate::model::Track> {
+        self.state.tracks.get(self.rows().get(row)?.track()?)
+    }
+
     /// The track the cursor is on, if any.
     pub fn current_track(&self) -> Option<&crate::model::Track> {
-        self.state.tracks.get(self.track_cursor)
+        self.track_at(self.track_cursor)
     }
 
     /// Whether an action would do anything right now.
@@ -355,7 +484,7 @@ impl App {
             }
             (Focus::Tracks, Direction::Up) => Some(Movement::To { focus: Focus::Tracks, index: self.track_cursor - 1, take_focus: true }),
 
-            (Focus::Tracks, Direction::Down) => (self.track_cursor + 1 < self.state.tracks.len())
+            (Focus::Tracks, Direction::Down) => (self.track_cursor + 1 < self.rows().len())
                 .then(|| Movement::To { focus: Focus::Tracks, index: self.track_cursor + 1, take_focus: true }),
 
             // Down from the last file crosses into whichever lower pane the
@@ -395,7 +524,7 @@ impl App {
 
         let index = match pane {
             Pane::Files => row.filter(|&row| row < self.state.files.len()).unwrap_or(self.file_cursor),
-            Pane::Tracks => row.filter(|&row| row < self.state.tracks.len()).unwrap_or(self.track_cursor),
+            Pane::Tracks => row.filter(|&row| row < self.rows().len()).unwrap_or(self.track_cursor),
             // The properties pane's cursor is its scroll position -- there is
             // nothing in it to select -- so clicking into it lands where it
             // already was.
@@ -429,7 +558,7 @@ impl App {
         match pane {
             Pane::Files => step(self.file_cursor, self.state.files.len())
                 .map(|index| Movement::To { focus: Focus::Files, index, take_focus: false }),
-            Pane::Tracks => step(self.track_cursor, self.state.tracks.len())
+            Pane::Tracks => step(self.track_cursor, self.rows().len())
                 .map(|index| Movement::To { focus: Focus::Tracks, index, take_focus: false }),
             // The one pane with a viewport rather than a cursor.
             Pane::Properties => {
@@ -531,12 +660,13 @@ impl App {
                 None => Effect::Nothing,
             },
 
-            // Every tags row, in whichever direction leaves fewer of them
-            // copied: if any are still going into the output, the first press
-            // drops them all.
+            // Every tags row. If any are still going into the output the press
+            // drops them all, and only when none are left does it restore: the
+            // key means "get rid of these", and a mixed state usually got that
+            // way by dropping some already.
             Action::ToggleAllTags => {
                 let rows: Vec<&crate::model::Track> =
-                    self.state.tracks.iter().filter(|track| track.kind == "tags").collect();
+                    self.state.tracks.iter().filter(|track| track.is_tags_row()).collect();
 
                 if rows.is_empty() {
                     return Effect::Nothing;
@@ -572,7 +702,7 @@ impl App {
 
                 let room = match direction {
                     Direction::Up => self.track_cursor > 0,
-                    Direction::Down => self.track_cursor + 1 < self.state.tracks.len(),
+                    Direction::Down => self.track_cursor + 1 < self.rows().len(),
                 };
 
                 match (room, self.current_track()) {
@@ -706,7 +836,8 @@ impl App {
     /// Scrolls each list so its cursor is on screen, given how many rows each
     /// can currently show. Called once per frame, before drawing.
     pub fn follow_cursors(&mut self, track_rows: usize, file_rows: usize) {
-        Self::follow(&mut self.track_scroll, self.track_cursor, self.state.tracks.len(), track_rows);
+        let rows = self.rows().len();
+        Self::follow(&mut self.track_scroll, self.track_cursor, rows, track_rows);
         Self::follow(&mut self.file_scroll, self.file_cursor, self.state.files.len(), file_rows);
     }
 
@@ -745,7 +876,7 @@ impl App {
             }
         }
 
-        self.track_cursor = self.track_cursor.min(self.state.tracks.len().saturating_sub(1));
+        self.track_cursor = self.track_cursor.min(self.rows().len().saturating_sub(1));
         self.file_cursor = self.file_cursor.min(self.state.files.len().saturating_sub(1));
 
         // The focused pane can empty out underneath us -- removing the last file
@@ -859,6 +990,120 @@ mod tests {
 
         app.act(Action::MoveCursor(Direction::Up));
         assert_eq!(app.focus, Focus::Files, "only then does up leave the pane");
+    }
+
+    fn tagged_app(treatment: crate::layout::TagsTreatment) -> App {
+        // Two tracks with tags, one without, and a global-tags row: enough shape
+        // for every treatment to arrange differently.
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"global":{},"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[
+                     {"id":"t0","type":"video","file":"f0","trackId":0,"copy":true,"properties":{"tag_encoder":"x264"}},
+                     {"id":"t1","type":"audio","file":"f0","trackId":1,"copy":true,"properties":{}},
+                     {"id":"t2","type":"subtitles","file":"f0","trackId":2,"copy":true,"properties":{"tag_encoder":"ssa"}},
+                     {"id":"g0","type":"global-tags","file":"f0","entries":4,"copy":true,"properties":{}},
+                     {"id":"x0","type":"tags","file":"f0","trackId":0,"entries":1,"copy":true,"properties":{}},
+                     {"id":"x2","type":"tags","file":"f0","trackId":2,"entries":1,"copy":true,"properties":{}}]}"#,
+            )
+            .expect("the fixture should parse"),
+        );
+        app.tags = treatment;
+        app
+    }
+
+    #[test]
+    fn every_treatment_lists_every_track_exactly_once() {
+        // The invariant behind all of them: rearranging the list must not lose a
+        // track or show one twice. Both were live bugs -- the first version of
+        // the sub treatment dropped tags rows that had no owner, and the first
+        // stacked one left global tags among the streams.
+        use crate::layout::TagsTreatment::*;
+
+        for treatment in [Rows, Sub, Stacked] {
+            let app = tagged_app(treatment);
+            let rows = app.rows();
+
+            let mut seen: Vec<usize> = rows
+                .iter()
+                .filter_map(|row| row.track())
+                .collect();
+            seen.sort_unstable();
+
+            assert_eq!(seen, (0..app.state.tracks.len()).collect::<Vec<_>>(), "{treatment:?} lost or repeated a track");
+        }
+    }
+
+    #[test]
+    fn the_arrangements_differ_where_they_should() {
+        use crate::layout::TagsTreatment::*;
+
+        // As reported: state order, nothing added.
+        assert_eq!(tagged_app(Rows).rows().len(), 6);
+        assert!(!tagged_app(Rows).rows().contains(&Row::TagsCaptions));
+
+        // Each tags row follows the track it is about, so the row after the
+        // video is the video's tags.
+        let sub = tagged_app(Sub);
+        assert_eq!(sub.rows()[0], Row::Stream(0), "the video");
+        assert_eq!(sub.rows()[1], Row::Tags(4), "then its tags");
+        assert_eq!(sub.rows()[2], Row::Stream(1), "then the audio, which has none");
+
+        // A section, behind captions that exist only because tags do.
+        let stacked = tagged_app(Stacked);
+        assert_eq!(stacked.rows().iter().position(|row| *row == Row::TagsCaptions), Some(3));
+    }
+
+    #[test]
+    fn the_cursor_can_reach_the_captions_row_and_nothing_is_a_track_there() {
+        let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
+        app.set_viewport(20, 4, 4, 0);
+
+        for _ in 0..3 {
+            app.act(Action::MoveCursor(Direction::Down));
+        }
+
+        assert_eq!(app.track_cursor, 3, "the captions row is a stop like any other");
+        assert!(app.current_track().is_none(), "and it is not a track");
+        // So the actions that need one decline rather than acting on whatever
+        // happens to be under the index.
+        assert_eq!(app.effect_of(Action::ToggleCopy), Effect::Nothing);
+    }
+
+    #[test]
+    fn keeping_or_dropping_all_tags_covers_every_tags_row() {
+        let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
+
+        // Everything is copied, so the first press drops the lot -- global tags
+        // included, since they carry the same one bit.
+        let Effect::Ask(Request::SetCopyMany { tracks, copy }) = app.effect_of(Action::ToggleAllTags) else {
+            panic!("should ask the core to change all of them");
+        };
+        assert_eq!(tracks, vec!["g0".to_owned(), "x0".to_owned(), "x2".to_owned()]);
+        assert!(!copy, "all copied, so the press drops them");
+
+        // From a mixed state it drops rather than restores: the direction is
+        // decided by what is there rather than by a remembered toggle, and "get
+        // rid of these" is what the key is for -- a mixed state usually got that
+        // way by dropping some already.
+        app.state.tracks[4].copy = false;
+        let Effect::Ask(Request::SetCopyMany { tracks, copy }) = app.effect_of(Action::ToggleAllTags) else {
+            panic!("still something to do");
+        };
+        assert!(!copy, "some still kept, so the press drops the rest");
+        assert_eq!(tracks.len(), 3, "including the ones already dropped, so one press settles it");
+
+        // Only once nothing is left does it put them all back.
+        for track in app.state.tracks.iter_mut().filter(|track| track.is_tags_row()) {
+            track.copy = false;
+        }
+        let Effect::Ask(Request::SetCopyMany { copy, .. }) = app.effect_of(Action::ToggleAllTags) else {
+            panic!("there is always something to do while tags exist");
+        };
+        assert!(copy, "none kept, so the press restores");
+
+        // A file with no tags has nothing to toggle, and the hint bar dims.
+        let bare = app_with(1, &["video"]);
+        assert_eq!(bare.effect_of(Action::ToggleAllTags), Effect::Nothing);
     }
 
     #[test]
@@ -1114,7 +1359,55 @@ mod tests {
             .prop_map(|(files, kinds)| app_with(files, &kinds))
     }
 
+    fn any_treatment() -> impl Strategy<Value = crate::layout::TagsTreatment> {
+        use crate::layout::TagsTreatment::*;
+        prop_oneof![Just(Rows), Just(Sub), Just(Stacked)]
+    }
+
     proptest! {
+        /// However the list is arranged, it holds every track once. Arranging is
+        /// a permutation with at most one row added, and anything else means a
+        /// track you cannot reach or one that answers twice.
+        #[test]
+        fn arranging_the_rows_keeps_every_track(mut app in any_app(), treatment in any_treatment()) {
+            app.tags = treatment;
+            let rows = app.rows();
+
+            let mut seen: Vec<usize> = rows.iter().filter_map(|row| row.track()).collect();
+            let listed = seen.len();
+            seen.sort_unstable();
+            seen.dedup();
+
+            prop_assert_eq!(seen.len(), listed, "a track is listed twice");
+            prop_assert_eq!(seen.len(), app.state.tracks.len(), "a track is not listed at all");
+        }
+
+        /// The cursor always points at a row that exists, whatever the
+        /// arrangement and whatever was pressed. The arrangement can be shorter
+        /// than `state.tracks` -- `sub` folds tags rows under their owners --
+        /// so a cursor kept against the wrong length is one that indexes past
+        /// the end of the screen.
+        #[test]
+        fn the_cursor_stays_inside_the_arrangement(
+            mut app in any_app(),
+            treatment in any_treatment(),
+            actions in proptest::collection::vec(any_action(), 0..20),
+        ) {
+            app.tags = treatment;
+            app.set_viewport(6, 4, 4, 0);
+
+            for action in actions {
+                app.act(action);
+                app.set_viewport(6, 4, 4, 0);
+
+                let rows = app.rows().len();
+                if rows == 0 {
+                    continue;
+                }
+                prop_assert!(app.track_cursor < rows, "cursor {} past {} rows", app.track_cursor, rows);
+            }
+        }
+
         /// The invariant everything else rests on. A cursor past the end is an
         /// index into an empty pane -- and `current_track` returning None where
         /// the screen shows a highlighted row.

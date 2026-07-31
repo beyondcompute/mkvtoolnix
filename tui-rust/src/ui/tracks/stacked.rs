@@ -28,16 +28,6 @@ const ABOUT_WIDTH: usize = 18;
 /// Width of the column saying what kind of tags row this is.
 const KIND_WIDTH: usize = 7;
 
-/// What occupies one row of the combined list.
-enum Row<'a> {
-    Track(&'a Track),
-    /// The tags table's captions. A row of the list rather than furniture, so
-    /// the shared scroll has something to count and the cursor something to
-    /// stop on — it holds the toggle-all tick.
-    Captions,
-    Tags(&'a Track),
-}
-
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Tracks;
     let body = inner(view.layout, area);
@@ -45,17 +35,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // Global tags belong in the tags table too: they are tags, they carry the
     // same one bit, and leaving them above the boundary put a lone "⌗ 4 entries"
     // row among the streams.
-    let (streams, tags): (Vec<&Track>, Vec<&Track>) =
-        view.state.tracks.iter().partition(|track| !matches!(track.kind.as_str(), "tags" | "global-tags"));
-
-    let mut rows: Vec<Row> = streams.iter().map(|track| Row::Track(track)).collect();
-    if !tags.is_empty() {
-        rows.push(Row::Captions);
-        rows.extend(tags.iter().map(|track| Row::Tags(track)));
-    }
+    // From the same list the cursor counts, so the captions row is in the same
+    // place for both.
+    let listed = crate::app::rows_of(view.state, view.layout.tags);
+    let tags: Vec<&Track> = view
+        .state
+        .tracks
+        .iter()
+        .filter(|track| track.is_tags_row())
+        .collect();
+    let streams = listed.len() - tags.len() - usize::from(!tags.is_empty());
 
     let height = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
-    let offset = view.track_offset.min(rows.len().saturating_sub(height));
+    let offset = view.track_offset.min(listed.len().saturating_sub(height));
 
     let shown = view.layout.columns_for(body.width);
     let mut lines: Vec<Line> = Vec::new();
@@ -63,7 +55,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // The pane's header is whichever table's captions belong at the top. Once
     // the tags captions have scrolled past, they take the header's place rather
     // than leaving the tracks captions standing over rows they do not describe.
-    let captions_index = streams.len();
+    let captions_index = streams;
     let scrolled_past = offset > captions_index;
 
     let header = if scrolled_past {
@@ -73,21 +65,21 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     };
     lines.extend(super::super::header_lines(view.layout.tracks_header, view.theme, header, body.width));
 
-    // By identity, not by position: this list has a captions row in it that
-    // `state.tracks` does not, so every row after the boundary sits one place
-    // further down than its index there. Comparing ids cannot drift.
-    let on = view.state.tracks.get(view.track_cursor).map(|track| track.id.as_str());
-
-    for (index, row) in rows.iter().enumerate().skip(offset).take(height) {
-        let cursor = match row {
-            Row::Track(track) | Row::Tags(track) => Some(track.id.as_str()) == on,
-            Row::Captions => false,
-        };
-        let _ = index;
+    for (index, row) in listed.iter().copied().enumerate().skip(offset).take(height) {
+        let cursor = index == view.track_cursor;
 
         let line = match row {
-            Row::Track(track) => super::row_for(track, &shown, view, cursor, false),
-            Row::Captions => {
+            // The arrangement already decided which kind of row this is, so
+            // nothing here re-derives it from the track's own fields.
+            crate::app::Row::Stream(at) => {
+                let Some(track) = view.state.tracks.get(at) else { continue };
+                super::row_for(track, &shown, view, cursor, false)
+            }
+            crate::app::Row::Tags(at) => {
+                let Some(track) = view.state.tracks.get(at) else { continue };
+                tags_line(track, body.width, view, cursor)
+            }
+            crate::app::Row::TagsCaptions => {
                 // Drawn where it falls, as a row, when it has not yet reached
                 // the top. The same text either way, so the moment it goes
                 // sticky nothing about it changes but its position.
@@ -99,13 +91,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     view.theme.dim().add_modifier(Modifier::UNDERLINED),
                 ))
             }
-            Row::Tags(tags_row) => tags_line(tags_row, body.width, view, cursor),
         };
 
         lines.push(line);
     }
 
-    let block = titled_block(view.layout, view.theme, super::super::tracks_title(view.theme, streams.len(), tags.len()), focused);
+    let block = titled_block(view.layout, view.theme, super::super::tracks_title(view.theme, streams, tags.len()), focused);
     frame.render_widget(Paragraph::new(lines).block(block), area);
 
     super::super::scrollbar(
@@ -117,7 +108,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         view.layout.tracks_header.height(),
         offset,
         height,
-        rows.len(),
+        listed.len(),
     );
 }
 
