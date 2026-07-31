@@ -27,6 +27,19 @@ point the bug stopped being possible rather than merely absent.
     doing *before* the tags UX work rather than after -- that work will add more
     sites that ask the same question.
 
+[ ] A row index and a track index are both `usize`. This is the one that keeps
+    biting. The cursor is a position in the arrangement `rows_of` produces; a
+    track is a position in `state.tracks`; the two stopped being the same list
+    the moment the tags section added a captions row, and every place that
+    passed one where the other belongs still compiles.
+
+    It has now caused: the cursor jumping on every toggle (adopt), the
+    properties pane describing a different track than the highlighted row, and
+    two tests that were quietly asserting against the wrong row. Each was fixed
+    where it was found, which is not a fix -- `RowIndex(usize)` and
+    `TrackIndex(usize)` would make the next one a compile error. Do this before
+    anything else touches the cursor.
+
 [ ] Cursor and scroll offset are independent `usize`s. Nothing in the type stops
     `track_cursor` pointing outside `track_scroll .. track_scroll + rows`, or
     past the end of the list. There are properties asserting neither happens,

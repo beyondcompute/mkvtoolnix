@@ -125,7 +125,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Properties;
     let body = inner(view.layout, area);
 
-    let pane = lines_for(view.state, view.layout, view.theme, view.track_cursor, view.selected.len(), body.width);
+    // Resolved through the arrangement, because the cursor is a position in the
+    // *list on screen* and this pane wants the track that position names. Both
+    // are `usize`, so nothing stopped the pane indexing state.tracks with a row
+    // number and describing a different track than the one highlighted -- which
+    // is exactly what it did once the tags section put a captions row between
+    // the two numbering schemes.
+    let on = crate::app::rows_of(view.state, view.layout.tags)
+        .get(view.track_cursor)
+        .and_then(|row| row.track())
+        .and_then(|at| view.state.tracks.get(at));
+
+    let pane = lines_for(view.state, view.layout, view.theme, on, view.selected.len(), body.width);
     let rows = body.height as usize;
     let offset = view.properties_offset.min(pane.lines.len().saturating_sub(rows));
 
@@ -187,7 +198,7 @@ pub fn lines_for(
     state: &State,
     _layout: &Layout,
     theme: &Theme,
-    track_cursor: usize,
+    track: Option<&crate::model::Track>,
     selected: usize,
     width: u16,
 ) -> Body {
@@ -206,7 +217,7 @@ pub fn lines_for(
     let mut lines: Vec<Line> = Vec::new();
     let mut headings: Vec<usize> = Vec::new();
 
-    match state.tracks.get(track_cursor) {
+    match track {
         None => lines.push(Line::from(Span::styled("(no track)", theme.dim()))),
 
         Some(track) => {

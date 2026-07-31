@@ -157,7 +157,7 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
         let heading = format!("── {index}: {} ", state.describe_track(track));
         out.push(format!("\n{heading}{}", "─".repeat((pane as usize).saturating_sub(heading.chars().count()))));
 
-        for line in ui::editor::lines_for(state, layout, &theme, index, 1, pane).lines {
+        for line in ui::editor::lines_for(state, layout, &theme, Some(track), 1, pane).lines {
             let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
             out.push(text.trim_end().to_owned());
         }
@@ -347,7 +347,7 @@ mod tests {
         // A tags row, which is what carries the heading -- a chapters row has an
         // entry count too and is deliberately not told about tags.
         let tagged = state.tracks.iter().position(|track| track.is_tags_row()).expect("the sample has one");
-        let buffer = render_scrolled(&state, &layout, 100, 24, tagged, 0);
+        let buffer = render_scrolled(&state, &layout, 100, 24, row_of(&state, tagged, &layout), 0);
 
         let tees: Vec<(u16, u16)> = (0..buffer.area.height)
             .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
@@ -477,7 +477,7 @@ mod tests {
         let theme = Theme::dark();
 
         let chapters = state.tracks.iter().position(|track| track.kind == "chapters").expect("the sample has one");
-        let lines = ui::editor::lines_for(&state, &layout, &theme, chapters, 1, 28);
+        let lines = ui::editor::lines_for(&state, &layout, &theme, state.tracks.get(chapters), 1, 28);
         let text: Vec<String> =
             lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
 
@@ -486,7 +486,7 @@ mod tests {
 
         // A global-tags row is the case that sentence is for, and keeps it.
         let global = state.tracks.iter().position(|track| track.kind == "global-tags").expect("the sample has one");
-        let lines = ui::editor::lines_for(&state, &layout, &theme, global, 1, 28);
+        let lines = ui::editor::lines_for(&state, &layout, &theme, state.tracks.get(global), 1, 28);
         let text: Vec<String> =
             lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
 
@@ -510,13 +510,58 @@ mod tests {
             .or_else(|| state.tracks.iter().position(|track| track.is_tags_row()))
             .expect("the sample has a tags row");
 
-        let lines = ui::editor::lines_for(&state, &layout, &theme, at, 1, 30);
+        let lines = ui::editor::lines_for(&state, &layout, &theme, state.tracks.get(at), 1, 30);
         let text: Vec<String> =
             lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
 
         // The count is a count, not a codec.
         assert!(text.iter().any(|line| line.starts_with("Entries")), "labelled as what it is: {text:?}");
         assert!(!text.iter().any(|line| line.starts_with("Codec")), "and not as a codec: {text:?}");
+    }
+
+    /// The row a track sits on, in the arrangement the default layout draws.
+    ///
+    /// Tests kept passing a position in `state.tracks` where a position in the
+    /// arrangement belongs -- the same confusion the pane had, for the same
+    /// reason: both are `usize`.
+    fn row_of(state: &State, track: usize, layout: &Layout) -> usize {
+        crate::app::rows_of(state, layout.tags)
+            .iter()
+            .position(|row| row.track() == Some(track))
+            .expect("the track is on some row")
+    }
+
+    #[test]
+    fn the_pane_describes_the_row_the_cursor_is_on() {
+        // The bug this exists for: the cursor is a position in the arrangement
+        // and the pane took a position in state.tracks. Both are usize, so it
+        // compiled -- and past the captions row the pane described a different
+        // track than the one highlighted.
+        let state = sample_state();
+        let layout = Layout::default();
+        let rows = crate::app::rows_of(&state, layout.tags);
+
+        for (at, row) in rows.iter().enumerate() {
+            let buffer = render_scrolled(&state, &layout, 130, 30, at, 0);
+            let text: Vec<String> = (0..buffer.area.height)
+                .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+                .collect();
+
+            let Some(index) = row.track() else { continue };
+            let track = &state.tracks[index];
+
+            // The pane's first row names the type of whatever it is describing.
+            let described = text
+                .iter()
+                .find_map(|line| line.split("Type ").nth(1).map(|rest| rest.trim().to_owned()))
+                .expect("the pane names a type");
+
+            assert!(
+                described.contains(&track.kind),
+                "row {at} is a {} but the pane describes {described:?}",
+                track.kind
+            );
+        }
     }
 
     #[test]
@@ -682,7 +727,7 @@ mod tests {
         // a pane that had stopped colouring anything passed on the table's
         // evidence -- which is the bug that prompted this.
         for (index, track) in state.tracks.iter().enumerate() {
-            let buffer = render_scrolled(&state, &layout, 120, 30, index, 0);
+            let buffer = render_scrolled(&state, &layout, 120, 30, row_of(&state, index, &layout), 0);
             let pane_left = properties_pane_left(&buffer);
             let glyph = track.glyph();
 

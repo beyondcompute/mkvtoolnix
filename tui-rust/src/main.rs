@@ -513,7 +513,7 @@ fn interactive(
                     &application.state,
                     &settings,
                     &theme,
-                    application.track_cursor,
+                    application.current_track(),
                     application.selected().len(),
                     area.width,
                 )
