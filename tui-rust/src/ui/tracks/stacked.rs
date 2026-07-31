@@ -130,7 +130,7 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
     let _ = view;
     let about = fit("for track", ABOUT_WIDTH);
     let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + 14);
-    format!("  {all}  {}{}{}{:>3} {}", fit("", 2), fit("type", KIND_WIDTH), about, "qty", fit("values", rest))
+    format!("  {all}   {}{}{}{:>3} {}", fit("", 2), fit("type", KIND_WIDTH), about, "qty", fit("values", rest))
 }
 
 /// One tags row: the track it belongs to, how many it carries, and what they
@@ -183,7 +183,11 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         // Through `fit`, because `tick` gives an empty string when the flag is
         // off -- and formatted raw, that shortened the cell by a column and
         // dragged the whole row one place left the moment it was deselected.
-        Span::styled(format!("  {}  ", fit(&tick(tags_row.copy), 1)), style.add_modifier(Modifier::BOLD)),
+        // Six columns before the glyph, which is what the track table spends on
+        // its grip and copy cells. Five put every column of this row -- and of
+        // the captions that replace the track table's when they stick -- one
+        // place left of the columns above them.
+        Span::styled(format!("  {}   ", fit(&tick(tags_row.copy), 1)), style.add_modifier(Modifier::BOLD)),
         Span::styled("⌗ ", style.patch(ratatui::style::Style::default().fg(colour_for_kind("tags")))),
         // Grey, as in the track table: these are read from the file and cannot
         // be changed here. The tick can, and the values will be able to be, so

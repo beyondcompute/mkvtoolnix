@@ -14,7 +14,7 @@
 │⋮ ✓   ¶ subtitles  SubRip/SRT     en                                ║│                            │
 │⋮ ✓   ¶ subtitles  SubRip/SRT     de       ✓         Forced         ║│                            │
 │  ✓   § chapters   12 entries                                       ║│                            │
-│  ✓    type   for track         qty values                          ║│                            │
-│  ✓  ⌗ global …1.part1.mkv · th…  3                                 ║│                            │
+│  ✓     type   for track         qty values                         ║│                            │
+│  ✓   ⌗ global …1.part1.mkv · th…  3                                ║│                            │
 └────────────────────────────────⌄⌄⌄⌄────────────────────────────────┘└────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  ←→ details  space copy  q quit
