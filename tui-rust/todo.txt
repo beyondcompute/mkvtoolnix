@@ -1,0 +1,172 @@
+TODO
+====
+
+Things noticed and not done. Ordered by how likely they are to bite, not by
+effort.
+
+
+STATES THAT SHOULD NOT BE REPRESENTABLE
+---------------------------------------
+
+The pattern: a fact lives in two places, or an invalid combination is
+constructable, and the guard is a check or a test rather than the type. One of
+these already cost a real bug -- notifications shared a channel with replies, so
+only `call` ever drained them and a scan finishing while nobody typed changed
+nothing on screen. It was fixed by giving each kind its own channel, at which
+point the bug stopped being possible rather than merely absent.
+
+[ ] `Track` is one struct for two different things. A tags row and a real track
+    share a type, and `entries: Some(_)` against `None` is the only thing
+    telling them apart -- by convention, not by construction. So "a tags row
+    with a codec and a language" is representable, and every site that cares
+    re-derives the distinction for itself: `has_a_real_bit_depth`,
+    `tagged_track`, `codec_display`, the detail column, the properties pane.
+
+    A sum type would make the invalid combinations unconstructable and put the
+    distinction in one place. This is the biggest one outstanding, and it wants
+    doing *before* the tags UX work rather than after -- that work will add more
+    sites that ask the same question.
+
+[ ] Cursor and scroll offset are independent `usize`s. Nothing in the type stops
+    `track_cursor` pointing outside `track_scroll .. track_scroll + rows`, or
+    past the end of the list. There are properties asserting neither happens,
+    which is the tell: an invariant being tested that the type could hold.
+
+    Same for the properties pane, whose extent lives in three separate fields --
+    `properties_scroll`, `properties_rows`, `properties_lines` -- any two of
+    which can disagree with the third.
+
+[ ] `App.measuring` is a second source of truth. The core knows which files it
+    is scanning; the front-end keeps its own map and the two are reconciled by
+    messages. Exactly the two-places-for-one-fact shape that caused the channel
+    bug. A dropped `merge.measured` leaves a spinner running forever, which is
+    why the core has to promise to send one even when the scan fails -- a rule
+    kept by hand where the types could keep it.
+
+[ ] `Focus::Properties` with no tracks is constructable. Guarded by `if`s in
+    `effect_of`, not by the type.
+
+[ ] `Theme` can be built with `Mode::Light` and the dark colours, since the mode
+    is a field beside them rather than the thing that produces them.
+
+
+MEASURING
+---------
+
+[ ] Results arrive all at once. `mkvinfo --track-info` accumulates and prints its
+    statistics at the very end -- line 227 of 228 on a real file -- so there is
+    nothing to stream from it. Numbers that appear early and firm up need our own
+    scan loop in the core, emitting running per-track byte counts every N
+    clusters. Worth doing if the wait proves annoying; the wrapper works now.
+
+[ ] No progress percentage. The core knows how far mkvinfo has got only by
+    reading its output, which says nothing until the end. Same fix as above.
+
+[ ] Measuring cannot be cancelled. The thread runs to completion; nothing kills
+    the child. Harmless while it is read-only work, wrong if a scan is started
+    on a network share by accident.
+
+[ ] `--no-measure` is a flag, not a setting. Turning measuring off should persist,
+    which wants the config file that lab mode needs anyway.
+
+
+ASKED FOR, NOT BUILT YET
+------------------------
+
+[ ] Editing. `merge.setTrack` is built and takes a list of tracks so the core
+    does the per-track type filtering; nothing calls it. The plan's core
+    deliverable, and the reason the TUI exists -- until it lands the app can show
+    a language and not change one.
+
+[ ] Muxing. `merge.run` streams progress and the client handles interleaved
+    notifications; the TUI never calls it, so the app cannot produce a file.
+
+[ ] Abort during a mux. Unlike measuring, this is not simply a thread: there is a
+    child process to kill, a configuration that mutates underneath it, and
+    cancel-safety to get right. Measuring was easy *because* it is read-only.
+
+[ ] Multi-select. `App::selected` returns one track. `merge.setTrack` takes a
+    list precisely so the core does the filtering, so this is a front-end change
+    only.
+
+[ ] Save and open .mtxcfg. `merge.save` and `merge.open` are built. This is what
+    makes "start in the TUI, finish in the Qt GUI" true, which is the strongest
+    argument the project has.
+
+[ ] Open and Add in the files pane. The app can only show files given on the
+    command line.
+
+[ ] The output file name should be navigable. It sits in the status bar and is
+    the one value you check before starting a mux, but the cursor cannot reach
+    it. Note that `App::cursor_destination` models the screen as two lists; a
+    third stop changes that shape rather than adding a branch to the same match.
+
+[ ] A projected size for the output, bottom right, beside the destination. Now
+    that measuring exists there are real per-track numbers to sum -- but it is
+    still a projection: container overhead is unaccounted for and splitting
+    changes the answer. It has to read as an estimate.
+
+[ ] Lab mode proper: layout.toml as the source of truth with hot reload, live
+    knobs that write back, named presets. Two details that each cost an
+    afternoon -- watch the config file's *directory*, since editors save by
+    rename and an inode watch misses every external edit; and write with
+    toml_edit, or the first knob you touch destroys the comments and key order.
+    ~ A lab that allows picking color for each element!!!!!!!!!!!
+      including glyphs. maybe a storybook at this point
+      but with realistic display window
+
+[ ] `o` for the output pane collides with `o` for Open. Settle it before either
+    is built.
+
+[ ] `i` reads better if the files pane is titled "Input" -- mkvtoolnix's own
+    word for it. It currently says "Files", so the mnemonic does not match the
+    screen.
+    ~ “Input” is good, but we want a “universal” Open action that opens
+      both mkctcfg files (or whatever they are called) and media files alike
+      Input is nice for media but for config it’s awkward.
+
+[ ] “Adding”/merging input files: so promoting files from several inputs to “added” ones
+    Support for multiple input files at all
+
+UNDECIDED
+---------
+
+[ ] Tags UX. 53 tracks in a real file, 25 of them tags rows, each reading
+    "2 entries" and containing one tag that ffmpeg wrote about itself
+    ("Handler name: SoundHandler"). Half the list is noise. mkvtoolnix is not
+    good at this and there is room to do better and simpler. Plan properly.
+
+[ ] Whether tags belong in the main table at all. They are in the properties
+    pane now so the decision can be made by looking.
+
+[ ] Multi-line table rows, raised while discussing the above. Cost is not the
+    reason to say no -- the one-row-per-track assumption is a modelling choice,
+    and if variable heights are the right UX then the model is wrong, not the
+    feature expensive.
+
+[ ] The overall look. Raised once and deflected as too much at once. If
+    revisited, one question at a time.
+
+
+ELSEWHERE
+---------
+
+[ ] Bit depth for DTS inside Matroska. `r_dts.cpp:200` already reports it from
+    the sniffed core header, but a DTS track inside an MKV reads the container's
+    BitDepth, which is absent for lossy audio. Filling it means running the DTS
+    header parser against a track's first frame during what is currently a
+    header-only pass. Structural change for one field on one codec; recommended
+    to leave.
+
+[ ] `video_bit_depth` will have shifted identification checksums for every
+    AVC/HEVC case in upstream's test suite. Those goldens need regenerating
+    before it could go upstream -- and it is worth sending upstream rather than
+    carrying, since it touches files upstream owns.
+
+[ ] Upstream's product tests cannot run here: they need `tests/data/`, and
+    `tests:unit` is a silent no-op because gtest is not configured in this build
+    (`$have_gtest`, Rakefile:46). Worth knowing before trusting a green run.
+
+[ ] The job queue has no locking, in either the core or the GUI. Out of scope
+    while nothing queues, but it must be fixed before any queue screen or two
+    programs will corrupt one queue directory.
