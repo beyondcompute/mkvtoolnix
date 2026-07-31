@@ -482,6 +482,7 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
                     application.selected().len(),
                     area.width,
                 )
+                .lines
                 .len()
             })
             .unwrap_or(0);

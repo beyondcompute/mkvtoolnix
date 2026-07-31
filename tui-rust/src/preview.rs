@@ -157,7 +157,7 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
         let heading = format!("── {index}: {} ", state.describe_track(track));
         out.push(format!("\n{heading}{}", "─".repeat((pane as usize).saturating_sub(heading.chars().count()))));
 
-        for line in ui::editor::lines_for(state, layout, &theme, index, 1, pane) {
+        for line in ui::editor::lines_for(state, layout, &theme, index, 1, pane).lines {
             let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
             out.push(text.trim_end().to_owned());
         }
@@ -294,6 +294,34 @@ mod tests {
             "a list that fits should carry no marks:\n{}",
             roomy[roomy_top..=roomy_bottom].join("\n")
         );
+    }
+
+    #[test]
+    fn a_section_heading_is_joined_to_the_frame() {
+        // The tee is drawn into the border after the block, so it is the one
+        // part of the heading a text golden can see -- and the one part that
+        // silently stops happening if the heading's row is ever miscounted.
+        let state = sample_state();
+        let layout = Layout::default();
+
+        // A tags row, whose pane carries the only heading there is.
+        let tagged = state.tracks.iter().position(|track| track.entries.is_some()).expect("the sample has one");
+        let buffer = render_scrolled(&state, &layout, 100, 24, tagged, 0);
+
+        let tees: Vec<(u16, u16)> = (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| buffer[(x, y)].symbol() == "├")
+            .collect();
+
+        assert_eq!(tees.len(), 1, "one heading, one tee");
+
+        // On the properties pane's left edge, and on the heading's own row.
+        let (x, y) = tees[0];
+        let editor = layout.split(buffer.area).editor.expect("the pane");
+        assert_eq!(x, editor.x, "in the pane's left border");
+
+        let row: String = (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect();
+        assert!(row.contains("Tags:"), "beside the heading itself: {row}");
     }
 
     #[test]

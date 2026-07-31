@@ -125,17 +125,44 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Properties;
     let body = inner(view.layout, area);
 
-    let lines = lines_for(view.state, view.layout, view.theme, view.track_cursor, view.selected.len(), body.width);
+    let pane = lines_for(view.state, view.layout, view.theme, view.track_cursor, view.selected.len(), body.width);
     let rows = body.height as usize;
-    let offset = view.properties_offset.min(lines.len().saturating_sub(rows));
+    let offset = view.properties_offset.min(pane.lines.len().saturating_sub(rows));
 
     let block = titled_block(view.layout, view.theme, "Properties", focused);
-    let visible: Vec<Line> = lines.iter().skip(offset).take(rows).cloned().collect();
+    let visible: Vec<Line> = pane.lines.iter().skip(offset).take(rows).cloned().collect();
 
     frame.render_widget(Paragraph::new(visible).block(block), area);
     // No header rows to skip past: this pane's content starts at its border.
-    super::scrollbar(frame, view.layout, view.theme, focused, area, 0, offset, rows, lines.len());
-    super::overflow_marks(frame, view.layout, view.theme, focused, area, None, offset, rows, lines.len());
+    super::scrollbar(frame, view.layout, view.theme, focused, area, 0, offset, rows, pane.lines.len());
+    super::overflow_marks(frame, view.layout, view.theme, focused, area, None, offset, rows, pane.lines.len());
+    tee_headings(frame, view, area, &pane.headings, offset, rows);
+}
+
+/// Joins a section heading to the frame with a ├ in the left border.
+///
+/// The heading is a word among words otherwise; the tee is what makes the row it
+/// is on read as a division of the pane rather than as another value. Drawn into
+/// the border, so it costs no column -- the same trick the overflow marks use.
+fn tee_headings(frame: &mut Frame, view: &View, area: Rect, headings: &[usize], offset: usize, rows: usize) {
+    use crate::layout::BorderStyle;
+
+    if view.layout.borders == BorderStyle::None {
+        return;
+    }
+
+    let style = if view.focus == Focus::Properties {
+        ratatui::style::Style::default().fg(view.theme.accent)
+    } else {
+        view.theme.dim()
+    };
+
+    for line in headings.iter().filter(|&&line| line >= offset && line < offset + rows) {
+        let y = area.y + 1 + (line - offset) as u16;
+        if y < area.y + area.height {
+            frame.buffer_mut()[(area.x, y)].set_symbol("├").set_style(style);
+        }
+    }
 }
 
 /// The whole pane as lines, before any of it is clipped.
@@ -146,6 +173,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 /// Takes the pieces it reads rather than a whole `View`, so the caller can
 /// measure the pane before it has built one -- the extent has to be known before
 /// the offset, and the offset is what a `View` carries.
+pub struct Body {
+    pub lines: Vec<Line<'static>>,
+    /// Which of those lines are section headings.
+    ///
+    /// Carried out rather than recognised on the way back in: the alternative
+    /// is for the renderer to spot a heading by its colour, which makes styling
+    /// load-bearing and breaks silently the day two things share a colour.
+    pub headings: Vec<usize>,
+}
+
 pub fn lines_for(
     state: &State,
     _layout: &Layout,
@@ -153,7 +190,7 @@ pub fn lines_for(
     track_cursor: usize,
     selected: usize,
     width: u16,
-) -> Vec<Line<'static>> {
+) -> Body {
     let body = Rect { x: 0, y: 0, width, height: 0 };
 
     // Wide enough for the longest label plus a gap: "Sample rate" and "Track
@@ -167,6 +204,7 @@ pub fn lines_for(
     let value_width = (body.width as usize).saturating_sub(label_width);
 
     let mut lines: Vec<Line> = Vec::new();
+    let mut headings: Vec<usize> = Vec::new();
 
     match state.tracks.get(track_cursor) {
         None => lines.push(Line::from(Span::styled("(no track)", theme.dim()))),
@@ -186,7 +224,8 @@ pub fn lines_for(
             // A heading on its own row with no blank above it. It is the only
             // heading left in the pane, and the rows it separates are short
             // enough that a word is separation enough.
-            let section = |lines: &mut Vec<Line>, title: &str| {
+            let section = |lines: &mut Vec<Line>, headings: &mut Vec<usize>, title: &str| {
+                headings.push(lines.len());
                 // A word and a colon: the label of everything under it. Not a
                 // word set into a rule, which drew a line across a pane whose
                 // every other row is a label and a value -- so the one thing
@@ -301,7 +340,7 @@ pub fn lines_for(
 
             let tags = owner.unwrap_or(track).tags();
             if !tags.is_empty() {
-                section(&mut lines, "Tags");
+                section(&mut lines, &mut headings, "Tags");
                 for (label, value) in &tags {
                     fact(&mut lines, label, value);
                 }
@@ -309,7 +348,7 @@ pub fn lines_for(
                 // Global tags and chapters. mkvmerge reports a count for these
                 // and nothing else, so saying so is the honest answer -- better
                 // than a heading over an empty space that looks like a failure.
-                section(&mut lines, "Tags");
+                section(&mut lines, &mut headings, "Tags");
                 // Through `wrap`, like every other value: pushed as one line it
                 // was cut at the pane's edge and read as a truncated error.
                 for chunk in wrap("mkvmerge reports only how many there are", body.width as usize) {
@@ -319,7 +358,7 @@ pub fn lines_for(
         }
     }
 
-    lines
+    Body { lines, headings }
 }
 
 #[cfg(test)]
