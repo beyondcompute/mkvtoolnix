@@ -364,6 +364,54 @@ mod tests {
     }
 
     #[test]
+    fn a_tags_row_keeps_its_columns_when_it_is_dropped() {
+        // The tick is empty when the flag is off, so a cell built by formatting
+        // it raw is a column shorter -- and the whole row slid left the moment
+        // you deselected it. Everything after the tick has to stay put.
+        let mut state = sample_state();
+        let layout = Layout::default();
+
+        let columns_of = |state: &State| -> Vec<usize> {
+            let text = render_to_text(state, &layout, 130, 30);
+            text.lines()
+                .filter(|line| line.contains('⌗'))
+                .map(|line| line.chars().position(|character| character == '⌗').unwrap_or_default())
+                .collect()
+        };
+
+        let kept = columns_of(&state);
+        assert!(!kept.is_empty(), "the sample needs a tags row");
+
+        for track in state.tracks.iter_mut().filter(|track| track.is_tags_row()) {
+            track.copy = false;
+        }
+
+        assert_eq!(columns_of(&state), kept, "dropping a tags row moved its columns");
+    }
+
+    #[test]
+    fn the_facts_in_a_tags_row_are_grey_and_the_tick_is_not() {
+        // The grey is the only thing saying which cells can be changed, and a
+        // text golden cannot see it. Type, the track it is for and the count are
+        // read from the file; the tick is the one bit this row controls.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
+
+        let row = (0..buffer.area.height)
+            .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].symbol() == "\u{2317}"))
+            .expect("a tags row");
+        let at = |symbol: &str| (0..buffer.area.width).find(|&x| buffer[(x, row)].symbol() == symbol);
+
+        let glyph = at("\u{2317}").expect("the tags glyph");
+        assert_eq!(buffer[(glyph + 2, row)].style().fg, Some(theme.read_only), "the type is not editable");
+
+        let tick = at("\u{2713}").expect("the copy tick");
+        assert_ne!(buffer[(tick, row)].style().fg, Some(theme.read_only), "but the tick is");
+    }
+
+    #[test]
     fn a_held_row_is_marked_at_both_ends() {
         // At both, because the row is wide: a single mark at the left is easy to
         // lose while looking at the name on the right. The right-hand one

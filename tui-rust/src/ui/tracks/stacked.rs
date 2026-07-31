@@ -180,11 +180,17 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
     let about = if name_the_track { fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH) } else { " ".repeat(ABOUT_WIDTH) };
 
     let mut spans = vec![
-        Span::styled(format!("  {}  ", tick(tags_row.copy)), style.add_modifier(Modifier::BOLD)),
+        // Through `fit`, because `tick` gives an empty string when the flag is
+        // off -- and formatted raw, that shortened the cell by a column and
+        // dragged the whole row one place left the moment it was deselected.
+        Span::styled(format!("  {}  ", fit(&tick(tags_row.copy), 1)), style.add_modifier(Modifier::BOLD)),
         Span::styled("⌗ ", style.patch(ratatui::style::Style::default().fg(colour_for_kind("tags")))),
-        Span::styled(fit(kind, KIND_WIDTH), style),
-        Span::styled(about, style),
-        Span::styled(format!("{:>3} ", tags_row.entries.unwrap_or(0)), style),
+        // Grey, as in the track table: these are read from the file and cannot
+        // be changed here. The tick can, and the values will be able to be, so
+        // those keep their colours -- the grey is what says which is which.
+        Span::styled(fit(kind, KIND_WIDTH), style.patch(view.theme.read_only())),
+        Span::styled(about, style.patch(view.theme.read_only())),
+        Span::styled(format!("{:>3} ", tags_row.entries.unwrap_or(0)), style.patch(view.theme.read_only())),
     ];
 
     // Keys and values told apart by colour, as the properties pane does it: the
