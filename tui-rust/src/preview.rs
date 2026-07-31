@@ -344,7 +344,9 @@ mod tests {
         let layout = Layout::default();
 
         // A tags row, whose pane carries the only heading there is.
-        let tagged = state.tracks.iter().position(|track| track.entries.is_some()).expect("the sample has one");
+        // A tags row, which is what carries the heading -- a chapters row has an
+        // entry count too and is deliberately not told about tags.
+        let tagged = state.tracks.iter().position(|track| track.is_tags_row()).expect("the sample has one");
         let buffer = render_scrolled(&state, &layout, 100, 24, tagged, 0);
 
         let tees: Vec<(u16, u16)> = (0..buffer.area.height)
@@ -463,6 +465,32 @@ mod tests {
 
         let word = (0..buffer.area.width).find(|&x| buffer[(x, y)].symbol() == "f").expect("the word \"for\"");
         assert_eq!(buffer[(word, y)].style().fg, Some(theme.secondary), "the captions keep theirs");
+    }
+
+    #[test]
+    fn a_chapters_row_is_not_told_about_tags() {
+        // It carries an entry count, as a tags row does, and that was enough to
+        // earn it a "Tags:" heading over a sentence about tags -- on a row that
+        // has none and never could. The count it carries is chapters.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        let chapters = state.tracks.iter().position(|track| track.kind == "chapters").expect("the sample has one");
+        let lines = ui::editor::lines_for(&state, &layout, &theme, chapters, 1, 28);
+        let text: Vec<String> =
+            lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
+
+        assert!(text.iter().any(|line| line.contains("12 entries")), "it still says how many: {text:?}");
+        assert!(!text.iter().any(|line| line.contains("Tags:")), "but nothing about tags: {text:?}");
+
+        // A global-tags row is the case that sentence is for, and keeps it.
+        let global = state.tracks.iter().position(|track| track.kind == "global-tags").expect("the sample has one");
+        let lines = ui::editor::lines_for(&state, &layout, &theme, global, 1, 28);
+        let text: Vec<String> =
+            lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
+
+        assert!(text.iter().any(|line| line.contains("Tags:")), "global tags keep the heading: {text:?}");
     }
 
     #[test]

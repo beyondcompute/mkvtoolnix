@@ -351,10 +351,16 @@ pub fn lines_for(
                 for (label, value) in &tags {
                     fact(&mut lines, label, value);
                 }
-            } else if track.entries.is_some() {
-                // Global tags and chapters. mkvmerge reports a count for these
-                // and nothing else, so saying so is the honest answer -- better
-                // than a heading over an empty space that looks like a failure.
+            } else if track.is_tags_row() {
+                // A tags row whose contents identification does not report --
+                // global tags, whose targets are the segment rather than a
+                // track, so there is no track to carry them. Saying so is the
+                // honest answer, and better than a heading over empty space
+                // that looks like a failure.
+                //
+                // Gated on being a tags row, not on carrying a count: chapters
+                // carry one too, and this said "Tags:" over a sentence about
+                // tags on a row that has none and never could.
                 section(&mut lines, &mut headings, "Tags");
                 // Through `wrap`, like every other value: pushed as one line it
                 // was cut at the pane's edge and read as a truncated error.
