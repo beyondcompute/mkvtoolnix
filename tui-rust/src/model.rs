@@ -101,19 +101,6 @@ impl State {
         }
     }
 
-    /// How many rows are tracks, and how many are tags rows.
-    ///
-    /// The table lists both, and on a real file the second number is close to
-    /// the first -- 53 rows of which 25 are tags. "53 tracks" then overstates
-    /// what is there by a factor of two, and the two kinds are not comparable
-    /// things: one is a stream, the other is a count of metadata about a stream.
-    /// By kind, not by `entries`: a chapters row carries a count of entries too,
-    /// and it is not a tags row -- it is a thing the file plays.
-    pub fn census(&self) -> (usize, usize) {
-        let tags = self.tracks.iter().filter(|track| matches!(track.kind.as_str(), "tags" | "global-tags")).count();
-        (self.tracks.len() - tags, tags)
-    }
-
     /// What a row *is*, decided once.
     ///
     /// Every bug in this pane and this table came from deciding it again at each
@@ -145,11 +132,44 @@ impl State {
             .find(|row| row.kind == "tags" && row.file.as_deref() == Some(file) && row.track_id == Some(id))
     }
 
+    /// How many of each kind of row the file holds.
+    ///
+    /// Four counts rather than two, because mkvmerge returns four lists --
+    /// tracks, chapters, global tags, track tags -- and attachments are a fifth.
+    /// Folding them into "tracks" made the word wrong by one already, and wrong
+    /// by more with every kind that arrives.
+    pub fn census(&self) -> Census {
+        let mut census = Census::default();
+
+        for track in &self.tracks {
+            match self.classify(track) {
+                RowKind::Stream => census.streams += 1,
+                RowKind::Chapters => census.chapters += 1,
+                RowKind::Attachment => census.attachments += 1,
+                RowKind::TrackTags { .. } | RowKind::GlobalTags => census.tags += 1,
+            }
+        }
+
+        census
+    }
+
     /// The file a track came from.
     pub fn source_of(&self, track: &Track) -> Option<&File> {
         let id = track.file.as_deref()?;
         self.files.iter().find(|file| file.id == id)
     }
+}
+
+/// How many rows of each kind a file holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Census {
+    /// Video, audio, subtitles, buttons -- the things the track table is about.
+    pub streams: usize,
+    pub chapters: usize,
+    pub attachments: usize,
+    /// Track tags and global tags together: both are one bit and both live in
+    /// the same section.
+    pub tags: usize,
 }
 
 /// What identification reported a row as.
@@ -1147,7 +1167,10 @@ mod tests {
                  {"id":"t3","type":"global-tags","file":"f0","entries":3,"properties":{}}]}"#,
         );
 
-        assert_eq!(state.census(), (2, 2));
+        let census = state.census();
+        assert_eq!(census.streams, 1, "the video");
+        assert_eq!(census.chapters, 1, "a count does not make it tags");
+        assert_eq!(census.tags, 2, "track tags and global tags together");
     }
 
     #[test]

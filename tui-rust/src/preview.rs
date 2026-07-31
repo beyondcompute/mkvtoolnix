@@ -178,9 +178,10 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
 pub fn gallery(state: &State, width: u16, height: u16, cursor: usize) -> String {
     use crate::layout::TagsTreatment;
 
-    let (streams, tags) = state.census();
+    let census = state.census();
     let mut out = vec![format!(
-        "{streams} tracks and {tags} tags rows, at {width}x{height}. Cursor on track {cursor}."
+        "{} tracks, {} chapters, {} attachments and {} tags rows, at {width}x{height}. Cursor on row {cursor}.",
+        census.streams, census.chapters, census.attachments, census.tags
     )];
 
     for (treatment, what) in [

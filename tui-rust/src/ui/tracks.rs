@@ -249,8 +249,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let rows = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
     let offset = view.track_offset.min(total.saturating_sub(rows));
 
-    let (real, tags) = view.state.census();
-    let block = titled_block(view.layout, view.theme, super::tracks_title(view.theme, real, tags), focused);
+    let block = titled_block(view.layout, view.theme, super::tracks_title(view.theme, view.state.census(), body.width), focused);
 
     // Which columns fit is decided by the layout, not here: dropping the codec
     // at 60 columns is a layout decision and belongs with the other ones.

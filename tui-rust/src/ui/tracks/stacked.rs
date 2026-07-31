@@ -125,7 +125,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         lines.push(line);
     }
 
-    let block = titled_block(view.layout, view.theme, super::super::tracks_title(view.theme, streams, tags.len()), focused);
+    let block = titled_block(view.layout, view.theme, super::super::tracks_title(view.theme, view.state.census(), body.width), focused);
     frame.render_widget(Paragraph::new(lines).block(block), area);
 
     let header_height = view.layout.tracks_header.height();

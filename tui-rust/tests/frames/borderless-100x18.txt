@@ -2,7 +2,7 @@
  Show.S01E01.part1.mkv                                                         Matroska      2.3 GB
    + Show.S01E01.part2.mkv                                                     Matroska      1.8 GB
  commentary.eng.ac3                                                            AC-3          176 MB
- Tracks (8 + 2 tags)                                                   Properties
+ Tracks (7 · 1 chapters · 2 tags)                                      Properties
   cp    type     codec          lang def force tag name               Type       ▣ video
 ──────────────────────────────────────────────────────────────────────Codec        AVC/H.264/MPEG-
 ⋮ ✓   ▣ video    AVC/H.264/MPE… und  ✓                                             4p10

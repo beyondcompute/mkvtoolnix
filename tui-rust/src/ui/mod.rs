@@ -396,19 +396,45 @@ pub fn rule(theme: &Theme, width: u16) -> Line<'static> {
 /// The tags count is subdued, because it is a caveat on the number beside it
 /// rather than a second number of equal standing: what you came to the title for
 /// is how many tracks there are.
-pub fn tracks_title(theme: &Theme, tracks: usize, tags: usize) -> Line<'static> {
-    if tags == 0 {
-        return Line::from(format!("Tracks ({tracks})"));
+pub fn tracks_title(theme: &Theme, census: crate::model::Census, width: u16) -> Line<'static> {
+    let counted = format!("{}", census.streams);
+
+    // Everything that is not a stream, named. The list is flat -- one pane, one
+    // scroll, because what is being decided is what goes into the output and
+    // that is one decision -- so the title is where the kinds get named.
+    let mut caveats = String::new();
+    for (count, what) in [
+        (census.chapters, "chapters"),
+        (census.attachments, "attachments"),
+        (census.tags, "tags"),
+    ] {
+        if count > 0 {
+            caveats.push_str(&format!(" · {count} {what}"));
+        }
     }
 
-    Line::from(vec![
-        Span::raw(format!("Tracks ({tracks} ")),
-        // Explicitly unbold: the block patches bold onto a focused title, and a
-        // patch adds modifiers to every span. The caveat should not gain weight
-        // just because the pane is the one you are working in.
-        Span::styled(format!("+ {tags} tags"), theme.dim().remove_modifier(Modifier::BOLD)),
-        Span::raw(")"),
-    ])
+    // A title is drawn into the top border and truncated there, silently. Rather
+    // than let it be cut mid-word, drop the naming and keep the numbers, and
+    // below that keep only the number the title is for.
+    let full = format!("Tracks ({counted}{caveats})");
+    if caveats.is_empty() || full.chars().count() + 4 <= width as usize {
+        return Line::from(vec![
+            Span::raw(format!("Tracks ({counted}")),
+            Span::styled(caveats, theme.dim().remove_modifier(Modifier::BOLD)),
+            Span::raw(")"),
+        ]);
+    }
+
+    let short = format!(" + {}", census.chapters + census.attachments + census.tags);
+    if format!("Tracks ({counted}{short})").chars().count() + 4 <= width as usize {
+        return Line::from(vec![
+            Span::raw(format!("Tracks ({counted}")),
+            Span::styled(short, theme.dim().remove_modifier(Modifier::BOLD)),
+            Span::raw(")"),
+        ]);
+    }
+
+    Line::from(format!("Tracks ({counted})"))
 }
 
 /// A pane title that says which rows are on screen when not all of them are.
@@ -563,23 +589,37 @@ mod tests {
     /// says so by being quieter. A test rather than a look, because `TestBackend`
     /// records symbols and discards styling -- the golden frames cannot see this.
     #[test]
-    fn the_tags_count_is_subdued_and_the_track_count_is_not() {
-        let theme = Theme::light();
-        let title = tracks_title(&theme, 27, 15);
+    fn the_title_names_each_kind_and_only_the_streams_are_bold() {
+        use crate::model::Census;
 
-        assert_eq!(title.spans.iter().map(|span| span.content.as_ref()).collect::<String>(), "Tracks (27 + 15 tags)");
-        assert_eq!(title.spans[1].content, "+ 15 tags");
+        let theme = Theme::light();
+        let census = Census { streams: 27, chapters: 1, attachments: 0, tags: 15 };
+        let title = tracks_title(&theme, census, 60);
+        let text: String = title.spans.iter().map(|span| span.content.as_ref()).collect();
+
+        // Each kind named, and the kinds that are not there are not mentioned.
+        assert_eq!(text, "Tracks (27 · 1 chapters · 15 tags)");
+
+        // The naming is a caveat on the count, so it is subdued -- and refuses
+        // the bold a focused title patches over everything.
+        assert_eq!(title.spans[1].content, " · 1 chapters · 15 tags");
         assert_eq!(title.spans[1].style, theme.dim().remove_modifier(Modifier::BOLD));
-        assert!(
-            title.spans[1].style.sub_modifier.contains(Modifier::BOLD),
-            "and it refuses the bold the focused title patches over everything"
-        );
         assert_eq!(title.spans[0].style, Style::default(), "the count keeps the title's own weight");
 
-        // Nothing to caveat, nothing to say.
-        let plain = tracks_title(&theme, 27, 0);
-        assert_eq!(plain.spans.len(), 1);
-        assert_eq!(plain.spans[0].content, "Tracks (27)");
+        // Too narrow to name them: the numbers survive, the words go.
+        let narrow: String =
+            tracks_title(&theme, census, 30).spans.iter().map(|span| span.content.as_ref()).collect();
+        assert_eq!(narrow, "Tracks (27 + 16)");
+
+        // Narrower still: only the number the title is for.
+        let tiny: String = tracks_title(&theme, census, 14).spans.iter().map(|span| span.content.as_ref()).collect();
+        assert_eq!(tiny, "Tracks (27)");
+
+        // Nothing to caveat, nothing said.
+        let bare = tracks_title(&theme, Census { streams: 27, ..Census::default() }, 60);
+        let text: String = bare.spans.iter().map(|span| span.content.as_ref()).collect();
+        assert_eq!(text, "Tracks (27)", "nothing to caveat, nothing said");
+        assert!(bare.spans.iter().all(|span| span.content.trim() != "·"), "and no stray separator");
     }
 
     fn interesting_text() -> impl Strategy<Value = String> {
