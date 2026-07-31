@@ -1,7 +1,6 @@
 //! The source files, with appended ones shown under their parent.
 
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -65,9 +64,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         );
 
         let mut row = if file.appended { view.theme.dim() } else { view.theme.normal() };
-        // As in the track table: no cursor at all unless this pane has focus.
+        // As in the track table: a band rather than a reverse, so the row you
+        // are on is written in the same colours as the rows around it. Only
+        // while this pane has focus -- unlike the tracks, whose cursor row is
+        // what the properties pane is describing and so has to stay visible
+        // from elsewhere.
         if index == view.file_cursor && focused {
-            row = row.add_modifier(Modifier::REVERSED);
+            row = row.bg(view.theme.cursor_focused);
         }
 
         // The padding is inside the styled span, so the cursor's band covers the

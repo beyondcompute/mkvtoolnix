@@ -52,6 +52,14 @@ pub struct Theme {
     /// is a shade just off the terminal's own, which the greyscale ramp has and
     /// the sixteen colours do not.
     pub cursor_idle: Color,
+    /// The band under the cursor in the pane that *has* focus.
+    ///
+    /// A band rather than a reverse. Reversing turned the row's text into the
+    /// background colour -- white on a grey slab, where every other row in the
+    /// table is black on white -- so the row you are working on was the one row
+    /// written in a different colour from everything else. One step louder than
+    /// `cursor_idle` says the same thing without changing the alphabet.
+    pub cursor_focused: Color,
     /// Status messages.
     pub notice_text: Color,
     pub notice_background: Color,
@@ -75,6 +83,7 @@ impl Theme {
             accent: Color::Cyan,
             destination: Color::Indexed(114),
             cursor_idle: Color::Indexed(238),
+            cursor_focused: Color::Indexed(243),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
         }
@@ -108,6 +117,7 @@ impl Theme {
             // passing test, dark enough to read on white.
             destination: Color::Indexed(28),
             cursor_idle: Color::Indexed(254),
+            cursor_focused: Color::Indexed(250),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
         }

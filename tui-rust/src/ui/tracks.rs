@@ -179,65 +179,57 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // focus is elsewhere -- a band rather than a full reverse -- because two
         // cursors at full strength are two answers to "where am I".
         if cursor {
-            row = if focused {
-                row.add_modifier(Modifier::REVERSED)
-            } else {
-                row.bg(view.theme.cursor_idle)
-            };
+            row = row.bg(if focused { view.theme.cursor_focused } else { view.theme.cursor_idle });
         }
 
         // The type column carries its own colour, so a mixed list can be scanned
         // for "the audio tracks" by hue rather than by reading each row.
         //
-        // Only the *focused* cursor collapses the row into one span. A full
-        // reverse and a coloured glyph are two emphases fighting, and the
-        // reverse should win. The idle band is not an emphasis of that kind --
-        // it says "this is the row the details belong to" -- so the cells keep
-        // their colours and simply sit on it.
-        if cursor && focused {
-            lines.push(Line::from(Span::styled(cells.join(" "), row)));
-        } else {
-            let mut spans: Vec<Span> = Vec::new();
-            for (position, ((column, _), cell)) in shown.iter().zip(cells.iter()).enumerate() {
-                let mut cell_style = row;
+        // Every row is drawn cell by cell, the cursor's included. It used to be
+        // collapsed into one span while the pane had focus, because a reverse
+        // and a coloured glyph are two emphases fighting -- but the reverse is
+        // gone and a band does not fight anything, so the row you are on is
+        // written in the same colours as the rest of the table.
+        let mut spans: Vec<Span> = Vec::new();
+        for (position, ((column, _), cell)) in shown.iter().zip(cells.iter()).enumerate() {
+            let mut cell_style = row;
 
-                // Values that cannot be changed are grey. On the cell itself,
-                // because it has to be apparent while looking at the value:
-                // anything indirect is something to work out rather than
-                // something to see.
-                if !column.is_editable() {
-                    cell_style = cell_style.patch(view.theme.read_only());
-                }
-
-                // Full strength, and after the read-only patch that would
-                // otherwise grey it. It was carrying both that grey and DIM on
-                // top, which left it almost invisible -- and it is an
-                // affordance: "this row can be moved" is worth nothing if you
-                // cannot see which rows have it.
-                if *column == Column::Grip {
-                    cell_style = cell_style.fg(view.theme.text);
-                }
-
-                // A set flag is what you scan a list of ticks for, so it is
-                // drawn heavier than the blanks and text around it.
-                if !cell.trim().is_empty() && matches!(column, Column::Copy | Column::Default | Column::Forced | Column::Enabled) {
-                    cell_style = cell_style.add_modifier(Modifier::BOLD);
-                }
-                // After the read-only patch, deliberately: the type column is
-                // read-only and its grey would otherwise take the glyph with it.
-                // That is exactly what happened while the two shared a cell.
-                if *column == Column::Glyph {
-                    cell_style = cell_style.fg(colour_for_kind(&track.kind));
-                }
-
-                spans.push(Span::styled(cell.clone(), cell_style));
-
-                if position + 1 < cells.len() {
-                    spans.push(Span::styled(" ", row));
-                }
+            // Values that cannot be changed are grey. On the cell itself,
+            // because it has to be apparent while looking at the value:
+            // anything indirect is something to work out rather than
+            // something to see.
+            if !column.is_editable() {
+                cell_style = cell_style.patch(view.theme.read_only());
             }
-            lines.push(Line::from(spans));
+
+            // Full strength, and after the read-only patch that would
+            // otherwise grey it. It was carrying both that grey and DIM on
+            // top, which left it almost invisible -- and it is an
+            // affordance: "this row can be moved" is worth nothing if you
+            // cannot see which rows have it.
+            if *column == Column::Grip {
+                cell_style = cell_style.fg(view.theme.text);
+            }
+
+            // A set flag is what you scan a list of ticks for, so it is
+            // drawn heavier than the blanks and text around it.
+            if !cell.trim().is_empty() && matches!(column, Column::Copy | Column::Default | Column::Forced | Column::Enabled) {
+                cell_style = cell_style.add_modifier(Modifier::BOLD);
+            }
+            // After the read-only patch, deliberately: the type column is
+            // read-only and its grey would otherwise take the glyph with it.
+            // That is exactly what happened while the two shared a cell.
+            if *column == Column::Glyph {
+                cell_style = cell_style.fg(colour_for_kind(&track.kind));
+            }
+
+            spans.push(Span::styled(cell.clone(), cell_style));
+
+            if position + 1 < cells.len() {
+                spans.push(Span::styled(" ", row));
+            }
         }
+        lines.push(Line::from(spans));
     }
 
     if lines.is_empty() {

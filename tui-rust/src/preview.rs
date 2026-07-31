@@ -406,19 +406,21 @@ mod tests {
             buffer[(2, y)].style()
         };
 
+        // A band in both states, differing only in how loud it is. Reversing
+        // was tried and rejected: it turned the row's text into the background
+        // colour, so the one row you are working on was the one row written in
+        // a different colour from every other.
         let looking_at_it = row_style(Focus::Tracks);
-        assert!(looking_at_it.add_modifier.contains(Modifier::REVERSED), "the focused cursor is a full reverse");
+        assert_eq!(looking_at_it.bg, Some(theme.cursor_focused), "the focused cursor is a band");
+        assert!(!looking_at_it.add_modifier.contains(Modifier::REVERSED), "and never a reverse");
 
         let looking_elsewhere = row_style(Focus::Properties);
-        assert!(
-            !looking_elsewhere.add_modifier.contains(Modifier::REVERSED),
-            "and the idle one is quieter than that"
-        );
         assert_eq!(
             looking_elsewhere.bg,
             Some(theme.cursor_idle),
-            "but still a band, not nothing: the row must not vanish"
+            "still a band when the focus is elsewhere: the row must not vanish"
         );
+        assert_ne!(theme.cursor_focused, theme.cursor_idle, "and the two are told apart by shade");
 
         // And the band does not flatten what it sits under. Scanning a list for
         // "the audio tracks" by hue should not stop working on one row because
