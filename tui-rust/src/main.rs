@@ -85,7 +85,7 @@ struct Options {
     /// How tags are shown: "rows" as mkvmerge reports them, or "sub" as an
     /// indented sub-row under the track they belong to. The design is being chosen; this is
     /// how it gets used rather than looked at.
-    #[arg(long, default_value = "rows")]
+    #[arg(long, default_value = "stacked")]
     tags: String,
 
     /// Render a real file under every tags treatment, one after another, for
@@ -243,8 +243,8 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
 
     let treatment = match options.tags.as_str() {
         "sub" => layout::TagsTreatment::Sub,
-        "stacked" => layout::TagsTreatment::Stacked,
-        _ => layout::TagsTreatment::Rows,
+        "rows" => layout::TagsTreatment::Rows,
+        _ => layout::TagsTreatment::Stacked,
     };
 
     let outcome = interactive(client, state, mode, !options.no_measure, treatment);
@@ -452,6 +452,10 @@ fn interactive(
     let mut terminal = Terminal::new(CrosstermBackend::new(out)).map_err(|e| e.to_string())?;
     let keymap = keys::default_keymap();
     let mut application = App::new(state);
+    // The one place the arrangement is chosen. The layout below is built from
+    // the same value, so the list the cursor counts and the list on screen are
+    // the same list -- which is the whole point of App::rows.
+    application.tags = tags;
     let mut pointer = mouse::Pointer::default();
     // One clock for everything that animates, so two spinners turn together.
     let started_at = std::time::Instant::now();

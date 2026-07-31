@@ -1,7 +1,7 @@
 //! The track table — the surface you live in.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -186,37 +186,6 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
     Line::from(spans)
 }
 
-/// A track's tags, as a row of its own beneath it.
-///
-/// Its own columns, because a tag is not a track: the tick is the tags bit
-/// (mkvmerge's `--track-tags`, one per track and nothing finer), then how many
-/// there are, then what they are called. The names rather than the values --
-/// "Handler name, Encoder" tells you it is ffmpeg talking about itself without
-/// reading a single value.
-///
-/// Indented and led by └ rather than ↳, which already means "appended to the
-/// track above" in the type column. Two glyphs meaning two kinds of belonging
-/// should not be the same glyph.
-pub(super) fn tags_row<'a>(tags: &'a crate::model::Track, owner: &crate::model::Track, view: &View, width: u16, mut style: Style) -> Line<'a> {
-    const INDENT: usize = 4;
-
-    if !tags.copy {
-        style = style.patch(view.theme.dim());
-    }
-
-    let names: Vec<String> = owner.tags().into_iter().map(|(name, _)| name).collect();
-    let count = tags.entries.unwrap_or(0);
-    let room = (width as usize).saturating_sub(INDENT + 12);
-
-    Line::from(vec![
-        Span::styled(format!("{}└ ", " ".repeat(INDENT - 2)), style.patch(view.theme.dim())),
-        Span::styled(fit(&tick(tags.copy), 2), style.add_modifier(Modifier::BOLD)),
-        Span::styled("⌗ ", style.patch(Style::default().fg(super::colour_for_kind("tags")))),
-        Span::styled(format!("{count:>2}  "), style),
-        Span::styled(fit(&super::elide_end(&names.join(", "), room), room), style),
-    ])
-}
-
 pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> String {
     let spinning_size = if view.measuring.is_empty() {
         "size".to_owned()
@@ -312,13 +281,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // track columns is nine empty cells, and that is what happened while the
         // two shared a variant.
         match row {
+            // Drawn by the same function the stacked treatment uses, so the two
+            // cannot drift apart in colour or spacing. The only difference is
+            // that here the row sits under its own track, so naming that track
+            // again would be saying it twice.
             crate::app::Row::Tags(_) if view.layout.tags.in_a_cell() => {
-                let mut style = view.theme.normal();
-                if cursor {
-                    style = style.bg(if focused { view.theme.cursor_focused } else { view.theme.cursor_idle });
-                }
-                let owner = view.state.tagged_track(track);
-                lines.push(tags_row(track, owner.unwrap_or(track), view, body.width, style));
+                lines.push(stacked::tags_line(track, body.width, view, cursor, false));
             }
             _ => lines.push(row_for(track, &shown, view, cursor, view.dragging)),
         }

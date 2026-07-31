@@ -4,17 +4,17 @@
 │ commentary.eng.ac3                                                          AC-3          176 MB │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ Tracks (8 + 2 tags) ───────────────────────────────────────────────┐┌ Properties ────────────────┐
-│  cp    type       codec          lang def force name               ││Type       ▣ video          │
+│  cp    type       codec          lang def force tag name           ││Type       ▣ video          │
 │────────────────────────────────────────────────────────────────────││Codec        AVC/H.264/MPEG-│
-│⋮ ✓   ▣ video      AVC/H.264/MPE… und  ✓                            ││             4p10           │
-│⋮ ✓   ▣   ↳video   AVC/H.264/MPE… und                               ││Source file  Show.S0…rt1.mkv│
-│⋮ ✓   ♪ audio      AC-3           en   ✓         Surround           ││Resolution   1920x1080      │
-│⋮ ✓   ♪ audio      AC-3           en             Stereo             ││                            │
-│⋮     ♪ audio      AC-3           en             Director's comment…││                            │
-│⋮ ✓   ¶ subtitles  SubRip/SRT     en                                ││                            │
-│⋮ ✓   ¶ subtitles  SubRip/SRT     de       ✓     Forced             ││                            │
-│  ✓   § chapters   12 entries                                       ││                            │
-│  ✓   ⌗ global-ta… 3 entries                                        ││                            │
-│  ✓   ⌗ global-ta… 1 entry                                          ││                            │
-└────────────────────────────────────────────────────────────────────┘└────────────────────────────┘
+│⋮ ✓   ▣ video      AVC/H.264/MPE… und  ✓                            ║│             4p10           │
+│⋮ ✓   ▣   ↳video   AVC/H.264/MPE… und                               ║│Source file  Show.S0…rt1.mkv│
+│⋮ ✓   ♪ audio      AC-3           en   ✓             Surround       ║│Resolution   1920x1080      │
+│⋮ ✓   ♪ audio      AC-3           en                 Stereo         ║│                            │
+│⋮     ♪ audio      AC-3           en                 Director's com…║│                            │
+│⋮ ✓   ¶ subtitles  SubRip/SRT     en                                ║│                            │
+│⋮ ✓   ¶ subtitles  SubRip/SRT     de       ✓         Forced         ║│                            │
+│  ✓   § chapters   12 entries                                       ║│                            │
+│  ✓    type   for track         qty values                          ║│                            │
+│  ✓  ⌗ global …1.part1.mkv · th…  3                                 ║│                            │
+└────────────────────────────────⌄⌄⌄⌄────────────────────────────────┘└────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  ←→ details  space copy  q quit

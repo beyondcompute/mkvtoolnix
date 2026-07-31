@@ -432,18 +432,18 @@ mod tests {
 
     #[test]
     fn two_tag_rows_from_two_files_are_told_apart() {
-        // The situation this exists for: chapters, tags and global tags have no
-        // codec, no name and no properties, so two of them were the same row
-        // twice and excluding "the right one" was a guess.
+        // The situation this exists for: tags rows have no codec, no name and no
+        // properties of their own, so two of them were the same row twice and
+        // excluding "the right one" was a guess.
         let text = render_to_text(&sample_state(), &Layout::default(), 130, 30);
 
-        assert!(text.contains("3 entries"), "the count belongs where the codec would be:\n{text}");
-        assert!(text.contains("1 entry"), "and it is singular when there is one:\n{text}");
-        assert!(text.contains("12 entries"), "chapters are counted too:\n{text}");
+        // Chapters keep their entry count where a codec would be: they are still
+        // listed among the streams, being something the file plays.
+        assert!(text.contains("12 entries"), "chapters are counted:\n{text}");
 
-        // The claim, stated as the thing that was wrong: the two global-tags
-        // rows are no longer the same row twice.
-        let tag_rows: Vec<&str> = text.lines().filter(|line| line.contains("global-ta")).collect();
+        // The two global-tags rows are in the tags section now, each naming the
+        // file it came from -- which is the only thing that separates them.
+        let tag_rows: Vec<&str> = text.lines().filter(|line| line.contains("global")).collect();
         assert_eq!(tag_rows.len(), 2, "expected two global-tags rows, got {tag_rows:#?}");
         assert_ne!(tag_rows[0], tag_rows[1], "two global-tags rows still look identical:\n{tag_rows:#?}");
 

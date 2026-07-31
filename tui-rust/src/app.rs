@@ -305,7 +305,7 @@ impl App {
             track_scroll: 0,
             file_scroll: 0,
             properties_scroll: 0,
-            tags: crate::layout::TagsTreatment::Rows,
+            tags: crate::layout::TagsTreatment::Stacked,
             measuring: std::collections::HashMap::new(),
             column: Side::Left,
             properties_rows: 0,
@@ -679,6 +679,14 @@ impl App {
                 })
             }
 
+            // On the captions row, the tick under the cursor *is* the
+            // keep-or-drop-all one, so the key that toggles a tick toggles that.
+            // Anything else would put a control on screen that the obvious
+            // gesture does not work on.
+            Action::ToggleCopy if self.rows().get(self.track_cursor) == Some(&Row::TagsCaptions) => {
+                self.effect_of(Action::ToggleAllTags)
+            }
+
             Action::ToggleCopy => match (self.focus, self.current_track()) {
                 (Focus::Tracks, Some(track)) => Effect::Ask(Request::SetCopy {
                     track: track.id.clone(),
@@ -764,6 +772,10 @@ impl App {
                     Action::Focus(Pane::Properties) => self.focus = Focus::Properties,
 
                     Action::Edit => self.message = Some("editing arrives with M2".to_owned()),
+
+                    // Local means nothing to do here: ToggleCopy on the captions
+                    // row resolves to Ask, which act returns before reaching
+                    // this match.
 
                     _ => {}
                 }
@@ -870,9 +882,17 @@ impl App {
 
         self.state = state;
 
+        // Back to the *row* the track is on, not to its index in state.tracks.
+        // Those differ the moment the arrangement adds a row or reorders one,
+        // and setting a track index into a row cursor moved the highlight on
+        // every refetch -- which is every toggle -- while the properties pane
+        // went on describing whatever row the index really pointed at.
         if let Some(id) = was_on {
-            if let Some(index) = self.state.tracks.iter().position(|track| track.id == id) {
-                self.track_cursor = index;
+            let at = self.state.tracks.iter().position(|track| track.id == id);
+            if let Some(at) = at {
+                if let Some(row) = self.rows().iter().position(|row| row.track() == Some(at)) {
+                    self.track_cursor = row;
+                }
             }
         }
 
@@ -916,7 +936,12 @@ mod tests {
             tracks.join(",")
         );
 
-        App::new(serde_json::from_str(&json).expect("the fixture should parse"))
+        let mut app = App::new(serde_json::from_str(&json).expect("the fixture should parse"));
+        // The plain arrangement, because these are tests about moving around a
+        // list rather than about how tags are arranged. The properties cover all
+        // three treatments explicitly.
+        app.tags = crate::layout::TagsTreatment::Rows;
+        app
     }
 
     #[test]
@@ -1064,9 +1089,16 @@ mod tests {
 
         assert_eq!(app.track_cursor, 3, "the captions row is a stop like any other");
         assert!(app.current_track().is_none(), "and it is not a track");
-        // So the actions that need one decline rather than acting on whatever
-        // happens to be under the index.
-        assert_eq!(app.effect_of(Action::ToggleCopy), Effect::Nothing);
+
+        // The tick on that row is the keep-or-drop-all one, so the key that
+        // toggles a tick toggles that -- otherwise the screen would carry a
+        // control the obvious gesture does not work on.
+        assert_eq!(app.effect_of(Action::ToggleCopy), app.effect_of(Action::ToggleAllTags));
+        assert!(matches!(app.effect_of(Action::ToggleCopy), Effect::Ask(Request::SetCopyMany { .. })));
+
+        // And the actions that genuinely need a track still decline rather than
+        // acting on whatever the index landed on.
+        assert_eq!(app.effect_of(Action::ReorderTrack(Direction::Down)), Effect::Nothing);
     }
 
     #[test]

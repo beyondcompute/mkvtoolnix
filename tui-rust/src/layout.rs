@@ -391,10 +391,7 @@ impl Default for Layout {
             gutter: 0,
             scroll_off: 2,
             columns: Columns::default(),
-            // Today's behaviour is the default while the design is being chosen,
-            // so every existing test and golden frame keeps describing what the
-            // application actually does.
-            tags: TagsTreatment::Rows,
+            tags: TagsTreatment::Stacked,
         }
     }
 }

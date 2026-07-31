@@ -73,11 +73,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             // nothing here re-derives it from the track's own fields.
             crate::app::Row::Stream(at) => {
                 let Some(track) = view.state.tracks.get(at) else { continue };
-                super::row_for(track, &shown, view, cursor, false)
+                super::row_for(track, &shown, view, cursor, view.dragging)
             }
             crate::app::Row::Tags(at) => {
                 let Some(track) = view.state.tracks.get(at) else { continue };
-                tags_line(track, body.width, view, cursor)
+                tags_line(track, body.width, view, cursor, true)
             }
             crate::app::Row::TagsCaptions => {
                 // Drawn where it falls, as a row, when it has not yet reached
@@ -99,17 +99,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let block = titled_block(view.layout, view.theme, super::super::tracks_title(view.theme, streams, tags.len()), focused);
     frame.render_widget(Paragraph::new(lines).block(block), area);
 
-    super::super::scrollbar(
-        frame,
-        view.layout,
-        view.theme,
-        focused,
-        area,
-        view.layout.tracks_header.height(),
-        offset,
-        height,
-        listed.len(),
-    );
+    let header_height = view.layout.tracks_header.height();
+    super::super::scrollbar(frame, view.layout, view.theme, focused, area, header_height, offset, height, listed.len());
+
+    // Both, as the ordinary path does. Leaving these out of one arrangement made
+    // a list that silently ended -- which is the failure the marks exist to
+    // prevent, reintroduced by drawing the same list a second way.
+    let rule_row = match view.layout.tracks_header {
+        crate::layout::HeaderStyle::Rule => Some(area.y + header_height),
+        _ => None,
+    };
+    super::super::overflow_marks(frame, view.layout, view.theme, focused, area, rule_row, offset, height, listed.len());
 }
 
 /// The tags table's captions, including the tick that keeps or drops the lot.
@@ -140,7 +140,7 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
 /// pair and half of one answers nothing -- "Encoder" could be anything, while
 /// "Encoder=Lavc59.37.100 libx264" is plainly ffmpeg talking about itself. What
 /// does not fit is what you open the properties pane for.
-fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> Line<'a> {
+pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool, name_the_track: bool) -> Line<'a> {
     let owner = view.state.tagged_track(tags_row);
 
     // What it is, in the same word the type column uses upstairs. Without it the
@@ -174,11 +174,16 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
 
     let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + 14);
 
+    // Under its own track, the track's name is on the line above; in a section
+    // of its own it is the only thing telling two rows apart. Same columns
+    // either way, so the two treatments line up and read alike.
+    let about = if name_the_track { fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH) } else { " ".repeat(ABOUT_WIDTH) };
+
     let mut spans = vec![
         Span::styled(format!("  {}  ", tick(tags_row.copy)), style.add_modifier(Modifier::BOLD)),
         Span::styled("⌗ ", style.patch(ratatui::style::Style::default().fg(colour_for_kind("tags")))),
         Span::styled(fit(kind, KIND_WIDTH), style),
-        Span::styled(fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH), style),
+        Span::styled(about, style),
         Span::styled(format!("{:>3} ", tags_row.entries.unwrap_or(0)), style),
     ];
 
