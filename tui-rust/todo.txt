@@ -15,19 +15,20 @@ only `call` ever drained them and a scan finishing while nobody typed changed
 nothing on screen. It was fixed by giving each kind its own channel, at which
 point the bug stopped being possible rather than merely absent.
 
-[ ] `Track` is one struct for two different things. A tags row and a real track
-    share a type, and `entries: Some(_)` against `None` is the only thing
-    telling them apart -- by convention, not by construction. So "a tags row
-    with a codec and a language" is representable, and every site that cares
-    re-derives the distinction for itself: `has_a_real_bit_depth`,
-    `tagged_track`, `codec_display`, the detail column, the properties pane.
+[~] `Track` is one struct for two different things. Half done. `State::classify`
+    answers "which kind of row is this" once and returns `RowKind` -- Stream,
+    TrackTags with its owner, GlobalTags, Chapters, Attachment -- and the sites
+    that decide match on it exhaustively. `Track::is_tags_row` covers the rest.
 
-    A sum type would make the invalid combinations unconstructable and put the
-    distinction in one place. This is the biggest one outstanding, and it wants
-    doing *before* the tags UX work rather than after -- that work will add more
-    sites that ask the same question.
+    Still outstanding: `Track` itself carries a codec, a language and a name for
+    rows that have none, so "a tags row with a codec" is still constructable.
+    The prediction in this entry held exactly -- the tags work added sites that
+    asked the question, and each answered it slightly differently: chapters told
+    about tags, the global-tags row dropped from one arrangement and left out of
+    "drop all tags", a count labelled Codec, a pane listing fewer tags than it
+    counted. Every one of those was this entry, unwritten.
 
-[ ] A row index and a track index are both `usize`. This is the one that keeps
+[!] A row index and a track index are both `usize`. NEXT. This is the one that keeps
     biting. The cursor is a position in the arrangement `rows_of` produces; a
     track is a position in `state.tracks`; the two stopped being the same list
     the moment the tags section added a captions row, and every place that
@@ -58,6 +59,11 @@ point the bug stopped being possible rather than merely absent.
 
 [ ] `Focus::Properties` with no tracks is constructable. Guarded by `if`s in
     `effect_of`, not by the type.
+
+[ ] A tags row's own `copy` flag and the arrangement's idea of it are separate
+    reads. `ToggleAllTags` collects the rows itself rather than asking the
+    arrangement, so a row the arrangement hides would still be toggled. Harmless
+    today because no arrangement hides one; a fifth treatment could.
 
 [ ] `Theme` can be built with `Mode::Light` and the dark colours, since the mode
     is a field beside them rather than the thing that produces them.
@@ -117,13 +123,17 @@ ASKED FOR, NOT BUILT YET
 
 [ ] The output file name should be navigable. It sits in the status bar and is
     the one value you check before starting a mux, but the cursor cannot reach
-    it. Note that `App::cursor_destination` models the screen as two lists; a
-    third stop changes that shape rather than adding a branch to the same match.
+    it. The screen is `App::rows` plus the files list now, so a third stop is a
+    third thing that list can hold rather than a branch in a match.
 
 [ ] A projected size for the output, bottom right, beside the destination. Now
     that measuring exists there are real per-track numbers to sum -- but it is
     still a projection: container overhead is unaccounted for and splitting
     changes the answer. It has to read as an estimate.
+
+    Measured on a real file: the overhead is 3.1 MB on 1.36 GB, 0.24%. Small,
+    but it is exactly what a user hunting the difference between a file and its
+    tracks is looking at, so name it rather than hide it in the estimate.
 
 [ ] Lab mode proper: layout.toml as the source of truth with hot reload, live
     knobs that write back, named presets. Two details that each cost an
@@ -143,6 +153,12 @@ ASKED FOR, NOT BUILT YET
     ~ “Input” is good, but we want a “universal” Open action that opens
       both mkctcfg files (or whatever they are called) and media files alike
       Input is nice for media but for config it’s awkward.
+
+[ ] Decide whether the title should name the kinds at all. It reads
+    "Tracks (26 · 1 chapters · 27 tags)" now, which is exact and long; the
+    alternative is one number and letting each kind speak for itself in the
+    list. Revisit when attachments arrive, which is when the long form gets
+    longer.
 
 [ ] “Adding”/merging input files: so promoting files from several inputs to “added” ones
     Support for multiple input files at all
@@ -165,6 +181,9 @@ POINTER
     independent scrolling -- see the cursor/offset item above -- the wheel should
     stop moving the cursor.
 
+[ ] Clicking the tags captions row places the cursor but does not toggle. Space
+    there does, and the row is a cursor stop, so the pointer is the odd one out.
+
 
 [ ] The properties pane could expand when focused. Navigating into it is a
     statement that you want to read it, and it is the narrowest pane on screen
@@ -174,22 +193,35 @@ POINTER
 UNDECIDED
 ---------
 
-[ ] Tags UX. 53 tracks in a real file, 25 of them tags rows, each reading
-    "2 entries" and containing one tag that ffmpeg wrote about itself
-    ("Handler name: SoundHandler"). Half the list is noise. mkvtoolnix is not
-    good at this and there is room to do better and simpler. Plan properly.
+[x] Tags UX. Done, and it is the default. Four treatments were built and looked
+    at on a real file through --gallery; three were deleted. What stands: the
+    tags are a second table inside the tracks pane, behind captions that stick
+    when the section scrolls past the top and carry the tick that keeps or drops
+    every tag at once. Each row is one bit, which is all mkvmerge offers
+    (`--track-tags` / `--no-track-tags`, nothing finer), and shows the track it
+    belongs to, how many tags there are, and what they say as key: value.
 
-[ ] Chapters editor. One idea is to open it in $EDITOR. Another idea, when starting a user
+    `--tags rows` keeps mkvtoolnix's own arrangement for anyone arriving from
+    the GUI. `--tags sub` puts each bit under its own track; kept because it is
+    a different answer to the same question rather than a worse one.
+
+[ ] Chapters editor. Note before starting: mkvmerge reads seven chapter formats
+    including the OGM "simple" one (CHAPTER01=/CHAPTER01NAME=,
+    common/chapters/chapters.cpp:251), so there is no parser to write -- and
+    identification reports only num_entries, so reading the existing chapters
+    out of a file needs a core method that opens it, as mkvextract does.
+    One idea is to open it in $EDITOR. Another idea, when starting a user
     could specify the number of chapters and they system will pre-fill with example values.
     Of course, that would require us writing a parser…
 
-[ ] Whether tags belong in the main table at all. They are in the properties
-    pane now so the decision can be made by looking.
+[x] Whether tags belong in the main table at all. Yes -- in a section of their
+    own inside it. The list stays flat because what is being decided is what
+    goes into the output, and that is one decision over one list.
 
-[ ] Multi-line table rows, raised while discussing the above. Cost is not the
-    reason to say no -- the one-row-per-track assumption is a modelling choice,
-    and if variable heights are the right UX then the model is wrong, not the
-    feature expensive.
+[x] Multi-line table rows. Built behind a knob, looked at on a real file, and
+    deleted: two lines per track halves how many tracks are on screen, and what
+    it bought -- the name and the tag names unelided -- the tags section shows
+    anyway. The model was not the obstacle; the screen was.
 
 [ ] The overall look. Raised once and deflected as too much at once. If
     revisited, one question at a time.

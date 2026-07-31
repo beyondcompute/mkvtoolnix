@@ -1,1 +1,9 @@
 /target
+
+# Scratch files that are not the project's. tweaks_todo.txt says "do not commit
+# this file" on its first line and was committed four times anyway, by `git add
+# -A tui-rust` sweeping up whatever was in the directory -- as design_todo.txt
+# was before it. An instruction inside a file cannot stop that; this can.
+tweaks_todo.txt
+scratch*
+*.local.txt
