@@ -749,10 +749,10 @@ pub fn human_bytes(bytes: u64) -> String {
 
     if unit == 0 {
         format!("{bytes} B")
-    // Three significant figures, so a file and its tracks visibly add up. At one
-    // decimal a 1.267 GB file reads "1.30 GB" over a 1.153 GB video reading
-    // "1.20 GB", and the 100 MB that seems to be missing is 97 MB of rounding
-    // and 3 MB of container overhead.
+    // Three significant figures, so a file and its tracks add up on screen.
+    // 1.3 GB over 1.2 GB and 113 MB reads as 100 MB unaccounted for; 1.27 over
+    // 1.15 and 113 MB does not, and of that apparent 100 MB, 97 was these
+    // roundings going opposite ways and 3 was container overhead.
     } else if value >= 100.0 {
         format!("{value:.0} {}", UNITS[unit])
     } else if value >= 10.0 {
@@ -1143,15 +1143,14 @@ mod tests {
 
     #[test]
     fn a_file_and_its_tracks_add_up_on_screen() {
-        // The reported confusion: a 1.267 GB file read "1.30 GB" over a 1.153 GB
-        // video reading "1.20 GB", and the 100 MB that seemed to be missing was
-        // 97 MB of rounding and 3 MB of container overhead.
+        // Two decimals were tried, because a 1.3 GB file over a 1.2 GB video and
+        // 113 MB of audio reads as 100 MB unaccounted for. It is not: 97 MB of
+        // that is these two roundings going opposite ways and 3 MB is container
+        // overhead. Two decimals do make them add up -- and still require
+        // converting MB into GB to see it, which is the actual obstacle.
         assert_eq!(human_bytes(1_360_286_348), "1.27 GB");
         assert_eq!(human_bytes(1_238_400_947), "1.15 GB");
         assert_eq!(human_bytes(118_278_912), "113 MB");
-
-        // Three significant figures throughout, so the decimals go where they
-        // buy something.
         assert_eq!(human_bytes(15_500_000_000), "14.4 GB");
         assert_eq!(human_bytes(999), "999 B");
     }
