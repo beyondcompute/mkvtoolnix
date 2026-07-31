@@ -183,27 +183,21 @@ pub fn lines_for(
                 lines.push(Line::from(""));
             }
 
-            // A heading that runs into a rule, rather than one on its own line
-            // with a blank above it. It is the only heading left in the pane, so
-            // its whole job is to divide -- and a divider that draws the line
-            // itself does not need a blank row to separate what it separates.
+            // A heading on its own row with no blank above it. It is the only
+            // heading left in the pane, and the rows it separates are short
+            // enough that a word is separation enough.
             let section = |lines: &mut Vec<Line>, title: &str| {
-                // A word with a colon, not a word set into a rule. The rule was
-                // drawing a line across a pane whose every other row is a label
-                // and a value -- so the one thing that was not a label looked
-                // like the loudest thing on the screen. This reads as what it
-                // is: the label of everything under it.
+                // A word and a colon: the label of everything under it. Not a
+                // word set into a rule, which drew a line across a pane whose
+                // every other row is a label and a value -- so the one thing
+                // that was not a label was also the loudest thing on screen.
                 //
-                // Unbold for the same reason. The pane has one voice and this is
-                // part of it.
-                lines.push(Line::from(vec![
-                    // One rule character in front, so the heading starts to the
-                    // left of the labels rather than in line with them: it names
-                    // what is under it, and a row that begins where the labels
-                    // begin reads as another label.
-                    Span::styled("─", theme.dim()),
-                    Span::styled(format!("{title}:"), Style::default().fg(theme.heading)),
-                ]));
+                // No bold and no underline either; both were tried. Written out
+                // rather than passed to `theme.heading()`, which is bold for a
+                // reason belonging to the table's column captions and would
+                // otherwise arrive here silently with the next reuse of that
+                // helper -- which is exactly how it arrived the first time.
+                lines.push(Line::from(Span::styled(format!("{title}:"), Style::default().fg(theme.heading))));
             };
 
             // Every value at full strength, editable or not. The greying was
