@@ -231,17 +231,18 @@ pub fn lines_for(
                 // every other row is a label and a value -- so the one thing
                 // that was not a label was also the loudest thing on screen.
                 //
-                // Ordinary text: same weight, same colour as the values it
-                // labels. The tee in the border is what says it is a heading,
-                // and once something says it once, saying it three more ways is
-                // three things to keep in step. Bold, a heading grey and an
-                // underline were each tried and each dropped.
+                // The grey the labels wear, because that is what it is: a
+                // label, for the rows under it rather than the row beside it.
+                // The tee in the border is what makes it a heading, and once
+                // something says that once, saying it again in bold or with an
+                // underline is another thing to keep in step -- both were tried
+                // and dropped.
                 lines.push(Line::from(vec![
                     // One rule character, continuing the tee out of the border
                     // and into the row, so the two read as one mark rather than
                     // as a frame decoration that happens to be beside a word.
                     Span::styled("─", theme.dim()),
-                    Span::styled(format!("{title}:"), theme.normal()),
+                    Span::styled(format!("{title}:"), theme.dim()),
                 ]));
             };
 
