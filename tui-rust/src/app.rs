@@ -53,11 +53,14 @@ pub enum Side {
 /// once rather than each caller's to re-derive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Movement {
-    /// Move the properties pane's viewport by a line. Only that pane scrolls;
-    /// the lists move a cursor instead.
-    Scroll(Direction),
-    /// Land on a row of a pane, which may be the pane we are already in.
-    To(Focus, usize),
+    /// Move the properties pane's viewport, by a line for an arrow and by
+    /// several for a notch of the wheel. Only that pane scrolls; the lists move
+    /// a cursor instead.
+    Scroll(Direction, usize),
+    /// Put a list's cursor on a row. `take_focus` is what separates a click or
+    /// an arrow -- which mean "work here" -- from a turn of the wheel, which
+    /// means "show me more of that" about a pane you may not be working in.
+    To { focus: Focus, index: usize, take_focus: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +108,15 @@ pub enum Action {
     CrossPane(Side),
     /// Jump straight to a named pane.
     Focus(Pane),
+    /// Put the cursor where the pointer is: a pane, and a row of it when the
+    /// pointer was on one. `None` for a click that named a pane but no row --
+    /// its border, its header, the blank under a short list -- which still says
+    /// "work here" and should not move a cursor that is already somewhere.
+    Point(Pane, Option<usize>),
+    /// Turn the wheel over a pane. Not `MoveCursor`, which crosses into the
+    /// neighbouring pane at an edge: a wheel that jumped panes would scroll one
+    /// list and continue into another, which is not what turning it means.
+    Wheel(Pane, Direction),
     ToggleCopy,
     Edit,
     Quit,
@@ -123,6 +135,8 @@ impl Action {
             // first of them would say "files" over a key that also goes to two
             // other places.
             Self::Focus(_) => "pane",
+            Self::Point(..) => "point",
+            Self::Wheel(..) => "scroll",
             Self::ToggleCopy => "copy",
             Self::Edit => "edit",
             Self::Quit => "quit",
@@ -148,7 +162,10 @@ impl Action {
             Self::Focus(Pane::Files) => Some(Self::Focus(Pane::Tracks)),
             Self::Focus(Pane::Tracks) => Some(Self::Focus(Pane::Files)),
             Self::Focus(Pane::Properties) => None,
-            Self::ToggleCopy | Self::Edit | Self::Quit => None,
+            Self::Wheel(pane, d) => Some(Self::Wheel(pane, flip(d))),
+            // A click has no opposite, and neither of these appears in the hint
+            // bar: the pointer is its own affordance.
+            Self::Point(..) | Self::ToggleCopy | Self::Edit | Self::Quit => None,
         }
     }
 }
@@ -314,36 +331,131 @@ impl App {
             // scroll it. Only once it has no more to show does up leave -- into
             // the files, which is the pane above it on screen. Down at the bottom
             // is the bottom of the screen, so it is a dead end.
-            (Focus::Properties, Direction::Up) if self.properties_scroll > 0 => Some(Movement::Scroll(direction)),
+            (Focus::Properties, Direction::Up) if self.properties_scroll > 0 => Some(Movement::Scroll(direction, 1)),
             (Focus::Properties, Direction::Up) => {
-                (!self.state.files.is_empty()).then(|| Movement::To(Focus::Files, self.state.files.len() - 1))
+                (!self.state.files.is_empty()).then(|| Movement::To { focus: Focus::Files, index: self.state.files.len() - 1, take_focus: true })
             }
             (Focus::Properties, Direction::Down) => {
-                (self.properties_scroll < self.properties_limit()).then_some(Movement::Scroll(direction))
+                (self.properties_scroll < self.properties_limit()).then_some(Movement::Scroll(direction, 1))
             }
 
             // Up from the first track crosses into the files, landing on the
             // nearest row -- the last one.
             (Focus::Tracks, Direction::Up) if self.track_cursor == 0 => {
-                (!self.state.files.is_empty()).then(|| Movement::To(Focus::Files, self.state.files.len() - 1))
+                (!self.state.files.is_empty()).then(|| Movement::To { focus: Focus::Files, index: self.state.files.len() - 1, take_focus: true })
             }
-            (Focus::Tracks, Direction::Up) => Some(Movement::To(Focus::Tracks, self.track_cursor - 1)),
+            (Focus::Tracks, Direction::Up) => Some(Movement::To { focus: Focus::Tracks, index: self.track_cursor - 1, take_focus: true }),
 
             (Focus::Tracks, Direction::Down) => (self.track_cursor + 1 < self.state.tracks.len())
-                .then(|| Movement::To(Focus::Tracks, self.track_cursor + 1)),
+                .then(|| Movement::To { focus: Focus::Tracks, index: self.track_cursor + 1, take_focus: true }),
 
             // Down from the last file crosses into whichever lower pane the
             // cursor was last in, landing on the first row of the table.
             (Focus::Files, Direction::Down) if self.file_cursor + 1 >= self.state.files.len() => {
                 (!self.state.tracks.is_empty()).then_some(match self.column {
-                    Side::Left => Movement::To(Focus::Tracks, 0),
-                    Side::Right => Movement::To(Focus::Properties, 0),
+                    Side::Left => Movement::To { focus: Focus::Tracks, index: 0, take_focus: true },
+                    Side::Right => Movement::To { focus: Focus::Properties, index: 0, take_focus: true },
                 })
             }
-            (Focus::Files, Direction::Down) => Some(Movement::To(Focus::Files, self.file_cursor + 1)),
+            (Focus::Files, Direction::Down) => Some(Movement::To { focus: Focus::Files, index: self.file_cursor + 1, take_focus: true }),
 
             (Focus::Files, Direction::Up) => {
-                (self.file_cursor > 0).then(|| Movement::To(Focus::Files, self.file_cursor - 1))
+                (self.file_cursor > 0).then(|| Movement::To { focus: Focus::Files, index: self.file_cursor - 1, take_focus: true })
+            }
+        }
+    }
+
+    /// Rows the wheel moves in one notch. Three is the convention nearly every
+    /// terminal application uses, and one is unusably slow on a long list.
+    const WHEEL: usize = 3;
+
+    /// What a click resolves to, or nothing when it would change nothing.
+    ///
+    /// A row the list does not have -- the blank under a short list, the header,
+    /// a border -- keeps the cursor where it is and only changes pane. That is
+    /// why the row is an Option rather than a number to clamp: "no row" and "row
+    /// nine of a five-row list" are the same intention, and neither should drag
+    /// the cursor to the end of the list.
+    fn pointing(&self, pane: Pane, row: Option<usize>) -> Option<Movement> {
+        if !self.has_content(pane) {
+            return None;
+        }
+
+        let index = match pane {
+            Pane::Files => row.filter(|&row| row < self.state.files.len()).unwrap_or(self.file_cursor),
+            Pane::Tracks => row.filter(|&row| row < self.state.tracks.len()).unwrap_or(self.track_cursor),
+            Pane::Properties => 0,
+        };
+
+        let unmoved = self.focus == pane.focus()
+            && match pane {
+                Pane::Files => index == self.file_cursor,
+                Pane::Tracks => index == self.track_cursor,
+                Pane::Properties => true,
+            };
+
+        (!unmoved).then_some(Movement::To { focus: pane.focus(), index, take_focus: true })
+    }
+
+    /// What a notch of the wheel over `pane` resolves to.
+    ///
+    /// It does not change focus. Turning the wheel over a pane is a statement
+    /// about that pane's contents, not about where you are working -- and each
+    /// pane keeps its own cursor, so scrolling one does not disturb the other.
+    fn wheeling(&self, pane: Pane, direction: Direction) -> Option<Movement> {
+        let step = |cursor: usize, len: usize| -> Option<usize> {
+            let target = match direction {
+                Direction::Up => cursor.saturating_sub(Self::WHEEL),
+                Direction::Down => (cursor + Self::WHEEL).min(len.saturating_sub(1)),
+            };
+            (target != cursor).then_some(target)
+        };
+
+        match pane {
+            Pane::Files => step(self.file_cursor, self.state.files.len())
+                .map(|index| Movement::To { focus: Focus::Files, index, take_focus: false }),
+            Pane::Tracks => step(self.track_cursor, self.state.tracks.len())
+                .map(|index| Movement::To { focus: Focus::Tracks, index, take_focus: false }),
+            // The one pane with a viewport rather than a cursor.
+            Pane::Properties => {
+                let room = match direction {
+                    Direction::Up => self.properties_scroll > 0,
+                    Direction::Down => self.properties_scroll < self.properties_limit(),
+                };
+                room.then_some(Movement::Scroll(direction, Self::WHEEL))
+            }
+        }
+    }
+
+    /// Carries out a movement. The one place a cursor or a scroll position
+    /// changes, so an arrow, a click and the wheel cannot drift apart.
+    fn apply(&mut self, movement: Movement) {
+        match movement {
+            Movement::Scroll(Direction::Up, lines) => {
+                self.properties_scroll = self.properties_scroll.saturating_sub(lines);
+            }
+            Movement::Scroll(Direction::Down, lines) => {
+                self.properties_scroll = (self.properties_scroll + lines).min(self.properties_limit());
+            }
+            Movement::To { focus, index, take_focus } => {
+                if take_focus {
+                    self.focus = focus;
+                }
+                // A different track means different text in the pane, and a
+                // scroll position measured against the old one is meaningless
+                // against the new. Only a different track, though: clicking into
+                // a pane you have scrolled, or moving about the file list, does
+                // not change what the pane is describing, and throwing the
+                // scroll away there would undo the reader's own scrolling.
+                if focus == Focus::Tracks && index != self.track_cursor {
+                    self.properties_scroll = 0;
+                }
+
+                match focus {
+                    Focus::Tracks => self.track_cursor = index,
+                    Focus::Files => self.file_cursor = index,
+                    Focus::Properties => {}
+                }
             }
         }
     }
@@ -385,6 +497,19 @@ impl App {
             }
 
             Action::MoveCursor(direction) => match self.movement(direction) {
+                Some(_) => Effect::Local,
+                None => Effect::Nothing,
+            },
+
+            // The pointer's two, worked out by the same functions that carry
+            // them out -- so a click the hint bar would call unavailable is a
+            // click that does nothing, by construction.
+            Action::Point(pane, row) => match self.pointing(pane, row) {
+                Some(_) => Effect::Local,
+                None => Effect::Nothing,
+            },
+
+            Action::Wheel(pane, direction) => match self.wheeling(pane, direction) {
                 Some(_) => Effect::Local,
                 None => Effect::Nothing,
             },
@@ -442,28 +567,23 @@ impl App {
 
             Effect::Local => {
                 match action {
-                    Action::MoveCursor(direction) => match self.movement(direction) {
-                        Some(Movement::Scroll(Direction::Up)) => {
-                            self.properties_scroll = self.properties_scroll.saturating_sub(1);
+                    Action::MoveCursor(direction) => {
+                        if let Some(movement) = self.movement(direction) {
+                            self.apply(movement);
                         }
-                        Some(Movement::Scroll(Direction::Down)) => {
-                            self.properties_scroll = (self.properties_scroll + 1).min(self.properties_limit());
-                        }
-                        Some(Movement::To(focus, index)) => {
-                            self.focus = focus;
-                            // A different track means different text in the
-                            // pane, and a scroll position measured against the
-                            // old one is meaningless against the new.
-                            self.properties_scroll = 0;
+                    }
 
-                            match focus {
-                                Focus::Tracks => self.track_cursor = index,
-                                Focus::Files => self.file_cursor = index,
-                                Focus::Properties => {}
-                            }
+                    Action::Point(pane, row) => {
+                        if let Some(movement) = self.pointing(pane, row) {
+                            self.apply(movement);
                         }
-                        None => {}
-                    },
+                    }
+
+                    Action::Wheel(pane, direction) => {
+                        if let Some(movement) = self.wheeling(pane, direction) {
+                            self.apply(movement);
+                        }
+                    }
 
                     Action::CyclePane(direction) => {
                         if let Some(pane) = self.next_pane(direction) {
@@ -704,6 +824,74 @@ mod tests {
 
         app.act(Action::MoveCursor(Direction::Up));
         assert_eq!(app.focus, Focus::Files, "only then does up leave the pane");
+    }
+
+    #[test]
+    fn a_click_puts_the_cursor_where_it_landed() {
+        let mut app = app_with(2, &["video", "audio", "subtitles"]);
+
+        app.act(Action::Point(Pane::Tracks, Some(2)));
+        assert_eq!((app.focus, app.track_cursor), (Focus::Tracks, 2));
+
+        app.act(Action::Point(Pane::Files, Some(1)));
+        assert_eq!((app.focus, app.file_cursor), (Focus::Files, 1));
+        assert_eq!(app.track_cursor, 2, "the other pane keeps its own cursor");
+
+        // A pane named without a row -- its border, its header, the blank under
+        // a short list -- says "work here" and leaves the cursor alone.
+        app.act(Action::Point(Pane::Tracks, None));
+        assert_eq!((app.focus, app.track_cursor), (Focus::Tracks, 2));
+
+        // And a row the list does not have is the same thing, rather than a
+        // click that drags the cursor to the end.
+        app.act(Action::Point(Pane::Tracks, Some(99)));
+        assert_eq!(app.track_cursor, 2);
+
+        // Clicking where the cursor already is changes nothing, so the hint bar
+        // and the click agree about it.
+        assert_eq!(app.effect_of(Action::Point(Pane::Tracks, Some(2))), Effect::Nothing);
+    }
+
+    #[test]
+    fn the_wheel_scrolls_a_pane_without_leaving_it() {
+        // Three rows a notch, and no crossing at the edge: a wheel that jumped
+        // panes would scroll one list and continue into another.
+        let mut app = app_with(2, &["video", "audio", "subtitles", "chapters", "tags"]);
+
+        app.act(Action::Wheel(Pane::Tracks, Direction::Down));
+        assert_eq!(app.track_cursor, 3);
+
+        app.act(Action::Wheel(Pane::Tracks, Direction::Down));
+        assert_eq!(app.track_cursor, 4, "and it stops at the last row rather than overshooting");
+
+        app.act(Action::Wheel(Pane::Tracks, Direction::Up));
+        app.act(Action::Wheel(Pane::Tracks, Direction::Up));
+        assert_eq!((app.focus, app.track_cursor), (Focus::Tracks, 0), "the top is where it stops");
+        assert_eq!(app.effect_of(Action::Wheel(Pane::Tracks, Direction::Up)), Effect::Nothing);
+
+        // Over another pane it moves that pane's cursor and leaves the focus
+        // alone: turning the wheel is a statement about what you are looking at,
+        // not about where you are working.
+        app.act(Action::Wheel(Pane::Files, Direction::Down));
+        assert_eq!((app.focus, app.file_cursor), (Focus::Tracks, 1));
+    }
+
+    #[test]
+    fn the_wheel_over_the_properties_pane_scrolls_its_text() {
+        let mut app = app_with(1, &["video"]);
+        app.set_viewport(4, 4, 3, 20);
+
+        app.act(Action::Wheel(Pane::Properties, Direction::Down));
+        assert_eq!((app.focus, app.properties_scroll), (Focus::Tracks, 3), "three lines, and the focus stays put");
+
+        app.act(Action::Wheel(Pane::Properties, Direction::Up));
+        assert_eq!(app.properties_scroll, 0);
+
+        // Clicking into it keeps what was scrolled: the pane is describing the
+        // same track, and throwing the position away would undo the reader.
+        app.act(Action::Wheel(Pane::Properties, Direction::Down));
+        app.act(Action::Point(Pane::Properties, None));
+        assert_eq!((app.focus, app.properties_scroll), (Focus::Properties, 3));
     }
 
     #[test]

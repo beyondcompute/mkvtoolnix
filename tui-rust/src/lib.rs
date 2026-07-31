@@ -11,6 +11,7 @@ pub mod core;
 pub mod keys;
 pub mod layout;
 pub mod model;
+pub mod mouse;
 pub mod preview;
 pub mod theme;
 pub mod ui;

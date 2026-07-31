@@ -5,7 +5,7 @@
 //! rather than a pretty shell over nothing -- the state on screen comes from the
 //! core, through the protocol, with no merge logic on this side.
 
-use mtx_tui::{app, core, keys, layout, model, preview, theme, ui};
+use mtx_tui::{app, core, keys, layout, model, mouse, preview, theme, ui};
 
 use std::path::{Path, PathBuf};
 
@@ -384,11 +384,12 @@ fn report_keys() -> Result<(), String> {
 /// Takes over the terminal and runs until quit.
 fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: bool) -> Result<(), String> {
     use crossterm::event::{self, Event};
+    use crossterm::event::{DisableMouseCapture, EnableMouseCapture, MouseButton, MouseEventKind};
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
     use ratatui::backend::CrosstermBackend;
     use ratatui::Terminal;
 
-    use app::{App, Request};
+    use app::{Action, App, Direction, Request};
 
     // Restore the terminal before printing anything, however we leave -- a panic
     // inside draw() while in raw mode otherwise leaves the shell unusable, and
@@ -396,7 +397,7 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = disable_raw_mode();
-        let _ = crossterm::execute!(std::io::stdout(), LeaveAlternateScreen);
+        let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
         previous_hook(info);
     }));
 
@@ -405,6 +406,17 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
     request_unambiguous_keys();
     let mut out = std::io::stdout();
     crossterm::execute!(out, EnterAlternateScreen).map_err(|e| e.to_string())?;
+    // Reported as escape sequences on the same stream as the keys; there is no
+    // pointer for an application to own, so this is the whole of "mouse
+    // support". It costs the terminal's own click-drag selection, which is why
+    // every terminal lets you hold shift to bypass an application that has asked
+    // for the mouse -- and why asking for it is a choice rather than a default
+    // in the first place.
+    //
+    // Failure is not fatal: over a connection that does not carry mouse
+    // reporting the keyboard still works, and refusing to start would be a
+    // strange way to say so.
+    let _ = crossterm::execute!(out, EnableMouseCapture);
 
     let mut terminal = Terminal::new(CrosstermBackend::new(out)).map_err(|e| e.to_string())?;
     let keymap = keys::default_keymap();
@@ -520,14 +532,37 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
 
         drain_notifications(&mut client, &mut application);
 
-        let Event::Key(key) = event else { continue };
-        // Some terminals report releases and repeats too; acting on a release
-        // would double every keystroke.
-        if key.kind != crossterm::event::KeyEventKind::Press {
-            continue;
-        }
+        let action = match event {
+            Event::Key(key) => {
+                // Some terminals report releases and repeats too; acting on a
+                // release would double every keystroke.
+                if key.kind != crossterm::event::KeyEventKind::Press {
+                    continue;
+                }
+                keys::action_for(&keymap, key)
+            }
 
-        let Some(action) = keys::action_for(&keymap, key) else { continue };
+            // The pointer's geometry is worked out against the same split and
+            // the same column widths the renderer used, so a click cannot land
+            // on a row the screen does not show there.
+            Event::Mouse(mouse) => {
+                let offsets = mouse::Offsets { tracks: application.track_scroll, files: application.file_scroll };
+                let landed = mouse::hit(&settings, terminal.get_frame().area(), offsets, mouse.column, mouse.row);
+
+                match (mouse.kind, landed) {
+                    (MouseEventKind::Down(MouseButton::Left), Some(landed)) => {
+                        Some(Action::Point(landed.pane, landed.row))
+                    }
+                    (MouseEventKind::ScrollUp, Some(landed)) => Some(Action::Wheel(landed.pane, Direction::Up)),
+                    (MouseEventKind::ScrollDown, Some(landed)) => Some(Action::Wheel(landed.pane, Direction::Down)),
+                    _ => None,
+                }
+            }
+
+            _ => None,
+        };
+
+        let Some(action) = action else { continue };
 
         // Silently, because the hint bar already dims what is unavailable. A
         // banner for every arrow press at the end of a list is noise about
@@ -576,7 +611,7 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
 
     release_unambiguous_keys();
     disable_raw_mode().map_err(|e| e.to_string())?;
-    crossterm::execute!(terminal.backend_mut(), LeaveAlternateScreen).map_err(|e| e.to_string())?;
+    crossterm::execute!(terminal.backend_mut(), DisableMouseCapture, LeaveAlternateScreen).map_err(|e| e.to_string())?;
     client.shutdown();
 
     outcome
