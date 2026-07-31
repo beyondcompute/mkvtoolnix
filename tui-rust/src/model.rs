@@ -114,6 +114,24 @@ impl State {
         (self.tracks.len() - tags, tags)
     }
 
+    /// What a row *is*, decided once.
+    ///
+    /// Every bug in this pane and this table came from deciding it again at each
+    /// site, from `entries.is_some()` or a string compare: chapters were told
+    /// about tags because they carry a count; the global-tags row was dropped
+    /// from one arrangement and left out of "drop all tags" in another; a count
+    /// was labelled Codec. Those sites match on this now, exhaustively, so the
+    /// compiler answers "did you handle chapters?" instead of a reader.
+    pub fn classify<'a>(&'a self, track: &'a Track) -> RowKind<'a> {
+        match track.kind.as_str() {
+            "tags" => RowKind::TrackTags { owner: self.tagged_track(track) },
+            "global-tags" => RowKind::GlobalTags,
+            "chapters" => RowKind::Chapters,
+            "attachment" => RowKind::Attachment,
+            _ => RowKind::Stream,
+        }
+    }
+
     /// The tags row describing a track, if the file has one.
     ///
     /// The inverse of `tagged_track`. What it finds is one bit -- mkvmerge
@@ -132,6 +150,26 @@ impl State {
         let id = track.file.as_deref()?;
         self.files.iter().find(|file| file.id == id)
     }
+}
+
+/// What identification reported a row as.
+///
+/// mkvmerge sends four different things in one list -- streams, a chapters
+/// entry, tags per track, tags for the segment -- and the JSON tells them apart
+/// by a string. This is that string, read once, with the tags row's owner
+/// already found because every caller that cares wanted it.
+#[derive(Debug, Clone, Copy)]
+pub enum RowKind<'a> {
+    /// Something the file plays: video, audio, subtitles, buttons.
+    Stream,
+    /// Tags describing one track, whose contents live on that track.
+    TrackTags { owner: Option<&'a Track> },
+    /// Tags describing the segment. No owner, and identification reports only
+    /// how many there are.
+    GlobalTags,
+    /// The file's chapters. Carries a count, and is not tags.
+    Chapters,
+    Attachment,
 }
 
 #[allow(dead_code)]
@@ -1071,6 +1109,29 @@ mod tests {
         for kind in ["video", "audio", "buttons", "chapters", "tags", "global-tags"] {
             assert_eq!(of(kind), kind, "{kind} is left alone");
         }
+    }
+
+    #[test]
+    fn every_kind_of_row_classifies_as_itself() {
+        // The distinctions that were re-derived at each site, pinned in one
+        // place: chapters carry a count and are not tags; global tags are tags
+        // with no owner; a track tags row knows the track it is about.
+        let state = state_from(
+            r#"{"global":{},"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[
+                 {"id":"t0","type":"video","file":"f0","trackId":0,"properties":{}},
+                 {"id":"c0","type":"chapters","file":"f0","entries":12,"properties":{}},
+                 {"id":"g0","type":"global-tags","file":"f0","entries":4,"properties":{}},
+                 {"id":"x0","type":"tags","file":"f0","trackId":0,"entries":2,"properties":{}}]}"#,
+        );
+
+        assert!(matches!(state.classify(&state.tracks[0]), RowKind::Stream));
+        assert!(matches!(state.classify(&state.tracks[1]), RowKind::Chapters), "a count does not make it tags");
+        assert!(matches!(state.classify(&state.tracks[2]), RowKind::GlobalTags));
+
+        let RowKind::TrackTags { owner } = state.classify(&state.tracks[3]) else {
+            panic!("a tags row with a trackId is about that track");
+        };
+        assert_eq!(owner.expect("its owner").id, "t0");
     }
 
     #[test]

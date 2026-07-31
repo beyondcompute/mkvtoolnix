@@ -308,7 +308,14 @@ pub fn lines_for(
                     Span::styled(fit(&track.kind, value_width), theme.normal()),
                 ]));
             }
-            fact(&mut lines, "Codec", &track.codec_display());
+            // A count is not a codec. The table writes it in the codec column
+            // because it has one column and mkvtoolnix does the same; this pane
+            // has room for the right word, and "Codec: 12 entries" reads as a
+            // codec named "12 entries".
+            match track.entries {
+                Some(count) => fact(&mut lines, "Entries", &count.to_string()),
+                None => fact(&mut lines, "Codec", &track.codec_display()),
+            }
 
             // Only when there is more than one file. With a single file every
             // row came from it, so the answer is on the screen already and this
@@ -340,18 +347,31 @@ pub fn lines_for(
             // into that track's properties and reports only a count with the row
             // -- so it borrows them from the track it is about. Without this the
             // pane could say "4 entries" and never say what they were.
-            let owner = state.tagged_track(track);
+            // Exhaustive, so a fifth kind of row cannot quietly fall into
+            // whichever branch was written last.
+            let kind = state.classify(track);
+            let owner = match kind {
+                crate::model::RowKind::TrackTags { owner } => owner,
+                _ => None,
+            };
             if let Some(owner) = owner {
                 fact(&mut lines, "Tags for", &state.describe_track(owner));
             }
 
-            let tags = owner.unwrap_or(track).tags();
+            // Everything, on a tags row: this pane hides duration and bitrate on a
+            // *track* because it has just shown them as facts, and a tags row
+            // has no facts section -- so it was hiding things it never showed,
+            // and listing two under a count of three.
+            let tags = match owner {
+                Some(owner) => owner.all_tags(),
+                None => track.tags(),
+            };
             if !tags.is_empty() {
                 section(&mut lines, &mut headings, "Tags");
                 for (label, value) in &tags {
                     fact(&mut lines, label, value);
                 }
-            } else if track.is_tags_row() {
+            } else if matches!(kind, crate::model::RowKind::GlobalTags | crate::model::RowKind::TrackTags { .. }) {
                 // A tags row whose contents identification does not report --
                 // global tags, whose targets are the segment rather than a
                 // track, so there is no track to carry them. Saying so is the

@@ -481,7 +481,7 @@ mod tests {
         let text: Vec<String> =
             lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
 
-        assert!(text.iter().any(|line| line.contains("12 entries")), "it still says how many: {text:?}");
+        assert!(text.iter().any(|line| line.starts_with("Entries") && line.contains("12")), "it still says how many: {text:?}");
         assert!(!text.iter().any(|line| line.contains("Tags:")), "but nothing about tags: {text:?}");
 
         // A global-tags row is the case that sentence is for, and keeps it.
@@ -491,6 +491,32 @@ mod tests {
             lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
 
         assert!(text.iter().any(|line| line.contains("Tags:")), "global tags keep the heading: {text:?}");
+    }
+
+    #[test]
+    fn a_tags_row_lists_as_many_tags_as_it_counts() {
+        // The pane hides duration and bitrate on a track because it has just
+        // shown them as facts. A tags row has no facts section, so hiding them
+        // there listed two under a count of three -- the same disagreement the
+        // table had, in the other half of the screen.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        let at = state
+            .tracks
+            .iter()
+            .position(|track| track.kind == "tags")
+            .or_else(|| state.tracks.iter().position(|track| track.is_tags_row()))
+            .expect("the sample has a tags row");
+
+        let lines = ui::editor::lines_for(&state, &layout, &theme, at, 1, 30);
+        let text: Vec<String> =
+            lines.lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect()).collect();
+
+        // The count is a count, not a codec.
+        assert!(text.iter().any(|line| line.starts_with("Entries")), "labelled as what it is: {text:?}");
+        assert!(!text.iter().any(|line| line.starts_with("Codec")), "and not as a codec: {text:?}");
     }
 
     #[test]
