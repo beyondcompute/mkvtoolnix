@@ -80,8 +80,6 @@ pub struct Layout {
     pub editor_height: u16,
     /// Rows for the message log. 0 hides it.
     pub log_height: u16,
-    /// Rows for the tags sub-table, when the tags treatment is `Table`.
-    pub tags_height: u16,
     pub borders: BorderStyle,
     /// The track table's header. Deliberately not the same as the others: it is
     /// the surface you work in, it has the most columns, and a rule under it
@@ -118,10 +116,11 @@ pub enum TagsTreatment {
     Cell,
     /// Not in the table at all. The properties pane still lists a track's tags.
     Hidden,
-    /// Folded into the track *and* given a sub-table under the list, showing
-    /// the tags of whichever track the cursor is on -- name and value, which is
-    /// what a tag is and not what the track table's columns are for.
-    Table,
+    /// Folded into the track *and* listed in full underneath, as a second table
+    /// inside the same pane: its own columns, its own header, one shared scroll.
+    /// A tag is a name and a value; the track table's columns are for tracks,
+    /// and one set of columns cannot mean both.
+    Stacked,
 }
 
 impl TagsTreatment {
@@ -135,7 +134,7 @@ impl TagsTreatment {
 
     /// Whether a track carries a tags cell of its own.
     pub fn in_a_cell(self) -> bool {
-        matches!(self, Self::Cell | Self::Table)
+        matches!(self, Self::Cell | Self::Stacked)
     }
 }
 
@@ -393,7 +392,6 @@ impl Default for Layout {
             // so every existing test and golden frame keeps describing what the
             // application actually does.
             tags: TagsTreatment::Rows,
-            tags_height: 6,
         }
     }
 }
@@ -404,8 +402,6 @@ impl Default for Layout {
 pub struct Panes {
     pub files: Option<Rect>,
     pub tracks: Rect,
-    /// The tags sub-table, under the track list, when the treatment asks for it.
-    pub tags: Option<Rect>,
     pub editor: Option<Rect>,
     pub log: Option<Rect>,
     pub status: Rect,
@@ -442,14 +438,6 @@ impl Layout {
         let files = self.take_from_top(&mut remaining, self.files_height, MINIMUM_TRACKS_HEIGHT);
         let log = self.take_from_bottom(&mut remaining, self.log_height, MINIMUM_TRACKS_HEIGHT);
 
-        // Before the editor is placed, so a narrow terminal drops the editor to
-        // the bottom around it rather than through it.
-        let tags = if self.tags == TagsTreatment::Table {
-            self.take_from_bottom(&mut remaining, self.tags_height, MINIMUM_TRACKS_HEIGHT)
-        } else {
-            None
-        };
-
         let (tracks, editor) = match self.editor_position {
             EditorPosition::Hidden => (remaining, None),
 
@@ -478,7 +466,7 @@ impl Layout {
             }
         };
 
-        Panes { files, tracks, tags, editor, log, status }
+        Panes { files, tracks, editor, log, status }
     }
 
     /// How many rows the editor may take when it sits *below* the table rather

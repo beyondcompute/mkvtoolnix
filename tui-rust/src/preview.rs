@@ -187,11 +187,20 @@ pub fn gallery(state: &State, width: u16, height: u16, cursor: usize) -> String 
         (TagsTreatment::Rows, "rows — as mkvmerge reports them, peers of the tracks"),
         (TagsTreatment::Cell, "cell — folded into the track they describe"),
         (TagsTreatment::Hidden, "hidden — only in the properties pane"),
-        (TagsTreatment::Table, "table — a count on the track, and a sub-table for the cursor's tags"),
+        (TagsTreatment::Stacked, "stacked — a count on the track, and a second table under the list"),
     ] {
         let layout = Layout { tags: treatment, ..Layout::default() };
         out.push(format!("\n════ {treatment:?}: {what} ════\n"));
-        out.push(render_state(state, &layout, width, height, cursor));
+        // Scrolled to keep the cursor in view, the way the application would.
+        // Rendering every variant from row zero would show the top of the list
+        // four times and never the part being judged.
+        let rows = height.saturating_sub(9) as usize;
+        let offset = cursor.saturating_sub(rows / 2);
+        let buffer = render_scrolled(state, &layout, width, height, cursor, offset);
+        let text: Vec<String> = (0..buffer.area.height)
+            .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>().trim_end().to_owned())
+            .collect();
+        out.push(text.join("\n"));
     }
 
     out.join("\n")

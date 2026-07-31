@@ -153,6 +153,11 @@ POINTER
     stop moving the cursor.
 
 
+[ ] The properties pane could expand when focused. Navigating into it is a
+    statement that you want to read it, and it is the narrowest pane on screen
+    while holding the longest values. Raised while designing the tags table.
+
+
 UNDECIDED
 ---------
 

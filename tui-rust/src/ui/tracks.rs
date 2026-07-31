@@ -18,85 +18,18 @@ use super::{colour_for_kind, elide_start, fit, inner, titled_block, Focus, View}
 const HELD: &str = "↕";
 const HELD_END: char = '↕';
 
-fn tick(on: bool) -> String {
-    if on { "✓".to_owned() } else { String::new() }
-}
-
-pub fn render(frame: &mut Frame, area: Rect, view: &View) {
-    let focused = view.focus == Focus::Tracks;
-    let body = inner(view.layout, area);
-
-    // Which rows the table lists at all. A tags row is a bit belonging to a
-    // track, so under any treatment but `Rows` it is drawn on that track instead
-    // of beside it.
-    let listed: Vec<&crate::model::Track> = view
-        .state
-        .tracks
-        .iter()
-        .filter(|track| view.layout.tags.as_rows() || track.kind != "tags")
-        .collect();
-
-    let total = listed.len();
-    let rows = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
-    let offset = view.track_offset.min(total.saturating_sub(rows));
-
-    let (real, tags) = view.state.census();
-    let block = titled_block(view.layout, view.theme, super::tracks_title(view.theme, real, tags), focused);
-
-    // Which columns fit is decided by the layout, not here: dropping the codec
-    // at 60 columns is a layout decision and belongs with the other ones.
-    let shown = view.layout.columns_for(body.width);
-
-    let mut lines: Vec<Line> = Vec::new();
-
-    // A caption row. Without it the glyph columns are a puzzle -- "D" and "F"
-    // mean nothing until something names them, and the detail column looks like
-    // stray text rather than a field.
-    let spinning_size = if view.measuring.is_empty() {
-        "size".to_owned()
-    } else {
-        format!("size {}", super::spinner_frame(view.elapsed_ms))
-    };
-
-    let header: Vec<String> = shown
-        .iter()
-        .map(|(column, width)| {
-            let title = match column {
-                Column::Grip => "",
-                Column::Copy => "cp",
-                Column::Glyph => "",
-                Column::Kind => "type",
-                Column::Codec => "codec",
-                Column::Language => "lang",
-                Column::Default => "def",
-                Column::Forced => "force",
-                Column::Enabled => "enabled",
-                Column::Detail => "detail",
-                // "#" rather than "tags": the column is a count, and three
-                // columns is all a count needs until a file has a thousand tags
-                // on one track.
-                Column::Tags => "#",
-                // The spinner rides the size caption, because sizes are what a
-                // scan is filling in. One in the header rather than one per
-                // row: the scan is per file, the column is what it produces,
-                // and a spinner beside fifty rows is one fact fifty times.
-                Column::Size => spinning_size.as_str(),
-                Column::Name => "name",
-            };
-            fit(title, *width as usize)
-        })
-        .collect();
-
-    // One colour, whichever style is in force: an underline takes the colour of
-    // the text it sits under, so a header in two colours gives a line in two
-    // colours. The editable/read-only distinction is carried by the cells,
-    // where it is greyed -- saying it in the header too was a second copy of
-    // the same signal.
-    lines.extend(super::header_lines(view.layout.tracks_header, view.theme, header.join(" "), body.width));
-
-    for (index, track) in listed.iter().copied().enumerate().skip(offset).take(rows) {
+/// The captions of the track table, joined and ready to draw.
+///
+/// Extracted so the stacked treatment draws exactly the same header as the
+/// ordinary one -- a variant that differs by accident is a variant that cannot
+/// be compared with anything.
+/// One row of the track table, drawn cell by cell.
+///
+/// Extracted so the stacked treatment renders track rows through exactly this
+/// code. A variant that differs from the default by accident cannot be compared
+/// with it, and the whole point of having variants is the comparison.
+pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)], view: &View, cursor: bool, dragging: bool) -> Line<'a> {
         let selected = view.selected.contains(&track.id);
-        let cursor = index == view.track_cursor;
         let reorderable = track.has_a_place_in_the_order();
 
         // An appended track is indented, so the tree is visible without a
@@ -173,7 +106,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // because a column reserved for a state that exists only while a button
         // is held would be blank every other moment.
         let mut cells = cells;
-        if cursor && view.dragging {
+        if cursor && dragging {
             if let Some(position) = shown.iter().position(|(column, _)| *column == Column::Grip) {
                 cells[position] = fit(HELD, shown[position].1 as usize);
             }
@@ -200,7 +133,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // focus is elsewhere -- a band rather than a full reverse -- because two
         // cursors at full strength are two answers to "where am I".
         if cursor {
-            row = row.bg(if focused { view.theme.cursor_focused } else { view.theme.cursor_idle });
+            row = row.bg(if view.focus == Focus::Tracks { view.theme.cursor_focused } else { view.theme.cursor_idle });
         }
 
         // The type column carries its own colour, so a mixed list can be scanned
@@ -250,7 +183,111 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 spans.push(Span::styled(" ", row));
             }
         }
-        lines.push(Line::from(spans));
+    Line::from(spans)
+}
+
+pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> String {
+    let spinning_size = if view.measuring.is_empty() {
+        "size".to_owned()
+    } else {
+        format!("size {}", super::spinner_frame(view.elapsed_ms))
+    };
+
+    let header: Vec<String> = shown
+        .iter()
+        .map(|(column, width)| {
+            let title = match column {
+                Column::Grip => "",
+                Column::Copy => "cp",
+                Column::Glyph => "",
+                Column::Kind => "type",
+                Column::Codec => "codec",
+                Column::Language => "lang",
+                Column::Default => "def",
+                Column::Forced => "force",
+                Column::Enabled => "enabled",
+                Column::Detail => "detail",
+                // "#" rather than "tags": the column is a count, and three
+                // columns is all a count needs until a file has a thousand tags
+                // on one track.
+                Column::Tags => "#",
+                // The spinner rides the size caption, because sizes are what a
+                // scan is filling in. One in the header rather than one per
+                // row: the scan is per file, the column is what it produces,
+                // and a spinner beside fifty rows is one fact fifty times.
+                Column::Size => spinning_size.as_str(),
+                Column::Name => "name",
+            };
+            fit(title, *width as usize)
+        })
+        .collect();
+
+    header.join(" ")
+}
+
+pub(super) fn tick(on: bool) -> String {
+    if on { "✓".to_owned() } else { String::new() }
+}
+
+/// The two tables stacked in one pane, sharing one scroll.
+///
+/// A separate path from `render`, deliberately: this is a design being tried,
+/// and keeping it out of the default path means the existing tests and goldens
+/// still describe what the application does. If it wins, the two paths merge.
+///
+/// The tags table's header is not decoration -- it carries the tick that keeps
+/// or drops every tag at once, which is the operation mkvmerge itself has a flag
+/// for (`--no-track-tags`). That is why it becomes sticky when the section
+/// scrolls past the top: a control you can scroll away from is a control you
+/// cannot use.
+mod stacked;
+
+pub fn render(frame: &mut Frame, area: Rect, view: &View) {
+    if view.layout.tags == crate::layout::TagsTreatment::Stacked {
+        return stacked::render(frame, area, view);
+    }
+
+
+    let focused = view.focus == Focus::Tracks;
+    let body = inner(view.layout, area);
+
+    // Which rows the table lists at all. A tags row is a bit belonging to a
+    // track, so under any treatment but `Rows` it is drawn on that track instead
+    // of beside it.
+    let listed: Vec<&crate::model::Track> = view
+        .state
+        .tracks
+        .iter()
+        .filter(|track| view.layout.tags.as_rows() || track.kind != "tags")
+        .collect();
+
+    let total = listed.len();
+    let rows = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
+    let offset = view.track_offset.min(total.saturating_sub(rows));
+
+    let (real, tags) = view.state.census();
+    let block = titled_block(view.layout, view.theme, super::tracks_title(view.theme, real, tags), focused);
+
+    // Which columns fit is decided by the layout, not here: dropping the codec
+    // at 60 columns is a layout decision and belongs with the other ones.
+    let shown = view.layout.columns_for(body.width);
+
+    let mut lines: Vec<Line> = Vec::new();
+
+    // A caption row. Without it the glyph columns are a puzzle -- "D" and "F"
+    // mean nothing until something names them, and the detail column looks like
+    // stray text rather than a field.
+    let header = captions(&shown, view);
+
+    // One colour, whichever style is in force: an underline takes the colour of
+    // the text it sits under, so a header in two colours gives a line in two
+    // colours. The editable/read-only distinction is carried by the cells,
+    // where it is greyed -- saying it in the header too was a second copy of
+    // the same signal.
+    lines.extend(super::header_lines(view.layout.tracks_header, view.theme, header, body.width));
+
+    for (index, track) in listed.iter().copied().enumerate().skip(offset).take(rows) {
+        lines.push(row_for(track, &shown, view, index == view.track_cursor, view.dragging));
     }
 
     if lines.is_empty() {
