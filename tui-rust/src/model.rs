@@ -424,8 +424,16 @@ impl Track {
             facts.push(("Duration", tidy_duration(&duration)));
         }
 
-        if let Some(bps) = text("tag_bps").and_then(|v| v.parse::<u64>().ok()).or(self.measured_bitrate) {
-            facts.push(("Bitrate", human_bitrate(bps)));
+        // Only where it is a property of the stream. A subtitle track has a
+        // bitrate arithmetically -- bytes over duration, and ours are honest --
+        // but it is not a thing anyone chose, tunes, or compares: it is a few
+        // hundred bits per second that says nothing except that the film has
+        // dialogue in it. The stream size below carries what is worth knowing.
+        let carries_a_bitrate = matches!(self.kind.as_str(), "audio" | "video");
+        if carries_a_bitrate {
+            if let Some(bps) = text("tag_bps").and_then(|v| v.parse::<u64>().ok()).or(self.measured_bitrate) {
+                facts.push(("Bitrate", human_bitrate(bps)));
+            }
         }
 
         if let Some(bytes) = self.size_in_bytes() {
@@ -592,15 +600,11 @@ pub fn human_bytes(bytes: u64) -> String {
 }
 
 pub fn human_bitrate(bps: u64) -> String {
-    // Subtitles really do run at single-digit bits per second -- a track of 1739
-    // cues spread over two hours is 113 b/s -- so dividing by 1000 unconditionally
-    // reported every subtitle track as "0 kb/s", which reads as "we did not
-    // measure this" rather than as the true and rather small number it is.
-    //
-    // Only the bottom of the scale switches unit. kb/s stays the unit for
-    // everything above it, five digits and all, because that is how the rest of
-    // this field's world writes video bitrates -- and unlike bytes, these are
-    // decimal thousands, not 1024s.
+    // kb/s for everything a person would look at, five digits and all, because
+    // that is how this field writes video bitrates -- and unlike byte counts
+    // these are decimal thousands, not 1024s. The b/s branch is there so that a
+    // very small number stays a number: "0 kb/s" does not read as small, it
+    // reads as a measurement that failed.
     if bps < 1000 {
         format!("{bps} b/s")
     } else {
@@ -735,14 +739,20 @@ mod tests {
     }
 
     #[test]
-    fn a_subtitle_track_reports_its_real_bitrate_rather_than_zero() {
-        // Measured off a real file: 1739 cues over two hours. Reported in kb/s
-        // this rounded to "0 kb/s", which claims we found nothing.
-        let track = track_from(r#"{"id":"t0","type":"subtitles","properties":{"tag_bps":"113"}}"#);
-        assert!(track.facts().contains(&("Bitrate", "113 b/s".to_owned())), "got {:?}", track.facts());
+    fn a_subtitle_track_is_not_asked_about_its_bitrate() {
+        // 113 bits per second, measured off a real file: 1739 cues over two
+        // hours. Arithmetically true, and of no interest to anybody -- while the
+        // size it comes from is worth showing.
+        let subtitles = track_from(
+            r#"{"id":"t0","type":"subtitles","properties":{"tag_bps":"113","tag_number_of_bytes":"101825"}}"#,
+        );
+        let facts = subtitles.facts();
+        assert!(!facts.iter().any(|(label, _)| *label == "Bitrate"), "got {facts:?}");
+        assert!(facts.iter().any(|(label, _)| *label == "Stream size"), "got {facts:?}");
 
-        assert_eq!(human_bitrate(999), "999 b/s");
-        assert_eq!(human_bitrate(1000), "1 kb/s");
+        // Audio and video keep theirs, and a small one stays a number.
+        let audio = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_bps":"640"}}"#);
+        assert!(audio.facts().contains(&("Bitrate", "640 b/s".to_owned())), "got {:?}", audio.facts());
     }
 
     #[test]
