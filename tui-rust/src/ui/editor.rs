@@ -196,7 +196,14 @@ pub fn lines_for(
                 //
                 // Unbold for the same reason. The pane has one voice and this is
                 // part of it.
-                lines.push(Line::from(Span::styled(format!("{title}:"), Style::default().fg(theme.heading))));
+                lines.push(Line::from(vec![
+                    // One rule character in front, so the heading starts to the
+                    // left of the labels rather than in line with them: it names
+                    // what is under it, and a row that begins where the labels
+                    // begin reads as another label.
+                    Span::styled("─", theme.dim()),
+                    Span::styled(format!("{title}:"), Style::default().fg(theme.heading)),
+                ]));
             };
 
             // Every value at full strength, editable or not. The greying was
