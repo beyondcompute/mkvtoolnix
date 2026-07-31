@@ -238,10 +238,10 @@ pub fn lines_for(
                 // underline is another thing to keep in step -- both were tried
                 // and dropped.
                 lines.push(Line::from(vec![
-                    // One rule character, continuing the tee out of the border
-                    // and into the row, so the two read as one mark rather than
-                    // as a frame decoration that happens to be beside a word.
-                    Span::styled("─", theme.dim()),
+                    // A space, not a rule character. The tee is the mark; a
+                    // second one continuing it made a short line pointing at the
+                    // word, and the word does not need pointing at.
+                    Span::raw(" "),
                     Span::styled(format!("{title}:"), theme.dim()),
                 ]));
             };
