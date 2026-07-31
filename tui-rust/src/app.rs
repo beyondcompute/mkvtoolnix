@@ -482,13 +482,10 @@ impl App {
             (Focus::Tracks, Direction::Up) if self.track_cursor == 0 => {
                 (!self.state.files.is_empty()).then(|| Movement::To { focus: Focus::Files, index: self.state.files.len() - 1, take_focus: true })
             }
-            (Focus::Tracks, Direction::Up) => self
-                .stoppable(self.track_cursor - 1, Direction::Up)
-                .map(|index| Movement::To { focus: Focus::Tracks, index, take_focus: true }),
+            (Focus::Tracks, Direction::Up) => Some(Movement::To { focus: Focus::Tracks, index: self.track_cursor - 1, take_focus: true }),
 
-            (Focus::Tracks, Direction::Down) => self
-                .stoppable(self.track_cursor + 1, Direction::Down)
-                .map(|index| Movement::To { focus: Focus::Tracks, index, take_focus: true }),
+            (Focus::Tracks, Direction::Down) => (self.track_cursor + 1 < self.rows().len())
+                .then(|| Movement::To { focus: Focus::Tracks, index: self.track_cursor + 1, take_focus: true }),
 
             // Down from the last file crosses into whichever lower pane the
             // cursor was last in, landing on the first row of the table.
@@ -512,28 +509,6 @@ impl App {
     /// Rows the wheel moves in one notch. Three is the convention nearly every
     /// terminal application uses, and one is unusably slow on a long list.
     const WHEEL: usize = 3;
-
-    /// The next row in `direction` that the cursor may actually stop on.
-    ///
-    /// The tags captions are a header, not a row you visit: stopping there put a
-    /// step in the middle of the list where nothing was selected and the
-    /// properties pane had nothing to describe. It carries the keep-or-drop-all
-    /// tick, which `T` reaches from anywhere, so nothing is lost by moving past
-    /// it.
-    fn stoppable(&self, from: usize, direction: Direction) -> Option<usize> {
-        let rows = self.rows();
-        let mut at = from;
-
-        loop {
-            if rows.get(at)? != &Row::TagsCaptions {
-                return Some(at);
-            }
-            at = match direction {
-                Direction::Down => at.checked_add(1)?,
-                Direction::Up => at.checked_sub(1)?,
-            };
-        }
-    }
 
     /// What a click resolves to, or nothing when it would change nothing.
     ///
@@ -1104,11 +1079,10 @@ mod tests {
     }
 
     #[test]
-    fn the_arrows_step_over_the_captions_row() {
-        // It is a header, not a row you visit. Stopping there put a step in the
-        // middle of the list where nothing was selected and the properties pane
-        // had nothing to describe -- moving through the list should feel like
-        // one list.
+    fn the_captions_row_is_a_stop_whose_tick_is_the_one_that_drops_them_all() {
+        // It is a stop because the tick it carries has to be reachable the way
+        // every other tick is: move onto it, press space. Skipping it was tried
+        // and left no way to do that but a key you have to know.
         let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
         app.set_viewport(20, 4, 4, 0);
 
@@ -1118,15 +1092,15 @@ mod tests {
         for _ in 0..3 {
             app.act(Action::MoveCursor(Direction::Down));
         }
-        assert_eq!(app.track_cursor, 4, "three steps from the top lands past it, not on it");
-        assert!(app.current_track().is_some(), "and on something that can be described");
+        assert_eq!(app.track_cursor, captions, "three steps from the top lands on it");
+        assert!(app.current_track().is_none(), "and it is not a track");
 
-        // And back up, without catching on it either.
-        app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.track_cursor, 2);
+        // Space there means what the tick under the cursor means.
+        assert_eq!(app.effect_of(Action::ToggleCopy), app.effect_of(Action::ToggleAllTags));
+        assert!(matches!(app.effect_of(Action::ToggleCopy), Effect::Ask(Request::SetCopyMany { .. })));
 
-        // The tick it carries is still reachable, from anywhere, with T.
-        assert!(matches!(app.effect_of(Action::ToggleAllTags), Effect::Ask(Request::SetCopyMany { .. })));
+        // The actions that genuinely need a track still decline.
+        assert_eq!(app.effect_of(Action::ReorderTrack(Direction::Down)), Effect::Nothing);
     }
 
     #[test]

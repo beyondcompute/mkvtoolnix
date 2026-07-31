@@ -86,10 +86,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 // Underlined, which is safe here and not in the track table:
                 // an underline takes each span's colour, and this row is one
                 // span in one colour where that one is many.
-                Line::from(Span::styled(
-                    fit(&tags_captions(body.width, &tags, view), body.width as usize),
-                    view.theme.dim().add_modifier(Modifier::UNDERLINED),
-                ))
+                //
+                // And banded when the cursor is on it, like any other row. It is
+                // a stop -- its tick is how you keep or drop every tag -- and a
+                // stop that shows nothing when you reach it reads as a keypress
+                // that did nothing, followed by one that moved two rows.
+                let mut style = view.theme.dim().add_modifier(Modifier::UNDERLINED);
+                if cursor {
+                    style = style.bg(if focused { view.theme.cursor_focused } else { view.theme.cursor_idle });
+                }
+                Line::from(Span::styled(fit(&tags_captions(body.width, &tags, view), body.width as usize), style))
             }
         };
 

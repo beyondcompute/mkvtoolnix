@@ -412,6 +412,35 @@ mod tests {
     }
 
     #[test]
+    fn the_captions_row_shows_the_cursor_when_it_is_on_it() {
+        // A stop that draws nothing when you reach it reads as a keypress that
+        // did nothing, and then as one that moved two rows. Text goldens cannot
+        // see a band, so it is asserted against the buffer.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        let rows = crate::app::rows_of(&state, layout.tags);
+        let captions = rows.iter().position(|row| *row == crate::app::Row::TagsCaptions).expect("a captions row");
+
+        let buffer = render_scrolled(&state, &layout, 130, 30, captions, 0);
+        let banded = (0..buffer.area.height)
+            .filter(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].style().bg == Some(theme.cursor_focused)))
+            .count();
+
+        assert_eq!(banded, 1, "exactly one row wears the cursor");
+
+        let text: Vec<String> = (0..buffer.area.height)
+            .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+            .collect();
+        let on = (0..buffer.area.height)
+            .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].style().bg == Some(theme.cursor_focused)))
+            .expect("the banded row");
+
+        assert!(text[on as usize].contains("for track"), "and it is the captions row: {}", text[on as usize]);
+    }
+
+    #[test]
     fn a_held_row_is_marked_at_both_ends() {
         // At both, because the row is wide: a single mark at the left is easy to
         // lose while looking at the name on the right. The right-hand one
