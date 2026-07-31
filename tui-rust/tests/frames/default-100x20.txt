@@ -17,4 +17,4 @@
 │  ✓   ⌗ global-ta… 3 entries                                        ││                            │
 │  ✓   ⌗ global-ta… 1 entry                                          ││                            │
 └────────────────────────────────────────────────────────────────────┘└────────────────────────────┘
- ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  ←→ details  space copy  enter edit  q quit
+ ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  ←→ details  space copy  q quit

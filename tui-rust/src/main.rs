@@ -82,6 +82,12 @@ struct Options {
     #[arg(long)]
     inspect: bool,
 
+    /// How tags are shown: "rows" as mkvmerge reports them, or "stacked" as a
+    /// second table under the track list. The design is being chosen; this is
+    /// how it gets used rather than looked at.
+    #[arg(long, default_value = "rows")]
+    tags: String,
+
     /// Render a real file under every tags treatment, one after another, for
     /// choosing between them. The designs only misbehave at scale, and the
     /// built-in sample has three tracks.
@@ -235,7 +241,12 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         return Ok(Some(frame));
     }
 
-    let outcome = interactive(client, state, mode, !options.no_measure);
+    let treatment = match options.tags.as_str() {
+        "stacked" => layout::TagsTreatment::Stacked,
+        _ => layout::TagsTreatment::Rows,
+    };
+
+    let outcome = interactive(client, state, mode, !options.no_measure, treatment);
     let _ = std::fs::remove_dir_all(&scratch);
     outcome.map(|()| None)
 }
@@ -395,7 +406,7 @@ fn report_keys() -> Result<(), String> {
 }
 
 /// Takes over the terminal and runs until quit.
-fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: bool) -> Result<(), String> {
+fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: bool, tags: layout::TagsTreatment) -> Result<(), String> {
     use crossterm::event::{self, Event};
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
@@ -451,7 +462,7 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
             application.measuring_began(&started);
         }
     }
-    let settings = Layout::default();
+    let settings = Layout { tags, ..Layout::default() };
     // Detected once at startup. A terminal's background does not change while it
     // is running, and re-checking every frame would mean a query per redraw.
     let theme = mtx_tui::theme::Theme::of(mode);
@@ -598,6 +609,21 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
                 Request::SetCopy { track, copy } => client
                     .call("merge.setCopy", json!({ "track": track, "copy": copy }))
                     .map(|_| None),
+
+                // One call per track, because the core has no bulk setCopy --
+                // and one refetch afterwards rather than twenty-six, since only
+                // the last state matters. The first failure stops the run: a
+                // half-applied "drop all tags" is worse than a refused one.
+                Request::SetCopyMany { tracks, copy } => {
+                    let mut outcome = Ok(None);
+                    for track in tracks {
+                        if let Err(error) = client.call("merge.setCopy", json!({ "track": track, "copy": copy })) {
+                            outcome = Err(error);
+                            break;
+                        }
+                    }
+                    outcome
+                }
 
                 Request::MoveTracks { tracks, up } => client
                     .call("merge.moveTracks", json!({ "tracks": tracks, "direction": if up { "up" } else { "down" } }))

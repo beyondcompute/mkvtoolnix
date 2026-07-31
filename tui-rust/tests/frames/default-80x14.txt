@@ -11,4 +11,4 @@
 │Type       ▣ video                                                            ║
 │Codec        AVC/H.264/MPEG-4p10                                              │
 └─────────────────────────────────────⌄⌄⌄⌄─────────────────────────────────────┘
- ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  ←→ details  q quit
+ ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  q quit

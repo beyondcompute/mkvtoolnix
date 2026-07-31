@@ -112,10 +112,6 @@ pub enum TagsTreatment {
     /// As mkvmerge reports them: one row per tags entry, peers of the tracks.
     /// What the Qt GUI does, and what this front-end started with.
     Rows,
-    /// Folded into the track they describe, as a cell in a tags column.
-    Cell,
-    /// Not in the table at all. The properties pane still lists a track's tags.
-    Hidden,
     /// Folded into the track *and* listed in full underneath, as a second table
     /// inside the same pane: its own columns, its own header, one shared scroll.
     /// A tag is a name and a value; the track table's columns are for tracks,
@@ -134,7 +130,7 @@ impl TagsTreatment {
 
     /// Whether a track carries a tags cell of its own.
     pub fn in_a_cell(self) -> bool {
-        matches!(self, Self::Cell | Self::Stacked)
+        matches!(self, Self::Stacked)
     }
 }
 

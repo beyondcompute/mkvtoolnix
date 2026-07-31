@@ -99,6 +99,12 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), None),
         plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), None),
 
+        // Shift+T, beside t for the tracks pane: the same letter, the louder
+        // gesture. Keeps or drops every tags row at once, which is what
+        // mkvmerge's own --no-track-tags does and what anyone looking at
+        // twenty-five rows of "Handler name" actually wants.
+        plain(KeyCode::Char('T'), Action::ToggleAllTags, Some("T")),
+
         // Right steps out of the table into the details, left steps back. The
         // pane is literally to the right, and this is the same rule the vertical
         // arrows already follow: you cross a pane boundary at its edge.

@@ -185,8 +185,6 @@ pub fn gallery(state: &State, width: u16, height: u16, cursor: usize) -> String 
 
     for (treatment, what) in [
         (TagsTreatment::Rows, "rows — as mkvmerge reports them, peers of the tracks"),
-        (TagsTreatment::Cell, "cell — folded into the track they describe"),
-        (TagsTreatment::Hidden, "hidden — only in the properties pane"),
         (TagsTreatment::Stacked, "stacked — a count on the track, and a second table under the list"),
     ] {
         let layout = Layout { tags: treatment, ..Layout::default() };

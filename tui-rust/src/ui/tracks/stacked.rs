@@ -67,8 +67,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     };
     lines.extend(super::super::header_lines(view.layout.tracks_header, view.theme, header, body.width));
 
+    // By identity, not by position: this list has a captions row in it that
+    // `state.tracks` does not, so every row after the boundary sits one place
+    // further down than its index there. Comparing ids cannot drift.
+    let on = view.state.tracks.get(view.track_cursor).map(|track| track.id.as_str());
+
     for (index, row) in rows.iter().enumerate().skip(offset).take(height) {
-        let cursor = index == view.track_cursor;
+        let cursor = match row {
+            Row::Track(track) | Row::Tags(track) => Some(track.id.as_str()) == on,
+            Row::Captions => false,
+        };
+        let _ = index;
 
         let line = match row {
             Row::Track(track) => super::row_for(track, &shown, view, cursor, false),

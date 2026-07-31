@@ -118,6 +118,10 @@ pub enum Action {
     /// list and continue into another, which is not what turning it means.
     Wheel(Pane, Direction),
     ToggleCopy,
+    /// Keep or drop every tags row at once -- the operation mkvmerge itself has
+    /// a flag for (`--no-track-tags`), and the common case: a subset is the
+    /// unusual thing to want.
+    ToggleAllTags,
     Edit,
     Quit,
 }
@@ -138,6 +142,7 @@ impl Action {
             Self::Point(..) => "point",
             Self::Wheel(..) => "scroll",
             Self::ToggleCopy => "copy",
+            Self::ToggleAllTags => "all tags",
             Self::Edit => "edit",
             Self::Quit => "quit",
         }
@@ -165,7 +170,7 @@ impl Action {
             Self::Wheel(pane, d) => Some(Self::Wheel(pane, flip(d))),
             // A click has no opposite, and neither of these appears in the hint
             // bar: the pointer is its own affordance.
-            Self::Point(..) | Self::ToggleCopy | Self::Edit | Self::Quit => None,
+            Self::Point(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
 }
@@ -179,6 +184,11 @@ impl Action {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     SetCopy { track: String, copy: bool },
+    /// Several tracks at once. The core has no bulk setCopy, so this is a list
+    /// the caller walks -- but it is one *intention*, and a front-end that
+    /// issued twenty-six separate actions would report twenty-six outcomes for
+    /// something the user did once.
+    SetCopyMany { tracks: Vec<String>, copy: bool },
     MoveTracks { tracks: Vec<String>, up: bool },
 }
 
@@ -520,6 +530,24 @@ impl App {
                 Some(_) => Effect::Local,
                 None => Effect::Nothing,
             },
+
+            // Every tags row, in whichever direction leaves fewer of them
+            // copied: if any are still going into the output, the first press
+            // drops them all.
+            Action::ToggleAllTags => {
+                let rows: Vec<&crate::model::Track> =
+                    self.state.tracks.iter().filter(|track| track.kind == "tags").collect();
+
+                if rows.is_empty() {
+                    return Effect::Nothing;
+                }
+
+                let copy = !rows.iter().any(|track| track.copy);
+                Effect::Ask(Request::SetCopyMany {
+                    tracks: rows.iter().map(|track| track.id.clone()).collect(),
+                    copy,
+                })
+            }
 
             Action::ToggleCopy => match (self.focus, self.current_track()) {
                 (Focus::Tracks, Some(track)) => Effect::Ask(Request::SetCopy {
