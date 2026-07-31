@@ -12,6 +12,12 @@ use super::{colour_for_kind, elide_start, fit, inner, titled_block, Focus, View}
 
 /// A set flag reads as a tick and an unset one as nothing. A column of "no"s
 /// carries no information, and the blank is what makes a set flag stand out.
+/// What a held row shows in place of its grip, and again at its right edge.
+/// Two of them, at the two ends, because the row is wide and a single mark at
+/// the left is easy to lose while looking at the name on the right.
+const HELD: &str = "↕";
+const HELD_END: char = '↕';
+
 fn tick(on: bool) -> String {
     if on { "✓".to_owned() } else { String::new() }
 }
@@ -77,9 +83,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     for (index, track) in view.state.tracks.iter().enumerate().skip(offset).take(rows) {
         let selected = view.selected.contains(&track.id);
         let cursor = index == view.track_cursor;
-        // Only tracks with a position in the track order can move. Presentation,
-        // not a merge rule: the core still decides, and declines regardless.
-        let reorderable = matches!(track.kind.as_str(), "video" | "audio" | "subtitles" | "buttons");
+        let reorderable = track.has_a_place_in_the_order();
 
         // An appended track is indented, so the tree is visible without a
         // separate column claiming space for it.
@@ -141,6 +145,26 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 fit(&value, *width as usize)
             })
             .collect();
+
+        // A held row says so at both ends. The grip becomes the arrow, since it
+        // is the mark the row is being held *by*; the other goes in the last
+        // cell's final column, overwriting a character rather than claiming one,
+        // because a column reserved for a state that exists only while a button
+        // is held would be blank every other moment.
+        let mut cells = cells;
+        if cursor && view.dragging {
+            if let Some(position) = shown.iter().position(|(column, _)| *column == Column::Grip) {
+                cells[position] = fit(HELD, shown[position].1 as usize);
+            }
+
+            if let Some(last) = cells.last_mut() {
+                let mut characters: Vec<char> = last.chars().collect();
+                if let Some(end) = characters.last_mut() {
+                    *end = HELD_END;
+                    *last = characters.into_iter().collect();
+                }
+            }
+        }
 
         // An excluded track is still listed, because it can be brought back;
         // dimming the whole row says "not going into the output" without hiding

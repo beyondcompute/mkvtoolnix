@@ -284,8 +284,7 @@ impl App {
     /// rule. The core is still the authority: it declines the move regardless of
     /// what the hint bar showed.
     fn track_has_a_position(&self) -> bool {
-        self.current_track()
-            .is_some_and(|track| matches!(track.kind.as_str(), "video" | "audio" | "subtitles" | "buttons"))
+        self.current_track().is_some_and(crate::model::Track::has_a_place_in_the_order)
     }
 
     /// Where the cursor would land, or nothing if it cannot move.

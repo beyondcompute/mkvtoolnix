@@ -72,7 +72,7 @@ pub fn render_to_buffer(state: &State, layout: &Layout, width: u16, height: u16)
 /// The same, with the focus somewhere of the caller's choosing. For testing what
 /// a pane looks like when you are not in it.
 pub fn render_focused(state: &State, layout: &Layout, width: u16, height: u16, focus: Focus) -> ratatui::buffer::Buffer {
-    render_view(state, layout, width, height, 0, 0, focus)
+    render_view(state, layout, width, height, 0, 0, focus, false)
 }
 
 /// The same, from a given cursor and scroll position.
@@ -88,7 +88,15 @@ pub fn render_scrolled(
     track_cursor: usize,
     track_offset: usize,
 ) -> ratatui::buffer::Buffer {
-    render_view(state, layout, width, height, track_cursor, track_offset, Focus::Tracks)
+    render_view(state, layout, width, height, track_cursor, track_offset, Focus::Tracks, false)
+}
+
+/// The same, with the track under the cursor held by the pointer. The mark a
+/// drag leaves is on that row and nowhere else, which is the thing worth
+/// checking and the thing a golden frame never shows -- goldens are rendered
+/// with nothing held.
+pub fn render_dragged(state: &State, layout: &Layout, width: u16, height: u16, track_cursor: usize) -> ratatui::buffer::Buffer {
+    render_view(state, layout, width, height, track_cursor, 0, Focus::Tracks, true)
 }
 
 fn render_view(
@@ -99,6 +107,7 @@ fn render_view(
     track_cursor: usize,
     track_offset: usize,
     focus: Focus,
+    dragging: bool,
 ) -> ratatui::buffer::Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
 
@@ -114,6 +123,7 @@ fn render_view(
         file_offset: 0,
         properties_offset: 0,
         measuring: Vec::new(),
+        dragging,
         elapsed_ms: 0,
         selected: state.tracks.get(track_cursor).map(|t| vec![t.id.clone()]).unwrap_or_default(),
         message: None,
@@ -284,6 +294,39 @@ mod tests {
             "a list that fits should carry no marks:\n{}",
             roomy[roomy_top..=roomy_bottom].join("\n")
         );
+    }
+
+    #[test]
+    fn a_held_row_is_marked_at_both_ends() {
+        // At both, because the row is wide: a single mark at the left is easy to
+        // lose while looking at the name on the right. The right-hand one
+        // overwrites the last character rather than claiming a column, which
+        // would otherwise be blank every moment a button is not held.
+        let state = sample_state();
+        let layout = Layout::default();
+        let held = 2usize;
+
+        let text_of = |buffer: ratatui::buffer::Buffer| -> Vec<String> {
+            (0..buffer.area.height)
+                .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+                .collect()
+        };
+
+        let dragging = text_of(render_dragged(&state, &layout, 100, 24, held));
+        let marked: Vec<&String> = dragging.iter().filter(|line| line.contains('↕')).collect();
+        assert_eq!(marked.len(), 1, "one row, not several:\n{}", dragging.join("\n"));
+
+        let row = marked[0];
+        assert_eq!(row.matches('↕').count(), 2, "one at each end: {row}");
+        assert!(row.trim_start_matches('│').starts_with('↕'), "the grip becomes the arrow: {row}");
+
+        // The other rows keep their grips, so the list still says which of them
+        // can move.
+        assert!(dragging.iter().any(|line| line.contains('⋮')), "the untouched rows keep theirs");
+
+        // And nothing is marked when nothing is held.
+        let still = text_of(render_scrolled(&state, &layout, 100, 24, held, 0));
+        assert!(!still.iter().any(|line| line.contains('↕')), "no drag, no marks");
     }
 
     #[test]

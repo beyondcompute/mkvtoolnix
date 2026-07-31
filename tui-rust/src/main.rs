@@ -499,6 +499,7 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
             file_offset: application.file_scroll,
             properties_offset: application.properties_scroll,
             measuring: application.spinning(),
+            dragging: pointer.is_dragging(),
             elapsed_ms: started_at.elapsed().as_millis(),
             selected: application.selected(),
             message: application.message.clone(),
@@ -550,7 +551,15 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
                 let offsets = mouse::Offsets { tracks: application.track_scroll, files: application.file_scroll };
                 let landed = mouse::hit(&settings, terminal.get_frame().area(), offsets, mouse.column, mouse.row);
 
-                pointer.actions(mouse.kind, landed, application.track_cursor)
+                // Whether the row under the pointer can be picked up at all.
+                // Read here rather than inside the pointer, which knows about
+                // rows and columns and deliberately nothing about tracks.
+                let movable = landed
+                    .and_then(|landed| landed.row)
+                    .and_then(|row| application.state.tracks.get(row))
+                    .is_some_and(model::Track::has_a_place_in_the_order);
+
+                pointer.actions(mouse.kind, landed, application.track_cursor, movable)
             }
 
             _ => Vec::new(),

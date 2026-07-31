@@ -57,6 +57,10 @@ pub struct View<'a> {
     pub properties_offset: usize,
     /// Ids of files a scan is running on and has been for long enough to say so.
     pub measuring: Vec<String>,
+    /// Whether a track is being held by the pointer. The row it marks is the
+    /// cursor row: a dragged track keeps the cursor, so there is no second
+    /// position to carry and no way for the two to disagree.
+    pub dragging: bool,
     /// Milliseconds since the application started, for anything that animates.
     /// Passed in rather than read here, so a frame stays a pure function of its
     /// inputs and a snapshot test still means something.

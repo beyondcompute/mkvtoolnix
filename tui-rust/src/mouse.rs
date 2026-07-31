@@ -112,8 +112,17 @@ fn column_in(layout: &Layout, body: Rect, x: u16) -> Option<Column> {
 /// where it cannot.
 #[derive(Debug, Default)]
 pub struct Pointer {
-    /// Set when the button went down on a grip and not yet released.
+    /// Set when the button went down on a row that can move, and not yet
+    /// released.
     dragging: bool,
+}
+
+impl Pointer {
+    /// Whether a track is being held. The table marks the row while it is, which
+    /// is the only sign a drag is happening at all.
+    pub fn is_dragging(&self) -> bool {
+        self.dragging
+    }
 }
 
 impl Pointer {
@@ -123,20 +132,23 @@ impl Pointer {
     /// both places the cursor and toggles it, and a drag that crosses three rows
     /// is three moves. `track_cursor` is where the table's cursor is now, which
     /// is what a drag is measured from.
-    pub fn actions(&mut self, kind: MouseEventKind, landed: Option<Hit>, track_cursor: usize) -> Vec<Action> {
+    pub fn actions(&mut self, kind: MouseEventKind, landed: Option<Hit>, track_cursor: usize, movable: bool) -> Vec<Action> {
         let on_track = |landed: &Hit, column| landed.pane == Pane::Tracks && landed.row.is_some() && landed.column == Some(column);
 
         match (kind, landed) {
             (MouseEventKind::Down(MouseButton::Left), Some(landed)) => {
-                // Any row of the table can be picked up, not only its grip: the
-                // grip says which rows *can* move, and having to hit it made a
-                // one-column target of something the whole row affords.
+                // Any *movable* row can be picked up, not only its grip: the
+                // grip says which rows can move, and having to hit it made a
+                // one-column target of something the whole row affords. Rows
+                // with no grip are not picked up at all -- the core refuses to
+                // move them, so a drag there would be a gesture that reports
+                // progress and produces none.
                 //
-                // Nothing is lost by being generous here, because a press that
-                // does not move produces no motion events at all -- which is
-                // also what will separate a tap from a hold when tapping a cell
-                // starts editing it.
-                self.dragging = landed.pane == Pane::Tracks && landed.row.is_some();
+                // Nothing is lost by being generous about *where* on the row,
+                // because a press that does not move produces no motion events
+                // at all -- which is also what will separate a tap from a hold
+                // when tapping a cell starts editing it.
+                self.dragging = landed.pane == Pane::Tracks && landed.row.is_some() && movable;
 
                 let mut actions = vec![Action::Point(landed.pane, landed.row)];
 
@@ -269,6 +281,7 @@ mod tests {
             MouseEventKind::Down(MouseButton::Left),
             on(Pane::Tracks, Some(4), Some(Column::Copy)),
             0,
+            true,
         );
 
         assert_eq!(actions, vec![Action::Point(Pane::Tracks, Some(4)), Action::ToggleCopy]);
@@ -278,6 +291,7 @@ mod tests {
             MouseEventKind::Down(MouseButton::Left),
             on(Pane::Tracks, Some(4), Some(Column::Name)),
             0,
+            true,
         );
         assert_eq!(actions, vec![Action::Point(Pane::Tracks, Some(4))]);
     }
@@ -287,36 +301,48 @@ mod tests {
         let mut pointer = Pointer::default();
 
         // Nothing is dragged until the button goes down on a grip.
-        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), 2), vec![]);
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), 2, true), vec![]);
 
-        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Grip)), 0);
+        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Grip)), 0, true);
 
-        let down = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), 2);
+        let down = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), 2, true);
         assert_eq!(down, vec![Action::ReorderTrack(Direction::Down); 3]);
 
-        let up = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(1), None), 4);
+        let up = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(1), None), 4, true);
         assert_eq!(up, vec![Action::ReorderTrack(Direction::Up); 3]);
 
         // Dragged off the table: the track waits where it is rather than being
         // carried to whichever end the pointer is nearest.
-        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Files, Some(0), None), 4), vec![]);
-        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), None, 4), vec![]);
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Files, Some(0), None), 4, true), vec![]);
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), None, 4, true), vec![]);
 
         // And the button coming up ends it, so a later motion moves nothing.
-        pointer.actions(MouseEventKind::Up(MouseButton::Left), None, 4);
-        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(9), None), 4), vec![]);
+        pointer.actions(MouseEventKind::Up(MouseButton::Left), None, 4, true);
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(9), None), 4, true), vec![]);
     }
 
     #[test]
     fn any_cell_of_a_row_picks_the_row_up() {
         // The grip marks which rows can move; it is not the only handle on them.
         let mut pointer = Pointer::default();
-        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Name)), 0);
+        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Name)), 0, true);
 
         assert_eq!(
-            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(4), None), 2),
+            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(4), None), 2, true),
             vec![Action::ReorderTrack(Direction::Down); 2]
         );
+    }
+
+    #[test]
+    fn a_row_that_cannot_move_is_not_picked_up() {
+        // Chapters, tags and attachments have no place in the track order, so
+        // the core refuses every step. A drag there would report progress and
+        // produce none.
+        let mut pointer = Pointer::default();
+        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Name)), 0, false);
+
+        assert!(!pointer.is_dragging());
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), 2, false), vec![]);
     }
 
     #[test]
@@ -327,9 +353,9 @@ mod tests {
         let mut pointer = Pointer::default();
 
         for start in [on(Pane::Tracks, None, Some(Column::Name)), on(Pane::Files, Some(0), None), on(Pane::Properties, None, None)] {
-            pointer.actions(MouseEventKind::Down(MouseButton::Left), start, 0);
+            pointer.actions(MouseEventKind::Down(MouseButton::Left), start, 0, true);
             assert_eq!(
-                pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), 2),
+                pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), 2, true),
                 vec![],
                 "a press on {start:?} should hold nothing"
             );
@@ -341,16 +367,16 @@ mod tests {
         let mut pointer = Pointer::default();
 
         assert_eq!(
-            pointer.actions(MouseEventKind::ScrollDown, on(Pane::Files, Some(0), None), 0),
+            pointer.actions(MouseEventKind::ScrollDown, on(Pane::Files, Some(0), None), 0, true),
             vec![Action::Wheel(Pane::Files, Direction::Down)]
         );
         assert_eq!(
-            pointer.actions(MouseEventKind::ScrollUp, on(Pane::Properties, None, None), 0),
+            pointer.actions(MouseEventKind::ScrollUp, on(Pane::Properties, None, None), 0, true),
             vec![Action::Wheel(Pane::Properties, Direction::Up)]
         );
         // Over nothing at all -- the status bar -- it is not a scroll of the
         // pane that happens to be nearest.
-        assert_eq!(pointer.actions(MouseEventKind::ScrollUp, None, 0), vec![]);
+        assert_eq!(pointer.actions(MouseEventKind::ScrollUp, None, 0, true), vec![]);
     }
 
     #[test]

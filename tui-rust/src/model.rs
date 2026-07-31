@@ -364,6 +364,16 @@ impl Track {
         }
     }
 
+    /// Whether this row has a place in the track order.
+    ///
+    /// Presentation, not a merge rule: it decides whether the row shows a grip
+    /// and whether the pointer can pick it up. The core still decides every
+    /// actual move and declines regardless of what this said -- which is why one
+    /// wrong answer here is a cosmetic bug rather than a corrupted mux.
+    pub fn has_a_place_in_the_order(&self) -> bool {
+        matches!(self.kind.as_str(), "video" | "audio" | "subtitles" | "buttons")
+    }
+
     /// Everything identification reported, one fact per row, for a pane with
     /// room to show it.
     ///
