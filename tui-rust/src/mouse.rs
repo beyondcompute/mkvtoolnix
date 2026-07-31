@@ -14,7 +14,7 @@ use crossterm::event::{MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
 
 use crate::app::{Action, Direction, Pane};
-use crate::layout::{columns_for_width, Column, Layout};
+use crate::layout::{Column, Layout};
 use crate::ui::inner;
 
 /// Where each list has scrolled to. The row under the pointer is a screen row;
@@ -92,7 +92,7 @@ fn row_in(body: Rect, y: u16, header: u16, offset: usize) -> Option<usize> {
 fn column_in(layout: &Layout, body: Rect, x: u16) -> Option<Column> {
     let mut left = body.x;
 
-    for (column, width) in columns_for_width(&layout.columns, body.width) {
+    for (column, width) in layout.columns_for(body.width) {
         if x >= left && x < left + width {
             return Some(column);
         }
@@ -246,7 +246,7 @@ mod tests {
             prop_assume!(body.width > 0);
 
             let mut expected: Vec<Option<Column>> = Vec::new();
-            for (column, cells) in columns_for_width(&layout.columns, body.width) {
+            for (column, cells) in layout.columns_for(body.width) {
                 for _ in 0..cells {
                     expected.push(Some(column));
                 }
@@ -431,7 +431,7 @@ mod tests {
     fn the_columns_are_where_the_renderer_puts_them() {
         let layout = Layout::default();
         let body = inner(&layout, layout.split(area()).tracks);
-        let shown = columns_for_width(&layout.columns, body.width);
+        let shown = layout.columns_for(body.width);
 
         // Walked against the same widths, cell by cell: every column's first and
         // last screen column belong to it, and the space after it does not.

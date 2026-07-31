@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::layout::{columns_for_width, Column};
+use crate::layout::Column;
 
 use super::{colour_for_kind, elide_start, fit, inner, titled_block, Focus, View};
 
@@ -15,6 +15,9 @@ use super::{colour_for_kind, elide_start, fit, inner, titled_block, Focus, View}
 /// What a held row shows in place of its grip, and again at its right edge.
 /// Two of them, at the two ends, because the row is wide and a single mark at
 /// the left is easy to lose while looking at the name on the right.
+/// The tags glyph, the same one the type column uses for a tags row.
+const TAGS: &str = "⌗";
+
 const HELD: &str = "↕";
 const HELD_END: char = '↕';
 
@@ -26,7 +29,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Tracks;
     let body = inner(view.layout, area);
 
-    let total = view.state.tracks.len();
+    // Which rows the table lists at all. A tags row is a bit belonging to a
+    // track, so under any treatment but `Rows` it is drawn on that track instead
+    // of beside it.
+    let listed: Vec<&crate::model::Track> = view
+        .state
+        .tracks
+        .iter()
+        .filter(|track| view.layout.tags == crate::layout::TagsTreatment::Rows || track.kind != "tags")
+        .collect();
+
+    let total = listed.len();
     let rows = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
     let offset = view.track_offset.min(total.saturating_sub(rows));
 
@@ -35,7 +48,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     // Which columns fit is decided by the layout, not here: dropping the codec
     // at 60 columns is a layout decision and belongs with the other ones.
-    let shown = columns_for_width(&view.layout.columns, body.width);
+    let shown = view.layout.columns_for(body.width);
 
     let mut lines: Vec<Line> = Vec::new();
 
@@ -62,6 +75,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 Column::Forced => "force",
                 Column::Enabled => "enabled",
                 Column::Detail => "detail",
+                Column::Tags => "tags",
                 // The spinner rides the size caption, because sizes are what a
                 // scan is filling in. One in the header rather than one per
                 // row: the scan is per file, the column is what it produces,
@@ -80,7 +94,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // the same signal.
     lines.extend(super::header_lines(view.layout.tracks_header, view.theme, header.join(" "), body.width));
 
-    for (index, track) in view.state.tracks.iter().enumerate().skip(offset).take(rows) {
+    for (index, track) in listed.iter().copied().enumerate().skip(offset).take(rows) {
         let selected = view.selected.contains(&track.id);
         let cursor = index == view.track_cursor;
         let reorderable = track.has_a_place_in_the_order();
@@ -139,6 +153,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     // and "562 kB" flushed right put the B under the k, so
                     // nothing aligns and the column just looks unlike its
                     // neighbours.
+                    // What the track's tags row says: how many, and whether
+                    // they are going into the output. Blank when the file wrote
+                    // none -- an empty cell is "nothing to say", which is true.
+                    Column::Tags => match view.state.tags_row_for(track) {
+                        Some(tags) => format!("{}{}", TAGS, tags.entries.unwrap_or(0)),
+                        None => String::new(),
+                    },
                     Column::Size => track.human_size(),
                     Column::Name => track.name.clone(),
                 };

@@ -114,6 +114,19 @@ impl State {
         (self.tracks.len() - tags, tags)
     }
 
+    /// The tags row describing a track, if the file has one.
+    ///
+    /// The inverse of `tagged_track`. What it finds is one bit -- mkvmerge
+    /// offers `--track-tags` and `--no-track-tags` and nothing finer -- plus a
+    /// count, which is all a tags row ever carries.
+    pub fn tags_row_for(&self, track: &Track) -> Option<&Track> {
+        let (file, id) = (track.file.as_deref()?, track.track_id?);
+
+        self.tracks
+            .iter()
+            .find(|row| row.kind == "tags" && row.file.as_deref() == Some(file) && row.track_id == Some(id))
+    }
+
     /// The file a track came from.
     pub fn source_of(&self, track: &Track) -> Option<&File> {
         let id = track.file.as_deref()?;

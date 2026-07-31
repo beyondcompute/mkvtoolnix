@@ -81,6 +81,12 @@ struct Options {
     /// rather than one frame's worth.
     #[arg(long)]
     inspect: bool,
+
+    /// Render a real file under every tags treatment, one after another, for
+    /// choosing between them. The designs only misbehave at scale, and the
+    /// built-in sample has three tracks.
+    #[arg(long)]
+    gallery: bool,
 }
 
 fn main() -> std::process::ExitCode {
@@ -210,6 +216,13 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
 
     if options.inspect {
         let text = preview::inspect(&state, &Layout::default(), width, mode);
+        client.shutdown();
+        let _ = std::fs::remove_dir_all(&scratch);
+        return Ok(Some(text));
+    }
+
+    if options.gallery {
+        let text = preview::gallery(&state, width, height, options.cursor.min(state.tracks.len().saturating_sub(1)));
         client.shutdown();
         let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(text));

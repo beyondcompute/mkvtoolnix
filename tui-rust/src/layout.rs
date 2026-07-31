@@ -94,6 +94,28 @@ pub struct Layout {
     pub scroll_off: u16,
     /// Track table column widths. 0 means "take what is left".
     pub columns: Columns,
+    /// How a track's tags are shown. A knob rather than a decision, while the
+    /// design is being chosen: `--gallery` renders a real file under every
+    /// value, which is the only way to judge a treatment that only misbehaves
+    /// at scale -- 25 tags rows in a 53-row list, not the three-row sample.
+    pub tags: TagsTreatment,
+}
+
+/// What to do with the tags rows identification reports.
+///
+/// A tags row is one bit belonging to a track (mkvmerge offers `--track-tags`
+/// and `--no-track-tags`, nothing finer), so the question is only where that bit
+/// is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TagsTreatment {
+    /// As mkvmerge reports them: one row per tags entry, peers of the tracks.
+    /// What the Qt GUI does, and what this front-end started with.
+    Rows,
+    /// Folded into the track they describe, as a cell in a tags column.
+    Cell,
+    /// Not in the table at all. The properties pane still lists a track's tags.
+    Hidden,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -125,6 +147,10 @@ pub struct Columns {
     pub forced_flag: u16,
     pub enabled_flag: u16,
     pub detail: u16,
+    /// The tags cell, wide enough for a glyph and a count. Used only when the
+    /// treatment is `Cell`; the treatment decides whether the column exists at
+    /// all, so this is never consulted on its own.
+    pub tags: u16,
     /// Track size, when the file's statistics tags say.
     pub size: u16,
     /// 0 = flexible, taking the remaining width.
@@ -148,7 +174,7 @@ impl Default for Columns {
             // which is the cost of not sizing this column to its rare worst case.
             grip: 1, copy: 3, glyph: 1, kind: 10, codec: 14, language: 4,
             default_flag: 3, forced_flag: 5, enabled_flag: 3,
-            detail: 16, size: 8, name: 0,
+            detail: 16, tags: 4, size: 8, name: 0,
         }
     }
 }
@@ -168,7 +194,7 @@ impl Default for Columns {
 /// rare flag. Copy, default and forced are not droppable at all -- they are
 /// edited in place, and dropping a column would remove a cell the cursor stops
 /// on.
-pub const COLUMN_DROP_ORDER: [Column; 3] = [Column::Size, Column::Detail, Column::Codec];
+pub const COLUMN_DROP_ORDER: [Column; 4] = [Column::Size, Column::Detail, Column::Tags, Column::Codec];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
@@ -184,6 +210,8 @@ pub enum Column {
     Forced,
     Enabled,
     Detail,
+    /// How many tags the track carries, and whether they are being copied.
+    Tags,
     Size,
     Name,
 }
@@ -200,6 +228,22 @@ impl Column {
 ///
 /// `Name` is always last and always present: it takes whatever is left, and a
 /// table with no name column is a list of near-identical rows.
+impl Layout {
+    /// The columns of the track table at this width, for this tags treatment.
+    ///
+    /// The treatment decides whether the tags column exists; its width only says
+    /// how wide it is when it does. Deciding that here rather than at each call
+    /// site is what stops the two disagreeing -- a column drawn but not
+    /// hit-tested, or hit-tested but not drawn.
+    pub fn columns_for(&self, width: u16) -> Vec<(Column, u16)> {
+        let mut columns = self.columns.clone();
+        if self.tags != TagsTreatment::Cell {
+            columns.tags = 0;
+        }
+        columns_for_width(&columns, width)
+    }
+}
+
 pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     const GAP: u16 = 1;
     const NAME_MINIMUM: u16 = 6;
@@ -233,8 +277,16 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
             Column::Codec => columns.codec,
             Column::Detail => columns.detail,
             Column::Size => columns.size,
+            Column::Tags => columns.tags,
             _ => 0,
         } + GAP;
+
+        // A column of no width is not a column. The tags column is zero unless
+        // its treatment asks for it, and adding it anyway would spend a gap on
+        // nothing.
+        if cost == GAP {
+            continue;
+        }
 
         // Stop at the first that does not fit, rather than skipping it and
         // taking something narrower from further down. Skipping made a small
@@ -260,6 +312,9 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
         Column::Default,
         Column::Forced,
         Column::Detail,
+        // Beside size: both are facts about what the track weighs in the output,
+        // and both are read rather than edited.
+        Column::Tags,
         Column::Size,
     ];
     let mut result: Vec<(Column, u16)> = order
@@ -273,6 +328,7 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
                 Column::Kind => columns.kind,
                 Column::Codec => columns.codec,
                 Column::Language => columns.language,
+                Column::Tags => columns.tags,
                 Column::Default => columns.default_flag,
                 Column::Forced => columns.forced_flag,
                 Column::Enabled => columns.enabled_flag,
@@ -312,6 +368,10 @@ impl Default for Layout {
             gutter: 0,
             scroll_off: 2,
             columns: Columns::default(),
+            // Today's behaviour is the default while the design is being chosen,
+            // so every existing test and golden frame keeps describing what the
+            // application actually does.
+            tags: TagsTreatment::Rows,
         }
     }
 }

@@ -161,6 +161,10 @@ UNDECIDED
     ("Handler name: SoundHandler"). Half the list is noise. mkvtoolnix is not
     good at this and there is room to do better and simpler. Plan properly.
 
+[ ] Chapters editor. One idea is to open it in $EDITOR. Another idea, when starting a user
+    could specify the number of chapters and they system will pre-fill with example values.
+    Of course, that would require us writing a parser…
+
 [ ] Whether tags belong in the main table at all. They are in the properties
     pane now so the decision can be made by looking.
 

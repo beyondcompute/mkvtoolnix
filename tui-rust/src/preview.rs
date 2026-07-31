@@ -166,6 +166,36 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
     out.join("\n")
 }
 
+/// The same real state under every tags treatment, one after another.
+///
+/// The workbench for choosing a design rather than arguing about one. It exists
+/// because the treatments only misbehave at scale: a real file has 25 tags rows
+/// in a list of 53, and the three-row sample cannot show what that feels like.
+///
+/// Renders through the ordinary path with a different `Layout` each time, so
+/// what it prints is what the application would show -- and so that trying a
+/// design costs a knob rather than a branch in the renderer.
+pub fn gallery(state: &State, width: u16, height: u16, cursor: usize) -> String {
+    use crate::layout::TagsTreatment;
+
+    let (streams, tags) = state.census();
+    let mut out = vec![format!(
+        "{streams} tracks and {tags} tags rows, at {width}x{height}. Cursor on track {cursor}."
+    )];
+
+    for (treatment, what) in [
+        (TagsTreatment::Rows, "rows — as mkvmerge reports them, peers of the tracks"),
+        (TagsTreatment::Cell, "cell — folded into the track they describe"),
+        (TagsTreatment::Hidden, "hidden — only in the properties pane"),
+    ] {
+        let layout = Layout { tags: treatment, ..Layout::default() };
+        out.push(format!("\n════ {treatment:?}: {what} ════\n"));
+        out.push(render_state(state, &layout, width, height, cursor));
+    }
+
+    out.join("\n")
+}
+
 /// A state with enough shape to judge a layout by: a file with an appended one,
 /// several tracks of different types, an excluded track, and two audio tracks
 /// that differ only in their channel count -- the case the detail column exists
