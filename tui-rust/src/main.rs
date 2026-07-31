@@ -243,6 +243,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
 
     let treatment = match options.tags.as_str() {
         "sub" => layout::TagsTreatment::Sub,
+        "stacked" => layout::TagsTreatment::Stacked,
         _ => layout::TagsTreatment::Rows,
     };
 

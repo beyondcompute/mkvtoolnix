@@ -260,7 +260,14 @@ pub(super) fn tick(on: bool) -> String {
     if on { "✓".to_owned() } else { String::new() }
 }
 
+mod stacked;
+
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
+    if view.layout.tags == crate::layout::TagsTreatment::Stacked {
+        return stacked::render(frame, area, view);
+    }
+
+
 
     let focused = view.focus == Focus::Tracks;
     let body = inner(view.layout, area);

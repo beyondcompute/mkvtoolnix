@@ -119,6 +119,11 @@ pub enum TagsTreatment {
     /// bit belongs to that track -- a section made you scroll away from the
     /// thing you were deciding about.
     Sub,
+    /// All of them together, as a second table under the track list inside the
+    /// same pane: its own columns, its own captions, one shared scroll. Where
+    /// `Sub` puts each bit beside its track, this puts them where they can be
+    /// compared with each other -- and gives the toggle-all somewhere to live.
+    Stacked,
 }
 
 impl TagsTreatment {
@@ -132,7 +137,7 @@ impl TagsTreatment {
 
     /// Whether a track carries a tags cell of its own.
     pub fn in_a_cell(self) -> bool {
-        matches!(self, Self::Sub)
+        matches!(self, Self::Sub | Self::Stacked)
     }
 }
 
