@@ -28,6 +28,10 @@ const ABOUT_WIDTH: usize = 18;
 /// Width of the column saying what kind of tags row this is.
 const KIND_WIDTH: usize = 7;
 
+/// Which column the keep-or-drop-all tick sits in, in both the captions and the
+/// rows under them. One number, so the two cannot disagree about where it is.
+const TICK_AT: usize = 2;
+
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Tracks;
     let body = inner(view.layout, area);
@@ -95,7 +99,26 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 if cursor {
                     style = style.bg(if focused { view.theme.cursor_focused } else { view.theme.cursor_idle });
                 }
-                Line::from(Span::styled(fit(&tags_captions(body.width, &tags, view), body.width as usize), style))
+
+                // The tick is darker than the words beside it. It is a control
+                // among captions, and the captions' own grey is light enough to
+                // read as furniture -- which the one thing on the row you can
+                // press should not. Not the full strength of a track's tick
+                // either: this one keeps or drops all of them, and saying so
+                // needs it to look unlike the rest without looking like one of
+                // them.
+                let text = fit(&tags_captions(body.width, &tags, view), body.width as usize);
+                let characters: Vec<char> = text.chars().collect();
+                let cut = TICK_AT.min(characters.len());
+
+                Line::from(vec![
+                    Span::styled(characters[..cut].iter().collect::<String>(), style),
+                    Span::styled(
+                        characters[cut..].iter().take(1).collect::<String>(),
+                        style.patch(view.theme.read_only()).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(characters[(cut + 1).min(characters.len())..].iter().collect::<String>(), style),
+                ])
             }
         };
 
@@ -136,7 +159,7 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
     let _ = view;
     let about = fit("for track", ABOUT_WIDTH);
     let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + 14);
-    format!("  {all}   {}{}{}{:>3} {}", fit("", 2), fit("type", KIND_WIDTH), about, "qty", fit("values", rest))
+    format!("{}{all}   {}{}{}{:>3} {}", " ".repeat(TICK_AT), fit("", 2), fit("type", KIND_WIDTH), about, "qty", fit("values", rest))
 }
 
 /// One tags row: the track it belongs to, how many it carries, and what they
@@ -193,7 +216,10 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         // its grip and copy cells. Five put every column of this row -- and of
         // the captions that replace the track table's when they stick -- one
         // place left of the columns above them.
-        Span::styled(format!("  {}   ", fit(&tick(tags_row.copy), 1)), style.add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!("{}{}   ", " ".repeat(TICK_AT), fit(&tick(tags_row.copy), 1)),
+            style.add_modifier(Modifier::BOLD),
+        ),
         Span::styled("⌗ ", style.patch(ratatui::style::Style::default().fg(colour_for_kind("tags")))),
         // Grey, as in the track table: these are read from the file and cannot
         // be changed here. The tick can, and the values will be able to be, so

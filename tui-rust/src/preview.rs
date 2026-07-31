@@ -441,6 +441,31 @@ mod tests {
     }
 
     #[test]
+    fn the_keep_all_tick_is_darker_than_the_captions_around_it() {
+        // It is the one thing on that row you can press, and the captions' grey
+        // is light enough to read as furniture. Darker than them, lighter than a
+        // track's own tick -- it does something they do not, and something
+        // different from what a track's tick does.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
+
+        // Found by what it says rather than by arithmetic over pane offsets,
+        // which is a second model of the layout and would rot.
+        let text: Vec<String> = (0..buffer.area.height)
+            .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+            .collect();
+        let y = text.iter().position(|line| line.contains("for track")).expect("the captions row") as u16;
+
+        let tick = (0..buffer.area.width).find(|&x| buffer[(x, y)].symbol() == "\u{2713}").expect("its tick");
+        assert_eq!(buffer[(tick, y)].style().fg, Some(theme.read_only), "the tick is the darker grey");
+
+        let word = (0..buffer.area.width).find(|&x| buffer[(x, y)].symbol() == "f").expect("the word \"for\"");
+        assert_eq!(buffer[(word, y)].style().fg, Some(theme.secondary), "the captions keep theirs");
+    }
+
+    #[test]
     fn a_held_row_is_marked_at_both_ends() {
         // At both, because the row is wide: a single mark at the left is easy to
         // lose while looking at the name on the right. The right-hand one
