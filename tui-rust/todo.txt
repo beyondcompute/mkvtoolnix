@@ -134,6 +134,25 @@ ASKED FOR, NOT BUILT YET
 [ ] “Adding”/merging input files: so promoting files from several inputs to “added” ones
     Support for multiple input files at all
 
+POINTER
+-------
+
+[ ] No autoscroll while dragging. A track dragged to the edge of the table stops
+    there rather than carrying the list with it, so a track cannot be dragged
+    past the fold. Nothing arrives between motion events to drive it -- the
+    terminal reports motion, not time -- so it wants the poll tick in the event
+    loop.
+
+[ ] Nothing shows that a drag is in progress. The row moves under the pointer,
+    which is feedback of a sort, but a refused move looks identical to no
+    movement at all.
+
+[ ] The wheel moves a cursor rather than a viewport, because in the lists those
+    are the same thing: the offset follows the cursor. If the panes ever gain
+    independent scrolling -- see the cursor/offset item above -- the wheel should
+    stop moving the cursor.
+
+
 UNDECIDED
 ---------
 
