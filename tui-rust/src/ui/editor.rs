@@ -236,7 +236,13 @@ pub fn lines_for(
                 // and once something says it once, saying it three more ways is
                 // three things to keep in step. Bold, a heading grey and an
                 // underline were each tried and each dropped.
-                lines.push(Line::from(Span::styled(format!("{title}:"), theme.normal())));
+                lines.push(Line::from(vec![
+                    // One rule character, continuing the tee out of the border
+                    // and into the row, so the two read as one mark rather than
+                    // as a frame decoration that happens to be beside a word.
+                    Span::styled("─", theme.dim()),
+                    Span::styled(format!("{title}:"), theme.normal()),
+                ]));
             };
 
             // Every value at full strength, editable or not. The greying was
