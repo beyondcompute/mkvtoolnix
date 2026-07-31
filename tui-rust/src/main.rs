@@ -82,16 +82,11 @@ struct Options {
     #[arg(long)]
     inspect: bool,
 
-    /// How tags are shown: "rows" as mkvmerge reports them, or "stacked" as a
-    /// second table under the track list. The design is being chosen; this is
+    /// How tags are shown: "rows" as mkvmerge reports them, or "sub" as an
+    /// indented sub-row under the track they belong to. The design is being chosen; this is
     /// how it gets used rather than looked at.
     #[arg(long, default_value = "rows")]
     tags: String,
-
-    /// One line per track ("single") or two ("double"), the second carrying the
-    /// name and the tag names in full rather than elided.
-    #[arg(long, default_value = "single")]
-    rows: String,
 
     /// Render a real file under every tags treatment, one after another, for
     /// choosing between them. The designs only misbehave at scale, and the
@@ -232,13 +227,8 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         return Ok(Some(text));
     }
 
-    let row_style = match options.rows.as_str() {
-        "double" => layout::RowStyle::Double,
-        _ => layout::RowStyle::Single,
-    };
-
     if options.gallery {
-        let text = preview::gallery(&state, width, height, options.cursor.min(state.tracks.len().saturating_sub(1)), row_style);
+        let text = preview::gallery(&state, width, height, options.cursor.min(state.tracks.len().saturating_sub(1)));
         client.shutdown();
         let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(text));
@@ -252,11 +242,11 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     }
 
     let treatment = match options.tags.as_str() {
-        "stacked" => layout::TagsTreatment::Stacked,
+        "sub" => layout::TagsTreatment::Sub,
         _ => layout::TagsTreatment::Rows,
     };
 
-    let outcome = interactive(client, state, mode, !options.no_measure, treatment, row_style);
+    let outcome = interactive(client, state, mode, !options.no_measure, treatment);
     let _ = std::fs::remove_dir_all(&scratch);
     outcome.map(|()| None)
 }
@@ -422,7 +412,6 @@ fn interactive(
     mode: theme::Mode,
     measure: bool,
     tags: layout::TagsTreatment,
-    rows: layout::RowStyle,
 ) -> Result<(), String> {
     use crossterm::event::{self, Event};
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
@@ -479,7 +468,7 @@ fn interactive(
             application.measuring_began(&started);
         }
     }
-    let settings = Layout { tags, rows, ..Layout::default() };
+    let settings = Layout { tags, ..Layout::default() };
     // Detected once at startup. A terminal's background does not change while it
     // is running, and re-checking every frame would mean a query per redraw.
     let theme = mtx_tui::theme::Theme::of(mode);

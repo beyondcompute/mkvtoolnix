@@ -186,25 +186,34 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
     Line::from(spans)
 }
 
-/// The second line of a track's row: its name in full, and what its tags are
-/// called.
+/// A track's tags, as a row of its own beneath it.
 ///
-/// Both are things the single-line row can only elide -- a name is the last
-/// column and takes whatever is left, and the tags are a number. Indented to
-/// under the type column so the eye has a left edge to follow, and dim, because
-/// the line above is the row and this is what did not fit on it.
-pub(super) fn continuation<'a>(track: &'a crate::model::Track, view: &View, width: u16, style: Style) -> Line<'a> {
-    const INDENT: usize = 6;
+/// Its own columns, because a tag is not a track: the tick is the tags bit
+/// (mkvmerge's `--track-tags`, one per track and nothing finer), then how many
+/// there are, then what they are called. The names rather than the values --
+/// "Handler name, Encoder" tells you it is ffmpeg talking about itself without
+/// reading a single value.
+///
+/// Indented and led by └ rather than ↳, which already means "appended to the
+/// track above" in the type column. Two glyphs meaning two kinds of belonging
+/// should not be the same glyph.
+pub(super) fn tags_row<'a>(tags: &'a crate::model::Track, owner: &crate::model::Track, view: &View, width: u16, mut style: Style) -> Line<'a> {
+    const INDENT: usize = 4;
 
-    let names: Vec<String> = track.tags().into_iter().map(|(name, _)| name).collect();
-    let tags = if names.is_empty() { String::new() } else { format!("  ·  {}", names.join(", ")) };
+    if !tags.copy {
+        style = style.patch(view.theme.dim());
+    }
 
-    let room = (width as usize).saturating_sub(INDENT);
-    let text = super::elide_end(&format!("{}{}", track.name, tags), room);
+    let names: Vec<String> = owner.tags().into_iter().map(|(name, _)| name).collect();
+    let count = tags.entries.unwrap_or(0);
+    let room = (width as usize).saturating_sub(INDENT + 12);
 
     Line::from(vec![
-        Span::styled(" ".repeat(INDENT), style),
-        Span::styled(fit(&text, room), style.patch(view.theme.dim())),
+        Span::styled(format!("{}└ ", " ".repeat(INDENT - 2)), style.patch(view.theme.dim())),
+        Span::styled(fit(&tick(tags.copy), 2), style.add_modifier(Modifier::BOLD)),
+        Span::styled("⌗ ", style.patch(Style::default().fg(super::colour_for_kind("tags")))),
+        Span::styled(format!("{count:>2}  "), style),
+        Span::styled(fit(&super::elide_end(&names.join(", "), room), room), style),
     ])
 }
 
@@ -251,24 +260,7 @@ pub(super) fn tick(on: bool) -> String {
     if on { "✓".to_owned() } else { String::new() }
 }
 
-/// The two tables stacked in one pane, sharing one scroll.
-///
-/// A separate path from `render`, deliberately: this is a design being tried,
-/// and keeping it out of the default path means the existing tests and goldens
-/// still describe what the application does. If it wins, the two paths merge.
-///
-/// The tags table's header is not decoration -- it carries the tick that keeps
-/// or drops every tag at once, which is the operation mkvmerge itself has a flag
-/// for (`--no-track-tags`). That is why it becomes sticky when the section
-/// scrolls past the top: a control you can scroll away from is a control you
-/// cannot use.
-mod stacked;
-
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
-    if view.layout.tags == crate::layout::TagsTreatment::Stacked {
-        return stacked::render(frame, area, view);
-    }
-
 
     let focused = view.focus == Focus::Tracks;
     let body = inner(view.layout, area);
@@ -284,7 +276,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .collect();
 
     let total = listed.len();
-    let rows = (body.height.saturating_sub(view.layout.tracks_header.height()) as usize) / view.layout.rows.lines();
+    let rows = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
     let offset = view.track_offset.min(total.saturating_sub(rows));
 
     let (real, tags) = view.state.census();
@@ -312,14 +304,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         let cursor = index == view.track_cursor;
         lines.push(row_for(track, &shown, view, cursor, view.dragging));
 
-        if view.layout.rows == crate::layout::RowStyle::Double {
-            // The band covers both lines: a cursor that highlighted half a row
-            // would read as two rows, one of them broken.
-            let mut style = view.theme.normal();
-            if cursor {
-                style = style.bg(if focused { view.theme.cursor_focused } else { view.theme.cursor_idle });
+        // The tags bit, under the track it belongs to and reachable from it.
+        if view.layout.tags.in_a_cell() {
+            if let Some(tags) = view.state.tags_row_for(track) {
+                lines.push(tags_row(tags, track, view, body.width, view.theme.normal()));
             }
-            lines.push(continuation(track, view, body.width, style));
         }
     }
 
