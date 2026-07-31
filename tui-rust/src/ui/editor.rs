@@ -188,15 +188,15 @@ pub fn lines_for(
             // its whole job is to divide -- and a divider that draws the line
             // itself does not need a blank row to separate what it separates.
             let section = |lines: &mut Vec<Line>, title: &str| {
-                // A rule on both sides, not just after: the word then sits *in*
-                // the line rather than starting it, which is what makes it read
-                // as a divider rather than as another labelled row.
-                let filled = (body.width as usize).saturating_sub(title.chars().count() + 1);
-                lines.push(Line::from(vec![
-                    Span::styled("─", theme.dim()),
-                    Span::styled(title.to_owned(), theme.heading()),
-                    Span::styled("─".repeat(filled), theme.dim()),
-                ]));
+                // A word with a colon, not a word set into a rule. The rule was
+                // drawing a line across a pane whose every other row is a label
+                // and a value -- so the one thing that was not a label looked
+                // like the loudest thing on the screen. This reads as what it
+                // is: the label of everything under it.
+                //
+                // Unbold for the same reason. The pane has one voice and this is
+                // part of it.
+                lines.push(Line::from(Span::styled(format!("{title}:"), Style::default().fg(theme.heading))));
             };
 
             // Every value at full strength, editable or not. The greying was
