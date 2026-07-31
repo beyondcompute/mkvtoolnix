@@ -909,16 +909,17 @@ kax_info_c::format_block(libebml::EbmlElement &e) {
 
 void
 kax_info_c::post_block(libebml::EbmlElement &e) {
-  auto p         = p_func();
-  auto &block    = static_cast<libmatroska::KaxBlock &>(e);
-  auto frame_pos = e.GetElementPosition() + e.ElementSize();
+  auto p           = p_func();
+  auto wants_adler = p->m_calc_checksums || p->m_show_summary;
+  auto &block      = static_cast<libmatroska::KaxBlock &>(e);
+  auto frame_pos   = e.GetElementPosition() + e.ElementSize();
 
   for (int i = 0, num_frames = block.NumberFrames(); i < num_frames; ++i)
     frame_pos -= block.GetBuffer(i).Size();
 
   for (int i = 0, num_frames = block.NumberFrames(); i < num_frames; ++i) {
     auto &data = block.GetBuffer(i);
-    auto adler = mtx::checksum::calculate_as_uint(mtx::checksum::algorithm_e::adler32, data.Buffer(), data.Size());
+    auto adler = wants_adler ? mtx::checksum::calculate_as_uint(mtx::checksum::algorithm_e::adler32, data.Buffer(), data.Size()) : 0u;
 
     std::string adler_str;
     if (p->m_calc_checksums)
@@ -1055,6 +1056,7 @@ void
 kax_info_c::post_simple_block(libebml::EbmlElement &e) {
   auto p            = p_func();
 
+  auto wants_adler  = p->m_calc_checksums || p->m_show_summary;
   auto &block       = static_cast<libmatroska::KaxSimpleBlock &>(e);
   auto &tinfo       = p->m_track_info[block.TrackNum()];
   auto timestamp_ns = mtx::math::to_signed(get_global_timestamp(block));
@@ -1068,7 +1070,7 @@ kax_info_c::post_simple_block(libebml::EbmlElement &e) {
 
   for (int idx = 0; idx < num_frames; ++idx) {
     auto &data = block.GetBuffer(idx);
-    auto adler = mtx::checksum::calculate_as_uint(mtx::checksum::algorithm_e::adler32, data.Buffer(), data.Size());
+    auto adler = wants_adler ? mtx::checksum::calculate_as_uint(mtx::checksum::algorithm_e::adler32, data.Buffer(), data.Size()) : 0u;
 
     std::string adler_str;
     if (p->m_calc_checksums)

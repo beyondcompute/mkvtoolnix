@@ -1,5 +1,12 @@
 # Version ?
 
+## New features and enhancements
+
+* mkvinfo: frames are no longer checksummed when no option asks for a checksum.
+  Modes that read every frame — `--track-info` above all — spent about 90% of
+  their processor time computing Adler-32 values that were then discarded,
+  and are now several times faster.
+
 ## Bug fixes
 
 * Windows: fixed converting the scalable SVG icons into the bitmap `.ico` ones
