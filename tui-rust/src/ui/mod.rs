@@ -403,7 +403,10 @@ pub fn tracks_title(theme: &Theme, tracks: usize, tags: usize) -> Line<'static> 
 
     Line::from(vec![
         Span::raw(format!("Tracks ({tracks} ")),
-        Span::styled(format!("+ {tags} tags"), theme.dim()),
+        // Explicitly unbold: the block patches bold onto a focused title, and a
+        // patch adds modifiers to every span. The caveat should not gain weight
+        // just because the pane is the one you are working in.
+        Span::styled(format!("+ {tags} tags"), theme.dim().remove_modifier(Modifier::BOLD)),
         Span::raw(")"),
     ])
 }
@@ -566,7 +569,11 @@ mod tests {
 
         assert_eq!(title.spans.iter().map(|span| span.content.as_ref()).collect::<String>(), "Tracks (27 + 15 tags)");
         assert_eq!(title.spans[1].content, "+ 15 tags");
-        assert_eq!(title.spans[1].style, theme.dim());
+        assert_eq!(title.spans[1].style, theme.dim().remove_modifier(Modifier::BOLD));
+        assert!(
+            title.spans[1].style.sub_modifier.contains(Modifier::BOLD),
+            "and it refuses the bold the focused title patches over everything"
+        );
         assert_eq!(title.spans[0].style, Style::default(), "the count keeps the title's own weight");
 
         // Nothing to caveat, nothing to say.
