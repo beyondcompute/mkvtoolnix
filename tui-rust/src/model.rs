@@ -101,6 +101,19 @@ impl State {
         }
     }
 
+    /// How many rows are tracks, and how many are tags rows.
+    ///
+    /// The table lists both, and on a real file the second number is close to
+    /// the first -- 53 rows of which 25 are tags. "53 tracks" then overstates
+    /// what is there by a factor of two, and the two kinds are not comparable
+    /// things: one is a stream, the other is a count of metadata about a stream.
+    /// By kind, not by `entries`: a chapters row carries a count of entries too,
+    /// and it is not a tags row -- it is a thing the file plays.
+    pub fn census(&self) -> (usize, usize) {
+        let tags = self.tracks.iter().filter(|track| matches!(track.kind.as_str(), "tags" | "global-tags")).count();
+        (self.tracks.len() - tags, tags)
+    }
+
     /// The file a track came from.
     pub fn source_of(&self, track: &Track) -> Option<&File> {
         let id = track.file.as_deref()?;
@@ -963,6 +976,22 @@ mod tests {
 
         // A real track is not a tags row and points at nothing.
         assert!(state.tagged_track(&state.tracks[0]).is_none());
+    }
+
+    #[test]
+    fn the_census_counts_chapters_as_a_track_and_tags_as_tags() {
+        // A chapters row carries an entry count exactly as a tags row does, so
+        // counting by `entries` would file it under tags. It is not metadata
+        // about a stream; it is something the file plays.
+        let state = state_from(
+            r#"{"global":{},"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[
+                 {"id":"t0","type":"video","file":"f0","trackId":0,"properties":{}},
+                 {"id":"t1","type":"chapters","file":"f0","entries":12,"properties":{}},
+                 {"id":"t2","type":"tags","file":"f0","trackId":0,"entries":2,"properties":{}},
+                 {"id":"t3","type":"global-tags","file":"f0","entries":3,"properties":{}}]}"#,
+        );
+
+        assert_eq!(state.census(), (2, 2));
     }
 
     #[test]

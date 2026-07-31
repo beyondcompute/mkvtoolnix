@@ -252,20 +252,24 @@ mod tests {
 
         let top = text_of(render_scrolled(&state, &layout, 100, 18, 0, 0));
         let (tracks_top, tracks_bottom) = tracks_edges(&top);
+        // The up-mark rides the rule under the column captions, not the top
+        // border: it points at the row the hidden rows are hidden behind, and
+        // the border already carries the title.
+        let rule = tracks_top + layout.tracks_header.height() as usize;
 
-        assert!(!top[tracks_top].contains("···"), "nothing is above the first row:\n{}", top[tracks_top]);
-        assert!(top[tracks_bottom].contains("···"), "the list continues below:\n{}", top[tracks_bottom]);
+        assert!(!top[rule].contains("⌃"), "nothing is above the first row:\n{}", top[rule]);
+        assert!(top[tracks_bottom].contains("⌄"), "the list continues below:\n{}", top[tracks_bottom]);
 
-        // Scrolled to the end: the marks swap.
+        // Scrolled to the end: the marks swap, and each says which way.
         let end = text_of(render_scrolled(&state, &layout, 100, 18, total - 1, last));
-        assert!(end[tracks_top].contains("···"), "the list continues above:\n{}", end[tracks_top]);
-        assert!(!end[tracks_bottom].contains("···"), "nothing is below the last row:\n{}", end[tracks_bottom]);
+        assert!(end[rule].contains("⌃"), "the list continues above:\n{}", end[rule]);
+        assert!(!end[tracks_bottom].contains("⌄"), "nothing is below the last row:\n{}", end[tracks_bottom]);
 
         // And a pane with room for everything is marked on neither edge.
         let roomy = text_of(render_scrolled(&state, &layout, 100, (total + 12) as u16, 0, 0));
         let (roomy_top, roomy_bottom) = tracks_edges(&roomy);
         assert!(
-            !roomy[roomy_top].contains("···") && !roomy[roomy_bottom].contains("···"),
+            !roomy[roomy_top..=roomy_bottom].iter().any(|line| line.contains("⌃") || line.contains("⌄")),
             "a list that fits should carry no marks:\n{}",
             roomy[roomy_top..=roomy_bottom].join("\n")
         );

@@ -17,7 +17,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let offset = view.file_offset.min(total.saturating_sub(rows));
 
     let title = super::list_title("Files", offset, rows, total);
-    let block = titled_block(view.layout, view.theme, &title, focused);
+    let block = titled_block(view.layout, view.theme, title.clone(), focused);
 
     // The name flexes, but the container and size stay together at the right
     // edge rather than drifting apart: they are read as a pair, and an earlier
@@ -75,5 +75,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     frame.render_widget(Paragraph::new(lines).block(block), area);
     super::captions_in_border(frame, view.layout, area, &title, &captions);
     super::scrollbar(frame, view.layout, view.theme, focused, area, 0, offset, rows, total);
-    super::overflow_marks(frame, view.layout, view.theme, focused, area, offset, rows, total);
+    // No captions rule of its own -- the captions live in the border -- so an
+    // up-mark has nowhere to go but the border it shares with them.
+    super::overflow_marks(frame, view.layout, view.theme, focused, area, None, offset, rows, total);
 }

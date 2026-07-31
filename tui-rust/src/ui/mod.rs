@@ -98,8 +98,14 @@ pub fn render(frame: &mut Frame, view: &View) {
 
 /// A pane border, respecting the configured style. Centralised so a preset can
 /// change every pane at once.
-pub fn titled_block(layout: &Layout, theme: &Theme, title: &str, focused: bool) -> Block<'static> {
-    let title = format!(" {title} ");
+/// Takes a `Line` rather than a string so a title can be part plain and part
+/// subdued -- the tracks pane's tags count is the case -- without every caller
+/// having to assemble a block for itself.
+pub fn titled_block(layout: &Layout, theme: &Theme, title: impl Into<Line<'static>>, focused: bool) -> Block<'static> {
+    let mut spans = vec![Span::raw(" ")];
+    spans.extend(title.into().spans);
+    spans.push(Span::raw(" "));
+    let title = Line::from(spans);
 
     match layout.borders {
         BorderStyle::None => Block::default().title(title),
@@ -118,14 +124,14 @@ pub fn titled_block(layout: &Layout, theme: &Theme, title: &str, focused: bool) 
                 } else {
                     theme.dim()
                 })
-                .title(Span::styled(
-                    title,
-                    if focused {
-                        Style::default().add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default()
-                    },
-                ))
+                // Patched, not set: the line's own style is the default each
+                // span falls back to, so a span that named a colour keeps it and
+                // one that did not becomes bold with the rest.
+                .title(title.patch_style(if focused {
+                    Style::default().add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                }))
         }
     }
 }
@@ -373,6 +379,31 @@ pub fn rule(theme: &Theme, width: u16) -> Line<'static> {
     Line::from(Span::styled("─".repeat(width as usize), theme.dim()))
 }
 
+/// The tracks pane's title: what the file holds, not what fits on screen.
+///
+/// A window ("1-28 of 53") answers a question the scrollbar and the overflow
+/// marks already answer, and it answers it with three numbers that change as you
+/// move -- so the one number that does not change, and is the reason you looked
+/// at the title, is the hardest to read off it.
+///
+/// Tags rows are counted separately because they are not tracks. Half the rows
+/// of a real file are tags, and folding them in doubles the apparent size of
+/// something you are about to make decisions about.
+/// The tags count is subdued, because it is a caveat on the number beside it
+/// rather than a second number of equal standing: what you came to the title for
+/// is how many tracks there are.
+pub fn tracks_title(theme: &Theme, tracks: usize, tags: usize) -> Line<'static> {
+    if tags == 0 {
+        return Line::from(format!("Tracks ({tracks})"));
+    }
+
+    Line::from(vec![
+        Span::raw(format!("Tracks ({tracks} ")),
+        Span::styled(format!("+ {tags} tags"), theme.dim()),
+        Span::raw(")"),
+    ])
+}
+
 /// A pane title that says which rows are on screen when not all of them are.
 ///
 /// "Tracks (8)" is a lie the moment the eighth row is below the fold, and a list
@@ -448,32 +479,50 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: boo
 ///
 /// Only where content actually continues: a mark on both edges of a list you are
 /// in the middle of is right, and a mark below the last row would be a lie.
-pub fn overflow_marks(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: bool, area: Rect, offset: usize, rows: usize, total: usize) {
-    // Long enough to read as a deliberate run rather than as a few characters
-    // that happened to land in the border, short enough not to look like a
-    // second title. Nine was tried and read as a gap in the border.
-    const MARK: &str = "······";
+/// `rule_row` is where the up-mark goes when the pane draws a rule under its
+/// column captions: a mark in the top border points at the title, while one on
+/// the rule points at the row the hidden rows are hidden behind. Only a rule
+/// qualifies -- an underline is the caption text wearing an attribute, and
+/// stamping arrowheads into it would break the word above them.
+pub fn overflow_marks(
+    frame: &mut Frame,
+    layout: &Layout,
+    theme: &Theme,
+    focused: bool,
+    area: Rect,
+    rule_row: Option<u16>,
+    offset: usize,
+    rows: usize,
+    total: usize,
+) {
+    // Arrowheads rather than dots: a dotted run says "something continues" and
+    // leaves you to work out which way from where it sits. These say it. Four is
+    // long enough to read as a deliberate run rather than as characters that
+    // happened to land in the border.
+    const UP: &str = "⌃⌃⌃⌃";
+    const DOWN: &str = "⌄⌄⌄⌄";
 
-    if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width < MARK.chars().count() as u16 + 4 {
+    let width = UP.chars().count() as u16;
+    if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width < width + 4 {
         return;
     }
 
-    let x = area.x + (area.width - MARK.chars().count() as u16) / 2;
+    let x = area.x + (area.width - width) / 2;
     // The border's own colour, so the mark reads as part of the line rather
     // than as something sitting on top of it. That means following focus, since
     // the border does: see `titled_block`.
     let style = if focused { Style::default().fg(theme.accent) } else { theme.dim() };
 
-    let mut edges: Vec<u16> = Vec::new();
+    let mut edges: Vec<(u16, &str)> = Vec::new();
     if offset > 0 {
-        edges.push(area.y);
+        edges.push((rule_row.unwrap_or(area.y), UP));
     }
     if offset + rows < total {
-        edges.push(area.y + area.height - 1);
+        edges.push((area.y + area.height - 1, DOWN));
     }
 
-    for y in edges {
-        for (index, character) in MARK.chars().enumerate() {
+    for (y, mark) in edges {
+        for (index, character) in mark.chars().enumerate() {
             frame.buffer_mut()[(x + index as u16, y)].set_symbol(&character.to_string()).set_style(style);
         }
     }
@@ -497,6 +546,25 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    /// The count is what the title is for; the tags part is a caveat on it and
+    /// says so by being quieter. A test rather than a look, because `TestBackend`
+    /// records symbols and discards styling -- the golden frames cannot see this.
+    #[test]
+    fn the_tags_count_is_subdued_and_the_track_count_is_not() {
+        let theme = Theme::light();
+        let title = tracks_title(&theme, 27, 15);
+
+        assert_eq!(title.spans.iter().map(|span| span.content.as_ref()).collect::<String>(), "Tracks (27 + 15 tags)");
+        assert_eq!(title.spans[1].content, "+ 15 tags");
+        assert_eq!(title.spans[1].style, theme.dim());
+        assert_eq!(title.spans[0].style, Style::default(), "the count keeps the title's own weight");
+
+        // Nothing to caveat, nothing to say.
+        let plain = tracks_title(&theme, 27, 0);
+        assert_eq!(plain.spans.len(), 1);
+        assert_eq!(plain.spans[0].content, "Tracks (27)");
+    }
 
     fn interesting_text() -> impl Strategy<Value = String> {
         proptest::collection::vec(

@@ -24,7 +24,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let rows = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
     let offset = view.track_offset.min(total.saturating_sub(rows));
 
-    let block = titled_block(view.layout, view.theme, &super::list_title("Tracks", offset, rows, total), focused);
+    let (real, tags) = view.state.census();
+    let block = titled_block(view.layout, view.theme, super::tracks_title(view.theme, real, tags), focused);
 
     // Which columns fit is decided by the layout, not here: dropping the codec
     // at 60 columns is a layout decision and belongs with the other ones.
@@ -224,5 +225,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
     super::scrollbar(frame, view.layout, view.theme, focused, area, view.layout.tracks_header.height(), offset, rows, total);
-    super::overflow_marks(frame, view.layout, view.theme, focused, area, offset, rows, total);
+    // The up-mark goes on the rule under the captions, not in the top border:
+    // that is the line the hidden rows are hidden behind, and the border already
+    // has the title on it.
+    let rule_row = match view.layout.tracks_header {
+        crate::layout::HeaderStyle::Rule => Some(area.y + view.layout.tracks_header.height()),
+        _ => None,
+    };
+    super::overflow_marks(frame, view.layout, view.theme, focused, area, rule_row, offset, rows, total);
 }
