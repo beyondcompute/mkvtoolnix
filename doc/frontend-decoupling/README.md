@@ -10,6 +10,8 @@ Companion documents:
   green runs have already misled
 - [learnings.md](learnings.md) — the transferable lessons, including several that correct
   a belief stated confidently earlier in this document
+- [measuring-track-sizes.md](measuring-track-sizes.md) — what `merge.measure` costs, the
+  profile that made it 6× cheaper, and the sampled estimator that was measured and declined
 
 Status: **the merge tool works headlessly, end to end.** `mkvtoolnix-core` identifies
 files, applies the defaults engine, builds and edits a configuration, produces a mkvmerge
