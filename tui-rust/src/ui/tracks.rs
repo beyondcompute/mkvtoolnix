@@ -35,9 +35,9 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
         // An appended track is indented, so the tree is visible without a
         // separate column claiming space for it.
         let kind = if track.appended {
-            format!("  ↳{}", track.kind)
+            format!("  ↳{}", track.kind_label())
         } else {
-            track.kind.clone()
+            track.kind_label().to_owned()
         };
 
         let cells: Vec<String> = shown

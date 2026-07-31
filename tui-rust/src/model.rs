@@ -413,6 +413,19 @@ impl Track {
         }
     }
 
+    /// The word the table shows for this row's type.
+    ///
+    /// Short where the full word is long and says nothing extra: "subtitles" is
+    /// nine columns of which four carry the meaning, and a column sized for it
+    /// pushed the name column that much narrower on every row of the file. The
+    /// properties pane keeps the full word, having room for it.
+    pub fn kind_label(&self) -> &str {
+        match self.kind.as_str() {
+            "subtitles" => "subs",
+            other => other,
+        }
+    }
+
     /// Whether this row is tags rather than a stream.
     ///
     /// Global tags count: they are tags, and they carry the same single bit
@@ -1045,6 +1058,19 @@ mod tests {
 
         // A real track is not a tags row and points at nothing.
         assert!(state.tagged_track(&state.tracks[0]).is_none());
+    }
+
+    #[test]
+    fn the_table_shortens_only_the_type_that_needs_it() {
+        // "subtitles" is nine columns of which four carry the meaning, and the
+        // column is sized for the longest word on any row. Everything else is
+        // already short enough to leave alone.
+        let of = |kind: &str| track_from(&format!(r#"{{"id":"t0","type":"{kind}"}}"#)).kind_label().to_owned();
+
+        assert_eq!(of("subtitles"), "subs");
+        for kind in ["video", "audio", "buttons", "chapters", "tags", "global-tags"] {
+            assert_eq!(of(kind), kind, "{kind} is left alone");
+        }
     }
 
     #[test]

@@ -195,7 +195,7 @@ impl Default for Columns {
             // Language is 4 -- the width of its own caption. Tags are almost
             // always 2 or 3 characters; a BCP 47 tag like "zh-Hant" would elide,
             // which is the cost of not sizing this column to its rare worst case.
-            grip: 1, copy: 3, glyph: 1, kind: 10, codec: 14, language: 4,
+            grip: 1, copy: 3, glyph: 1, kind: 8, codec: 14, language: 4,
             default_flag: 3, forced_flag: 5, enabled_flag: 3,
             detail: 16, tags: 3, size: 8, name: 0,
         }
