@@ -1,7 +1,7 @@
 //! The track table — the surface you live in.
 
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -186,6 +186,28 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
     Line::from(spans)
 }
 
+/// The second line of a track's row: its name in full, and what its tags are
+/// called.
+///
+/// Both are things the single-line row can only elide -- a name is the last
+/// column and takes whatever is left, and the tags are a number. Indented to
+/// under the type column so the eye has a left edge to follow, and dim, because
+/// the line above is the row and this is what did not fit on it.
+pub(super) fn continuation<'a>(track: &'a crate::model::Track, view: &View, width: u16, style: Style) -> Line<'a> {
+    const INDENT: usize = 6;
+
+    let names: Vec<String> = track.tags().into_iter().map(|(name, _)| name).collect();
+    let tags = if names.is_empty() { String::new() } else { format!("  ·  {}", names.join(", ")) };
+
+    let room = (width as usize).saturating_sub(INDENT);
+    let text = super::elide_end(&format!("{}{}", track.name, tags), room);
+
+    Line::from(vec![
+        Span::styled(" ".repeat(INDENT), style),
+        Span::styled(fit(&text, room), style.patch(view.theme.dim())),
+    ])
+}
+
 pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> String {
     let spinning_size = if view.measuring.is_empty() {
         "size".to_owned()
@@ -207,10 +229,10 @@ pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> String {
                 Column::Forced => "force",
                 Column::Enabled => "enabled",
                 Column::Detail => "detail",
-                // "#" rather than "tags": the column is a count, and three
-                // columns is all a count needs until a file has a thousand tags
-                // on one track.
-                Column::Tags => "#",
+                // "tag" rather than "#": a bare hash over a bare number is a
+                // puzzle, and three columns is all a count needs until one
+                // track carries a thousand tags.
+                Column::Tags => "tag",
                 // The spinner rides the size caption, because sizes are what a
                 // scan is filling in. One in the header rather than one per
                 // row: the scan is per file, the column is what it produces,
@@ -262,7 +284,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .collect();
 
     let total = listed.len();
-    let rows = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
+    let rows = (body.height.saturating_sub(view.layout.tracks_header.height()) as usize) / view.layout.rows.lines();
     let offset = view.track_offset.min(total.saturating_sub(rows));
 
     let (real, tags) = view.state.census();
@@ -287,7 +309,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     lines.extend(super::header_lines(view.layout.tracks_header, view.theme, header, body.width));
 
     for (index, track) in listed.iter().copied().enumerate().skip(offset).take(rows) {
-        lines.push(row_for(track, &shown, view, index == view.track_cursor, view.dragging));
+        let cursor = index == view.track_cursor;
+        lines.push(row_for(track, &shown, view, cursor, view.dragging));
+
+        if view.layout.rows == crate::layout::RowStyle::Double {
+            // The band covers both lines: a cursor that highlighted half a row
+            // would read as two rows, one of them broken.
+            let mut style = view.theme.normal();
+            if cursor {
+                style = style.bg(if focused { view.theme.cursor_focused } else { view.theme.cursor_idle });
+            }
+            lines.push(continuation(track, view, body.width, style));
+        }
     }
 
     if lines.is_empty() {

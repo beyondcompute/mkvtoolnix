@@ -88,6 +88,11 @@ struct Options {
     #[arg(long, default_value = "rows")]
     tags: String,
 
+    /// One line per track ("single") or two ("double"), the second carrying the
+    /// name and the tag names in full rather than elided.
+    #[arg(long, default_value = "single")]
+    rows: String,
+
     /// Render a real file under every tags treatment, one after another, for
     /// choosing between them. The designs only misbehave at scale, and the
     /// built-in sample has three tracks.
@@ -227,8 +232,13 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         return Ok(Some(text));
     }
 
+    let row_style = match options.rows.as_str() {
+        "double" => layout::RowStyle::Double,
+        _ => layout::RowStyle::Single,
+    };
+
     if options.gallery {
-        let text = preview::gallery(&state, width, height, options.cursor.min(state.tracks.len().saturating_sub(1)));
+        let text = preview::gallery(&state, width, height, options.cursor.min(state.tracks.len().saturating_sub(1)), row_style);
         client.shutdown();
         let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(text));
@@ -246,7 +256,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         _ => layout::TagsTreatment::Rows,
     };
 
-    let outcome = interactive(client, state, mode, !options.no_measure, treatment);
+    let outcome = interactive(client, state, mode, !options.no_measure, treatment, row_style);
     let _ = std::fs::remove_dir_all(&scratch);
     outcome.map(|()| None)
 }
@@ -406,7 +416,14 @@ fn report_keys() -> Result<(), String> {
 }
 
 /// Takes over the terminal and runs until quit.
-fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: bool, tags: layout::TagsTreatment) -> Result<(), String> {
+fn interactive(
+    mut client: Client,
+    state: State,
+    mode: theme::Mode,
+    measure: bool,
+    tags: layout::TagsTreatment,
+    rows: layout::RowStyle,
+) -> Result<(), String> {
     use crossterm::event::{self, Event};
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
@@ -462,7 +479,7 @@ fn interactive(mut client: Client, state: State, mode: theme::Mode, measure: boo
             application.measuring_began(&started);
         }
     }
-    let settings = Layout { tags, ..Layout::default() };
+    let settings = Layout { tags, rows, ..Layout::default() };
     // Detected once at startup. A terminal's background does not change while it
     // is running, and re-checking every frame would mean a query per redraw.
     let theme = mtx_tui::theme::Theme::of(mode);

@@ -94,11 +94,41 @@ pub struct Layout {
     pub scroll_off: u16,
     /// Track table column widths. 0 means "take what is left".
     pub columns: Columns,
+    /// How many lines a track's row occupies.
+    pub rows: RowStyle,
     /// How a track's tags are shown. A knob rather than a decision, while the
     /// design is being chosen: `--gallery` renders a real file under every
     /// value, which is the only way to judge a treatment that only misbehaves
     /// at scale -- 25 tags rows in a 53-row list, not the three-row sample.
     pub tags: TagsTreatment,
+}
+
+/// How many display lines one track gets.
+///
+/// A knob because the answer is not obvious and the cost is real: doubling the
+/// height halves how many tracks are on screen, and this table's whole job is
+/// letting you see a file at a glance. What it buys is the end of eliding --
+/// "AVC/H.264/MPE…" and "Spanish (Latin Ame…" are the table apologising for its
+/// own width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RowStyle {
+    /// One line per track, values elided to fit.
+    Single,
+    /// Two: the columns, then the name and the tags underneath it, in full.
+    Double,
+}
+
+impl RowStyle {
+    /// Display lines per track. Uniform, deliberately -- variable heights make
+    /// every scroll position and every click a search rather than arithmetic,
+    /// and uniform double is enough to judge whether the idea is worth that.
+    pub fn lines(self) -> usize {
+        match self {
+            Self::Single => 1,
+            Self::Double => 2,
+        }
+    }
 }
 
 /// What to do with the tags rows identification reports.
@@ -256,7 +286,24 @@ impl Layout {
         if !self.tags.in_a_cell() {
             columns.tags = 0;
         }
-        columns_for_width(&columns, width)
+        let mut shown = columns_for_width(&columns, width);
+
+        // With two lines per track the name lives on the second one, in full,
+        // so the flexible column on the first would be showing it twice --
+        // once elided, once not. The space goes to the detail instead, which is
+        // the first thing a narrow table drops and the last thing it should.
+        if self.rows == RowStyle::Double {
+            let freed = shown.iter().find(|(column, _)| *column == Column::Detail).map(|(_, width)| *width).unwrap_or(0);
+            shown.retain(|(column, _)| *column != Column::Detail);
+            if let Some((column, width)) = shown.last_mut() {
+                if *column == Column::Name {
+                    *column = Column::Detail;
+                    *width += freed;
+                }
+            }
+        }
+
+        shown
     }
 }
 
@@ -387,6 +434,7 @@ impl Default for Layout {
             // Today's behaviour is the default while the design is being chosen,
             // so every existing test and golden frame keeps describing what the
             // application actually does.
+            rows: RowStyle::Single,
             tags: TagsTreatment::Rows,
         }
     }

@@ -175,7 +175,7 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
 /// Renders through the ordinary path with a different `Layout` each time, so
 /// what it prints is what the application would show -- and so that trying a
 /// design costs a knob rather than a branch in the renderer.
-pub fn gallery(state: &State, width: u16, height: u16, cursor: usize) -> String {
+pub fn gallery(state: &State, width: u16, height: u16, cursor: usize, rows: crate::layout::RowStyle) -> String {
     use crate::layout::TagsTreatment;
 
     let (streams, tags) = state.census();
@@ -187,7 +187,7 @@ pub fn gallery(state: &State, width: u16, height: u16, cursor: usize) -> String 
         (TagsTreatment::Rows, "rows — as mkvmerge reports them, peers of the tracks"),
         (TagsTreatment::Stacked, "stacked — a count on the track, and a second table under the list"),
     ] {
-        let layout = Layout { tags: treatment, ..Layout::default() };
+        let layout = Layout { tags: treatment, rows, ..Layout::default() };
         out.push(format!("\n════ {treatment:?}: {what} ════\n"));
         // Scrolled to keep the cursor in view, the way the application would.
         // Rendering every variant from row zero would show the top of the list
