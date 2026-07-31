@@ -128,7 +128,15 @@ impl Pointer {
 
         match (kind, landed) {
             (MouseEventKind::Down(MouseButton::Left), Some(landed)) => {
-                self.dragging = on_track(&landed, Column::Grip);
+                // Any row of the table can be picked up, not only its grip: the
+                // grip says which rows *can* move, and having to hit it made a
+                // one-column target of something the whole row affords.
+                //
+                // Nothing is lost by being generous here, because a press that
+                // does not move produces no motion events at all -- which is
+                // also what will separate a tap from a hold when tapping a cell
+                // starts editing it.
+                self.dragging = landed.pane == Pane::Tracks && landed.row.is_some();
 
                 let mut actions = vec![Action::Point(landed.pane, landed.row)];
 
@@ -300,13 +308,32 @@ mod tests {
     }
 
     #[test]
-    fn a_drag_that_starts_anywhere_but_the_grip_drags_nothing() {
-        // Otherwise selecting a row and moving the pointer would reorder the
-        // list, which is a destructive answer to an innocent gesture.
+    fn any_cell_of_a_row_picks_the_row_up() {
+        // The grip marks which rows can move; it is not the only handle on them.
         let mut pointer = Pointer::default();
         pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Name)), 0);
 
-        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), 2), vec![]);
+        assert_eq!(
+            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(4), None), 2),
+            vec![Action::ReorderTrack(Direction::Down); 2]
+        );
+    }
+
+    #[test]
+    fn a_press_on_no_row_at_all_drags_nothing() {
+        // The header, a border, the blank under a short list, another pane: a
+        // press there is not holding a track, so a motion after it must not
+        // reorder whatever the cursor happens to be on.
+        let mut pointer = Pointer::default();
+
+        for start in [on(Pane::Tracks, None, Some(Column::Name)), on(Pane::Files, Some(0), None), on(Pane::Properties, None, None)] {
+            pointer.actions(MouseEventKind::Down(MouseButton::Left), start, 0);
+            assert_eq!(
+                pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), 2),
+                vec![],
+                "a press on {start:?} should hold nothing"
+            );
+        }
     }
 
     #[test]

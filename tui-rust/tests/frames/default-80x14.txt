@@ -1,7 +1,7 @@
-┌ Files (3) ───────────────────────────────────────────────container──────size─┐
-│Show.S01E01.part1.mkv                                     Matroska      2.3 GB│
-│  + Show.S01E01.part2.mkv                                 Matroska      1.8 GB│
-│commentary.eng.ac3                                        AC-3          176 MB│
+┌ Files (3) ──────────────────────────────────────────────container───────size─┐
+│ Show.S01E01.part1.mkv                                   Matroska      2.3 GB │
+│   + Show.S01E01.part2.mkv                               Matroska      1.8 GB │
+│ commentary.eng.ac3                                      AC-3          176 MB │
 └──────────────────────────────────────────────────────────────────────────────┘
 ┌ Tracks (8 + 2 tags) ─────────────────────────────────────────────────────────┐
 │  cp    type       codec          lang def force detail           name        │

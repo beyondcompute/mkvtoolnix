@@ -24,7 +24,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // version left forty columns of whitespace between them.
     let size_width = 9usize;
     let container_width = 10usize;
-    let name_width = (body.width as usize).saturating_sub(size_width + container_width + 2);
+    // A column of air at each edge, so a file name does not start against the
+    // frame. The captions in the border are drawn against the same geometry
+    // below, so each still sits over the column it names.
+    const PADDING: usize = 1;
+    let content_width = (body.width as usize).saturating_sub(PADDING * 2);
+    let name_width = content_width.saturating_sub(size_width + container_width + 2);
 
     let mut lines: Vec<Line> = Vec::new();
 
@@ -32,13 +37,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // the pane's own title reaches it, which it does: "Files" over the file
     // names says the same thing.
     let captions = vec![
-        (0u16, "file".to_owned()),
-        ((name_width + 1) as u16, "container".to_owned()),
+        (PADDING as u16, "file".to_owned()),
+        ((PADDING + name_width + 1) as u16, "container".to_owned()),
         // Right-aligned, because the sizes under it are: a caption flush left
-        // over figures flush right points at empty space. One short of flush,
-        // so a rule character closes it off rather than the corner running
-        // straight into the "e".
-        ((name_width + container_width + 1 + size_width - "size".len()) as u16, "size".to_owned()),
+        // over figures flush right points at empty space. The padding is what
+        // now keeps it one short of flush, so a rule character closes it off
+        // rather than the corner running straight into the "e".
+        ((PADDING + name_width + container_width + 2 + size_width - "size".len()) as u16, "size".to_owned()),
     ];
 
     for (index, file) in view.state.files.iter().enumerate().skip(offset).take(rows) {
@@ -65,7 +70,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             row = row.add_modifier(Modifier::REVERSED);
         }
 
-        lines.push(Line::from(Span::styled(cells, row)));
+        // The padding is inside the styled span, so the cursor's band covers the
+        // whole row rather than stopping short of the frame -- a band with a gap
+        // at each end reads as a box, and there is already a box.
+        lines.push(Line::from(Span::styled(format!("{:pad$}{cells}{:pad$}", "", "", pad = PADDING), row)));
     }
 
     if lines.is_empty() {
