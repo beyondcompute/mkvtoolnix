@@ -173,6 +173,77 @@ impl Pointer {
 mod tests {
     use super::*;
 
+    use proptest::prelude::*;
+
+    proptest! {
+        /// A click never names a row the pane is not showing.
+        ///
+        /// The arithmetic is a screen row minus a border minus a header plus a
+        /// scroll offset, which is four chances to be off by one, and being off
+        /// by one here means selecting the track above the one you clicked.
+        #[test]
+        fn a_hit_names_a_row_the_pane_has_on_screen(
+            width in 20u16..200,
+            height in 6u16..60,
+            offset in 0usize..40,
+            x in 0u16..200,
+            y in 0u16..60,
+        ) {
+            prop_assume!(x < width && y < height);
+
+            let layout = Layout::default();
+            let area = Rect { x: 0, y: 0, width, height };
+            let panes = layout.split(area);
+
+            let Some(landed) = hit(&layout, area, Offsets { tracks: offset, files: offset }, x, y) else { return Ok(()) };
+            let Some(row) = landed.row else { return Ok(()) };
+
+            let (rect, header) = match landed.pane {
+                Pane::Tracks => (panes.tracks, layout.tracks_header.height()),
+                Pane::Files => (panes.files.expect("a hit on a pane that was placed"), 0),
+                Pane::Properties => unreachable!("that pane reports no rows"),
+            };
+
+            let body = inner(&layout, rect);
+            let showing = (body.height.saturating_sub(header)) as usize;
+
+            prop_assert!(row >= offset, "row {row} is above what the pane has scrolled to ({offset})");
+            prop_assert!(row < offset + showing, "row {row} is below the {showing} rows the pane shows from {offset}");
+        }
+
+        /// Reading across the table, the columns come in the order the renderer
+        /// draws them, each as many screen columns wide as it was given, each
+        /// separated by exactly the one space the row is joined with.
+        ///
+        /// Stated as a walk rather than as two sampled points because the
+        /// failure it guards against is a boundary that is off by one -- and a
+        /// boundary is only visible next to its neighbours.
+        #[test]
+        fn the_columns_tile_the_row_in_order(width in 20u16..300) {
+            let layout = Layout::default();
+            let area = Rect { x: 0, y: 0, width, height: 30 };
+            let body = inner(&layout, layout.split(area).tracks);
+            prop_assume!(body.width > 0);
+
+            let mut expected: Vec<Option<Column>> = Vec::new();
+            for (column, cells) in columns_for_width(&layout.columns, body.width) {
+                for _ in 0..cells {
+                    expected.push(Some(column));
+                }
+                // The space the renderer joins cells with belongs to no column:
+                // a pointer resting in it has not picked a neighbour.
+                expected.push(None);
+            }
+
+            let seen: Vec<Option<Column>> =
+                (body.x..body.x + body.width).map(|x| column_in(&layout, body, x)).collect();
+
+            // Trailing space beyond the last column is no column either.
+            expected.resize(seen.len(), None);
+            prop_assert_eq!(seen, expected);
+        }
+    }
+
     fn area() -> Rect {
         Rect { x: 0, y: 0, width: 100, height: 24 }
     }

@@ -1067,7 +1067,19 @@ mod tests {
             2 => prop_oneof![Just(Action::CrossPane(Side::Left)), Just(Action::CrossPane(Side::Right))],
             1 => Just(Action::ToggleCopy),
             1 => Just(Action::Edit),
+            // The pointer's two. Included here rather than given properties of
+            // their own so that every invariant already stated -- the cursor is
+            // never past the end, an unavailable action changes nothing, a move
+            // is undone by its opposite -- covers a click and a wheel too. A row
+            // beyond any list the generator builds is deliberate: that is what a
+            // click on the blank under a short list looks like.
+            2 => (any_pane(), proptest::option::of(0usize..8)).prop_map(|(pane, row)| Action::Point(pane, row)),
+            2 => (any_pane(), any_direction()).prop_map(|(pane, direction)| Action::Wheel(pane, direction)),
         ]
+    }
+
+    fn any_pane() -> impl Strategy<Value = Pane> {
+        prop_oneof![Just(Pane::Files), Just(Pane::Tracks), Just(Pane::Properties)]
     }
 
     fn any_app() -> impl Strategy<Value = App> {
