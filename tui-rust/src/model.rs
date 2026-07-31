@@ -749,10 +749,16 @@ pub fn human_bytes(bytes: u64) -> String {
 
     if unit == 0 {
         format!("{bytes} B")
+    // Three significant figures, so a file and its tracks visibly add up. At one
+    // decimal a 1.267 GB file reads "1.30 GB" over a 1.153 GB video reading
+    // "1.20 GB", and the 100 MB that seems to be missing is 97 MB of rounding
+    // and 3 MB of container overhead.
     } else if value >= 100.0 {
         format!("{value:.0} {}", UNITS[unit])
-    } else {
+    } else if value >= 10.0 {
         format!("{value:.1} {}", UNITS[unit])
+    } else {
+        format!("{value:.2} {}", UNITS[unit])
     }
 }
 
@@ -795,7 +801,7 @@ mod tests {
         .expect("should deserialise");
 
         assert_eq!(state.files[0].base_name(), "a.mkv");
-        assert_eq!(state.files[0].human_size(), "1.0 MB");
+        assert_eq!(state.files[0].human_size(), "1.00 MB");
         assert_eq!(state.tracks[0].detail(), "5.1");
     }
 
@@ -1048,14 +1054,14 @@ mod tests {
     fn sizes_use_familiar_units_even_though_the_maths_is_binary() {
         assert_eq!(human_bytes(0), "0 B");
         assert_eq!(human_bytes(999), "999 B");
-        assert_eq!(human_bytes(1024), "1.0 kB", "1024 bytes, labelled kB on purpose");
-        assert_eq!(human_bytes(1536), "1.5 kB");
+        assert_eq!(human_bytes(1024), "1.00 kB", "1024 bytes, labelled kB on purpose");
+        assert_eq!(human_bytes(1536), "1.50 kB");
         assert_eq!(human_bytes(150 * 1024), "150 kB", "three digits need no decimal");
-        assert_eq!(human_bytes(4 * 1024 * 1024 * 1024), "4.0 GB");
+        assert_eq!(human_bytes(4 * 1024 * 1024 * 1024), "4.00 GB");
 
         // The divergence, stated as an assertion so nobody has to guess whether
         // it was intended: mkvtoolnix itself would call this 1.0 GiB.
-        assert_eq!(human_bytes(1_073_741_824), "1.0 GB");
+        assert_eq!(human_bytes(1_073_741_824), "1.00 GB");
     }
 
     #[test]
@@ -1085,7 +1091,7 @@ mod tests {
         // Listing them again under Tags would be the same number twice.
         let track = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":"1024","tag_bps":"640000"}}"#);
         assert!(track.tags().is_empty(), "got {:?}", track.tags());
-        assert_eq!(track.human_size(), "1.0 kB", "but it is still shown as a size");
+        assert_eq!(track.human_size(), "1.00 kB", "but it is still shown as a size");
     }
 
     #[test]
@@ -1133,6 +1139,21 @@ mod tests {
         for kind in ["video", "audio", "buttons", "chapters", "tags", "global-tags"] {
             assert_eq!(of(kind), kind, "{kind} is left alone");
         }
+    }
+
+    #[test]
+    fn a_file_and_its_tracks_add_up_on_screen() {
+        // The reported confusion: a 1.267 GB file read "1.30 GB" over a 1.153 GB
+        // video reading "1.20 GB", and the 100 MB that seemed to be missing was
+        // 97 MB of rounding and 3 MB of container overhead.
+        assert_eq!(human_bytes(1_360_286_348), "1.27 GB");
+        assert_eq!(human_bytes(1_238_400_947), "1.15 GB");
+        assert_eq!(human_bytes(118_278_912), "113 MB");
+
+        // Three significant figures throughout, so the decimals go where they
+        // buy something.
+        assert_eq!(human_bytes(15_500_000_000), "14.4 GB");
+        assert_eq!(human_bytes(999), "999 B");
     }
 
     #[test]
