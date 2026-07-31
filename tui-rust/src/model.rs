@@ -329,6 +329,22 @@ impl Track {
     /// describe are already shown as size, duration, bitrate and frames -- twice
     /// is not clearer than once.
     pub fn tags(&self) -> Vec<(String, String)> {
+        self.tags_filtered(true)
+    }
+
+    /// Every tag, including the ones the properties pane shows as facts.
+    ///
+    /// The tags table needs this and the pane does not, and the difference is
+    /// what each is for: the pane describes a track, where "Duration" is a fact
+    /// and saying it twice helps nobody; the table describes the tags, where
+    /// leaving one out makes the count disagree with the list. mkvmerge counts
+    /// every SimpleTag (`count_simple`, common/tags/tags.cpp:220), so a filtered
+    /// list beside that number is a subtraction the reader has to guess at.
+    pub fn all_tags(&self) -> Vec<(String, String)> {
+        self.tags_filtered(false)
+    }
+
+    fn tags_filtered(&self, hide_facts: bool) -> Vec<(String, String)> {
         const ALREADY_SHOWN: [&str; 4] = ["bps", "duration", "number_of_bytes", "number_of_frames"];
 
         let mut tags: Vec<(String, String)> = self
@@ -339,7 +355,7 @@ impl Track {
 
                 // "_statistics_tags" and friends. A leading underscore is how
                 // Matroska marks a tag as bookkeeping.
-                if name.starts_with('_') || ALREADY_SHOWN.contains(&name) {
+                if hide_facts && (name.starts_with('_') || ALREADY_SHOWN.contains(&name)) {
                     return None;
                 }
 
@@ -353,8 +369,14 @@ impl Track {
             .collect();
 
         // Sorted, because a JSON object has no order worth showing and an
-        // arbitrary one would shuffle between refreshes.
-        tags.sort();
+        // arbitrary one would shuffle between refreshes -- but the facts go
+        // last. They are the longest and the least distinguishing thing a track
+        // carries, and alphabetical order put "Duration: 02:01:17.999000000"
+        // in front of the one tag that says who made the file.
+        tags.sort_by_key(|(name, _)| {
+            let dull = ALREADY_SHOWN.iter().any(|shown| tag_label(shown) == *name) || name.starts_with('_');
+            (dull, name.clone())
+        });
         tags
     }
 

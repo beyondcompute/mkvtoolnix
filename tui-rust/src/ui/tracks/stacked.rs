@@ -25,6 +25,9 @@ use super::tick;
 /// "subtitles Portuguese (Brazil)" to be recognisable once elided.
 const ABOUT_WIDTH: usize = 18;
 
+/// Width of the column saying what kind of tags row this is.
+const KIND_WIDTH: usize = 7;
+
 /// What occupies one row of the combined list.
 enum Row<'a> {
     Track(&'a Track),
@@ -135,8 +138,8 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
     // up describing the column beside it.
     let _ = view;
     let about = fit("for track", ABOUT_WIDTH);
-    let rest = (width as usize).saturating_sub(ABOUT_WIDTH + 12);
-    format!("  {all}  {}{}{:>3} {}", fit("", 2), about, "qty", fit("values", rest))
+    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + 14);
+    format!("  {all}  {}{}{}{:>3} {}", fit("", 2), fit("type", KIND_WIDTH), about, "qty", fit("values", rest))
 }
 
 /// One tags row: the track it belongs to, how many it carries, and what they
@@ -148,25 +151,74 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
 /// does not fit is what you open the properties pane for.
 fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> Line<'a> {
     let owner = view.state.tagged_track(tags_row);
-    let about = owner.map(|track| view.state.describe_track(track)).unwrap_or_else(|| "the file".to_owned());
-    let said: Vec<String> = owner
-        .map(|track| track.tags().into_iter().map(|(name, value)| format!("{name}={value}")).collect())
-        .unwrap_or_default();
+
+    // What it is, in the same word the type column uses upstairs. Without it the
+    // section is a list of ticks and numbers that says nothing about itself once
+    // its captions have scrolled away.
+    let kind = if tags_row.kind == "global-tags" { "global" } else { "tags" };
+
+    // Who it is about. A global tag targets the whole segment rather than any
+    // track -- there is no filename in it, only the absence of a TrackUID -- so
+    // it is named for what it is rather than given a path to pretend about.
+    let about = match owner {
+        Some(track) => view.state.describe_track(track),
+        None => "the whole file".to_owned(),
+    };
+
+    // The file, but only when there is more than one. With a single source every
+    // row came from it, and a column repeating that is a column of noise.
+    let about = if view.state.files.len() > 1 {
+        match view.state.source_of(tags_row) {
+            Some(file) => format!("{} · {}", super::super::elide_start(file.base_name(), 12), about),
+            None => about,
+        }
+    } else {
+        about
+    };
 
     let mut style = if tags_row.copy { view.theme.normal() } else { view.theme.dim() };
     if cursor {
         style = style.bg(if view.focus == Focus::Tracks { view.theme.cursor_focused } else { view.theme.cursor_idle });
     }
 
-    let rest = (width as usize).saturating_sub(ABOUT_WIDTH + 12);
+    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + 14);
 
-    Line::from(vec![
+    let mut spans = vec![
         Span::styled(format!("  {}  ", tick(tags_row.copy)), style.add_modifier(Modifier::BOLD)),
-        Span::styled("⌗ ", style.fg(colour_for_kind("tags"))),
+        Span::styled("⌗ ", style.patch(ratatui::style::Style::default().fg(colour_for_kind("tags")))),
+        Span::styled(fit(kind, KIND_WIDTH), style),
         Span::styled(fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH), style),
         Span::styled(format!("{:>3} ", tags_row.entries.unwrap_or(0)), style),
-        Span::styled(fit(&elide_end(&said.join(", "), rest), rest), style),
-    ])
+    ];
+
+    // Keys and values told apart by colour, as the properties pane does it: the
+    // key is a label and the value is the answer, and running them together in
+    // one colour made a row of "a=b, c=d" that has to be parsed rather than
+    // read.
+    let mut room = rest;
+    for (index, (name, value)) in owner.map(|track| track.all_tags()).unwrap_or_default().into_iter().enumerate() {
+        if room == 0 {
+            break;
+        }
+        if index > 0 {
+            spans.push(Span::styled(fit("  ", room.min(2)), style));
+            room = room.saturating_sub(2);
+        }
+
+        let key = super::super::elide_end(&format!("{name}: "), room);
+        room = room.saturating_sub(key.chars().count());
+        spans.push(Span::styled(key, style.patch(view.theme.dim())));
+
+        let said = super::super::elide_end(&value, room);
+        room = room.saturating_sub(said.chars().count());
+        spans.push(Span::styled(said, style));
+    }
+
+    if room > 0 {
+        spans.push(Span::styled(" ".repeat(room), style));
+    }
+
+    Line::from(spans)
 }
 
 /// The track table's captions, unchanged from the ordinary path.
