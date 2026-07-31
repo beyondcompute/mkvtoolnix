@@ -19,6 +19,7 @@ use crate::theme::Theme;
 pub mod editor;
 pub mod files;
 pub mod status;
+pub mod tags;
 pub mod tracks;
 
 /// Where the keyboard is pointing. Which pane has focus changes what the arrow
@@ -83,6 +84,10 @@ pub fn render(frame: &mut Frame, view: &View) {
     }
 
     tracks::render(frame, panes.tracks, view);
+
+    if let Some(area) = panes.tags {
+        tags::render(frame, area, view);
+    }
 
     if let Some(area) = panes.editor {
         editor::render(frame, area, view);

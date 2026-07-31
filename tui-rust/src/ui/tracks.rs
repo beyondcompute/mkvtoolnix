@@ -15,9 +15,6 @@ use super::{colour_for_kind, elide_start, fit, inner, titled_block, Focus, View}
 /// What a held row shows in place of its grip, and again at its right edge.
 /// Two of them, at the two ends, because the row is wide and a single mark at
 /// the left is easy to lose while looking at the name on the right.
-/// The tags glyph, the same one the type column uses for a tags row.
-const TAGS: &str = "⌗";
-
 const HELD: &str = "↕";
 const HELD_END: char = '↕';
 
@@ -36,7 +33,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .state
         .tracks
         .iter()
-        .filter(|track| view.layout.tags == crate::layout::TagsTreatment::Rows || track.kind != "tags")
+        .filter(|track| view.layout.tags.as_rows() || track.kind != "tags")
         .collect();
 
     let total = listed.len();
@@ -75,7 +72,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 Column::Forced => "force",
                 Column::Enabled => "enabled",
                 Column::Detail => "detail",
-                Column::Tags => "tags",
+                // "#" rather than "tags": the column is a count, and three
+                // columns is all a count needs until a file has a thousand tags
+                // on one track.
+                Column::Tags => "#",
                 // The spinner rides the size caption, because sizes are what a
                 // scan is filling in. One in the header rather than one per
                 // row: the scan is per file, the column is what it produces,
@@ -157,7 +157,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     // they are going into the output. Blank when the file wrote
                     // none -- an empty cell is "nothing to say", which is true.
                     Column::Tags => match view.state.tags_row_for(track) {
-                        Some(tags) => format!("{}{}", TAGS, tags.entries.unwrap_or(0)),
+                        Some(tags) => format!("{}", tags.entries.unwrap_or(0)),
                         None => String::new(),
                     },
                     Column::Size => track.human_size(),

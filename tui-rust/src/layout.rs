@@ -80,6 +80,8 @@ pub struct Layout {
     pub editor_height: u16,
     /// Rows for the message log. 0 hides it.
     pub log_height: u16,
+    /// Rows for the tags sub-table, when the tags treatment is `Table`.
+    pub tags_height: u16,
     pub borders: BorderStyle,
     /// The track table's header. Deliberately not the same as the others: it is
     /// the surface you work in, it has the most columns, and a rule under it
@@ -116,6 +118,25 @@ pub enum TagsTreatment {
     Cell,
     /// Not in the table at all. The properties pane still lists a track's tags.
     Hidden,
+    /// Folded into the track *and* given a sub-table under the list, showing
+    /// the tags of whichever track the cursor is on -- name and value, which is
+    /// what a tag is and not what the track table's columns are for.
+    Table,
+}
+
+impl TagsTreatment {
+    /// Whether the table lists tags rows as peers of the tracks.
+    ///
+    /// Worth keeping as an option whatever the default becomes: it is what
+    /// mkvtoolnix does, and someone arriving from the GUI will look for it.
+    pub fn as_rows(self) -> bool {
+        self == Self::Rows
+    }
+
+    /// Whether a track carries a tags cell of its own.
+    pub fn in_a_cell(self) -> bool {
+        matches!(self, Self::Cell | Self::Table)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -174,7 +195,7 @@ impl Default for Columns {
             // which is the cost of not sizing this column to its rare worst case.
             grip: 1, copy: 3, glyph: 1, kind: 10, codec: 14, language: 4,
             default_flag: 3, forced_flag: 5, enabled_flag: 3,
-            detail: 16, tags: 4, size: 8, name: 0,
+            detail: 16, tags: 3, size: 8, name: 0,
         }
     }
 }
@@ -237,7 +258,7 @@ impl Layout {
     /// hit-tested, or hit-tested but not drawn.
     pub fn columns_for(&self, width: u16) -> Vec<(Column, u16)> {
         let mut columns = self.columns.clone();
-        if self.tags != TagsTreatment::Cell {
+        if !self.tags.in_a_cell() {
             columns.tags = 0;
         }
         columns_for_width(&columns, width)
@@ -372,6 +393,7 @@ impl Default for Layout {
             // so every existing test and golden frame keeps describing what the
             // application actually does.
             tags: TagsTreatment::Rows,
+            tags_height: 6,
         }
     }
 }
@@ -382,6 +404,8 @@ impl Default for Layout {
 pub struct Panes {
     pub files: Option<Rect>,
     pub tracks: Rect,
+    /// The tags sub-table, under the track list, when the treatment asks for it.
+    pub tags: Option<Rect>,
     pub editor: Option<Rect>,
     pub log: Option<Rect>,
     pub status: Rect,
@@ -418,6 +442,14 @@ impl Layout {
         let files = self.take_from_top(&mut remaining, self.files_height, MINIMUM_TRACKS_HEIGHT);
         let log = self.take_from_bottom(&mut remaining, self.log_height, MINIMUM_TRACKS_HEIGHT);
 
+        // Before the editor is placed, so a narrow terminal drops the editor to
+        // the bottom around it rather than through it.
+        let tags = if self.tags == TagsTreatment::Table {
+            self.take_from_bottom(&mut remaining, self.tags_height, MINIMUM_TRACKS_HEIGHT)
+        } else {
+            None
+        };
+
         let (tracks, editor) = match self.editor_position {
             EditorPosition::Hidden => (remaining, None),
 
@@ -446,7 +478,7 @@ impl Layout {
             }
         };
 
-        Panes { files, tracks, editor, log, status }
+        Panes { files, tracks, tags, editor, log, status }
     }
 
     /// How many rows the editor may take when it sits *below* the table rather
