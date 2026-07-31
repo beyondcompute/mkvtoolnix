@@ -425,7 +425,7 @@ impl Track {
         }
 
         if let Some(bps) = text("tag_bps").and_then(|v| v.parse::<u64>().ok()).or(self.measured_bitrate) {
-            facts.push(("Bitrate", format!("{} kb/s", bps / 1000)));
+            facts.push(("Bitrate", human_bitrate(bps)));
         }
 
         if let Some(bytes) = self.size_in_bytes() {
@@ -591,6 +591,23 @@ pub fn human_bytes(bytes: u64) -> String {
     }
 }
 
+pub fn human_bitrate(bps: u64) -> String {
+    // Subtitles really do run at single-digit bits per second -- a track of 1739
+    // cues spread over two hours is 113 b/s -- so dividing by 1000 unconditionally
+    // reported every subtitle track as "0 kb/s", which reads as "we did not
+    // measure this" rather than as the true and rather small number it is.
+    //
+    // Only the bottom of the scale switches unit. kb/s stays the unit for
+    // everything above it, five digits and all, because that is how the rest of
+    // this field's world writes video bitrates -- and unlike bytes, these are
+    // decimal thousands, not 1024s.
+    if bps < 1000 {
+        format!("{bps} b/s")
+    } else {
+        format!("{} kb/s", bps / 1000)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -715,6 +732,17 @@ mod tests {
         assert!(facts.contains(&("Sample rate", "48 kHz".to_owned())));
         assert!(facts.contains(&("Bitrate", "4608 kb/s".to_owned())));
         assert!(facts.contains(&("Stream size", "562 kB".to_owned())));
+    }
+
+    #[test]
+    fn a_subtitle_track_reports_its_real_bitrate_rather_than_zero() {
+        // Measured off a real file: 1739 cues over two hours. Reported in kb/s
+        // this rounded to "0 kb/s", which claims we found nothing.
+        let track = track_from(r#"{"id":"t0","type":"subtitles","properties":{"tag_bps":"113"}}"#);
+        assert!(track.facts().contains(&("Bitrate", "113 b/s".to_owned())), "got {:?}", track.facts());
+
+        assert_eq!(human_bitrate(999), "999 b/s");
+        assert_eq!(human_bitrate(1000), "1 kb/s");
     }
 
     #[test]
