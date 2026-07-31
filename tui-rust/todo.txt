@@ -53,6 +53,12 @@ point the bug stopped being possible rather than merely absent.
 MEASURING
 ---------
 
+Costs and the two ideas already measured are written up in
+doc/frontend-decoupling/measuring-track-sizes.md -- a checksum nobody asked for
+was 91% of the time and is gone, sampling was measured and declined, and doing
+the walk in-process (no mkvinfo, no 317 MB of prose to regex) is the recommended
+next step if it is ever felt to be slow again. Do not re-derive any of that here.
+
 [ ] Results arrive all at once. `mkvinfo --track-info` accumulates and prints its
     statistics at the very end -- line 227 of 228 on a real file -- so there is
     nothing to stream from it. Numbers that appear early and firm up need our own
