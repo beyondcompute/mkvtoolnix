@@ -126,6 +126,19 @@ means gating the callers that build the text, which is a larger change to code
 mkvinfo shares — worth doing if measuring is ever felt to be slow again, and the
 place to start is `ui_show_element_info`'s callers.
 
+**What was actually checked**, rather than reasoned about, because the first two
+attempts at this both passed a reading and failed a run:
+
+| | |
+|---|---|
+| 216 rounds of six concurrent scans, over seven minutes | identical numbers every round, no crash |
+| notifications timed | 0.42 s, 0.80 s, 1.55 s, 1.97 s — staggered, so the mutex really does serialise |
+| a file scribbled over mid-stream | walked, three blocks short, reported |
+| a file truncated to 40 MB of 1.36 GB | walked, reported, session alive |
+| a throw injected into the scan thread | reported as `{"error": "…"}`, core alive, the file left the measuring set |
+| identification | runs mkvmerge as a subprocess (`util/file_identifier.cpp:74`), so the dispatch thread never walks a file in-process and the mutex covers every in-process walk |
+| `mxerror`, which no catch can intercept | reachable only from `safemalloc` on a null return — out of memory, where exiting is defensible |
+
 **Measured**, on a 1.36 GB file with three tracks:
 
 | | |
