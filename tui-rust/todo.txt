@@ -284,6 +284,27 @@ UNDECIDED
 ELSEWHERE
 ---------
 
+[ ] Trim what a distribution carries -- later, once the feature set is settled,
+    since the answer changes as muxing and editing land. Measured today:
+
+      Linux package        ~12 MB   three binaries; Qt and ICU already present
+      bundled, as built    ~80 MB
+      bundled, trimmed     ~20 MB
+
+    The gap is two things. The core links the full Qt (`:qt` rather than
+    `:qt_non_gui` in the Rakefile) because two of the seventeen GUI files it
+    takes reach into the GUI stack: util/message_box.cpp wants QDialogButtonBox
+    in a process that never opens a window, and util/settings.cpp wants QFont.
+    gui_link_stubs.cpp already exists for exactly this kind of stubbing. That is
+    ~21 MB.
+
+    And ICU is ~35 MB that nothing here uses -- mkvtoolnix converts charsets
+    with iconv (common/locale.h:18), and no QCollator or QStringConverter
+    appears anywhere the core links. It arrives because the Qt we link was built
+    with ICU. Only a concern for a bundled build; on Linux it is a dependency
+    line rather than bytes.
+
+
 [ ] Bit depth for DTS inside Matroska. `r_dts.cpp:200` already reports it from
     the sniffed core header, but a DTS track inside an MKV reads the container's
     BitDepth, which is absent for lossy audio. Filling it means running the DTS
