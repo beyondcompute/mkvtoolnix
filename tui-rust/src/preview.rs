@@ -693,13 +693,27 @@ mod tests {
         );
     }
 
+    /// Which *column* a piece of text starts at.
+    ///
+    /// Not `str::find`, which answers in bytes: a rendered row starts with │ and
+    /// may contain ▲, so byte offsets and columns diverge -- and a test that
+    /// indexes the buffer with a byte offset is looking at the wrong cell. It
+    /// passed for a while because the cell it was checking is seventeen columns
+    /// wide and being two out still landed inside it.
+    fn column_of(line: &str, needle: &str) -> Option<usize> {
+        let haystack: Vec<char> = line.chars().collect();
+        let needle: Vec<char> = needle.chars().collect();
+
+        haystack.windows(needle.len()).position(|window| window == needle.as_slice())
+    }
+
     #[test]
-    fn an_incomplete_file_says_so_beside_its_name() {
-        // Beside the name rather than in the size column: the size column says
-        // what is on disk, which stays true, and this says what that means. In
-        // the read-only grey, because it is not part of the name and cannot be
-        // edited -- at the row's own colour it read as a second half of the file
-        // name.
+    fn an_incomplete_file_says_so_in_the_column_that_owns_size() {
+        // Not beside the name, which was the first attempt: the row already has
+        // a column for size, and what is being said is that the number in it is
+        // not the whole story. Saying it elsewhere printed the same figure twice
+        // on one row -- and on a preallocated file left the misleading number in
+        // the column and the true one in a note.
         let mut state = sample_state();
         state.files[0].completeness = "short".to_owned();
         state.files[0].declared_size = Some(4_000_000_000);
@@ -713,27 +727,60 @@ mod tests {
             .collect();
 
         let row = text.iter().position(|line| line.contains("part1.mkv")).expect("the file's row");
-        assert!(text[row].contains(" of 3.73 GB"), "it says how much of how much: {}", text[row]);
-        assert!(text[row].contains("Matroska"), "and the columns after it are undisturbed");
+        assert!(text[row].contains("2.31 GB / 3.73 GB"), "what is there over what there should be: {}", text[row]);
+        assert_eq!(text[row].matches("2.31 GB").count(), 1, "and the figure is not repeated: {}", text[row]);
 
-        // It wears the notice colours -- the pair the status bar uses to
-        // interrupt you -- rather than a grey. Grey says "you cannot change
-        // this"; what is being said is "this file is not all here", and it has
-        // to be seen without being looked for.
-        let note_at = text[row].find(" of 3.73 GB").expect("the note") as u16;
-        let note = buffer[(note_at + 1, row as u16)].style();
-        assert_eq!(note.bg, Some(theme.notice_background), "the note is on the notice colour");
-        assert_eq!(note.fg, Some(theme.notice_text));
+        // On the alert ground rather than the notice one: a status message
+        // interrupts and goes away, while a file that is not all there is a fact
+        // about the file. Red for both the figures and the mark, so the two read
+        // as one statement.
+        let at = column_of(&text[row], "2.31 GB / 3.73 GB").expect("the cell") as u16;
+        let cell = buffer[(at, row as u16)].style();
+        assert_eq!(cell.bg, Some(theme.alert_background));
+        assert_eq!(cell.fg, Some(theme.alert_text));
 
-        let name_at = text[row].find("Show.").expect("the name") as u16;
-        assert_ne!(buffer[(name_at, row as u16)].style().bg, Some(theme.notice_background), "the name is not");
+        let mark_at = column_of(&text[row], "▲").expect("the mark") as u16;
+        assert_eq!(buffer[(mark_at, row as u16)].style().fg, Some(theme.alert), "the mark shares the hue");
 
-        // And a complete file says nothing at all.
-        let quiet = render_to_buffer(&sample_state(), &layout, 130, 30);
-        let quiet_text: Vec<String> = (0..quiet.area.height)
-            .map(|y| (0..quiet.area.width).map(|x| quiet[(x, y)].symbol().to_owned()).collect())
+        // And a mark in the gutter, so the row can be found while scanning
+        // rather than read. In a column of its own: at the end of the name it
+        // read as part of the container beside it.
+        // Immediately after the name, where the eye reads it as belonging to
+        // the file rather than to the column beside it.
+        let name_end = column_of(&text[row], "part1.mkv").expect("the name") + "part1.mkv".len();
+        let after: String = text[row].chars().skip(name_end).take(2).collect();
+        assert_eq!(after, " ▲", "the mark follows the name: {}", text[row]);
+
+        let whole = text.iter().position(|line| line.contains("commentary.eng.ac3")).expect("a complete file");
+        assert!(!text[whole].contains('▲'), "a finished file carries no mark");
+
+        let plain_at = column_of(&text[whole], "176 MB").expect("its size") as u16;
+        assert_ne!(buffer[(plain_at, whole as u16)].style().bg, Some(theme.alert_background));
+
+        // The figures stay in one straight column, which is the whole point of
+        // right-aligning them.
+        let ends_at = |line: &str| line.trim_end().trim_end_matches('│').trim_end().chars().count();
+        assert_eq!(ends_at(&text[whole]), ends_at(&text[row]), "the size column is straight");
+    }
+
+    #[test]
+    fn a_sparse_file_leads_with_what_is_present() {
+        // The on-disk length is real and useless here -- the file is exactly as
+        // long as it should be, with a hole in the middle -- so the cell leads
+        // with what has blocks behind it.
+        let mut state = sample_state();
+        state.files[0].completeness = "sparse".to_owned();
+        state.files[0].allocated_size = Some(100_000_000);
+
+        let layout = Layout::default();
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
+        let text: Vec<String> = (0..buffer.area.height)
+            .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
             .collect();
-        assert!(!quiet_text.iter().any(|line| line.contains(" of ")), "nothing is marked when nothing is missing");
+
+        let row = text.iter().position(|line| line.contains("part1.mkv")).expect("the file's row");
+        assert!(text[row].contains("95.4 MB / 2.31 GB"), "present over allocated: {}", text[row]);
+        assert!(text[row].contains('▲'), "and the row is marked");
     }
 
     #[test]

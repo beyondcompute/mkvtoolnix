@@ -433,29 +433,32 @@ impl File {
         self.file_name.rsplit('/').next().unwrap_or(&self.file_name)
     }
 
-    /// What is missing from this file, in the words a reader needs.
+    /// The size to show, and what it should have been.
     ///
-    /// `None` when nothing is: a finished file, a file whose container declines
-    /// to state its length, or one we cannot ask. Marking those would teach a
-    /// reader to ignore the mark.
-    pub fn shortfall(&self) -> Option<String> {
+    /// One cell rather than a sentence beside the name. The row already has a
+    /// column that owns the idea of size, and what is being said is that the
+    /// number in it is not the whole story -- so it is said there, as
+    /// "2.47 kB / 7.42 kB". Saying it anywhere else meant printing the same
+    /// number twice on one row, and on a preallocated file it left the
+    /// misleading number in the column and the true one in a note.
+    ///
+    /// `None` for the second element when nothing is missing: a finished file,
+    /// a container that declines to state its length, or one we cannot ask.
+    /// Marking those would teach a reader to ignore the mark.
+    pub fn size_and_expected(&self) -> (String, Option<String>) {
         match self.completeness.as_str() {
-            // The certain one: the container states a length the file does not
-            // reach. Still downloading, or truncated.
-            "short" => {
-                let declared = self.declared_size?;
-                Some(format!("{} of {}", human_bytes(self.size.unwrap_or(0)), human_bytes(declared)))
-            }
+            // Shorter than it claims. What is there over what there should be.
+            "short" => (self.human_size(), self.declared_size.map(human_bytes)),
 
-            // The right length with a hole in it, which is how a download that
-            // preallocated its space looks. The length on disk is real and
-            // useless; what is there is the number worth saying.
-            "sparse" => {
-                let present = self.allocated_size?;
-                Some(format!("{} of {} present", human_bytes(present), human_bytes(self.size.unwrap_or(0))))
-            }
+            // The right length with a hole in it. Here the on-disk size is the
+            // misleading number, so the cell leads with what is actually
+            // present and the length is what it should be.
+            "sparse" => match (self.allocated_size, self.size) {
+                (Some(present), Some(whole)) => (human_bytes(present), Some(human_bytes(whole))),
+                _ => (self.human_size(), None),
+            },
 
-            _ => None,
+            _ => (self.human_size(), None),
         }
     }
 
@@ -1449,42 +1452,41 @@ mod tests {
     }
 
     #[test]
-    fn a_file_says_what_is_missing_and_only_when_something_is() {
+    fn a_file_shows_what_it_should_have_been_only_when_it_falls_short() {
         let file = |json: &str| -> File { serde_json::from_str(json).expect("the fixture should parse") };
 
-        // Shorter than it claims: still downloading, or truncated.
+        // Shorter than it claims: what is there, over what there should be.
         let short = file(
             r#"{"id":"f0","fileName":"/x/a.mkv","size":40000000,"declaredSize":1357923772,
                 "allocatedSize":40001536,"completeness":"short"}"#,
         );
-        assert_eq!(short.shortfall().as_deref(), Some("38.1 MB of 1.26 GB"));
+        assert_eq!(short.size_and_expected(), ("38.1 MB".to_owned(), Some("1.26 GB".to_owned())));
 
-        // The right length with a hole in it. The length on disk is real and
-        // useless; what is there is the number worth saying.
+        // The right length with a hole in it. The on-disk length is real and
+        // useless, so the cell leads with what has blocks behind it.
         let sparse = file(
             r#"{"id":"f1","fileName":"/x/b.mkv","size":1357923772,"declaredSize":1357923772,
                 "allocatedSize":40001536,"completeness":"sparse"}"#,
         );
-        assert_eq!(sparse.shortfall().as_deref(), Some("38.1 MB of 1.26 GB present"));
+        assert_eq!(sparse.size_and_expected(), ("38.1 MB".to_owned(), Some("1.26 GB".to_owned())));
 
-        // Nothing to say, three ways. Marking these would teach a reader to
-        // ignore the mark.
+        // Nothing to say, four ways: a finished file, a container that declines
+        // to state its length, one we cannot ask, and a core that has never
+        // heard of any of this. Marking those would teach a reader to ignore
+        // the mark.
         for json in [
             r#"{"id":"f2","fileName":"/x/c.mkv","size":100,"declaredSize":100,"allocatedSize":4096,"completeness":"complete"}"#,
             r#"{"id":"f3","fileName":"/x/live.mkv","size":100,"allocatedSize":4096,"completeness":"unknown"}"#,
             r#"{"id":"f4","fileName":"/x/d.wav","size":100,"allocatedSize":4096,"completeness":"complete"}"#,
+            r#"{"id":"f6","fileName":"/x/f.mkv","size":100}"#,
         ] {
-            assert_eq!(file(json).shortfall(), None, "nothing missing in {json}");
+            assert_eq!(file(json).size_and_expected().1, None, "nothing missing in {json}");
         }
 
-        // A core that says "short" without saying how short says nothing rather
-        // than inventing a number.
+        // A core that says "short" without saying how short shows the size it
+        // has rather than inventing the other number.
         let bare = file(r#"{"id":"f5","fileName":"/x/e.mkv","size":100,"completeness":"short"}"#);
-        assert_eq!(bare.shortfall(), None);
-
-        // And a core that has never heard of this is simply silent.
-        let older = file(r#"{"id":"f6","fileName":"/x/f.mkv","size":100}"#);
-        assert_eq!(older.shortfall(), None);
+        assert_eq!(bare.size_and_expected(), ("100 B".to_owned(), None));
     }
 
     #[test]

@@ -71,9 +71,19 @@ pub struct Theme {
     /// written in a different colour from everything else. One step louder than
     /// `cursor_idle` says the same thing without changing the alphabet.
     pub cursor_focused: Color,
-    /// Status messages.
+    /// Status messages: a transient thing the application is telling you.
     pub notice_text: Color,
     pub notice_background: Color,
+    /// Something wrong with the data itself, rather than with what you just did.
+    ///
+    /// A separate pair from the notice one, and deliberately red rather than
+    /// yellow: a status message interrupts and goes away, while a file that is
+    /// not all there is a fact about the file that stays true. One hue for both
+    /// the mark and the figures it refers to, so the two read as one statement
+    /// rather than as two decorations.
+    pub alert: Color,
+    pub alert_text: Color,
+    pub alert_background: Color,
 }
 
 impl Theme {
@@ -98,6 +108,11 @@ impl Theme {
             cursor_focused: Color::Indexed(243),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
+            // Bright enough to carry on a dark ground without glowing: a
+            // straight red disappears into a dark terminal's own black.
+            alert: Color::Indexed(203),
+            alert_text: Color::Indexed(224),
+            alert_background: Color::Indexed(52),
         }
     }
 
@@ -133,6 +148,11 @@ impl Theme {
             cursor_focused: Color::Indexed(250),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
+            // Dark enough to read as red on white rather than as pink, and its
+            // ground pale enough that black-red text sits on it comfortably.
+            alert: Color::Indexed(124),
+            alert_text: Color::Indexed(88),
+            alert_background: Color::Indexed(224),
         }
     }
 

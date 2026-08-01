@@ -1,12 +1,16 @@
 //! The source files, with appended ones shown under their parent.
 
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::{elide_start, fit, inner, titled_block, Focus, View};
+
+/// Marks a row whose file is not all there, right after its name.
+const MARK: &str = "▲";
+const MARK_WIDTH: usize = 2;
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Files;
@@ -22,14 +26,32 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // The name flexes, but the container and size stay together at the right
     // edge rather than drifting apart: they are read as a pair, and an earlier
     // version left forty columns of whitespace between them.
-    let size_width = 9usize;
+    // Wide enough for what is in it. Normally that is one figure and the column
+    // is nine; a file that is not all there shows two ("2.47 kB / 7.42 kB") and
+    // the column grows to suit, taking the room from the name, which is the
+    // flexible one and survives being a few characters shorter.
+    //
+    // Sized from the whole list rather than per row, so the figures stay in one
+    // straight column -- which is the reason they are right-aligned in the
+    // first place.
+    let size_width = view
+        .state
+        .files
+        .iter()
+        .map(|file| match file.size_and_expected() {
+            (size, None) => size.chars().count(),
+            (size, Some(whole)) => size.chars().count() + 3 + whole.chars().count(),
+        })
+        .max()
+        .unwrap_or(0)
+        .max(9);
     let container_width = 10usize;
     // A column of air at each edge, so a file name does not start against the
     // frame. The captions in the border are drawn against the same geometry
     // below, so each still sits over the column it names.
     const PADDING: usize = 1;
     let content_width = (body.width as usize).saturating_sub(PADDING * 2);
-    let name_width = content_width.saturating_sub(size_width + container_width + 2);
+    let name_width = content_width.saturating_sub(size_width + container_width + MARK_WIDTH + 2);
 
     let mut lines: Vec<Line> = Vec::new();
 
@@ -38,12 +60,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // names says the same thing.
     let captions = vec![
         (PADDING as u16, "file".to_owned()),
-        ((PADDING + name_width + 1) as u16, "container".to_owned()),
+        ((PADDING + MARK_WIDTH + name_width + 1) as u16, "container".to_owned()),
         // Right-aligned, because the sizes under it are: a caption flush left
         // over figures flush right points at empty space. The padding is what
         // now keeps it one short of flush, so a rule character closes it off
         // rather than the corner running straight into the "e".
-        ((PADDING + name_width + container_width + 2 + size_width - "size".len()) as u16, "size".to_owned()),
+        ((PADDING + MARK_WIDTH + name_width + container_width + 2 + size_width - "size".len()) as u16, "size".to_owned()),
     ];
 
     for (index, file) in view.state.files.iter().enumerate().skip(offset).take(rows) {
@@ -52,23 +74,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         let prefix = if file.appended { "  + " } else { "" };
         let label = format!("{prefix}{}", file.base_name());
 
-        // What is missing, next to the name rather than in the size column: the
-        // size column says what is on disk, which stays true, and this says what
-        // that means. Nothing is refused -- salvaging a partial download is a
-        // thing people do, and mkvmerge is good at it -- but nothing said the
-        // source was short either.
-        let shortfall = file.shortfall();
+        let shown = elide_start(&label, name_width);
 
         // The size is right-aligned: sizes are compared against each other, and
         // a ragged left edge makes that harder than it needs to be.
-        let size = file.human_size();
-
-        // The name gives up room for it rather than the container column, since
-        // the name is the flexible one and a name elided by a few characters
-        // still reads.
-        let note = shortfall.as_deref().unwrap_or("");
-        let note_width = if note.is_empty() { 0 } else { note.chars().count() + 2 };
-        let named_width = name_width.saturating_sub(note_width);
+        let (size, expected) = file.size_and_expected();
 
 
         let mut row = if file.appended { view.theme.dim() } else { view.theme.normal() };
@@ -92,9 +102,36 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // being looked for.
         lines.push(Line::from(vec![
             Span::styled(" ".repeat(PADDING), row),
-            Span::styled(fit(&elide_start(&label, named_width), named_width), row),
-            Span::styled(fit(&if note.is_empty() { String::new() } else { format!("  {note}") }, note_width), Style::default().fg(view.theme.notice_text).bg(view.theme.notice_background)),
-            Span::styled(format!(" {} {:>width$}{:pad$}", fit(&file.container, container_width), size, "", width = size_width, pad = PADDING), row),
+            // Immediately after the name, not at the end of the column and not
+            // in a gutter: both were tried, and both put the mark somewhere the
+            // eye reads as belonging to a different column.
+            //
+            // A red triangle: the shape a warning sign has, in the colour a
+            // warning has, and nothing behind it. ⚠ was not an option --
+            // terminals draw it as an emoji, two columns wide and in a palette
+            // of its own.
+            //
+            // The same hue as the figures it refers to, so the mark and the
+            // numbers read as one statement rather than as two decorations.
+            Span::styled(shown.clone(), row),
+            match expected {
+                None => Span::styled(" ".repeat(MARK_WIDTH), row),
+                Some(_) => Span::styled(format!(" {MARK}"), row.fg(view.theme.alert).add_modifier(Modifier::BOLD)),
+            },
+            Span::styled(" ".repeat(name_width.saturating_sub(shown.chars().count())), row),
+            Span::styled(format!(" {} ", fit(&file.container, container_width)), row),
+            // What is there, and -- when that is not all of it -- what it should
+            // have been. In the notice colours, because "this file is not all
+            // here" is a thing to be seen rather than looked for, and because
+            // the grey it wore first means "you cannot change this".
+            match &expected {
+                None => Span::styled(format!("{size:>size_width$}"), row),
+                Some(whole) => Span::styled(
+                    format!("{:>width$}", format!("{size} / {whole}"), width = size_width),
+                    Style::default().fg(view.theme.alert_text).bg(view.theme.alert_background),
+                ),
+            },
+            Span::styled(" ".repeat(PADDING), row),
         ]));
     }
 
