@@ -251,11 +251,20 @@ ELSEWHERE
 [ ] `video_bit_depth` will have shifted identification checksums for every
     AVC/HEVC case in upstream's test suite. Those goldens need regenerating
     before it could go upstream -- and it is worth sending upstream rather than
-    carrying, since it touches files upstream owns.
+    carrying, since it touches files upstream owns. The unit tests it wants
+    alongside it now exist (tests/unit/common/bit_depth.cpp).
 
-[ ] Upstream's product tests cannot run here: they need `tests/data/`, and
-    `tests:unit` is a silent no-op because gtest is not configured in this build
-    (`$have_gtest`, Rakefile:46). Worth knowing before trusting a green run.
+[x] "tests:unit is a silent no-op because gtest is not configured" -- wrong, and
+    wrong in the direction that matters: build-config says GTEST_TYPE = system,
+    so `rake tests:run_unit` builds and runs, 51 tests across three binaries.
+    Checked rather than assumed, which is how the claim should have been made
+    the first time.
+
+    Upstream's *product* tests are the ones that cannot run here: they need
+    tests/data/, which this checkout does not have.
+
+[ ] Unit coverage is thin where we changed upstream's code. avc/ and hevc/ now
+    have tests/unit/common/bit_depth.cpp; nothing else we touched does.
 
 [ ] The job queue has no locking, in either the core or the GUI. Out of scope
     while nothing queues, but it must be fixed before any queue screen or two
