@@ -18,7 +18,18 @@ pub enum Mode {
 }
 
 #[derive(Debug, Clone, Copy)]
+// Not `#[non_exhaustive]`, which clippy suggests here: that seals a struct
+// against other *crates*, and everything in this application is one crate. A
+// private field seals it against other *modules*, which is where the mistake
+// would be made.
+#[allow(clippy::manual_non_exhaustive)]
 pub struct Theme {
+    /// Private, and that is the whole reason it exists: a struct with a private
+    /// field cannot be written as a literal outside its own module, so
+    /// `Theme { mode: Mode::Light, ..Theme::dark() }` -- a light theme wearing
+    /// the dark palette -- stops being something anyone can write. `Theme::of`
+    /// is the way in, and it is what pairs a mode with its colours.
+    _sealed: (),
     pub mode: Mode,
     /// Ordinary values.
     pub text: Color,
@@ -68,6 +79,7 @@ pub struct Theme {
 impl Theme {
     pub fn dark() -> Self {
         Self {
+            _sealed: (),
             mode: Mode::Dark,
             // The terminal's own foreground, whatever the user set it to.
             // Overriding this with a fixed grey was a mistake: it dulled every
@@ -91,6 +103,7 @@ impl Theme {
 
     pub fn light() -> Self {
         Self {
+            _sealed: (),
             mode: Mode::Light,
             // Likewise: whatever the terminal is set to.
             text: Color::Reset,

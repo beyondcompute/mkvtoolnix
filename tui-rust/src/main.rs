@@ -530,11 +530,11 @@ fn interactive(
             layout: &settings,
             theme: &theme,
             focus: application.focus,
-            row_cursor: application.row_cursor,
-            file_cursor: application.file_cursor,
-            track_offset: application.track_scroll,
-            file_offset: application.file_scroll,
-            properties_offset: application.properties_scroll,
+            row_cursor: application.tracks.cursor(),
+            file_cursor: application.files.cursor(),
+            track_offset: application.tracks.offset(),
+            file_offset: application.files.offset(),
+            properties_offset: application.properties.scroll(),
             measuring: application.spinning(),
             dragging: pointer.is_dragging(),
             elapsed_ms: started_at.elapsed().as_millis(),
@@ -585,7 +585,7 @@ fn interactive(
             // the same column widths the renderer used, so a click cannot land
             // on a row the screen does not show there.
             Event::Mouse(mouse) => {
-                let offsets = mouse::Offsets { tracks: application.track_scroll, files: application.file_scroll };
+                let offsets = mouse::Offsets { tracks: application.tracks.offset(), files: application.files.offset() };
                 let landed = mouse::hit(&settings, terminal.get_frame().area(), offsets, mouse.column, mouse.row);
 
                 // Whether the row under the pointer can be picked up at all.
@@ -596,7 +596,7 @@ fn interactive(
                     .and_then(|row| application.state.tracks.get(row))
                     .is_some_and(model::Track::has_a_place_in_the_order);
 
-                pointer.actions(mouse.kind, landed, application.row_cursor, movable)
+                pointer.actions(mouse.kind, landed, application.tracks.cursor(), movable)
             }
 
             _ => Vec::new(),

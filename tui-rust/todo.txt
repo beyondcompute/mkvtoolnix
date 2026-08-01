@@ -38,14 +38,14 @@ point the bug stopped being possible rather than merely absent.
     -- the pane indexing tracks with the cursor, and adopt() putting a track
     position into the cursor -- fails to compile rather than failing a test.
 
-[ ] Cursor and scroll offset are independent `usize`s. Nothing in the type stops
-    `track_cursor` pointing outside `track_scroll .. track_scroll + rows`, or
-    past the end of the list. There are properties asserting neither happens,
-    which is the tell: an invariant being tested that the type could hold.
+[x] Cursor and scroll offset are independent `usize`s. `Viewport` holds both,
+    privately, and every method that moves either settles both before returning.
+    `Extent` does the same for the properties pane's three fields: scroll cannot
+    exceed what lines and rows allow, because nothing else can set it.
 
-    Same for the properties pane, whose extent lives in three separate fields --
-    `properties_scroll`, `properties_rows`, `properties_lines` -- any two of
-    which can disagree with the third.
+    The properties that asserted these still pass and are still worth having --
+    they now check the code that uses the types rather than the invariant
+    itself, which the type keeps.
 
 [ ] `App.measuring` is a second source of truth. The core knows which files it
     is scanning; the front-end keeps its own map and the two are reconciled by
@@ -57,13 +57,14 @@ point the bug stopped being possible rather than merely absent.
 [ ] `Focus::Properties` with no tracks is constructable. Guarded by `if`s in
     `effect_of`, not by the type.
 
-[ ] A tags row's own `copy` flag and the arrangement's idea of it are separate
-    reads. `ToggleAllTags` collects the rows itself rather than asking the
-    arrangement, so a row the arrangement hides would still be toggled. Harmless
-    today because no arrangement hides one; a fifth treatment could.
+[x] `ToggleAllTags` collected its rows from the state rather than from the
+    arrangement. It asks `rows()` now, so the key acts on exactly the rows the
+    screen shows as tags.
 
-[ ] `Theme` can be built with `Mode::Light` and the dark colours, since the mode
-    is a field beside them rather than the thing that produces them.
+[x] `Theme` can be built with `Mode::Light` and the dark colours. Sealed with a
+    private field, so the struct cannot be written as a literal outside its own
+    module and `Theme::of(mode)` is the way in. Not `#[non_exhaustive]`, which
+    clippy suggests: that seals against other crates, and this is one crate.
 
 
 MEASURING

@@ -192,6 +192,101 @@ pub enum Request {
     MoveTracks { tracks: Vec<String>, up: bool },
 }
 
+/// A list's cursor and the window shown of it, kept consistent by construction.
+///
+/// The two were separate `usize`s with properties asserting they agreed --
+/// which is the tell that a type could have held the invariant instead. Nothing
+/// outside this type writes either number, so "the cursor is off screen" and
+/// "the offset points past the end" are not states you can reach; they are
+/// states you would have to add a method to reach.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Viewport {
+    cursor: usize,
+    offset: usize,
+}
+
+impl Viewport {
+    pub fn cursor(self) -> usize {
+        self.cursor
+    }
+
+    pub fn offset(self) -> usize {
+        self.offset
+    }
+
+    /// Puts the cursor on a row and brings the window with it.
+    pub fn move_to(&mut self, row: usize, len: usize, rows: usize) {
+        self.cursor = row.min(len.saturating_sub(1));
+        self.follow(len, rows);
+    }
+
+    /// Re-settles the window: after the list changed under it, or the terminal
+    /// resized. The one place either number moves on its own.
+    pub fn follow(&mut self, len: usize, rows: usize) {
+        if len == 0 {
+            *self = Self::default();
+            return;
+        }
+
+        self.cursor = self.cursor.min(len - 1);
+
+        if rows == 0 {
+            self.offset = 0;
+            return;
+        }
+
+        // Never leave blank rows at the bottom while there is content scrolled
+        // off the top -- that reads as the end of the list.
+        self.offset = self.offset.min(len.saturating_sub(rows));
+
+        if self.cursor < self.offset {
+            self.offset = self.cursor;
+        } else if self.cursor >= self.offset + rows {
+            self.offset = self.cursor + 1 - rows;
+        }
+    }
+}
+
+/// A pane of wrapped text and how far it is scrolled.
+///
+/// The extent lived in three fields -- scroll, rows, lines -- any two of which
+/// could disagree with the third. Here `scroll` cannot exceed what `lines` and
+/// `rows` allow, because nothing else can set it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Extent {
+    scroll: usize,
+    rows: usize,
+    lines: usize,
+}
+
+impl Extent {
+    pub fn scroll(self) -> usize {
+        self.scroll
+    }
+
+    /// How far it can scroll: the lines that do not fit.
+    pub fn limit(self) -> usize {
+        self.lines.saturating_sub(self.rows)
+    }
+
+    /// What the pane measures now. Re-clamps, because a wider terminal wraps
+    /// less and a shorter one shows fewer rows.
+    pub fn measured(&mut self, rows: usize, lines: usize) {
+        self.rows = rows;
+        self.lines = lines;
+        self.scroll = self.scroll.min(self.limit());
+    }
+
+    pub fn scroll_by(&mut self, lines: isize) {
+        let scrolled = self.scroll as isize + lines;
+        self.scroll = scrolled.clamp(0, self.limit() as isize) as usize;
+    }
+
+    pub fn scroll_to(&mut self, line: usize) {
+        self.scroll = line.min(self.limit());
+    }
+}
+
 /// One line of the track pane, as the application counts them.
 ///
 /// The cursor and the scroll are indexes into *this*, not into `state.tracks`.
@@ -231,23 +326,16 @@ impl Row {
 pub struct App {
     pub state: State,
     pub focus: Focus,
-    /// Which row of [`App::rows`] the cursor is on.
+    /// Where the cursor is in each list, and how far each is scrolled.
     ///
-    /// Named for what it indexes. It was `track_cursor` and indexed rows, which
-    /// is how it came to be spent as a position in `state.tracks` three
-    /// separate times; `TrackIndex` now makes that a compile error and the name
-    /// makes it a misreading nobody has to make first.
-    pub row_cursor: usize,
-    pub file_cursor: usize,
-    /// First row shown in each list. Not part of `act`: the same keypress in a
-    /// taller window scrolls differently, and the action layer deliberately does
-    /// not know the terminal's size.
-    pub track_scroll: usize,
-    pub file_scroll: usize,
-    /// First line of the properties pane on screen, and what the pane currently
-    /// measures. The extent is stored rather than computed because it depends on
-    /// the terminal's size and on wrapping -- see `set_viewport`.
-    pub properties_scroll: usize,
+    /// One value each, not two: the cursor and the offset were separate numbers
+    /// with properties asserting they agreed. `tracks` indexes [`App::rows`] --
+    /// which is why it is not called `track`, a position in `state.tracks`
+    /// being a different thing that a `TrackIndex` names.
+    pub tracks: Viewport,
+    pub files: Viewport,
+    /// The properties pane: how far it is scrolled, and what it last measured.
+    pub properties: Extent,
     /// Files a scan is running on, and when each started. The time is kept
     /// because a spinner should not flash: a small file is measured in
     /// milliseconds, and something that appears and vanishes reads as a glitch
@@ -268,8 +356,6 @@ pub struct App {
     /// Not history: it is where the cursor is in the horizontal sense, kept
     /// while the cursor is somewhere that has no horizontal sense.
     column: Side,
-    properties_rows: usize,
-    properties_lines: usize,
     pub message: Option<String>,
     pub running: bool,
 }
@@ -304,16 +390,12 @@ impl App {
         Self {
             state,
             focus,
-            row_cursor: 0,
-            file_cursor: 0,
-            track_scroll: 0,
-            file_scroll: 0,
-            properties_scroll: 0,
+            tracks: Viewport::default(),
+            files: Viewport::default(),
+            properties: Extent::default(),
             tags: crate::layout::TagsTreatment::Stacked,
             measuring: std::collections::HashMap::new(),
             column: Side::Left,
-            properties_rows: 0,
-            properties_lines: 0,
             message: None,
             running: true,
         }
@@ -412,7 +494,7 @@ impl App {
 
     /// The track the cursor is on, if any.
     pub fn current_track(&self) -> Option<&crate::model::Track> {
-        self.track_at(self.row_cursor)
+        self.track_at(self.tracks.cursor())
     }
 
     /// Whether an action would do anything right now.
@@ -460,7 +542,7 @@ impl App {
 
     /// How far the properties pane can scroll, given what it last measured.
     fn properties_limit(&self) -> usize {
-        self.properties_lines.saturating_sub(self.properties_rows)
+        self.properties.limit()
     }
 
     /// What an arrow key would do from wherever the cursor is.
@@ -477,27 +559,27 @@ impl App {
             // scroll it. Only once it has no more to show does up leave -- into
             // the files, which is the pane above it on screen. Down at the bottom
             // is the bottom of the screen, so it is a dead end.
-            (Focus::Properties, Direction::Up) if self.properties_scroll > 0 => Some(Movement::Scroll(direction, 1)),
+            (Focus::Properties, Direction::Up) if self.properties.scroll() > 0 => Some(Movement::Scroll(direction, 1)),
             (Focus::Properties, Direction::Up) => {
                 (!self.state.files.is_empty()).then(|| Movement::To { focus: Focus::Files, index: self.state.files.len() - 1, take_focus: true })
             }
             (Focus::Properties, Direction::Down) => {
-                (self.properties_scroll < self.properties_limit()).then_some(Movement::Scroll(direction, 1))
+                (self.properties.scroll() < self.properties_limit()).then_some(Movement::Scroll(direction, 1))
             }
 
             // Up from the first track crosses into the files, landing on the
             // nearest row -- the last one.
-            (Focus::Tracks, Direction::Up) if self.row_cursor == 0 => {
+            (Focus::Tracks, Direction::Up) if self.tracks.cursor() == 0 => {
                 (!self.state.files.is_empty()).then(|| Movement::To { focus: Focus::Files, index: self.state.files.len() - 1, take_focus: true })
             }
-            (Focus::Tracks, Direction::Up) => Some(Movement::To { focus: Focus::Tracks, index: self.row_cursor - 1, take_focus: true }),
+            (Focus::Tracks, Direction::Up) => Some(Movement::To { focus: Focus::Tracks, index: self.tracks.cursor() - 1, take_focus: true }),
 
-            (Focus::Tracks, Direction::Down) => (self.row_cursor + 1 < self.rows().len())
-                .then(|| Movement::To { focus: Focus::Tracks, index: self.row_cursor + 1, take_focus: true }),
+            (Focus::Tracks, Direction::Down) => (self.tracks.cursor() + 1 < self.rows().len())
+                .then(|| Movement::To { focus: Focus::Tracks, index: self.tracks.cursor() + 1, take_focus: true }),
 
             // Down from the last file crosses into whichever lower pane the
             // cursor was last in, landing on the first row of the table.
-            (Focus::Files, Direction::Down) if self.file_cursor + 1 >= self.state.files.len() => {
+            (Focus::Files, Direction::Down) if self.files.cursor() + 1 >= self.state.files.len() => {
                 (!self.state.tracks.is_empty()).then_some(match self.column {
                     Side::Left => Movement::To { focus: Focus::Tracks, index: 0, take_focus: true },
                     // Entering from above lands at the top of the pane, which
@@ -506,10 +588,10 @@ impl App {
                     Side::Right => Movement::To { focus: Focus::Properties, index: 0, take_focus: true },
                 })
             }
-            (Focus::Files, Direction::Down) => Some(Movement::To { focus: Focus::Files, index: self.file_cursor + 1, take_focus: true }),
+            (Focus::Files, Direction::Down) => Some(Movement::To { focus: Focus::Files, index: self.files.cursor() + 1, take_focus: true }),
 
             (Focus::Files, Direction::Up) => {
-                (self.file_cursor > 0).then(|| Movement::To { focus: Focus::Files, index: self.file_cursor - 1, take_focus: true })
+                (self.files.cursor() > 0).then(|| Movement::To { focus: Focus::Files, index: self.files.cursor() - 1, take_focus: true })
             }
         }
     }
@@ -531,18 +613,18 @@ impl App {
         }
 
         let index = match pane {
-            Pane::Files => row.filter(|&row| row < self.state.files.len()).unwrap_or(self.file_cursor),
-            Pane::Tracks => row.filter(|&row| row < self.rows().len()).unwrap_or(self.row_cursor),
+            Pane::Files => row.filter(|&row| row < self.state.files.len()).unwrap_or(self.files.cursor()),
+            Pane::Tracks => row.filter(|&row| row < self.rows().len()).unwrap_or(self.tracks.cursor()),
             // The properties pane's cursor is its scroll position -- there is
             // nothing in it to select -- so clicking into it lands where it
             // already was.
-            Pane::Properties => self.properties_scroll,
+            Pane::Properties => self.properties.scroll(),
         };
 
         let unmoved = self.focus == pane.focus()
             && match pane {
-                Pane::Files => index == self.file_cursor,
-                Pane::Tracks => index == self.row_cursor,
+                Pane::Files => index == self.files.cursor(),
+                Pane::Tracks => index == self.tracks.cursor(),
                 Pane::Properties => true,
             };
 
@@ -564,15 +646,15 @@ impl App {
         };
 
         match pane {
-            Pane::Files => step(self.file_cursor, self.state.files.len())
+            Pane::Files => step(self.files.cursor(), self.state.files.len())
                 .map(|index| Movement::To { focus: Focus::Files, index, take_focus: false }),
-            Pane::Tracks => step(self.row_cursor, self.rows().len())
+            Pane::Tracks => step(self.tracks.cursor(), self.rows().len())
                 .map(|index| Movement::To { focus: Focus::Tracks, index, take_focus: false }),
             // The one pane with a viewport rather than a cursor.
             Pane::Properties => {
                 let room = match direction {
-                    Direction::Up => self.properties_scroll > 0,
-                    Direction::Down => self.properties_scroll < self.properties_limit(),
+                    Direction::Up => self.properties.scroll() > 0,
+                    Direction::Down => self.properties.scroll() < self.properties_limit(),
                 };
                 room.then_some(Movement::Scroll(direction, Self::WHEEL))
             }
@@ -583,12 +665,8 @@ impl App {
     /// changes, so an arrow, a click and the wheel cannot drift apart.
     fn apply(&mut self, movement: Movement) {
         match movement {
-            Movement::Scroll(Direction::Up, lines) => {
-                self.properties_scroll = self.properties_scroll.saturating_sub(lines);
-            }
-            Movement::Scroll(Direction::Down, lines) => {
-                self.properties_scroll = (self.properties_scroll + lines).min(self.properties_limit());
-            }
+            Movement::Scroll(Direction::Up, lines) => self.properties.scroll_by(-(lines as isize)),
+            Movement::Scroll(Direction::Down, lines) => self.properties.scroll_by(lines as isize),
             Movement::To { focus, index, take_focus } => {
                 if take_focus {
                     self.focus = focus;
@@ -599,16 +677,16 @@ impl App {
                 // a pane you have scrolled, or moving about the file list, does
                 // not change what the pane is describing, and throwing the
                 // scroll away there would undo the reader's own scrolling.
-                if focus == Focus::Tracks && index != self.row_cursor {
-                    self.properties_scroll = 0;
+                if focus == Focus::Tracks && index != self.tracks.cursor() {
+                    self.properties.scroll_to(0);
                 }
 
                 match focus {
-                    Focus::Tracks => self.row_cursor = index,
-                    Focus::Files => self.file_cursor = index,
+                    Focus::Tracks => self.tracks.move_to(index, self.rows().len(), usize::MAX),
+                    Focus::Files => self.files.move_to(index, self.state.files.len(), usize::MAX),
                     // For this pane the index *is* the scroll position, being
                     // the only thing in it that a cursor could mean.
-                    Focus::Properties => self.properties_scroll = index.min(self.properties_limit()),
+                    Focus::Properties => self.properties.scroll_to(index),
                 }
             }
         }
@@ -673,8 +751,18 @@ impl App {
             // key means "get rid of these", and a mixed state usually got that
             // way by dropping some already.
             Action::ToggleAllTags => {
-                let rows: Vec<&crate::model::Track> =
-                    self.state.tracks.iter().filter(|track| track.is_tags_row()).collect();
+                // Asked of the arrangement rather than of the state, so the key
+                // acts on exactly the rows the screen is showing as tags. Two
+                // reads of "which rows are tags" is how the global-tags row came
+                // to be in one list and not the other.
+                let rows: Vec<&crate::model::Track> = self
+                    .rows()
+                    .iter()
+                    .filter_map(|row| match row {
+                        Row::Tags(at) => self.state.track(*at),
+                        _ => None,
+                    })
+                    .collect();
 
                 if rows.is_empty() {
                     return Effect::Nothing;
@@ -691,7 +779,7 @@ impl App {
             // keep-or-drop-all one, so the key that toggles a tick toggles that.
             // Anything else would put a control on screen that the obvious
             // gesture does not work on.
-            Action::ToggleCopy if self.rows().get(self.row_cursor) == Some(&Row::TagsCaptions) => {
+            Action::ToggleCopy if self.rows().get(self.tracks.cursor()) == Some(&Row::TagsCaptions) => {
                 self.effect_of(Action::ToggleAllTags)
             }
 
@@ -717,8 +805,8 @@ impl App {
                 }
 
                 let room = match direction {
-                    Direction::Up => self.row_cursor > 0,
-                    Direction::Down => self.row_cursor + 1 < self.rows().len(),
+                    Direction::Up => self.tracks.cursor() > 0,
+                    Direction::Down => self.tracks.cursor() + 1 < self.rows().len(),
                 };
 
                 match (room, self.current_track()) {
@@ -847,9 +935,7 @@ impl App {
     /// whether the down arrow can scroll further is a question `effect_of` has
     /// to answer without a renderer.
     pub fn set_viewport(&mut self, track_rows: usize, file_rows: usize, properties_rows: usize, properties_lines: usize) {
-        self.properties_rows = properties_rows;
-        self.properties_lines = properties_lines;
-        self.properties_scroll = self.properties_scroll.min(self.properties_limit());
+        self.properties.measured(properties_rows, properties_lines);
         self.follow_cursors(track_rows, file_rows);
     }
 
@@ -857,26 +943,10 @@ impl App {
     /// can currently show. Called once per frame, before drawing.
     pub fn follow_cursors(&mut self, track_rows: usize, file_rows: usize) {
         let rows = self.rows().len();
-        Self::follow(&mut self.track_scroll, self.row_cursor, rows, track_rows);
-        Self::follow(&mut self.file_scroll, self.file_cursor, self.state.files.len(), file_rows);
+        self.tracks.follow(rows, track_rows);
+        self.files.follow(self.state.files.len(), file_rows);
     }
 
-    fn follow(scroll: &mut usize, cursor: usize, total: usize, rows: usize) {
-        if rows == 0 || total == 0 {
-            *scroll = 0;
-            return;
-        }
-
-        // Never leave blank rows at the bottom while there is content scrolled
-        // off the top -- that reads as the end of the list.
-        *scroll = (*scroll).min(total.saturating_sub(rows));
-
-        if cursor < *scroll {
-            *scroll = cursor;
-        } else if cursor >= *scroll + rows {
-            *scroll = cursor + 1 - rows;
-        }
-    }
 
     /// Replaces the mirrored state, keeping the cursor pointing at the same
     /// track where possible.
@@ -899,13 +969,17 @@ impl App {
             let at = self.state.position_of(&id);
             if let Some(at) = at {
                 if let Some(row) = self.rows().iter().position(|row| row.track() == Some(at)) {
-                    self.row_cursor = row;
+                    let len = self.rows().len();
+                    self.tracks.move_to(row, len, usize::MAX);
                 }
             }
         }
 
-        self.row_cursor = self.row_cursor.min(self.rows().len().saturating_sub(1));
-        self.file_cursor = self.file_cursor.min(self.state.files.len().saturating_sub(1));
+        // Both lists may have shrunk under their cursors; `follow` is what puts
+        // each back inside its own list, and it is the only thing that can.
+        let rows = self.rows().len();
+        self.tracks.follow(rows, usize::MAX);
+        self.files.follow(self.state.files.len(), usize::MAX);
 
         // The focused pane can empty out underneath us -- removing the last file
         // while the cursor is in that pane. Same reasoning as at startup.
@@ -954,15 +1028,67 @@ mod tests {
     }
 
     #[test]
+    fn a_viewport_cannot_be_put_into_a_state_the_screen_could_not_draw() {
+        // What the properties used to assert, now asserted of the type that
+        // holds it -- and there is no other way in: cursor and offset are
+        // private, and every method that moves either ends by settling both.
+        let mut view = Viewport::default();
+
+        // Past the end of the list is not reachable, however it is asked for.
+        view.move_to(99, 5, 3);
+        assert_eq!(view.cursor(), 4, "clamped to the last row");
+        assert!(view.cursor() >= view.offset() && view.cursor() < view.offset() + 3, "and on screen");
+
+        // A list that shrinks under the cursor takes it with it.
+        view.follow(2, 3);
+        assert!(view.cursor() < 2);
+        assert_eq!(view.offset(), 0, "with nothing scrolled off a list that fits");
+
+        // An empty list has nowhere to point.
+        view.follow(0, 3);
+        assert_eq!((view.cursor(), view.offset()), (0, 0));
+
+        // Scrolled deep, then given a taller window: no blank rows below while
+        // there is content above.
+        let mut deep = Viewport::default();
+        deep.move_to(40, 50, 5);
+        deep.follow(50, 30);
+        assert_eq!(deep.offset(), 20, "the window sits against the end of the list");
+    }
+
+    #[test]
+    fn an_extent_cannot_scroll_past_what_it_measures() {
+        let mut extent = Extent::default();
+        extent.measured(4, 10);
+        assert_eq!(extent.limit(), 6);
+
+        extent.scroll_by(100);
+        assert_eq!(extent.scroll(), 6, "clamped to the lines that do not fit");
+
+        extent.scroll_by(-100);
+        assert_eq!(extent.scroll(), 0, "and never above the first line");
+
+        // A wider terminal wraps less, so the same text needs fewer lines and
+        // the old scroll no longer exists.
+        extent.scroll_to(6);
+        extent.measured(4, 5);
+        assert_eq!(extent.scroll(), 1, "re-clamped by what it now measures");
+
+        // Nothing to scroll at all.
+        extent.measured(10, 3);
+        assert_eq!((extent.scroll(), extent.limit()), (0, 0));
+    }
+
+    #[test]
     fn arrows_move_within_the_track_list() {
         let mut app = app_with(1, &["video", "audio", "subtitles"]);
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.row_cursor, 1);
+        assert_eq!(app.tracks.cursor(), 1);
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.row_cursor, 2);
+        assert_eq!(app.tracks.cursor(), 2);
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.row_cursor, 1);
+        assert_eq!(app.tracks.cursor(), 1);
     }
 
     #[test]
@@ -974,11 +1100,11 @@ mod tests {
 
         app.act(Action::MoveCursor(Direction::Up)); // at the top of the tracks
         assert_eq!(app.focus, Focus::Files, "should have crossed into the files");
-        assert_eq!(app.file_cursor, 1, "and landed on the nearest row, the last one");
+        assert_eq!(app.files.cursor(), 1, "and landed on the nearest row, the last one");
 
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.focus, Focus::Tracks, "and back again");
-        assert_eq!(app.row_cursor, 0, "landing on the nearest row, the first");
+        assert_eq!(app.tracks.cursor(), 0, "landing on the nearest row, the first");
     }
 
     #[test]
@@ -994,7 +1120,7 @@ mod tests {
         app.set_viewport(4, 4, 8, 3);
         app.act(Action::MoveCursor(Direction::Up));
         assert_eq!(app.focus, Focus::Files, "up out of the properties reaches the files");
-        assert_eq!(app.file_cursor, 1, "landing on the nearest row");
+        assert_eq!(app.files.cursor(), 1, "landing on the nearest row");
 
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.focus, Focus::Properties, "and down returns to the side it came from");
@@ -1017,10 +1143,10 @@ mod tests {
         app.set_viewport(4, 4, 3, 9);
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!((app.focus, app.properties_scroll), (Focus::Properties, 1), "down scrolls");
+        assert_eq!((app.focus, app.properties.scroll()), (Focus::Properties, 1), "down scrolls");
 
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!((app.focus, app.properties_scroll), (Focus::Properties, 0), "and up scrolls back");
+        assert_eq!((app.focus, app.properties.scroll()), (Focus::Properties, 0), "and up scrolls back");
 
         app.act(Action::MoveCursor(Direction::Up));
         assert_eq!(app.focus, Focus::Files, "only then does up leave the pane");
@@ -1098,7 +1224,7 @@ mod tests {
         for _ in 0..3 {
             app.act(Action::MoveCursor(Direction::Down));
         }
-        assert_eq!(app.row_cursor, captions, "three steps from the top lands on it");
+        assert_eq!(app.tracks.cursor(), captions, "three steps from the top lands on it");
         assert!(app.current_track().is_none(), "and it is not a track");
 
         // Space there means what the tick under the cursor means.
@@ -1151,21 +1277,21 @@ mod tests {
         let mut app = app_with(2, &["video", "audio", "subtitles"]);
 
         app.act(Action::Point(Pane::Tracks, Some(2)));
-        assert_eq!((app.focus, app.row_cursor), (Focus::Tracks, 2));
+        assert_eq!((app.focus, app.tracks.cursor()), (Focus::Tracks, 2));
 
         app.act(Action::Point(Pane::Files, Some(1)));
-        assert_eq!((app.focus, app.file_cursor), (Focus::Files, 1));
-        assert_eq!(app.row_cursor, 2, "the other pane keeps its own cursor");
+        assert_eq!((app.focus, app.files.cursor()), (Focus::Files, 1));
+        assert_eq!(app.tracks.cursor(), 2, "the other pane keeps its own cursor");
 
         // A pane named without a row -- its border, its header, the blank under
         // a short list -- says "work here" and leaves the cursor alone.
         app.act(Action::Point(Pane::Tracks, None));
-        assert_eq!((app.focus, app.row_cursor), (Focus::Tracks, 2));
+        assert_eq!((app.focus, app.tracks.cursor()), (Focus::Tracks, 2));
 
         // And a row the list does not have is the same thing, rather than a
         // click that drags the cursor to the end.
         app.act(Action::Point(Pane::Tracks, Some(99)));
-        assert_eq!(app.row_cursor, 2);
+        assert_eq!(app.tracks.cursor(), 2);
 
         // Clicking where the cursor already is changes nothing, so the hint bar
         // and the click agree about it.
@@ -1179,21 +1305,21 @@ mod tests {
         let mut app = app_with(2, &["video", "audio", "subtitles", "chapters", "tags"]);
 
         app.act(Action::Wheel(Pane::Tracks, Direction::Down));
-        assert_eq!(app.row_cursor, 3);
+        assert_eq!(app.tracks.cursor(), 3);
 
         app.act(Action::Wheel(Pane::Tracks, Direction::Down));
-        assert_eq!(app.row_cursor, 4, "and it stops at the last row rather than overshooting");
+        assert_eq!(app.tracks.cursor(), 4, "and it stops at the last row rather than overshooting");
 
         app.act(Action::Wheel(Pane::Tracks, Direction::Up));
         app.act(Action::Wheel(Pane::Tracks, Direction::Up));
-        assert_eq!((app.focus, app.row_cursor), (Focus::Tracks, 0), "the top is where it stops");
+        assert_eq!((app.focus, app.tracks.cursor()), (Focus::Tracks, 0), "the top is where it stops");
         assert_eq!(app.effect_of(Action::Wheel(Pane::Tracks, Direction::Up)), Effect::Nothing);
 
         // Over another pane it moves that pane's cursor and leaves the focus
         // alone: turning the wheel is a statement about what you are looking at,
         // not about where you are working.
         app.act(Action::Wheel(Pane::Files, Direction::Down));
-        assert_eq!((app.focus, app.file_cursor), (Focus::Tracks, 1));
+        assert_eq!((app.focus, app.files.cursor()), (Focus::Tracks, 1));
     }
 
     #[test]
@@ -1202,16 +1328,16 @@ mod tests {
         app.set_viewport(4, 4, 3, 20);
 
         app.act(Action::Wheel(Pane::Properties, Direction::Down));
-        assert_eq!((app.focus, app.properties_scroll), (Focus::Tracks, 3), "three lines, and the focus stays put");
+        assert_eq!((app.focus, app.properties.scroll()), (Focus::Tracks, 3), "three lines, and the focus stays put");
 
         app.act(Action::Wheel(Pane::Properties, Direction::Up));
-        assert_eq!(app.properties_scroll, 0);
+        assert_eq!(app.properties.scroll(), 0);
 
         // Clicking into it keeps what was scrolled: the pane is describing the
         // same track, and throwing the position away would undo the reader.
         app.act(Action::Wheel(Pane::Properties, Direction::Down));
         app.act(Action::Point(Pane::Properties, None));
-        assert_eq!((app.focus, app.properties_scroll), (Focus::Properties, 3));
+        assert_eq!((app.focus, app.properties.scroll()), (Focus::Properties, 3));
     }
 
     #[test]
@@ -1219,14 +1345,14 @@ mod tests {
         // Wrapping from the last track to the first file would make holding an
         // arrow key cycle forever, which hides where the list ends.
         let mut app = app_with(1, &["video", "audio"]);
-        app.row_cursor = 1;
+        app.tracks.move_to(1, app.rows().len(), usize::MAX);
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.row_cursor, 1, "the bottom should stay put");
+        assert_eq!(app.tracks.cursor(), 1, "the bottom should stay put");
         assert_eq!(app.focus, Focus::Tracks);
 
         app.focus = Focus::Files;
-        app.file_cursor = 0;
+        app.files.move_to(0, app.state.files.len(), usize::MAX);
         app.act(Action::MoveCursor(Direction::Up));
         assert_eq!(app.focus, Focus::Files, "the top should stay put");
     }
@@ -1239,7 +1365,7 @@ mod tests {
         assert!(!app.is_available(Action::MoveCursor(Direction::Up)), "up should be dimmed with no files above");
         assert!(app.is_available(Action::MoveCursor(Direction::Down)));
 
-        app.row_cursor = 1;
+        app.tracks.move_to(1, app.rows().len(), usize::MAX);
         assert!(app.is_available(Action::MoveCursor(Direction::Up)));
         assert!(!app.is_available(Action::MoveCursor(Direction::Down)), "down should be dimmed at the last track");
     }
@@ -1250,10 +1376,10 @@ mod tests {
         // be offering something that does nothing.
         let mut app = app_with(0, &["video", "chapters"]);
 
-        app.row_cursor = 0;
+        app.tracks.move_to(0, app.rows().len(), usize::MAX);
         assert!(app.is_available(Action::ReorderTrack(Direction::Down)), "a video track can be reordered");
 
-        app.row_cursor = 1;
+        app.tracks.move_to(1, app.rows().len(), usize::MAX);
         assert!(!app.is_available(Action::ReorderTrack(Direction::Up)), "a chapters track cannot");
         assert!(!app.is_available(Action::ReorderTrack(Direction::Down)));
     }
@@ -1272,7 +1398,7 @@ mod tests {
     #[test]
     fn adopting_state_keeps_the_cursor_on_the_same_track_after_a_reorder() {
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
-        app.row_cursor = 2; // on t2
+        app.tracks.move_to(2, app.rows().len(), usize::MAX); // on t2
 
         // The core reports the same tracks in a different order.
         let reordered = serde_json::from_str(
@@ -1284,19 +1410,19 @@ mod tests {
         .unwrap();
 
         app.adopt(reordered);
-        assert_eq!(app.row_cursor, 0, "the cursor should follow t2 to its new row");
+        assert_eq!(app.tracks.cursor(), 0, "the cursor should follow t2 to its new row");
         assert_eq!(app.current_track().unwrap().id, "t2");
     }
 
     #[test]
     fn adopting_a_shorter_state_pulls_the_cursor_back_into_range() {
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
-        app.row_cursor = 2;
+        app.tracks.move_to(2, app.rows().len(), usize::MAX);
 
         let fewer = serde_json::from_str(r#"{"global":{},"files":[],"tracks":[{"id":"t9","type":"video"}]}"#).unwrap();
         app.adopt(fewer);
 
-        assert_eq!(app.row_cursor, 0, "a stale index would point past the end");
+        assert_eq!(app.tracks.cursor(), 0, "a stale index would point past the end");
     }
 
     #[test]
@@ -1306,11 +1432,11 @@ mod tests {
         // from the up direction alone.
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
 
-        app.row_cursor = 0;
+        app.tracks.move_to(0, app.rows().len(), usize::MAX);
         assert!(!app.is_available(Action::ReorderTrack(Direction::Up)), "nothing above the first row");
         assert!(app.is_available(Action::ReorderTrack(Direction::Down)), "but it can still go down");
 
-        app.row_cursor = 2;
+        app.tracks.move_to(2, app.rows().len(), usize::MAX);
         assert!(app.is_available(Action::ReorderTrack(Direction::Up)));
         assert!(!app.is_available(Action::ReorderTrack(Direction::Down)), "nothing below the last row");
 
@@ -1332,9 +1458,9 @@ mod tests {
     /// it, and it is not what the user is looking at.
     fn position(app: &App) -> (Focus, usize) {
         match app.focus {
-            Focus::Tracks => (Focus::Tracks, app.row_cursor),
-            Focus::Files => (Focus::Files, app.file_cursor),
-            Focus::Properties => (Focus::Properties, app.properties_scroll),
+            Focus::Tracks => (Focus::Tracks, app.tracks.cursor()),
+            Focus::Files => (Focus::Files, app.files.cursor()),
+            Focus::Properties => (Focus::Properties, app.properties.scroll()),
         }
     }
 
@@ -1344,7 +1470,7 @@ mod tests {
     /// available or not -- any key dismisses a notice, which is right and is not
     /// the action having an effect.
     fn observable(app: &App) -> (Focus, usize, usize, bool) {
-        (app.focus, app.row_cursor, app.file_cursor, app.running)
+        (app.focus, app.tracks.cursor(), app.files.cursor(), app.running)
     }
 
     fn any_kind() -> impl Strategy<Value = &'static str> {
@@ -1444,7 +1570,7 @@ mod tests {
                 if rows == 0 {
                     continue;
                 }
-                prop_assert!(app.row_cursor < rows, "cursor {} past {} rows", app.row_cursor, rows);
+                prop_assert!(app.tracks.cursor() < rows, "cursor {} past {} rows", app.tracks.cursor(), rows);
             }
         }
 
@@ -1457,12 +1583,12 @@ mod tests {
                 app.act(action);
 
                 prop_assert!(
-                    app.row_cursor < app.state.tracks.len() || app.state.tracks.is_empty(),
-                    "track cursor {} against {} tracks", app.row_cursor, app.state.tracks.len()
+                    app.tracks.cursor() < app.state.tracks.len() || app.state.tracks.is_empty(),
+                    "track cursor {} against {} tracks", app.tracks.cursor(), app.state.tracks.len()
                 );
                 prop_assert!(
-                    app.file_cursor < app.state.files.len() || app.state.files.is_empty(),
-                    "file cursor {} against {} files", app.file_cursor, app.state.files.len()
+                    app.files.cursor() < app.state.files.len() || app.state.files.is_empty(),
+                    "file cursor {} against {} files", app.files.cursor(), app.state.files.len()
                 );
             }
         }
@@ -1554,28 +1680,28 @@ mod tests {
                 // The properties pane is wrapped text rather than rows, but the
                 // same rule holds: never scrolled past what there is to show.
                 prop_assert!(
-                    app.properties_scroll <= pane_lines.saturating_sub(rows),
+                    app.properties.scroll() <= pane_lines.saturating_sub(rows),
                     "properties scrolled to {} with {pane_lines} lines in {rows} rows",
-                    app.properties_scroll
+                    app.properties.scroll()
                 );
 
                 if !app.state.tracks.is_empty() {
-                    let visible = app.track_scroll..app.track_scroll + rows;
-                    prop_assert!(visible.contains(&app.row_cursor),
-                                 "track cursor {} outside {:?}", app.row_cursor, visible);
+                    let visible = app.tracks.offset()..app.tracks.offset() + rows;
+                    prop_assert!(visible.contains(&app.tracks.cursor()),
+                                 "track cursor {} outside {:?}", app.tracks.cursor(), visible);
                 }
 
                 if !app.state.files.is_empty() {
-                    let visible = app.file_scroll..app.file_scroll + rows;
-                    prop_assert!(visible.contains(&app.file_cursor),
-                                 "file cursor {} outside {:?}", app.file_cursor, visible);
+                    let visible = app.files.offset()..app.files.offset() + rows;
+                    prop_assert!(visible.contains(&app.files.cursor()),
+                                 "file cursor {} outside {:?}", app.files.cursor(), visible);
                 }
 
                 // And never scrolled past what there is to show: blank rows
                 // below a list that continues above reads as the list ending.
-                prop_assert!(app.track_scroll == 0 || app.track_scroll + rows <= app.state.tracks.len(),
-                             "{} blank rows at the bottom of the tracks", app.track_scroll + rows - app.state.tracks.len());
-                prop_assert!(app.file_scroll == 0 || app.file_scroll + rows <= app.state.files.len(),
+                prop_assert!(app.tracks.offset() == 0 || app.tracks.offset() + rows <= app.state.tracks.len(),
+                             "{} blank rows at the bottom of the tracks", app.tracks.offset() + rows - app.state.tracks.len());
+                prop_assert!(app.files.offset() == 0 || app.files.offset() + rows <= app.state.files.len(),
                              "blank rows at the bottom of the files");
             }
         }
@@ -1614,30 +1740,30 @@ mod tests {
         let mut app = app_with(0, &["video", "audio", "subtitles", "audio", "audio"]);
 
         app.follow_cursors(2, 0);
-        assert_eq!(app.track_scroll, 0, "no reason to scroll yet");
+        assert_eq!(app.tracks.offset(), 0, "no reason to scroll yet");
 
-        app.row_cursor = 3;
+        app.tracks.move_to(3, app.rows().len(), usize::MAX);
         app.follow_cursors(2, 0);
-        assert_eq!(app.track_scroll, 2, "should show rows 2 and 3");
+        assert_eq!(app.tracks.offset(), 2, "should show rows 2 and 3");
 
-        app.row_cursor = 0;
+        app.tracks.move_to(0, app.rows().len(), usize::MAX);
         app.follow_cursors(2, 0);
-        assert_eq!(app.track_scroll, 0, "back to the top");
+        assert_eq!(app.tracks.offset(), 0, "back to the top");
 
         // At the end, the last row sits at the bottom rather than the top --
         // scrolling further would show blank rows below a list that continues
         // above, which reads as the end of a shorter list.
-        app.row_cursor = 4;
+        app.tracks.move_to(4, app.rows().len(), usize::MAX);
         app.follow_cursors(2, 0);
-        assert_eq!(app.track_scroll, 3);
+        assert_eq!(app.tracks.offset(), 3);
     }
 
     #[test]
     fn a_list_that_fits_never_scrolls() {
         let mut app = app_with(0, &["video", "audio"]);
-        app.row_cursor = 1;
+        app.tracks.move_to(1, app.rows().len(), usize::MAX);
         app.follow_cursors(10, 0);
-        assert_eq!(app.track_scroll, 0, "two rows in ten cannot need scrolling");
+        assert_eq!(app.tracks.offset(), 0, "two rows in ten cannot need scrolling");
     }
 
     #[test]
@@ -1645,13 +1771,13 @@ mod tests {
         // The list is redrawn at whatever size the terminal now is, so an offset
         // computed for a taller window has to be reconsidered rather than kept.
         let mut app = app_with(0, &["video", "audio", "subtitles", "audio"]);
-        app.row_cursor = 3;
+        app.tracks.move_to(3, app.rows().len(), usize::MAX);
         app.follow_cursors(1, 0);
-        assert_eq!(app.track_scroll, 3);
+        assert_eq!(app.tracks.offset(), 3);
 
-        app.row_cursor = 0;
+        app.tracks.move_to(0, app.rows().len(), usize::MAX);
         app.follow_cursors(4, 0);
-        assert_eq!(app.track_scroll, 0, "everything fits again");
+        assert_eq!(app.tracks.offset(), 0, "everything fits again");
     }
 
     #[test]
@@ -1702,13 +1828,13 @@ mod tests {
         app.set_viewport(10, 0, 4, 9); // nine lines of text in four rows
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.properties_scroll, 1);
-        assert_eq!(app.row_cursor, 0, "the track under the cursor must not change");
+        assert_eq!(app.properties.scroll(), 1);
+        assert_eq!(app.tracks.cursor(), 0, "the track under the cursor must not change");
 
         for _ in 0..10 {
             app.act(Action::MoveCursor(Direction::Down));
         }
-        assert_eq!(app.properties_scroll, 5, "stops with the last line at the bottom");
+        assert_eq!(app.properties.scroll(), 5, "stops with the last line at the bottom");
         assert!(!app.is_available(Action::MoveCursor(Direction::Down)));
     }
 
@@ -1725,11 +1851,11 @@ mod tests {
         for _ in 0..20 {
             app.act(Action::MoveCursor(Direction::Down));
         }
-        assert_eq!(app.properties_scroll, 9, "the last line sits at the bottom");
+        assert_eq!(app.properties.scroll(), 9, "the last line sits at the bottom");
 
         // The window grows: all twelve lines fit, so there is nothing to scroll.
         app.set_viewport(10, 0, 12, 12);
-        assert_eq!(app.properties_scroll, 0);
+        assert_eq!(app.properties.scroll(), 0);
 
         // And a text that shrinks -- a track with fewer facts -- does the same.
         app.set_viewport(10, 0, 3, 12);
@@ -1737,7 +1863,7 @@ mod tests {
             app.act(Action::MoveCursor(Direction::Down));
         }
         app.set_viewport(10, 0, 3, 4);
-        assert_eq!(app.properties_scroll, 1);
+        assert_eq!(app.properties.scroll(), 1);
     }
 
     #[test]
@@ -1748,12 +1874,12 @@ mod tests {
         app.act(Action::CrossPane(Side::Right));
         app.set_viewport(10, 0, 2, 20);
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.properties_scroll, 1);
+        assert_eq!(app.properties.scroll(), 1);
 
         app.act(Action::CrossPane(Side::Left));
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.row_cursor, 1);
-        assert_eq!(app.properties_scroll, 0, "the new track's details start at the top");
+        assert_eq!(app.tracks.cursor(), 1);
+        assert_eq!(app.properties.scroll(), 0, "the new track's details start at the top");
     }
 
     #[test]
