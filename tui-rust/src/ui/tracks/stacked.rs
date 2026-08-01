@@ -226,7 +226,7 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         // those keep their colours -- the grey is what says which is which.
         Span::styled(fit(kind, KIND_WIDTH), style.patch(view.theme.read_only())),
         Span::styled(about, style.patch(view.theme.read_only())),
-        Span::styled(format!("{:>3} ", tags_row.entries.unwrap_or(0)), style.patch(view.theme.read_only())),
+        Span::styled(format!("{:>3} ", tags_row.entries().unwrap_or(0)), style.patch(view.theme.read_only())),
     ];
 
     // Keys and values told apart by colour, as the properties pane does it: the

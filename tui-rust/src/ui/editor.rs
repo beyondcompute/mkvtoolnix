@@ -330,7 +330,7 @@ pub fn lines_for(
             // because it has one column and mkvtoolnix does the same; this pane
             // has room for the right word, and "Codec: 12 entries" reads as a
             // codec named "12 entries".
-            match track.entries {
+            match track.entries() {
                 Some(count) => fact(&mut lines, "Entries", &count.to_string()),
                 None => fact(&mut lines, "Codec", &track.codec_display()),
             }

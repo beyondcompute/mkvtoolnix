@@ -74,7 +74,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                             // track, so naming the file separates nothing. What
                             // separates them is the track they are about.
                             view.state.describe_track(owner)
-                        } else if track.entries.is_some() {
+                        } else if track.entries().is_some() {
                             // Cut from the front, not the back: file names in one
                             // job differ at the end far more often than at the
                             // start, and this column is the only thing separating
@@ -96,7 +96,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     // they are going into the output. Blank when the file wrote
                     // none -- an empty cell is "nothing to say", which is true.
                     Column::Tags => match view.state.tags_row_for(track) {
-                        Some(tags) => format!("{}", tags.entries.unwrap_or(0)),
+                        Some(tags) => format!("{}", tags.entries().unwrap_or(0)),
                         None => String::new(),
                     },
                     Column::Size => track.human_size(),

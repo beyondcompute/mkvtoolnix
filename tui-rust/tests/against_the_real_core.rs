@@ -211,7 +211,7 @@ fn a_measurement_reaches_the_table() {
             let value = client.call("merge.state", json!({})).expect("the session should answer during a scan");
             let state: State = serde_json::from_value(value).expect("the state should parse");
 
-            if state.tracks.first().and_then(|track| track.measured_bytes).is_some() {
+            if state.tracks.first().and_then(|track| track.stream()).and_then(|stream| stream.measured_bytes()).is_some() {
                 break state;
             }
 
@@ -219,7 +219,7 @@ fn a_measurement_reaches_the_table() {
         };
 
         let track = after.tracks.first().expect("one track");
-        let measured = track.measured_bytes.expect("a byte count");
+        let measured = track.stream().and_then(|stream| stream.measured_bytes()).expect("a byte count");
         // 0.1 s of 48 kHz stereo 16-bit is 19,200 bytes of samples; the blocks
         // carry a little framing on top.
         assert!((19_000..25_000).contains(&measured), "expected roughly the sample data, got {measured}");

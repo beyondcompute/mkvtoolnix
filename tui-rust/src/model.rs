@@ -68,11 +68,11 @@ impl State {
             return None;
         }
 
-        let (file, id) = (tags_row.file.as_deref()?, tags_row.track_id?);
+        let (file, id) = (tags_row.file.as_deref()?, tags_row.track_id()?);
 
         self.tracks
             .iter()
-            .find(|track| track.file.as_deref() == Some(file) && track.track_id == Some(id) && track.entries.is_none())
+            .find(|track| track.file.as_deref() == Some(file) && track.track_id() == Some(id) && track.stream().is_some())
     }
 
     /// A phrase naming a track unambiguously *within its file*.
@@ -91,11 +91,11 @@ impl State {
         let ambiguous = self
             .tracks
             .iter()
-            .filter(|other| other.entries.is_none() && other.file == track.file && other.describe() == base)
+            .filter(|other| other.stream().is_some() && other.file == track.file && other.describe() == base)
             .count()
             > 1;
 
-        match (ambiguous, track.track_id) {
+        match (ambiguous, track.track_id()) {
             (true, Some(id)) => format!("{base} #{id}"),
             _ => base,
         }
@@ -140,11 +140,11 @@ impl State {
     /// offers `--track-tags` and `--no-track-tags` and nothing finer -- plus a
     /// count, which is all a tags row ever carries.
     pub fn tags_row_for(&self, track: &Track) -> Option<&Track> {
-        let (file, id) = (track.file.as_deref()?, track.track_id?);
+        let (file, id) = (track.file.as_deref()?, track.track_id()?);
 
         self.tracks
             .iter()
-            .find(|row| row.kind == "tags" && row.file.as_deref() == Some(file) && row.track_id == Some(id))
+            .find(|row| row.kind == "tags" && row.file.as_deref() == Some(file) && row.track_id() == Some(id))
     }
 
     /// How many of each kind of row the file holds.
@@ -220,11 +220,82 @@ pub enum RowKind<'a> {
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct Track {
     pub id: String,
-    #[serde(rename = "type", default)]
+    /// The word identification used: "video", "tags", "chapters". Kept as the
+    /// word rather than folded into `what`, because it is what the glyph, the
+    /// type column and `classify` are written against -- and because a core
+    /// that grows a sixth kind should show it rather than be rejected.
     pub kind: String,
+    pub copy: bool,
+    /// The file this row came from. Chapters, tags and global tags carry no
+    /// codec and no name, so two of them from two files are the same row twice
+    /// -- this is the only thing that tells them apart.
+    pub file: Option<String>,
+    /// The identification output verbatim: pixel_dimensions, audio_channels,
+    /// tag_* and so on. Sent raw by the core precisely so each front-end can
+    /// format it to fit; see `detail()`. Every kind of row has one, empty for
+    /// most of them.
+    pub properties: serde_json::Map<String, serde_json::Value>,
+    what: What,
+}
+
+/// What a row is, and what it therefore has.
+///
+/// The fields used to sit side by side on one struct, so "a tags row with a
+/// codec and a language" was a value anyone could write and serde would happily
+/// build from a core that sent one. Reading a codec off a chapters row returned
+/// an empty string, which the table drew as a blank cell -- saying "this track
+/// has no codec" where the truth is "this is not a track". Now the fields exist
+/// only where they mean something.
+#[derive(Debug, Clone, Default)]
+enum What {
+    /// Something the file plays.
+    Stream(Box<StreamFields>),
+    /// Tags describing one track, named by mkvmerge's id for that track.
+    Tags { track_id: Option<u64>, entries: u64 },
+    /// Chapters, or tags describing the segment: a count and nothing else.
+    Counted { entries: u64 },
+    /// A kind this front-end does not know. Deliberately not an error: a core
+    /// that grows a kind should leave an older front-end showing a row it
+    /// cannot detail, rather than refusing to start.
+    #[default]
+    Other,
+}
+
+#[derive(Debug, Clone, Default)]
+struct StreamFields {
+    codec: String,
+    language: String,
+    name: String,
+    enabled: bool,
+    default: bool,
+    forced: bool,
+    appended: bool,
+    appended_to: Option<String>,
+    /// mkvmerge's id for this track within its file -- not `id`, which
+    /// identifies an object in this session.
+    track_id: Option<u64>,
+    /// What a scan of the file found, when one has run. Kept apart from the
+    /// tag_* properties, which are what the file says about itself: these are
+    /// what reading it showed, and a front-end that could not tell them apart
+    /// could not explain where a number came from.
+    measured_bytes: Option<u64>,
+    measured_bitrate: Option<u64>,
+}
+
+/// The wire shape, flat as the core sends it.
+///
+/// Deserialising through this rather than by hand: serde fills in a flat struct,
+/// and one `match` on the type sorts the fields into the variant that should
+/// have them. The sorting is the whole point -- it happens once, here, instead
+/// of at every site that reads a field.
+#[derive(Deserialize)]
+struct Wire {
+    id: String,
+    #[serde(rename = "type", default)]
+    kind: String,
     #[serde(default)]
     codec: String,
     #[serde(default)]
@@ -232,7 +303,7 @@ pub struct Track {
     #[serde(default)]
     name: String,
     #[serde(default)]
-    pub copy: bool,
+    copy: bool,
     #[serde(default)]
     enabled: bool,
     #[serde(default)]
@@ -242,34 +313,46 @@ pub struct Track {
     #[serde(default)]
     appended: bool,
     #[serde(rename = "appendedTo", default)]
-    pub appended_to: Option<String>,
-    /// The file this track came from. Chapters, tags and global tags carry no
-    /// codec, no name and no properties, so two of them from two files are the
-    /// same row twice -- this is the only thing that tells them apart.
+    appended_to: Option<String>,
     #[serde(default)]
-    pub file: Option<String>,
-    /// How many chapters, tags or global tags there are. Absent for real tracks,
-    /// which have a codec instead.
+    file: Option<String>,
     #[serde(default)]
-    pub entries: Option<u64>,
-    /// mkvmerge's id for this track within its file -- not `id`, which
-    /// identifies an object in this session. A tags row carries the id of the
-    /// track its tags are *about*, which is the only thing linking the two.
+    entries: Option<u64>,
     #[serde(rename = "trackId", default)]
-    pub track_id: Option<u64>,
-    /// What a scan of the file found, when one has run. Kept apart from the
-    /// tag_* properties, which are what the file says about itself: these are
-    /// what reading it showed, and a front-end that could not tell them apart
-    /// could not explain where a number came from.
+    track_id: Option<u64>,
     #[serde(rename = "measuredBytes", default)]
-    pub measured_bytes: Option<u64>,
+    measured_bytes: Option<u64>,
     #[serde(rename = "measuredBitrate", default)]
-    pub measured_bitrate: Option<u64>,
-    /// The identification output verbatim: pixel_dimensions, audio_channels and
-    /// so on. Sent raw by the core precisely so each front-end can format it to
-    /// fit; see `detail()`.
+    measured_bitrate: Option<u64>,
     #[serde(default)]
-    pub properties: serde_json::Map<String, serde_json::Value>,
+    properties: serde_json::Map<String, serde_json::Value>,
+}
+
+impl<'de> Deserialize<'de> for Track {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = Wire::deserialize(deserializer)?;
+
+        let what = match wire.kind.as_str() {
+            "video" | "audio" | "subtitles" | "buttons" => What::Stream(Box::new(StreamFields {
+                codec: wire.codec,
+                language: wire.language,
+                name: wire.name,
+                enabled: wire.enabled,
+                default: wire.default,
+                forced: wire.forced,
+                appended: wire.appended,
+                appended_to: wire.appended_to,
+                track_id: wire.track_id,
+                measured_bytes: wire.measured_bytes,
+                measured_bitrate: wire.measured_bitrate,
+            })),
+            "tags" => What::Tags { track_id: wire.track_id, entries: wire.entries.unwrap_or_default() },
+            "chapters" | "global-tags" => What::Counted { entries: wire.entries.unwrap_or_default() },
+            _ => What::Other,
+        };
+
+        Ok(Track { id: wire.id, kind: wire.kind, copy: wire.copy, file: wire.file, properties: wire.properties, what })
+    }
 }
 
 /// The parts of a row that only a stream has.
@@ -281,11 +364,23 @@ pub struct Track {
 /// tags row, chapters, global tags. Every one of those returned an empty string
 /// before, silently.
 #[derive(Debug, Clone, Copy)]
-pub struct Stream<'a>(&'a Track);
+pub struct Stream<'a>(&'a StreamFields);
 
 impl<'a> Stream<'a> {
     pub fn codec(self) -> &'a str {
         &self.0.codec
+    }
+
+    pub fn appended_to(self) -> Option<&'a str> {
+        self.0.appended_to.as_deref()
+    }
+
+    pub fn measured_bytes(self) -> Option<u64> {
+        self.0.measured_bytes
+    }
+
+    pub fn measured_bitrate(self) -> Option<u64> {
+        self.0.measured_bitrate
     }
 
     pub fn language(self) -> &'a str {
@@ -340,11 +435,11 @@ impl Track {
     pub fn flag_glyphs(&self) -> String {
         format!(
             "{}{}{}",
-            if self.default { "D" } else { " " },
-            if self.forced { "F" } else { " " },
+            if self.stream().is_some_and(|stream| stream.default()) { "D" } else { " " },
+            if self.stream().is_some_and(|stream| stream.forced()) { "F" } else { " " },
             // The odd one out: it is *absence* that matters, because a disabled
             // track is unusual and easy to miss.
-            if self.enabled { " " } else { "!" },
+            if self.stream().is_none_or(|stream| stream.enabled()) { " " } else { "!" },
         )
     }
 
@@ -352,13 +447,13 @@ impl Track {
     /// legend to remember.
     pub fn flag_words(&self) -> String {
         let mut flags = Vec::new();
-        if self.default {
+        if self.stream().is_some_and(|stream| stream.default()) {
             flags.push("default");
         }
-        if self.forced {
+        if self.stream().is_some_and(|stream| stream.forced()) {
             flags.push("forced");
         }
-        if !self.enabled {
+        if !self.stream().is_some_and(|stream| stream.enabled()) {
             flags.push("disabled");
         }
         flags.join(", ")
@@ -393,10 +488,12 @@ impl Track {
     pub fn describe(&self) -> String {
         let mut parts = vec![self.kind.clone()];
 
-        if !self.name.is_empty() {
-            parts.push(self.name.clone());
-        } else if !self.language.is_empty() && self.language != "und" {
-            parts.push(self.language.clone());
+        if let Some(stream) = self.stream() {
+            if !stream.name().is_empty() {
+                parts.push(stream.name().to_owned());
+            } else if !stream.language().is_empty() && stream.language() != "und" {
+                parts.push(stream.language().to_owned());
+            }
         }
 
         parts.join(" ")
@@ -409,10 +506,10 @@ impl Track {
     /// (TrackModel::setItemsFromTrack). Following it, so the same file described
     /// by either front-end reads the same way.
     pub fn codec_display(&self) -> String {
-        match self.entries {
+        match self.entries() {
             Some(1) => "1 entry".to_owned(),
             Some(count) => format!("{count} entries"),
-            None => self.codec.clone(),
+            None => self.stream().map(|stream| stream.codec().to_owned()).unwrap_or_default(),
         }
     }
 
@@ -434,7 +531,7 @@ impl Track {
             value.as_u64().or_else(|| value.as_str().and_then(|text| text.parse().ok()))
         });
 
-        stated.or(self.measured_bytes)
+        stated.or_else(|| self.stream().and_then(|stream| stream.measured_bytes()))
     }
 
     /// The size for display, or nothing when the file does not say.
@@ -552,6 +649,26 @@ impl Track {
         }
     }
 
+    /// How many chapters, tags or global tags this row counts. `None` on a
+    /// stream, which has a codec instead.
+    pub fn entries(&self) -> Option<u64> {
+        match self.what {
+            What::Tags { entries, .. } | What::Counted { entries } => Some(entries),
+            What::Stream(_) | What::Other => None,
+        }
+    }
+
+    /// mkvmerge's id for the track this row is or is about. A tags row carries
+    /// the id of the track its tags describe, which is the only thing linking
+    /// the two.
+    pub fn track_id(&self) -> Option<u64> {
+        match &self.what {
+            What::Stream(stream) => stream.track_id,
+            What::Tags { track_id, .. } => *track_id,
+            What::Counted { .. } | What::Other => None,
+        }
+    }
+
     /// This row as a stream, if it is one.
     ///
     /// Chapters, tags, global tags and attachments are not: they carry a count
@@ -559,7 +676,10 @@ impl Track {
     /// that read as "this track has no language" rather than as "this is not a
     /// track".
     pub fn stream(&self) -> Option<Stream<'_>> {
-        matches!(self.kind.as_str(), "video" | "audio" | "subtitles" | "buttons").then(|| Stream(self))
+        match &self.what {
+            What::Stream(fields) => Some(Stream(fields)),
+            _ => None,
+        }
     }
 
     /// Whether this row is tags rather than a stream.
@@ -662,7 +782,7 @@ impl Track {
         // dialogue in it. The stream size below carries what is worth knowing.
         let carries_a_bitrate = matches!(self.kind.as_str(), "audio" | "video");
         if carries_a_bitrate {
-            if let Some(bps) = text("tag_bps").and_then(|v| v.parse::<u64>().ok()).or(self.measured_bitrate) {
+            if let Some(bps) = text("tag_bps").and_then(|v| v.parse::<u64>().ok()).or_else(|| self.stream().and_then(|stream| stream.measured_bitrate())) {
                 facts.push(("Bitrate", human_bitrate(bps)));
             }
         }
@@ -1096,21 +1216,21 @@ mod tests {
     fn flag_glyphs_hold_a_fixed_position_each() {
         // Fixed positions are what make a column of these scannable: the letter
         // for "default" is always in the first slot.
-        assert_eq!(track_from(r#"{"id":"t0","enabled":true}"#).flag_glyphs(), "   ");
-        assert_eq!(track_from(r#"{"id":"t0","default":true,"enabled":true}"#).flag_glyphs(), "D  ");
-        assert_eq!(track_from(r#"{"id":"t0","forced":true,"enabled":true}"#).flag_glyphs(), " F ");
-        assert_eq!(track_from(r#"{"id":"t0","default":true,"forced":true,"enabled":true}"#).flag_glyphs(), "DF ");
+        assert_eq!(track_from(r#"{"id":"t0","type":"video","enabled":true}"#).flag_glyphs(), "   ");
+        assert_eq!(track_from(r#"{"id":"t0","type":"video","default":true,"enabled":true}"#).flag_glyphs(), "D  ");
+        assert_eq!(track_from(r#"{"id":"t0","type":"video","forced":true,"enabled":true}"#).flag_glyphs(), " F ");
+        assert_eq!(track_from(r#"{"id":"t0","type":"video","default":true,"forced":true,"enabled":true}"#).flag_glyphs(), "DF ");
 
         // Disabled is marked by presence of "!", since absence is the surprise.
-        assert_eq!(track_from(r#"{"id":"t0","enabled":false}"#).flag_glyphs(), "  !");
+        assert_eq!(track_from(r#"{"id":"t0","type":"video","enabled":false}"#).flag_glyphs(), "  !");
     }
 
     #[test]
     fn glyphs_are_always_three_columns_so_the_column_never_needs_dropping() {
         for json in [
             r#"{"id":"t0"}"#,
-            r#"{"id":"t0","default":true,"forced":true,"enabled":false}"#,
-            r#"{"id":"t0","enabled":true}"#,
+            r#"{"id":"t0","type":"video","default":true,"forced":true,"enabled":false}"#,
+            r#"{"id":"t0","type":"video","enabled":true}"#,
         ] {
             assert_eq!(track_from(json).flag_glyphs().chars().count(), 3, "on {json}");
         }
@@ -1118,7 +1238,7 @@ mod tests {
 
     #[test]
     fn the_editor_gets_words_where_there_is_room() {
-        let track = track_from(r#"{"id":"t0","default":true,"forced":true,"enabled":false}"#);
+        let track = track_from(r#"{"id":"t0","type":"video","default":true,"forced":true,"enabled":false}"#);
         assert_eq!(track.flag_words(), "default, forced, disabled");
     }
 
@@ -1231,6 +1351,33 @@ mod tests {
         assert_eq!(human_bytes(118_278_912), "113 MB");
         assert_eq!(human_bytes(15_500_000_000), "14.4 GB");
         assert_eq!(human_bytes(999), "999 B");
+    }
+
+    #[test]
+    fn a_row_only_carries_what_its_kind_can_have() {
+        // The core sending a codec on a tags row does not produce a tags row
+        // with a codec: the deserialiser sorts the wire's flat fields into the
+        // variant the kind allows, and there is nowhere to put it.
+        let confused = track_from(
+            r#"{"id":"x0","type":"tags","trackId":3,"entries":2,"codec":"AC-3","language":"en","default":true}"#,
+        );
+
+        assert!(confused.stream().is_none(), "a tags row is not a stream, whatever else was sent");
+        assert_eq!(confused.entries(), Some(2));
+        assert_eq!(confused.track_id(), Some(3), "and it still names the track it is about");
+        // Blank, not "!": a row with no enabled flag is not a disabled row.
+        assert_eq!(confused.flag_glyphs(), "   ", "flags it cannot have are shown as nothing");
+
+        // A stream keeps everything, and counts nothing.
+        let audio = track_from(r#"{"id":"t0","type":"audio","codec":"AC-3","language":"en","enabled":true,"entries":9}"#);
+        let stream = audio.stream().expect("audio is a stream");
+        assert_eq!((stream.codec(), stream.language()), ("AC-3", "en"));
+        assert_eq!(audio.entries(), None, "a stream has a codec, not a count");
+
+        // A kind this front-end has never heard of is shown, not refused.
+        let future = track_from(r#"{"id":"z0","type":"holograms","entries":4}"#);
+        assert_eq!(future.kind, "holograms");
+        assert!(future.stream().is_none());
     }
 
     #[test]

@@ -8,6 +8,11 @@ effort.
 STATES THAT SHOULD NOT BE REPRESENTABLE
 ---------------------------------------
 
+All but one of these are closed. What is left -- `App.measuring` -- is not a
+Rust problem: the core knows which files it is scanning and does not say so in
+`merge.state`, so the front-end keeps its own map. The fix is a field in the
+protocol, not a type here.
+
 The pattern: a fact lives in two places, or an invalid combination is
 constructable, and the guard is a check or a test rather than the type. One of
 these already cost a real bug -- notifications shared a channel with replies, so
@@ -15,21 +20,21 @@ only `call` ever drained them and a scan finishing while nobody typed changed
 nothing on screen. It was fixed by giving each kind its own channel, at which
 point the bug stopped being possible rather than merely absent.
 
-[~] `Track` is one struct for four different things. Two thirds done.
+[x] `Track` is one struct for four different things. Done. `What` is a sum type
+    -- Stream with the fields a stream has, Tags with the track it describes and
+    a count, Counted for chapters and global tags, Other for a kind this
+    front-end has not heard of -- and `Deserialize` is written by hand: serde
+    fills a flat wire struct and one match sorts its fields into the variant
+    that may have them.
 
-    Done: `State::classify` answers "which kind of row is this" once and returns
-    `RowKind` -- Stream, TrackTags with its owner, GlobalTags, Chapters,
-    Attachment -- and the sites that decide match on it exhaustively.
-    `Track::stream()` returns `Option<Stream<'_>>`, and the stream-only fields
-    are private, so a codec or a language cannot be read off a chapters row: it
-    used to answer "" and the table drew a blank, which says "this track has no
-    language" rather than "this is not a track".
+    So a core sending a codec on a tags row no longer produces a tags row with a
+    codec: there is nowhere to put it. `State::classify` decides the kind,
+    `Track::stream()` hands out the stream-only fields and gives nothing on a
+    row that has none, and `entries()`/`track_id()` answer for the kinds that
+    have them.
 
-    Left: the fields still exist on every `Track`, so `Track { kind: "tags",
-    codec: "AC-3", .. }` is still constructable *inside* model.rs, and serde
-    will still fill it in from a core that sent one. Finishing means a real sum
-    type with a hand-written Deserialize -- worth doing, and worth doing in one
-    sitting rather than at the end of one.
+    An unknown kind is shown rather than refused, which is the one thing a
+    permissive wire format has to keep doing.
 
 [x] A row index and a track index are both `usize`. Fixed at the type.
     `TrackIndex(usize)` is the only way to reach `State::tracks` by number --
