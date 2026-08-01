@@ -78,6 +78,7 @@ TEST_F(ChecksumTest, OneTwoThree) {
   EXPECT_EQ(0xc331,     mtx::checksum::calculate_as_uint(mtx::checksum::algorithm_e::crc16_ccitt,   ptr, m_onetwothree.length(),          0));
   EXPECT_EQ(0xe7e67603, mtx::checksum::calculate_as_uint(mtx::checksum::algorithm_e::crc32_ieee,    ptr, m_onetwothree.length(), 0xffffffff));
   EXPECT_EQ(0x340bc6d9, mtx::checksum::calculate_as_uint(mtx::checksum::algorithm_e::crc32_ieee_le, ptr, m_onetwothree.length(), 0xffffffff));
+  EXPECT_EQ(0x091e01de, mtx::checksum::calculate_as_uint(mtx::checksum::algorithm_e::adler32,        ptr, m_onetwothree.length()));
 
   EXPECT_EQ(*m_onetwothree_md5, *mtx::checksum::calculate(mtx::checksum::algorithm_e::md5, ptr, m_onetwothree.length()));
 }
@@ -97,6 +98,7 @@ TEST_F(ChecksumTest, FileChunked37) {
   EXPECT_EQ(0x218f,       calculate_int(mtx::checksum::algorithm_e::crc16_ccitt,            0, 37));
   EXPECT_EQ(0x5a0a3951,   calculate_int(mtx::checksum::algorithm_e::crc32_ieee,    0xffffffff, 37));
   EXPECT_EQ(0x88c5b46f,   calculate_int(mtx::checksum::algorithm_e::crc32_ieee_le, 0xffffffff, 37));
+  EXPECT_EQ(0x1dcb8444,   calculate_int(mtx::checksum::algorithm_e::adler32,                 1, 37));
   EXPECT_EQ(*m_data_md5, *calculate_bin(mtx::checksum::algorithm_e::md5,                       37));
 }
 
@@ -106,6 +108,7 @@ TEST_F(ChecksumTest, FileChunked63) {
   EXPECT_EQ(0x218f,       calculate_int(mtx::checksum::algorithm_e::crc16_ccitt,            0, 63));
   EXPECT_EQ(0x5a0a3951,   calculate_int(mtx::checksum::algorithm_e::crc32_ieee,    0xffffffff, 63));
   EXPECT_EQ(0x88c5b46f,   calculate_int(mtx::checksum::algorithm_e::crc32_ieee_le, 0xffffffff, 63));
+  EXPECT_EQ(0x1dcb8444,   calculate_int(mtx::checksum::algorithm_e::adler32,                 1, 63));
   EXPECT_EQ(*m_data_md5, *calculate_bin(mtx::checksum::algorithm_e::md5,                       63));
 }
 
@@ -115,6 +118,7 @@ TEST_F(ChecksumTest, FileChunked64) {
   EXPECT_EQ(0x218f,       calculate_int(mtx::checksum::algorithm_e::crc16_ccitt,            0, 64));
   EXPECT_EQ(0x5a0a3951,   calculate_int(mtx::checksum::algorithm_e::crc32_ieee,    0xffffffff, 64));
   EXPECT_EQ(0x88c5b46f,   calculate_int(mtx::checksum::algorithm_e::crc32_ieee_le, 0xffffffff, 64));
+  EXPECT_EQ(0x1dcb8444,   calculate_int(mtx::checksum::algorithm_e::adler32,                 1, 64));
   EXPECT_EQ(*m_data_md5, *calculate_bin(mtx::checksum::algorithm_e::md5,                       64));
 }
 
@@ -124,7 +128,36 @@ TEST_F(ChecksumTest, FileChunked65) {
   EXPECT_EQ(0x218f,       calculate_int(mtx::checksum::algorithm_e::crc16_ccitt,            0, 65));
   EXPECT_EQ(0x5a0a3951,   calculate_int(mtx::checksum::algorithm_e::crc32_ieee,    0xffffffff, 65));
   EXPECT_EQ(0x88c5b46f,   calculate_int(mtx::checksum::algorithm_e::crc32_ieee_le, 0xffffffff, 65));
+  EXPECT_EQ(0x1dcb8444,   calculate_int(mtx::checksum::algorithm_e::adler32,                 1, 65));
   EXPECT_EQ(*m_data_md5, *calculate_bin(mtx::checksum::algorithm_e::md5,                       65));
+}
+
+// Adler-32 defers its modulo for 5552 bytes at a time, so these are the sizes
+// where a run ends: one exactly on the boundary, one a byte past it, and one
+// larger than the whole file. The checksum may not notice any of them.
+TEST_F(ChecksumTest, AdlerAtTheDeferralBoundary) {
+  EXPECT_EQ(0x1dcb8444, calculate_int(mtx::checksum::algorithm_e::adler32, 1, 5551));
+  EXPECT_EQ(0x1dcb8444, calculate_int(mtx::checksum::algorithm_e::adler32, 1, 5552));
+  EXPECT_EQ(0x1dcb8444, calculate_int(mtx::checksum::algorithm_e::adler32, 1, 5553));
+  EXPECT_EQ(0x1dcb8444, calculate_int(mtx::checksum::algorithm_e::adler32, 1, 1024 * 1024));
+}
+
+// What makes 5552 the right constant rather than a number near it.
+//
+// The accumulators grow fastest on 0xff bytes, and one run cannot overflow a
+// 32-bit `b`:
+//
+//   n(n+1)/2 * 255 + (n+1) * 65520  <  2^32   holds up to n = 5552
+//
+// A run one byte longer only overflows once the accumulators have wandered near
+// their maximum, which on all-0xff input takes 105 runs -- so this is how much
+// data it takes for an off-by-one in that constant to change a checksum. Less
+// than this and a wrong constant passes, which is the whole reason the buffer is
+// this size.
+TEST_F(ChecksumTest, AdlerDefersExactlyAsFarAsItMay) {
+  std::vector<uint8_t> ones(582960, 0xff);
+
+  EXPECT_EQ(0xec62cfb5, mtx::checksum::calculate_as_uint(mtx::checksum::algorithm_e::adler32, ones.data(), ones.size()));
 }
 
 TEST_F(ChecksumTest, FileChunked1000) {
@@ -133,6 +166,7 @@ TEST_F(ChecksumTest, FileChunked1000) {
   EXPECT_EQ(0x218f,       calculate_int(mtx::checksum::algorithm_e::crc16_ccitt,            0, 1000));
   EXPECT_EQ(0x5a0a3951,   calculate_int(mtx::checksum::algorithm_e::crc32_ieee,    0xffffffff, 1000));
   EXPECT_EQ(0x88c5b46f,   calculate_int(mtx::checksum::algorithm_e::crc32_ieee_le, 0xffffffff, 1000));
+  EXPECT_EQ(0x1dcb8444,   calculate_int(mtx::checksum::algorithm_e::adler32,                 1, 1000));
   EXPECT_EQ(*m_data_md5, *calculate_bin(mtx::checksum::algorithm_e::md5,                       1000));
 }
 
