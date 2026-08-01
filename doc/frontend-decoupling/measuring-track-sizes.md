@@ -92,6 +92,40 @@ Two couplings cost time and are worth naming:
 - the statistics are cleared by `reset()`, which `open_and_process_file` runs
   from an `at_scope_exit`.
 
+### What moving in-process costs, and what it needed
+
+A subprocess gave three things away for free, and each had to be arranged once
+the walk moved into the core. All three were found by running four scans at
+once, four times over — not by reading the code:
+
+**Its stdout was ours to capture.** In-process, mkvtoolnix's own chatter goes
+through `g_mm_stdio`, which is the protocol's stream: one line from `kax_file_c`
+about an unknown ID lands in the middle of a `Content-Length` frame and ends the
+conversation. Serve mode now points `g_mm_stdio` at stderr, where a client
+already expects chatter. Redirecting `kax_info_c`'s own output was not enough —
+the chatter came from a component that had never heard of it.
+
+**It could only crash itself.** An exception escaping a detached thread calls
+`std::terminate` and takes the core with it, and a damaged file is exactly the
+input most likely to throw. The thread body catches everything and reports it as
+a failed measurement.
+
+**It was one walk per process.** `kax_info_c` and the libraries under it were
+written for a program that reads one file and exits: element names live in a
+static map filled lazily by whoever asks first, and quiet mode gates the writing
+rather than the formatting, so the walk still *builds* the strings it discards.
+Four concurrent scans killed the core — SIGSEGV one run, SIGABRT the next, which
+is a race rather than a bug in one place. Scans are serialised by a mutex now.
+That costs little: measuring is bound by the disk, and four parallel reads of
+gigabyte files thrash more than they gain.
+
+The last of those also caps the win. Because quiet mode discards at the sink
+rather than skipping the work, the formatting is still done; the saving is the
+subprocess, the pipe and the regex, not the rendering. Skipping the rendering
+means gating the callers that build the text, which is a larger change to code
+mkvinfo shares — worth doing if measuring is ever felt to be slow again, and the
+place to start is `ui_show_element_info`'s callers.
+
 **Measured**, on a 1.36 GB file with three tracks:
 
 | | |

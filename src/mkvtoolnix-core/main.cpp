@@ -77,6 +77,43 @@ resolveTrack(Merge::MuxConfig &config, QString const &spec) {
   return Core::resolveTrackByIndex(config, spec);
 }
 
+namespace {
+
+// Everything mtx says about itself, sent to stderr.
+//
+// mm_stdio_c writes to stdout, which in serve mode is the protocol. Rather than
+// silence the library -- a warning about a damaged file is worth having -- it is
+// moved to the stream a client already treats as chatter.
+class StderrIo: public mm_io_c {
+public:
+  virtual uint64_t getFilePointer() override {
+    return 0;
+  }
+  virtual void setFilePointer(int64_t, libebml::seek_mode = libebml::seek_beginning) override {
+  }
+  virtual void close() override {
+  }
+  virtual bool eof() override {
+    return false;
+  }
+  virtual std::string get_file_name() const override {
+    return {};
+  }
+  virtual void flush() override {
+    std::fflush(stderr);
+  }
+
+protected:
+  virtual uint32_t _read(void *, size_t) override {
+    return 0;
+  }
+  virtual size_t _write(void const *buffer, size_t size) override {
+    return std::fwrite(buffer, 1, size, stderr);
+  }
+};
+
+}
+
 int
 main(int argc,
      char **argv) {
@@ -127,6 +164,19 @@ main(int argc,
   // protocol -- so it has to be answered before the usage check that every
   // other command needs.
   if ((args.size() == 2) && (args[1] == Q("serve"))) {
+    // The protocol owns stdout. Everything mkvtoolnix's libraries say about
+    // themselves -- kax_file_c warning about an unknown ID, a reader remarking
+    // on what it found -- goes through g_mm_stdio, which is stdout too, and a
+    // single line of it lands in the middle of a Content-Length frame and ends
+    // the conversation.
+    //
+    // This never mattered while every heavy read was a subprocess whose output
+    // we captured. Measuring now walks the file in this process, so the
+    // isolation a subprocess gave for free has to be arranged: chatter goes to
+    // stderr, where a client already expects it and where the corpus client
+    // already filters it.
+    g_mm_stdio = std::shared_ptr<mm_io_c>(new StderrIo);
+
     Core::Session session;
     Core::Server server{session};
     return server.serve();

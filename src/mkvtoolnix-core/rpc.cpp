@@ -448,6 +448,23 @@ Server::dispatch(QString const &method,
         // every element visited, every block counted -- with the writing
         // switched off, so there is no second implementation of "how big is
         // this track" to drift.
+        // One walk at a time, and never on the dispatch thread.
+        //
+        // kax_info_c and the libebml/libmatroska code under it were written for
+        // a program that reads one file and exits: element names live in a
+        // static map filled lazily by whoever asks first, and quiet mode gates
+        // the writing rather than the formatting, so the walk still builds the
+        // strings it discards. Four concurrent scans killed the core -- SIGSEGV
+        // one run, SIGABRT the next, which is a race rather than a bug in one
+        // place.
+        //
+        // A subprocess used to give this isolation for free; in this process it
+        // has to be arranged. Serialising costs little: measuring is bound by
+        // the disk, and four parallel reads of four gigabyte files thrash more
+        // than they gain.
+        static std::mutex s_scanMutex;
+        std::lock_guard<std::mutex> scanning{s_scanMutex};
+
         mtx::kax_info_c info;
         info.set_quiet(true);
         info.set_show_track_info(true);
@@ -461,13 +478,23 @@ Server::dispatch(QString const &method,
         QHash<uint64_t, Session::Measurement> measured;
         QString failure;
 
-        if (info.open_and_process_file(path.toStdString()) != mtx::kax_info_c::result_e::succeeded)
-          failure = Q("the file could not be read");
-        else {
-          for (auto const &[number, statistics] : info.track_statistics())
-            measured[number] = Session::Measurement{ statistics.size, statistics.bitrate(), statistics.num_blocks };
+        // Nothing escapes a detached thread. An exception leaving one calls
+        // std::terminate, which takes the whole core with it -- and a damaged
+        // file is exactly the input most likely to throw. The subprocess
+        // absorbed that too.
+        try {
+          if (info.open_and_process_file(path.toStdString()) != mtx::kax_info_c::result_e::succeeded)
+            failure = Q("the file could not be read");
+          else {
+            for (auto const &[number, statistics] : info.track_statistics())
+              measured[number] = Session::Measurement{ statistics.size, statistics.bitrate(), statistics.num_blocks };
 
-          m_session.recordMeasurements(id, measured);
+            m_session.recordMeasurements(id, measured);
+          }
+        } catch (std::exception const &ex) {
+          failure = Q("the file could not be read: %1").arg(Q(ex.what()));
+        } catch (...) {
+          failure = Q("the file could not be read");
         }
 
         QJsonObject tracks;
