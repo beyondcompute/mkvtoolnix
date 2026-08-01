@@ -270,13 +270,9 @@ fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool 
         return false;
     }
 
-    // Cleared whether or not the scan found anything: the core reports a
-    // failure as a measurement with an error rather than by saying nothing, so
-    // that a spinner cannot outlive the thing it describes.
-    for file in &finished {
-        application.measuring_ended(file);
-    }
-
+    // Nothing is cleared here. The notification says a state worth refetching
+    // exists; the state it fetches is what says which scans are still running,
+    // and a notification lost on the way no longer strands a spinner.
     if let Ok(value) = client.call("merge.state", json!({})) {
         if let Ok(state) = serde_json::from_value(value) {
             application.adopt(state);
@@ -464,13 +460,15 @@ fn interactive(
     // says which files it began on and that list is what the spinners are drawn
     // from. Not waited for: the numbers arrive later, as notifications.
     if measure && !application.state.files.is_empty() {
-        if let Ok(reply) = client.call("merge.measure", json!({})) {
-            let started: Vec<String> = reply["started"]
-                .as_array()
-                .map(|files| files.iter().filter_map(|f| f.as_str().map(str::to_owned)).collect())
-                .unwrap_or_default();
-
-            application.measuring_began(&started);
+        // The reply says which files it began on; the state says which are still
+        // going, and that is what the screen is drawn from. Refetched rather
+        // than remembered, so there is one answer to "is this being scanned".
+        if client.call("merge.measure", json!({})).is_ok() {
+            if let Ok(value) = client.call("merge.state", json!({})) {
+                if let Ok(state) = serde_json::from_value(value) {
+                    application.adopt(state);
+                }
+            }
         }
     }
     let settings = Layout { tags, ..Layout::default() };

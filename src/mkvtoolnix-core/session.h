@@ -29,6 +29,7 @@
 #include "common/common_pch.h"
 
 #include <QHash>
+#include <QSet>
 #include <QString>
 
 #include "mkvtoolnix-gui/merge/mux_config.h"
@@ -94,9 +95,25 @@ public:
   void recordMeasurements(QString const &fileId, QHash<uint64_t, Measurement> const &measured);
   std::optional<Measurement> measurementFor(QString const &fileId, uint64_t trackNumber) const;
 
+  // Which files a scan is running on, right now.
+  //
+  // Kept here rather than by the front-end, which is where it used to live:
+  // the front-end learned it from merge.measure's reply and forgot it on a
+  // merge.measured notification, so a dropped notification left a spinner
+  // turning forever and the core had to promise to send one even when the scan
+  // failed -- a rule kept by hand. Reported in the state instead, so the next
+  // state anyone asks for is the correction.
+  void beginMeasuring(QString const &fileId);
+  void endMeasuring(QString const &fileId);
+  QStringList measuring() const;
+
 private:
+  // One mutex for both: they are written by the same thread at the same two
+  // moments, and a scan that has finished measuring but not yet left the set
+  // would be a state a reader could see.
   mutable std::mutex m_measurementsMutex;
   QHash<QString, QHash<uint64_t, Measurement>> m_measurements;
+  QSet<QString> m_measuring;
 
   QHash<Merge::SourceFile const *, QString> m_fileIds;
   QHash<Merge::Track const *, QString>      m_trackIds;

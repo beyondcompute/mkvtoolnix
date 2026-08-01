@@ -172,6 +172,31 @@ Session::recordMeasurements(QString const &fileId,
   m_measurements[fileId] = measured;
 }
 
+void
+Session::beginMeasuring(QString const &fileId) {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+  m_measuring.insert(fileId);
+}
+
+void
+Session::endMeasuring(QString const &fileId) {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+  m_measuring.remove(fileId);
+}
+
+QStringList
+Session::measuring()
+  const {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+
+  QStringList files{m_measuring.begin(), m_measuring.end()};
+  // Sorted, because a set has no order and a front-end diffing two states
+  // should not see a change where there is none.
+  files.sort();
+
+  return files;
+}
+
 std::optional<Session::Measurement>
 Session::measurementFor(QString const &fileId,
                         uint64_t trackNumber)

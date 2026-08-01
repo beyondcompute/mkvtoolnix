@@ -8,10 +8,9 @@ effort.
 STATES THAT SHOULD NOT BE REPRESENTABLE
 ---------------------------------------
 
-All but one of these are closed. What is left -- `App.measuring` -- is not a
-Rust problem: the core knows which files it is scanning and does not say so in
-`merge.state`, so the front-end keeps its own map. The fix is a field in the
-protocol, not a type here.
+All of these are closed. The last one was not a Rust problem and could not be
+fixed here: the core knew which files it was scanning and did not say so, so the
+front-end held the only copy. It says so now.
 
 The pattern: a fact lives in two places, or an invalid combination is
 constructable, and the guard is a check or a test rather than the type. One of
@@ -55,12 +54,14 @@ point the bug stopped being possible rather than merely absent.
     they now check the code that uses the types rather than the invariant
     itself, which the type keeps.
 
-[ ] `App.measuring` is a second source of truth. The core knows which files it
-    is scanning; the front-end keeps its own map and the two are reconciled by
-    messages. Exactly the two-places-for-one-fact shape that caused the channel
-    bug. A dropped `merge.measured` leaves a spinner running forever, which is
-    why the core has to promise to send one even when the scan fails -- a rule
-    kept by hand where the types could keep it.
+[x] `App.measuring` is a second source of truth. Fixed in the core, which is
+    where it had to be: the front-end was not duplicating something the core
+    exposed, it was holding the only copy, rebuilt from two messages. The
+    session keeps the set of files being scanned and `merge.state` reports it,
+    so a dropped `merge.measured` no longer strands a spinner -- the next state
+    is the correction. What stays local is when each scan was first *seen*,
+    which is what the spinner's grace period measures and is a fact about this
+    screen.
 
 [x] `Focus::Properties` with no tracks is constructable. The field is private
     and `look_at` is the only writer, so the precondition -- a pane with nothing

@@ -348,7 +348,11 @@ pub struct App {
     /// it decides what the list *contains*, which the cursor has to agree with,
     /// where the layout only decides how wide things are drawn.
     pub tags: crate::layout::TagsTreatment,
-    measuring: std::collections::HashMap<String, std::time::Instant>,
+    /// When each scan was first *seen*, for the spinner's grace period. Not
+    /// which scans are running -- that is `state.measuring`, which the core
+    /// answers -- only how long we have known about each, which is a fact about
+    /// this screen and belongs to it.
+    seen_measuring: std::collections::HashMap<String, std::time::Instant>,
     /// Which of the two lower panes the cursor belongs to.
     ///
     /// The files pane spans the full width; the table and the properties sit
@@ -398,7 +402,7 @@ impl App {
             files: Viewport::default(),
             properties: Extent::default(),
             tags: crate::layout::TagsTreatment::Stacked,
-            measuring: std::collections::HashMap::new(),
+            seen_measuring: std::collections::HashMap::new(),
             column: Side::Left,
             message: None,
             running: true,
@@ -918,17 +922,16 @@ impl App {
         }
     }
 
-    /// A scan has begun on these files.
-    pub fn measuring_began(&mut self, files: &[String]) {
+    /// Notes when each running scan was first seen, and forgets the ones that
+    /// have stopped. Called after every state, since the state is what says
+    /// which are running.
+    fn note_scans(&mut self) {
         let now = std::time::Instant::now();
-        for file in files {
-            self.measuring.entry(file.clone()).or_insert(now);
-        }
-    }
 
-    /// And has finished, whether or not it found anything.
-    pub fn measuring_ended(&mut self, file: &str) {
-        self.measuring.remove(file);
+        for file in &self.state.measuring {
+            self.seen_measuring.entry(file.clone()).or_insert(now);
+        }
+        self.seen_measuring.retain(|file, _| self.state.measuring.contains(file));
     }
 
     /// The files worth showing a spinner against.
@@ -940,17 +943,18 @@ impl App {
     pub fn spinning(&self) -> Vec<String> {
         const GRACE: std::time::Duration = std::time::Duration::from_millis(300);
 
-        self.measuring
+        self.state
+            .measuring
             .iter()
-            .filter(|(_, started)| started.elapsed() >= GRACE)
-            .map(|(file, _)| file.clone())
+            .filter(|file| self.seen_measuring.get(*file).is_some_and(|seen| seen.elapsed() >= GRACE))
+            .cloned()
             .collect()
     }
 
     /// Whether anything is animating, and so whether the screen has to be
     /// redrawn without waiting for a keystroke.
     pub fn is_busy(&self) -> bool {
-        !self.measuring.is_empty()
+        !self.state.measuring.is_empty()
     }
 
     /// Tells the application how big each pane currently is.
@@ -985,6 +989,7 @@ impl App {
         let was_on = self.current_track().map(|track| track.id.clone());
 
         self.state = state;
+        self.note_scans();
 
         // Back to the *row* the track is on, not to its index in state.tracks.
         // Those differ the moment the arrangement adds a row or reorders one,

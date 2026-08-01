@@ -15,6 +15,15 @@ use serde::Deserialize;
 pub struct State {
     #[serde(default)]
     pub global: Global,
+    /// Which files the core is scanning for per-track sizes, right now.
+    ///
+    /// The core's answer, not ours. The front-end used to keep this itself,
+    /// learned from merge.measure's reply and forgotten on a merge.measured
+    /// notification -- so a dropped notification left a spinner turning forever
+    /// and the core had to promise to send one even when the scan failed. Now
+    /// the next state anyone asks for is the correction.
+    #[serde(default)]
+    pub measuring: Vec<String>,
     #[serde(default)]
     pub files: Vec<File>,
     #[serde(default)]

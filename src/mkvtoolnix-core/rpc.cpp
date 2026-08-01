@@ -190,6 +190,13 @@ stateObject(Session const &session) {
   }
   root[Q("tracks")] = tracks;
 
+  // Which files are being scanned, so a front-end does not have to remember
+  // what merge.measure told it and hope the matching notification arrives.
+  QJsonArray measuring;
+  for (auto const &id : session.measuring())
+    measuring << id;
+  root[Q("measuring")] = measuring;
+
   return root;
 }
 
@@ -456,6 +463,7 @@ Server::dispatch(QString const &method,
       auto id   = m_session.idFor(file.get());
       auto path = file->m_fileName;
       started.push_back(id);
+      m_session.beginMeasuring(id);
 
       // Detached, and holding nothing but two strings. It never touches the
       // session's configuration -- only recordMeasurements, which takes a lock
@@ -481,6 +489,13 @@ Server::dispatch(QString const &method,
             { Q("bitrate"), static_cast<qint64>(it->bitrate) },
             { Q("blocks"),  static_cast<qint64>(it->blocks) },
           };
+
+        // Out of the set before the notification goes out, so a front-end that
+        // asks for the state on hearing it is told the scan has finished. It is
+        // also what makes the notification a convenience rather than the only
+        // record: a dropped one no longer leaves a spinner turning, because the
+        // next state says the file is not being scanned.
+        m_session.endMeasuring(id);
 
         // Sent whether it worked or not. A front-end showing that a scan is
         // running has to be told it stopped, and silence on failure leaves it

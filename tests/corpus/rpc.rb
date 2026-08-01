@@ -769,8 +769,14 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
   expect(started["started"].is_a?(Array), "measure should report what it started on")
   expect(started["started"].size == 1, "expected one file, got #{started['started'].size}")
 
-  # The session answers while the scan is running.
-  expect(c.result("merge.state", {})["tracks"].size == 1, "the session should answer during a scan")
+  # The session answers while the scan is running, and says what it is scanning.
+  # That is what a front-end draws its spinners from -- rather than remembering
+  # what "started" said and hoping the matching notification arrives, which left
+  # a spinner turning forever when one did not.
+  during = c.result("merge.state", {})
+  expect(during["tracks"].size == 1, "the session should answer during a scan")
+  expect(during["measuring"] == started["started"],
+         "the state should name the files being scanned, got #{during['measuring'].inspect}")
 
   measured = nil
   Timeout.timeout(60) { measured = c.wait_for_notification("merge.measured") }
@@ -782,9 +788,15 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
 
   # And the state carries them afterwards, so there is one path to a front-end
   # rather than two.
-  track = c.result("merge.state", {})["tracks"].first
+  after = c.result("merge.state", {})
+  track = after["tracks"].first
   expect(track["measuredBytes"].to_i == numbers["bytes"].to_i,
          "state says #{track['measuredBytes']}, the notification said #{numbers['bytes']}")
+
+  # And nothing is being scanned any more. The file leaves the set before the
+  # notification goes out, so a front-end that refetches on hearing it is told
+  # the truth rather than a moment of it.
+  expect(after["measuring"] == [], "the scan should have left the set, got #{after['measuring'].inspect}")
 end
 
 scenario "a file that already states its sizes is not read again" do |c, tmp_dir|
@@ -807,7 +819,13 @@ scenario "a file that already states its sizes is not read again" do |c, tmp_dir
 
   started = c.result("merge.measure", {})["started"]
   expect(started == [ ids["Bare.mkv"] ],
-         "expected only Bare.mkv to be measured, got #{started.inspect} (Stated=#{ids['Stated.mkv']}, Bare=#{ids['Bare.mkv']})")
+         "only the file with nothing to say should be read, got #{started.inspect}")
+
+  # And the state agrees about which one that is. A file that was skipped never
+  # enters the set, so a front-end draws no spinner against it.
+  measuring = c.result("merge.state", {})["measuring"]
+  expect(!measuring.include?(ids["Stated.mkv"]), "a skipped file should never be listed as being scanned")
+
 end
 
 scenario "new discards the open configuration" do |c, tmp_dir|
