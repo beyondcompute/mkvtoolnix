@@ -1,5 +1,7 @@
 #include "common/common_pch.h"
 
+#include "common/kax_info.h"
+
 #include "common/qt.h"
 #include "mkvtoolnix-core/session.h"
 #include "mkvtoolnix-gui/util/file_identifier.h"
@@ -172,16 +174,68 @@ Session::recordMeasurements(QString const &fileId,
   m_measurements[fileId] = measured;
 }
 
-void
+bool
 Session::beginMeasuring(QString const &fileId) {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
+
+  if (m_measuring.contains(fileId))
+    return false;
+
   m_measuring.insert(fileId);
+
+  return true;
+}
+
+std::unique_lock<std::mutex>
+Session::lockForScanning() {
+  return std::unique_lock<std::mutex>{m_scanMutex};
+}
+
+void
+Session::scanningWith(mtx::kax_info_c *scanner) {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+  m_scanner = scanner;
+}
+
+void
+Session::scanThreadStarted() {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+  ++m_scanThreads;
+}
+
+void
+Session::scanThreadFinished() {
+  {
+    std::lock_guard<std::mutex> lock{m_measurementsMutex};
+    --m_scanThreads;
+  }
+
+  m_scansFinished.notify_all();
+}
+
+void
+Session::stopScanning() {
+  std::unique_lock<std::mutex> lock{m_measurementsMutex};
+
+  if (m_scanner)
+    m_scanner->abort();
+
+  // Waits for the threads, not for the measuring set: a file leaves that set
+  // before its notification is sent, and waiting on it let shutdown return
+  // while a thread still had work to do against a session that was about to
+  // stop existing. The threads are detached, so there is nothing to join --
+  // this is the join.
+  m_scansFinished.wait(lock, [this]() { return m_scanThreads == 0; });
 }
 
 void
 Session::endMeasuring(QString const &fileId) {
-  std::lock_guard<std::mutex> lock{m_measurementsMutex};
-  m_measuring.remove(fileId);
+  {
+    std::lock_guard<std::mutex> lock{m_measurementsMutex};
+    m_measuring.remove(fileId);
+  }
+
+  m_scansFinished.notify_all();
 }
 
 QStringList

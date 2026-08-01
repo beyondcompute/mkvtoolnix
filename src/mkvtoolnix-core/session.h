@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <condition_variable>
 #include <mutex>
 #include <optional>
 
@@ -35,6 +36,10 @@
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
+
+namespace mtx {
+class kax_info_c;
+}
 
 namespace mtx::gui::Core {
 
@@ -103,15 +108,57 @@ public:
   // turning forever and the core had to promise to send one even when the scan
   // failed -- a rule kept by hand. Reported in the state instead, so the next
   // state anyone asks for is the correction.
-  void beginMeasuring(QString const &fileId);
+  // Test and set in one step, under the lock: true if this call began the scan,
+  // false if one was already running. Asking first and inserting afterwards
+  // would leave room between the two for a second `merge.measure` -- and two
+  // calls did exactly that, walking every file twice and taking it out of the
+  // set when the first of the two finished, so the state said nothing was being
+  // scanned while something was.
+  [[nodiscard]] bool beginMeasuring(QString const &fileId);
   void endMeasuring(QString const &fileId);
   QStringList measuring() const;
+
+  // Held for the duration of one file's walk.
+  //
+  // kax_info_c and the libraries under it were written for a program that reads
+  // one file and exits -- element names live in a static map filled lazily by
+  // whoever asks first -- and four concurrent walks killed the core. A
+  // subprocess used to guarantee one walk at a time; in this process it is this
+  // lock. Named here rather than left as a static inside the thread body, so
+  // that what it protects is written down where the reader is.
+  [[nodiscard]] std::unique_lock<std::mutex> lockForScanning();
+
+  // A running scan, so shutdown can stop it. Registered by the scan thread for
+  // the duration of its walk.
+  void scanningWith(mtx::kax_info_c *scanner);
+
+  // A scan thread's whole life, which is longer than its walk and longer than
+  // its file's time in the measuring set.
+  //
+  // Two different questions, and using one answer for both crashed the core:
+  // the set says what a *client* should be told, so a file leaves it before its
+  // notification goes out; this counter says whether a *thread* is still
+  // touching the session, and it drops only when the thread has nothing left to
+  // do. Shutdown waits on this one.
+  void scanThreadStarted();
+  void scanThreadFinished();
+
+  // Stops any scan and waits for it to leave. Shutdown must do this before the
+  // session goes away: the walk touches the session and the process's static
+  // state, and returning from serve() while one was running took the whole core
+  // down with a segfault -- every time, and only since the walk moved into this
+  // process. A subprocess died with its parent; a thread does not.
+  void stopScanning();
 
 private:
   // One mutex for both: they are written by the same thread at the same two
   // moments, and a scan that has finished measuring but not yet left the set
   // would be a state a reader could see.
   mutable std::mutex m_measurementsMutex;
+  std::mutex m_scanMutex;
+  std::condition_variable m_scansFinished;
+  mtx::kax_info_c *m_scanner{};
+  unsigned int m_scanThreads{};
   QHash<QString, QHash<uint64_t, Measurement>> m_measurements;
   QSet<QString> m_measuring;
 

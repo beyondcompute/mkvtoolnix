@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <string>
 
+#include "common/at_scope_exit.h"
 #include "common/kax_info.h"
 #include "common/qt.h"
 #include "common/version.h"
@@ -434,13 +435,23 @@ Server::dispatch(QString const &method,
 
       auto id   = m_session.idFor(file.get());
       auto path = file->m_fileName;
+      // Already being scanned: say nothing and start nothing. Two calls in a
+      // row used to walk every file twice.
+      if (!m_session.beginMeasuring(id))
+        continue;
+
       started.push_back(id);
-      m_session.beginMeasuring(id);
 
       // Detached, and holding nothing but two strings. It never touches the
       // session's configuration -- only recordMeasurements, which takes a lock
       // -- so there is nothing here for the dispatch thread to race with.
+      m_session.scanThreadStarted();
+
       std::thread{[this, id, path]() {
+        // Last of all, and after everything else this thread touches: it is
+        // what shutdown waits for.
+        at_scope_exit_c finished([this]() { m_session.scanThreadFinished(); });
+
         // In this process, quietly. It used to run mkvinfo --track-info and
         // regex its output: a third of a gigabyte of prose rendered for a large
         // file in order to state a few hundred integers at the end of it, and
@@ -466,6 +477,9 @@ Server::dispatch(QString const &method,
         std::lock_guard<std::mutex> scanning{s_scanMutex};
 
         mtx::kax_info_c info;
+        m_session.scanningWith(&info);
+        at_scope_exit_c forget([this]() { m_session.scanningWith(nullptr); });
+
         info.set_quiet(true);
         info.set_show_track_info(true);
         // Both, because --track-info is both: the option sets show_track_info
@@ -1023,6 +1037,13 @@ Server::serve() {
     if (reply)
       writeMessage(*reply);
   }
+
+  // Nothing may still be reading a file when this returns. The scan threads are
+  // detached and they touch both the session and the process's static state, so
+  // returning while one was walking took the whole core down -- reliably, and
+  // only since the walk moved into this process. A subprocess died with its
+  // parent; a thread carries on into the destructors.
+  m_session.stopScanning();
 
   return 0;
 }
