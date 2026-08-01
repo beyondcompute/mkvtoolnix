@@ -1,6 +1,7 @@
 //! The source files, with appended ones shown under their parent.
 
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -51,17 +52,24 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         let prefix = if file.appended { "  + " } else { "" };
         let label = format!("{prefix}{}", file.base_name());
 
+        // What is missing, next to the name rather than in the size column: the
+        // size column says what is on disk, which stays true, and this says what
+        // that means. Nothing is refused -- salvaging a partial download is a
+        // thing people do, and mkvmerge is good at it -- but nothing said the
+        // source was short either.
+        let shortfall = file.shortfall();
+
         // The size is right-aligned: sizes are compared against each other, and
         // a ragged left edge makes that harder than it needs to be.
         let size = file.human_size();
 
-        let cells = format!(
-            "{} {} {:>width$}",
-            fit(&elide_start(&label, name_width), name_width),
-            fit(&file.container, container_width),
-            size,
-            width = size_width,
-        );
+        // The name gives up room for it rather than the container column, since
+        // the name is the flexible one and a name elided by a few characters
+        // still reads.
+        let note = shortfall.as_deref().unwrap_or("");
+        let note_width = if note.is_empty() { 0 } else { note.chars().count() + 2 };
+        let named_width = name_width.saturating_sub(note_width);
+
 
         let mut row = if file.appended { view.theme.dim() } else { view.theme.normal() };
         // As in the track table: a band rather than a reverse, so the row you
@@ -76,7 +84,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // The padding is inside the styled span, so the cursor's band covers the
         // whole row rather than stopping short of the frame -- a band with a gap
         // at each end reads as a box, and there is already a box.
-        lines.push(Line::from(Span::styled(format!("{:pad$}{cells}{:pad$}", "", "", pad = PADDING), row)));
+        //
+        // The shortfall wears the notice colours -- the same pair the status bar
+        // uses to interrupt you. Grey was tried first and was the wrong idea as
+        // well as too quiet: grey says "you cannot change this", where the thing
+        // being said is "this file is not all here". It should be seen without
+        // being looked for.
+        lines.push(Line::from(vec![
+            Span::styled(" ".repeat(PADDING), row),
+            Span::styled(fit(&elide_start(&label, named_width), named_width), row),
+            Span::styled(fit(&if note.is_empty() { String::new() } else { format!("  {note}") }, note_width), Style::default().fg(view.theme.notice_text).bg(view.theme.notice_background)),
+            Span::styled(format!(" {} {:>width$}{:pad$}", fit(&file.container, container_width), size, "", width = size_width, pad = PADDING), row),
+        ]));
     }
 
     if lines.is_empty() {

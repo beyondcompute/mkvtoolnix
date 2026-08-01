@@ -60,6 +60,17 @@ pub struct File {
     /// a 0 that would render as a real size.
     #[serde(default)]
     pub size: Option<u64>,
+    /// How much of the file is actually there, as the core reads it: "complete",
+    /// "short", "sparse", or "unknown". A word rather than a number, so this
+    /// reads as what it means.
+    #[serde(default)]
+    pub completeness: String,
+    /// What the container says its length should be, when it says.
+    #[serde(rename = "declaredSize", default)]
+    pub declared_size: Option<u64>,
+    /// How much of that length has blocks behind it.
+    #[serde(rename = "allocatedSize", default)]
+    pub allocated_size: Option<u64>,
     #[serde(default)]
     pub properties: serde_json::Map<String, serde_json::Value>,
 }
@@ -420,6 +431,32 @@ impl<'a> Stream<'a> {
 impl File {
     pub fn base_name(&self) -> &str {
         self.file_name.rsplit('/').next().unwrap_or(&self.file_name)
+    }
+
+    /// What is missing from this file, in the words a reader needs.
+    ///
+    /// `None` when nothing is: a finished file, a file whose container declines
+    /// to state its length, or one we cannot ask. Marking those would teach a
+    /// reader to ignore the mark.
+    pub fn shortfall(&self) -> Option<String> {
+        match self.completeness.as_str() {
+            // The certain one: the container states a length the file does not
+            // reach. Still downloading, or truncated.
+            "short" => {
+                let declared = self.declared_size?;
+                Some(format!("{} of {}", human_bytes(self.size.unwrap_or(0)), human_bytes(declared)))
+            }
+
+            // The right length with a hole in it, which is how a download that
+            // preallocated its space looks. The length on disk is real and
+            // useless; what is there is the number worth saying.
+            "sparse" => {
+                let present = self.allocated_size?;
+                Some(format!("{} of {} present", human_bytes(present), human_bytes(self.size.unwrap_or(0))))
+            }
+
+            _ => None,
+        }
     }
 
     /// A size, or an empty string when the file is not on disk.
@@ -1409,6 +1446,45 @@ mod tests {
         for at in 1..4 {
             assert!(state.tracks[at].stream().is_none(), "{} is not a stream", state.tracks[at].kind);
         }
+    }
+
+    #[test]
+    fn a_file_says_what_is_missing_and_only_when_something_is() {
+        let file = |json: &str| -> File { serde_json::from_str(json).expect("the fixture should parse") };
+
+        // Shorter than it claims: still downloading, or truncated.
+        let short = file(
+            r#"{"id":"f0","fileName":"/x/a.mkv","size":40000000,"declaredSize":1357923772,
+                "allocatedSize":40001536,"completeness":"short"}"#,
+        );
+        assert_eq!(short.shortfall().as_deref(), Some("38.1 MB of 1.26 GB"));
+
+        // The right length with a hole in it. The length on disk is real and
+        // useless; what is there is the number worth saying.
+        let sparse = file(
+            r#"{"id":"f1","fileName":"/x/b.mkv","size":1357923772,"declaredSize":1357923772,
+                "allocatedSize":40001536,"completeness":"sparse"}"#,
+        );
+        assert_eq!(sparse.shortfall().as_deref(), Some("38.1 MB of 1.26 GB present"));
+
+        // Nothing to say, three ways. Marking these would teach a reader to
+        // ignore the mark.
+        for json in [
+            r#"{"id":"f2","fileName":"/x/c.mkv","size":100,"declaredSize":100,"allocatedSize":4096,"completeness":"complete"}"#,
+            r#"{"id":"f3","fileName":"/x/live.mkv","size":100,"allocatedSize":4096,"completeness":"unknown"}"#,
+            r#"{"id":"f4","fileName":"/x/d.wav","size":100,"allocatedSize":4096,"completeness":"complete"}"#,
+        ] {
+            assert_eq!(file(json).shortfall(), None, "nothing missing in {json}");
+        }
+
+        // A core that says "short" without saying how short says nothing rather
+        // than inventing a number.
+        let bare = file(r#"{"id":"f5","fileName":"/x/e.mkv","size":100,"completeness":"short"}"#);
+        assert_eq!(bare.shortfall(), None);
+
+        // And a core that has never heard of this is simply silent.
+        let older = file(r#"{"id":"f6","fileName":"/x/f.mkv","size":100}"#);
+        assert_eq!(older.shortfall(), None);
     }
 
     #[test]

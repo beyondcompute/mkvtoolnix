@@ -22,6 +22,7 @@
 #include "common/qt.h"
 #include "common/version.h"
 #include "mkvtoolnix-core/destination.h"
+#include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/drop_rules.h"
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_mover.h"
@@ -149,6 +150,16 @@ describeFile(Session const &session,
   QFileInfo info{file.m_fileName};
   if (info.exists())
     object[Q("size")] = static_cast<qint64>(info.size());
+
+  // How much of the file is actually there. Recomputed each time the state is
+  // built rather than cached, which costs two syscalls and a few dozen bytes
+  // and is what makes a download that finishes stop being reported as
+  // unfinished.
+  auto extent = measureExtent(file.m_fileName);
+  object[Q("allocatedSize")] = static_cast<qint64>(extent.allocated);
+  object[Q("completeness")]  = extent.completenessName();
+  if (extent.declared)
+    object[Q("declaredSize")] = static_cast<qint64>(*extent.declared);
 
   QJsonObject properties;
   for (auto it = file.m_properties.begin(); it != file.m_properties.end(); ++it)

@@ -694,6 +694,49 @@ mod tests {
     }
 
     #[test]
+    fn an_incomplete_file_says_so_beside_its_name() {
+        // Beside the name rather than in the size column: the size column says
+        // what is on disk, which stays true, and this says what that means. In
+        // the read-only grey, because it is not part of the name and cannot be
+        // edited -- at the row's own colour it read as a second half of the file
+        // name.
+        let mut state = sample_state();
+        state.files[0].completeness = "short".to_owned();
+        state.files[0].declared_size = Some(4_000_000_000);
+
+        let layout = Layout::default();
+        let theme = Theme::dark();
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
+
+        let text: Vec<String> = (0..buffer.area.height)
+            .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+            .collect();
+
+        let row = text.iter().position(|line| line.contains("part1.mkv")).expect("the file's row");
+        assert!(text[row].contains(" of 3.73 GB"), "it says how much of how much: {}", text[row]);
+        assert!(text[row].contains("Matroska"), "and the columns after it are undisturbed");
+
+        // It wears the notice colours -- the pair the status bar uses to
+        // interrupt you -- rather than a grey. Grey says "you cannot change
+        // this"; what is being said is "this file is not all here", and it has
+        // to be seen without being looked for.
+        let note_at = text[row].find(" of 3.73 GB").expect("the note") as u16;
+        let note = buffer[(note_at + 1, row as u16)].style();
+        assert_eq!(note.bg, Some(theme.notice_background), "the note is on the notice colour");
+        assert_eq!(note.fg, Some(theme.notice_text));
+
+        let name_at = text[row].find("Show.").expect("the name") as u16;
+        assert_ne!(buffer[(name_at, row as u16)].style().bg, Some(theme.notice_background), "the name is not");
+
+        // And a complete file says nothing at all.
+        let quiet = render_to_buffer(&sample_state(), &layout, 130, 30);
+        let quiet_text: Vec<String> = (0..quiet.area.height)
+            .map(|y| (0..quiet.area.width).map(|x| quiet[(x, y)].symbol().to_owned()).collect())
+            .collect();
+        assert!(!quiet_text.iter().any(|line| line.contains(" of ")), "nothing is marked when nothing is missing");
+    }
+
+    #[test]
     fn a_held_row_is_marked_at_both_ends() {
         // At both, because the row is wide: a single mark at the left is easy to
         // lose while looking at the name on the right. The right-hand one

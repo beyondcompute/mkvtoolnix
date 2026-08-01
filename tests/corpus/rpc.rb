@@ -799,6 +799,101 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
   expect(after["measuring"] == [], "the scan should have left the set, got #{after['measuring'].inspect}")
 end
 
+scenario "the state says how much of each file is actually there" do |c, tmp_dir|
+  # A source can be shorter than it claims, or claim the right length with most
+  # of it a hole. Both mean the same everyday thing -- it is still downloading --
+  # and mkvmerge handles either gracefully, muxing what exists into a valid file.
+  # Nothing said the source was short, though, and the numbers a front-end shows
+  # about it are numbers about a fragment.
+  wav = File.join(tmp_dir, "Silence.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 48_000, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 48_000 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 48_000))
+
+  whole = File.join(tmp_dir, "Whole.mkv")
+  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "-o", whole, wav, out: File::NULL, err: File::NULL) ||
+    raise("could not build the fixture")
+
+  bytes = File.binread(whole)
+
+  # Truncated: the Segment states a length the file does not reach.
+  short = File.join(tmp_dir, "Short.mkv")
+  File.binwrite(short, bytes[0, bytes.bytesize / 3])
+
+  # Preallocated: full length, with a hole where the rest will go. This is the
+  # one a size check alone cannot see -- the file is exactly as long as it says.
+  sparse = File.join(tmp_dir, "Sparse.mkv")
+  File.open(sparse, "wb") do |f|
+    f.write(bytes[0, bytes.bytesize / 3])
+    f.truncate(bytes.bytesize * 40)
+  end
+
+  state = c.result("merge.addFiles", "paths" => [ whole, short, sparse ])
+  by_name = state["files"].each_with_object({}) { |f, h| h[File.basename(f["fileName"])] = f }
+
+  expect(by_name["Whole.mkv"]["completeness"] == "complete",
+         "a finished file is complete, got #{by_name['Whole.mkv']['completeness'].inspect}")
+
+  cut = by_name["Short.mkv"]
+  expect(cut["completeness"] == "short", "a truncated file is short, got #{cut['completeness'].inspect}")
+  expect(cut["declaredSize"] > cut["size"],
+         "and says so by declaring #{cut['declaredSize']} while being #{cut['size']}")
+
+  hole = by_name["Sparse.mkv"]
+  expect(hole["completeness"] == "sparse", "a preallocated file is sparse, got #{hole['completeness'].inspect}")
+  expect(hole["declaredSize"] <= hole["size"],
+         "which a size check cannot see: it is #{hole['size']} and declares #{hole['declaredSize']}")
+  expect(hole["allocatedSize"] < hole["size"] / 2,
+         "only #{hole['allocatedSize']} of #{hole['size']} has blocks behind it")
+
+  # And nothing is refused. Salvaging a partial download is a thing people do,
+  # and mkvmerge is good at it; this only says what is there.
+  expect(state["tracks"].size >= 3, "every file still contributes its tracks")
+end
+
+scenario "a file we cannot ask says nothing rather than crying wolf" do |c, tmp_dir|
+  # Not every source is Matroska, and not every Matroska states its length --
+  # live and streamed files legitimately declare an unknown size. Neither is a
+  # damaged file, and marking them would teach a user to ignore the mark.
+  wav = File.join(tmp_dir, "Plain.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 4_800, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 4_800 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 4_800))
+
+  # And a Matroska whose Segment declines to state its length, which is what a
+  # live or streamed file does. Built by rewriting the size field in place with
+  # the all-ones pattern that means "unknown", so every offset after it stays
+  # where it was.
+  whole = File.join(tmp_dir, "Streamed.mkv")
+  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "-o", whole, wav, out: File::NULL, err: File::NULL) ||
+    raise("could not build the fixture")
+
+  bytes = File.binread(whole).bytes
+  at    = 0
+  at   += 1 while (at < bytes.size - 4) && !(bytes[at] == 0x18 && bytes[at + 1] == 0x53 && bytes[at + 2] == 0x80 && bytes[at + 3] == 0x67)
+  raise("no segment in the fixture") if at >= bytes.size - 4
+
+  at    += 4
+  first  = bytes[at]
+  length = (1..8).find { |n| (first & (0x80 >> (n - 1))) != 0 } or raise("unreadable size field")
+  length.times { |i| bytes[at + i] = i.zero? ? (0x80 >> (length - 1)) | ((0x80 >> (length - 1)) - 1) : 0xff }
+
+  streamed = File.join(tmp_dir, "Unknown.mkv")
+  File.binwrite(streamed, bytes.pack("C*"))
+
+  state = c.result("merge.addFiles", "paths" => [ wav, streamed ])
+  by_name = state["files"].each_with_object({}) { |f, h| h[File.basename(f["fileName"])] = f }
+
+  plain = by_name["Plain.wav"]
+  expect(plain["completeness"] == "complete", "a WAV is not Matroska and is not a problem, got #{plain['completeness'].inspect}")
+  expect(!plain.key?("declaredSize"), "and it declares nothing, so nothing is reported")
+
+  # Distinct from "complete": the file is fine, and its length is a thing we
+  # cannot know rather than a thing we checked.
+  live = by_name["Unknown.mkv"]
+  expect(live["completeness"] == "unknown",
+         "a segment of unknown size is unknown, not complete, got #{live['completeness'].inspect}")
+  expect(!live.key?("declaredSize"), "and there is no declared size to report")
+end
+
 scenario "a file that already states its sizes is not read again" do |c, tmp_dir|
   # mkvmerge writes statistics tags into everything it produces, so its own
   # output is the common case. Reading five gigabytes to arrive at a number
