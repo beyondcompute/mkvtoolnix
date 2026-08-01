@@ -158,7 +158,18 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // because it has to be apparent while looking at the value:
             // anything indirect is something to work out rather than
             // something to see.
-            if !column.is_editable() {
+            if column.is_editable() {
+                // A lane you can act on, at whatever level the row is drawn:
+                // over the page, over an idle band, or over the focused one.
+                // The row the cursor is on is the row whose cells are about to
+                // change, so it is the last row that should stop saying which
+                // ones can.
+                cell_style = cell_style.bg(match (cursor, view.focus == Focus::Tracks) {
+                    (true, true) => view.theme.cursor_focused_lane,
+                    (true, false) => view.theme.cursor_idle_lane,
+                    (false, _) => view.theme.editable_ground,
+                });
+            } else {
                 cell_style = cell_style.patch(view.theme.read_only());
             }
 

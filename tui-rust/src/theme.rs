@@ -17,6 +17,25 @@ pub enum Mode {
     Light,
 }
 
+/// Every colour here is chosen by rule rather than by eye, and the rule is:
+///
+///  * three neutral steps -- `strong`, `muted`, `subtle` -- from the greyscale
+///    ramp, picked for a target contrast against a representative ground (a
+///    dark terminal is taken as #1c1c1c and a light one as #eeeeee, both
+///    conservative, so the real contrast is better than the computed one);
+///  * one step per hue -- accent, destination, alert -- taken as the cube colour
+///    nearest that hue which clears 4.5:1 against the same ground;
+///  * a role binds to a step. It never picks its own colour.
+///
+/// The rule exists because the alternative is what was here before: a dozen
+/// colours added one at a time, each answering a complaint, with no
+/// relationship between them and no way to say what the next one should be.
+/// Three greys that meant three different things and read as one, and a light
+/// theme whose captions sat at 2.68:1 -- unreadable, and nobody noticed because
+/// nothing checked.
+///
+/// `themes_meet_their_contrast_targets` is that check, and it is why this cannot
+/// drift back.
 #[derive(Debug, Clone, Copy)]
 // Not `#[non_exhaustive]`, which clippy suggests here: that seals a struct
 // against other *crates*, and everything in this application is one crate. A
@@ -35,6 +54,14 @@ pub struct Theme {
     pub text: Color,
     /// Values that cannot be changed.
     pub read_only: Color,
+    /// The ground under a cell that *can* be.
+    ///
+    /// One step off the terminal's own, so a column you can act on reads as a
+    /// lane rather than as a highlight. A terminal can do this where a GUI
+    /// settles for dimming everything else, and marking what is live is a
+    /// kinder signal than greying what is not: the greyed cells still carry the
+    /// values you came to read.
+    pub editable_ground: Color,
     /// Captions, borders, anything secondary.
     pub secondary: Color,
     /// A caption over an editable column.
@@ -63,6 +90,15 @@ pub struct Theme {
     /// is a shade just off the terminal's own, which the greyscale ramp has and
     /// the sixteen colours do not.
     pub cursor_idle: Color,
+    /// The lane, where the row is already wearing a band.
+    ///
+    /// One step further from the page than the band itself, so the editable
+    /// cells stay visible on the row you are actually working on. Skipping the
+    /// lane there was the obvious thing and the wrong one: the row you are on is
+    /// the row whose cells you are about to change, and it was the only row that
+    /// would not say which ones those were.
+    pub cursor_focused_lane: Color,
+    pub cursor_idle_lane: Color,
     /// The band under the cursor in the pane that *has* focus.
     ///
     /// A band rather than a reverse. Reversing turned the row's text into the
@@ -97,20 +133,23 @@ impl Theme {
             // heading, which is not a trade worth making with someone else's
             // colour scheme.
             text: Color::Reset,
-            read_only: Color::DarkGray,
-            secondary: Color::DarkGray,
+            read_only: Color::Indexed(245),
+            editable_ground: Color::Indexed(235),
+            secondary: Color::Indexed(245),
             // Brighter than the text it sits over, which is the direction that
             // reads as emphasis on a dark background.
-            heading: Color::DarkGray,
-            accent: Color::Cyan,
-            destination: Color::Indexed(114),
+            heading: Color::Indexed(245),
+            accent: Color::Indexed(45),
+            destination: Color::Indexed(34),
             cursor_idle: Color::Indexed(238),
+            cursor_idle_lane: Color::Indexed(241),
             cursor_focused: Color::Indexed(243),
+            cursor_focused_lane: Color::Indexed(246),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
             // Bright enough to carry on a dark ground without glowing: a
             // straight red disappears into a dark terminal's own black.
-            alert: Color::Indexed(203),
+            alert: Color::Indexed(167),
             alert_text: Color::Indexed(224),
             alert_background: Color::Indexed(52),
         }
@@ -131,26 +170,29 @@ impl Theme {
             // a value you cannot edit is still a value to read, a border is
             // furniture, and a heading is the darkest of the three because it
             // has to be found before what it labels.
-            read_only: Color::Indexed(242),
-            secondary: Color::Indexed(247),
-            heading: Color::Indexed(238),
+            read_only: Color::Indexed(241),
+            editable_ground: Color::Indexed(254),
+            secondary: Color::Indexed(241),
+            heading: Color::Indexed(241),
             // A blue-leaning teal rather than ANSI blue. Terminal.app renders
             // blue distinctly purple, and on white it reads as a violet frame
             // rather than as "this pane is live". Numbered for the same reason
             // as the greys above: the sixteen have no blue-green that survives a
             // white background -- 6 is too pale and 4 is the purple being
             // avoided.
-            accent: Color::Indexed(31),
+            accent: Color::Indexed(23),
             // A leaf green: enough blue in it not to be the signal green of a
             // passing test, dark enough to read on white.
-            destination: Color::Indexed(28),
+            destination: Color::Indexed(22),
             cursor_idle: Color::Indexed(254),
+            cursor_idle_lane: Color::Indexed(251),
             cursor_focused: Color::Indexed(250),
+            cursor_focused_lane: Color::Indexed(247),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
             // Dark enough to read as red on white rather than as pink, and its
             // ground pale enough that black-red text sits on it comfortably.
-            alert: Color::Indexed(124),
+            alert: Color::Indexed(160),
             alert_text: Color::Indexed(88),
             alert_background: Color::Indexed(224),
         }
@@ -364,6 +406,131 @@ impl Mode {
 /// everything else is a dark background.
 fn is_light(background: u8) -> bool {
     background == 7 || background >= 9
+}
+
+#[cfg(test)]
+mod contrast {
+    use super::*;
+
+    /// The 256-colour cube, as sRGB.
+    fn rgb(colour: Color) -> Option<(f64, f64, f64)> {
+        let index = match colour {
+            Color::Indexed(index) => index,
+            Color::Black => 16,
+            Color::Yellow => 11,
+            // Reset is the terminal's own colour, which is the user's business
+            // and not ours to check.
+            _ => return None,
+        };
+
+        let value = |v: u8| f64::from(v);
+
+        Some(match index {
+            0..=15 => {
+                let base: [(u8, u8, u8); 16] = [
+                    (0, 0, 0), (128, 0, 0), (0, 128, 0), (128, 128, 0),
+                    (0, 0, 128), (128, 0, 128), (0, 128, 128), (192, 192, 192),
+                    (128, 128, 128), (255, 0, 0), (0, 255, 0), (255, 255, 0),
+                    (0, 0, 255), (255, 0, 255), (0, 255, 255), (255, 255, 255),
+                ];
+                let (r, g, b) = base[index as usize];
+                (value(r), value(g), value(b))
+            }
+            16..=231 => {
+                let steps = [0u8, 95, 135, 175, 215, 255];
+                let at = index - 16;
+                (
+                    value(steps[(at / 36) as usize]),
+                    value(steps[((at / 6) % 6) as usize]),
+                    value(steps[(at % 6) as usize]),
+                )
+            }
+            _ => {
+                let grey = value(8 + (index - 232) * 10);
+                (grey, grey, grey)
+            }
+        })
+    }
+
+    fn luminance(colour: Color) -> Option<f64> {
+        let channel = |v: f64| {
+            let v = v / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        let (r, g, b) = rgb(colour)?;
+
+        Some(0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b))
+    }
+
+    fn ratio(a: Color, b: Color) -> Option<f64> {
+        let (a, b) = (luminance(a)?, luminance(b)?);
+        let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+
+        Some((hi + 0.05) / (lo + 0.05))
+    }
+
+    /// What the palette is built against, and what it is checked against.
+    ///
+    /// Not pure black and pure white: a real dark terminal is nearer #1c1c1c and
+    /// a real light one nearer #eeeeee, and computing against the extremes
+    /// flatters every colour. These are the conservative grounds, so the
+    /// contrast a user actually gets is better than the number here.
+    const DARK_GROUND: Color = Color::Indexed(234);
+    const LIGHT_GROUND: Color = Color::Indexed(255);
+
+    /// Every colour that carries text clears the ratio text needs, on the ground
+    /// it is drawn against.
+    ///
+    /// This test is the reason the palette can stay a palette. The state it
+    /// replaced had a dozen colours added one at a time, and the light theme's
+    /// captions sat at 2.68:1 -- unreadable, for months, because nothing looked.
+    #[test]
+    fn themes_meet_their_contrast_targets() {
+        for (theme, ground, which) in
+            [(Theme::dark(), DARK_GROUND, "dark"), (Theme::light(), LIGHT_GROUND, "light")]
+        {
+            for (name, colour, floor) in [
+                ("secondary", theme.secondary, 4.5),
+                ("read_only", theme.read_only, 4.5),
+                ("heading", theme.heading, 4.5),
+                ("accent", theme.accent, 4.5),
+                ("destination", theme.destination, 4.5),
+                ("alert", theme.alert, 4.5),
+            ] {
+                let got = ratio(colour, ground).unwrap_or(f64::INFINITY);
+                assert!(got >= floor, "{which} {name}: {got:.2}:1, wants {floor}");
+            }
+
+            // Pairs that bring their own ground.
+            for (name, fg, bg) in [
+                ("alert", theme.alert_text, theme.alert_background),
+                ("notice", theme.notice_text, theme.notice_background),
+            ] {
+                let got = ratio(fg, bg).unwrap_or(f64::INFINITY);
+                assert!(got >= 4.5, "{which} {name} pair: {got:.2}:1");
+            }
+
+            // And the grounds that sit under ordinary text have to stay near the
+            // terminal's own, or they stop being a tint and become a slab.
+            for (name, tint) in [("editable", theme.editable_ground), ("cursor idle", theme.cursor_idle)] {
+                let got = ratio(tint, ground).unwrap_or(1.0);
+                assert!(got <= 2.0, "{which} {name} ground is {got:.2}:1 from the page -- too loud for a tint");
+            }
+
+            // A lane has to be visible over the band it sits on, or the row the
+            // cursor is on is the one row that will not say which of its cells
+            // can be changed. Visible, and no more: it is still a ground under
+            // text, not a second cursor.
+            for (name, band, lane) in [
+                ("focused", theme.cursor_focused, theme.cursor_focused_lane),
+                ("idle", theme.cursor_idle, theme.cursor_idle_lane),
+            ] {
+                let got = ratio(lane, band).unwrap_or(1.0);
+                assert!(got >= 1.10, "{which} {name} lane is {got:.2}:1 from its band -- invisible");
+                assert!(got <= 1.8, "{which} {name} lane is {got:.2}:1 from its band -- a second cursor");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
