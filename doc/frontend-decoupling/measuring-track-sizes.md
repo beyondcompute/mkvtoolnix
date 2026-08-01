@@ -63,22 +63,45 @@ So the honest description of `merge.measure` today is: it spawns a process to re
 third of a gigabyte of human-readable prose in order to parse a few hundred integers
 back out of it.
 
-## 3. Doing it in-process
+## 3. Doing it in-process — done
 
-The obvious repair is not a faster mkvinfo but no mkvinfo. Walking clusters and
-accumulating `tinfo.m_size` per track is a small amount of code that already exists in
-`kax_info.cpp`; what makes it expensive is that every element it visits is also
-formatted, translated and written out.
+The repair was not a faster mkvinfo but no mkvinfo. `kax_info_c` walks the
+clusters and accumulates `tinfo.m_size` per track already; what made it
+expensive is that every element it visited was also formatted, translated and
+written out.
 
-`kax_info_c` can already suppress that — `m_show_summary` short-circuits
-`ui_show_element` — but not in a combination that yields track statistics with no
-output. A `set_quiet()` that keeps the accounting and skips every `puts` would remove
-the 43%, the subprocess, the 317 MB, and the regex, and would let the result be
-`Session::Measurement` objects directly instead of captured stdout.
+`set_quiet()` keeps the accounting and writes nothing. It gates the writers *and*
+points the output at a null io, and the second half is what makes it safe rather
+than merely quiet: the caller embedding this has a protocol on its stdout, so an
+ungated `puts` — one that exists now, or one added later by someone who has
+never heard of quiet mode — would corrupt the framing. Discarding at the sink
+cannot be forgotten. The first attempt did only the gating, and the framing
+broke immediately.
 
-This has not been done. It is the recommended next step if measuring is ever felt to be
-slow again, and it is worth noting that it is a pure subtraction — no new parser, no new
-accuracy question.
+`track_statistics()` hands back the same numbers `display_track_info` prints,
+computed by the same code, so the text and a caller reading the numbers cannot
+disagree. They survive the `reset()` that processing runs on its way out —
+without that, a caller asking afterwards found the working state cleared and an
+empty answer.
+
+Two couplings cost time and are worth naming:
+
+- `--track-info` sets **two** flags, `show_track_info` *and* `continue_at_cluster`
+  (`info/info_cli_parser.cpp:99`). Without the second the walk stops at the first
+  cluster: a success, instantly, with an empty answer.
+- the statistics are cleared by `reset()`, which `open_and_process_file` runs
+  from an `at_scope_exit`.
+
+**Measured**, on a 1.36 GB file with three tracks:
+
+| | |
+|---|---|
+| subprocess, rendering and regexing | 1.08 s, 36 MB of prose |
+| in-process, quiet | 0.80 s, no text at all |
+
+The same numbers to the byte. The 36 MB is what a 1.36 GB file costs; the 317 MB
+measured in §2 was a 7.8 GB file with 26 tracks, where the saving is larger and
+the regex over it is gone as well.
 
 ## 4. Sampling: measured, and deliberately not adopted
 

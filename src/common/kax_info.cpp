@@ -61,6 +61,7 @@
 #include "common/kax_info_p.h"
 #include "common/math.h"
 #include "common/mm_io_x.h"
+#include "common/mm_null_io.h"
 #include "common/mm_file_io.h"
 #include "common/mm_proxy_io.h"
 #include "common/mm_read_buffer_io.h"
@@ -150,6 +151,24 @@ kax_info_c::set_show_track_info(bool enable) {
 }
 
 void
+kax_info_c::set_quiet(bool enable) {
+  auto p = p_func();
+
+  p->m_quiet = enable;
+
+  // The stream goes nowhere as well as the writers being gated, and the second
+  // one is what makes this safe rather than merely quiet: the caller that wants
+  // this is embedding the walk in a process whose stdout is a protocol, and any
+  // ungated `puts` -- one that exists now, or one added later by someone who
+  // has never heard of quiet mode -- would corrupt it. Discarding at the sink
+  // cannot be forgotten.
+  if (enable)
+    p->m_out = std::static_pointer_cast<mm_io_c>(std::make_shared<mm_null_io_c>(std::string{"kax_info quiet"}));
+  else if (!p->m_out)
+    p->m_out = g_mm_stdio;
+}
+
+void
 kax_info_c::set_hex_positions(bool enable) {
   p_func()->m_hex_positions = enable;
 }
@@ -190,7 +209,7 @@ void
 kax_info_c::ui_show_element(libebml::EbmlElement &e) {
   auto p = p_func();
 
-  if (p->m_show_summary)
+  if (p->m_quiet || p->m_show_summary)
     return;
 
   std::string level_buffer(p->m_level, ' ');
@@ -1208,30 +1227,49 @@ kax_info_c::handle_elements_generic(libebml::EbmlElement &e) {
   run_generic_post_processors(e);
 }
 
+std::unordered_map<uint64_t, mtx::kax_info_c::track_statistics_t>
+kax_info_c::track_statistics()
+  const {
+  return p_func()->m_statistics;
+}
+
+void
+kax_info_c::collect_track_statistics() {
+  auto p = p_func();
+  auto &statistics = p->m_statistics;
+
+  statistics.clear();
+
+  for (auto &track : p->m_tracks) {
+    auto found = p->m_track_info.find(track->tnum);
+    if (found == p->m_track_info.end())
+      continue;
+
+    auto const &tinfo = found->second;
+    auto first        = tinfo.m_min_timestamp.value_or(0);
+    auto last         = tinfo.m_max_timestamp.value_or(first);
+    auto duration     = (last - first) + tinfo.m_add_duration_for_n_packets * track->default_duration;
+
+    statistics[track->tnum] = track_statistics_t{ static_cast<uint64_t>(tinfo.m_blocks), static_cast<uint64_t>(tinfo.m_size), duration };
+  }
+}
+
 void
 kax_info_c::display_track_info() {
   auto p = p_func();
 
-  if (!p->m_show_track_info)
+  if (!p->m_show_track_info || p->m_quiet)
     return;
 
   for (auto &track : p->m_tracks) {
-    track_info_t &tinfo  = p->m_track_info[track->tnum];
-
-    if (!tinfo.m_min_timestamp)
-      tinfo.m_min_timestamp = 0;
-    if (!tinfo.m_max_timestamp)
-      tinfo.m_max_timestamp = tinfo.m_min_timestamp;
-
-    int64_t duration  = *tinfo.m_max_timestamp - *tinfo.m_min_timestamp;
-    duration         += tinfo.m_add_duration_for_n_packets * track->default_duration;
+    auto const &tinfo = p->m_statistics[track->tnum];
 
     p->m_out->puts(fmt::format(FY("Statistics for track number {0}: number of blocks: {1}; size in bytes: {2}; duration in seconds: {3}; approximate bitrate in bits/second: {4}\n"),
                                track->tnum,
-                               tinfo.m_blocks,
-                               tinfo.m_size,
-                               mtx::string::normalize_fmt_double_output(fmt::format("{0:.9f}", duration / 1000000000.0)),
-                               static_cast<uint64_t>(duration == 0 ? 0 : tinfo.m_size * 8000000000.0 / duration)));
+                               tinfo.num_blocks,
+                               tinfo.size,
+                               mtx::string::normalize_fmt_double_output(fmt::format("{0:.9f}", tinfo.duration_ns / 1000000000.0)),
+                               tinfo.bitrate()));
   }
 }
 
@@ -1296,8 +1334,10 @@ kax_info_c::process_file() {
       break;
   }
 
-  if (!p->m_use_gui && p->m_show_track_info)
+  if (!p->m_use_gui && p->m_show_track_info) {
+    collect_track_statistics();
     display_track_info();
+  }
 
   return result_e::succeeded;
 }

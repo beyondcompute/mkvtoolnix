@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <string>
 
+#include "common/kax_info.h"
 #include "common/qt.h"
 #include "common/version.h"
 #include "mkvtoolnix-core/destination.h"
@@ -291,35 +292,6 @@ writeMessage(QJsonObject const &message) {
 
 } // anonymous namespace
 
-namespace {
-
-// "Statistics for track number 7: number of blocks: 313440; size in bytes:
-// 116449002; duration in seconds: 7278.039; approximate bitrate in
-// bits/second: 128000"
-QHash<uint64_t, Session::Measurement>
-parseTrackStatistics(QString const &output) {
-  static QRegularExpression const line{
-    Q("Statistics for track number (\\d+): number of blocks: (\\d+); size in bytes: (\\d+); .*?bitrate in bits/second: (\\d+)")
-  };
-
-  QHash<uint64_t, Session::Measurement> measured;
-
-  auto matches = line.globalMatch(output);
-  while (matches.hasNext()) {
-    auto match = matches.next();
-    Session::Measurement measurement;
-    measurement.blocks  = match.captured(2).toULongLong();
-    measurement.bytes   = match.captured(3).toULongLong();
-    measurement.bitrate = match.captured(4).toULongLong();
-
-    measured[match.captured(1).toULongLong()] = measurement;
-  }
-
-  return measured;
-}
-
-} // anonymous namespace
-
 DispatchResult
 DispatchResult::error(RpcError code,
                       QString const &message) {
@@ -469,16 +441,32 @@ Server::dispatch(QString const &method,
       // session's configuration -- only recordMeasurements, which takes a lock
       // -- so there is nothing here for the dispatch thread to race with.
       std::thread{[this, id, path]() {
-        QProcess mkvinfo;
-        mkvinfo.start(Util::Settings::exeWithPath(Q("mkvinfo")), { Q("--track-info"), Q("--ui-language"), Q("en_US"), path });
+        // In this process, quietly. It used to run mkvinfo --track-info and
+        // regex its output: a third of a gigabyte of prose rendered for a large
+        // file in order to state a few hundred integers at the end of it, and
+        // the integers were all we ever wanted. The walk is the same walk --
+        // every element visited, every block counted -- with the writing
+        // switched off, so there is no second implementation of "how big is
+        // this track" to drift.
+        mtx::kax_info_c info;
+        info.set_quiet(true);
+        info.set_show_track_info(true);
+        // Both, because --track-info is both: the option sets show_track_info
+        // *and* continue_at_cluster (info_cli_parser.cpp:99), and without the
+        // second the walk stops at the first cluster and reports nothing in no
+        // time at all -- a success with an empty answer, which is the worst
+        // shape a bug can take.
+        info.set_continue_at_cluster(true);
 
         QHash<uint64_t, Session::Measurement> measured;
         QString failure;
 
-        if (!mkvinfo.waitForStarted(-1) || !mkvinfo.waitForFinished(-1))
-          failure = Q("mkvinfo could not be run");
+        if (info.open_and_process_file(path.toStdString()) != mtx::kax_info_c::result_e::succeeded)
+          failure = Q("the file could not be read");
         else {
-          measured = parseTrackStatistics(QString::fromUtf8(mkvinfo.readAllStandardOutput()));
+          for (auto const &[number, statistics] : info.track_statistics())
+            measured[number] = Session::Measurement{ statistics.size, statistics.bitrate(), statistics.num_blocks };
+
           m_session.recordMeasurements(id, measured);
         }
 

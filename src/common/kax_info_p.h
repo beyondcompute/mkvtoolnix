@@ -35,6 +35,10 @@ public:
   std::vector<std::shared_ptr<track_t>> m_tracks;
   std::unordered_map<unsigned int, std::shared_ptr<track_t>> m_tracks_by_number;
   std::unordered_map<unsigned int, track_info_t> m_track_info;
+  // Survives `reset`, which the processing runs on its way out -- the numbers
+  // are the answer, and clearing them with the working state left a caller
+  // asking after the fact with nothing to find.
+  std::unordered_map<uint64_t, kax_info_c::track_statistics_t> m_statistics;
   std::vector<std::shared_ptr<libebml::EbmlElement>> m_retained_elements;
   std::unordered_map<libebml::EbmlElement *, std::shared_ptr<track_t>> m_track_by_element;
   uint64_t m_ts_scale{TIMESTAMP_SCALE}, m_file_size{};
@@ -54,7 +58,7 @@ public:
   std::optional<uint64_t> m_block_add_id_type;
   memory_cptr m_block_add_id_extra_data;
 
-  bool m_use_gui{}, m_calc_checksums{}, m_show_summary{}, m_show_hexdump{}, m_show_size{}, m_show_positions{}, m_show_track_info{}, m_hex_positions{}, m_retain_elements{}, m_continue_at_cluster{}, m_show_all_elements{};
+  bool m_quiet{}, m_use_gui{}, m_calc_checksums{}, m_show_summary{}, m_show_hexdump{}, m_show_size{}, m_show_positions{}, m_show_track_info{}, m_hex_positions{}, m_retain_elements{}, m_continue_at_cluster{}, m_show_all_elements{};
   int m_hexdump_max_size{};
 
   bool m_abort{};

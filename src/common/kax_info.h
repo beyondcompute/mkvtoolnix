@@ -62,6 +62,14 @@ public:
   void set_show_positions(bool enable);
   void set_show_size(bool enable);
   void set_show_track_info(bool enable);
+  // Keep the accounting, write nothing.
+  //
+  // For a caller that wants the numbers rather than the report: --track-info
+  // renders a third of a gigabyte of prose for a large file in order to state a
+  // few hundred integers at the end of it, and a program reading those integers
+  // has no use for the rest. Every element is still visited and every block
+  // still counted; only the writing is skipped.
+  void set_quiet(bool enable);
   void set_hex_positions(bool enable);
   void set_hexdump_max_size(int max_size);
   void set_destination_file_name(std::string const &file_name);
@@ -70,6 +78,22 @@ public:
   void set_retain_elements(bool enable);
 
   void reset();
+  // What --track-info reports, as numbers.
+  //
+  // The same values `display_track_info` prints, computed by the same code --
+  // it formats these rather than recomputing them, so the text and a caller
+  // reading this cannot disagree.
+  struct track_statistics_t {
+    uint64_t num_blocks{}, size{};
+    int64_t duration_ns{};
+
+    uint64_t bitrate() const {
+      return duration_ns ? static_cast<uint64_t>(size * 8000000000.0 / duration_ns) : 0;
+    }
+  };
+
+  std::unordered_map<uint64_t, track_statistics_t> track_statistics() const;
+
   virtual result_e open_and_process_file(std::string const &file_name);
   virtual result_e open_and_process_file();
   virtual result_e process_file();
@@ -127,6 +151,7 @@ protected:
   void handle_elements_generic(libebml::EbmlElement &e);
   result_e handle_segment(libmatroska::KaxSegment &l0);
 
+  void collect_track_statistics();
   void display_track_info();
 
   void retain_element(std::shared_ptr<libebml::EbmlElement> const &element);
