@@ -226,21 +226,21 @@ pub struct Track {
     #[serde(rename = "type", default)]
     pub kind: String,
     #[serde(default)]
-    pub codec: String,
+    codec: String,
     #[serde(default)]
-    pub language: String,
+    language: String,
     #[serde(default)]
-    pub name: String,
+    name: String,
     #[serde(default)]
     pub copy: bool,
     #[serde(default)]
-    pub enabled: bool,
+    enabled: bool,
     #[serde(default)]
-    pub default: bool,
+    default: bool,
     #[serde(default)]
-    pub forced: bool,
+    forced: bool,
     #[serde(default)]
-    pub appended: bool,
+    appended: bool,
     #[serde(rename = "appendedTo", default)]
     pub appended_to: Option<String>,
     /// The file this track came from. Chapters, tags and global tags carry no
@@ -270,6 +270,47 @@ pub struct Track {
     /// fit; see `detail()`.
     #[serde(default)]
     pub properties: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The parts of a row that only a stream has.
+///
+/// A borrowed view rather than a field group, because the fields are what serde
+/// fills in and moving them would mean writing the deserialiser by hand. What
+/// it buys is the same thing: `track.codec` cannot be read outside this module,
+/// and `track.stream()` gives nothing on a row that has no codec to give -- a
+/// tags row, chapters, global tags. Every one of those returned an empty string
+/// before, silently.
+#[derive(Debug, Clone, Copy)]
+pub struct Stream<'a>(&'a Track);
+
+impl<'a> Stream<'a> {
+    pub fn codec(self) -> &'a str {
+        &self.0.codec
+    }
+
+    pub fn language(self) -> &'a str {
+        &self.0.language
+    }
+
+    pub fn name(self) -> &'a str {
+        &self.0.name
+    }
+
+    pub fn default(self) -> bool {
+        self.0.default
+    }
+
+    pub fn forced(self) -> bool {
+        self.0.forced
+    }
+
+    pub fn enabled(self) -> bool {
+        self.0.enabled
+    }
+
+    pub fn appended(self) -> bool {
+        self.0.appended
+    }
 }
 
 impl File {
@@ -509,6 +550,16 @@ impl Track {
             "subtitles" => "subs",
             other => other,
         }
+    }
+
+    /// This row as a stream, if it is one.
+    ///
+    /// Chapters, tags, global tags and attachments are not: they carry a count
+    /// and a bit, and asking them for a codec or a language got an empty string
+    /// that read as "this track has no language" rather than as "this is not a
+    /// track".
+    pub fn stream(&self) -> Option<Stream<'_>> {
+        matches!(self.kind.as_str(), "video" | "audio" | "subtitles" | "buttons").then(|| Stream(self))
     }
 
     /// Whether this row is tags rather than a stream.
@@ -1180,6 +1231,28 @@ mod tests {
         assert_eq!(human_bytes(118_278_912), "113 MB");
         assert_eq!(human_bytes(15_500_000_000), "14.4 GB");
         assert_eq!(human_bytes(999), "999 B");
+    }
+
+    #[test]
+    fn only_a_stream_answers_for_a_codec_or_a_language() {
+        // A chapters or tags row has none, and returned an empty string when
+        // asked -- which the table drew as a blank cell, saying "this track has
+        // no language" where the truth is "this is not a track".
+        let state = state_from(
+            r#"{"global":{},"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[
+                 {"id":"t0","type":"audio","file":"f0","trackId":0,"codec":"AC-3","language":"en","properties":{}},
+                 {"id":"c0","type":"chapters","file":"f0","entries":12,"properties":{}},
+                 {"id":"g0","type":"global-tags","file":"f0","entries":4,"properties":{}},
+                 {"id":"x0","type":"tags","file":"f0","trackId":0,"entries":2,"properties":{}}]}"#,
+        );
+
+        let audio = state.tracks[0].stream().expect("audio is a stream");
+        assert_eq!(audio.codec(), "AC-3");
+        assert_eq!(audio.language(), "en");
+
+        for at in 1..4 {
+            assert!(state.tracks[at].stream().is_none(), "{} is not a stream", state.tracks[at].kind);
+        }
     }
 
     #[test]

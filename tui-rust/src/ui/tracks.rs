@@ -34,7 +34,13 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
 
         // An appended track is indented, so the tree is visible without a
         // separate column claiming space for it.
-        let kind = if track.appended {
+        // Only a stream has these. A chapters or tags row reaching this branch
+        // used to read an empty codec and an empty language and show them as
+        // blanks, which says "this track has no language" where the truth is
+        // "this is not a track".
+        let stream = track.stream();
+
+        let kind = if stream.is_some_and(|stream| stream.appended()) {
             format!("  ↳{}", track.kind_label())
         } else {
             track.kind_label().to_owned()
@@ -55,10 +61,10 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     Column::Glyph => track.glyph().to_owned(),
                     Column::Kind => kind.clone(),
                     Column::Codec => track.codec_display(),
-                    Column::Language => track.language.clone(),
-                    Column::Default => tick(track.default),
-                    Column::Forced => tick(track.forced),
-                    Column::Enabled => tick(track.enabled),
+                    Column::Language => stream.map(|stream| stream.language().to_owned()).unwrap_or_default(),
+                    Column::Default => tick(stream.is_some_and(|stream| stream.default())),
+                    Column::Forced => tick(stream.is_some_and(|stream| stream.forced())),
+                    Column::Enabled => tick(stream.is_some_and(|stream| stream.enabled())),
                     // A chapters or tags row has nothing to detail -- no
                     // resolution, no channels -- so it shows where it came
                     // from, which is the one thing that separates two of them.
@@ -94,7 +100,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                         None => String::new(),
                     },
                     Column::Size => track.human_size(),
-                    Column::Name => track.name.clone(),
+                    Column::Name => stream.map(|stream| stream.name().to_owned()).unwrap_or_default(),
                 };
                 fit(&value, *width as usize)
             })

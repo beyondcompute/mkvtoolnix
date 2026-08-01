@@ -15,18 +15,21 @@ only `call` ever drained them and a scan finishing while nobody typed changed
 nothing on screen. It was fixed by giving each kind its own channel, at which
 point the bug stopped being possible rather than merely absent.
 
-[~] `Track` is one struct for two different things. Half done. `State::classify`
-    answers "which kind of row is this" once and returns `RowKind` -- Stream,
-    TrackTags with its owner, GlobalTags, Chapters, Attachment -- and the sites
-    that decide match on it exhaustively. `Track::is_tags_row` covers the rest.
+[~] `Track` is one struct for four different things. Two thirds done.
 
-    Still outstanding: `Track` itself carries a codec, a language and a name for
-    rows that have none, so "a tags row with a codec" is still constructable.
-    The prediction in this entry held exactly -- the tags work added sites that
-    asked the question, and each answered it slightly differently: chapters told
-    about tags, the global-tags row dropped from one arrangement and left out of
-    "drop all tags", a count labelled Codec, a pane listing fewer tags than it
-    counted. Every one of those was this entry, unwritten.
+    Done: `State::classify` answers "which kind of row is this" once and returns
+    `RowKind` -- Stream, TrackTags with its owner, GlobalTags, Chapters,
+    Attachment -- and the sites that decide match on it exhaustively.
+    `Track::stream()` returns `Option<Stream<'_>>`, and the stream-only fields
+    are private, so a codec or a language cannot be read off a chapters row: it
+    used to answer "" and the table drew a blank, which says "this track has no
+    language" rather than "this is not a track".
+
+    Left: the fields still exist on every `Track`, so `Track { kind: "tags",
+    codec: "AC-3", .. }` is still constructable *inside* model.rs, and serde
+    will still fill it in from a core that sent one. Finishing means a real sum
+    type with a hand-written Deserialize -- worth doing, and worth doing in one
+    sitting rather than at the end of one.
 
 [x] A row index and a track index are both `usize`. Fixed at the type.
     `TrackIndex(usize)` is the only way to reach `State::tracks` by number --
