@@ -529,7 +529,7 @@ fn interactive(
             state: &application.state,
             layout: &settings,
             theme: &theme,
-            focus: application.focus,
+            focus: application.focus(),
             row_cursor: application.tracks.cursor(),
             file_cursor: application.files.cursor(),
             track_offset: application.tracks.offset(),

@@ -54,8 +54,12 @@ point the bug stopped being possible rather than merely absent.
     why the core has to promise to send one even when the scan fails -- a rule
     kept by hand where the types could keep it.
 
-[ ] `Focus::Properties` with no tracks is constructable. Guarded by `if`s in
-    `effect_of`, not by the type.
+[x] `Focus::Properties` with no tracks is constructable. The field is private
+    and `look_at` is the only writer, so the precondition -- a pane with nothing
+    in it cannot hold a cursor -- is checked in one place rather than in seven
+    `if`s that each had to be got right again. It also replaced the separate
+    rule for a pane emptying underneath the cursor: asking for the other pane
+    and letting it refuse is the whole of it.
 
 [x] `ToggleAllTags` collected its rows from the state rather than from the
     arrangement. It asks `rows()` now, so the key acts on exactly the rows the

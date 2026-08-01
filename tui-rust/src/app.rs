@@ -325,7 +325,11 @@ impl Row {
 #[derive(Debug)]
 pub struct App {
     pub state: State,
-    pub focus: Focus,
+    /// Which pane the keyboard is in. Private, because it is the one field with
+    /// a precondition -- a pane with nothing in it cannot hold a cursor -- and
+    /// seven places used to write it, each with its own `if` in front. Now
+    /// `look_at` is the only writer and the precondition is checked there.
+    focus: Focus,
     /// Where the cursor is in each list, and how far each is scrolled.
     ///
     /// One value each, not two: the cursor and the offset were separate numbers
@@ -398,6 +402,28 @@ impl App {
             column: Side::Left,
             message: None,
             running: true,
+        }
+    }
+
+    pub fn focus(&self) -> Focus {
+        self.focus
+    }
+
+    /// Moves the keyboard to a pane, if that pane has anything to hold a cursor.
+    ///
+    /// Every focus change goes through here. It used to be seven assignments,
+    /// each guarded by an `if` that had to be got right again each time -- and
+    /// the guard for the properties pane, which describes whichever track the
+    /// table's cursor is on and so has nothing to describe when there are no
+    /// tracks, was the one most often left off.
+    fn look_at(&mut self, focus: Focus) {
+        let has_content = match focus {
+            Focus::Files => !self.state.files.is_empty(),
+            Focus::Tracks | Focus::Properties => !self.rows().is_empty(),
+        };
+
+        if has_content {
+            self.focus = focus;
         }
     }
 
@@ -669,7 +695,7 @@ impl App {
             Movement::Scroll(Direction::Down, lines) => self.properties.scroll_by(lines as isize),
             Movement::To { focus, index, take_focus } => {
                 if take_focus {
-                    self.focus = focus;
+                    self.look_at(focus);
                 }
                 // A different track means different text in the pane, and a
                 // scroll position measured against the old one is meaningless
@@ -856,16 +882,16 @@ impl App {
 
                     Action::CyclePane(direction) => {
                         if let Some(pane) = self.next_pane(direction) {
-                            self.focus = pane.focus();
+                            self.look_at(pane.focus());
                         }
                     }
 
-                    Action::CrossPane(Side::Right) => self.focus = Focus::Properties,
-                    Action::CrossPane(Side::Left) => self.focus = Focus::Tracks,
+                    Action::CrossPane(Side::Right) => self.look_at(Focus::Properties),
+                    Action::CrossPane(Side::Left) => self.look_at(Focus::Tracks),
 
-                    Action::Focus(Pane::Files) => self.focus = Focus::Files,
-                    Action::Focus(Pane::Tracks) => self.focus = Focus::Tracks,
-                    Action::Focus(Pane::Properties) => self.focus = Focus::Properties,
+                    Action::Focus(Pane::Files) => self.look_at(Focus::Files),
+                    Action::Focus(Pane::Tracks) => self.look_at(Focus::Tracks),
+                    Action::Focus(Pane::Properties) => self.look_at(Focus::Properties),
 
                     Action::Edit => self.message = Some("editing arrives with M2".to_owned()),
 
@@ -983,11 +1009,15 @@ impl App {
 
         // The focused pane can empty out underneath us -- removing the last file
         // while the cursor is in that pane. Same reasoning as at startup.
-        self.focus = match self.focus {
-            Focus::Files if self.state.files.is_empty() && !self.state.tracks.is_empty() => Focus::Tracks,
-            Focus::Tracks if self.state.tracks.is_empty() && !self.state.files.is_empty() => Focus::Files,
-            unchanged => unchanged,
-        };
+        // The focused pane can empty out underneath us -- removing the last file
+        // while the cursor is in that pane. `look_at` declines a pane with
+        // nothing in it, so asking for the other one and letting it refuse is
+        // the whole rule.
+        match self.focus {
+            Focus::Files if self.state.files.is_empty() => self.look_at(Focus::Tracks),
+            Focus::Tracks | Focus::Properties if self.rows().is_empty() => self.look_at(Focus::Files),
+            _ => {}
+        }
     }
 
     /// The ids an edit applies to. One track for now; M2 adds multi-select.
@@ -1080,6 +1110,32 @@ mod tests {
     }
 
     #[test]
+    fn the_keyboard_never_lands_in_a_pane_with_nothing_in_it() {
+        // The properties pane describes whichever track the table's cursor is
+        // on, so with no tracks it has nothing to describe -- and seven places
+        // used to set focus, each with its own `if` in front. One writer now.
+        let mut empty = App::new(State::default());
+        for pane in [Pane::Files, Pane::Tracks, Pane::Properties] {
+            empty.act(Action::Focus(pane));
+        }
+        empty.act(Action::CrossPane(Side::Right));
+        assert!(empty.current_track().is_none());
+
+        // A file with no tracks: the files pane is reachable, the other two are
+        // not, whichever key asks.
+        let mut files_only = App::new(
+            serde_json::from_str(r#"{"global":{},"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[]}"#)
+                .expect("the fixture should parse"),
+        );
+        assert_eq!(files_only.focus(), Focus::Files, "it opens where there is something to see");
+
+        for action in [Action::Focus(Pane::Tracks), Action::Focus(Pane::Properties), Action::CrossPane(Side::Right)] {
+            files_only.act(action);
+            assert_eq!(files_only.focus(), Focus::Files, "{action:?} should have been refused");
+        }
+    }
+
+    #[test]
     fn arrows_move_within_the_track_list() {
         let mut app = app_with(1, &["video", "audio", "subtitles"]);
 
@@ -1096,14 +1152,14 @@ mod tests {
         // The behaviour asked for: arrows navigate freely, including out of a
         // pane, rather than stopping dead and needing a different key.
         let mut app = app_with(2, &["video", "audio"]);
-        assert_eq!(app.focus, Focus::Tracks);
+        assert_eq!(app.focus(), Focus::Tracks);
 
         app.act(Action::MoveCursor(Direction::Up)); // at the top of the tracks
-        assert_eq!(app.focus, Focus::Files, "should have crossed into the files");
+        assert_eq!(app.focus(), Focus::Files, "should have crossed into the files");
         assert_eq!(app.files.cursor(), 1, "and landed on the nearest row, the last one");
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.focus, Focus::Tracks, "and back again");
+        assert_eq!(app.focus(), Focus::Tracks, "and back again");
         assert_eq!(app.tracks.cursor(), 0, "landing on the nearest row, the first");
     }
 
@@ -1114,24 +1170,24 @@ mod tests {
         // move that does not undo itself.
         let mut app = app_with(2, &["video", "audio"]);
         app.act(Action::CrossPane(Side::Right));
-        assert_eq!(app.focus, Focus::Properties);
+        assert_eq!(app.focus(), Focus::Properties);
 
         // Nothing below the fold, so up leaves rather than scrolling.
         app.set_viewport(4, 4, 8, 3);
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.focus, Focus::Files, "up out of the properties reaches the files");
+        assert_eq!(app.focus(), Focus::Files, "up out of the properties reaches the files");
         assert_eq!(app.files.cursor(), 1, "landing on the nearest row");
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.focus, Focus::Properties, "and down returns to the side it came from");
+        assert_eq!(app.focus(), Focus::Properties, "and down returns to the side it came from");
 
         // Whereas leaving sideways puts the cursor back in the left column, and
         // the round trip follows it there.
         app.act(Action::CrossPane(Side::Left));
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.focus, Focus::Files);
+        assert_eq!(app.focus(), Focus::Files);
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.focus, Focus::Tracks, "the column follows the cursor, not the last visit");
+        assert_eq!(app.focus(), Focus::Tracks, "the column follows the cursor, not the last visit");
     }
 
     #[test]
@@ -1143,13 +1199,13 @@ mod tests {
         app.set_viewport(4, 4, 3, 9);
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!((app.focus, app.properties.scroll()), (Focus::Properties, 1), "down scrolls");
+        assert_eq!((app.focus(), app.properties.scroll()), (Focus::Properties, 1), "down scrolls");
 
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!((app.focus, app.properties.scroll()), (Focus::Properties, 0), "and up scrolls back");
+        assert_eq!((app.focus(), app.properties.scroll()), (Focus::Properties, 0), "and up scrolls back");
 
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.focus, Focus::Files, "only then does up leave the pane");
+        assert_eq!(app.focus(), Focus::Files, "only then does up leave the pane");
     }
 
     fn tagged_app(treatment: crate::layout::TagsTreatment) -> App {
@@ -1277,16 +1333,16 @@ mod tests {
         let mut app = app_with(2, &["video", "audio", "subtitles"]);
 
         app.act(Action::Point(Pane::Tracks, Some(2)));
-        assert_eq!((app.focus, app.tracks.cursor()), (Focus::Tracks, 2));
+        assert_eq!((app.focus(), app.tracks.cursor()), (Focus::Tracks, 2));
 
         app.act(Action::Point(Pane::Files, Some(1)));
-        assert_eq!((app.focus, app.files.cursor()), (Focus::Files, 1));
+        assert_eq!((app.focus(), app.files.cursor()), (Focus::Files, 1));
         assert_eq!(app.tracks.cursor(), 2, "the other pane keeps its own cursor");
 
         // A pane named without a row -- its border, its header, the blank under
         // a short list -- says "work here" and leaves the cursor alone.
         app.act(Action::Point(Pane::Tracks, None));
-        assert_eq!((app.focus, app.tracks.cursor()), (Focus::Tracks, 2));
+        assert_eq!((app.focus(), app.tracks.cursor()), (Focus::Tracks, 2));
 
         // And a row the list does not have is the same thing, rather than a
         // click that drags the cursor to the end.
@@ -1312,14 +1368,14 @@ mod tests {
 
         app.act(Action::Wheel(Pane::Tracks, Direction::Up));
         app.act(Action::Wheel(Pane::Tracks, Direction::Up));
-        assert_eq!((app.focus, app.tracks.cursor()), (Focus::Tracks, 0), "the top is where it stops");
+        assert_eq!((app.focus(), app.tracks.cursor()), (Focus::Tracks, 0), "the top is where it stops");
         assert_eq!(app.effect_of(Action::Wheel(Pane::Tracks, Direction::Up)), Effect::Nothing);
 
         // Over another pane it moves that pane's cursor and leaves the focus
         // alone: turning the wheel is a statement about what you are looking at,
         // not about where you are working.
         app.act(Action::Wheel(Pane::Files, Direction::Down));
-        assert_eq!((app.focus, app.files.cursor()), (Focus::Tracks, 1));
+        assert_eq!((app.focus(), app.files.cursor()), (Focus::Tracks, 1));
     }
 
     #[test]
@@ -1328,7 +1384,7 @@ mod tests {
         app.set_viewport(4, 4, 3, 20);
 
         app.act(Action::Wheel(Pane::Properties, Direction::Down));
-        assert_eq!((app.focus, app.properties.scroll()), (Focus::Tracks, 3), "three lines, and the focus stays put");
+        assert_eq!((app.focus(), app.properties.scroll()), (Focus::Tracks, 3), "three lines, and the focus stays put");
 
         app.act(Action::Wheel(Pane::Properties, Direction::Up));
         assert_eq!(app.properties.scroll(), 0);
@@ -1337,7 +1393,7 @@ mod tests {
         // same track, and throwing the position away would undo the reader.
         app.act(Action::Wheel(Pane::Properties, Direction::Down));
         app.act(Action::Point(Pane::Properties, None));
-        assert_eq!((app.focus, app.properties.scroll()), (Focus::Properties, 3));
+        assert_eq!((app.focus(), app.properties.scroll()), (Focus::Properties, 3));
     }
 
     #[test]
@@ -1349,12 +1405,12 @@ mod tests {
 
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.tracks.cursor(), 1, "the bottom should stay put");
-        assert_eq!(app.focus, Focus::Tracks);
+        assert_eq!(app.focus(), Focus::Tracks);
 
         app.focus = Focus::Files;
         app.files.move_to(0, app.state.files.len(), usize::MAX);
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.focus, Focus::Files, "the top should stay put");
+        assert_eq!(app.focus(), Focus::Files, "the top should stay put");
     }
 
     #[test]
@@ -1470,7 +1526,7 @@ mod tests {
     /// available or not -- any key dismisses a notice, which is right and is not
     /// the action having an effect.
     fn observable(app: &App) -> (Focus, usize, usize, bool) {
-        (app.focus, app.tracks.cursor(), app.files.cursor(), app.running)
+        (app.focus(), app.tracks.cursor(), app.files.cursor(), app.running)
     }
 
     fn any_kind() -> impl Strategy<Value = &'static str> {
@@ -1783,13 +1839,13 @@ mod tests {
     #[test]
     fn the_details_pane_is_reached_sideways_and_left_the_same_way() {
         let mut app = app_with(1, &["video", "audio"]);
-        assert_eq!(app.focus, Focus::Tracks);
+        assert_eq!(app.focus(), Focus::Tracks);
 
         app.act(Action::CrossPane(Side::Right));
-        assert_eq!(app.focus, Focus::Properties);
+        assert_eq!(app.focus(), Focus::Properties);
 
         app.act(Action::CrossPane(Side::Left));
-        assert_eq!(app.focus, Focus::Tracks, "and back to the table, not to the files");
+        assert_eq!(app.focus(), Focus::Tracks, "and back to the table, not to the files");
 
         // Not from the file list: the pane describes a track, and stepping into
         // it from there would describe something you were not looking at.
@@ -1807,7 +1863,7 @@ mod tests {
 
         // And Tab skips it rather than landing somewhere empty.
         app.act(Action::CyclePane(Direction::Down));
-        assert_eq!(app.focus, Focus::Files, "the only pane with anything in it");
+        assert_eq!(app.focus(), Focus::Files, "the only pane with anything in it");
     }
 
     #[test]
@@ -1817,7 +1873,7 @@ mod tests {
 
         for expected in [Focus::Tracks, Focus::Properties, Focus::Files] {
             app.act(Action::CyclePane(Direction::Down));
-            assert_eq!(app.focus, expected);
+            assert_eq!(app.focus(), expected);
         }
     }
 
