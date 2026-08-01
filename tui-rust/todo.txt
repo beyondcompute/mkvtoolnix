@@ -114,6 +114,30 @@ ASKED FOR, NOT BUILT YET
     deliverable, and the reason the TUI exists -- until it lands the app can show
     a language and not change one.
 
+    Decided: editing happens in place, in the table. The core already says what
+    each property needs -- track_props.cpp gives every one a PropKind, and
+    merge.trackSchema hands it over -- and three of the four kinds need no
+    editor at all beyond the cell:
+
+      Bool      default, forced, enabled, commentary, original, …  toggle
+      String    name, character set, delay                          inline field
+      Enum      compression (three choices)                         short list
+      Language  language                                            picker
+
+    Only the picker needs room, and it is an overlay anchored at the cell that
+    filters as you type. So the properties pane does not move: moving it would
+    cost the one pane reachable by a single arrow press, to solve a problem one
+    property has.
+
+    $EDITOR is for what is genuinely multi-line or bulk -- tags, chapters -- and
+    never for a language.
+
+    Prerequisite, and it is the real work: the cursor is a row, and editing in
+    place needs a cell. `Column::is_editable` has existed since the first table
+    and nothing uses it, because left and right move between panes. A cell
+    cursor is a row *and* a column, and on this branch's evidence that wants to
+    be a type rather than a second `usize` beside the first.
+
 [ ] Muxing. `merge.run` streams progress and the client handles interleaved
     notifications; the TUI never calls it, so the app cannot produce a file.
 
