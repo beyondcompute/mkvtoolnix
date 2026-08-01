@@ -65,6 +65,8 @@ pub struct View<'a> {
     /// Passed in rather than read here, so a frame stays a pure function of its
     /// inputs and a snapshot test still means something.
     pub elapsed_ms: u128,
+    /// Which cell of the cursor's row is selected, when the table has one.
+    pub cell: Option<crate::layout::Column>,
     /// Ids of tracks the next edit would apply to.
     pub selected: Vec<String>,
     /// A transient message for the status bar.

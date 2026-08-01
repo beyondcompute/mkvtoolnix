@@ -171,6 +171,14 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                 cell_style = cell_style.fg(view.theme.text);
             }
 
+            // The cell the cursor is on, marked only on the cursor's row and only
+            // while the table has focus. Reversed rather than banded: the row
+            // already wears a band, and a mark inside it has to be a different
+            // device or it reads as a second row.
+            if cursor && view.focus == Focus::Tracks && view.cell == Some(*column) {
+                cell_style = cell_style.add_modifier(Modifier::REVERSED);
+            }
+
             // A set flag is what you scan a list of ticks for, so it is
             // drawn heavier than the blanks and text around it.
             if !cell.trim().is_empty() && matches!(column, Column::Copy | Column::Default | Column::Forced | Column::Enabled) {

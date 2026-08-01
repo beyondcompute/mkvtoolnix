@@ -287,6 +287,22 @@ impl Extent {
     }
 }
 
+/// Which cell of a row the cursor is on, among the ones that can be edited.
+///
+/// The column's *identity*, not its position: which columns are shown depends on
+/// the terminal's width, so a position would mean something different after a
+/// resize -- and the cursor would appear to jump sideways because the window
+/// changed. Identity survives that; a column that stops being shown is handled
+/// once, when the shown set changes, rather than at every read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cell(crate::layout::Column);
+
+impl Cell {
+    pub fn column(self) -> crate::layout::Column {
+        self.0
+    }
+}
+
 /// One line of the track pane, as the application counts them.
 ///
 /// The cursor and the scroll are indexes into *this*, not into `state.tracks`.
@@ -340,6 +356,12 @@ pub struct App {
     pub files: Viewport,
     /// The properties pane: how far it is scrolled, and what it last measured.
     pub properties: Extent,
+    /// Which cell of the cursor's row is selected, and which cells there are to
+    /// select. Both come from the layout -- the shown columns depend on the
+    /// terminal's width -- so they arrive through `set_viewport` like every
+    /// other fact about the size of things.
+    cell: Option<Cell>,
+    editable: Vec<crate::layout::Column>,
     /// Files a scan is running on, and when each started. The time is kept
     /// because a spinner should not flash: a small file is measured in
     /// milliseconds, and something that appears and vanishes reads as a glitch
@@ -401,6 +423,8 @@ impl App {
             tracks: Viewport::default(),
             files: Viewport::default(),
             properties: Extent::default(),
+            cell: None,
+            editable: Vec::new(),
             tags: crate::layout::TagsTreatment::Stacked,
             seen_measuring: std::collections::HashMap::new(),
             column: Side::Left,
@@ -411,6 +435,60 @@ impl App {
 
     pub fn focus(&self) -> Focus {
         self.focus
+    }
+
+    /// Which cell the cursor is on, if the table has any it can stop on.
+    pub fn cell(&self) -> Option<Cell> {
+        self.cell
+    }
+
+    /// The editable columns currently on screen, told to us by the layout.
+    ///
+    /// Settling the cell here rather than at every read: a narrower terminal
+    /// drops columns, and the cell can be one of the dropped ones exactly once
+    /// -- at the moment the set changes -- instead of on every frame that asks
+    /// where the cursor is.
+    pub fn set_editable_columns(&mut self, columns: Vec<crate::layout::Column>) {
+        self.editable = columns;
+
+        self.cell = match self.cell {
+            // Still shown: stay where you were.
+            Some(cell) if self.editable.contains(&cell.column()) => Some(cell),
+            // The column the cursor was on has gone. The first is a better guess
+            // than none, since the row is still there and still editable.
+            _ => self.editable.first().copied().map(Cell),
+        };
+    }
+
+    /// Moves the cursor one cell in `side`, or reports that there is none --
+    /// which is what makes the arrow cross into the next pane instead.
+    fn step_cell(&mut self, side: Side) -> bool {
+        let Some(cell) = self.cell else { return false };
+        let Some(at) = self.editable.iter().position(|column| *column == cell.column()) else { return false };
+
+        let next = match side {
+            Side::Right => at.checked_add(1).filter(|next| *next < self.editable.len()),
+            Side::Left => at.checked_sub(1),
+        };
+
+        match next {
+            Some(next) => {
+                self.cell = Some(Cell(self.editable[next]));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether an arrow would move within the row rather than leave it.
+    fn can_step_cell(&self, side: Side) -> bool {
+        let Some(cell) = self.cell else { return false };
+        let Some(at) = self.editable.iter().position(|column| *column == cell.column()) else { return false };
+
+        match side {
+            Side::Right => at + 1 < self.editable.len(),
+            Side::Left => at > 0,
+        }
     }
 
     /// Moves the keyboard to a pane, if that pane has anything to hold a cursor.
@@ -738,12 +816,16 @@ impl App {
             // Only from the tracks pane: the properties describe a track, so
             // stepping into them from the file list would be stepping into a
             // description of something you were not looking at.
-            Action::CrossPane(Side::Right) => {
-                if self.focus == Focus::Tracks && !self.state.tracks.is_empty() { Effect::Local } else { Effect::Nothing }
-            }
-            Action::CrossPane(Side::Left) => {
-                if self.focus == Focus::Properties { Effect::Local } else { Effect::Nothing }
-            }
+            // Within the row first, then out of it. The table's cells are what
+            // the arrows are for while you are in the table; the pane is what
+            // they reach when there is no cell left in that direction -- and
+            // `p` still gets there in one press from anywhere.
+            Action::CrossPane(side) => match (self.focus, side) {
+                (Focus::Tracks, _) if self.can_step_cell(side) => Effect::Local,
+                (Focus::Tracks, Side::Right) if !self.rows().is_empty() => Effect::Local,
+                (Focus::Properties, Side::Left) => Effect::Local,
+                _ => Effect::Nothing,
+            },
 
             // Nothing if the pane is empty, and nothing if it is already the
             // focused one -- a lit hint for a key that leaves the screen exactly
@@ -890,8 +972,14 @@ impl App {
                         }
                     }
 
-                    Action::CrossPane(Side::Right) => self.look_at(Focus::Properties),
-                    Action::CrossPane(Side::Left) => self.look_at(Focus::Tracks),
+                    Action::CrossPane(side) => {
+                        if self.focus != Focus::Tracks || !self.step_cell(side) {
+                            match side {
+                                Side::Right => self.look_at(Focus::Properties),
+                                Side::Left => self.look_at(Focus::Tracks),
+                            }
+                        }
+                    }
 
                     Action::Focus(Pane::Files) => self.look_at(Focus::Files),
                     Action::Focus(Pane::Tracks) => self.look_at(Focus::Tracks),
@@ -1138,6 +1226,76 @@ mod tests {
             files_only.act(action);
             assert_eq!(files_only.focus(), Focus::Files, "{action:?} should have been refused");
         }
+    }
+
+    fn columns() -> Vec<crate::layout::Column> {
+        use crate::layout::Column::*;
+        vec![Copy, Language, Default, Forced, Name]
+    }
+
+    #[test]
+    fn the_arrows_walk_the_cells_before_they_leave_the_row() {
+        use crate::layout::Column::*;
+
+        let mut app = app_with(1, &["video", "audio"]);
+        app.set_editable_columns(columns());
+        app.set_viewport(6, 4, 4, 0);
+
+        assert_eq!(app.cell().map(|cell| cell.column()), Some(Copy), "it starts on the first");
+
+        for expected in [Language, Default, Forced, Name] {
+            app.act(Action::CrossPane(Side::Right));
+            assert_eq!(app.cell().map(|cell| cell.column()), Some(expected));
+            assert_eq!(app.focus(), Focus::Tracks, "still in the table");
+        }
+
+        // Out of cells: the next press leaves the row.
+        app.act(Action::CrossPane(Side::Right));
+        assert_eq!(app.focus(), Focus::Properties);
+        assert_eq!(app.cell().map(|cell| cell.column()), Some(Name), "and the cell is where you left it");
+
+        // Back, and then leftwards through the cells.
+        app.act(Action::CrossPane(Side::Left));
+        assert_eq!(app.focus(), Focus::Tracks);
+
+        for expected in [Forced, Default, Language, Copy] {
+            app.act(Action::CrossPane(Side::Left));
+            assert_eq!(app.cell().map(|cell| cell.column()), Some(expected));
+        }
+
+        // The left edge of the table is a dead end, not a way out.
+        assert_eq!(app.effect_of(Action::CrossPane(Side::Left)), Effect::Nothing);
+    }
+
+    #[test]
+    fn a_narrower_terminal_does_not_strand_the_cell() {
+        // Which columns are shown depends on the width, so the cell is stored as
+        // a column rather than a position: a position would mean a different
+        // column after a resize, and the cursor would appear to jump sideways
+        // because the window changed.
+        use crate::layout::Column::*;
+
+        let mut app = app_with(1, &["video"]);
+        app.set_editable_columns(columns());
+        for _ in 0..4 {
+            app.act(Action::CrossPane(Side::Right));
+        }
+        assert_eq!(app.cell().map(|cell| cell.column()), Some(Name));
+
+        // The name column survives every width, so the cell stays put even
+        // though its position among the shown columns changed.
+        app.set_editable_columns(vec![Copy, Name]);
+        assert_eq!(app.cell().map(|cell| cell.column()), Some(Name), "same column, new position");
+
+        // A width that drops the column the cursor was on: it falls back rather
+        // than pointing at something that is not drawn.
+        app.set_editable_columns(vec![Copy, Language]);
+        assert_eq!(app.cell().map(|cell| cell.column()), Some(Copy));
+
+        // And a table with no editable columns at all has no cell.
+        app.set_editable_columns(vec![]);
+        assert_eq!(app.cell(), None);
+        assert_eq!(app.effect_of(Action::CrossPane(Side::Left)), Effect::Nothing);
     }
 
     #[test]

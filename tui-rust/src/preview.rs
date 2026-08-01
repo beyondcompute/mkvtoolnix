@@ -99,6 +99,20 @@ pub fn render_dragged(state: &State, layout: &Layout, width: u16, height: u16, r
     render_view(state, layout, width, height, row_cursor, 0, Focus::Tracks, true)
 }
 
+/// The same, with a cell selected. For testing the mark the cursor leaves
+/// inside its row.
+pub fn render_view_with_cell(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    row_cursor: usize,
+    focus: Focus,
+    cell: Option<crate::layout::Column>,
+) -> ratatui::buffer::Buffer {
+    render_view_cell(state, layout, width, height, row_cursor, 0, focus, false, cell)
+}
+
 fn render_view(
     state: &State,
     layout: &Layout,
@@ -108,6 +122,21 @@ fn render_view(
     track_offset: usize,
     focus: Focus,
     dragging: bool,
+) -> ratatui::buffer::Buffer {
+    render_view_cell(state, layout, width, height, row_cursor, track_offset, focus, dragging, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_view_cell(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    row_cursor: usize,
+    track_offset: usize,
+    focus: Focus,
+    dragging: bool,
+    cell: Option<crate::layout::Column>,
 ) -> ratatui::buffer::Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
 
@@ -125,6 +154,7 @@ fn render_view(
         measuring: Vec::new(),
         dragging,
         elapsed_ms: 0,
+        cell,
         selected: state.tracks.get(row_cursor).map(|t| vec![t.id.clone()]).unwrap_or_default(),
         message: None,
         // Derived from the keymap rather than written out. A hardcoded list had
@@ -629,6 +659,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_selected_cell_is_marked_on_the_cursor_row_only() {
+        // A mark inside a banded row has to be a different device, or it reads
+        // as a second row -- and it belongs to the row the cursor is on, not to
+        // that column everywhere.
+        use ratatui::style::Modifier;
+
+        let state = sample_state();
+        let layout = Layout::default();
+        let buffer = render_view_with_cell(&state, &layout, 130, 30, 0, Focus::Tracks, Some(crate::layout::Column::Language));
+
+        let reversed: Vec<u16> = (0..buffer.area.height)
+            .filter(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].style().add_modifier.contains(Modifier::REVERSED)))
+            .collect();
+
+        assert_eq!(reversed.len(), 1, "one row carries the mark");
+
+        // And it is a few columns wide, not the whole row.
+        let marked = (0..buffer.area.width)
+            .filter(|&x| buffer[(x, reversed[0])].style().add_modifier.contains(Modifier::REVERSED))
+            .count();
+        assert!(marked > 0 && marked <= 8, "a cell, not a row: {marked} columns");
+
+        // With the focus elsewhere there is no cell to mark.
+        let idle = render_view_with_cell(&state, &layout, 130, 30, 0, Focus::Properties, Some(crate::layout::Column::Language));
+        assert!(
+            !(0..idle.area.height).any(|y| (0..idle.area.width)
+                .any(|x| idle[(x, y)].style().add_modifier.contains(Modifier::REVERSED))),
+            "nothing is marked while the table does not have focus"
+        );
     }
 
     #[test]

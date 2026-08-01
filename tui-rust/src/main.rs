@@ -523,6 +523,18 @@ fn interactive(
 
         application.set_viewport(track_rows, file_rows, properties_rows, properties_lines);
 
+        // Which cells the arrows can stop on, which depends on which columns fit
+        // -- so it is a layout fact and arrives the same way the row counts do.
+        let table = ui::inner(&settings, panes.tracks);
+        application.set_editable_columns(
+            settings
+                .columns_for(table.width)
+                .into_iter()
+                .filter(|(column, _)| column.is_editable())
+                .map(|(column, _)| column)
+                .collect(),
+        );
+
         let view = ui::View {
             state: &application.state,
             layout: &settings,
@@ -536,6 +548,7 @@ fn interactive(
             measuring: application.spinning(),
             dragging: pointer.is_dragging(),
             elapsed_ms: started_at.elapsed().as_millis(),
+            cell: application.cell().map(|cell| cell.column()),
             selected: application.selected(),
             message: application.message.clone(),
             hints,
