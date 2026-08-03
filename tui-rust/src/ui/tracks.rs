@@ -8,7 +8,7 @@ use ratatui::Frame;
 
 use crate::layout::Column;
 
-use super::{colour_for_kind, elide_start, fit, inner, titled_block, Focus, View};
+use super::{colour_for_kind, fit, inner, titled_block, Focus, View};
 
 /// A set flag reads as a tick and an unset one as nothing. A column of "no"s
 /// carries no information, and the blank is what makes a set flag stand out.
@@ -82,24 +82,12 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                             // track, so naming the file separates nothing. What
                             // separates them is the track they are about.
                             view.state.describe_track(owner)
-                        } else if track.entries().is_some() && (view.state.files.len() > 1) {
-                            // Only when there is more than one file. The count is
-                            // already in the column beside this one, so with a
-                            // single source this said nothing the Files pane was
-                            // not already saying, on the one row least able to
-                            // spare the width.
-                            //
-                            // Cut from the front, not the back: file names in one
-                            // job differ at the end far more often than at the
-                            // start, and this column is then the only thing
-                            // separating two such rows. `fit` below would cut the
-                            // other way.
-                            view.state
-                                .source_of(track)
-                                .map(|file| elide_start(file.base_name(), *width as usize))
-                                .unwrap_or_default()
                         } else if track.entries().is_some() {
-                            String::new()
+                            // What the row is: a count. The codec column carried
+                            // it because the table has one column per fact and
+                            // mkvtoolnix does the same, but a count is not a
+                            // codec.
+                            track.entries_display()
                         } else {
                             track.detail()
                         }

@@ -1254,29 +1254,34 @@ mod tests {
     }
 
     #[test]
-    fn a_chapters_row_names_its_file_only_when_there_is_a_choice() {
-        // The count is already in the column beside it, so with a single source
-        // the file name says nothing the Files pane is not already saying -- on
-        // the one row least able to spare the width. With several, it is the
-        // only thing telling two chapters rows apart.
+    fn a_counted_row_says_its_count_in_the_detail_column() {
+        // A chapters row has no resolution and no channel count, so the column
+        // that holds those holds what it does have. It was in the codec column,
+        // because the table has one column per fact and mkvtoolnix does the
+        // same -- but a count is not a codec.
+        let state = sample_state();
         let layout = Layout::default();
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
 
-        let many = sample_state();
-        assert!(many.files.len() > 1, "the fixture has several files");
+        let body = crate::ui::inner(&layout, layout.split(buffer.area).tracks);
+        let shown = layout.fitted(&state).columns_for(body.width);
+        let starts = crate::layout::starts_of(&shown);
 
-        let line = |state: &State| {
-            let buffer = render_to_buffer(state, &layout, 130, 30);
-            (0..buffer.area.height)
-                .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>())
-                .find(|line| line.contains("12 entries"))
-                .expect("a chapters row")
+        // By the count rather than by the word: the pane's own title says
+        // "1 chapters" and comes first.
+        let y = (0..buffer.area.height)
+            .find(|&y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>().contains("12 entries"))
+            .expect("a chapters row");
+
+        let cell = |wanted: crate::layout::Column| {
+            let index = shown.iter().position(|(column, _)| *column == wanted).expect("a shown column");
+            (0..shown[index].1)
+                .map(|offset| buffer[(body.x + starts[index] + offset, y)].symbol())
+                .collect::<String>()
         };
 
-        assert!(line(&many).contains("part1.mkv"), "several files: {}", line(&many));
-
-        let mut one = sample_state();
-        one.files.truncate(1);
-        assert!(!line(&one).contains(".mkv"), "one file: {}", line(&one));
+        assert!(cell(crate::layout::Column::Detail).starts_with("12 entries"), "the count is a detail: {:?}", cell(crate::layout::Column::Detail));
+        assert_eq!(cell(crate::layout::Column::Codec).trim(), "", "and not a codec: {:?}", cell(crate::layout::Column::Codec));
     }
 
     #[test]

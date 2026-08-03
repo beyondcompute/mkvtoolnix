@@ -564,10 +564,20 @@ impl Track {
     /// (TrackModel::setItemsFromTrack). Following it, so the same file described
     /// by either front-end reads the same way.
     pub fn codec_display(&self) -> String {
+        self.stream().map(|stream| stream.codec().to_owned()).unwrap_or_default()
+    }
+
+    /// How many chapters, or how many tags. The count a counted row is.
+    ///
+    /// It used to be written in the codec column, because the table has one
+    /// column per fact and mkvtoolnix does the same -- but a count is not a
+    /// codec, and "Codec: 12 entries" reads as a codec named "12 entries". It
+    /// belongs where the other per-row particulars go.
+    pub fn entries_display(&self) -> String {
         match self.entries() {
             Some(1) => "1 entry".to_owned(),
             Some(count) => format!("{count} entries"),
-            None => self.stream().map(|stream| stream.codec().to_owned()).unwrap_or_default(),
+            None => String::new(),
         }
     }
 
@@ -716,10 +726,6 @@ impl Track {
     pub fn kind_label(&self) -> &str {
         match self.kind.as_str() {
             "subtitles" => "subs",
-            // Singular rather than shortened: there is one such row per file,
-            // so the plural was never saying anything, and it is a column
-            // narrower than the word it replaces.
-            "chapters" => "chapter",
             other => other,
         }
     }
@@ -1465,8 +1471,7 @@ mod tests {
         let of = |kind: &str| track_from(&format!(r#"{{"id":"t0","type":"{kind}"}}"#)).kind_label().to_owned();
 
         assert_eq!(of("subtitles"), "subs");
-        assert_eq!(of("chapters"), "chapter");
-        for kind in ["video", "audio", "buttons", "tags", "global-tags"] {
+        for kind in ["video", "audio", "buttons", "chapters", "tags", "global-tags"] {
             assert_eq!(of(kind), kind, "{kind} is left alone");
         }
     }

@@ -392,6 +392,12 @@ const MAXIMUM_LANGUAGE: u16 = 5;
 /// The one place this answer lives: the renderer, the captions and the
 /// hit-testing all ask here.
 pub fn gap_between(before: Column, after: Column) -> u16 {
+    // Nothing after the type word. It is as wide as the longest of them, so
+    // every row but that one already ends in blanks.
+    if before == Column::Kind {
+        return 0;
+    }
+
     // No blank between the flags and the language. The bar that separates them
     // lives in the last column of the cell before it, on that cell's own grey.
     if barred_after(before, after) {
