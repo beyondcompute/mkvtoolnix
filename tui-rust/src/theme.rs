@@ -88,6 +88,14 @@ pub struct Theme {
     /// plain blue is navy and vanishes on a dark terminal, and the bright one
     /// comes out violet in several common profiles -- Terminal.app's among them.
     pub glyph_blue: Color,
+    /// The frame of a pane that is not the one you are working in.
+    ///
+    /// Nearer the page than any colour carrying text, and deliberately: a border
+    /// is furniture, findable rather than read. Not checked against the text
+    /// contrast floor for the same reason -- holding it to a ratio meant for
+    /// words is what made every unfocused frame as loud as its own captions.
+    pub border_idle: Color,
+
     /// Captions, borders, anything secondary.
     pub secondary: Color,
     /// A caption over an editable column.
@@ -166,6 +174,7 @@ impl Theme {
             // Light enough to carry on a dark ground. 19 is navy: on black it is
             // barely a shade off the background.
             glyph_blue: Color::Indexed(33),
+            border_idle: Color::Indexed(240),
             secondary: Color::Indexed(245),
             // Brighter than the text it sits over, which is the direction that
             // reads as emphasis on a dark background.
@@ -206,6 +215,7 @@ impl Theme {
             editable_text: Color::Indexed(232),
             divider: Color::Indexed(231),
             glyph_blue: Color::Indexed(19),
+            border_idle: Color::Indexed(250),
             secondary: Color::Indexed(241),
             heading: Color::Indexed(241),
             // A blue-leaning teal rather than ANSI blue. Terminal.app renders

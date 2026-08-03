@@ -1254,6 +1254,45 @@ mod tests {
     }
 
     #[test]
+    fn the_pane_you_are_in_wears_a_rail() {
+        // A solid edge, the way a selected item is marked in a list. Hue and
+        // weight are comparisons -- you have to look at two frames to judge
+        // which is brighter -- where a filled edge reads from the corner of the
+        // eye. Dashing the idle frames was tried for the same reason and
+        // reverted: it made the quiet panes noisy instead of the live one plain.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        let frames = |focus: Focus| {
+            let buffer = render_focused(&state, &layout, 110, 24, focus);
+            let text: Vec<String> = (0..buffer.area.height)
+                .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+                .collect();
+
+            // Each pane's own left border, one row below its title: reading the
+            // whole line finds the properties pane sharing it.
+            let at = |needle: &str| {
+                let y = text.iter().position(|line| line.contains(needle)).unwrap_or_else(|| panic!("a {needle} pane")) + 1;
+                (buffer[(0, y as u16)].symbol().to_owned(), buffer[(0, y as u16)].style().fg)
+            };
+
+            (at("Files ("), at("Tracks ("))
+        };
+
+        let rail = ("▌".to_owned(), Some(theme.accent));
+        let quiet = ("│".to_owned(), Some(theme.border_idle));
+
+        assert_eq!(frames(Focus::Tracks), (quiet.clone(), rail.clone()), "the table wears the rail and the files pane recedes");
+        assert_eq!(frames(Focus::Files), (rail, quiet), "and the other way round");
+
+        // Quieter than anything carrying words, which is the point: holding a
+        // border to the ratio meant for text made every idle frame as loud as
+        // its own captions.
+        assert_ne!(theme.border_idle, theme.secondary, "a border is not a caption");
+    }
+
+    #[test]
     fn a_counted_row_says_its_count_in_the_detail_column() {
         // A chapters row has no resolution and no channel count, so the column
         // that holds those holds what it does have. It was in the codec column,

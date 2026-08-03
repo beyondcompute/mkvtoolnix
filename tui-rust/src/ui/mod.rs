@@ -117,9 +117,28 @@ pub fn titled_block(layout: &Layout, theme: &Theme, title: impl Into<Line<'stati
         BorderStyle::None => Block::default().title(title),
         style => {
             let border_type = if style == BorderStyle::Rounded { BorderType::Rounded } else { BorderType::Plain };
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(border_type)
+
+            // The focused pane wears a solid rail down its left edge, the way a
+            // selected item is marked in a list. Hue and weight are comparisons
+            // -- you have to look at two frames to judge which is brighter --
+            // where a filled edge is a difference in kind, and reads from the
+            // corner of the eye without being looked at.
+            //
+            // It costs no column: the rail replaces the border character that
+            // was already there.
+            let mut block = Block::default().borders(Borders::ALL).border_type(border_type);
+
+            if focused {
+                let solid = border_type.to_border_set();
+                block = block.border_set(ratatui::symbols::border::Set {
+                    top_left: "▌",
+                    bottom_left: "▌",
+                    vertical_left: "▌",
+                    ..solid
+                });
+            }
+
+            block
                 // The focused pane is the only one that needs to stand out, and
                 // colouring its border costs no space -- a marker in the title
                 // would. Bold as well as coloured: the hue separates at a
@@ -129,7 +148,12 @@ pub fn titled_block(layout: &Layout, theme: &Theme, title: impl Into<Line<'stati
                 .border_style(if focused {
                     Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
                 } else {
-                    theme.dim()
+                    // Its own colour rather than `secondary`, which is for text.
+                    // A border is furniture: it has to be findable, not read, so
+                    // it can sit far closer to the page than anything carrying
+                    // words -- and the quieter it is, the more the focused pane
+                    // stands out without being made louder.
+                    Style::default().fg(theme.border_idle)
                 })
                 // Patched, not set: the line's own style is the default each
                 // span falls back to, so a span that named a colour keeps it and
