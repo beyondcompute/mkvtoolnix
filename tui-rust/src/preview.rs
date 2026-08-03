@@ -1276,6 +1276,82 @@ mod tests {
     }
 
     #[test]
+    fn a_long_type_word_spills_into_an_empty_codec_cell() {
+        // "chapters" is three columns longer than any word a stream carries.
+        // Sizing the column for it spends those three on every row to spell out
+        // the one row that says it -- and that row's codec cell is empty, so the
+        // space is there to borrow.
+        let json = r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                       "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","language":"en"},
+                                 {"id":"c0","type":"chapters","file":"f0","entries":34}]}"#;
+        let state: State = serde_json::from_str(json).expect("a state");
+        let layout = Layout::default();
+
+        assert_eq!(layout.fitted(&state).columns.kind, 5, "sized for the words a stream carries");
+
+        let buffer = render_to_buffer(&state, &layout, 120, 20);
+        let body = crate::ui::inner(&layout, layout.split(buffer.area).tracks);
+        let shown = layout.fitted(&state).columns_for(body.width);
+        let starts = crate::layout::starts_of(&shown);
+
+        // Sliced to the table's own width, so the properties pane beside it
+        // cannot answer for it.
+        let table: Vec<(u16, String)> = (0..buffer.area.height)
+            .map(|y| (y, (body.x..body.x + body.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>()))
+            .collect();
+
+        let audio = table.iter().find(|(_, line)| line.contains("AC-3")).expect("an audio row");
+        let chapters = table.iter().find(|(_, line)| line.contains("34 entries")).expect("a chapters row");
+
+        assert!(audio.1.contains("audio AC-3"), "a stream keeps its spacer: {}", audio.1);
+        assert!(chapters.1.contains("chapters"), "and the long word is not elided: {}", chapters.1);
+
+        // The two cells still total what they did, so what follows them is in
+        // the same column on both rows.
+        let detail = starts[shown.iter().position(|(column, _)| *column == crate::layout::Column::Detail).expect("a detail column")] as usize;
+        assert_eq!(
+            chapters.1.chars().skip(detail).take(10).collect::<String>(),
+            "34 entries",
+            "the detail column is where it is on every other row: {}",
+            chapters.1
+        );
+    }
+
+    #[test]
+    fn the_tags_table_tints_its_tick_like_the_table_above() {
+        // The tags table has one editable thing per row -- whether those tags go
+        // into the output -- and it is the same control as the copy tick above
+        // it, in the same column. The lane is what says a cell can be acted on,
+        // so leaving it off here made the one editable thing in this table the
+        // only one not saying so.
+        let state = sample_state();
+        let layout = Layout { tags: crate::layout::TagsTreatment::Stacked, ..Layout::default() };
+        let theme = Theme::dark();
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
+
+        let body = crate::ui::inner(&layout, layout.split(buffer.area).tracks);
+        let shown = layout.fitted(&state).columns_for(body.width);
+        let at = body.x + crate::layout::starts_of(&shown)[shown.iter().position(|(column, _)| *column == crate::layout::Column::Copy).expect("a copy column")];
+
+        let row_of = |needle: &str| {
+            (0..buffer.area.height)
+                .find(|&y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>().contains(needle))
+                .unwrap_or_else(|| panic!("a row containing {needle:?}"))
+        };
+
+        // Its captions carry the tick that keeps or drops every one of them.
+        for (what, y) in [("the captions", row_of("for track")), ("a tags row", row_of("⌗"))] {
+            for offset in 0..3 {
+                assert_eq!(
+                    buffer[(at + offset, y)].style().bg,
+                    Some(theme.editable_ground),
+                    "{what}: column {offset} of the tick cell should be on the lane"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_running_scan_says_so_in_the_column_it_is_filling() {
         // One spinner, in the header, on the caption for the column a scan
         // produces -- not one per row: the scan is per file, and a spinner

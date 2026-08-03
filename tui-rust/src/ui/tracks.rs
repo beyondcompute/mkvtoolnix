@@ -100,12 +100,32 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             })
             .collect();
 
+        // A row with nothing in its codec cell lets its type word run on into
+        // it. "chapters" is three columns longer than any word a stream carries,
+        // and reserving those on every row to spell out the one row that says it
+        // is the trade this avoids -- the space it borrows is space that row was
+        // never going to use.
+        //
+        // The two cells still total what they did, so every column after them
+        // stays where it was.
+        let mut cells = cells;
+        if !track.is_stream() {
+            let (kind_at, codec_at) = (index_of(shown, Column::Kind), index_of(shown, Column::Codec));
+
+            if let (Some(kind_at), Some(codec_at)) = (kind_at, codec_at) {
+                let room = shown[codec_at].1 as usize;
+                let over = kind.chars().count().saturating_sub(shown[kind_at].1 as usize).min(room);
+
+                cells[kind_at] = fit(&kind, shown[kind_at].1 as usize + over);
+                cells[codec_at] = " ".repeat(room - over);
+            }
+        }
+
         // A held row says so at both ends. The grip becomes the arrow, since it
         // is the mark the row is being held *by*; the other goes in the last
         // cell's final column, overwriting a character rather than claiming one,
         // because a column reserved for a state that exists only while a button
         // is held would be blank every other moment.
-        let mut cells = cells;
         if cursor && dragging {
             if let Some(position) = shown.iter().position(|(column, _)| *column == Column::Grip) {
                 cells[position] = fit(HELD, shown[position].1 as usize);
@@ -425,6 +445,10 @@ fn leans_of(shown: &[(Column, u16)], short: &[bool], text: &impl Fn(usize, &[boo
     }
 
     leans
+}
+
+fn index_of(shown: &[(Column, u16)], wanted: Column) -> Option<usize> {
+    shown.iter().position(|(column, _)| *column == wanted)
 }
 
 /// The screen column a centred cell's value lands in.

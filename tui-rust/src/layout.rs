@@ -338,11 +338,15 @@ impl Layout {
         // rows are a second table with columns of its own, so sizing this one
         // for "global-tags" would spend four columns of every row on a word that
         // never appears in it.
+        // Only the rows this table draws, and of those only the ones with a
+        // codec beside them. A chapters row's codec cell is empty, so its longer
+        // word spills into it rather than setting the width for every row --
+        // see `row_for`, which does the spilling.
         let in_the_table = |track: &crate::model::Track| !(self.tags.in_a_cell() && track.is_tags_row());
         columns.kind = state
             .tracks
             .iter()
-            .filter(|track| in_the_table(track))
+            .filter(|track| in_the_table(track) && track.is_stream())
             .map(|track| track.kind_cell().chars().count() as u16)
             .max()
             .unwrap_or(0)
@@ -404,12 +408,6 @@ const MAXIMUM_LANGUAGE: u16 = 5;
 /// The one place this answer lives: the renderer, the captions and the
 /// hit-testing all ask here.
 pub fn gap_between(before: Column, after: Column) -> u16 {
-    // Nothing after the type word. It is as wide as the longest of them, so
-    // every row but that one already ends in blanks.
-    if before == Column::Kind {
-        return 0;
-    }
-
     // No blank between the flags and the language. The bar that separates them
     // lives in the last column of the cell before it, on that cell's own grey.
     if barred_after(before, after) {

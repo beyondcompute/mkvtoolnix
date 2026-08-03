@@ -118,15 +118,22 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 // them.
                 let text = fit(&tags_captions(body.width, &tags, view), body.width as usize);
                 let characters: Vec<char> = text.chars().collect();
-                let cut = tick_at(view, body.width).min(characters.len());
+
+                // The whole cell, not just the character in it: this is the same
+                // control as the ticks below it, so it wears the same lane.
+                let cell = tick_at(view, body.width).saturating_sub(1).min(characters.len());
+                let after = (cell + 3).min(characters.len());
+
+                let lane = style.bg(if cursor {
+                    if focused { view.theme.cursor_focused_lane } else { view.theme.cursor_idle_lane }
+                } else {
+                    view.theme.editable_ground
+                });
 
                 Line::from(vec![
-                    Span::styled(characters[..cut].iter().collect::<String>(), style),
-                    Span::styled(
-                        characters[cut..].iter().take(1).collect::<String>(),
-                        style.patch(view.theme.read_only()).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(characters[(cut + 1).min(characters.len())..].iter().collect::<String>(), style),
+                    Span::styled(characters[..cell].iter().collect::<String>(), style),
+                    Span::styled(characters[cell..after].iter().collect::<String>(), lane.add_modifier(Modifier::BOLD)),
+                    Span::styled(characters[after..].iter().collect::<String>(), style),
                 ])
             }
         };
@@ -217,6 +224,15 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
     // either way, so the two treatments line up and read alike.
     let about = if name_the_track { fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH) } else { " ".repeat(ABOUT_WIDTH) };
 
+    // The same lane the track table paints on its editable cells, at whatever
+    // level this row is drawn.
+    let lane = style.bg(match (cursor, view.focus == Focus::Tracks) {
+        (true, true) => view.theme.cursor_focused_lane,
+        (true, false) => view.theme.cursor_idle_lane,
+        (false, _) => view.theme.editable_ground,
+    });
+    let lane = if cursor { lane } else { lane.fg(view.theme.editable_text) };
+
     let mut spans = vec![
         // Through `fit`, because `tick` gives an empty string when the flag is
         // off -- and formatted raw, that shortened the cell by a column and
@@ -225,10 +241,13 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         // its grip and copy cells. Five put every column of this row -- and of
         // the captions that replace the track table's when they stick -- one
         // place left of the columns above them.
-        Span::styled(
-            format!("{}{}   ", " ".repeat(tick_at(view, width)), fit(&tick(tags_row.copy), 1)),
-            style.add_modifier(Modifier::BOLD),
-        ),
+        Span::styled(" ".repeat(tick_at(view, width).saturating_sub(1)), style),
+        // On the lane, like the copy cell it lines up with. It is the same
+        // control -- one bit, whether this goes into the output -- and the tint
+        // is what says a cell can be acted on, so leaving it off here made the
+        // one editable thing in this table the only one not saying so.
+        Span::styled(format!(" {} ", fit(&tick(tags_row.copy), 1)), lane.add_modifier(Modifier::BOLD)),
+        Span::styled("  ".to_owned(), style),
         Span::styled("⌗ ", style.patch(ratatui::style::Style::default().fg(colour_for_kind(view.theme, "tags")))),
         // Grey, as in the track table: these are read from the file and cannot
         // be changed here. The tick can, and the values will be able to be, so
