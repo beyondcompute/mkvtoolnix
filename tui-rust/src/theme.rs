@@ -72,6 +72,13 @@ pub struct Theme {
     /// only -- approximates a 24-bit white into a grey. Nor `Indexed(255)`,
     /// which is the top of the *greyscale ramp* and is `#eeeeee`, not white.
     pub divider: Color,
+    /// The blue the chapters and tags glyphs are drawn in.
+    ///
+    /// Per theme, unlike the other glyph hues, because blue is the one the
+    /// sixteen ANSI colours do not give in a form that survives both grounds:
+    /// plain blue is navy and vanishes on a dark terminal, and the bright one
+    /// comes out violet in several common profiles -- Terminal.app's among them.
+    pub glyph_blue: Color,
     /// Captions, borders, anything secondary.
     pub secondary: Color,
     /// A caption over an editable column.
@@ -146,6 +153,9 @@ impl Theme {
             read_only: Color::Indexed(245),
             editable_ground: Color::Indexed(235),
             divider: Color::Indexed(231),
+            // Light enough to carry on a dark ground. 19 is navy: on black it is
+            // barely a shade off the background.
+            glyph_blue: Color::Indexed(33),
             secondary: Color::Indexed(245),
             // Brighter than the text it sits over, which is the direction that
             // reads as emphasis on a dark background.
@@ -184,6 +194,7 @@ impl Theme {
             read_only: Color::Indexed(241),
             editable_ground: Color::Indexed(254),
             divider: Color::Indexed(231),
+            glyph_blue: Color::Indexed(19),
             secondary: Color::Indexed(241),
             heading: Color::Indexed(241),
             // A blue-leaning teal rather than ANSI blue. Terminal.app renders

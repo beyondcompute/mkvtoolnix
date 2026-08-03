@@ -947,11 +947,15 @@ mod tests {
         let state = sample_state();
         let layout = Layout::default();
 
+        // Blue comes from the theme rather than from the sixteen: navy vanishes
+        // on a dark ground and the bright one comes out violet in several
+        // profiles, so it is the one glyph hue that differs per theme.
+        let theme = Theme::dark();
         let expected_for = |kind: &str| match kind {
             "video" => Color::Magenta,
             "audio" => Color::Cyan,
             "subtitles" => Color::Yellow,
-            _ => Color::Indexed(19),
+            _ => theme.glyph_blue,
         };
 
         // The pane, once per track. Checked separately from the table because an

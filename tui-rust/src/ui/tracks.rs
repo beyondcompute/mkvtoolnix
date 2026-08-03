@@ -203,7 +203,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // read-only and its grey would otherwise take the glyph with it.
             // That is exactly what happened while the two shared a cell.
             if *column == Column::Glyph {
-                cell_style = cell_style.fg(colour_for_kind(&track.kind));
+                cell_style = cell_style.fg(colour_for_kind(view.theme, &track.kind));
             }
 
             // The bar sits in the cell's own last column, on the cell's own

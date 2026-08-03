@@ -229,7 +229,7 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
             format!("{}{}   ", " ".repeat(tick_at(view, width)), fit(&tick(tags_row.copy), 1)),
             style.add_modifier(Modifier::BOLD),
         ),
-        Span::styled("⌗ ", style.patch(ratatui::style::Style::default().fg(colour_for_kind("tags")))),
+        Span::styled("⌗ ", style.patch(ratatui::style::Style::default().fg(colour_for_kind(view.theme, "tags")))),
         // Grey, as in the track table: these are read from the file and cannot
         // be changed here. The tick can, and the values will be able to be, so
         // those keep their colours -- the grey is what says which is which.

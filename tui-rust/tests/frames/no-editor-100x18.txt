@@ -1,4 +1,4 @@
-┌ Files (3) ──────────────────────────────────────────────────────────────────container───────size─┐
+┌ Files (3) ───────────────────────────────────────────────────────────────── container ───── size ┐
 │ Show.S01E01.part1.mkv                                                       Matroska     2.31 GB │
 │   + Show.S01E01.part2.mkv                                                   Matroska     1.80 GB │
 │ commentary.eng.ac3                                                          AC-3          176 MB │

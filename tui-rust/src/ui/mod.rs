@@ -122,11 +122,12 @@ pub fn titled_block(layout: &Layout, theme: &Theme, title: impl Into<Line<'stati
                 .border_type(border_type)
                 // The focused pane is the only one that needs to stand out, and
                 // colouring its border costs no space -- a marker in the title
-                // would. Bold alone was tried and reads as weaker: a hue
-                // separates at a glance where a weight has to be compared
-                // against its neighbours.
+                // would. Bold as well as coloured: the hue separates at a
+                // glance, and the weight is what carries when the two panes are
+                // side by side and the eye is comparing lines rather than
+                // looking for one.
                 .border_style(if focused {
-                    Style::default().fg(theme.accent)
+                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
                 } else {
                     theme.dim()
                 })
@@ -273,17 +274,15 @@ pub mod style {
 /// A colour per track type. Scanning a mixed list for "the audio tracks" is the
 /// commonest thing anyone does here, and hue does that faster than reading a
 /// word in a column.
-pub fn colour_for_kind(kind: &str) -> Color {
+pub fn colour_for_kind(theme: &Theme, kind: &str) -> Color {
     match kind {
         "video" => Color::Magenta,
         "audio" => Color::Cyan,
         "subtitles" => Color::Yellow,
-        // Numbered, where the others are ANSI names, because blue is the one
-        // hue the sixteen do not give in a form that survives both backgrounds:
-        // plain blue renders as dark navy on white and reads as ordinary text,
-        // and the bright one comes out violet in several common profiles --
-        // Terminal.app's among them. This is unambiguously blue on either.
-        "chapters" | "tags" | "global-tags" => Color::Indexed(19),
+        // From the theme, where the others are ANSI names: blue is the one hue
+        // the sixteen do not give in a form that survives both grounds. See
+        // `Theme::glyph_blue`.
+        "chapters" | "tags" | "global-tags" => theme.glyph_blue,
         "attachment" => Color::Green,
         // Unknown type: the terminal's own foreground rather than a fixed grey.
         _ => Color::Reset,
@@ -358,7 +357,13 @@ pub fn captions_in_border(
             continue;
         }
 
-        for (index, character) in caption.chars().enumerate() {
+        // A blank each side, so the caption sits in the border rather than being
+        // welded to it: "─container──" reads as one long word beginning with a
+        // rule.
+        let padded = format!(" {caption} ");
+        let start = start.saturating_sub(1).max(title_end);
+
+        for (index, character) in padded.chars().enumerate() {
             let x = start + index as u16;
             if x >= last {
                 break;

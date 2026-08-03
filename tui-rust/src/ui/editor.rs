@@ -321,7 +321,7 @@ pub fn lines_for(
             if !track.kind.is_empty() {
                 lines.push(Line::from(vec![
                     Span::styled(fit("Type", label_width.saturating_sub(2)), theme.dim()),
-                    Span::styled(track.glyph(), Style::default().fg(super::colour_for_kind(&track.kind))),
+                    Span::styled(track.glyph(), Style::default().fg(super::colour_for_kind(theme, &track.kind))),
                     Span::raw(" "),
                     Span::styled(fit(&track.kind, value_width), theme.normal()),
                 ]));
