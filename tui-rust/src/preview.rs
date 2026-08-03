@@ -138,6 +138,11 @@ fn render_view_cell(
     dragging: bool,
     cell: Option<crate::layout::Column>,
 ) -> ratatui::buffer::Buffer {
+    // Fitted here because this is where every preview and every test reaches
+    // the renderer. The live loop fits separately, since the mouse needs the
+    // same widths the renderer used and gets them from the same binding.
+    let layout = &layout.fitted(state);
+
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
 
     let theme = Theme::dark();
@@ -890,7 +895,15 @@ mod tests {
             let y = (0..buffer.area.height)
                 .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].symbol() == "⋮"))
                 .expect("a row with a grip");
-            buffer[(2, y)].style()
+            // Sampled in the type column, which is plain text. The columns to
+            // its left are toggles, and a toggle paints its own lane -- so
+            // reading the row's band there reads the cell's colour instead.
+            let body = crate::ui::inner(&layout, layout.split(buffer.area).tracks);
+            let shown = layout.fitted(&state).columns_for(body.width);
+            let starts = crate::layout::starts_of(&shown);
+            let x = body.x + starts[shown.iter().position(|(column, _)| *column == crate::layout::Column::Kind).expect("a type column")];
+
+            buffer[(x, y)].style()
         };
 
         // A band in both states, differing only in how loud it is. Reversing
@@ -1069,11 +1082,109 @@ mod tests {
         assert!(!gutter(chapters), "a chapters track should not be: {chapters:?}");
     }
 
+
     #[test]
-    fn flags_render_as_ticks_rather_than_letters() {
-        let text = render_to_text(&sample_state(), &Layout::default(), 110, 24);
-        assert!(text.contains('✓'), "flags should be ticks:\n{text}");
-        assert!(text.contains("def force"), "the flag columns should be captioned:\n{text}");
+    fn the_bar_between_two_flags_is_white_even_under_the_cursor() {
+        // The bar is drawn on the flag cell's own lane rather than in a column
+        // of its own, so it is the cell's style with a white foreground. Under
+        // the cell cursor that is not enough: the cursor reverses the cell, and
+        // reversing a white foreground makes a white *block* -- the bar stops
+        // being a bar. So it drops the reverse for its one column.
+        //
+        // A golden frame sees a "┃" either way; only the buffer sees which.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        let buffer = render_view_with_cell(&state, &layout, 130, 24, 0, Focus::Tracks, Some(crate::layout::Column::Default));
+
+        let bars: Vec<(u16, u16)> = (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| buffer[(x, y)].symbol() == "┃")
+            .collect();
+
+        assert!(!bars.is_empty(), "the flag cells should be barred");
+
+        for (x, y) in bars {
+            let style = buffer[(x, y)].style();
+            assert_eq!(style.fg, Some(theme.divider), "the bar at ({x},{y}) should be white");
+            assert!(
+                !style.add_modifier.contains(ratatui::style::Modifier::REVERSED),
+                "the bar at ({x},{y}) should not be reversed, or its white becomes a block"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_captions_you_can_edit_are_bold() {
+        // The captions are the one place every column is visible at once, so the
+        // weight says which of them are things you can change rather than things
+        // the file states. A golden frame cannot see this: TestBackend records
+        // symbols and throws the styling away.
+        let state = sample_state();
+        let layout = Layout::default();
+        let buffer = render_to_buffer(&state, &layout, 130, 24);
+
+        let y = (0..buffer.area.height)
+            .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].symbol() == "⋮"))
+            .expect("a row with a grip")
+            - 2;
+
+        let symbols: Vec<String> = (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect();
+
+        // Found by its own text rather than by its column's position: a caption
+        // leans and is pushed, so the column's first screen cell is as likely to
+        // hold the tail of the caption before it.
+        //
+        // Matched cell by cell rather than with `str::find`, which answers in
+        // bytes: the rules between the flag cells are three bytes each, so every
+        // byte offset past them names the wrong column.
+        let weight_of = |caption: &str| {
+            let wanted: Vec<String> = caption.chars().map(|character| character.to_string()).collect();
+            let at = symbols
+                .windows(wanted.len())
+                .position(|window| window == wanted.as_slice())
+                .unwrap_or_else(|| panic!("{caption:?} in {}", symbols.concat()));
+
+            buffer[(at as u16, y)].style().add_modifier.contains(ratatui::style::Modifier::BOLD)
+        };
+
+        assert!(weight_of("cp"), "copy is editable and bold");
+        // Sabotaged by giving every caption the same weight: exactly this test
+        // fails, and the golden frames do not notice.
+        assert!(weight_of("def"), "def is editable and bold");
+        assert!(weight_of("lang"), "lang is editable and bold");
+        assert!(!weight_of("type"), "type is read-only and not bold");
+        assert!(!weight_of("codec"), "codec is read-only and not bold");
+        assert!(!weight_of("detail"), "detail is read-only and not bold");
+        assert!(!weight_of("size"), "size is read-only and not bold");
+    }
+
+    #[test]
+    fn a_toggle_is_a_padded_cell_and_a_flag_names_itself() {
+        // Two things the flag columns have to get right.
+        //
+        // The cell is wider than the character in it, because the cursor stops
+        // on these and lights the cell up: a highlight one column across reads
+        // as a stray mark rather than as a control.
+        //
+        // And the character is a letter, not a tick. Two adjacent ticks are
+        // told apart only by which column they are in, so reading a row means
+        // going back up to the header; `D` and `F` say it where they stand.
+        let text = render_to_text(&sample_state(), &Layout::default(), 130, 24);
+
+        // Each flag keeps a caption of its own. They are allowed to shorten --
+        // "force" over three columns pushes the language caption off its cell --
+        // but they are not merged into one word covering both.
+        assert!(text.contains("def frc") || text.contains("def force"), "each flag keeps its own caption:\n{text}");
+
+        let row = |name: &str| text.lines().find(|line| line.contains(name)).unwrap_or_else(|| panic!("a {name} row:\n{text}")).to_owned();
+
+        assert!(row("Surround").contains(" ✓ "), "copy is a tick with a blank each side:\n{text}");
+        // The bar takes the cell's last column, so a flag reads " D┃".
+        assert!(row("Surround").contains(" D┃"), "a default track says so:\n{text}");
+        assert!(row("Forced").contains(" F┃"), "a forced track says so:\n{text}");
+        assert!(!row("Stereo").contains('D'), "a track that is neither says nothing:\n{text}");
     }
 
     #[test]

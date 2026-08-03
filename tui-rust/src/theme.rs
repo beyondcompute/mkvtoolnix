@@ -62,6 +62,16 @@ pub struct Theme {
     /// kinder signal than greying what is not: the greyed cells still carry the
     /// values you came to read.
     pub editable_ground: Color,
+    /// The bar between two editable cells, drawn on the lane rather than in a
+    /// column of its own.
+    ///
+    /// White, in both themes, by instruction.
+    ///
+    /// `Indexed(231)` rather than `Rgb(255, 255, 255)`: index 231 is the white
+    /// corner of the 256-colour cube, and Terminal.app -- which is 256-colour
+    /// only -- approximates a 24-bit white into a grey. Nor `Indexed(255)`,
+    /// which is the top of the *greyscale ramp* and is `#eeeeee`, not white.
+    pub divider: Color,
     /// Captions, borders, anything secondary.
     pub secondary: Color,
     /// A caption over an editable column.
@@ -135,6 +145,7 @@ impl Theme {
             text: Color::Reset,
             read_only: Color::Indexed(245),
             editable_ground: Color::Indexed(235),
+            divider: Color::Indexed(231),
             secondary: Color::Indexed(245),
             // Brighter than the text it sits over, which is the direction that
             // reads as emphasis on a dark background.
@@ -172,6 +183,7 @@ impl Theme {
             // has to be found before what it labels.
             read_only: Color::Indexed(241),
             editable_ground: Color::Indexed(254),
+            divider: Color::Indexed(231),
             secondary: Color::Indexed(241),
             heading: Color::Indexed(241),
             // A blue-leaning teal rather than ANSI blue. Terminal.app renders
@@ -215,6 +227,10 @@ impl Theme {
 
     pub fn read_only(&self) -> Style {
         Style::default().fg(self.read_only)
+    }
+
+    pub fn divider(&self) -> Style {
+        Style::default().fg(self.divider).add_modifier(Modifier::BOLD)
     }
 
     /// A caption over a column whose cells can be edited. Bold as well as

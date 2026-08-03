@@ -471,12 +471,18 @@ fn interactive(
             }
         }
     }
-    let settings = Layout { tags, ..Layout::default() };
+    let base = Layout { tags, ..Layout::default() };
     // Detected once at startup. A terminal's background does not change while it
     // is running, and re-checking every frame would mean a query per redraw.
     let theme = mtx_tui::theme::Theme::of(mode);
 
     let outcome = loop {
+        // Refitted every pass rather than once at startup: the narrow columns
+        // are sized to the tracks on screen, and the tracks on screen change
+        // when a file is added. One binding, so the renderer and the hit-testing
+        // below cannot disagree about how wide anything is.
+        let settings = base.fitted(&application.state);
+
         // A hint is live when *any* action it labels is: "reorder" should not
         // grey out at the top of the list, where up is impossible but down is
         // not.

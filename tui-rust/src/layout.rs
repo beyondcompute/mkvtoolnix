@@ -195,9 +195,19 @@ impl Default for Columns {
             // Language is 4 -- the width of its own caption. Tags are almost
             // always 2 or 3 characters; a BCP 47 tag like "zh-Hant" would elide,
             // which is the cost of not sizing this column to its rare worst case.
+            // The toggles are three wide for a one-character value: the cursor
+            // stops on them and the cell lights up, and a highlight one column
+            // across reads as a stray grey mark rather than as a control. The
+            // padding is the control's, so it is the column's.
+            //
+            // Three, not five: they used to be as wide as their own captions,
+            // which spent the width of the word "force" on a single letter. The
+            // captions no longer set the width -- they are laid out separately
+            // and lean into whatever room the column after them is not using.
+            // See `captions` in ui/tracks.rs.
             grip: 1, copy: 3, glyph: 1, kind: 8, codec: 14, language: 4,
-            default_flag: 3, forced_flag: 5, enabled_flag: 3,
-            detail: 16, tags: 3, size: 8, name: 0,
+            default_flag: 3, forced_flag: 3, enabled_flag: 3,
+            detail: 16, tags: 2, size: 8, name: 0,
         }
     }
 }
@@ -242,6 +252,53 @@ pub enum Column {
 impl Column {
     /// Whether this column's cell is edited in place. The cursor only stops on
     /// cells that are, so a horizontal move never lands somewhere inert.
+    /// What the header calls it, and what it can be shortened to when the
+    /// column after it has no room to be pushed along.
+    pub fn caption(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Grip | Self::Glyph => ("", ""),
+            Self::Copy => ("cp", "c"),
+            Self::Kind => ("type", "typ"),
+            Self::Codec => ("codec", "cdc"),
+            Self::Language => ("lang", "lg"),
+            Self::Default => ("def", "d"),
+            Self::Forced => ("force", "frc"),
+            Self::Enabled => ("enabled", "en"),
+            Self::Detail => ("detail", "det"),
+            Self::Tags => ("tags", "tag"),
+            Self::Size => ("size", "sz"),
+            Self::Name => ("name", "nm"),
+        }
+    }
+
+    /// How far left this caption sits from its own column, when there is room
+    /// for it. Negative moves it right.
+    ///
+    /// Set by eye, one column at a time, which is the honest way to record it:
+    /// there is no rule here that survives contact with a real header. What is
+    /// general is only that a caption may lean into slack the column before it
+    /// is not using, and that leaning is clamped -- a caption never leaves the
+    /// column it names, and never pushes the one before it.
+    ///
+    /// `name` stays flush: it is the widest column and the last, so there is
+    /// nothing to gain and its caption would sit over the column before it.
+    pub fn caption_lean(self) -> i32 {
+        match self {
+            Self::Default | Self::Forced | Self::Language | Self::Tags => 1,
+            _ => 0,
+        }
+    }
+
+    /// Whether the value sits in the middle of its cell rather than at the left
+    /// of it.
+    ///
+    /// The toggles do: their cell is wider than their value so that the cursor
+    /// has something to light up, and a mark pushed to one edge of that
+    /// highlight looks like it belongs to the column next door.
+    pub fn is_centred(self) -> bool {
+        matches!(self, Self::Copy | Self::Default | Self::Forced | Self::Enabled)
+    }
+
     pub fn is_editable(self) -> bool {
         matches!(self, Self::Copy | Self::Language | Self::Default | Self::Forced | Self::Enabled | Self::Name)
     }
@@ -258,12 +315,141 @@ impl Layout {
     /// how wide it is when it does. Deciding that here rather than at each call
     /// site is what stops the two disagreeing -- a column drawn but not
     /// hit-tested, or hit-tested but not drawn.
+    /// The same layout with its narrow columns sized to the file in hand.
+    ///
+    /// A language is a BCP 47 tag, not three letters: `eng` is typical, `pt-BR`
+    /// and `zh-Hans-CN` are legal, and mkvtoolnix writes whichever the file
+    /// says. Sizing for the worst case spends columns on every file to be ready
+    /// for one; sizing for the common case truncates the file that has one. So
+    /// neither: the column is as wide as the widest value actually present, and
+    /// most files pay three.
+    ///
+    /// The same reasoning covers the tag count and the type word.
+    pub fn fitted(&self, state: &crate::model::State) -> Self {
+        let widest = |measure: fn(&crate::model::Track) -> usize| {
+            state.tracks.iter().map(measure).max().unwrap_or(0) as u16
+        };
+
+        let mut columns = self.columns.clone();
+
+        columns.language = widest(|track| track.stream().map_or(0, |stream| stream.language().chars().count()))
+            .clamp(MINIMUM_LANGUAGE, MAXIMUM_LANGUAGE);
+        // Only the rows this table draws. Under the stacked treatment the tags
+        // rows are a second table with columns of its own, so sizing this one
+        // for "global-tags" would spend four columns of every row on a word that
+        // never appears in it.
+        let in_the_table = |track: &crate::model::Track| !(self.tags.in_a_cell() && track.is_tags_row());
+        columns.kind = state
+            .tracks
+            .iter()
+            .filter(|track| in_the_table(track))
+            .map(|track| track.kind_cell().chars().count() as u16)
+            .max()
+            .unwrap_or(0)
+            .clamp(3, self.columns.kind);
+        columns.tags = widest(|track| track.entries().map_or(0, |entries| entries.to_string().len())).clamp(1, self.columns.tags);
+
+        Self { columns, ..self.clone() }
+    }
+
     pub fn columns_for(&self, width: u16) -> Vec<(Column, u16)> {
         let mut columns = self.columns.clone();
         if !self.tags.in_a_cell() {
             columns.tags = 0;
         }
         columns_for_width(&columns, width)
+    }
+}
+
+/// Narrow enough that a truncated tag is still recognisable as a language, and
+/// wide enough for the everyday three-letter ones without eliding.
+const MINIMUM_LANGUAGE: u16 = 3;
+/// `zh-Hans-CN` is the longest tag anyone writes in practice. Past this the
+/// column would be spending a file's whole table on one row's curiosity.
+const MAXIMUM_LANGUAGE: u16 = 10;
+
+/// The blank column between two cells, which belongs to neither.
+///
+/// One, except where a toggle meets text.
+///
+/// A toggle is three columns wide for a one-character value -- the cursor stops
+/// on it and lights the cell up, and a highlight one column across reads as a
+/// stray mark rather than as a control. So it arrives with a blank of its own on
+/// the left, and inserting another is a second blank doing the first one's job.
+///
+/// Only on its left, and only where what precedes it is read-only. On the
+/// right the gap stays: `⋮ ✓ ▣` closes up where `✓ ▣` would run the tick into
+/// the glyph. That asymmetry is not a principle, it is what looked right --
+/// like `caption_lean`, and recorded as such.
+///
+/// Two cells the cursor can stop on always keep a blank between them -- `def`
+/// and `force`, `force` and `lang` -- because the cursor lights a whole cell,
+/// and two lit cells with nothing between them read as one control rather than
+/// as two stops.
+///
+/// The one place this answer lives: the renderer, the captions and the
+/// hit-testing all ask here.
+pub fn gap_between(before: Column, after: Column) -> u16 {
+    // No blank between the flags and the language. The bar that separates them
+    // lives in the last column of the cell before it, on that cell's own grey.
+    if barred_after(before, after) {
+        return 0;
+    }
+
+    if after.is_centred() && !before.is_editable() {
+        0
+    } else {
+        1
+    }
+}
+
+/// Whether `before` carries the bar in its last column.
+pub fn barred_after(before: Column, after: Column) -> bool {
+    // Only where both sides carry the editable lane. The bar reads as the seam
+    // between two grey cells; against a plain column it is a mark standing on
+    // its own, which says nothing.
+    matches!((before, after), (Column::Default, Column::Forced) | (Column::Forced, Column::Language))
+}
+
+/// Where each shown column starts, relative to the left of the table.
+///
+/// The one place this arithmetic lives. It was in four -- the renderer, the
+/// captions, the hit-testing and the tests that check the first two agree with
+/// the third -- and a gap that is not always one would have had to be taught to
+/// all of them separately.
+pub fn starts_of(shown: &[(Column, u16)]) -> Vec<u16> {
+    let mut starts = Vec::with_capacity(shown.len());
+    let mut at = 0;
+
+    for (index, (column, width)) in shown.iter().enumerate() {
+        if let Some((before, _)) = index.checked_sub(1).map(|previous| shown[previous]) {
+            at += gap_between(before, *column);
+        }
+
+        starts.push(at);
+        at += width;
+    }
+
+    starts
+}
+
+/// How wide a column is asked to be. One mapping, so a column added to the
+/// layout cannot be sized in one place and costed in another.
+fn width_of(columns: &Columns, column: Column) -> u16 {
+    match column {
+        Column::Grip => columns.grip,
+        Column::Copy => columns.copy,
+        Column::Glyph => columns.glyph,
+        Column::Kind => columns.kind,
+        Column::Codec => columns.codec,
+        Column::Language => columns.language,
+        Column::Default => columns.default_flag,
+        Column::Forced => columns.forced_flag,
+        Column::Enabled => columns.enabled_flag,
+        Column::Detail => columns.detail,
+        Column::Tags => columns.tags,
+        Column::Size => columns.size,
+        Column::Name => columns.name,
     }
 }
 
@@ -284,25 +470,18 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
         Column::Default,
         Column::Forced,
     ];
-    let mut used: u16 = columns.grip
-        + columns.copy
-        + columns.glyph
-        + columns.kind
-        + columns.language
-        + columns.default_flag
-        + columns.forced_flag
-        + 7 * GAP
+    // Measured rather than added up by hand, because the gap between two
+    // toggles is not the gap between anything else and a total that assumed one
+    // width for every gap would reserve a column the renderer never draws.
+    let with_widths: Vec<(Column, u16)> = shown.iter().map(|column| (*column, width_of(columns, *column))).collect();
+    let mut used: u16 = starts_of(&with_widths).last().copied().unwrap_or(0)
+        + with_widths.last().map_or(0, |(_, width)| *width)
+        + GAP
         + NAME_MINIMUM;
 
     // Added in reverse drop order, so the first to go is the last to arrive.
     for candidate in COLUMN_DROP_ORDER.iter().rev() {
-        let cost = match candidate {
-            Column::Codec => columns.codec,
-            Column::Detail => columns.detail,
-            Column::Size => columns.size,
-            Column::Tags => columns.tags,
-            _ => 0,
-        } + GAP;
+        let cost = width_of(columns, *candidate) + GAP;
 
         // A column of no width is not a column. The tags column is zero unless
         // its treatment asks for it, and adding it anyway would spend a gap on
@@ -348,26 +527,17 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
         .iter()
         .filter(|column| shown.contains(column))
         .map(|column| {
-            let fixed = match column {
-                Column::Glyph => columns.glyph,
-                Column::Grip => columns.grip,
-                Column::Copy => columns.copy,
-                Column::Kind => columns.kind,
-                Column::Codec => columns.codec,
-                Column::Language => columns.language,
-                Column::Tags => columns.tags,
-                Column::Default => columns.default_flag,
-                Column::Forced => columns.forced_flag,
-                Column::Enabled => columns.enabled_flag,
-                Column::Detail => columns.detail,
-                Column::Size => columns.size,
-                Column::Name => 0,
-            };
-            (*column, fixed)
+            (*column, width_of(columns, *column))
         })
         .collect();
 
-    let fixed_total: u16 = result.iter().map(|(_, w)| w + GAP).sum();
+    // Measured, not one gap per column: some gaps are zero, and charging for
+    // them left the name column short by exactly the number of gaps that were
+    // not there -- which showed up as unused columns against the pane's right
+    // border.
+    let fixed_total: u16 = starts_of(&result).last().copied().unwrap_or(0)
+        + result.last().map_or(0, |(_, width)| *width)
+        + result.last().map_or(0, |(column, _)| gap_between(*column, Column::Name));
     let name_width = if columns.name > 0 {
         columns.name
     } else {
@@ -704,6 +874,26 @@ mod tests {
 
             let expected: Vec<Column> = COLUMN_DROP_ORDER.iter().rev().copied().take(optional.len()).collect();
             assert_eq!(optional, expected, "at width {width} the optional columns skipped one");
+        }
+    }
+
+    #[test]
+    fn the_columns_fill_the_width_exactly() {
+        // The name column takes whatever is left, so "whatever is left" has to
+        // be measured with the gaps that are actually drawn. Charging one gap
+        // per column when some of them are zero left the table short of its own
+        // right border by the number of gaps that were not there.
+        let columns = Columns::default();
+
+        for width in 60u16..240 {
+            let shown = columns_for_width(&columns, width);
+            let starts = starts_of(&shown);
+            let filled = starts.last().copied().unwrap_or(0) + shown.last().map_or(0, |(_, width)| *width);
+
+            // Below the minimum the name column stops shrinking and the table
+            // overflows instead, which is the deliberate floor rather than slack.
+            assert!(filled >= width || shown.last().is_some_and(|(_, name)| *name <= 6), "{width} columns leaves {} unused", width - filled);
+            assert!(filled <= width || width < 70, "{width} columns overflows to {filled}");
         }
     }
 

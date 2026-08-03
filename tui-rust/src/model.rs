@@ -691,9 +691,26 @@ impl Track {
     /// nine columns of which four carry the meaning, and a column sized for it
     /// pushed the name column that much narrower on every row of the file. The
     /// properties pane keeps the full word, having room for it.
+    /// The type word as the table draws it, indent and all.
+    ///
+    /// One function rather than a format string in the renderer and a length in
+    /// the layout: the column is sized to the widest of these, and an appended
+    /// track's arrow is three columns the sizing has to know about.
+    pub fn kind_cell(&self) -> String {
+        if self.stream().is_some_and(|stream| stream.appended()) {
+            format!("  ↳{}", self.kind_label())
+        } else {
+            self.kind_label().to_owned()
+        }
+    }
+
     pub fn kind_label(&self) -> &str {
         match self.kind.as_str() {
             "subtitles" => "subs",
+            // Singular rather than shortened: there is one such row per file,
+            // so the plural was never saying anything, and it is a column
+            // narrower than the word it replaces.
+            "chapters" => "chapter",
             other => other,
         }
     }
@@ -944,7 +961,22 @@ fn tag_label(name: &str) -> String {
     // "_STATISTICS_WRITING_APP" -- and turning it into a space gave a label that
     // began with one, which elides to " statistics …" and sorts before
     // everything. The mark is worth keeping; the indent is not.
-    let spaced = name.trim_start_matches('_').replace('_', " ");
+    // Abbreviated word by word. The label is ours -- mkvmerge lowercases the
+    // file's own tag name and prefixes it (generic_reader.cpp:491), and this
+    // turns that back into something readable -- so shortening it costs nothing
+    // the file said. It buys room in a narrow pane, where "Statistics writing
+    // app" elides to "Statistics w…" and says less than the tag it names.
+    let spaced = name
+        .trim_start_matches('_')
+        .split('_')
+        .map(|word| match word {
+            "statistics" => "stats",
+            "number" => "num",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
     let mut characters = spaced.chars();
 
     match characters.next() {
@@ -1312,6 +1344,23 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_label_is_ours_to_shorten() {
+        // The file states the name; the label is a rendering of it. mkvmerge
+        // lowercases whatever the SimpleTag says and prefixes `tag_`
+        // (generic_reader.cpp:491), so nothing here is a fixed vocabulary --
+        // which is also why the shortening is per word rather than a lookup of
+        // the four names mkvmerge happens to write.
+        assert_eq!(tag_label("number_of_bytes"), "Num of bytes");
+        assert_eq!(tag_label("number_of_frames"), "Num of frames");
+        assert_eq!(tag_label("_statistics_writing_app"), "Stats writing app");
+        assert_eq!(tag_label("_statistics_tags"), "Stats tags");
+
+        // A name nobody standardised, from a file that wrote what it liked.
+        assert_eq!(tag_label("handler_name"), "Handler name");
+        assert_eq!(tag_label("bps"), "Bps");
+    }
+
+    #[test]
     fn tags_are_the_files_own_metadata_minus_the_bookkeeping() {
         let track = track_from(
             r#"{"id":"t0","type":"audio","properties":{
@@ -1383,7 +1432,8 @@ mod tests {
         let of = |kind: &str| track_from(&format!(r#"{{"id":"t0","type":"{kind}"}}"#)).kind_label().to_owned();
 
         assert_eq!(of("subtitles"), "subs");
-        for kind in ["video", "audio", "buttons", "chapters", "tags", "global-tags"] {
+        assert_eq!(of("chapters"), "chapter");
+        for kind in ["video", "audio", "buttons", "tags", "global-tags"] {
             assert_eq!(of(kind), kind, "{kind} is left alone");
         }
     }

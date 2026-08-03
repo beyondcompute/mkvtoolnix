@@ -40,11 +40,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
         // "this is not a track".
         let stream = track.stream();
 
-        let kind = if stream.is_some_and(|stream| stream.appended()) {
-            format!("  ↳{}", track.kind_label())
-        } else {
-            track.kind_label().to_owned()
-        };
+        let kind = track.kind_cell();
 
         let cells: Vec<String> = shown
             .iter()
@@ -62,8 +58,12 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     Column::Kind => kind.clone(),
                     Column::Codec => track.codec_display(),
                     Column::Language => stream.map(|stream| stream.language().to_owned()).unwrap_or_default(),
-                    Column::Default => tick(stream.is_some_and(|stream| stream.default())),
-                    Column::Forced => tick(stream.is_some_and(|stream| stream.forced())),
+                    // A letter rather than a tick. Two adjacent ticks are two
+                    // identical marks whose meaning is only their position, so
+                    // reading a row means going back up to the header; `D` and
+                    // `F` say it where they stand.
+                    Column::Default => flag('D', stream.is_some_and(|stream| stream.default())),
+                    Column::Forced => flag('F', stream.is_some_and(|stream| stream.forced())),
                     Column::Enabled => tick(stream.is_some_and(|stream| stream.enabled())),
                     // A chapters or tags row has nothing to detail -- no
                     // resolution, no channels -- so it shows where it came
@@ -102,7 +102,11 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     Column::Size => track.human_size(),
                     Column::Name => stream.map(|stream| stream.name().to_owned()).unwrap_or_default(),
                 };
-                fit(&value, *width as usize)
+                if column.is_centred() {
+                    centred(&value, *width as usize)
+                } else {
+                    fit(&value, *width as usize)
+                }
             })
             .collect();
 
@@ -202,56 +206,242 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                 cell_style = cell_style.fg(colour_for_kind(&track.kind));
             }
 
-            spans.push(Span::styled(cell.clone(), cell_style));
+            // The bar sits in the cell's own last column, on the cell's own
+            // grey. It takes the padding column the value never occupies, so
+            // the run costs no more than it did unruled.
+            if shown.get(position + 1).is_some_and(|(next, _)| crate::layout::barred_after(*column, *next)) {
+                let kept: String = cell.chars().take(cell.chars().count().saturating_sub(1)).collect();
+                spans.push(Span::styled(kept, cell_style));
 
-            if position + 1 < cells.len() {
-                spans.push(Span::styled(" ", row));
+                // White in every state, including under the cursor -- which
+                // means dropping the cursor's reverse for this one column.
+                // Reversed, a white foreground becomes a white *background*, so
+                // the bar stopped being a bar and became a block beside one.
+                spans.push(Span::styled("┃", cell_style.remove_modifier(Modifier::REVERSED).patch(view.theme.divider())));
+            } else {
+                spans.push(Span::styled(cell.clone(), cell_style));
+            }
+
+            if let Some((next, _)) = shown.get(position + 1) {
+                for _ in 0..crate::layout::gap_between(*column, *next) {
+                    spans.push(Span::styled(" ", row));
+                }
             }
         }
     Line::from(spans)
 }
 
-pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> String {
-    let spinning_size = if view.measuring.is_empty() {
-        "size".to_owned()
+pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> Line<'static> {
+    // The captions are laid out independently of the cells beneath them.
+    //
+    // That is what lets a tick column be one column wide. Sized to hold their
+    // own captions, `cp`, `def` and `force` spent nine columns of every row
+    // carrying three words -- for three ticks. Here a caption is centred over
+    // its column, leans right into whatever room the column after it is not
+    // using, and falls back to a short form when leaning is not enough.
+    //
+    // The one rule that keeps a caption honest: it must still overlap the column
+    // it names. A caption pushed clear of its own cells is a label on the wrong
+    // data, so rather than let that happen the caption before it gives up a few
+    // characters.
+    //
+    // The scan spinner rides the size caption, because sizes are what a scan is
+    // filling in. One in the header rather than one per row: the scan is per
+    // file, the column is what it produces, and a spinner beside fifty rows is
+    // one fact fifty times.
+    let spinner = if view.measuring.is_empty() {
+        String::new()
     } else {
-        format!("size {}", super::spinner_frame(view.elapsed_ms))
+        format!(" {}", super::spinner_frame(view.elapsed_ms))
     };
 
-    let header: Vec<String> = shown
-        .iter()
-        .map(|(column, width)| {
-            let title = match column {
-                Column::Grip => "",
-                Column::Copy => "cp",
-                Column::Glyph => "",
-                Column::Kind => "type",
-                Column::Codec => "codec",
-                Column::Language => "lang",
-                Column::Default => "def",
-                Column::Forced => "force",
-                Column::Enabled => "enabled",
-                Column::Detail => "detail",
-                // "tag" rather than "#": a bare hash over a bare number is a
-                // puzzle, and three columns is all a count needs until one
-                // track carries a thousand tags.
-                Column::Tags => "tag",
-                // The spinner rides the size caption, because sizes are what a
-                // scan is filling in. One in the header rather than one per
-                // row: the scan is per file, the column is what it produces,
-                // and a spinner beside fifty rows is one fact fifty times.
-                Column::Size => spinning_size.as_str(),
-                Column::Name => "name",
-            };
-            fit(title, *width as usize)
-        })
-        .collect();
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut at = 0usize;
 
-    header.join(" ")
+    for (index, position, caption) in caption_row(shown, &spinner) {
+        if position > at {
+            spans.push(Span::styled(" ".repeat(position - at), view.theme.heading()));
+        }
+
+        // Bold only over a column the cursor can stop on. The captions are the
+        // one place the whole set of columns is visible at once, so the weight
+        // is doing what it does nowhere else: saying which of them are things
+        // you can change rather than things the file says.
+        let style = if shown[index].0.is_editable() {
+            view.theme.heading()
+        } else {
+            view.theme.heading().remove_modifier(Modifier::BOLD)
+        };
+
+        at = position + caption.chars().count();
+        spans.push(Span::styled(caption, style));
+    }
+
+    Line::from(spans)
+}
+
+/// Every caption and the column it starts at, in display order.
+pub(super) fn caption_row(shown: &[(Column, u16)], spinner: &str) -> Vec<(usize, usize, String)> {
+    let text = |index: usize, short: &[bool]| {
+        let (column, _) = shown[index];
+        let (long, brief) = column.caption();
+        let mut text = if short[index] { brief } else { long }.to_owned();
+        if column == Column::Size {
+            text.push_str(spinner);
+        }
+        text
+    };
+
+    let mut short = vec![false; shown.len()];
+
+    // Each pass shortens exactly one caption, and a caption is only shortened
+    // once, so this cannot run longer than there are captions.
+    for _ in 0..=shown.len() {
+        match place(shown, &short, &text) {
+            Ok(placed) => return placed,
+            Err(blocked) => {
+                // Whoever is in our way gives up characters first, and of those
+                // the one least entitled to the room: the caption hanging
+                // furthest past its own cell. "force" is five characters over a
+                // three-column toggle and "lang" is four over three, so force
+                // pays -- which is also the answer that keeps the most words,
+                // since it frees room for everything between it and here.
+                let earlier = (0..blocked)
+                    .filter(|&index| !short[index] && !text(index, &short).is_empty())
+                    .max_by_key(|&index| {
+                        let (long, brief) = shown[index].0.caption();
+                        let overhang = long.chars().count().saturating_sub(shown[index].1 as usize);
+
+                        (overhang, long.chars().count() - brief.chars().count(), index)
+                    });
+
+                match earlier {
+                    Some(index) => short[index] = true,
+                    None if !short[blocked] => short[blocked] = true,
+                    None => break,
+                }
+            },
+        }
+    }
+
+    // Everything is as short as it goes and something still does not fit. Drop
+    // the captions that cannot be placed rather than place them over the wrong
+    // column: a header with a gap in it is honest, and one that lies is not.
+    loop {
+        match place(shown, &short, &text) {
+            Ok(placed) => return placed,
+            Err(blocked) => short[blocked] = true,
+        }
+    }
+}
+
+/// Lays the captions out, or reports the index of the first one that could not
+/// be placed over its own column.
+fn place(shown: &[(Column, u16)], short: &[bool], text: &impl Fn(usize, &[bool]) -> String) -> Result<Vec<(usize, usize, String)>, usize> {
+    let starts = crate::layout::starts_of(shown);
+    let leans = leans_of(shown, short, text, &starts);
+
+    let mut placed = Vec::new();
+    let mut at = 0usize;
+
+    for (index, (_, width)) in shown.iter().enumerate() {
+        let caption = text(index, short);
+        if caption.is_empty() {
+            continue;
+        }
+
+        let start = starts[index] as usize;
+        let width = *width as usize;
+        let length = caption.chars().count();
+
+        // Leant left so that the caption sits over the middle of what it names,
+        // rather than starting at its left edge and hanging off the right. For a
+        // run of flush columns that is the run as a whole: "def force" is nine
+        // characters over six columns of cells, and centring the pair is what
+        // makes "def" bite one column into the space before it instead of
+        // pushing "force" one past its own cell.
+        let position = (start as i32 - leans[index]).max(at as i32).max(0) as usize;
+
+        // Past the column's last cell is past the point of naming it.
+        if position > start + width.saturating_sub(1) {
+            return Err(index);
+        }
+
+        at = position + length + 1;
+        placed.push((index, position, caption));
+    }
+
+    Ok(placed)
 }
 
 pub(super) fn tick(on: bool) -> String {
     if on { "✓".to_owned() } else { String::new() }
+}
+
+/// How far left each caption leans, so that its run is centred over the cells
+/// the run describes.
+///
+/// A run is one column, unless the columns are flush against each other -- the
+/// toggles are -- in which case the whole run of captions is centred over the
+/// whole run of cells and only the first one needs telling where to start.
+fn leans_of(shown: &[(Column, u16)], short: &[bool], text: &impl Fn(usize, &[bool]) -> String, starts: &[u16]) -> Vec<i32> {
+    let mut leans: Vec<i32> = vec![0; shown.len()];
+    let mut group = 0;
+
+    while group < shown.len() {
+        let mut end = group + 1;
+        while end < shown.len() && crate::layout::gap_between(shown[end - 1].0, shown[end].0) == 0 {
+            end += 1;
+        }
+
+        let captions: Vec<String> = (group..end).map(|index| text(index, short)).filter(|caption| !caption.is_empty()).collect();
+        let run = captions.iter().map(|caption| caption.chars().count()).sum::<usize>() + captions.len().saturating_sub(1);
+        let cells = (starts[end - 1] + shown[end - 1].1 - starts[group]) as usize;
+
+        if let Some(first) = (group..end).find(|index| !text(*index, short).is_empty()) {
+            leans[first] = (run.saturating_sub(cells) / 2) as i32;
+        }
+
+        for index in group..end {
+            leans[index] += shown[index].0.caption_lean();
+        }
+
+        group = end;
+    }
+
+    leans
+}
+
+/// The screen column a centred cell's value lands in.
+///
+/// The stacked tags table draws its own rows but shares the copy tick with the
+/// table above, and the two have to agree about where that tick is. Derived
+/// from the columns rather than written down twice.
+pub(super) fn centre_of(shown: &[(Column, u16)], wanted: Column) -> Option<usize> {
+    let index = shown.iter().position(|(column, _)| *column == wanted)?;
+
+    Some(crate::layout::starts_of(shown)[index] as usize + (shown[index].1 as usize).saturating_sub(1) / 2)
+}
+
+/// Puts a value in the middle of its cell, so that the highlight the cursor
+/// draws has the value at its centre rather than against one edge.
+fn centred(value: &str, width: usize) -> String {
+    let length = value.chars().count();
+    if length >= width {
+        return fit(value, width);
+    }
+
+    let left = (width - length) / 2;
+    fit(&format!("{}{value}", " ".repeat(left)), width)
+}
+
+/// A set flag names itself; a clear one says nothing at all.
+///
+/// Not a lowercase letter for the clear case: a column of `d`s and `D`s makes
+/// the reader compare shapes to find the one row that differs, where a column
+/// that is empty except where it matters makes it the only thing there.
+fn flag(letter: char, on: bool) -> String {
+    if on { letter.to_string() } else { String::new() }
 }
 
 mod stacked;
@@ -289,9 +479,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     // One colour, whichever style is in force: an underline takes the colour of
     // the text it sits under, so a header in two colours gives a line in two
-    // colours. The editable/read-only distinction is carried by the cells,
-    // where it is greyed -- saying it in the header too was a second copy of
-    // the same signal.
+    // colours. The editable captions are told apart by weight instead, which
+    // leaves the colour -- and so the underline -- uniform.
     lines.extend(super::header_lines(view.layout.tracks_header, view.theme, header, body.width));
 
     for (index, row) in listed.iter().copied().enumerate().skip(offset).take(rows) {

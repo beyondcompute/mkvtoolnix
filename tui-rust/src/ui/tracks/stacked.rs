@@ -28,9 +28,16 @@ const ABOUT_WIDTH: usize = 18;
 /// Width of the column saying what kind of tags row this is.
 const KIND_WIDTH: usize = 7;
 
-/// Which column the keep-or-drop-all tick sits in, in both the captions and the
-/// rows under them. One number, so the two cannot disagree about where it is.
-const TICK_AT: usize = 2;
+/// Where the keep-or-drop-all tick sits, when the table above has no copy
+/// column to line up with.
+const TICK_FALLBACK: usize = 2;
+
+/// Lined up with the copy tick of the table above, whose column it is toggling
+/// a whole table's worth of. Derived rather than written down, so widening that
+/// column does not leave this one behind.
+fn tick_at(view: &View, width: u16) -> usize {
+    super::centre_of(&view.layout.columns_for(width), crate::layout::Column::Copy).unwrap_or(TICK_FALLBACK)
+}
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Tracks;
@@ -63,7 +70,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let scrolled_past = offset > captions_index;
 
     let header = if scrolled_past {
-        tags_captions(body.width, &tags, view)
+        // The tags table's captions are one span: its columns are its own, and
+        // every row under them is the same one bit.
+        Line::from(Span::styled(tags_captions(body.width, &tags, view), view.theme.heading()))
     } else {
         track_captions(&shown, view)
     };
@@ -109,7 +118,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 // them.
                 let text = fit(&tags_captions(body.width, &tags, view), body.width as usize);
                 let characters: Vec<char> = text.chars().collect();
-                let cut = TICK_AT.min(characters.len());
+                let cut = tick_at(view, body.width).min(characters.len());
 
                 Line::from(vec![
                     Span::styled(characters[..cut].iter().collect::<String>(), style),
@@ -159,7 +168,7 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
     let _ = view;
     let about = fit("for track", ABOUT_WIDTH);
     let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + 14);
-    format!("{}{all}   {}{}{}{:>3} {}", " ".repeat(TICK_AT), fit("", 2), fit("type", KIND_WIDTH), about, "qty", fit("values", rest))
+    format!("{}{all}   {}{}{}{:>3} {}", " ".repeat(tick_at(view, width)), fit("", 2), fit("type", KIND_WIDTH), about, "qty", fit("values", rest))
 }
 
 /// One tags row: the track it belongs to, how many it carries, and what they
@@ -217,7 +226,7 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         // the captions that replace the track table's when they stick -- one
         // place left of the columns above them.
         Span::styled(
-            format!("{}{}   ", " ".repeat(TICK_AT), fit(&tick(tags_row.copy), 1)),
+            format!("{}{}   ", " ".repeat(tick_at(view, width)), fit(&tick(tags_row.copy), 1)),
             style.add_modifier(Modifier::BOLD),
         ),
         Span::styled("⌗ ", style.patch(ratatui::style::Style::default().fg(colour_for_kind("tags")))),
@@ -260,6 +269,6 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
 }
 
 /// The track table's captions, unchanged from the ordinary path.
-fn track_captions(shown: &[(crate::layout::Column, u16)], view: &View) -> String {
+fn track_captions(shown: &[(crate::layout::Column, u16)], view: &View) -> Line<'static> {
     super::captions(shown, view)
 }

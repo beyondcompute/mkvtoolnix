@@ -90,13 +90,15 @@ fn row_in(body: Rect, y: u16, header: u16, offset: usize) -> Option<usize> {
 /// single space between cells -- and a pointer resting in one of those spaces is
 /// in no column, rather than in whichever neighbour the arithmetic rounds to.
 fn column_in(layout: &Layout, body: Rect, x: u16) -> Option<Column> {
-    let mut left = body.x;
+    let shown = layout.columns_for(body.width);
 
-    for (column, width) in layout.columns_for(body.width) {
+    for (index, start) in crate::layout::starts_of(&shown).into_iter().enumerate() {
+        let (column, width) = shown[index];
+        let left = body.x + start;
+
         if x >= left && x < left + width {
             return Some(column);
         }
-        left += width + 1;
     }
 
     None
@@ -246,13 +248,18 @@ mod tests {
             prop_assume!(body.width > 0);
 
             let mut expected: Vec<Option<Column>> = Vec::new();
-            for (column, cells) in layout.columns_for(body.width) {
+            let shown = layout.columns_for(body.width);
+            for (index, (column, cells)) in shown.iter().copied().enumerate() {
                 for _ in 0..cells {
                     expected.push(Some(column));
                 }
                 // The space the renderer joins cells with belongs to no column:
-                // a pointer resting in it has not picked a neighbour.
-                expected.push(None);
+                // a pointer resting in it has not picked a neighbour. Toggles
+                // are drawn flush and have no such space.
+                let after = shown.get(index + 1).map_or(1, |(next, _)| crate::layout::gap_between(column, *next));
+                for _ in 0..after {
+                    expected.push(None);
+                }
             }
 
             let seen: Vec<Option<Column>> =
@@ -435,19 +442,24 @@ mod tests {
 
         // Walked against the same widths, cell by cell: every column's first and
         // last screen column belong to it, and the space after it does not.
-        let mut left = body.x;
-        for (column, width) in shown {
+        let starts = crate::layout::starts_of(&shown);
+        for (index, (column, width)) in shown.iter().copied().enumerate() {
+            let left = body.x + starts[index];
             assert_eq!(hit(&layout, area(), Offsets::default(), left, body.y + 3).and_then(|hit| hit.column), Some(column));
             assert_eq!(
                 hit(&layout, area(), Offsets::default(), left + width - 1, body.y + 3).and_then(|hit| hit.column),
                 Some(column)
             );
-            assert_eq!(
-                hit(&layout, area(), Offsets::default(), left + width, body.y + 3).and_then(|hit| hit.column),
-                None,
-                "the gap after {column:?} belongs to no column"
-            );
-            left += width + 1;
+            // Only where there is a gap. Toggles are drawn flush against their
+            // neighbours, so the column after one of those is the next column
+            // rather than a blank.
+            if shown.get(index + 1).is_none_or(|(next, _)| crate::layout::gap_between(column, *next) > 0) {
+                assert_eq!(
+                    hit(&layout, area(), Offsets::default(), left + width, body.y + 3).and_then(|hit| hit.column),
+                    None,
+                    "the gap after {column:?} belongs to no column"
+                );
+            }
         }
     }
 }
