@@ -206,7 +206,7 @@ impl Default for Columns {
             // and lean into whatever room the column after them is not using.
             // See `captions` in ui/tracks.rs.
             grip: 1, copy: 3, glyph: 1, kind: 8, codec: 14, language: 4,
-            default_flag: 4, forced_flag: 4, enabled_flag: 3,
+            default_flag: 3, forced_flag: 3, enabled_flag: 3,
             detail: 16, tags: 2, size: 8, name: 0,
         }
     }
@@ -262,7 +262,12 @@ impl Column {
             Self::Codec => ("codec", "cdc"),
             Self::Language => ("lang", "lg"),
             Self::Default => ("def", "d"),
-            Self::Forced => ("force", "frc"),
+            // "frc", not "force". The cell is three columns wide -- one mark,
+            // with a blank each side -- and a five-letter caption over it either
+            // hangs off the end or shoves the caption after it off its own
+            // column. Three letters sit exactly over three columns, and the
+            // header lines up with the table under it.
+            Self::Forced => ("frc", "f"),
             Self::Enabled => ("enabled", "en"),
             Self::Detail => ("detail", "det"),
             Self::Tags => ("tags", "tag"),
@@ -284,7 +289,13 @@ impl Column {
     /// nothing to gain and its caption would sit over the column before it.
     pub fn caption_lean(self) -> i32 {
         match self {
-            Self::Default | Self::Forced | Self::Language | Self::Tags => 1,
+            // The tag count, whose caption is twice the width of its column.
+            //
+            // And the first of the flags, which leans into the slack the codec
+            // caption leaves: "def" over the middle of its cell reads as far
+            // from the tick under it as "frc" does from its own, and the pair
+            // only looks like a pair when both are read the same way.
+            Self::Tags | Self::Default => 1,
             _ => 0,
         }
     }

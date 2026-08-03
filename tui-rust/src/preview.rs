@@ -1571,16 +1571,14 @@ mod tests {
         // Each flag keeps a caption of its own. They are allowed to shorten --
         // "force" over three columns pushes the language caption off its cell --
         // but they are not merged into one word covering both.
-        assert!(text.contains("def frc") || text.contains("def force"), "each flag keeps its own caption:\n{text}");
+        assert!(text.contains("def frc"), "each flag keeps its own caption:\n{text}");
 
         let row = |name: &str| text.lines().find(|line| line.contains(name)).unwrap_or_else(|| panic!("a {name} row:\n{text}")).to_owned();
 
         assert!(row("Surround").contains(" ✓ "), "copy is a tick with a blank each side:\n{text}");
         // The bar takes the cell's last column, so a flag reads " D┃".
-        assert!(row("Surround").contains(" D ┃"), "a default track says so:\n{text}");
-        // A column wider than the one before it, so the mark sits in its middle
-        // with a blank each side of it.
-        assert!(row("Forced").contains(" F ┃"), "a forced track says so:\n{text}");
+        assert!(row("Surround").contains(" D┃"), "a default track says so:\n{text}");
+        assert!(row("Forced").contains(" F┃"), "a forced track says so:\n{text}");
         assert!(!row("Stereo").contains('D'), "a track that is neither says nothing:\n{text}");
     }
 
