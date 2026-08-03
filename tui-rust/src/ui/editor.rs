@@ -330,6 +330,18 @@ pub fn lines_for(
             // because it has one column and mkvtoolnix does the same; this pane
             // has room for the right word, and "Codec: 12 entries" reads as a
             // codec named "12 entries".
+            // Above the codec, because it is the one line here that someone
+            // wrote: a name is what tells two tracks of the same type and codec
+            // apart, and the codec is what they have in common.
+            //
+            // It is in the table too, in the column that takes whatever width is
+            // left after every other has had its share -- a dozen characters of
+            // a forty-character name, on a narrow terminal. Here it has the
+            // pane's width and wraps rather than eliding.
+            if let Some(name) = track.stream().map(|stream| stream.name()).filter(|name| !name.is_empty()) {
+                fact(&mut lines, "Name", name);
+            }
+
             match track.entries() {
                 Some(count) => fact(&mut lines, "Entries", &count.to_string()),
                 None => fact(&mut lines, "Codec", &track.codec_display()),

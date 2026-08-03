@@ -1211,6 +1211,49 @@ mod tests {
     }
 
     #[test]
+    fn the_pane_says_the_name_too() {
+        // It is in the table as well, in the column that takes whatever width is
+        // left after every other column has had its share -- which on a narrow
+        // terminal is a dozen characters of a name that is forty long. Here it
+        // has the pane's width and wraps rather than eliding.
+        let state = sample_state();
+        let layout = Layout::default();
+
+        let named = state.tracks.iter().position(|track| track.stream().is_some_and(|stream| stream.name() == "Surround")).expect("a named track");
+        let buffer = render_scrolled(&state, &layout, 120, 30, row_of(&state, named, &layout), 0);
+
+        // From the pane's border rather than one in from it: the labels start at
+        // the first column inside it.
+        let pane_left = properties_pane_left(&buffer).saturating_sub(1);
+        let text: Vec<String> = (0..buffer.area.height)
+            .map(|y| (pane_left..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+            .collect();
+
+        let line = text.iter().find(|line| line.contains("Name")).unwrap_or_else(|| panic!("a name row:\n{}", text.join("\n")));
+        assert!(line.contains("Surround"), "with the name beside it: {line}");
+
+        // And nothing for a track that has none: a label against a blank is a
+        // row saying only that there was nothing to say.
+        let unnamed = state.tracks.iter().position(|track| track.stream().is_some_and(|stream| stream.name().is_empty())).expect("an unnamed track");
+        let buffer = render_scrolled(&state, &layout, 120, 30, row_of(&state, unnamed, &layout), 0);
+
+        let text: Vec<String> = (0..buffer.area.height)
+            .map(|y| (pane_left..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+            .collect();
+        assert!(!text.iter().any(|line| line.contains("Name")), "no name, no row:\n{}", text.join("\n"));
+
+        // And it comes before the codec: a name is what tells two tracks of the
+        // same type and codec apart, and the codec is what they have in common.
+        let buffer = render_scrolled(&state, &layout, 120, 30, row_of(&state, named, &layout), 0);
+        let text: Vec<String> = (0..buffer.area.height)
+            .map(|y| (pane_left..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+            .collect();
+
+        let at = |needle: &str| text.iter().position(|line| line.contains(needle)).unwrap_or_else(|| panic!("a {needle} row"));
+        assert!(at("Name") < at("Codec"), "the name comes first:\n{}", text.join("\n"));
+    }
+
+    #[test]
     fn a_row_with_nothing_to_edit_wears_no_lane() {
         // The lane says "you can act here". A chapters row can be kept or
         // dropped and nothing else -- no language, no name, no flags -- so
