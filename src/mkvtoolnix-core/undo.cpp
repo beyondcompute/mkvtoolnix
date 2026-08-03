@@ -46,6 +46,13 @@ Arrangement::of(Merge::MuxConfig const &config) {
     arrangement.appendedTo[track]     = track->m_appendedTo;
     arrangement.appendedTracks[track] = track->m_appendedTracks;
     arrangement.muxThis[track]        = track->m_muxThis;
+    arrangement.properties[track]     = Properties{
+      track->m_name, track->m_tags, track->m_delay, track->m_stretchBy, track->m_defaultDuration, track->m_characterSet,
+      track->m_language, track->m_compression,
+      track->m_defaultTrackFlag, track->m_hearingImpairedFlag, track->m_visualImpairedFlag,
+      track->m_textDescriptionsFlag, track->m_originalFlag, track->m_commentaryFlag,
+      track->m_forcedTrackFlag, track->m_trackEnabledFlag,
+    };
   }
 
   return arrangement;
@@ -64,6 +71,28 @@ Arrangement::restore(Merge::MuxConfig &config)
 
   for (auto it = muxThis.begin(); it != muxThis.end(); ++it)
     it.key()->m_muxThis = it.value();
+
+  for (auto it = properties.begin(); it != properties.end(); ++it) {
+    auto &track = *it.key();
+    auto const &was = it.value();
+
+    track.m_name                 = was.name;
+    track.m_tags                 = was.tags;
+    track.m_delay                = was.delay;
+    track.m_stretchBy            = was.stretchBy;
+    track.m_defaultDuration      = was.defaultDuration;
+    track.m_characterSet         = was.characterSet;
+    track.m_language             = was.language;
+    track.m_compression          = was.compression;
+    track.m_defaultTrackFlag     = was.defaultTrack;
+    track.m_hearingImpairedFlag  = was.hearingImpaired;
+    track.m_visualImpairedFlag   = was.visualImpaired;
+    track.m_textDescriptionsFlag = was.textDescriptions;
+    track.m_originalFlag         = was.original;
+    track.m_commentaryFlag       = was.commentary;
+    track.m_forcedTrackFlag      = was.forced;
+    track.m_trackEnabledFlag     = was.enabled;
+  }
 }
 
 bool
@@ -72,7 +101,29 @@ Arrangement::operator==(Arrangement const &other)
   return (order == other.order)
       && (appendedTo == other.appendedTo)
       && (appendedTracks == other.appendedTracks)
-      && (muxThis == other.muxThis);
+      && (muxThis == other.muxThis)
+      && (properties == other.properties);
+}
+
+bool
+Arrangement::Properties::operator==(Properties const &other)
+  const {
+  return (name == other.name)
+      && (tags == other.tags)
+      && (delay == other.delay)
+      && (stretchBy == other.stretchBy)
+      && (defaultDuration == other.defaultDuration)
+      && (characterSet == other.characterSet)
+      && (language == other.language)
+      && (compression == other.compression)
+      && (defaultTrack == other.defaultTrack)
+      && (hearingImpaired == other.hearingImpaired)
+      && (visualImpaired == other.visualImpaired)
+      && (textDescriptions == other.textDescriptions)
+      && (original == other.original)
+      && (commentary == other.commentary)
+      && (forced == other.forced)
+      && (enabled == other.enabled);
 }
 
 void

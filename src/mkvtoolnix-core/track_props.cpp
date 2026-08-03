@@ -84,11 +84,18 @@ namespace {
 
 // Returns the value actually stored, which is not always the value asked for --
 // a language is normalised on the way in, so "ger" comes back as "de".
+//
+// `write` is what makes a bad value cost nothing. Every branch validates before
+// it assigns, so the same call answers "would this work" and "do it" -- which is
+// what lets setTrackProperties check the whole request against every track
+// before touching any of them. Two functions, one checking and one writing,
+// would be two lists of setters to keep in step.
 std::optional<QJsonValue>
 applyOne(Merge::Track &track,
          TrackProperty const &property,
          QJsonValue const &value,
-         QString &error) {
+         QString &error,
+         bool write) {
   auto const key = property.key;
 
   if (property.kind == PropKind::Language) {
@@ -99,8 +106,10 @@ applyOne(Merge::Track &track,
       return {};
     }
 
-    track.m_language = parsed;
-    return QJsonValue{Q(track.m_language.format())};
+    if (write)
+      track.m_language = parsed;
+
+    return QJsonValue{Q(parsed.format())};
   }
 
   if (property.kind == PropKind::Enum) {
@@ -112,9 +121,10 @@ applyOne(Merge::Track &track,
     }
 
     if (key == Q("compression")) {
-      track.m_compression = choice == Q("none") ? Merge::TrackCompression::None
-                          : choice == Q("zlib") ? Merge::TrackCompression::Zlib
-                          :                       Merge::TrackCompression::Default;
+      if (write)
+        track.m_compression = choice == Q("none") ? Merge::TrackCompression::None
+                            : choice == Q("zlib") ? Merge::TrackCompression::Zlib
+                            :                       Merge::TrackCompression::Default;
       return QJsonValue{choice};
     }
   }
@@ -122,14 +132,14 @@ applyOne(Merge::Track &track,
   if (property.kind == PropKind::Bool) {
     auto on = value.toBool();
 
-    if      (key == Q("default"))          track.m_defaultTrackFlag     = on;
-    else if (key == Q("hearingImpaired"))  track.m_hearingImpairedFlag  = on;
-    else if (key == Q("visualImpaired"))   track.m_visualImpairedFlag   = on;
-    else if (key == Q("textDescriptions")) track.m_textDescriptionsFlag = on;
-    else if (key == Q("original"))         track.m_originalFlag         = on;
-    else if (key == Q("commentary"))       track.m_commentaryFlag       = on;
-    else if (key == Q("forced"))           setUnsignedFlag(track.m_forcedTrackFlag,  on);
-    else if (key == Q("enabled"))          setUnsignedFlag(track.m_trackEnabledFlag, on);
+    if      (key == Q("default"))          { if (write) track.m_defaultTrackFlag     = on; }
+    else if (key == Q("hearingImpaired"))  { if (write) track.m_hearingImpairedFlag  = on; }
+    else if (key == Q("visualImpaired"))   { if (write) track.m_visualImpairedFlag   = on; }
+    else if (key == Q("textDescriptions")) { if (write) track.m_textDescriptionsFlag = on; }
+    else if (key == Q("original"))         { if (write) track.m_originalFlag         = on; }
+    else if (key == Q("commentary"))       { if (write) track.m_commentaryFlag       = on; }
+    else if (key == Q("forced"))           { if (write) setUnsignedFlag(track.m_forcedTrackFlag,  on); }
+    else if (key == Q("enabled"))          { if (write) setUnsignedFlag(track.m_trackEnabledFlag, on); }
     else {
       error = Q("no setter for %1").arg(key);
       return {};
@@ -140,12 +150,12 @@ applyOne(Merge::Track &track,
 
   auto text = value.toString();
 
-  if      (key == Q("name"))            track.m_name            = text;
-  else if (key == Q("tags"))            track.m_tags            = text;
-  else if (key == Q("characterSet"))    track.m_characterSet    = text;
-  else if (key == Q("delay"))           track.m_delay           = text;
-  else if (key == Q("stretchBy"))       track.m_stretchBy       = text;
-  else if (key == Q("defaultDuration")) track.m_defaultDuration = text;
+  if      (key == Q("name"))            { if (write) track.m_name            = text; }
+  else if (key == Q("tags"))            { if (write) track.m_tags            = text; }
+  else if (key == Q("characterSet"))    { if (write) track.m_characterSet    = text; }
+  else if (key == Q("delay"))           { if (write) track.m_delay           = text; }
+  else if (key == Q("stretchBy"))       { if (write) track.m_stretchBy       = text; }
+  else if (key == Q("defaultDuration")) { if (write) track.m_defaultDuration = text; }
   else {
     error = Q("no setter for %1").arg(key);
     return {};
@@ -174,6 +184,16 @@ setTrackProperties(QList<Merge::Track *> const &tracks,
       return result;
     }
 
+  // Twice over the same pairs: once asking, once doing. A value that cannot be
+  // stored -- a language tag that does not parse -- must cost nothing, and
+  // failing partway through the second loop would leave the earlier keys, and
+  // the earlier tracks, already written.
+  //
+  // The check that used to be here was the *key* check above, which is not the
+  // same thing: an unknown key was rejected outright while a known key with an
+  // unusable value was not. QJsonObject::keys() is sorted, so whether that
+  // showed depended on the alphabet.
+  for (auto write : { false, true })
   for (auto track : tracks) {
     TrackOutcome outcome;
     outcome.track = track;
@@ -195,10 +215,11 @@ setTrackProperties(QList<Merge::Track *> const &tracks,
       }
 
       QString error;
-      auto applied = applyOne(*track, *property, props[key], error);
+      auto applied = applyOne(*track, *property, props[key], error, write);
 
       if (!applied) {
         result.error = error;
+        result.outcomes.clear();
         return result;
       }
 
@@ -212,7 +233,8 @@ setTrackProperties(QList<Merge::Track *> const &tracks,
                             : typeMismatched ? Q("type-mismatch")
                             :                  Q("nothing-applicable");
 
-    result.outcomes << outcome;
+    if (write)
+      result.outcomes << outcome;
   }
 
   return result;

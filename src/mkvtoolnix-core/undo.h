@@ -16,6 +16,12 @@
      * m_appendedTo, when a track migrates from one parent to another
        (track_mover.cpp:125-138)
      * m_muxThis, which cascades to appended tracks (tab_policy.cpp:229)
+     * every property merge.setTrack can set (track_props.cpp:35-53)
+
+   The last is recorded whole rather than property by property. Sixteen fields
+   are cheap to copy and the alternative is a list that has to be extended in
+   step with the schema -- and would be, silently and wrongly, the first time
+   someone added a property and did not think about undo.
 
    Anything that adds or removes objects is out of scope and clears the stack.
    An undo record holds raw pointers; a record naming an object that has been
@@ -41,6 +47,19 @@ struct Arrangement {
   QHash<Merge::Track *, Merge::Track *> appendedTo;
   QHash<Merge::Track *, QList<Merge::Track *>> appendedTracks;
   QHash<Merge::Track *, bool> muxThis;
+
+  /// Everything merge.setTrack writes, per track, in one lump.
+  struct Properties {
+    QString name, tags, delay, stretchBy, defaultDuration, characterSet;
+    mtx::bcp47::language_c language;
+    Merge::TrackCompression compression{};
+    bool defaultTrack{}, hearingImpaired{}, visualImpaired{}, textDescriptions{}, original{}, commentary{};
+    unsigned int forced{}, enabled{};
+
+    bool operator==(Properties const &other) const;
+  };
+
+  QHash<Merge::Track *, Properties> properties;
 
   static Arrangement of(Merge::MuxConfig const &config);
   void restore(Merge::MuxConfig &config) const;

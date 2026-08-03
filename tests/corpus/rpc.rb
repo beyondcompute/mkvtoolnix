@@ -578,6 +578,23 @@ scenario "setTrack refuses a malformed request outright" do |c, tmp_dir|
   reply = c.call("merge.setTrack", "tracks" => [ "t999" ], "props" => { "name" => "x" })
   expect(reply["error"]["code"] == -32001, "an unknown track must be UnknownObject")
 
+  # A good value alongside a bad one, ordered so the good one is written first.
+  # Keys are applied in sorted order, so "default" comes before "language": the
+  # check that catches a bad tag used to run mid-write, and left the flag
+  # flipped on a request it then refused. Ordering it the other way round --
+  # "language" before "name" -- passes either way, which is why the test that
+  # was here proved nothing.
+  flipped = !state["tracks"].first["default"]
+  reply = c.call("merge.setTrack",
+                 "tracks" => [ id ],
+                 "props"  => { "default" => flipped, "language" => "not-a-language-!!" })
+  expect(reply["error"], "a bad value must refuse the whole request")
+  expect(c.result("merge.state")["tracks"].first["default"] != flipped,
+         "and the key sorted before it must not have been written")
+
+  reply = c.call("merge.setTrack", "tracks" => [ id ], "props" => { "compression" => "nonsense-codec" })
+  expect(reply["error"], "an invalid enum choice must be refused")
+
   # None of that should have changed anything.
   expect(c.result("merge.state") == state, "a refused setTrack must leave the configuration alone")
 end
@@ -894,6 +911,40 @@ scenario "a file we cannot ask says nothing rather than crying wolf" do |c, tmp_
   expect(!live.key?("declaredSize"), "and there is no declared size to report")
 end
 
+scenario "the language vocabulary is searched, not shipped" do |c, _tmp_dir|
+  # 8,783 of them: half a megabyte of JSON at startup to serve the session that
+  # opens a picker. So the query goes down and a page comes back.
+  common = c.result("prefs.languages", "query" => "")["languages"]
+  expect(!common.empty?, "an empty query should still offer something to start from")
+  expect(common.all? { |l| l["common"] }, "and it should be the shortlist, got #{common.map { |l| l['tag'] }.inspect}")
+
+  # Matched on the name...
+  found = c.result("prefs.languages", "query" => "japan")["languages"]
+  expect(found.any? { |l| l["tag"] == "ja" }, "japan should find Japanese, got #{found.map { |l| l['tag'] }.inspect}")
+
+  # ...and on the code someone already knows, including the three-letter form
+  # that is not what gets stored.
+  found = c.result("prefs.languages", "query" => "jpn")["languages"]
+  expect(found.any? { |l| l["tag"] == "ja" }, "jpn should find it too, got #{found.map { |l| l['tag'] }.inspect}")
+
+  # The tag offered is the tag that would be stored. Offering "ger" and having
+  # the configuration answer "de" would make the picker a liar.
+  # Matched by name, so "German" finds several -- Colonia Tovar German among
+  # them. The one actually called German is the one that must not be offered as
+  # "ger".
+  page   = c.result("prefs.languages", "query" => "german", "limit" => 200)["languages"]
+  german = page.find { |l| l["name"] == "German" }
+  expect(german && german["tag"] == "de", "German should be offered as de, got #{german.inspect}")
+
+  # Capped, and the cap is honoured.
+  expect(c.result("prefs.languages", "query" => "a", "limit" => 5)["languages"].size <= 5, "the limit should hold")
+
+  # The shortlist comes first, so what you use is not below what you do not.
+  page = c.result("prefs.languages", "query" => "e")["languages"]
+  ordinary = page.index { |l| !l["common"] }
+  expect(ordinary.nil? || page[0...ordinary].all? { |l| l["common"] }, "common languages should lead")
+end
+
 scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
   # The whole point of inverses over snapshots: undo restores the state without
   # rebuilding the objects, so every id a front-end is holding still names the
@@ -972,6 +1023,32 @@ scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
   expect(c.result("merge.state")["tracks"].map { |t| t["id"] } == order, "back where it started")
   expect(c.result("merge.state")["undo"]["label"] != "reorder",
          "so it is not on the stack, got #{c.result('merge.state')['undo']['label'].inspect}")
+
+  # An edit through setTrack is undoable too. It writes fields rather than
+  # moving pointers, so the record has to cover them -- and covers all sixteen
+  # the schema can set, rather than a list to be extended in step with it.
+  first = c.result("merge.state")["tracks"].find { |t| %w{audio video subtitles}.include?(t["type"]) }
+  was   = { "name" => first["name"], "language" => first["language"], "default" => first["default"] }
+
+  c.result("merge.setTrack", "tracks" => [ first["id"] ],
+                             "props"  => { "name" => "Renamed", "language" => "ger", "default" => !was["default"] })
+
+  state = c.result("merge.state")
+  now   = state["tracks"].find { |t| t["id"] == first["id"] }
+  expect(now["name"] == "Renamed", "the name was set")
+  expect(now["language"] == "de", "and the language normalised, got #{now['language'].inspect}")
+  expect(state["undo"]["label"] == "edit", "labelled an edit, got #{state['undo']['label'].inspect}")
+
+  state = c.result("merge.undo")
+  back  = state["tracks"].find { |t| t["id"] == first["id"] }
+  expect(back["name"] == was["name"], "one undo restores the name, got #{back['name'].inspect}")
+  expect(back["language"] == was["language"], "and the language, got #{back['language'].inspect}")
+  expect(back["default"] == was["default"], "and the flag")
+  expect(back["id"] == first["id"], "with the id it had")
+
+  # An edit that sets what is already set is not an edit.
+  c.result("merge.setTrack", "tracks" => [ first["id"] ], "props" => { "name" => was["name"] })
+  expect(c.result("merge.state")["undo"]["label"] != "edit", "setting a field to what it already was costs no undo")
 
   # Anything that adds or removes objects ends the stack: its records name
   # objects by pointer, and those objects are gone.

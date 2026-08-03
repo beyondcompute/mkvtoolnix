@@ -29,6 +29,7 @@
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-core/global_props.h"
 #include "mkvtoolnix-core/job_queue.h"
+#include "mkvtoolnix-core/languages.h"
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/rpc.h"
 #include "mkvtoolnix-core/tab_policy.h"
@@ -396,7 +397,7 @@ Server::dispatch(QString const &method,
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -826,6 +827,16 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
+  if (method == Q("prefs.languages")) {
+    // Searched rather than listed: there are 8,783 of them, and half a megabyte
+    // of JSON at startup to serve the session that opens a picker is not a
+    // trade worth making. See languages.h.
+    auto limit = params.contains(Q("limit")) ? params[Q("limit")].toInt() : 40;
+
+    result[Q("languages")] = languagesMatching(params[Q("query")].toString(), std::max(1, limit));
+    return DispatchResult::ok(result);
+  }
+
   if (method == Q("merge.trackSchema")) {
     // The applicability rules, served rather than duplicated. A front-end
     // renders its editor from this and gets "cropping is video-only" right
@@ -876,10 +887,16 @@ Server::dispatch(QString const &method,
     if (tracks.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.setTrack needs tracks"));
 
+    auto before  = Arrangement::of(*m_session.config);
     auto outcome = setTrackProperties(tracks, params[Q("props")].toObject());
 
     if (!outcome.error.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, outcome.error);
+
+    // After the refusal, so a request that changed nothing leaves no step. The
+    // stack drops a no-op edit of its own accord, but a refused request never
+    // reaches it at all.
+    m_session.undo.record(Q("edit"), before, *m_session.config);
 
     // Reported per track, and as what was applied rather than what was asked.
     QJsonArray applied, skipped;
