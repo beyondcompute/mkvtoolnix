@@ -4,15 +4,15 @@
 │ commentary.eng.ac3                                                          AC-3          176 MB │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ Tracks (7 · 1 chapters · 2 tags) ────────────────────────────────────────────────────────────────┐
-│  cp    type     codec          lang def force detail           tag size     name                 │
+│  cp    type     codec          def force lang detail           size     tag name                 │
 │──────────────────────────────────────────────────────────────────────────────────────────────────│
-│⋮ ✓   ▣ video    AVC/H.264/MPE… und  ✓         1920x1080                                          ║
-│⋮ ✓   ▣   ↳video AVC/H.264/MPE… und            1920x1080                                          ║
-│⋮ ✓   ♪ audio    AC-3           en   ✓         5.1 48k              384 MB   Surround             ║
-│⋮ ✓   ♪ audio    AC-3           en             stereo 44.1k         96.0 MB  Stereo               ║
-│⋮     ♪ audio    AC-3           en             stereo 48k                    Director's commentary║
-│⋮ ✓   ¶ subs     SubRip/SRT     en                                                                ║
-│⋮ ✓   ¶ subs     SubRip/SRT     de       ✓                                   Forced               │
+│⋮ ✓   ▣ video    AVC/H.264/MPE… ✓         und  1920x1080                                          ║
+│⋮ ✓   ▣   ↳video AVC/H.264/MPE…           und  1920x1080                                          ║
+│⋮ ✓   ♪ audio    AC-3           ✓         en   5.1 48k          384 MB       Surround             ║
+│⋮ ✓   ♪ audio    AC-3                     en   stereo 44.1k     96.0 MB      Stereo               ║
+│⋮     ♪ audio    AC-3                     en   stereo 48k                    Director's commentary║
+│⋮ ✓   ¶ subs     SubRip/SRT               en                                                      ║
+│⋮ ✓   ¶ subs     SubRip/SRT         ✓     de                                 Forced               │
 │  ✓   § chapters 12 entries                    …01E01.part1.mkv                                   │
 └───────────────────────────────────────────────⌄⌄⌄⌄───────────────────────────────────────────────┘
  ↑↓ move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  ←→ details  space copy  q quit

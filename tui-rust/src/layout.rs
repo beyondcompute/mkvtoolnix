@@ -331,14 +331,18 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
         Column::Glyph,
         Column::Kind,
         Column::Codec,
-        Column::Language,
+        // Ahead of the language rather than after it. The flags are what you
+        // scan a list of tracks for -- which audio track is the default, which
+        // subtitles are forced -- and a language is what you read once you have
+        // found the row.
         Column::Default,
         Column::Forced,
+        Column::Language,
         Column::Detail,
-        // Beside size: both are facts about what the track weighs in the output,
-        // and both are read rather than edited.
-        Column::Tags,
         Column::Size,
+        // After the size: both say what a track weighs, and both are read
+        // rather than edited, so they sit together at the quiet end.
+        Column::Tags,
     ];
     let mut result: Vec<(Column, u16)> = order
         .iter()

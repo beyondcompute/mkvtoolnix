@@ -3,15 +3,15 @@
    + Show.S01E01.part2.mkv                                                     Matroska     1.80 GB
  commentary.eng.ac3                                                            AC-3          176 MB
  Tracks (7 · 1 chapters · 2 tags)                                      Properties
-  cp    type     codec          lang def force tag name               Type       ▣ video
+  cp    type     codec          def force lang tag name               Type       ▣ video
 ──────────────────────────────────────────────────────────────────────Codec        AVC/H.264/MPEG-
-⋮ ✓   ▣ video    AVC/H.264/MPE… und  ✓                                             4p10
-⋮ ✓   ▣   ↳video AVC/H.264/MPE… und                                   Source file  Show.S01…art1.mkv
-⋮ ✓   ♪ audio    AC-3           en   ✓             Surround           Resolution   1920x1080
-⋮ ✓   ♪ audio    AC-3           en                 Stereo
-⋮     ♪ audio    AC-3           en                 Director's comment…
-⋮ ✓   ¶ subs     SubRip/SRT     en
-⋮ ✓   ¶ subs     SubRip/SRT     de       ✓         Forced
+⋮ ✓   ▣ video    AVC/H.264/MPE… ✓         und                                      4p10
+⋮ ✓   ▣   ↳video AVC/H.264/MPE…           und                         Source file  Show.S01…art1.mkv
+⋮ ✓   ♪ audio    AC-3           ✓         en       Surround           Resolution   1920x1080
+⋮ ✓   ♪ audio    AC-3                     en       Stereo
+⋮     ♪ audio    AC-3                     en       Director's comment…
+⋮ ✓   ¶ subs     SubRip/SRT               en
+⋮ ✓   ¶ subs     SubRip/SRT         ✓     de       Forced
   ✓   § chapters 12 entries
   ✓     type   for track         qty values
   ✓   ⌗ global …1.part1.mkv · th…  3
