@@ -78,8 +78,24 @@ Arrangement::operator==(Arrangement const &other)
 void
 UndoStack::record(QString const &label,
                   Arrangement const &before,
-                  Merge::MuxConfig const &config) {
+                  Merge::MuxConfig const &config,
+                  bool continues) {
   auto after = Arrangement::of(config);
+
+  // Part of the gesture already recorded: keep where that gesture started and
+  // move its end, so the whole drag is one step. Guarded by the label as well,
+  // so a continuation cannot fold itself into an unrelated edit.
+  if (continues && !m_done.isEmpty() && (m_done.back().label == label)) {
+    m_done.back().after = after;
+
+    // Back where it started. Dragging a track down and up again is not an edit,
+    // and leaving the step would make undo a key that appears to do nothing.
+    if (m_done.back().after == m_done.back().before)
+      m_done.pop_back();
+
+    m_undone.clear();
+    return;
+  }
 
   // An edit that changed nothing is not an edit. Space on a track that is
   // already excluded, or up on the topmost track, should not cost an undo --

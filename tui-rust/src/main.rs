@@ -481,12 +481,21 @@ fn interactive(
     const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
     let mut watched_at = std::time::Instant::now();
 
+    // Whether the drag in progress has already moved something. The first move
+    // of a gesture starts an undo step and the rest join it; without this, the
+    // first would join whatever edit happened to be on the stack before.
+    let mut reordering = false;
+
     let outcome = loop {
         // Refitted every pass rather than once at startup: the narrow columns
         // are sized to the tracks on screen, and the tracks on screen change
         // when a file is added. One binding, so the renderer and the hit-testing
         // below cannot disagree about how wide anything is.
         let settings = base.fitted(&application.state);
+
+        // The gesture is over the moment the button is: a keyboard reorder after
+        // a drag is a new edit, not a continuation of it.
+        reordering &= pointer.is_dragging();
 
         // A hint is live when *any* action it labels is: "reorder" should not
         // grey out at the top of the list, where up is impossible but down is
@@ -675,8 +684,20 @@ fn interactive(
                 Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
                 Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
 
+                // A drag crosses one row at a time -- that is what makes the row
+                // move under the pointer -- so it is several calls by necessity.
+                // `continues` is what makes it one thing to undo: the core sees
+                // three identical calls and cannot tell a gesture from three
+                // keypresses, and the pointer is the only thing that can.
                 Request::MoveTracks { tracks, up } => client
-                    .call("merge.moveTracks", json!({ "tracks": tracks, "direction": if up { "up" } else { "down" } }))
+                    .call(
+                        "merge.moveTracks",
+                        json!({
+                            "tracks": tracks,
+                            "direction": if up { "up" } else { "down" },
+                            "continues": std::mem::replace(&mut reordering, true),
+                        }),
+                    )
                     .map(Some),
             };
 

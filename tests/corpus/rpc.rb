@@ -950,6 +950,29 @@ scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
   state = c.result("merge.undo")
   expect(state["tracks"].map { |t| t["id"] } == order, "and comes back in one step")
 
+  # A drag is several calls and one gesture. It crosses one row at a time --
+  # that is what makes the row move under the pointer -- and only the front-end
+  # knows where it ends, so it says so and this folds them into one step.
+  order = c.result("merge.state")["tracks"].map { |t| t["id"] }
+  moving = order[0]
+
+  c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "down")
+  c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "down", "continues" => true)
+  after = c.result("merge.state")["tracks"].map { |t| t["id"] }
+  expect(after != order, "two moves changed the order")
+
+  state = c.result("merge.undo")
+  # One undo, not two: had the gesture been two steps, one would leave it a row
+  # short of where it started.
+  expect(state["tracks"].map { |t| t["id"] } == order, "and one undo takes back the whole gesture")
+
+  # And a gesture that ends where it started is not an edit at all.
+  c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "down")
+  c.result("merge.moveTracks", "tracks" => [ moving ], "direction" => "up", "continues" => true)
+  expect(c.result("merge.state")["tracks"].map { |t| t["id"] } == order, "back where it started")
+  expect(c.result("merge.state")["undo"]["label"] != "reorder",
+         "so it is not on the stack, got #{c.result('merge.state')['undo']['label'].inspect}")
+
   # Anything that adds or removes objects ends the stack: its records name
   # objects by pointer, and those objects are gone.
   c.result("merge.addFiles", "paths" => [ source ])

@@ -56,7 +56,15 @@ public:
   /// a step whose halves came from different moments. An edit that changed
   /// nothing is not recorded: pressing space on a track already excluded should
   /// not cost an undo.
-  void record(QString const &label, Arrangement const &before, Merge::MuxConfig const &config);
+  ///
+  /// `continues` folds the edit into the one before it instead of pushing a new
+  /// step: a drag that carries a track past three rows is three calls and one
+  /// gesture, and undo should take back the gesture. Only the front-end knows
+  /// where a gesture ends -- the core sees three identical calls -- so it says
+  /// so, and this decides what that means. Folding two steps can leave a step
+  /// that changes nothing, which is dropped: dragging a track down and back up
+  /// again is not an edit.
+  void record(QString const &label, Arrangement const &before, Merge::MuxConfig const &config, bool continues = false);
 
   bool undo(Merge::MuxConfig &config);
   bool redo(Merge::MuxConfig &config);

@@ -964,7 +964,7 @@ Server::dispatch(QString const &method,
 
     auto before = Arrangement::of(*m_session.config);
     moveTracksUpOrDown(*m_session.config, tracks, params[Q("direction")].toString() == Q("up"));
-    m_session.undo.record(Q("reorder"), before, *m_session.config);
+    m_session.undo.record(Q("reorder"), before, *m_session.config, params[Q("continues")].toBool());
 
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
