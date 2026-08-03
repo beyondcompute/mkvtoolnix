@@ -168,7 +168,7 @@ impl Theme {
             // colour scheme.
             text: Color::Reset,
             read_only: Color::Indexed(245),
-            editable_ground: Color::Indexed(235),
+            editable_ground: Color::Indexed(237),
             editable_text: Color::Indexed(231),
             divider: Color::Indexed(231),
             // Light enough to carry on a dark ground. 19 is navy: on black it is
@@ -211,7 +211,7 @@ impl Theme {
             // furniture, and a heading is the darkest of the three because it
             // has to be found before what it labels.
             read_only: Color::Indexed(241),
-            editable_ground: Color::Indexed(254),
+            editable_ground: Color::Indexed(252),
             editable_text: Color::Indexed(232),
             divider: Color::Indexed(231),
             glyph_blue: Color::Indexed(19),
@@ -228,10 +228,10 @@ impl Theme {
             // A leaf green: enough blue in it not to be the signal green of a
             // passing test, dark enough to read on white.
             destination: Color::Indexed(22),
-            cursor_idle: Color::Indexed(254),
-            cursor_idle_lane: Color::Indexed(251),
-            cursor_focused: Color::Indexed(250),
-            cursor_focused_lane: Color::Indexed(247),
+            cursor_idle: Color::Indexed(251),
+            cursor_idle_lane: Color::Indexed(248),
+            cursor_focused: Color::Indexed(247),
+            cursor_focused_lane: Color::Indexed(244),
             notice_text: Color::Black,
             notice_background: Color::Yellow,
             // Dark enough to read as red on white rather than as pink, and its
@@ -564,10 +564,17 @@ mod contrast {
                 assert!(got >= 4.5, "{which} {name} pair: {got:.2}:1");
             }
 
-            // And the grounds that sit under ordinary text have to stay near the
-            // terminal's own, or they stop being a tint and become a slab.
+            // The grounds that sit under ordinary text have two bounds, and only
+            // one of them was ever checked.
+            //
+            // A ceiling, so a tint stays a tint rather than becoming a slab. And
+            // a floor, which is the one that was missing: `editable_ground` sat
+            // at 1.10:1 in the light theme and 1.13:1 in the dark one -- the
+            // faintest thing in the palette, on the lane that has to be seen on
+            // every row. Nothing failed, because nothing asked.
             for (name, tint) in [("editable", theme.editable_ground), ("cursor idle", theme.cursor_idle)] {
                 let got = ratio(tint, ground).unwrap_or(1.0);
+                assert!(got >= 1.3, "{which} {name} ground is {got:.2}:1 from the page -- invisible");
                 assert!(got <= 2.0, "{which} {name} ground is {got:.2}:1 from the page -- too loud for a tint");
             }
 

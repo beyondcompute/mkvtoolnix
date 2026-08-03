@@ -28,6 +28,14 @@ const ABOUT_WIDTH: usize = 18;
 /// Width of the column saying what kind of tags row this is.
 const KIND_WIDTH: usize = 7;
 
+/// Everything on a tags row that is not the kind, the track or the values: the
+/// tick cell and its margins, the ⌗ glyph, and the count.
+///
+/// One number, because the captions and the rows under them both subtract it to
+/// find what is left for the values -- and while they each had their own, both
+/// were two too large and every row stopped two columns short of its pane.
+const FIXED: usize = 12;
+
 /// Where the keep-or-drop-all tick sits, when the table above has no copy
 /// column to line up with.
 const TICK_FALLBACK: usize = 2;
@@ -174,7 +182,7 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
     // up describing the column beside it.
     let _ = view;
     let about = fit("for track", ABOUT_WIDTH);
-    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + 14);
+    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + FIXED);
     format!("{}{all}   {}{}{}{:>3} {}", " ".repeat(tick_at(view, width)), fit("", 2), fit("type", KIND_WIDTH), about, "qty", fit("values", rest))
 }
 
@@ -217,7 +225,7 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         style = style.bg(if view.focus == Focus::Tracks { view.theme.cursor_focused } else { view.theme.cursor_idle });
     }
 
-    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + 14);
+    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + FIXED);
 
     // Under its own track, the track's name is on the line above; in a section
     // of its own it is the only thing telling two rows apart. Same columns
