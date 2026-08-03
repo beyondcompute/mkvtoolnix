@@ -1211,6 +1211,36 @@ mod tests {
     }
 
     #[test]
+    fn the_language_cell_gives_up_its_leading_blank_first() {
+        // The column is four wide at its narrowest, so a two-letter tag sits in
+        // air. A three-letter one no longer fits with both blanks, and the one
+        // it gives up is the leading one -- the trailing blank is what keeps it
+        // off the column beside it.
+        let state = sample_state();
+        let layout = Layout::default();
+        let buffer = render_to_buffer(&state, &layout, 130, 24);
+
+        let body = crate::ui::inner(&layout, layout.split(buffer.area).tracks);
+        let shown = layout.fitted(&state).columns_for(body.width);
+        let index = shown.iter().position(|(column, _)| *column == crate::layout::Column::Language).expect("a language column");
+        let start = body.x + crate::layout::starts_of(&shown)[index];
+        let width = shown[index].1;
+
+        assert_eq!(width, 4, "the narrowest the column goes");
+
+        let cell = |needle: &str| {
+            let y = (0..buffer.area.height)
+                .find(|&y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>().contains(needle))
+                .unwrap_or_else(|| panic!("a row containing {needle:?}"));
+
+            (0..width).map(|offset| buffer[(start + offset, y)].symbol()).collect::<String>()
+        };
+
+        assert_eq!(cell("Surround"), " en ", "two letters keep both blanks");
+        assert_eq!(cell("↳video"), "und ", "three give up the leading one");
+    }
+
+    #[test]
     fn a_toggle_is_a_padded_cell_and_a_flag_names_itself() {
         // Two things the flag columns have to get right.
         //

@@ -361,12 +361,14 @@ impl Layout {
     }
 }
 
-/// Narrow enough that a truncated tag is still recognisable as a language, and
-/// wide enough for the everyday three-letter ones without eliding.
-const MINIMUM_LANGUAGE: u16 = 3;
-/// `zh-Hans-CN` is the longest tag anyone writes in practice. Past this the
-/// column would be spending a file's whole table on one row's curiosity.
-const MAXIMUM_LANGUAGE: u16 = 10;
+/// Four, so the everyday three-letter tags have a blank each side: `eng` hard
+/// against the flag before it read as part of them.
+const MINIMUM_LANGUAGE: u16 = 4;
+/// And five at most. `en-NZ` fits; `zh-Hans-CN` elides to `zh-H…`, which is
+/// still recognisable as a language and does not spend a whole table on one
+/// row's curiosity. The padding is what goes first: a column carrying a long
+/// tag has no room to spare for air.
+const MAXIMUM_LANGUAGE: u16 = 5;
 
 /// The blank column between two cells, which belongs to neither.
 ///
@@ -875,6 +877,31 @@ mod tests {
             let expected: Vec<Column> = COLUMN_DROP_ORDER.iter().rev().copied().take(optional.len()).collect();
             assert_eq!(optional, expected, "at width {width} the optional columns skipped one");
         }
+    }
+
+    #[test]
+    fn the_language_column_follows_the_value() {
+        // It is refitted from the state on every frame, so editing a language
+        // from "en" to "en-NZ" widens the column on the next one. That is the
+        // point of fitting rather than reserving: a table of three-letter tags
+        // does not pay for the one file that carries a script and a region.
+        let of = |language: &str| {
+            let json = format!(r#"{{"tracks":[{{"id":"t0","type":"audio","codec":"AC-3","language":"{language}"}}],"files":[]}}"#);
+            let state: crate::model::State = serde_json::from_str(&json).expect("a state");
+
+            Layout::default().fitted(&state).columns.language
+        };
+
+        // Four is the floor, so the everyday tags get a blank each side.
+        assert_eq!(of("en"), 4);
+        assert_eq!(of("und"), 4);
+
+        // And five the ceiling. `en-NZ` fits exactly, which is where the padding
+        // goes: a column carrying a long tag has no air to spare.
+        assert_eq!(of("en-NZ"), 5);
+
+        // Past that the value elides rather than the column growing.
+        assert_eq!(of("zh-Hans-CN"), 5);
     }
 
     #[test]

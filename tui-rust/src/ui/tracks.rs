@@ -57,7 +57,15 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     Column::Glyph => track.glyph().to_owned(),
                     Column::Kind => kind.clone(),
                     Column::Codec => track.codec_display(),
-                    Column::Language => stream.map(|stream| stream.language().to_owned()).unwrap_or_default(),
+                    // Indented only while both blanks fit. As the value grows it
+                    // eats the leading blank first and the trailing one second,
+                    // so `en` sits in air, `und` keeps the air after it, and a
+                    // tag that fills the column has none.
+                    Column::Language => match stream.map(|stream| stream.language()) {
+                        Some(language) if !language.is_empty() && language.chars().count() + 2 <= *width as usize => format!(" {language}"),
+                        Some(language) => language.to_owned(),
+                        None => String::new(),
+                    },
                     // A letter rather than a tick. Two adjacent ticks are two
                     // identical marks whose meaning is only their position, so
                     // reading a row means going back up to the header; `D` and

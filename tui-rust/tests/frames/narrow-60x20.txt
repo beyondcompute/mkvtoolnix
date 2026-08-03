@@ -4,11 +4,11 @@
 │ commentary.eng.ac3                  AC-3          176 MB │
 └──────────────────────────────────────────────────────────┘
 ┌ Tracks (7 · 1 chapters · 2 tags) ────────────────────────┐
-│ cp    type     codec        def frc lg tags name         │
+│ cp    type     codec        def frc lang tags name       │
 │──────────────────────────────────────────────────────────│
 │⋮ ✓  ▣ video    AVC/H.264/MPE… D┃  ┃und                   ║
 │⋮ ✓  ▣   ↳video AVC/H.264/MPE…  ┃  ┃und                   │
-│⋮ ✓  ♪ audio    AC-3           D┃  ┃en     Surround       │
+│⋮ ✓  ♪ audio    AC-3           D┃  ┃ en     Surround      │
 └───────────────────────────⌄⌄⌄⌄───────────────────────────┘
 ┌ Properties ──────────────────────────────────────────────┐
 │Type       ▣ video                                        │
