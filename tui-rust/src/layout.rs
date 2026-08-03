@@ -206,7 +206,7 @@ impl Default for Columns {
             // and lean into whatever room the column after them is not using.
             // See `captions` in ui/tracks.rs.
             grip: 1, copy: 3, glyph: 1, kind: 8, codec: 14, language: 4,
-            default_flag: 3, forced_flag: 3, enabled_flag: 3,
+            default_flag: 4, forced_flag: 4, enabled_flag: 3,
             detail: 16, tags: 2, size: 8, name: 0,
         }
     }

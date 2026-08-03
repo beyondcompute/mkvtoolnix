@@ -333,3 +333,14 @@ ELSEWHERE
 [ ] The job queue has no locking, in either the core or the GUI. Out of scope
     while nothing queues, but it must be fixed before any queue screen or two
     programs will corrupt one queue directory.
+
+[x] A file that changes while it is open is noticed. The core records the
+    length and mtime it saw when the file was identified -- measureExtent()
+    already stat()s every file each time the state is built -- and reports
+    `stale` per file. The TUI marks it "≠" beside the name and re-asks for the
+    state once a minute when idle.
+
+    It marks; it does not fix. Still open: what happens to the user's edits on
+    reload. Track ids can shift under a re-identify, so the copy flags, the
+    order and any renames either survive by matching the track set or are
+    dropped with a warning. That is a merge rule and belongs in C++.

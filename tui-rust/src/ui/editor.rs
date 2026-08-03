@@ -162,11 +162,15 @@ fn tee_headings(frame: &mut Frame, view: &View, area: Rect, headings: &[usize], 
         return;
     }
 
-    let style = if view.focus == Focus::Properties {
-        ratatui::style::Style::default().fg(view.theme.accent)
+    // The border's own colour, both ways round. It is drawn into the frame and
+    // joins onto it, so anything else made the tee a mark sitting on the border
+    // rather than part of it -- `dim` is for text, and an idle frame is quieter
+    // than text.
+    let style = ratatui::style::Style::default().fg(if view.focus == Focus::Properties {
+        view.theme.accent
     } else {
-        view.theme.dim()
-    };
+        view.theme.border_idle
+    });
 
     for line in headings.iter().filter(|&&line| line >= offset && line < offset + rows) {
         let y = area.y + 1 + (line - offset) as u16;

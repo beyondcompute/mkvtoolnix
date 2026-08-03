@@ -301,7 +301,7 @@ pub fn colour_for_kind(theme: &Theme, kind: &str) -> Color {
 /// Returns one or two lines, which is why it returns a Vec: the choice between
 /// an underline and a rule is a choice about how many rows a header occupies,
 /// and a caller that assumed one would silently lose the other.
-pub fn header_lines(style: crate::layout::HeaderStyle, theme: &Theme, caption: Line<'static>, width: u16) -> Vec<Line<'static>> {
+pub fn header_lines(style: crate::layout::HeaderStyle, theme: &Theme, focused: bool, caption: Line<'static>, width: u16) -> Vec<Line<'static>> {
     use crate::layout::HeaderStyle;
 
     match style {
@@ -309,7 +309,7 @@ pub fn header_lines(style: crate::layout::HeaderStyle, theme: &Theme, caption: L
 
         HeaderStyle::Underline => vec![caption.patch_style(Modifier::UNDERLINED)],
 
-        HeaderStyle::Rule => vec![caption, rule(theme, width)],
+        HeaderStyle::Rule => vec![caption, rule(theme, focused, width)],
     }
 }
 
@@ -391,8 +391,13 @@ pub fn captions_in_border(
 /// header with columns in different colours came out as a line in different
 /// colours -- visibly jagged. A rule is its own row, in one colour, and owes
 /// nothing to whatever is above it.
-pub fn rule(theme: &Theme, width: u16) -> Line<'static> {
-    Line::from(Span::styled("─".repeat(width as usize), theme.dim()))
+pub fn rule(theme: &Theme, focused: bool, width: u16) -> Line<'static> {
+    // The pane's own border colour, not a grey of its own. It is a line across
+    // the pane drawn in the same character its frame is drawn in, so anything
+    // else made it read as a third thing between the header and the rows.
+    let colour = if focused { theme.accent } else { theme.border_idle };
+
+    Line::from(Span::styled("─".repeat(width as usize), Style::default().fg(colour)))
 }
 
 /// The tracks pane's title: what the file holds, not what fits on screen.

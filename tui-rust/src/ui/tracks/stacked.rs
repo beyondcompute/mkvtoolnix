@@ -84,7 +84,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     } else {
         track_captions(&shown, view)
     };
-    lines.extend(super::super::header_lines(view.layout.tracks_header, view.theme, header, body.width));
+    lines.extend(super::super::header_lines(view.layout.tracks_header, view.theme, focused, header, body.width));
 
     for (index, row) in listed.iter().copied().enumerate().skip(offset).take(height) {
         let cursor = index == view.row_cursor;
@@ -112,10 +112,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 // a stop -- its tick is how you keep or drop every tag -- and a
                 // stop that shows nothing when you reach it reads as a keypress
                 // that did nothing, followed by one that moved two rows.
-                let mut style = view.theme.dim().add_modifier(Modifier::UNDERLINED);
-                if cursor {
-                    style = style.bg(if focused { view.theme.cursor_focused } else { view.theme.cursor_idle });
-                }
+                // No band across the whole row, even when the cursor is on it.
+                // The row is captions plus one control, and the control is the
+                // only thing the cursor can do anything to -- banding the
+                // captions as well said "all of this is selected" about a line
+                // that is mostly labels.
+                let style = view.theme.dim().add_modifier(Modifier::UNDERLINED);
 
                 // The tick is darker than the words beside it. It is a control
                 // among captions, and the captions' own grey is light enough to
@@ -132,11 +134,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 let cell = tick_at(view, body.width).saturating_sub(1).min(characters.len());
                 let after = (cell + 3).min(characters.len());
 
-                let lane = style.bg(if cursor {
+                let mut lane = style.bg(if cursor {
                     if focused { view.theme.cursor_focused_lane } else { view.theme.cursor_idle_lane }
                 } else {
                     view.theme.editable_ground
                 });
+
+                if cursor && focused && view.cell == Some(crate::layout::Column::Copy) {
+                    // As above: reversed, the foreground is what you see, so it
+                    // has to be the terminal's rather than the captions' grey.
+                    lane = lane.fg(ratatui::style::Color::Reset).add_modifier(Modifier::REVERSED);
+                }
 
                 Line::from(vec![
                     Span::styled(characters[..cell].iter().collect::<String>(), style),
@@ -240,6 +248,19 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         (false, _) => view.theme.editable_ground,
     });
     let lane = if cursor { lane } else { lane.fg(view.theme.editable_text) };
+
+    // And the cell cursor, exactly as the table above draws it: this tick is the
+    // one thing on the row that can be acted on, so it is the cell the cursor is
+    // on whenever the cursor is on this row.
+    // Reversing swaps foreground and background, so whatever foreground the
+    // cell carries becomes the block's colour. The table above leaves that to
+    // the terminal, and its cursor comes out black; this table's spans carry a
+    // grey, which reversed to a grey block instead.
+    let lane = if cursor && view.focus == Focus::Tracks && view.cell == Some(crate::layout::Column::Copy) {
+        lane.fg(ratatui::style::Color::Reset).add_modifier(Modifier::REVERSED)
+    } else {
+        lane
+    };
 
     let mut spans = vec![
         // Through `fit`, because `tick` gives an empty string when the flag is

@@ -520,7 +520,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // the text it sits under, so a header in two colours gives a line in two
     // colours. The editable captions are told apart by weight instead, which
     // leaves the colour -- and so the underline -- uniform.
-    lines.extend(super::header_lines(view.layout.tracks_header, view.theme, header, body.width));
+    lines.extend(super::header_lines(view.layout.tracks_header, view.theme, focused, header, body.width));
 
     for (index, row) in listed.iter().copied().enumerate().skip(offset).take(rows) {
         let cursor = index == view.row_cursor;

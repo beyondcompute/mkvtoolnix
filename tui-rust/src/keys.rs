@@ -41,7 +41,7 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 /// letter is delivered normally.
 pub fn default_keymap() -> Vec<Binding> {
     vec![
-        plain(KeyCode::Up, Action::MoveCursor(Direction::Up), Some("↑↓")),
+        plain(KeyCode::Up, Action::MoveCursor(Direction::Up), Some("arrows")),
         plain(KeyCode::Down, Action::MoveCursor(Direction::Down), None),
         plain(KeyCode::Tab, Action::CyclePane(Direction::Down), Some("tab")),
         plain(KeyCode::BackTab, Action::CyclePane(Direction::Up), None),
@@ -108,7 +108,11 @@ pub fn default_keymap() -> Vec<Binding> {
         // Right steps out of the table into the details, left steps back. The
         // pane is literally to the right, and this is the same rule the vertical
         // arrows already follow: you cross a pane boundary at its edge.
-        plain(KeyCode::Right, Action::CrossPane(Side::Right), Some("←→")),
+        // No hint of its own. The arrows are one control: up and down walk the
+        // rows, left and right walk the cells and step into the pane beside
+        // them, and two entries in the status line for one pair of keys spent
+        // room saying twice what "arrows move" says once.
+        plain(KeyCode::Right, Action::CrossPane(Side::Right), None),
         plain(KeyCode::Left, Action::CrossPane(Side::Left), None),
 
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
@@ -286,7 +290,7 @@ mod tests {
         let reorder = hints.iter().find(|(hint, _)| hint.contains('K')).expect("a reorder hint");
         assert!(reorder.1.contains(&Action::ReorderTrack(Direction::Up)) && reorder.1.contains(&Action::ReorderTrack(Direction::Down)));
 
-        let movement = hints.iter().find(|(hint, _)| hint.contains('↑')).expect("a movement hint");
+        let movement = hints.iter().find(|(hint, _)| hint.contains("arrows")).expect("a movement hint");
         assert!(movement.1.contains(&Action::MoveCursor(Direction::Up)) && movement.1.contains(&Action::MoveCursor(Direction::Down)));
     }
 }

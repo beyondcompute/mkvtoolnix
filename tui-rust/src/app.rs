@@ -464,9 +464,18 @@ impl App {
         // would never read.
         let here = self.current_track();
 
+        // The tags table's captions row carries the tick that keeps or drops
+        // every tags row at once. It belongs to no track, so there is nothing to
+        // ask -- but it is a control, and the cursor has to be able to stand on
+        // it like any other.
+        let all_tags = matches!(self.rows().get(self.tracks.cursor()), Some(Row::TagsCaptions));
+
         self.editable = columns
             .into_iter()
-            .filter(|column| here.is_some_and(|track| track.is_editable_in(*column)))
+            .filter(|column| match column {
+                crate::layout::Column::Copy if all_tags => true,
+                column => here.is_some_and(|track| track.is_editable_in(*column)),
+            })
             .collect();
 
         self.cell = match self.cell {

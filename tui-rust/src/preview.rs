@@ -470,32 +470,50 @@ mod tests {
     }
 
     #[test]
-    fn the_captions_row_shows_the_cursor_when_it_is_on_it() {
+    fn the_captions_row_shows_the_cursor_on_its_one_control() {
         // A stop that draws nothing when you reach it reads as a keypress that
-        // did nothing, and then as one that moved two rows. Text goldens cannot
-        // see a band, so it is asserted against the buffer.
+        // did nothing, and then as one that moved two rows.
+        //
+        // On the tick rather than across the row: this line is captions plus one
+        // control, and the control is the only thing the cursor can act on.
+        // Banding the whole row said "all of this is selected" about a line that
+        // is mostly labels. Text goldens cannot see either, so it is asserted
+        // against the buffer.
         let state = sample_state();
         let layout = Layout::default();
-        let theme = Theme::dark();
 
         let rows = crate::app::rows_of(&state, layout.tags);
         let captions = rows.iter().position(|row| *row == crate::app::Row::TagsCaptions).expect("a captions row");
 
-        let buffer = render_scrolled(&state, &layout, 130, 30, captions, 0);
-        let banded = (0..buffer.area.height)
-            .filter(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].style().bg == Some(theme.cursor_focused)))
-            .count();
+        let buffer = render_view_with_cell(&state, &layout, 130, 30, captions, Focus::Tracks, Some(crate::layout::Column::Copy));
 
-        assert_eq!(banded, 1, "exactly one row wears the cursor");
-
-        let text: Vec<String> = (0..buffer.area.height)
-            .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+        let reversed: Vec<(u16, u16)> = (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| buffer[(x, y)].style().add_modifier.contains(ratatui::style::Modifier::REVERSED))
             .collect();
-        let on = (0..buffer.area.height)
-            .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].style().bg == Some(theme.cursor_focused)))
-            .expect("the banded row");
 
-        assert!(text[on as usize].contains("for track"), "and it is the captions row: {}", text[on as usize]);
+        assert!(!reversed.is_empty(), "the cursor is somewhere");
+
+        let rows_marked: std::collections::BTreeSet<u16> = reversed.iter().map(|(_, y)| *y).collect();
+        assert_eq!(rows_marked.len(), 1, "on exactly one row");
+
+        let y = *rows_marked.iter().next().expect("a row");
+        let line: String = (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect();
+        assert!(line.contains("for track"), "and it is the captions row: {line}");
+
+        // Three columns of it -- the tick and its padding -- not the whole row.
+        assert_eq!(reversed.len(), 3, "the cursor is on the tick, not across the line: {line}");
+
+        // Reversed against the terminal's own foreground, as the table above
+        // does it. The captions carry a grey, and reversed that grey is what you
+        // would see -- a grey block where every other cursor is a black one.
+        for (x, y) in reversed {
+            assert_eq!(
+                buffer[(x, y)].style().fg,
+                Some(ratatui::style::Color::Reset),
+                "the cursor reverses against the page, not against the caption's grey"
+            );
+        }
     }
 
     #[test]
@@ -1559,8 +1577,10 @@ mod tests {
 
         assert!(row("Surround").contains(" ✓ "), "copy is a tick with a blank each side:\n{text}");
         // The bar takes the cell's last column, so a flag reads " D┃".
-        assert!(row("Surround").contains(" D┃"), "a default track says so:\n{text}");
-        assert!(row("Forced").contains(" F┃"), "a forced track says so:\n{text}");
+        assert!(row("Surround").contains(" D ┃"), "a default track says so:\n{text}");
+        // A column wider than the one before it, so the mark sits in its middle
+        // with a blank each side of it.
+        assert!(row("Forced").contains(" F ┃"), "a forced track says so:\n{text}");
         assert!(!row("Stereo").contains('D'), "a track that is neither says nothing:\n{text}");
     }
 
