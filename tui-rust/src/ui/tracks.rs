@@ -168,11 +168,16 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                 // The row the cursor is on is the row whose cells are about to
                 // change, so it is the last row that should stop saying which
                 // ones can.
-                cell_style = cell_style.bg(match (cursor, view.focus == Focus::Tracks) {
-                    (true, true) => view.theme.cursor_focused_lane,
-                    (true, false) => view.theme.cursor_idle_lane,
-                    (false, _) => view.theme.editable_ground,
-                });
+                cell_style = match (cursor, view.focus == Focus::Tracks) {
+                    (true, true) => cell_style.bg(view.theme.cursor_focused_lane),
+                    (true, false) => cell_style.bg(view.theme.cursor_idle_lane),
+                    // Foreground as well as background. The cursor's own lanes
+                    // are drawn over a row that already sets its colours; this
+                    // one is not, so leaving the foreground to the terminal put
+                    // the user's text colour on our grey and left the tick to
+                    // whatever contrast happened to fall out.
+                    (false, _) => cell_style.bg(view.theme.editable_ground).fg(view.theme.editable_text),
+                };
             } else {
                 cell_style = cell_style.patch(view.theme.read_only());
             }

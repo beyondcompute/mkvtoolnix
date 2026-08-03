@@ -72,6 +72,15 @@ pub struct Theme {
     /// only -- approximates a 24-bit white into a grey. Nor `Indexed(255)`,
     /// which is the top of the *greyscale ramp* and is `#eeeeee`, not white.
     pub divider: Color,
+    /// What a value on the editable lane is written in.
+    ///
+    /// Set with the lane, never left to the terminal. `text` is `Color::Reset`
+    /// -- deliberately, so ordinary text is whatever the user's scheme says --
+    /// but the moment we paint a background we own both halves of the contrast.
+    /// Left alone, a light terminal foreground landed on the light theme's lane
+    /// and the tick all but vanished.
+    pub editable_text: Color,
+
     /// The blue the chapters and tags glyphs are drawn in.
     ///
     /// Per theme, unlike the other glyph hues, because blue is the one the
@@ -152,6 +161,7 @@ impl Theme {
             text: Color::Reset,
             read_only: Color::Indexed(245),
             editable_ground: Color::Indexed(235),
+            editable_text: Color::Indexed(231),
             divider: Color::Indexed(231),
             // Light enough to carry on a dark ground. 19 is navy: on black it is
             // barely a shade off the background.
@@ -193,6 +203,7 @@ impl Theme {
             // has to be found before what it labels.
             read_only: Color::Indexed(241),
             editable_ground: Color::Indexed(254),
+            editable_text: Color::Indexed(232),
             divider: Color::Indexed(231),
             glyph_blue: Color::Indexed(19),
             secondary: Color::Indexed(241),
@@ -529,9 +540,15 @@ mod contrast {
             }
 
             // Pairs that bring their own ground.
+            //
+            // Anywhere we paint a background we owe a foreground: `text` is
+            // `Color::Reset`, so leaving one out puts the user's own terminal
+            // colour on our grey. That is how the tick on the editable lane came
+            // to be near-invisible under one theme and fine under the other.
             for (name, fg, bg) in [
                 ("alert", theme.alert_text, theme.alert_background),
                 ("notice", theme.notice_text, theme.notice_background),
+                ("editable lane", theme.editable_text, theme.editable_ground),
             ] {
                 let got = ratio(fg, bg).unwrap_or(f64::INFINITY);
                 assert!(got >= 4.5, "{which} {name} pair: {got:.2}:1");
