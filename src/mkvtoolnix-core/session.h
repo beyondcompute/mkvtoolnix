@@ -27,6 +27,8 @@
 #include <mutex>
 #include <optional>
 
+#include "mkvtoolnix-core/undo.h"
+
 #include "common/common_pch.h"
 
 #include <QHash>
@@ -81,6 +83,12 @@ public:
   Merge::Track      *track(QString const &id) const;
 
   void reset();
+
+  // ---- undo ---------------------------------------------------------------
+  //
+  // Beside the configuration rather than inside it: what can be taken back is a
+  // fact about this session, not about the mux.
+  UndoStack undo;
 
   // ---- what identification saw --------------------------------------------
   //

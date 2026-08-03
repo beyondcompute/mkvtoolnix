@@ -228,6 +228,21 @@ stateObject(Session const &session) {
     measuring << id;
   root[Q("measuring")] = measuring;
 
+  // What can be taken back, and what it would take back. Reported rather than
+  // remembered: a front-end that counted its own edits would be keeping a
+  // second copy of a fact only the core can be right about -- it does not know
+  // which edits changed anything, and an edit that changed nothing is not on
+  // the stack.
+  QJsonObject undo;
+  undo[Q("can")]   = session.undo.canUndo();
+  undo[Q("label")] = session.undo.undoLabel();
+  root[Q("undo")]  = undo;
+
+  QJsonObject redo;
+  redo[Q("can")]   = session.undo.canRedo();
+  redo[Q("label")] = session.undo.redoLabel();
+  root[Q("redo")]  = redo;
+
   return root;
 }
 
@@ -394,12 +409,16 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.new")) {
+    // Records name objects by pointer, and this adds or removes them.
+    m_session.undo.clear();
     m_session.reset();
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
 
   if (method == Q("merge.open")) {
+    // Records name objects by pointer, and this adds or removes them.
+    m_session.undo.clear();
     auto path = params[Q("path")].toString();
     if (path.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.open needs a path"));
@@ -633,6 +652,8 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.addFiles")) {
+    // Records name objects by pointer, and this adds or removes them.
+    m_session.undo.clear();
     auto paths = stringList(params[Q("paths")]);
     if (paths.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.addFiles needs paths"));
@@ -658,6 +679,8 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.appendFiles")) {
+    // Records name objects by pointer, and this adds or removes them.
+    m_session.undo.clear();
     // The other half of adding. mkvmerge concatenates an appended file onto the
     // one it is appended to instead of muxing them side by side, which is what
     // people reach for when a recording is split across several files.
@@ -691,6 +714,8 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.removeFiles")) {
+    // Records name objects by pointer, and this adds or removes them.
+    m_session.undo.clear();
     auto ids = stringList(params[Q("ids")]);
     QVector<Merge::SourceFile *> files;
 
@@ -707,15 +732,49 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.setCopy")) {
-    auto track = m_session.track(params[Q("track")].toString());
-    if (!track)
-      return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(params[Q("track")].toString()));
+    // One track or many. Many because a front-end's "keep or drop every tags
+    // row" is one decision, and sending it as one call is what makes it one
+    // thing to undo rather than twenty-five.
+    QList<Merge::Track *> tracks;
+    auto named = params.contains(Q("tracks")) ? stringList(params[Q("tracks")]) : QStringList{params[Q("track")].toString()};
+
+    for (auto const &id : named) {
+      auto track = m_session.track(id);
+      if (!track)
+        return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
+      tracks << track;
+    }
+
+    if (tracks.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.setCopy needs a track"));
+
+    auto before = Arrangement::of(*m_session.config);
+    auto copy   = params[Q("copy")].toBool();
 
     // The applied value is returned rather than assumed: asking for true on a
     // track whose parent is excluded yields false, and a front-end that
     // assumed otherwise would show a tick the configuration does not have.
-    result[Q("applied")] = setMuxThis(*track, params[Q("copy")].toBool());
+    QJsonArray applied;
+    for (auto const &track : tracks)
+      applied.append(setMuxThis(*track, copy));
+
+    m_session.undo.record(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config);
+
+    result[Q("applied")] = applied.size() == 1 ? applied.first() : QJsonValue{applied};
     return DispatchResult::ok(result);
+  }
+
+  if ((method == Q("merge.undo")) || (method == Q("merge.redo"))) {
+    auto moved = method == Q("merge.undo") ? m_session.undo.undo(*m_session.config)
+                                           : m_session.undo.redo(*m_session.config);
+
+    // Not an error when there is nothing to take back. "Nothing happened" is a
+    // legitimate answer to a key held down, and a front-end that has to tell an
+    // error from an empty stack learns nothing either way.
+    auto state = stateObject(m_session);
+    state[Q("moved")] = moved;
+
+    return DispatchResult::ok(state);
   }
 
   if (method == Q("merge.globalSchema")) {
@@ -875,6 +934,8 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.moveFiles")) {
+    // Records name objects by pointer, and this adds or removes them.
+    m_session.undo.clear();
     QList<Merge::SourceFile *> files;
     for (auto const &id : stringList(params[Q("ids")])) {
       auto file = m_session.file(id);
@@ -901,7 +962,10 @@ Server::dispatch(QString const &method,
     if (tracks.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveTracks needs tracks"));
 
+    auto before = Arrangement::of(*m_session.config);
     moveTracksUpOrDown(*m_session.config, tracks, params[Q("direction")].toString() == Q("up"));
+    m_session.undo.record(Q("reorder"), before, *m_session.config);
+
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }

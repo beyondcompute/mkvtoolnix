@@ -15,4 +15,4 @@
 │⋮ ✓  ¶ subs     SubRip/SRT      ┃ F┃ de                           Forced                          │
 │  ✓  § chapters                          12 entries                                               │
 └───────────────────────────────────────────────⌄⌄⌄⌄───────────────────────────────────────────────┘
- arrows move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  space copy  enter edit  q quit
+ arrows move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  u/U undo  space copy  q quit

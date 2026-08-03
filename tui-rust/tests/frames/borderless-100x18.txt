@@ -15,4 +15,4 @@
   ✓  § chapters                          12 entries
   ✓     type   for track         qty values
   ✓   ⌗ global …1.part1.mkv · th…  3
- arrows move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  space copy  enter edit  q quit
+ arrows move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  u/U undo  space copy  q quit

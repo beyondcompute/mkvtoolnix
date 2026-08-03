@@ -104,6 +104,12 @@ pub fn default_keymap() -> Vec<Binding> {
         // mkvmerge's own --no-track-tags does and what anyone looking at
         // twenty-five rows of "Handler name" actually wants.
         plain(KeyCode::Char('T'), Action::ToggleAllTags, Some("T")),
+        // u and U rather than ctrl+z: in a terminal that is SIGTSTP, and raw
+        // mode hands it to us instead of suspending -- so binding it would take
+        // away something a terminal program is expected to do. ctrl+r stays free
+        // for reloading.
+        plain(KeyCode::Char('u'), Action::Undo, Some("u/U")),
+        plain(KeyCode::Char('U'), Action::Redo, None),
 
         // Right steps out of the table into the details, left steps back. The
         // pane is literally to the right, and this is the same rule the vertical

@@ -122,6 +122,10 @@ pub enum Action {
     /// a flag for (`--no-track-tags`), and the common case: a subset is the
     /// unusual thing to want.
     ToggleAllTags,
+    /// Take back the last edit, or put it back. The core answers both -- it is
+    /// the only one that knows which edits changed anything.
+    Undo,
+    Redo,
     Edit,
     Quit,
 }
@@ -143,6 +147,8 @@ impl Action {
             Self::Wheel(..) => "scroll",
             Self::ToggleCopy => "copy",
             Self::ToggleAllTags => "all tags",
+            Self::Undo => "undo",
+            Self::Redo => "redo",
             Self::Edit => "edit",
             Self::Quit => "quit",
         }
@@ -170,6 +176,8 @@ impl Action {
             Self::Wheel(pane, d) => Some(Self::Wheel(pane, flip(d))),
             // A click has no opposite, and neither of these appears in the hint
             // bar: the pointer is its own affordance.
+            Self::Undo => Some(Self::Redo),
+            Self::Redo => Some(Self::Undo),
             Self::Point(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
@@ -189,6 +197,8 @@ pub enum Request {
     /// issued twenty-six separate actions would report twenty-six outcomes for
     /// something the user did once.
     SetCopyMany { tracks: Vec<String>, copy: bool },
+    Undo,
+    Redo,
     MoveTracks { tracks: Vec<String>, up: bool },
 }
 
@@ -918,6 +928,14 @@ impl App {
                 })
             }
 
+            // Offered only when the core says there is something to take back.
+            // It is the only one that knows: an edit that changed nothing is not
+            // on its stack, and a hint that lit up for those would promise a key
+            // that does nothing.
+            Action::Undo if self.state.undo.can => Effect::Ask(Request::Undo),
+            Action::Redo if self.state.redo.can => Effect::Ask(Request::Redo),
+            Action::Undo | Action::Redo => Effect::Nothing,
+
             // On the captions row, the tick under the cursor *is* the
             // keep-or-drop-all one, so the key that toggles a tick toggles that.
             // Anything else would put a control on screen that the obvious
@@ -1231,6 +1249,33 @@ mod tests {
         // Nothing to scroll at all.
         extent.measured(10, 3);
         assert_eq!((extent.scroll(), extent.limit()), (0, 0));
+    }
+
+    #[test]
+    fn undo_is_offered_only_when_the_core_says_there_is_something_to_take_back() {
+        // Counting our own edits would be a second copy of a fact only the core
+        // can be right about: it knows which edits changed anything, and an edit
+        // that changed nothing is not on its stack. A hint that lit up for those
+        // would promise a key that does nothing.
+        let with = |undo: bool, redo: bool| {
+            let json = format!(
+                r#"{{"files":[],"tracks":[],"undo":{{"can":{undo},"label":"copy"}},"redo":{{"can":{redo},"label":"reorder"}}}}"#
+            );
+            App::new(serde_json::from_str(&json).expect("a state"))
+        };
+
+        assert_eq!(with(false, false).effect_of(Action::Undo), Effect::Nothing);
+        assert_eq!(with(false, false).effect_of(Action::Redo), Effect::Nothing);
+
+        assert_eq!(with(true, false).effect_of(Action::Undo), Effect::Ask(Request::Undo));
+        assert_eq!(with(true, false).effect_of(Action::Redo), Effect::Nothing, "one does not imply the other");
+
+        assert_eq!(with(false, true).effect_of(Action::Redo), Effect::Ask(Request::Redo));
+
+        // And the hint follows, since availability is derived from the effect
+        // rather than computed beside it.
+        assert!(!with(false, false).is_available(Action::Undo));
+        assert!(with(true, false).is_available(Action::Undo));
     }
 
     #[test]

@@ -11,6 +11,15 @@
 
 use serde::Deserialize;
 
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Reversible {
+    pub can: bool,
+    /// What it would reverse: "copy", "copying", "reorder". Shown beside the
+    /// key, so the hint says what the key does rather than that it exists.
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct State {
     #[serde(default)]
@@ -24,6 +33,16 @@ pub struct State {
     /// the next state anyone asks for is the correction.
     #[serde(default)]
     pub measuring: Vec<String>,
+    /// What can be taken back, and what putting it back would restore.
+    ///
+    /// The core's answer, like `measuring`. Counting our own edits would be a
+    /// second copy of a fact only the core can be right about: it knows which
+    /// edits changed anything, and an edit that changed nothing is not on the
+    /// stack.
+    #[serde(default)]
+    pub undo: Reversible,
+    #[serde(default)]
+    pub redo: Reversible,
     #[serde(default)]
     pub files: Vec<File>,
     #[serde(default)]

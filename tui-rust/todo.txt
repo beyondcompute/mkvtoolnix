@@ -344,3 +344,28 @@ ELSEWHERE
     reload. Track ids can shift under a re-identify, so the copy flags, the
     order and any renames either survive by matching the track set or are
     dropped with a warning. That is a merge rule and belongs in C++.
+
+[x] Undo, for the two operations that have it: reordering a track and toggling
+    whether it is copied, including the keep-or-drop-every-tags-row case.
+
+    Inverses, not snapshots. Serialising MuxConfig and loading it back would
+    undo just as correctly and destroy identity: Session's ids are keyed by
+    object address, so every id would change and the cursor, the selection and
+    any measurement in flight would dangle. Instead `Arrangement` records the
+    fields the edits actually write -- the track order, m_appendedTo,
+    m_appendedTracks, m_muxThis -- and restores them. Nothing is rebuilt.
+
+    Still to do:
+
+    * removeFiles. It clears the stack today. It is undoable cheaply --
+      MuxConfig::m_files is a QList of shared_ptr, so an undo record that holds
+      the removed SourceFilePtr keeps the object alive and undo re-inserts the
+      same pointer -- but Session has to put the dropped ids back, since
+      refreshIds() forgets ids for objects not in the config.
+    * addFiles and appendFiles, which have the mirror problem.
+    * merge.setTrack, once editing lands. It writes fields, so it is the easy
+      kind: Arrangement grows the fields it writes.
+
+    open and new are deliberately not undoable. Both replace the configuration
+    wholesale, and an undo that quietly resurrects a discarded job is worse than
+    no undo.

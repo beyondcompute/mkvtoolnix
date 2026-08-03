@@ -894,6 +894,68 @@ scenario "a file we cannot ask says nothing rather than crying wolf" do |c, tmp_
   expect(!live.key?("declaredSize"), "and there is no declared size to report")
 end
 
+scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
+  # The whole point of inverses over snapshots: undo restores the state without
+  # rebuilding the objects, so every id a front-end is holding still names the
+  # thing it named before. Reloading a serialised configuration would undo just
+  # as correctly and leave the cursor pointing at nothing.
+  wav = File.join(tmp_dir, "Plain.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 48_000, "WAVEfmt ", 16, 1, 1, 24_000, 48_000, 2, 16, "data", 48_000 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 48_000))
+
+  source = File.join(tmp_dir, "Source.mkv")
+  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "-o", source, wav, wav, out: File::NULL, err: File::NULL) ||
+    raise("could not build the fixture")
+
+  state = c.result("merge.addFiles", "paths" => [ source ])
+  ids   = state["tracks"].map { |t| t["id"] }
+
+  expect(state["undo"]["can"] == false, "nothing to take back yet")
+
+  # An edit that changes nothing is not an edit.
+  first = state["tracks"][0]["id"]
+  c.result("merge.setCopy", "track" => first, "copy" => true)
+  expect(c.result("merge.state")["undo"]["can"] == false, "setting a flag to what it already was costs no undo")
+
+  c.result("merge.setCopy", "track" => first, "copy" => false)
+  state = c.result("merge.state")
+  expect(state["undo"]["can"] == true, "and a real one does")
+  expect(state["undo"]["label"] == "copy", "labelled by what it was, got #{state['undo']['label'].inspect}")
+  expect(state["tracks"][0]["copy"] == false, "the flag is off")
+
+  state = c.result("merge.undo")
+  expect(state["moved"] == true, "the undo did something")
+  expect(state["tracks"][0]["copy"] == true, "and the flag is back on")
+  expect(state["tracks"].map { |t| t["id"] } == ids, "with every id where it was")
+  expect(state["redo"]["can"] == true, "and it can be put back")
+
+  state = c.result("merge.redo")
+  expect(state["tracks"][0]["copy"] == false, "redo reapplies it")
+
+  # Many tracks at once is one thing to take back, not one per track.
+  c.result("merge.setCopy", "tracks" => ids, "copy" => false)
+  state = c.result("merge.state")
+  expect(state["undo"]["label"] == "copying", "a multi-track edit says so, got #{state['undo']['label'].inspect}")
+
+  state = c.result("merge.undo")
+  expect(state["tracks"].select { |t| t["copy"] }.count == ids.count - 1,
+         "one undo restores all of them, got #{state['tracks'].map { |t| t['copy'] }.inspect}")
+
+  # Reordering, which moves pointers rather than fields.
+  order = c.result("merge.state")["tracks"].map { |t| t["id"] }
+  c.result("merge.moveTracks", "tracks" => [ order[1] ], "direction" => "up")
+  moved = c.result("merge.state")["tracks"].map { |t| t["id"] }
+  expect(moved != order, "the order changed")
+
+  state = c.result("merge.undo")
+  expect(state["tracks"].map { |t| t["id"] } == order, "and comes back in one step")
+
+  # Anything that adds or removes objects ends the stack: its records name
+  # objects by pointer, and those objects are gone.
+  c.result("merge.addFiles", "paths" => [ source ])
+  expect(c.result("merge.state")["undo"]["can"] == false, "adding a file clears what could be taken back")
+end
+
 scenario "a file rewritten while it is open is reported as stale" do |c, tmp_dir|
   # Everything the state says about a file -- the track list, the sizes, the
   # durations, the tag counts -- is from the identification done when it was

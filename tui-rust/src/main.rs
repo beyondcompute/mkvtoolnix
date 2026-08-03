@@ -667,16 +667,13 @@ fn interactive(
                 // and one refetch afterwards rather than twenty-six, since only
                 // the last state matters. The first failure stops the run: a
                 // half-applied "drop all tags" is worse than a refused one.
-                Request::SetCopyMany { tracks, copy } => {
-                    let mut outcome = Ok(None);
-                    for track in tracks {
-                        if let Err(error) = client.call("merge.setCopy", json!({ "track": track, "copy": copy })) {
-                            outcome = Err(error);
-                            break;
-                        }
-                    }
-                    outcome
-                }
+                // One call, not one per track. Keeping or dropping every tags
+                // row is one decision, and sending it as one call is what makes
+                // it one thing to take back rather than twenty-five.
+                Request::SetCopyMany { tracks, copy } => client.call("merge.setCopy", json!({ "tracks": tracks, "copy": copy })).map(|_| None),
+
+                Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
+                Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
 
                 Request::MoveTracks { tracks, up } => client
                     .call("merge.moveTracks", json!({ "tracks": tracks, "direction": if up { "up" } else { "down" } }))
