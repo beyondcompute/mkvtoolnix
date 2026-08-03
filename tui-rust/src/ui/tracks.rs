@@ -76,22 +76,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     // A chapters or tags row has nothing to detail -- no
                     // resolution, no channels -- so it shows where it came
                     // from, which is the one thing that separates two of them.
-                    Column::Detail => {
-                        if let Some(owner) = view.state.tagged_track(track) {
-                            // Several tags rows can come from one file, one per
-                            // track, so naming the file separates nothing. What
-                            // separates them is the track they are about.
-                            view.state.describe_track(owner)
-                        } else if track.entries().is_some() {
-                            // What the row is: a count. The codec column carried
-                            // it because the table has one column per fact and
-                            // mkvtoolnix does the same, but a count is not a
-                            // codec.
-                            track.entries_display()
-                        } else {
-                            track.detail()
-                        }
-                    }
+                    Column::Detail => view.state.detail_of(track),
                     // Left, like every other column. Right-aligning was meant to
                     // line the numbers up, but the unit suffix defeats it: "1 B"
                     // and "562 kB" flushed right put the B under the k, so
@@ -292,7 +277,19 @@ pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> Line<'static> {
         };
 
         at = position + caption.chars().count();
-        spans.push(Span::styled(caption, style));
+
+        // The spinner is a span of its own, in the accent colour. It rides the
+        // size caption so that a scan is announced by the column it is filling
+        // in, but the caption is furniture and the spinner is the one thing on
+        // that row currently happening -- drawn in the caption's grey it read as
+        // a speck of punctuation.
+        match caption.strip_suffix(spinner.trim_end()).filter(|_| !spinner.is_empty()) {
+            Some(head) => {
+                spans.push(Span::styled(head.to_owned(), style));
+                spans.push(Span::styled(spinner.trim_end().to_owned(), ratatui::style::Style::default().fg(view.theme.accent).add_modifier(Modifier::BOLD)));
+            }
+            None => spans.push(Span::styled(caption, style)),
+        }
     }
 
     Line::from(spans)

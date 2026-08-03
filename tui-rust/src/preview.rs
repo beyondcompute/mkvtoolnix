@@ -138,6 +138,23 @@ fn render_view_cell(
     dragging: bool,
     cell: Option<crate::layout::Column>,
 ) -> ratatui::buffer::Buffer {
+    render_view_measuring(state, layout, width, height, row_cursor, track_offset, focus, dragging, cell, Vec::new())
+}
+
+/// The same, with a scan running on the named files.
+#[allow(clippy::too_many_arguments)]
+fn render_view_measuring(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    row_cursor: usize,
+    track_offset: usize,
+    focus: Focus,
+    dragging: bool,
+    cell: Option<crate::layout::Column>,
+    measuring: Vec<String>,
+) -> ratatui::buffer::Buffer {
     // Fitted here because this is where every preview and every test reaches
     // the renderer. The live loop fits separately, since the mouse needs the
     // same widths the renderer used and gets them from the same binding.
@@ -156,7 +173,7 @@ fn render_view_cell(
         track_offset,
         file_offset: 0,
         properties_offset: 0,
-        measuring: Vec::new(),
+        measuring,
         dragging,
         elapsed_ms: 0,
         cell,
@@ -331,7 +348,10 @@ mod tests {
         // whichever pane happened to overflow.
         let tracks_edges = |lines: &[String]| -> (usize, usize) {
             let top = lines.iter().position(|line| line.contains("Tracks (")).expect("a tracks pane");
-            let bottom = lines[top..].iter().position(|line| line.starts_with('└')).expect("its bottom") + top;
+            // Found by the bottom-right corner rather than the bottom-left: the
+            // focused pane's left edge is a rail, so every one of its rows
+            // begins with the same character its bottom border does.
+            let bottom = lines[top..].iter().position(|line| line.contains('┘')).expect("its bottom") + top;
             (top, bottom)
         };
 
@@ -856,7 +876,7 @@ mod tests {
 
         let row = marked[0];
         assert_eq!(row.matches('↕').count(), 2, "one at each end: {row}");
-        assert!(row.trim_start_matches('│').starts_with('↕'), "the grip becomes the arrow: {row}");
+        assert!(row.trim_start_matches(['│', ' ']).starts_with('↕'), "the grip becomes the arrow: {row}");
 
         // The other rows keep their grips, so the list still says which of them
         // can move.
@@ -1123,7 +1143,9 @@ mod tests {
 
         // The pane border is the first character, so strip it before looking at
         // the gutter.
-        let gutter = |line: &str| line.trim_start_matches(['│', ' ']).starts_with('⋮');
+        // Either character: the focused pane's left edge is a rail rather than
+        // a line.
+        let gutter = |line: &str| line.trim_start_matches(['│', '▌', ' ']).starts_with('⋮');
 
         let chapters = text.lines().find(|line| line.contains("chapters")).expect("a chapters row");
         let audio = text.lines().find(|line| line.contains("audio")).expect("an audio row");
@@ -1254,12 +1276,49 @@ mod tests {
     }
 
     #[test]
-    fn the_pane_you_are_in_wears_a_rail() {
-        // A solid edge, the way a selected item is marked in a list. Hue and
-        // weight are comparisons -- you have to look at two frames to judge
-        // which is brighter -- where a filled edge reads from the corner of the
-        // eye. Dashing the idle frames was tried for the same reason and
-        // reverted: it made the quiet panes noisy instead of the live one plain.
+    fn a_running_scan_says_so_in_the_column_it_is_filling() {
+        // One spinner, in the header, on the caption for the column a scan
+        // produces -- not one per row: the scan is per file, and a spinner
+        // beside fifty rows is one fact fifty times.
+        //
+        // In the accent colour and bold, as a span of its own. The caption
+        // beside it is furniture; the spinner is the one thing on that row
+        // currently happening, and drawn in the caption's grey it read as a
+        // speck of punctuation.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        let idle = render_to_buffer(&state, &layout, 130, 24);
+        let scanning = render_view_measuring(&state, &layout, 130, 24, 0, 0, Focus::Tracks, false, None, vec!["f0".to_owned()]);
+
+        let spinner = crate::ui::spinner_frame(0);
+        let find = |buffer: &ratatui::buffer::Buffer| {
+            (0..buffer.area.height)
+                .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+                .find(|&(x, y)| buffer[(x, y)].symbol() == spinner)
+        };
+
+        assert!(find(&idle).is_none(), "nothing spins when nothing is being scanned");
+
+        let (x, y) = find(&scanning).expect("a spinner while a file is being scanned");
+        let style = scanning[(x, y)].style();
+
+        assert_eq!(style.fg, Some(theme.accent), "in the accent colour");
+        assert!(style.add_modifier.contains(ratatui::style::Modifier::BOLD), "and bold");
+
+        // Beside the size caption, which is what the scan is filling in.
+        let row: String = (0..scanning.area.width).map(|column| scanning[(column, y)].symbol()).collect();
+        assert!(row.contains("size"), "on the size caption's row: {row}");
+    }
+
+    #[test]
+    fn the_pane_you_are_in_is_the_only_coloured_one() {
+        // Two louder marks were tried and reverted: dashing the idle frames,
+        // which made the quiet panes noisy rather than the live one plain, and
+        // filling the focused pane's left border, which read as a block with a
+        // hole in it. The filled-block idea survives in the scrollbar, where it
+        // has a job -- see `scrollbar`.
         let state = sample_state();
         let layout = Layout::default();
         let theme = Theme::dark();
@@ -1280,11 +1339,11 @@ mod tests {
             (at("Files ("), at("Tracks ("))
         };
 
-        let rail = ("▌".to_owned(), Some(theme.accent));
+        let live = ("│".to_owned(), Some(theme.accent));
         let quiet = ("│".to_owned(), Some(theme.border_idle));
 
-        assert_eq!(frames(Focus::Tracks), (quiet.clone(), rail.clone()), "the table wears the rail and the files pane recedes");
-        assert_eq!(frames(Focus::Files), (rail, quiet), "and the other way round");
+        assert_eq!(frames(Focus::Tracks), (quiet.clone(), live.clone()), "the table is the coloured one and the files pane recedes");
+        assert_eq!(frames(Focus::Files), (live, quiet), "and the other way round");
 
         // Quieter than anything carrying words, which is the point: holding a
         // border to the ratio meant for text made every idle frame as loud as

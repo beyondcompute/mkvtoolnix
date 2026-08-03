@@ -349,6 +349,18 @@ impl Layout {
             .clamp(3, self.columns.kind);
         columns.tags = widest(|track| track.entries().map_or(0, |entries| entries.to_string().len())).clamp(1, self.columns.tags);
 
+        // And the detail column, which is the widest of the narrow ones and so
+        // the one with the most to give back. A file of stereo audio needs
+        // "stereo 44.1k"; the sixteen columns reserved for it were sized for a
+        // resolution with a bit depth after it, which most files do not have.
+        columns.detail = state
+            .tracks
+            .iter()
+            .map(|track| state.detail_of(track).chars().count() as u16)
+            .max()
+            .unwrap_or(0)
+            .min(self.columns.detail);
+
         Self { columns, ..self.clone() }
     }
 

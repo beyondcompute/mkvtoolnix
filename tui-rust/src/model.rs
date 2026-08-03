@@ -114,6 +114,27 @@ impl State {
     ///
     /// Only when needed, because a number on every row would be noise on all the
     /// rows that were already clear.
+    /// What the detail column says about a row.
+    ///
+    /// One function, because the width of that column is fitted to the widest
+    /// of these and the renderer draws them: measuring one thing and drawing
+    /// another is how a column comes to be exactly wrong.
+    pub fn detail_of(&self, track: &Track) -> String {
+        if let Some(owner) = self.tagged_track(track) {
+            // Several tags rows can come from one file, one per track, so naming
+            // the file separates nothing. What separates them is the track they
+            // are about.
+            self.describe_track(owner)
+        } else if track.entries().is_some() {
+            // What the row is: a count. The codec column carried it because the
+            // table has one column per fact and mkvtoolnix does the same, but a
+            // count is not a codec.
+            track.entries_display()
+        } else {
+            track.detail()
+        }
+    }
+
     pub fn describe_track(&self, track: &Track) -> String {
         let base = track.describe();
 

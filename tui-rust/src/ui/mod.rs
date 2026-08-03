@@ -102,6 +102,7 @@ pub fn render(frame: &mut Frame, view: &View) {
     status::render(frame, panes.status, view);
 }
 
+
 /// A pane border, respecting the configured style. Centralised so a preset can
 /// change every pane at once.
 /// Takes a `Line` rather than a string so a title can be part plain and part
@@ -118,27 +119,9 @@ pub fn titled_block(layout: &Layout, theme: &Theme, title: impl Into<Line<'stati
         style => {
             let border_type = if style == BorderStyle::Rounded { BorderType::Rounded } else { BorderType::Plain };
 
-            // The focused pane wears a solid rail down its left edge, the way a
-            // selected item is marked in a list. Hue and weight are comparisons
-            // -- you have to look at two frames to judge which is brighter --
-            // where a filled edge is a difference in kind, and reads from the
-            // corner of the eye without being looked at.
-            //
-            // It costs no column: the rail replaces the border character that
-            // was already there.
-            let mut block = Block::default().borders(Borders::ALL).border_type(border_type);
-
-            if focused {
-                let solid = border_type.to_border_set();
-                block = block.border_set(ratatui::symbols::border::Set {
-                    top_left: "▌",
-                    bottom_left: "▌",
-                    vertical_left: "▌",
-                    ..solid
-                });
-            }
-
-            block
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(border_type)
                 // The focused pane is the only one that needs to stand out, and
                 // colouring its border costs no space -- a marker in the title
                 // would. Bold as well as coloured: the hue separates at a
@@ -337,7 +320,11 @@ pub fn header_lines(style: crate::layout::HeaderStyle, theme: &Theme, caption: L
 /// Braille dots: they are what every modern command-line tool spins, so a font
 /// that cannot draw them is a font that cannot draw cargo either.
 pub fn spinner_frame(elapsed_ms: u128) -> &'static str {
-    const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    // The eight-dot braille set, not the six-dot one. Both tile at one column,
+    // but these are drawn nearly solid where "⠋" is three specks -- and a
+    // spinner has to be seen out of the corner of the eye, beside a caption, in
+    // a header nobody is looking at.
+    const FRAMES: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
 
     FRAMES[(elapsed_ms / 90) as usize % FRAMES.len()]
 }
@@ -510,7 +497,7 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: boo
             // follows focus, as `titled_block` does. Anything else draws a
             // second line down a pane that already has one.
             .track_symbol(Some("│"))
-            .track_style(if focused { Style::default().fg(theme.accent) } else { theme.dim() })
+            .track_style(if focused { Style::default().fg(theme.accent) } else { Style::default().fg(theme.border_idle) })
             // The double vertical. Box-drawing characters are designed to tile,
             // so they join between rows where block elements do not -- ▌ ▐ ▊ and
             // even █ leave gaps in fonts that draw them short of the cell.
@@ -518,6 +505,9 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: boo
             // It is wider rather than heavier: two thin strokes where the track
             // has one. That is the only way the box-drawing set offers to grow
             // past ┃, which is its thickest single stroke.
+            //
+            // A filled block in the pane's colour was tried here and reverted --
+            // it read as a slab down the side of the table.
             .thumb_symbol("║")
             // The text colour, not a hue of its own. It has to stand against the
             // track, which is the frame -- and the frame changes colour with
