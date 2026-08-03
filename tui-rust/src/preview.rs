@@ -174,6 +174,8 @@ fn render_view_measuring(
         file_offset: 0,
         properties_offset: 0,
         measuring,
+        typing: None,
+        cell_takes_text: false,
         dragging,
         elapsed_ms: 0,
         cell,

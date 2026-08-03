@@ -258,6 +258,206 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
 /// measurement. It is answered by refetching rather than by patching, the same
 /// as every other change -- the numbers reach the table through `merge.state`,
 /// so there is one path from the core to the screen and not two.
+/// What an edit did not do, worded for the status line.
+///
+/// The core answers per track with a reason -- `appended`, `type-mismatch`,
+/// `nothing-applicable` -- and saying nothing when it declines is how a
+/// front-end teaches people that a key sometimes silently does not work.
+fn refused(reply: &serde_json::Value, property: &str) -> Option<String> {
+    let skipped = reply.get("skipped")?.as_array()?;
+    if skipped.is_empty() {
+        return None;
+    }
+
+    let reason = skipped.first()?.get("reason")?.as_str().unwrap_or("skipped");
+    let reason = match reason {
+        "appended" => "an appended track takes its identity from the one it follows",
+        "type-mismatch" => "that property does not apply to this kind of track",
+        other => other,
+    };
+
+    Some(match skipped.len() {
+        1 => format!("{property} not set: {reason}"),
+        many => format!("{property} not set on {many} tracks: {reason}"),
+    })
+}
+
+
+/// Sends one request and adopts what comes back.
+///
+/// Hoisted out of the key loop because the language field sends its own: a
+/// commit happens on the way out of the cell, which is a keystroke the keymap
+/// never sees.
+fn apply(client: &mut Client, application: &mut app::App, request: app::Request, reordering: &mut bool) {
+    // Set by an arm that has something to say about what the core
+    // declined to do, and applied after the state is adopted so that
+    // adopting cannot clear it.
+    let mut note: Option<String> = None;
+
+    let reply = match request {
+        app::Request::SetCopy { track, copy } => client
+            .call("merge.setCopy", json!({ "track": track, "copy": copy }))
+            .map(|_| None),
+
+        // One call per track, because the core has no bulk setCopy --
+        // and one refetch afterwards rather than twenty-six, since only
+        // the last state matters. The first failure stops the run: a
+        // half-applied "drop all tags" is worse than a refused one.
+        // One call, not one per track. Keeping or dropping every tags
+        // row is one decision, and sending it as one call is what makes
+        // it one thing to take back rather than twenty-five.
+        app::Request::SetCopyMany { tracks, copy } => client.call("merge.setCopy", json!({ "tracks": tracks, "copy": copy })).map(|_| None),
+
+        // The reply carries the new state and what it declined to do.
+        // `skipped` is read rather than predicted: which properties
+        // apply to which track type is the core's to know, and a
+        // front-end that decided for itself would be keeping a second
+        // copy of the schema.
+        app::Request::SetTrack { tracks, property, value } => client
+            .call("merge.setTrack", json!({ "tracks": tracks, "props": { &property: value } }))
+            .map(|reply| {
+                note = refused(&reply, &property);
+                // Nested here, where every other method answers with the
+                // state itself: setTrack has three things to report.
+                reply.get("state").cloned()
+            }),
+
+        app::Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
+        app::Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
+
+        // A drag crosses one row at a time -- that is what makes the row
+        // move under the pointer -- so it is several calls by necessity.
+        // `continues` is what makes it one thing to undo: the core sees
+        // three identical calls and cannot tell a gesture from three
+        // keypresses, and the pointer is the only thing that can.
+        app::Request::MoveTracks { tracks, up } => client
+            .call(
+                "merge.moveTracks",
+                json!({
+                    "tracks": tracks,
+                    "direction": if up { "up" } else { "down" },
+                    "continues": std::mem::replace(reordering, true),
+                }),
+            )
+            .map(Some),
+    };
+
+    match reply {
+        // Every mutating call returns the new state; adopt it rather
+        // than patching, because patching means knowing rules the core
+        // owns.
+        Ok(Some(state)) => match serde_json::from_value(state) {
+            Ok(state) => application.adopt(state),
+            Err(error) => application.message = Some(format!("unreadable state: {error}")),
+        },
+
+        // setCopy answers with what it applied rather than a state, so
+        // re-read it.
+        Ok(None) => match client.call("merge.state", json!({})) {
+            Ok(state) => match serde_json::from_value(state) {
+                Ok(state) => application.adopt(state),
+                Err(error) => application.message = Some(format!("unreadable state: {error}")),
+            },
+            Err(error) => application.message = Some(error.to_string()),
+        },
+
+        Err(error) => application.message = Some(error.to_string()),
+    }
+
+    // After the state, so adopting cannot lose it.
+    if note.is_some() {
+        application.message = note;
+    }
+}
+
+/// A keystroke on the language cell. Returns whether the field took it.
+///
+/// The field is a search box: what is typed does not have to be a tag, and what
+/// is stored is the tag of whichever match is highlighted. A keystroke that
+/// would leave the box matching nothing is refused rather than shown and
+/// rejected on the way out -- which is the whole of "you cannot type foo", and
+/// needs no rule here about which letter may follow which.
+fn language_key(client: &mut Client, application: &mut app::App, key: crossterm::event::KeyEvent, reordering: &mut bool) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    let typing = application.typing().is_some();
+
+    match key.code {
+        // Leaving the cell stores what was chosen. That is what makes
+        // "down, fi, down, ja" a sentence rather than four keystrokes and two
+        // confirmations.
+        KeyCode::Up | KeyCode::Down if typing && key.modifiers.contains(KeyModifiers::SHIFT) => false,
+        KeyCode::Up | KeyCode::Down if typing => {
+            application.step_match(key.code == KeyCode::Down);
+            true
+        }
+
+        KeyCode::Esc if typing => {
+            application.stop_typing();
+            true
+        }
+
+        KeyCode::Enter if typing => {
+            if let Some(request) = application.commit_typing() {
+                apply(client, application, request, reordering);
+            }
+            true
+        }
+
+        KeyCode::Backspace if typing => {
+            let shorter: String = {
+                let mut query = application.typing().map(|field| field.query().to_owned()).unwrap_or_default();
+                query.pop();
+                query
+            };
+
+            // Emptied: the field closes rather than sitting there matching
+            // everything, so the next keystroke is a command again.
+            if shorter.is_empty() {
+                application.stop_typing();
+            } else if let Some(matches) = languages(client, &shorter) {
+                application.type_into_cell(shorter, matches);
+            }
+
+            true
+        }
+
+        KeyCode::Char(character) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            let mut query = application.typing().map(|field| field.query().to_owned()).unwrap_or_default();
+            query.push(character);
+
+            match languages(client, &query) {
+                Some(matches) if !matches.is_empty() => {
+                    application.type_into_cell(query, matches);
+                }
+                // Nothing is named that. Refused, and the field keeps what it
+                // had -- silently, because a banner per keystroke is worse than
+                // a key that plainly does not go in.
+                _ => {}
+            }
+
+            true
+        }
+
+        // Anything else -- the arrows that walk rows and cells, tab, the
+        // function keys -- belongs to the keymap, and takes the value with it.
+        _ => {
+            if let Some(request) = application.commit_typing() {
+                apply(client, application, request, reordering);
+            }
+            false
+        }
+    }
+}
+
+/// What the core says still matches. `None` when it could not be asked, which
+/// is treated as "do not accept the keystroke" rather than as "no matches".
+fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {
+    let reply = client.call("prefs.languages", json!({ "query": query, "limit": 40 })).ok()?;
+
+    serde_json::from_value(reply.get("languages")?.clone()).ok()
+}
+
 fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool {
     let finished: Vec<String> = client
         .take_notifications()
@@ -416,7 +616,7 @@ fn interactive(
     use ratatui::backend::CrosstermBackend;
     use ratatui::Terminal;
 
-    use app::{Action, App, Request};
+    use app::{Action, App};
 
     // Restore the terminal before printing anything, however we leave -- a panic
     // inside draw() while in raw mode otherwise leaves the shell unusable, and
@@ -566,6 +766,8 @@ fn interactive(
             file_offset: application.files.offset(),
             properties_offset: application.properties.scroll(),
             measuring: application.spinning(),
+            typing: application.typing(),
+            cell_takes_text: application.cell_takes_text(),
             dragging: pointer.is_dragging(),
             elapsed_ms: started_at.elapsed().as_millis(),
             cell: application.cell().map(|cell| cell.column()),
@@ -628,6 +830,20 @@ fn interactive(
                 if key.kind != crossterm::event::KeyEventKind::Press {
                     continue;
                 }
+
+                // On the language cell a letter is a letter. That is the bargain
+                // a cell you can type into makes -- i, t and p stop being pane
+                // keys while the cursor is there -- and it is why the cell is
+                // underlined and the hint bar says so.
+                //
+                // The arrows are not taken. A tag is two to five characters and
+                // needs no caret, so they go on walking rows and cells, and
+                // leaving the cell commits what was typed. That is what makes
+                // "down, fi, down, ja" work.
+                if application.cell_takes_text() && language_key(&mut client, &mut application, key, &mut reordering) {
+                    continue;
+                }
+
                 keys::action_for(&keymap, key).into_iter().collect()
             }
 
@@ -667,61 +883,7 @@ fn interactive(
 
             let Some(request) = application.act(action) else { continue };
 
-            let reply = match request {
-                Request::SetCopy { track, copy } => client
-                    .call("merge.setCopy", json!({ "track": track, "copy": copy }))
-                    .map(|_| None),
-
-                // One call per track, because the core has no bulk setCopy --
-                // and one refetch afterwards rather than twenty-six, since only
-                // the last state matters. The first failure stops the run: a
-                // half-applied "drop all tags" is worse than a refused one.
-                // One call, not one per track. Keeping or dropping every tags
-                // row is one decision, and sending it as one call is what makes
-                // it one thing to take back rather than twenty-five.
-                Request::SetCopyMany { tracks, copy } => client.call("merge.setCopy", json!({ "tracks": tracks, "copy": copy })).map(|_| None),
-
-                Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
-                Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
-
-                // A drag crosses one row at a time -- that is what makes the row
-                // move under the pointer -- so it is several calls by necessity.
-                // `continues` is what makes it one thing to undo: the core sees
-                // three identical calls and cannot tell a gesture from three
-                // keypresses, and the pointer is the only thing that can.
-                Request::MoveTracks { tracks, up } => client
-                    .call(
-                        "merge.moveTracks",
-                        json!({
-                            "tracks": tracks,
-                            "direction": if up { "up" } else { "down" },
-                            "continues": std::mem::replace(&mut reordering, true),
-                        }),
-                    )
-                    .map(Some),
-            };
-
-            match reply {
-                // Every mutating call returns the new state; adopt it rather
-                // than patching, because patching means knowing rules the core
-                // owns.
-                Ok(Some(state)) => match serde_json::from_value(state) {
-                    Ok(state) => application.adopt(state),
-                    Err(error) => application.message = Some(format!("unreadable state: {error}")),
-                },
-
-                // setCopy answers with what it applied rather than a state, so
-                // re-read it.
-                Ok(None) => match client.call("merge.state", json!({})) {
-                    Ok(state) => match serde_json::from_value(state) {
-                        Ok(state) => application.adopt(state),
-                        Err(error) => application.message = Some(format!("unreadable state: {error}")),
-                    },
-                    Err(error) => application.message = Some(error.to_string()),
-                },
-
-                Err(error) => application.message = Some(error.to_string()),
-            }
+            apply(&mut client, &mut application, request, &mut reordering);
         }
 
         if !application.running {

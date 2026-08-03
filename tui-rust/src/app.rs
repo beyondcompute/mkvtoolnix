@@ -200,6 +200,70 @@ pub enum Request {
     Undo,
     Redo,
     MoveTracks { tracks: Vec<String>, up: bool },
+    /// One property, many tracks. The core takes a map and applies it across a
+    /// list; one key is all any surface here sets at a time, and naming it
+    /// singular keeps the reply's `skipped` easy to word.
+    SetTrack { tracks: Vec<String>, property: String, value: serde_json::Value },
+}
+
+/// Typing into the language cell.
+///
+/// Only that cell: it is the one field short enough to need no caret, so the
+/// arrows keep walking cells and rows while it is open. A free-text field would
+/// want them for itself, which is why the name is not edited here.
+///
+/// The query is not always a tag. "german" matches by name, and what gets stored
+/// is the tag of whichever entry is highlighted -- the field is a search box and
+/// the cell holds the answer.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Typing {
+    query: String,
+    matches: Vec<crate::model::Language>,
+    at: usize,
+}
+
+impl Typing {
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn matches(&self) -> &[crate::model::Language] {
+        &self.matches
+    }
+
+    pub fn at(&self) -> usize {
+        self.at
+    }
+
+    /// The entry `enter` would take, or that leaving the cell would commit.
+    pub fn chosen(&self) -> Option<&crate::model::Language> {
+        self.matches.get(self.at)
+    }
+
+    /// Accepts a keystroke, given what the core says still matches.
+    ///
+    /// The caller asks the core first: an empty answer means the field would
+    /// contain something no language could be, so the keystroke is refused
+    /// rather than shown and rejected later. That is the whole of "you cannot
+    /// type foo" -- there is no rule here about which letters may follow which,
+    /// only that whatever is typed still names something.
+    pub fn accept(&mut self, query: String, matches: Vec<crate::model::Language>) -> bool {
+        if matches.is_empty() {
+            return false;
+        }
+
+        self.query = query;
+        self.matches = matches;
+        self.at = 0;
+
+        true
+    }
+
+    /// Moves through the matches. Saturating rather than wrapping: a list you
+    /// can fall off the end of is one you have to count.
+    pub fn step(&mut self, down: bool) {
+        self.at = if down { (self.at + 1).min(self.matches.len().saturating_sub(1)) } else { self.at.saturating_sub(1) };
+    }
 }
 
 /// A list's cursor and the window shown of it, kept consistent by construction.
@@ -371,6 +435,7 @@ pub struct App {
     /// terminal's width -- so they arrive through `set_viewport` like every
     /// other fact about the size of things.
     cell: Option<Cell>,
+    typing: Option<Typing>,
     /// The column the cursor was last put on deliberately.
     ///
     /// Kept because a row can take the cursor's column away: stepping onto a
@@ -441,6 +506,7 @@ impl App {
             files: Viewport::default(),
             properties: Extent::default(),
             cell: None,
+            typing: None,
             preferred: None,
             editable: Vec::new(),
             tags: crate::layout::TagsTreatment::Stacked,
@@ -1162,6 +1228,72 @@ impl App {
         }
     }
 
+    /// The language field, while one is open.
+    pub fn typing(&self) -> Option<&Typing> {
+        self.typing.as_ref()
+    }
+
+    /// Whether a keystroke should be read as text rather than as a command.
+    ///
+    /// True only on the language cell. Everywhere else `i`, `t` and `p` are the
+    /// keys they always were; there, they are letters -- which is the bargain a
+    /// cell you can type into makes, and why the hint bar says so while the
+    /// cursor is on one.
+    pub fn cell_takes_text(&self) -> bool {
+        self.focus == Focus::Tracks
+            && self.cell.map(Cell::column) == Some(crate::layout::Column::Language)
+            && self.current_track().is_some_and(|track| track.is_editable_in(crate::layout::Column::Language))
+    }
+
+    /// Starts or continues the field. The caller has already asked the core what
+    /// the candidate matches; an empty answer refuses the keystroke.
+    pub fn type_into_cell(&mut self, query: String, matches: Vec<crate::model::Language>) -> bool {
+        let mut field = self.typing.take().unwrap_or_default();
+
+        if !field.accept(query, matches) {
+            self.typing = Some(field);
+            return false;
+        }
+
+        self.typing = Some(field);
+        true
+    }
+
+    pub fn step_match(&mut self, down: bool) -> bool {
+        match self.typing.as_mut() {
+            Some(field) => {
+                field.step(down);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Abandons the field, changing nothing.
+    pub fn stop_typing(&mut self) {
+        self.typing = None;
+    }
+
+    /// Ends the field and reports what to store, if anything.
+    ///
+    /// Nothing when the value is what the track already had: an edit that
+    /// changes nothing is not one, and the core would drop the undo step anyway.
+    pub fn commit_typing(&mut self) -> Option<Request> {
+        let field = self.typing.take()?;
+        let tag = field.chosen()?.tag.clone();
+
+        if self.current_track().and_then(|track| track.stream()).is_some_and(|stream| stream.language() == tag) {
+            return None;
+        }
+
+        let tracks = self.selected();
+        if tracks.is_empty() {
+            return None;
+        }
+
+        Some(Request::SetTrack { tracks, property: "language".to_owned(), value: serde_json::Value::String(tag) })
+    }
+
     /// The ids an edit applies to. One track for now; M2 adds multi-select.
     pub fn selected(&self) -> Vec<String> {
         self.current_track().map(|track| vec![track.id.clone()]).into_iter().flatten().collect()
@@ -1249,6 +1381,52 @@ mod tests {
         // Nothing to scroll at all.
         extent.measured(10, 3);
         assert_eq!((extent.scroll(), extent.limit()), (0, 0));
+    }
+
+    #[test]
+    fn the_language_field_is_a_search_box_and_the_cell_holds_the_answer() {
+        use crate::model::Language;
+
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","language":"en"}]}"#,
+            )
+            .expect("a state"),
+        );
+        app.set_viewport(10, 10, 10, 10);
+        app.set_editable_columns(vec![crate::layout::Column::Copy, crate::layout::Column::Language]);
+        app.act(Action::CrossPane(Side::Right));
+
+        assert!(app.cell_takes_text(), "the language cell takes letters");
+
+        let german = || vec![Language { tag: "de".to_owned(), name: "German".to_owned(), common: false }];
+
+        // What is typed need not be a tag: "german" matches by name, and what is
+        // stored is the tag of the entry chosen.
+        assert!(app.type_into_cell("german".to_owned(), german()));
+        assert_eq!(app.typing().map(|f| f.query()), Some("german"));
+
+        let Some(Request::SetTrack { tracks, property, value }) = app.commit_typing() else {
+            panic!("committing should ask the core to set a language")
+        };
+        assert_eq!((tracks.as_slice(), property.as_str(), value.as_str()), (["t0".to_owned()].as_slice(), "language", Some("de")));
+        assert!(app.typing().is_none(), "and the field closes");
+
+        // A keystroke that matches nothing is refused, and the field keeps what
+        // it had. That is the whole of "you cannot type foo".
+        assert!(app.type_into_cell("g".to_owned(), german()));
+        assert!(!app.type_into_cell("gxq".to_owned(), Vec::new()), "nothing is named that");
+        assert_eq!(app.typing().map(|f| f.query()), Some("g"), "so the field is unchanged");
+
+        // Setting what is already set is not an edit.
+        app.stop_typing();
+        assert!(app.type_into_cell("en".to_owned(), vec![Language { tag: "en".to_owned(), name: "English".to_owned(), common: true }]));
+        assert!(app.commit_typing().is_none(), "the track is already English");
+
+        // And the cell only takes text where a language can go.
+        app.set_editable_columns(vec![crate::layout::Column::Copy]);
+        assert!(!app.cell_takes_text(), "the copy cell is a toggle, not a field");
     }
 
     #[test]

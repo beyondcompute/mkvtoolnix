@@ -171,6 +171,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         _ => None,
     };
     super::super::overflow_marks(frame, view.layout, view.theme, focused, area, rule_row, offset, height, listed.len());
+
+    // Last, over the rows: it is a list of what the next keystroke chooses
+    // between, so it has to be readable even where a row would be.
+    if view.typing.is_some() {
+        let row = area.y + view.layout.tracks_header.height() + 1 + (view.row_cursor.saturating_sub(offset)) as u16;
+        super::language_hints(frame, area, view, row);
+    }
 }
 
 /// The tags table's captions, including the tick that keeps or drops the lot.

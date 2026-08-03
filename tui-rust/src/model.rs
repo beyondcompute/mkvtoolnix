@@ -11,6 +11,21 @@
 
 use serde::Deserialize;
 
+/// One entry of the language vocabulary, as `prefs.languages` answers it.
+///
+/// The tag is what would be stored, not the code the list is keyed by: the core
+/// round-trips each through `language_c` on the way out, so choosing an entry
+/// cannot make the cell say something other than what was offered.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Language {
+    pub tag: String,
+    pub name: String,
+    /// One of the handful the core puts first. Marked, not sorted here -- the
+    /// order it arrives in is the order it is shown.
+    pub common: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Reversible {

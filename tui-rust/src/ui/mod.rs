@@ -57,6 +57,11 @@ pub struct View<'a> {
     pub properties_offset: usize,
     /// Ids of files a scan is running on and has been for long enough to say so.
     pub measuring: Vec<String>,
+    /// The language field, while one is open, and whether the cell under the
+    /// cursor would take a letter as text. Both come from the application: the
+    /// renderer says what is true, it does not work out what is.
+    pub typing: Option<&'a crate::app::Typing>,
+    pub cell_takes_text: bool,
     /// Whether a track is being held by the pointer. The row it marks is the
     /// cursor row: a dragged track keeps the cursor, so there is no second
     /// position to carry and no way for the two to disagree.

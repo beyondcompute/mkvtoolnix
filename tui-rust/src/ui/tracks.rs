@@ -61,6 +61,13 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     // eats the leading blank first and the trailing one second,
                     // so `en` sits in air, `und` keeps the air after it, and a
                     // tag that fills the column has none.
+                    // What is being typed, while it is being typed: the cell
+                    // shows the query rather than the stored value, because the
+                    // query is what the next keystroke acts on.
+                    Column::Language if cursor && view.typing.is_some() => {
+                        let query = view.typing.map(|field| field.query()).unwrap_or_default();
+                        fit(query, *width as usize)
+                    }
                     Column::Language => match stream.map(|stream| stream.language()) {
                         Some(language) if !language.is_empty() && language.chars().count() + 2 <= *width as usize => format!(" {language}"),
                         Some(language) => language.to_owned(),
@@ -209,6 +216,14 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // device or it reads as a second row.
             if cursor && view.focus == Focus::Tracks && view.cell == Some(*column) {
                 cell_style = cell_style.add_modifier(Modifier::REVERSED);
+
+                // Underlined as well, when a letter typed here would be a letter
+                // rather than a command. It is the one place in the program where
+                // "i" stops meaning "go to the input pane", and a mode you cannot
+                // see is a mode that catches people out.
+                if view.cell_takes_text {
+                    cell_style = cell_style.add_modifier(Modifier::UNDERLINED);
+                }
             }
 
             // A set flag is what you scan a list of ticks for, so it is
@@ -407,6 +422,47 @@ fn place(shown: &[(Column, u16)], short: &[bool], text: &impl Fn(usize, &[bool])
     }
 
     Ok(placed)
+}
+
+/// The matches for what is being typed, listed under the cell.
+///
+/// Under it rather than in a corner: it is a list of things the next keystroke
+/// chooses between, and putting it where you are looking is the difference
+/// between a hint and a reference card. It covers the rows below, which are the
+/// rows you are not working on.
+pub(super) fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u16) {
+    let Some(field) = view.typing else { return };
+    let body = inner(view.layout, area);
+
+    let shown = view.layout.columns_for(body.width);
+    let Some(index) = shown.iter().position(|(column, _)| *column == Column::Language) else { return };
+
+    // Widened past the column: a tag is short but the names beside them are not,
+    // and a list of codes with no words is a list you have to already know.
+    const WIDTH: u16 = 28;
+    let left = (body.x + crate::layout::starts_of(&shown)[index]).min(body.x + body.width.saturating_sub(WIDTH));
+    let room = (area.y + area.height).saturating_sub(row + 2).min(6);
+
+    for (offset, entry) in field.matches().iter().take(room as usize).enumerate() {
+        let y = row + 1 + offset as u16;
+        let chosen = offset == field.at();
+
+        // The highlighted one wears the cursor's own band, so what enter would
+        // take is marked the same way as what the arrows are on.
+        let style = if chosen {
+            ratatui::style::Style::default().bg(view.theme.cursor_focused).add_modifier(Modifier::BOLD)
+        } else {
+            ratatui::style::Style::default().bg(view.theme.editable_ground).fg(view.theme.editable_text)
+        };
+
+        let text = fit(&format!(" {:<5} {}", entry.tag, entry.name), WIDTH as usize);
+        for (column, character) in text.chars().enumerate() {
+            let x = left + column as u16;
+            if x < area.x + area.width {
+                frame.buffer_mut()[(x, y)].set_symbol(&character.to_string()).set_style(style);
+            }
+        }
+    }
 }
 
 pub(super) fn tick(on: bool) -> String {
