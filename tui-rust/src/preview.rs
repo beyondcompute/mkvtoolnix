@@ -713,6 +713,52 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_changed_underneath_us_is_marked_apart_from_an_incomplete_one() {
+        // Two different statements, so two different marks. "▲" says part of
+        // this file is missing; "≠" says what is on screen describes a file that
+        // is no longer there -- the tracks, the sizes and the durations are all
+        // from the identification done when it was added.
+        let mut state = sample_state();
+        state.files[0].stale = true;
+
+        let layout = Layout::default();
+        let theme = Theme::dark();
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
+
+        let text: Vec<String> = (0..buffer.area.height)
+            .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+            .collect();
+
+        let row = text.iter().position(|line| line.contains("part1.mkv")).expect("the file's row");
+
+        let name_end = column_of(&text[row], "part1.mkv").expect("the name") + "part1.mkv".len();
+        let after: String = text[row].chars().skip(name_end).take(2).collect();
+        assert_eq!(after, " ≠", "the mark follows the name: {}", text[row]);
+        assert!(!text[row].contains('▲'), "and it is not the incomplete mark: {}", text[row]);
+
+        let mark_at = column_of(&text[row], "≠").expect("the mark") as u16;
+        assert_eq!(buffer[(mark_at, row as u16)].style().fg, Some(theme.alert), "the mark shares the alert hue");
+
+        // A changed file whose length also happens to be short says the thing
+        // that invalidates everything else, not the thing about how much of it
+        // arrived.
+        state.files[0].completeness = "short".to_owned();
+        state.files[0].declared_size = Some(4_000_000_000);
+
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
+        let text: Vec<String> = (0..buffer.area.height)
+            .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+            .collect();
+        let row = text.iter().position(|line| line.contains("part1.mkv")).expect("the file's row");
+
+        assert!(text[row].contains('≠'), "changed wins over incomplete: {}", text[row]);
+        assert!(!text[row].contains('▲'), "and only one mark is drawn: {}", text[row]);
+
+        let whole = text.iter().position(|line| line.contains("commentary.eng.ac3")).expect("an unchanged file");
+        assert!(!text[whole].contains('≠'), "a file that has not changed carries no mark");
+    }
+
+    #[test]
     fn an_incomplete_file_says_so_in_the_column_that_owns_size() {
         // Not beside the name, which was the first attempt: the row already has
         // a column for size, and what is being said is that the number in it is

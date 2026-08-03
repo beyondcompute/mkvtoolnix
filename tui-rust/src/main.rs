@@ -476,6 +476,11 @@ fn interactive(
     // is running, and re-checking every frame would mean a query per redraw.
     let theme = mtx_tui::theme::Theme::of(mode);
 
+    // How often an idle session re-asks whether its files are still the files it
+    // identified. See the poll below.
+    const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+    let mut watched_at = std::time::Instant::now();
+
     let outcome = loop {
         // Refitted every pass rather than once at startup: the narrow columns
         // are sized to the tracks on screen, and the tracks on screen change
@@ -575,6 +580,25 @@ fn interactive(
                 if drain_notifications(&mut client, &mut application) {
                     continue;
                 }
+
+                // And is the file still the file? The core answers that with
+                // every state it builds -- it already stats each file for the
+                // completeness check -- so noticing costs one request rather
+                // than a watcher, a thread and a platform-specific API.
+                //
+                // A minute, because the only case this covers is a session
+                // sitting idle: anything you actually do rebuilds the state on
+                // the way past.
+                if watched_at.elapsed() >= WATCH_EVERY {
+                    watched_at = std::time::Instant::now();
+
+                    if let Ok(value) = client.call("merge.state", json!({})) {
+                        if let Ok(state) = serde_json::from_value(value) {
+                            application.adopt(state);
+                        }
+                    }
+                }
+
                 continue;
             }
             Err(error) => break Err(error.to_string()),

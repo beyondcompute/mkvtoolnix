@@ -10,6 +10,15 @@ use super::{elide_start, fit, inner, titled_block, Focus, View};
 
 /// Marks a row whose file is not all there, right after its name.
 const MARK: &str = "▲";
+
+/// A file that is no longer the one we identified.
+///
+/// A different shape from the incomplete mark because it says a different
+/// thing: "▲" means part of this file is missing, "≠" means what is on screen
+/// describes something else. When both are true this one wins -- there is no
+/// point reporting how much of a file is present when the file has been
+/// replaced.
+const CHANGED: &str = "≠";
 const MARK_WIDTH: usize = 2;
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
@@ -114,9 +123,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             // The same hue as the figures it refers to, so the mark and the
             // numbers read as one statement rather than as two decorations.
             Span::styled(shown.clone(), row),
-            match expected {
-                None => Span::styled(" ".repeat(MARK_WIDTH), row),
-                Some(_) => Span::styled(format!(" {MARK}"), row.fg(view.theme.alert).add_modifier(Modifier::BOLD)),
+            match (file.stale, &expected) {
+                (false, None) => Span::styled(" ".repeat(MARK_WIDTH), row),
+                (true, _) => Span::styled(format!(" {CHANGED}"), row.fg(view.theme.alert).add_modifier(Modifier::BOLD)),
+                (false, Some(_)) => Span::styled(format!(" {MARK}"), row.fg(view.theme.alert).add_modifier(Modifier::BOLD)),
             },
             Span::styled(" ".repeat(name_width.saturating_sub(shown.chars().count())), row),
             Span::styled(format!(" {} ", fit(&file.container, container_width)), row),

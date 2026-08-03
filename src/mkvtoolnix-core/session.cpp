@@ -3,6 +3,7 @@
 #include "common/kax_info.h"
 
 #include "common/qt.h"
+#include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/session.h"
 #include "mkvtoolnix-gui/util/file_identifier.h"
 #include "mkvtoolnix-gui/util/settings.h"
@@ -109,8 +110,14 @@ Session::refreshIds() {
 
   auto noteFile = [this, &files, &noteTrack](Merge::SourceFile *file) {
     auto id = m_fileIds.value(file, {});
-    if (id.isEmpty())
+    if (id.isEmpty()) {
       id = Q("f%1").arg(m_nextFile++);
+
+      // Minting an id is the one moment we know this file is new, so it is the
+      // moment to record what it looked like when we identified it.
+      auto extent      = measureExtent(file->m_fileName);
+      m_identified[id] = Identified{extent.onDisk, extent.modified};
+    }
     files[file] = id;
 
     for (auto const &track : file->m_tracks)
@@ -166,6 +173,16 @@ Session::track(QString const &id)
   return m_tracksById.value(id, nullptr);
 }
 
+
+std::optional<Session::Identified>
+Session::identifiedAs(QString const &fileId)
+  const {
+  auto found = m_identified.find(fileId);
+  if (found == m_identified.end())
+    return {};
+
+  return *found;
+}
 
 void
 Session::recordMeasurements(QString const &fileId,

@@ -82,6 +82,28 @@ public:
 
   void reset();
 
+  // ---- what identification saw --------------------------------------------
+  //
+  // A file can be replaced or rewritten while it is open, and everything the
+  // front-end shows about it -- the track list, the sizes, the durations, the
+  // tag counts -- is from the identification done when it was added. Nothing
+  // said so.
+  //
+  // So the length and mtime at that moment are remembered here, and every
+  // state compares them against the file as it is now. Both, because two writes
+  // inside one second share an mtime.
+  //
+  // This only reports. Reloading is a separate decision with real consequences
+  // -- a re-identify can shift track ids, taking the copy flags, the order and
+  // any renames with them -- and belongs wherever that rule is made, not in a
+  // detector.
+  struct Identified {
+    uint64_t size{};
+    int64_t modified{};
+  };
+
+  std::optional<Identified> identifiedAs(QString const &fileId) const;
+
   // ---- measurements -------------------------------------------------------
   //
   // What a scan of a file found: real per-track byte counts and bitrates, for
@@ -161,6 +183,10 @@ private:
   unsigned int m_scanThreads{};
   QHash<QString, QHash<uint64_t, Measurement>> m_measurements;
   QSet<QString> m_measuring;
+
+  // Recorded by refreshIds() the moment a file is first given an id, which is
+  // the one place that knows a file is new.
+  QHash<QString, Identified> m_identified;
 
   QHash<Merge::SourceFile const *, QString> m_fileIds;
   QHash<Merge::Track const *, QString>      m_trackIds;

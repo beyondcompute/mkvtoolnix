@@ -71,6 +71,15 @@ pub struct File {
     /// How much of that length has blocks behind it.
     #[serde(rename = "allocatedSize", default)]
     pub allocated_size: Option<u64>,
+    /// Whether the file on disk is still the one we identified.
+    ///
+    /// Everything else here -- the container, the size, and every track in the
+    /// state -- came from the identification done when the file was added. The
+    /// core compares the length and mtime it saw then against the file now, and
+    /// stays quiet about a file that is merely still arriving, which has its own
+    /// report in `completeness`.
+    #[serde(default)]
+    pub stale: bool,
     #[serde(default)]
     pub properties: serde_json::Map<String, serde_json::Value>,
 }

@@ -88,6 +88,7 @@ measureExtent(QString const &fileName) {
 
   extent.onDisk    = static_cast<uint64_t>(details.st_size);
   extent.allocated = static_cast<uint64_t>(details.st_blocks) * 512;
+  extent.modified  = static_cast<int64_t>(details.st_mtime);
 
   // And what the container claims. Anything unreadable, unrecognisable or
   // malformed simply leaves `declared` unset: this reports what is known, and

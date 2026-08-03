@@ -894,6 +894,39 @@ scenario "a file we cannot ask says nothing rather than crying wolf" do |c, tmp_
   expect(!live.key?("declaredSize"), "and there is no declared size to report")
 end
 
+scenario "a file rewritten while it is open is reported as stale" do |c, tmp_dir|
+  # Everything the state says about a file -- the track list, the sizes, the
+  # durations, the tag counts -- is from the identification done when it was
+  # added. If the file on disk changes afterwards, all of it describes something
+  # else, and until now nothing said so.
+  wav = File.join(tmp_dir, "Plain.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 48_000, "WAVEfmt ", 16, 1, 1, 24_000, 48_000, 2, 16, "data", 48_000 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 48_000))
+
+  source = File.join(tmp_dir, "Source.mkv")
+  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "-o", source, wav, out: File::NULL, err: File::NULL) ||
+    raise("could not build the fixture")
+
+  state = c.result("merge.addFiles", "paths" => [ source ])
+  expect(state["files"][0]["stale"] == false, "a file just identified is not stale")
+
+  # Asking again changes nothing: the check is against what identification saw,
+  # not against the previous answer.
+  expect(c.result("merge.state")["files"][0]["stale"] == false, "and stays that way while the file does")
+
+  # Longer, and touched into the future so the mtime moves even on a filesystem
+  # with one-second resolution.
+  File.open(source, "ab") { |f| f.write("\0" * 4096) }
+  File.utime(Time.now + 60, Time.now + 60, source)
+
+  expect(c.result("merge.state")["files"][0]["stale"] == true, "a file rewritten underneath us is stale")
+
+  # And it is a report rather than an action: the file is still there, still
+  # muxable, and its tracks are untouched.
+  state = c.result("merge.state")
+  expect(!state["tracks"].empty?, "the tracks it was identified with are still there")
+end
+
 scenario "a file that already states its sizes is not read again" do |c, tmp_dir|
   # mkvmerge writes statistics tags into everything it produces, so its own
   # output is the common case. Reading five gigabytes to arrive at a number

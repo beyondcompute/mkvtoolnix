@@ -38,6 +38,14 @@ struct FileExtent {
   /// What the filesystem says the file's length is.
   uint64_t onDisk{};
 
+  /// When it last changed, in seconds since the epoch. Read here rather than
+  /// separately because this already stats the file, and it is half of what
+  /// tells a file that has been rewritten from the one we identified.
+  ///
+  /// Only half: two writes within one second share an mtime, so the length goes
+  /// in the comparison as well.
+  int64_t modified{};
+
   /// How much of that length has blocks behind it. A preallocated download is
   /// full length with a hole in the middle, so this is the only thing that
   /// tells it from a finished file.

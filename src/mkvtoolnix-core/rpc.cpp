@@ -161,6 +161,24 @@ describeFile(Session const &session,
   if (extent.declared)
     object[Q("declaredSize")] = static_cast<qint64>(*extent.declared);
 
+  // Whether the file on disk is still the file we described. Everything above
+  // -- the track list, the sizes, the durations -- came from the identification
+  // done when it was added, and a file that has been rewritten since makes all
+  // of it a description of something else.
+  //
+  // Length as well as mtime: two writes inside one second share an mtime.
+  //
+  // Reported, not acted on. Reloading shifts track ids and takes the copy
+  // flags, the order and any renames with them, which is a decision rather than
+  // a consequence.
+  // Not for a file that is still arriving. A download changes every second by
+  // definition, and a mark that is always lit is one nobody reads. That case
+  // has its own report -- completeness -- which says the same thing better.
+  auto identified = session.identifiedAs(session.idFor(&file));
+  auto changed    = identified && ((identified->size != extent.onDisk) || (identified->modified != extent.modified));
+
+  object[Q("stale")] = changed && (extent.completeness() == FileExtent::Completeness::Complete);
+
   QJsonObject properties;
   for (auto it = file.m_properties.begin(); it != file.m_properties.end(); ++it)
     properties[it.key()] = QJsonValue::fromVariant(it.value());
