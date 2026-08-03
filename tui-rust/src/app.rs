@@ -361,6 +361,13 @@ pub struct App {
     /// terminal's width -- so they arrive through `set_viewport` like every
     /// other fact about the size of things.
     cell: Option<Cell>,
+    /// The column the cursor was last put on deliberately.
+    ///
+    /// Kept because a row can take the cursor's column away: stepping onto a
+    /// chapters row leaves only the copy cell, and without this, stepping off
+    /// again left you in the copy column rather than where you had been. A
+    /// narrower terminal dropping a column does the same thing.
+    preferred: Option<crate::layout::Column>,
     editable: Vec<crate::layout::Column>,
     /// Files a scan is running on, and when each started. The time is kept
     /// because a spinner should not flash: a small file is measured in
@@ -424,6 +431,7 @@ impl App {
             files: Viewport::default(),
             properties: Extent::default(),
             cell: None,
+            preferred: None,
             editable: Vec::new(),
             tags: crate::layout::TagsTreatment::Stacked,
             seen_measuring: std::collections::HashMap::new(),
@@ -449,9 +457,22 @@ impl App {
     /// -- at the moment the set changes -- instead of on every frame that asks
     /// where the cursor is.
     pub fn set_editable_columns(&mut self, columns: Vec<crate::layout::Column>) {
-        self.editable = columns;
+        // Narrowed to what this row actually has. A chapters or tags row is one
+        // bit -- whether it goes into the output -- and nothing else: no
+        // language, no name, no flags. Left unfiltered, the cursor walked to a
+        // language cell on a chapters row and offered to edit a field mkvmerge
+        // would never read.
+        let here = self.current_track();
+
+        self.editable = columns
+            .into_iter()
+            .filter(|column| here.is_some_and(|track| track.is_editable_in(*column)))
+            .collect();
 
         self.cell = match self.cell {
+            // Where you asked to be, if this row can hold it. Checked before
+            // "still shown", so a row that took the column away gives it back.
+            _ if self.preferred.is_some_and(|column| self.editable.contains(&column)) => self.preferred.map(Cell),
             // Still shown: stay where you were.
             Some(cell) if self.editable.contains(&cell.column()) => Some(cell),
             // The column the cursor was on has gone. The first is a better guess
@@ -474,6 +495,7 @@ impl App {
         match next {
             Some(next) => {
                 self.cell = Some(Cell(self.editable[next]));
+                self.preferred = Some(self.editable[next]);
                 true
             }
             None => false,
@@ -1200,6 +1222,47 @@ mod tests {
         // Nothing to scroll at all.
         extent.measured(10, 3);
         assert_eq!((extent.scroll(), extent.limit()), (0, 0));
+    }
+
+    #[test]
+    fn a_row_with_one_bit_holds_the_cursor_to_it() {
+        use crate::layout::Column::*;
+
+        // A chapters row is one bit -- whether it goes into the output -- and
+        // mkvmerge has nothing else to say about it: the id joins
+        // enabledTrackIds and the option builder returns early. So a cursor
+        // stopping on its language cell is offering to edit a field that does
+        // not exist.
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","language":"en","name":"Main"},
+                              {"id":"c0","type":"chapters","file":"f0","entries":12}]}"#,
+            )
+            .expect("a state"),
+        );
+        app.set_viewport(10, 10, 10, 10);
+
+        let all = vec![Copy, Default, Forced, Language, Name];
+
+        // On the audio track: every column the layout offers.
+        app.set_editable_columns(all.clone());
+        app.act(Action::CrossPane(Side::Right));
+        assert_eq!(app.cell().map(Cell::column), Some(Default), "the audio row steps across its cells");
+        // Down onto the chapters row: only the copy cell survives.
+        app.act(Action::MoveCursor(Direction::Down));
+        app.set_editable_columns(all.clone());
+        assert_eq!(app.cell().map(Cell::column), Some(Copy), "the chapters row holds the cursor to its one bit");
+        // And with one cell there is nowhere to step, so the arrow does what it
+        // does at the end of any row: leaves the table.
+        app.act(Action::CrossPane(Side::Right));
+        assert_eq!(app.focus(), Focus::Properties, "one cell means the arrow crosses instead of stepping");
+        app.act(Action::CrossPane(Side::Left));
+
+        // Back up, and the column you were on is returned rather than forgotten.
+        app.act(Action::MoveCursor(Direction::Up));
+        app.set_editable_columns(all);
+        assert_eq!(app.cell().map(Cell::column), Some(Default), "the column comes back with the row that can hold it");
     }
 
     #[test]

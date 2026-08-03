@@ -763,6 +763,30 @@ impl Track {
     /// (`--no-global-tags` against `--no-track-tags`). Written once because
     /// three copies of it lost the global-tags row from one arrangement and left
     /// it out of "drop all tags" in another -- both found by the same test.
+    /// Whether this row carries a track's worth of settable properties, or just
+    /// the one bit.
+    ///
+    /// A chapters row and a tags row are one bit each -- whether they go into
+    /// the output. mkvmerge has nothing else to say about them: the id joins
+    /// `enabledTrackIds` and the rest of the option builder returns early
+    /// (merge/track.cpp:570). They have no language, no name and no flags, so a
+    /// cursor stopping on those cells is a cursor offering to edit something
+    /// that does not exist.
+    pub fn is_stream(&self) -> bool {
+        self.stream().is_some()
+    }
+
+    /// Whether this row can be edited in that column.
+    ///
+    /// One function, because two places act on the answer and they must not
+    /// disagree: the cursor decides which cells it stops on, and the renderer
+    /// decides which cells wear the lane that says "you can act here". A cell
+    /// tinted but unreachable, or reachable but plain, is the same bug wearing
+    /// two faces.
+    pub fn is_editable_in(&self, column: crate::layout::Column) -> bool {
+        column.is_editable() && (self.is_stream() || column == crate::layout::Column::Copy)
+    }
+
     pub fn is_tags_row(&self) -> bool {
         matches!(self.kind.as_str(), "tags" | "global-tags")
     }

@@ -1211,6 +1211,55 @@ mod tests {
     }
 
     #[test]
+    fn a_row_with_nothing_to_edit_wears_no_lane() {
+        // The lane says "you can act here". A chapters row can be kept or
+        // dropped and nothing else -- no language, no name, no flags -- so
+        // tinting those cells offers something mkvmerge would never read.
+        //
+        // The same predicate the cursor uses, so a cell cannot be tinted but
+        // unreachable, or reachable but plain.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
+
+        let body = crate::ui::inner(&layout, layout.split(buffer.area).tracks);
+        let shown = layout.fitted(&state).columns_for(body.width);
+        let starts = crate::layout::starts_of(&shown);
+
+        let row_of = |needle: &str| {
+            (0..buffer.area.height)
+                .find(|&y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>().contains(needle))
+                .unwrap_or_else(|| panic!("a row containing {needle:?}"))
+        };
+
+        let ground = |y: u16, wanted: crate::layout::Column| {
+            let index = shown.iter().position(|(column, _)| *column == wanted).expect("a shown column");
+            buffer[(body.x + starts[index], y)].style().bg
+        };
+
+        use crate::layout::Column;
+
+        let stream = row_of("Surround");
+        assert_eq!(ground(stream, Column::Language), Some(theme.editable_ground), "a track's language can be edited");
+        assert_eq!(ground(stream, Column::Copy), Some(theme.editable_ground), "and so can whether it is copied");
+
+        let chapters = row_of("12 entries");
+        assert_eq!(ground(chapters, Column::Copy), Some(theme.editable_ground), "a chapters row keeps its one bit");
+        assert_ne!(
+            ground(chapters, Column::Language),
+            Some(theme.editable_ground),
+            "but has no language to offer"
+        );
+
+        // And no bars either: the bar is the seam between two cells you can act
+        // on, so on a row that offers neither it separates two blanks.
+        let line = |y: u16| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        assert!(line(stream).contains('┃'), "a track's flags are barred: {}", line(stream));
+        assert!(!line(chapters).contains('┃'), "a chapters row's are not: {}", line(chapters));
+    }
+
+    #[test]
     fn the_language_cell_gives_up_its_leading_blank_first() {
         // The column is four wide at its narrowest, so a two-letter tag sits in
         // air. A three-letter one no longer fits with both blanks, and the one

@@ -170,7 +170,9 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // because it has to be apparent while looking at the value:
             // anything indirect is something to work out rather than
             // something to see.
-            if column.is_editable() {
+            // Asked of the row, not of the column alone: a chapters row has no
+            // language to tint.
+            if track.is_editable_in(*column) {
                 // A lane you can act on, at whatever level the row is drawn:
                 // over the page, over an idle band, or over the focused one.
                 // The row the cursor is on is the row whose cells are about to
@@ -222,7 +224,13 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // The bar sits in the cell's own last column, on the cell's own
             // grey. It takes the padding column the value never occupies, so
             // the run costs no more than it did unruled.
-            if shown.get(position + 1).is_some_and(|(next, _)| crate::layout::barred_after(*column, *next)) {
+            // Only where the lane is. The bar is the seam between two cells you
+            // can act on; on a row that offers neither -- a chapters row has no
+            // flags -- it is a mark separating two blanks.
+            let barred = track.is_editable_in(*column)
+                && shown.get(position + 1).is_some_and(|(next, _)| crate::layout::barred_after(*column, *next) && track.is_editable_in(*next));
+
+            if barred {
                 let kept: String = cell.chars().take(cell.chars().count().saturating_sub(1)).collect();
                 spans.push(Span::styled(kept, cell_style));
 
