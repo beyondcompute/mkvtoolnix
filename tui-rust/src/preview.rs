@@ -1254,6 +1254,32 @@ mod tests {
     }
 
     #[test]
+    fn a_chapters_row_names_its_file_only_when_there_is_a_choice() {
+        // The count is already in the column beside it, so with a single source
+        // the file name says nothing the Files pane is not already saying -- on
+        // the one row least able to spare the width. With several, it is the
+        // only thing telling two chapters rows apart.
+        let layout = Layout::default();
+
+        let many = sample_state();
+        assert!(many.files.len() > 1, "the fixture has several files");
+
+        let line = |state: &State| {
+            let buffer = render_to_buffer(state, &layout, 130, 30);
+            (0..buffer.area.height)
+                .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>())
+                .find(|line| line.contains("12 entries"))
+                .expect("a chapters row")
+        };
+
+        assert!(line(&many).contains("part1.mkv"), "several files: {}", line(&many));
+
+        let mut one = sample_state();
+        one.files.truncate(1);
+        assert!(!line(&one).contains(".mkv"), "one file: {}", line(&one));
+    }
+
+    #[test]
     fn a_row_with_nothing_to_edit_wears_no_lane() {
         // The lane says "you can act here". A chapters row can be kept or
         // dropped and nothing else -- no language, no name, no flags -- so
