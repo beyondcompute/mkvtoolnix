@@ -213,6 +213,70 @@ pub enum Request {
     SetTrack { tracks: Vec<String>, property: String, value: serde_json::Value },
 }
 
+/// Editing a name, on a line of its own.
+///
+/// Not in the cell. A name is free text: it wants a caret, `home` and `end`, and
+/// more width than a column that is whatever is left over -- and taking the
+/// arrows for a caret is exactly what the language cell avoids by being two
+/// characters long. So this is a deliberate mode, opened with a key and left
+/// with one, which is the honest way to take the arrows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Prompt {
+    label: String,
+    value: String,
+    /// In characters, not bytes: a name is UTF-8 and the caret is a position in
+    /// what is displayed.
+    caret: usize,
+}
+
+impl Prompt {
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+
+    pub fn caret(&self) -> usize {
+        self.caret
+    }
+
+    pub fn insert(&mut self, character: char) {
+        let at = self.byte_at(self.caret);
+        self.value.insert(at, character);
+        self.caret += 1;
+    }
+
+    pub fn backspace(&mut self) {
+        if self.caret == 0 {
+            return;
+        }
+
+        let at = self.byte_at(self.caret - 1);
+        self.value.remove(at);
+        self.caret -= 1;
+    }
+
+    /// Kill to start, as readline has it.
+    pub fn clear(&mut self) {
+        self.value.clear();
+        self.caret = 0;
+    }
+
+    pub fn step(&mut self, right: bool) {
+        self.caret = if right { (self.caret + 1).min(self.value.chars().count()) } else { self.caret.saturating_sub(1) };
+    }
+
+    pub fn jump(&mut self, end: bool) {
+        self.caret = if end { self.value.chars().count() } else { 0 };
+    }
+
+    fn byte_at(&self, caret: usize) -> usize {
+        self.value.char_indices().nth(caret).map_or(self.value.len(), |(at, _)| at)
+    }
+}
+
 /// Typing into the language cell.
 ///
 /// Only that cell: it is the one field short enough to need no caret, so the
@@ -443,6 +507,7 @@ pub struct App {
     /// other fact about the size of things.
     cell: Option<Cell>,
     typing: Option<Typing>,
+    prompt: Option<Prompt>,
     /// The column the cursor was last put on deliberately.
     ///
     /// Kept because a row can take the cursor's column away: stepping onto a
@@ -514,6 +579,7 @@ impl App {
             properties: Extent::default(),
             cell: None,
             typing: None,
+            prompt: None,
             preferred: None,
             editable: Vec::new(),
             tags: crate::layout::TagsTreatment::Stacked,
@@ -1098,8 +1164,8 @@ impl App {
                         None => Effect::Nothing,
                     },
 
-                    // Not built. Said plainly rather than left to a key that
-                    // looks like it worked.
+                    // A line of its own, opened by `act`. Free text needs a
+                    // caret, and a caret needs the arrows.
                     Column::Name => Effect::Local,
 
                     _ => Effect::Nothing,
@@ -1180,9 +1246,9 @@ impl App {
                     Action::Focus(Pane::Tracks) => self.look_at(Focus::Tracks),
                     Action::Focus(Pane::Properties) => self.look_at(Focus::Properties),
 
-                    // Only the name reaches here now; every other cell resolves
-                    // to Ask and never gets this far.
-                    Action::Edit => self.message = Some("a track name is not editable yet".to_owned()),
+                    // Only the name reaches here; every other cell resolves to
+                    // Ask and never gets this far.
+                    Action::Edit => self.begin_prompt(),
 
                     // Local means nothing to do here: ToggleCopy on the captions
                     // row resolves to Ask, which act returns before reaching
@@ -1310,6 +1376,55 @@ impl App {
         }
     }
 
+    /// The name prompt, while one is open.
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.prompt.as_ref()
+    }
+
+    pub fn prompt_mut(&mut self) -> Option<&mut Prompt> {
+        self.prompt.as_mut()
+    }
+
+    /// Opens it on the track under the cursor, with its current name to edit.
+    ///
+    /// Not an empty box: renaming is usually amending, and starting from blank
+    /// makes the commonest edit -- a word changed -- into retyping the lot.
+    fn begin_prompt(&mut self) {
+        let Some(name) = self.current_track().and_then(|track| track.stream()).map(|stream| stream.name().to_owned()) else {
+            return;
+        };
+
+        let caret = name.chars().count();
+        self.prompt = Some(Prompt { label: "name".to_owned(), value: name, caret });
+    }
+
+    pub fn cancel_prompt(&mut self) {
+        self.prompt = None;
+    }
+
+    /// Ends it and reports what to store, if anything changed.
+    pub fn commit_prompt(&mut self) -> Option<Request> {
+        let prompt = self.prompt.take()?;
+
+        // Trimmed at the ends. A name with a leading or trailing space is a
+        // typo every time -- it sorts oddly, it is invisible in the cell it came
+        // from, and nothing downstream trims it. Runs *inside* the name are left
+        // alone: "Director's commentary  2" is someone's spacing, not ours to
+        // correct.
+        let value = prompt.value.trim().to_owned();
+
+        if self.current_track().and_then(|track| track.stream()).is_some_and(|stream| stream.name() == value) {
+            return None;
+        }
+
+        let tracks = self.selected();
+        if tracks.is_empty() {
+            return None;
+        }
+
+        Some(Request::SetTrack { tracks, property: "name".to_owned(), value: serde_json::Value::String(value) })
+    }
+
     /// The language field, while one is open.
     pub fn typing(&self) -> Option<&Typing> {
         self.typing.as_ref()
@@ -1381,7 +1496,7 @@ impl App {
         Request::SetTrack { tracks: self.selected(), property: property.to_owned(), value }
     }
 
-    /// The ids an edit applies to. One track for now; M2 adds multi-select.
+    /// The ids an edit applies to. One track for now; multi-select is not built.
     pub fn selected(&self) -> Vec<String> {
         self.current_track().map(|track| vec![track.id.clone()]).into_iter().flatten().collect()
     }
@@ -1537,6 +1652,97 @@ mod tests {
             Some(Action::Quit),
             "ctrl+q quits even where q is a letter"
         );
+    }
+
+    #[test]
+    fn a_name_is_edited_on_a_line_of_its_own() {
+        // Not in the cell: free text wants a caret, home and end, and more width
+        // than a column that is whatever is left over. Taking the arrows for a
+        // caret is exactly what the language cell escapes by being two
+        // characters long.
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","language":"en","name":"Surround"}]}"#,
+            )
+            .expect("a state"),
+        );
+        app.set_viewport(10, 10, 10, 10);
+        app.set_editable_columns(vec![crate::layout::Column::Copy, crate::layout::Column::Name]);
+
+        // Onto the name cell, then open it.
+        app.act(Action::CrossPane(Side::Right));
+        assert_eq!(app.cell().map(Cell::column), Some(crate::layout::Column::Name));
+
+        assert!(app.act(Action::Edit).is_none(), "opening a prompt asks the core for nothing");
+
+        // It opens with what is there: renaming is usually amending, and a blank
+        // box turns changing a word into retyping the lot.
+        let prompt = app.prompt().expect("a prompt");
+        assert_eq!(prompt.value(), "Surround");
+        assert_eq!(prompt.caret(), 8, "the caret is at the end");
+
+        // Editing, with the caret respected.
+        let field = app.prompt_mut().expect("a prompt");
+        field.jump(false);
+        field.insert('4');
+        field.insert('.');
+        field.insert('0');
+        field.insert(' ');
+        assert_eq!(field.value(), "4.0 Surround");
+
+        let Some(Request::SetTrack { tracks, property, value }) = app.commit_prompt() else {
+            panic!("committing should ask the core to set a name")
+        };
+        assert_eq!((tracks.as_slice(), property.as_str(), value.as_str()), (["t0".to_owned()].as_slice(), "name", Some("4.0 Surround")));
+        assert!(app.prompt().is_none(), "and it closes");
+
+        // Emptying it is one keystroke, and empty is a legitimate value: a
+        // release name in that column is noise more often than information.
+        app.act(Action::Edit);
+        app.prompt_mut().expect("a prompt").clear();
+        let Some(Request::SetTrack { value, .. }) = app.commit_prompt() else { panic!("clearing is an edit") };
+        assert_eq!(value.as_str(), Some(""));
+
+        // Committing what was already there is not.
+        app.act(Action::Edit);
+        assert!(app.commit_prompt().is_none(), "an unchanged name asks nothing");
+
+        // Trimmed at the ends: a leading or trailing space is a typo every time,
+        // it is invisible in the cell it came from, and nothing downstream trims
+        // it. Runs inside are someone's spacing, not ours to correct.
+        app.adopt(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","name":"Old"}]}"#,
+            )
+            .expect("a state"),
+        );
+        app.set_editable_columns(vec![crate::layout::Column::Name]);
+        app.act(Action::Edit);
+
+        let field = app.prompt_mut().expect("a prompt");
+        field.clear();
+        for character in "  Two  words  ".chars() {
+            field.insert(character);
+        }
+
+        let Some(Request::SetTrack { value, .. }) = app.commit_prompt() else { panic!("an edit") };
+        assert_eq!(value.as_str(), Some("Two  words"), "ends trimmed, the middle left alone");
+
+        // And a name of nothing but spaces is a name of nothing.
+        app.act(Action::Edit);
+        let field = app.prompt_mut().expect("a prompt");
+        field.clear();
+        field.insert(' ');
+        let Some(Request::SetTrack { value, .. }) = app.commit_prompt() else { panic!("clearing is an edit") };
+        assert_eq!(value.as_str(), Some(""));
+
+        // And cancelling changes nothing at all.
+        app.act(Action::Edit);
+        app.prompt_mut().expect("a prompt").clear();
+        app.cancel_prompt();
+        assert!(app.prompt().is_none());
     }
 
     #[test]
@@ -2139,8 +2345,10 @@ mod tests {
     /// The message is excluded because `act` clears it on *every* keypress,
     /// available or not -- any key dismisses a notice, which is right and is not
     /// the action having an effect.
-    fn observable(app: &App) -> (Focus, usize, usize, bool) {
-        (app.focus(), app.tracks.cursor(), app.files.cursor(), app.running)
+    fn observable(app: &App) -> (Focus, usize, usize, bool, bool) {
+        // The prompt counts: enter on a name opens one, and a key whose only
+        // effect was invisible here is how the exemption below came to exist.
+        (app.focus(), app.tracks.cursor(), app.files.cursor(), app.running, app.prompt().is_some())
     }
 
     fn any_kind() -> impl Strategy<Value = &'static str> {
@@ -2277,10 +2485,7 @@ mod tests {
                 let message_before = app.message.clone();
                 let request = app.act(action);
 
-                // Edit is a placeholder until M2: its whole effect is a notice,
-                // so pressing it twice leaves the screen identical the second
-                // time. The exemption goes when Edit opens an editor.
-                if available && action != Action::Edit {
+                if available {
                     let changed = observable(&app) != before || request.is_some() || app.message != message_before;
                     prop_assert!(changed, "{action:?}: the hint was lit and the key did nothing");
                 } else if !available {

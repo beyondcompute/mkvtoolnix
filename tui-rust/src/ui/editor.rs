@@ -1,10 +1,11 @@
 //! The properties of whatever the cursor is on.
 //!
-//! The field list is not written here. It comes from merge.trackSchema, so
-//! "default duration is video-only" is something the core says rather than
-//! something this crate believes -- and a property added to the core shows up
-//! here with no Rust change. Until the schema is wired in (M2) this shows the
-//! values already present in the state.
+//! What is shown comes from the state, which is what identification reported.
+//! The applicability rules are not written here either: an edit is sent and
+//! `merge.setTrack` answers with what it declined and why, so "default duration
+//! is video-only" stays something the core says. `merge.trackSchema` describes
+//! the same rules as data, for when a field list is rendered from it rather
+//! than from what a track happens to have.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -346,11 +347,14 @@ pub fn lines_for(
                 fact(&mut lines, "Name", name);
             }
 
+            // A count is not a codec. The table writes it in the detail column
+            // because that is where a chapters row's particulars go; this pane
+            // has room for the right word, and "Codec: 12 entries" reads as a
+            // codec named "12 entries".
             match track.entries() {
                 Some(count) => fact(&mut lines, "Entries", &count.to_string()),
                 None => fact(&mut lines, "Codec", &track.codec_display()),
             }
-
 
             // Only when there is more than one file. With a single file every
             // row came from it, so the answer is on the screen already and this

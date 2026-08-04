@@ -127,6 +127,18 @@ fn render_view(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The same frame with a name being typed in its cell.
+pub fn render_prompt(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    row_cursor: usize,
+    prompt: &crate::app::Prompt,
+) -> ratatui::buffer::Buffer {
+    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Name), Vec::new(), None, Some(prompt))
+}
+
 /// The same frame with a language field open, for judging where its list lands.
 pub fn render_typing(
     state: &State,
@@ -136,7 +148,7 @@ pub fn render_typing(
     row_cursor: usize,
     typing: &crate::app::Typing,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Language), Vec::new(), Some(typing))
+    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Language), Vec::new(), Some(typing), None)
 }
 
 fn render_view_cell(
@@ -167,7 +179,7 @@ fn render_view_measuring(
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(state, layout, width, height, row_cursor, track_offset, focus, dragging, cell, measuring, None)
+    render_view_full(state, layout, width, height, row_cursor, track_offset, focus, dragging, cell, measuring, None, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -183,6 +195,7 @@ fn render_view_full(
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
     typing: Option<&crate::app::Typing>,
+    prompt: Option<&crate::app::Prompt>,
 ) -> ratatui::buffer::Buffer {
     // Fitted here because this is where every preview and every test reaches
     // the renderer. The live loop fits separately, since the mouse needs the
@@ -204,6 +217,7 @@ fn render_view_full(
         properties_offset: 0,
         measuring,
         typing,
+        prompt,
         cell_takes_text: typing.is_some() || cell == Some(crate::layout::Column::Language),
         dragging,
         elapsed_ms: 0,
@@ -1558,6 +1572,60 @@ mod tests {
         let line = |y: u16| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>();
         assert!(line(stream).contains('┃'), "a track's flags are barred: {}", line(stream));
         assert!(!line(chapters).contains('┃'), "a chapters row's are not: {}", line(chapters));
+    }
+
+    #[test]
+    fn a_name_is_typed_in_its_own_cell_and_the_caret_stays_visible() {
+        // In place, which means the column it is typed into is whatever width is
+        // left over -- and a name is longer than that more often than not. So the
+        // window follows the caret rather than the caret walking off the end.
+        let state = sample_state();
+        let layout = Layout::default();
+
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(20, 20, 20, 20);
+        app.set_editable_columns(vec![crate::layout::Column::Name]);
+
+        let named = crate::app::rows_of(&state, layout.tags)
+            .iter()
+            .position(|row| row.track().and_then(|at| state.track(at)).is_some_and(|t| t.stream().is_some_and(|s| s.name() == "Surround")))
+            .expect("a named track");
+
+        for _ in 0..named {
+            app.act(crate::app::Action::MoveCursor(crate::app::Direction::Down));
+        }
+        app.act(crate::app::Action::Edit);
+
+        // Sliced to the table's own width: the properties pane shares these
+        // rows and answers for the wrong thing otherwise.
+        let line = |app: &crate::app::App| {
+            let prompt = app.prompt().expect("a prompt");
+            let buffer = render_prompt(&state, &layout, 100, 24, named, prompt);
+            let body = crate::ui::inner(&layout, layout.split(buffer.area).tracks);
+
+            (0..buffer.area.height)
+                .map(|y| (body.x..body.x + body.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>())
+                .find(|row| row.contains("AC-3") && row.contains('┃'))
+                .expect("the track's row")
+        };
+
+        assert!(line(&app).contains("Surround"), "it opens on what is there: {}", line(&app));
+
+        // Typed past the end of the column: the tail stays in view, because the
+        // caret is what you are looking at.
+        let field = app.prompt_mut().expect("a prompt");
+        for character in " remastered in a very long name".chars() {
+            field.insert(character);
+        }
+
+        let shown = line(&app);
+        assert!(shown.contains("long name"), "the window follows the caret: {shown}");
+        assert!(!shown.contains("Surround"), "and the start has scrolled off: {shown}");
+
+        // Back to the beginning and the window follows there too.
+        app.prompt_mut().expect("a prompt").jump(false);
+        let shown = line(&app);
+        assert!(shown.contains("Surround"), "home brings it back: {shown}");
     }
 
     #[test]

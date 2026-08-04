@@ -370,6 +370,56 @@ fn apply(client: &mut Client, application: &mut app::App, request: app::Request,
     }
 }
 
+/// A keystroke while the name prompt is open. It takes all of them.
+fn prompt_key(client: &mut Client, application: &mut app::App, key: crossterm::event::KeyEvent, reordering: &mut bool) {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    match key.code {
+        KeyCode::Esc => application.cancel_prompt(),
+
+        KeyCode::Enter => {
+            if let Some(request) = application.commit_prompt() {
+                apply(client, application, request, reordering);
+            }
+        }
+
+        // Kill to start, the same key that empties a cell when no prompt is
+        // open -- one meaning, "there is nothing here", in whichever place is
+        // taking keystrokes.
+        KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            if let Some(prompt) = application.prompt_mut() {
+                prompt.clear();
+            }
+        }
+
+        KeyCode::Backspace => {
+            if let Some(prompt) = application.prompt_mut() {
+                prompt.backspace();
+            }
+        }
+
+        KeyCode::Left | KeyCode::Right => {
+            if let Some(prompt) = application.prompt_mut() {
+                prompt.step(key.code == KeyCode::Right);
+            }
+        }
+
+        KeyCode::Home | KeyCode::End => {
+            if let Some(prompt) = application.prompt_mut() {
+                prompt.jump(key.code == KeyCode::End);
+            }
+        }
+
+        KeyCode::Char(character) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            if let Some(prompt) = application.prompt_mut() {
+                prompt.insert(character);
+            }
+        }
+
+        _ => {}
+    }
+}
+
 /// A keystroke on the language cell. Returns whether the field took it.
 ///
 /// The field is a search box: what is typed does not have to be a tag, and what
@@ -800,6 +850,7 @@ fn interactive(
             properties_offset: application.properties.scroll(),
             measuring: application.spinning(),
             typing: application.typing(),
+            prompt: application.prompt(),
             cell_takes_text: application.cell_takes_text(),
             dragging: pointer.is_dragging(),
             elapsed_ms: started_at.elapsed().as_millis(),
@@ -873,6 +924,15 @@ fn interactive(
                 // needs no caret, so they go on walking rows and cells, and
                 // leaving the cell commits what was typed. That is what makes
                 // "down, fi, down, ja" work.
+                // A prompt owns the keyboard outright, arrows included: it is
+                // free text, so the arrows are a caret. That is the mode the
+                // language cell exists to avoid, and the reason a name does not
+                // get the same treatment.
+                if application.prompt().is_some() {
+                    prompt_key(&mut client, &mut application, key, &mut reordering);
+                    continue;
+                }
+
                 if application.cell_takes_text() && language_key(&mut client, &mut application, key, &mut reordering) {
                     continue;
                 }

@@ -176,7 +176,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
         // gone and a band does not fight anything, so the row you are on is
         // written in the same colours as the rest of the table.
         let mut spans: Vec<Span> = Vec::new();
-        for (position, ((column, _), cell)) in shown.iter().zip(cells.iter()).enumerate() {
+        for (position, ((column, width), cell)) in shown.iter().zip(cells.iter()).enumerate() {
             let mut cell_style = row;
 
             // Values that cannot be changed are grey. On the cell itself,
@@ -245,6 +245,22 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // That is exactly what happened while the two shared a cell.
             if *column == Column::Glyph {
                 cell_style = cell_style.fg(colour_for_kind(view.theme, &track.kind));
+            }
+
+            // A name being typed, in the cell it belongs to. The prompt owns
+            // every key while it is open -- the arrows included, because free
+            // text needs a caret -- so this is an explicit mode, entered with
+            // enter and left with enter or esc. That is the bargain the language
+            // cell escapes by being two characters long.
+            if *column == Column::Name && cursor {
+                if let Some(prompt) = view.prompt {
+                    // Without the cell cursor's reverse. The caret is a reverse
+                    // of its own, and two of them cancel -- which is exactly what
+                    // happened: the cell went black and the caret vanished into
+                    // it. While a prompt is open the caret *is* the cursor.
+                    spans.extend(typed(prompt, *width as usize, cell_style.remove_modifier(Modifier::REVERSED)));
+                    continue;
+                }
             }
 
             // The bar sits in the cell's own last column, on the cell's own
@@ -542,6 +558,36 @@ fn leans_of(shown: &[(Column, u16)], short: &[bool], text: &impl Fn(usize, &[boo
 
 fn index_of(shown: &[(Column, u16)], wanted: Column) -> Option<usize> {
     shown.iter().position(|(column, _)| *column == wanted)
+}
+
+/// A value being typed, windowed so the caret is always on screen.
+///
+/// A name is longer than its column more often than not, and a caret that walks
+/// off the end is a caret you have to guess at. The window follows it.
+fn typed(prompt: &crate::app::Prompt, width: usize, style: ratatui::style::Style) -> Vec<Span<'static>> {
+    let characters: Vec<char> = prompt.value().chars().collect();
+
+    // One column kept for the caret itself, so it is visible sitting past the
+    // last character rather than replacing it.
+    let start = (prompt.caret() + 1).saturating_sub(width.max(1));
+
+    let at = prompt.caret() - start;
+    let window: Vec<char> = characters[start.min(characters.len())..].iter().copied().take(width).collect();
+
+    let before: String = window.iter().take(at).collect();
+    let under = window.get(at).copied().unwrap_or(' ');
+    let after: String = window.iter().skip(at + 1).collect();
+
+    let written = before.chars().count() + 1 + after.chars().count();
+
+    vec![
+        Span::styled(before, style),
+        // A block on the character it sits before: a terminal has no cursor of
+        // its own to put here.
+        Span::styled(under.to_string(), style.add_modifier(Modifier::REVERSED)),
+        Span::styled(after, style),
+        Span::styled(" ".repeat(width.saturating_sub(written)), style),
+    ]
 }
 
 /// The screen column a centred cell's value lands in.

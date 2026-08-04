@@ -61,6 +61,8 @@ pub struct View<'a> {
     /// cursor would take a letter as text. Both come from the application: the
     /// renderer says what is true, it does not work out what is.
     pub typing: Option<&'a crate::app::Typing>,
+    /// The name prompt, while one is open. It takes the status bar's first row.
+    pub prompt: Option<&'a crate::app::Prompt>,
     pub cell_takes_text: bool,
     /// Whether a track is being held by the pointer. The row it marks is the
     /// cursor row: a dragged track keeps the cursor, so there is no second
