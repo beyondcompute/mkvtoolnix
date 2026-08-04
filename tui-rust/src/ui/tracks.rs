@@ -253,7 +253,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // enter and left with enter or esc. That is the bargain the language
             // cell escapes by being two characters long.
             if *column == Column::Name && cursor {
-                if let Some(prompt) = view.prompt {
+                if let Some(prompt) = view.prompt_for(crate::app::Editing::Name) {
                     // Without the cell cursor's reverse. The caret is a reverse
                     // of its own, and two of them cancel -- which is exactly what
                     // happened: the cell went black and the caret vanished into

@@ -1575,6 +1575,44 @@ mod tests {
     }
 
     #[test]
+    fn one_prompt_is_drawn_in_one_place() {
+        // The name cell asked only whether *a* prompt was open, so opening the
+        // output prompt typed the path into the first track's name. Nothing
+        // wrong was ever stored -- committing has always branched on what is
+        // being edited -- but the screen said otherwise, which is the worse
+        // failure: a value you can see is a value you believe.
+        let mut state = sample_state();
+        // Distinctive, and non-empty: `contains("")` is true of everything, so
+        // an empty destination would make this pass by accident in one direction
+        // and fail by accident in the other.
+        // Short enough that its tail fits a name column: the cell windows
+        // around the caret, so a long path would appear only in part and an
+        // assertion on the whole string would pass while the bug was present.
+        state.global.destination = "/x/ZZZQ.mkv".to_owned();
+
+        let layout = Layout::default();
+
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(20, 20, 20, 20);
+        app.act(crate::app::Action::EditDestination);
+
+        let prompt = app.prompt().expect("a prompt");
+        assert_eq!(prompt.what(), crate::app::Editing::Destination);
+
+        let buffer = render_prompt(&state, &layout, 100, 24, 0, prompt);
+        let body = crate::ui::inner(&layout, layout.split(buffer.area).tracks);
+
+        // The pane's own rows as well as its columns: the status bar shares the
+        // columns and is exactly where the path is supposed to be.
+        let table: String = (body.y..body.y + body.height)
+            .map(|y| (body.x..body.x + body.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(!table.contains("ZZZQ"), "the output path must not appear in the track table:\n{table}");
+    }
+
+    #[test]
     fn a_name_is_typed_in_its_own_cell_and_the_caret_stays_visible() {
         // In place, which means the column it is typed into is whatever width is
         // left over -- and a name is longer than that more often than not. So the

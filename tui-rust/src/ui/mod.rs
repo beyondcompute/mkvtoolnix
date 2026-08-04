@@ -61,7 +61,9 @@ pub struct View<'a> {
     /// cursor would take a letter as text. Both come from the application: the
     /// renderer says what is true, it does not work out what is.
     pub typing: Option<&'a crate::app::Typing>,
-    /// The name prompt, while one is open. It takes the status bar's first row.
+    /// The open prompt, if there is one. Read through `prompt_for`, never
+    /// directly: there is more than one thing a prompt can be editing, and a
+    /// renderer that forgets to ask draws someone else's keystrokes.
     pub prompt: Option<&'a crate::app::Prompt>,
     pub cell_takes_text: bool,
     /// Whether a track is being held by the pointer. The row it marks is the
@@ -82,6 +84,19 @@ pub struct View<'a> {
     /// rather than derived here, because availability depends on application
     /// state and the renderer is not allowed to reach for it.
     pub hints: Vec<(&'static str, &'static str, bool)>,
+}
+
+impl View<'_> {
+    /// The prompt, if it is the one this caller draws.
+    ///
+    /// The name cell asked only whether *a* prompt was open, so opening the
+    /// output prompt typed the path into the first track's name. Nothing wrong
+    /// was ever stored -- committing has always branched on what is being
+    /// edited -- but the screen said otherwise, which is worse than a wrong
+    /// value in a way that is visible.
+    pub fn prompt_for(&self, what: crate::app::Editing) -> Option<&crate::app::Prompt> {
+        self.prompt.filter(|prompt| prompt.what() == what)
+    }
 }
 
 pub fn render(frame: &mut Frame, view: &View) {

@@ -29,7 +29,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // hints half their space -- four of them fell off at a hundred columns --
     // and a bar is for both. Its width is reserved before the hints are laid
     // out, so it is never the thing that gets dropped.
-    let editing = view.prompt.filter(|prompt| prompt.what() == crate::app::Editing::Destination);
+    let editing = view.prompt_for(crate::app::Editing::Destination);
     let output = destination_row(view, area.width);
     let output_cost = if editing.is_some() { width } else { output.spans.iter().map(|span| span.content.chars().count()).sum() };
 
@@ -79,8 +79,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         lines.truncate(for_hints);
     }
 
-    // Onto the end of the last row, or on its own when it is being edited --
-    // then it wants the width, and the hints have said what they can.
+    // Padded to the bar's height first. The hints only start a second row when
+    // they overflow, so on a wide terminal there was one line in a two-line bar:
+    // the output went onto the end of the hints and the row below stayed blank.
+    // It belongs on the last row of the bar, not the last row the hints happened
+    // to need.
+    while lines.len() < rows {
+        lines.push(Line::from(Span::raw(" ")));
+    }
+
+    // Onto the end of that row, or alone on it when it is being edited -- then
+    // it wants the width, and the hints have said what they can.
     if let Some(last) = lines.last_mut() {
         let used: usize = last.spans.iter().map(|span| span.content.chars().count()).sum();
 
@@ -100,7 +109,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 /// Whole, and elided at the *start* when it does not fit: two outputs in one
 /// session differ at the end far more often than at the beginning.
 fn destination_row(view: &View, width: u16) -> Line<'static> {
-    let editing = view.prompt.filter(|prompt| prompt.what() == crate::app::Editing::Destination);
+    let editing = view.prompt_for(crate::app::Editing::Destination);
 
     let Some(prompt) = editing else {
         let destination = &view.state.global.destination;
