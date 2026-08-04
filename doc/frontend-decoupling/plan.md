@@ -310,7 +310,7 @@ lets the port proceed incrementally.
 1. ~25 **hand-written** Seam A cases from `doc/man/mkvmerge.xml` — assertions of intent, not
    snapshots. All 8 `SplitMode` values, `ChapterGenerationMode`, track order, `--append-to`,
    attachments, `--webm`. These are the regression tripwire; review by hand.
-2. ~400 **generated** Seam A cases (`tests/corpus/generate.rb` permuting fields pairwise), golden
+2. ~400 **generated** Seam A cases (permuting fields pairwise), golden
    recorded from the oracle. Honest characterization: "whatever it does today is the spec." Flat
    argv lists are diff-readable in bulk.
 3. Seam B inputs **harvested free**: run `mkvmerge -J` over the existing regression test media,
@@ -339,6 +339,14 @@ identification cache will leak across corpus runs. Decide isolation in Phase 2 (
 `FileIdentifier::cleanAllCacheFiles()` at session start), not after the first flake.
 
 ## JSON-RPC surface (v1)
+
+> **Superseded.** This was written before any of it existed and is no longer what
+> the core answers to: it names `merge.patch`, `prefs.get` and `merge.canMove`,
+> none of which were built, and omits fifteen methods that were. See
+> `protocol.md`, which is checked against the dispatch table by a test.
+>
+> Kept because the *reasoning* below is still live -- why ids are minted rather
+> than exposed, why `identify.fromJson` was dropped, what is out of v1.
 
 One integer `protocol`, bumped only on breaking change; capability strings for additive features.
 Objects get **stable string ids** (`"f3"`, `"t17"`) minted by the core — never expose the raw

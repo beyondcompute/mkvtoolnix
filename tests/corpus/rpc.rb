@@ -911,6 +911,36 @@ scenario "a file we cannot ask says nothing rather than crying wolf" do |c, tmp_
   expect(!live.key?("declaredSize"), "and there is no declared size to report")
 end
 
+scenario "the documented protocol is the one that answers" do |c, _tmp_dir|
+  # A reference nobody checks becomes a second sketch within a month, which is
+  # exactly what happened to the one in plan.md: it named merge.patch, prefs.get
+  # and merge.canMove, none of which were built, and omitted fifteen methods that
+  # were. So this reads both and refuses to let them drift.
+  doc    = File.read(File.join(CORPUS_DIR, "..", "..", "doc", "frontend-decoupling", "protocol.md"))
+  source = File.read(File.join(CORPUS_DIR, "..", "..", "src", "mkvtoolnix-core", "rpc.cpp"))
+
+  dispatched = source.scan(/method == Q\("([a-zA-Z.]+)"\)/).flatten.uniq.sort
+
+  # Only the tables. Prose names methods that were dropped -- identify.fromJson,
+  # merge.patch -- and naming them is the point of the prose; a reference is what
+  # the tables say.
+  documented = doc.lines.grep(/^\| `/).map { |row| row[/`([a-z]+\.[a-zA-Z]+)/, 1] }.compact.uniq.sort
+
+  missing = dispatched - documented
+  expect(missing.empty?, "these answer but are not in protocol.md: #{missing.inspect}")
+
+  # The other direction, minus the notifications: they are in a table of their
+  # own and are not dispatch entries.
+  notifications = source.scan(/notify\(Q\("([a-zA-Z.]+)"\)/).flatten.uniq
+  invented = documented - dispatched - notifications
+  expect(invented.empty?, "these are documented but nothing answers them: #{invented.inspect}")
+
+  # And the capabilities it announces are the ones the handshake sends.
+  announced = c.result("core.hello", {})["capabilities"].sort
+  listed    = doc[/Capabilities are strings.*?\n\n/m].to_s.scan(/`([a-zA-Z]+)`/).flatten.sort
+  expect(announced == listed, "capabilities differ: core #{announced.inspect}, doc #{listed.inspect}")
+end
+
 scenario "the language vocabulary is searched, not shipped" do |c, _tmp_dir|
   # 8,783 of them: half a megabyte of JSON at startup to serve the session that
   # opens a picker. So the query goes down and a page comes back.

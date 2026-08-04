@@ -12,6 +12,10 @@ Companion documents:
   a belief stated confidently earlier in this document
 - [measuring-track-sizes.md](measuring-track-sizes.md) — what `merge.measure` costs, the
   profile that made it 6× cheaper, and the sampled estimator that was measured and declined
+- [protocol.md](protocol.md) — the RPC surface **as built**, checked against the dispatch
+  table by a test. `plan.md`'s sketch of it predates the implementation and is superseded
+- [transcoding.md](transcoding.md) — re-encoding a track through ffmpeg: the shape, the
+  hazards, and why it is not built
 
 Status: **the merge tool works headlessly, end to end.** `mkvtoolnix-core` identifies
 files, applies the defaults engine, builds and edits a configuration, produces a mkvmerge
@@ -19,19 +23,20 @@ command line byte-identically to the GUI, runs the mux, and keeps an on-disk job
 real GUI will pick up and run (finding 20).
 
 The tree operations are validated against the real Qt item models by a differential check
-(51 scenarios); behaviour is pinned by an 84-case corpus, and the RPC seam by 40 more.
+(51 scenarios); behaviour is pinned by an 84-case corpus, and the RPC seam by 52 more.
 
 **A front-end now exists.** `tui-rust/` is a terminal front-end driving the
 protocol — files and tracks rendered from `merge.state`, reordering, copy
-toggling, and a real mux. It holds no merge logic: the applicability rules come
-from `merge.trackSchema`, state is replaced from what a mutating call returns
-rather than patched, and applied values are displayed rather than requested
-ones. See `tui-rust/README.md`, including the divergences it takes deliberately.
+toggling, per-track measurement, in-place editing of a language, undo, and a
+real mux. It holds no merge logic: which properties apply to which track type is
+answered by `merge.setTrack`'s `skipped` rather than decided here, state is
+replaced from what a mutating call returns rather than patched, and applied
+values are displayed rather than requested ones. See `tui-rust/README.md`,
+including the divergences it takes deliberately.
 
-**Not done:** concurrency and a design for two processes sharing one queue directory; the
-RPC layer, which was deliberately deferred; and any front-end at all — which remains the
-largest unvalidated assumption, since nothing has yet tested whether this seam is a good
-one to build against.
+**Not done:** concurrency and a design for two processes sharing one queue
+directory; editing anything but a language and the flags; multi-select; and
+re-encoding, which is sketched in `transcoding.md` and deliberately not started.
 
 Line references are against `release-98.0` + local commits.
 

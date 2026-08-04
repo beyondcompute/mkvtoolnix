@@ -1,0 +1,177 @@
+# The JSON-RPC surface, as built
+
+`plan.md` sketched this before any of it existed, and the sketch is no longer
+what the core answers to: it names `merge.patch`, `prefs.get` and `merge.canMove`
+which were never built, and omits fifteen methods that were. This file is the
+surface itself.
+
+**Kept honest by a test.** `tests/corpus/rpc.rb` has a scenario that reads this
+file and the dispatch table in `src/mkvtoolnix-core/rpc.cpp` and fails if either
+names a method the other does not. A reference nobody checks becomes a second
+sketch within a month; this one cannot drift without a red test.
+
+## Framing
+
+LSP-style: `Content-Length: <bytes>\r\n\r\n<body>`, JSON-RPC 2.0. **Stdout is the
+protocol stream** — anything the libraries would otherwise print goes to stderr,
+which is why `g_mm_stdio` is redirected in `main.cpp`.
+
+Objects carry stable string ids minted by the core — `"f3"`, `"t17"`. They name
+live objects for the length of a session and are not the pointers `mux_config.cpp`
+serialises; those are an on-disk detail and leaking them would be permanent.
+
+An id survives every edit that changes a field or an order, and does not survive
+anything that rebuilds the objects — `merge.open`, `merge.new`, or removing and
+re-adding a file. See `session.h`.
+
+## Handshake
+
+| method | answers |
+|---|---|
+| `core.hello` | `{protocol, version, capabilities}` |
+| `core.shutdown` | ends the session |
+
+Capabilities are strings, and additive features are announced rather than implied
+by the protocol number, so a partial implementation can say what it supports:
+`merge`, `identify`, `structure`, `options`, `jobs`, `notifications`,
+`trackEditing`, `undo`, `languages`.
+
+## Identification
+
+| method | answers |
+|---|---|
+| `identify.file {path}` | one file's tracks, without adding it to anything |
+
+`identify.fromJson` was designed and dropped — the reason is in `plan.md`.
+
+## The configuration
+
+| method | answers |
+|---|---|
+| `merge.new` | discards it and starts over |
+| `merge.open {path}` | loads a `.mtxcfg` |
+| `merge.save {path}` | writes one |
+| `merge.state` | the whole state, display-shaped |
+| `merge.buildOptions` | the mkvmerge command line it would run |
+| `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |
+| `merge.run` | starts a mux, reporting through notifications |
+
+`merge.state` is the shape every mutating call returns, so a front-end replaces
+its state rather than patching it. Patching means knowing the rules — that
+excluding a parent excludes its appended tracks, that adding a file recomputes
+the title and the destination — and those rules are the reason this seam exists.
+
+### Files and tracks
+
+| method | answers |
+|---|---|
+| `merge.addFiles {paths}` | identifies and adds; returns the state |
+| `merge.appendFiles {paths, to}` | appends rather than muxing beside |
+| `merge.removeFiles {files}` | |
+| `merge.moveFiles {files, direction}` | |
+| `merge.moveTracks {tracks, direction, continues?}` | one position per call |
+| `merge.canDrop {track, target}` | a query, so a front-end can refuse before trying |
+
+`continues` folds the edit into the one before it for undo. A drag crosses one
+row at a time — that is what makes the row move under the pointer — and only the
+front-end knows where the gesture ends.
+
+### Properties
+
+| method | answers |
+|---|---|
+| `merge.setCopy` | `applied` — the *effective* value |
+| `merge.setTrack {tracks, props}` | `{applied, skipped, state}` |
+| `merge.set {key, value}` | one global; answers with the stored value |
+| `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
+| `merge.globalSchema` | the globals, their kinds, and their current values |
+
+Three disciplines hold across all of these, and a front-end that assumes
+otherwise displays a configuration that does not exist:
+
+- **What was applied, not what was asked.** `setCopy` on a track whose parent is
+  excluded answers `false`. A language given as `ger` is stored and echoed as
+  `de`.
+- **What was declined, and why.** `setTrack` reports `skipped` per track with a
+  reason — `appended`, `type-mismatch`, `nothing-applicable`. Deciding for
+  yourself which properties apply to which type means keeping a second copy of
+  the schema.
+- **All or nothing.** An unknown key or an unusable value refuses the whole
+  request, across every track, before anything is written.
+
+### Undo
+
+| method | answers |
+|---|---|
+| `merge.undo` | the state, plus `moved` |
+| `merge.redo` | the same |
+
+`merge.state` reports `undo` and `redo` as `{can, label}`. Availability is the
+core's answer: it knows which edits changed anything, and an edit that changed
+nothing is not on the stack.
+
+Covers the order and every property `setTrack` can set. Anything that adds or
+removes objects clears the stack — its records name objects by pointer, and a
+record naming a destroyed object is the one way this becomes unsafe.
+
+### Measuring
+
+| method | answers |
+|---|---|
+| `merge.measure` | `started` — which files a scan began on |
+
+Per-track byte counts for files carrying no statistics tags. Runs off the
+dispatch thread; the state reports `measuring` while it does, so a front-end
+draws its spinner from the state rather than remembering what `started` said.
+
+## Preferences
+
+| method | answers |
+|---|---|
+| `prefs.languages {query, limit?}` | `languages` — `[{tag, name, common}]` |
+
+Searched rather than listed: there are 8,783 of them. An empty query is the
+shortlist. Each tag is round-tripped through `language_c`, so what is offered is
+what would be stored.
+
+## Jobs
+
+| method | answers |
+|---|---|
+| `jobs.list` | |
+| `jobs.add` | |
+| `jobs.remove` | |
+| `jobs.runPending` | |
+
+The on-disk queue is the GUI's own format, and `differential.rb` checks that what
+this writes loads back through `Jobs::Job::loadJob`. **Single writer**: nothing
+locks, so run this or the GUI, not both.
+
+## Notifications
+
+No id, no reply expected.
+
+| notification | when |
+|---|---|
+| `merge.progress` | during a mux |
+| `merge.line` | a line of mkvmerge's output |
+| `merge.measured` | a scan finished |
+| `jobs.progress` | |
+| `jobs.line` | |
+
+A front-end must not depend on receiving one. `merge.measured` used to be the
+only way to learn a scan had ended, so a dropped notification left a spinner
+turning forever; the state reports `measuring` instead, and the notification is
+now an invitation to refresh rather than the fact itself.
+
+## Errors
+
+Standard JSON-RPC codes, plus:
+
+| code | meaning |
+|---|---|
+| `-32001` | `UnknownObject` — an id naming nothing live |
+| `-32002` | `IdentifyFailed` |
+
+An id that no longer names a live object is *not found*, rather than found and
+stale: nothing here dereferences a remembered pointer.

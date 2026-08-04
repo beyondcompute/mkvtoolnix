@@ -28,9 +28,10 @@ needs a rule, the rule gets added to the core.
 
 The concrete shape of that discipline:
 
-- The property editor is rendered from `merge.trackSchema`, so "default duration
-  is video-only" is something the core says rather than something this crate
-  knows.
+- Which properties apply to which track type is never decided here. An edit is
+  sent, and `merge.setTrack` answers with `skipped` and a reason -- `appended`,
+  `type-mismatch` -- which the status line reports. `merge.trackSchema` describes
+  the same rules as data, for when a property editor exists to render from it.
 - State is **replaced** from what a mutating call returns, never patched
   locally. Patching would mean knowing that excluding a parent excludes its
   appended children, that adding files recomputes the title and the
@@ -48,50 +49,74 @@ what was offered.
 ## Light and dark terminals
 
 The screen has to work on both, and a terminal front-end does not get to know
-which it is in. So:
+which it is in until it asks. It asks once, at startup: `theme::detect` queries
+the terminal's background with OSC 11 and falls back to `COLORFGBG`. `--theme`
+pins it, and `--theme-probe` prints what was chosen and why.
 
-- **No absolute foreground colours for text.** `Color::White` is invisible on a
-  white background and `Color::Black` on a black one. Ordinary text uses
-  `Color::Reset` — the terminal's own foreground — and secondary text uses
-  `Modifier::DIM`, which is reduced intensity *relative to* the current theme
-  rather than a fixed grey.
-- **The cursor is `Modifier::REVERSED`**, swapping foreground and background,
-  which is correct on any theme. A cyan block with black text is only correct on
-  some of them.
-- The named hues are the ANSI palette, which terminals remap to theme-appropriate
-  values. They carry meaning that is nice to have, never meaning that is
-  required: every distinction they draw is also drawn by a glyph or a position,
-  so nothing is lost on a monochrome terminal.
+Everything else lives in `src/theme.rs`, as two palettes with the rules written
+down beside them:
 
-`src/ui/mod.rs` has a `style` module with `normal()`, `dim()` and `cursor()`.
-Panes use those rather than building styles themselves, so the rules hold in one
-place.
+- **Ordinary text is `Color::Reset`** -- the terminal's own foreground. Absolute
+  colours are wrong on one background or the other, and overriding the user's
+  own choice dulls every value on screen to leave headroom for a heading.
+- **Anywhere a background is painted, the foreground is painted too.** That is
+  the one rule with a scar: `editable_ground` sat 1.10:1 from the page, so the
+  lane that says "you can act here" was invisible on one theme and fine on the
+  other, and the contrast test only checked that tints were not *too loud*.
+- **Real greys, not `Modifier::DIM`.** DIM is optional and some terminals ignore
+  it, and a distinction that silently fails to render is not a distinction.
+- **256-colour indices, not 24-bit.** Terminal.app has no truecolor, and
+  approximates an `Rgb` white into a grey. Where a literal white is wanted --
+  the bar between two flag cells -- it is `Indexed(231)`, the white corner of the
+  colour cube, not `Indexed(255)`, which is the top of the *greyscale ramp* and
+  is `#eeeeee`.
+- **The named hues are the ANSI palette**, which terminals remap to
+  theme-appropriate values. They carry meaning that is nice to have, never
+  meaning that is required: every distinction they draw is also drawn by a glyph
+  or a position. The exception is blue, which the sixteen do not give in a form
+  that survives both grounds -- navy vanishes on black, bright blue comes out
+  violet -- so `glyph_blue` is per theme.
+
+`mod contrast` in `src/theme.rs` checks every colour that carries text against
+the ground it is drawn on, and every tint for being visible *and* not a slab.
 
 ## Reading the table
 
 ```
-   copy   type       codec       lang  def frc  detail     size    name
-⋮  ✓    ♪ audio      AC-3        en    ✓        5.1 48k    562 KB  Surround
-⋮         ↳audio     AC-3        en             stereo     188 KB  Commentary
-   ✓    § chapters
+ cp    type     codec        def frc lang detail       tags name
+⋮ ✓  ♪ audio    AC-3          D┃  ┃ en  5.1 48k         2  Surround
+⋮ ✓  ♪   ↳audio AC-3           ┃  ┃ en  stereo             Commentary
+  ✓  § chapters                          34 entries
 ```
 
 | | |
 |---|---|
 | `⋮` | this row can be reordered; blank means it has no position in the track order |
-| `✓` under **copy** | goes into the output file at all |
-| `✓` under **def** / **frc** | flags written *into* the output for players to read |
+| `✓` under **cp** | goes into the output file at all |
+| `D` / `F` under **def** / **frc** | flags written *into* the output for players to read |
+| `┃` | the seam between two cells the cursor can stop on |
 | `↳` | appended to the track above rather than muxed beside it |
-| dim row | not being copied — still listed, because it can be brought back |
-| dim cell | secondary — a caption, or a row not being copied |
-| glyph + colour | the track type, twice over, so it survives a monochrome terminal |
+| grey cell | you can act on it -- the lane says which cells take a keystroke |
+| `≠` beside a file name | the file on disk is no longer the one that was identified |
+| `▲` beside a file name | part of the file is missing: truncated, or still arriving |
+
+The columns are **fitted to the file in hand**, not to a worst case: the language
+column is as wide as the widest tag present (four at its narrowest, five at its
+widest, since `zh-Hans-CN` elides to `zh-H…`), the type column is as wide as the
+longest word a stream carries, and `chapters` -- which is longer than any of them
+-- runs on into its own empty codec cell.
+
+Captions are laid out over the columns rather than by them, so a cell three
+columns wide can carry the word "def". A caption leans into slack, shortens when
+leaning is not enough, and never leaves the column it names.
 
 **copy and enabled are different things.** *Copy* decides whether the track
 reaches the output at all. *Enabled* is the Matroska `FlagEnabled` element
 written into the finished file, telling players whether to consider the track.
-A track can be copied and marked disabled. That is why `enb` is the first column
-dropped when the table is narrow: it is almost always on, and matters far less
-than whether the track is being included.
+A track can be copied and marked disabled. The enabled flag has **no column at
+any width** -- it is on for essentially every track, and the properties pane
+shows it for the track under the cursor. It is still editable through
+`merge.setTrack`, and would be the first column dropped if it ever got one.
 
 **Per-track sizes come from the file's statistics tags**, which mkvmerge writes
 into everything it produces. A file carrying none shows nothing rather than
