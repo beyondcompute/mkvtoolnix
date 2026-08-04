@@ -1065,11 +1065,44 @@ impl App {
                 _ => Effect::Nothing,
             },
 
+            // Enter acts on the cell under the cursor. For a flag, acting is
+            // toggling -- no field, no confirmation, one keystroke.
+            //
+            // The language cell never reaches here: main opens its field, which
+            // needs the core for the list of matches and so cannot be decided
+            // by a pure function of the state.
             Action::Edit => {
-                if self.focus == Focus::Tracks && self.current_track().is_some() {
-                    Effect::Local
-                } else {
-                    Effect::Nothing
+                let Some(cell) = self.cell else { return Effect::Nothing };
+                let Some(track) = self.current_track() else { return Effect::Nothing };
+
+                if self.focus != Focus::Tracks || !track.is_editable_in(cell.column()) {
+                    return Effect::Nothing;
+                }
+
+                use crate::layout::Column;
+                let stream = track.stream();
+
+                match cell.column() {
+                    Column::Copy => Effect::Ask(Request::SetCopy { track: track.id.clone(), copy: !track.copy }),
+
+                    Column::Default => match stream {
+                        Some(stream) => Effect::Ask(self.set_here("default", (!stream.default()).into())),
+                        None => Effect::Nothing,
+                    },
+                    Column::Forced => match stream {
+                        Some(stream) => Effect::Ask(self.set_here("forced", (!stream.forced()).into())),
+                        None => Effect::Nothing,
+                    },
+                    Column::Enabled => match stream {
+                        Some(stream) => Effect::Ask(self.set_here("enabled", (!stream.enabled()).into())),
+                        None => Effect::Nothing,
+                    },
+
+                    // Not built. Said plainly rather than left to a key that
+                    // looks like it worked.
+                    Column::Name => Effect::Local,
+
+                    _ => Effect::Nothing,
                 }
             }
 
@@ -1147,7 +1180,9 @@ impl App {
                     Action::Focus(Pane::Tracks) => self.look_at(Focus::Tracks),
                     Action::Focus(Pane::Properties) => self.look_at(Focus::Properties),
 
-                    Action::Edit => self.message = Some("editing arrives with M2".to_owned()),
+                    // Only the name reaches here now; every other cell resolves
+                    // to Ask and never gets this far.
+                    Action::Edit => self.message = Some("a track name is not editable yet".to_owned()),
 
                     // Local means nothing to do here: ToggleCopy on the captions
                     // row resolves to Ask, which act returns before reaching
@@ -1433,6 +1468,45 @@ mod tests {
         // Nothing to scroll at all.
         extent.measured(10, 3);
         assert_eq!((extent.scroll(), extent.limit()), (0, 0));
+    }
+
+    #[test]
+    fn pressing_u_and_shift_u_reaches_undo_and_redo() {
+        // End to end through the keymap, because the test that existed asserted
+        // only that `Action::Redo` produces a redo request -- which was true
+        // while the key that should have produced the action did not.
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let with = |undo: bool, redo: bool| {
+            let json = format!(
+                r#"{{"files":[],"tracks":[],"undo":{{"can":{undo},"label":"copy"}},"redo":{{"can":{redo},"label":"copy"}}}}"#
+            );
+            App::new(serde_json::from_str(&json).expect("a state"))
+        };
+
+        let keymap = crate::keys::default_keymap();
+        let press = |app: &mut App, code: KeyCode, modifiers: KeyModifiers| -> Option<Request> {
+            let action = crate::keys::action_for(&keymap, KeyEvent::new(code, modifiers))?;
+            app.is_available(action).then(|| app.act(action)).flatten()
+        };
+
+        for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+            let mut app = with(false, true);
+            assert_eq!(
+                press(&mut app, KeyCode::Char('U'), modifiers),
+                Some(Request::Redo),
+                "shift+U should redo whether or not the terminal reports the shift ({modifiers:?})"
+            );
+        }
+
+        let mut app = with(true, false);
+        assert_eq!(press(&mut app, KeyCode::Char('u'), KeyModifiers::NONE), Some(Request::Undo));
+
+        // And neither fires when the core says there is nothing to do, so the
+        // key is not merely quiet -- it is unavailable, which is what dims it.
+        let mut app = with(false, false);
+        assert_eq!(press(&mut app, KeyCode::Char('u'), KeyModifiers::NONE), None);
+        assert_eq!(press(&mut app, KeyCode::Char('U'), KeyModifiers::SHIFT), None);
     }
 
     #[test]

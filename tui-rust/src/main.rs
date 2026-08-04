@@ -405,6 +405,18 @@ fn language_key(client: &mut Client, application: &mut app::App, key: crossterm:
             true
         }
 
+        // Opening the field. It needs the core for its list, so it cannot be
+        // decided by App::effect_of, which is a pure function of the state --
+        // which is why enter used to fall through to the keymap and land on a
+        // placeholder saying editing had not arrived.
+        KeyCode::Enter if !typing => {
+            match languages(client, "") {
+                Some(matches) => application.type_into_cell(String::new(), matches),
+                None => false,
+            };
+            true
+        }
+
         KeyCode::Enter if typing => {
             if let Some(request) = application.commit_typing() {
                 apply(client, application, request, reordering);
