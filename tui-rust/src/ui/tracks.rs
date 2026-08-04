@@ -64,9 +64,13 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     // What is being typed, while it is being typed: the cell
                     // shows the query rather than the stored value, because the
                     // query is what the next keystroke acts on.
+                    // What is being typed, while it is being typed: the cell
+                    // shows the query rather than the stored value, because the
+                    // query is what the next keystroke acts on. With a caret, so
+                    // an empty field is still visibly a field.
                     Column::Language if cursor && view.typing.is_some() => {
                         let query = view.typing.map(|field| field.query()).unwrap_or_default();
-                        fit(query, *width as usize)
+                        fit(&format!("{query}▏"), *width as usize)
                     }
                     Column::Language => match stream.map(|stream| stream.language()) {
                         Some(language) if !language.is_empty() && language.chars().count() + 2 <= *width as usize => format!(" {language}"),
@@ -215,14 +219,19 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // already wears a band, and a mark inside it has to be a different
             // device or it reads as a second row.
             if cursor && view.focus == Focus::Tracks && view.cell == Some(*column) {
-                cell_style = cell_style.add_modifier(Modifier::REVERSED);
-
-                // Underlined as well, when a letter typed here would be a letter
-                // rather than a command. It is the one place in the program where
-                // "i" stops meaning "go to the input pane", and a mode you cannot
-                // see is a mode that catches people out.
+                // A cell you can type into is a different kind of cell, not a
+                // louder one. Every other cursor cell is the page reversed --
+                // black, on a light terminal -- so reversing this one too and
+                // adding an underline said "the same thing, slightly". The
+                // accent says it is not the same thing.
+                //
+                // It matters more here than anywhere: this is the one place in
+                // the program where "i" stops meaning "go to the input pane",
+                // and a mode you cannot see is a mode that catches people out.
                 if view.cell_takes_text {
-                    cell_style = cell_style.add_modifier(Modifier::UNDERLINED);
+                    cell_style = cell_style.bg(view.theme.accent).fg(view.theme.editable_text).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+                } else {
+                    cell_style = cell_style.add_modifier(Modifier::REVERSED);
                 }
             }
 

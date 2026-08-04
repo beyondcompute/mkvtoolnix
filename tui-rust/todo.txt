@@ -369,3 +369,23 @@ ELSEWHERE
     open and new are deliberately not undoable. Both replace the configuration
     wholesale, and an undo that quietly resurrects a discarded job is worse than
     no undo.
+
+[ ] The keyboard policy needs rethinking, now that a cell can take text.
+
+    Plain letters are commands everywhere except the language cell, where they
+    are letters. That is workable -- the shadowed hints dim, and ctrl+q is bound
+    so that quitting always works -- but it is a rule with an exception rather
+    than a rule, and every field added later widens the exception.
+
+    The alternatives, none of them decided:
+
+    * Modifiers for the commands. i/t/p become ctrl+i and so on, and letters are
+      always letters. Cheapest to reason about, most keystrokes to type.
+    * A leader key, as vim and emacs do it. One prefix, then the letter.
+    * Explicit edit mode: enter opens the field, esc leaves it, letters are
+      commands until then. Costs the thing in-place editing was for -- "down,
+      fi, down, ja" becomes "down, enter, fi, esc, down, enter, ja, esc".
+
+    Not all at once. What is settled: q is dangerous unmodified and ctrl+q now
+    exists beside it.
+

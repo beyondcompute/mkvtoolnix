@@ -124,6 +124,15 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
         plain(KeyCode::Enter, Action::Edit, Some("enter")),
         plain(KeyCode::Char('q'), Action::Quit, Some("q")),
+        // The same, through a modifier, so that quitting survives a cell that is
+        // taking text -- where "q" is a q. No hint of its own: the bar would
+        // carry two entries for one action every moment of every session to
+        // cover the one moment the plain key is a letter, and the plain hint
+        // dims then, which is the signal that something else is going on.
+        //
+        // Bound rather than left to esc-then-q because "I cannot get out" is the
+        // one thing a terminal program must never be.
+        with(KeyModifiers::CONTROL, KeyCode::Char('q'), Action::Quit, None),
 
         // Esc is deliberately NOT bound to quit.
         //
@@ -175,6 +184,19 @@ pub fn hints(keymap: &[Binding]) -> Vec<(&'static str, Vec<Action>)> {
             })
         })
         .collect()
+}
+
+/// Whether this hint's key stops working while a cell is taking text.
+///
+/// A lower-case letter is a letter there. The hint has to say so, or the bar
+/// goes on advertising `i` for the input pane at the moment `i` types an i --
+/// which is worse than not advertising it, because it is wrong rather than
+/// missing.
+pub fn shadowed_by_typing(keymap: &[Binding], hint: &str) -> bool {
+    keymap
+        .iter()
+        .filter(|binding| binding.hint == Some(hint))
+        .any(|binding| matches!(binding.code, KeyCode::Char(character) if !character.is_uppercase()))
 }
 
 #[cfg(test)]

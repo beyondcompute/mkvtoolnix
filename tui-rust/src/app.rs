@@ -1384,6 +1384,36 @@ mod tests {
     }
 
     #[test]
+    fn a_shadowed_key_is_dimmed_and_quitting_survives_it() {
+        use crate::keys;
+
+        let keymap = keys::default_keymap();
+
+        // Lower-case letters are letters while a cell takes text, so every hint
+        // bound to one has to stop advertising itself. Wrong is worse than
+        // missing: a bar that offers "i" at the moment "i" types an i teaches
+        // that the key is broken.
+        assert!(keys::shadowed_by_typing(&keymap, "q"), "q is a letter there");
+        assert!(keys::shadowed_by_typing(&keymap, "i/t/p"), "and so are the pane keys");
+        assert!(keys::shadowed_by_typing(&keymap, "u/U"), "and undo");
+
+        // These are not: no letter is involved, or it is a capital.
+        assert!(!keys::shadowed_by_typing(&keymap, "arrows"));
+        assert!(!keys::shadowed_by_typing(&keymap, "tab"));
+        assert!(!keys::shadowed_by_typing(&keymap, "shift+K/J"), "reordering must survive a field");
+        assert!(!keys::shadowed_by_typing(&keymap, "T"), "and so must the capital ones");
+
+        // And there is always a way out, because "I cannot get out" is the one
+        // thing a terminal program must never be.
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        assert_eq!(
+            keys::action_for(&keymap, KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)),
+            Some(Action::Quit),
+            "ctrl+q quits even where q is a letter"
+        );
+    }
+
+    #[test]
     fn the_language_field_is_a_search_box_and_the_cell_holds_the_answer() {
         use crate::model::Language;
 

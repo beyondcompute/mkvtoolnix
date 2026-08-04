@@ -422,7 +422,12 @@ fn language_key(client: &mut Client, application: &mut app::App, key: crossterm:
             true
         }
 
-        KeyCode::Char(character) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+        // Lower case only. Matching is case-insensitive, so nothing is lost by
+        // letting the capitals through -- and shift+K/J reorders a track, which
+        // a field that ate every letter would have quietly taken away.
+        KeyCode::Char(character)
+            if !key.modifiers.contains(KeyModifiers::CONTROL) && !character.is_uppercase() =>
+        {
             let mut query = application.typing().map(|field| field.query().to_owned()).unwrap_or_default();
             query.push(character);
 
@@ -703,6 +708,14 @@ fn interactive(
         let hints: Vec<(&'static str, &'static str, bool)> = keys::hints(&keymap)
             .into_iter()
             .map(|(hint, actions)| {
+                // Shadowed while a cell is taking text: on the language cell a
+                // lower-case letter is a letter, so the bar must stop offering
+                // "i" for the input pane at the moment "i" types an i. Wrong is
+                // worse than missing.
+                if application.cell_takes_text() && keys::shadowed_by_typing(&keymap, hint) {
+                    return (hint, actions[0].label(), false);
+                }
+
                 let available = actions.iter().any(|action| application.is_available(*action));
                 (hint, actions[0].label(), available)
             })
