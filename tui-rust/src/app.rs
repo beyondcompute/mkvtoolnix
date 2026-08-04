@@ -217,6 +217,52 @@ pub enum Request {
     SetTrack { tracks: Vec<String>, property: String, value: serde_json::Value },
 }
 
+/// What the keyboard is doing.
+///
+/// Three `Option` fields held these: a language field, a name prompt, and
+/// nothing. Combinations existed that should not -- both open at once was
+/// representable, and nothing prevented it -- and a renderer reading one of
+/// them without asking which is exactly how the output path came to be typed
+/// into a track's name.
+///
+/// One value, so opening a mode closes whatever was open, by construction
+/// rather than by remembering to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Mode {
+    #[default]
+    Browsing,
+    /// The language cell's search box. Short enough to need no caret, so the
+    /// arrows go on walking rows and cells.
+    Choosing(Typing),
+    /// A free-text field -- a track name or the output path -- which takes the
+    /// arrows for a caret and so is entered and left deliberately.
+    Entering(Prompt),
+}
+
+impl Mode {
+    pub fn choosing(&self) -> Option<&Typing> {
+        match self {
+            Self::Choosing(field) => Some(field),
+            _ => None,
+        }
+    }
+
+    pub fn entering(&self) -> Option<&Prompt> {
+        match self {
+            Self::Entering(prompt) => Some(prompt),
+            _ => None,
+        }
+    }
+
+    /// The prompt, if it is the one the caller draws.
+    ///
+    /// There is more than one thing a prompt can be editing, and a renderer that
+    /// forgets to ask draws someone else's keystrokes.
+    pub fn entering_what(&self, what: Editing) -> Option<&Prompt> {
+        self.entering().filter(|prompt| prompt.what() == what)
+    }
+}
+
 /// Editing a name, on a line of its own.
 ///
 /// Not in the cell. A name is free text: it wants a caret, `home` and `end`, and
@@ -525,8 +571,7 @@ pub struct App {
     /// terminal's width -- so they arrive through `set_viewport` like every
     /// other fact about the size of things.
     cell: Option<Cell>,
-    typing: Option<Typing>,
-    prompt: Option<Prompt>,
+    mode: Mode,
     /// The column the cursor was last put on deliberately.
     ///
     /// Kept because a row can take the cursor's column away: stepping onto a
@@ -597,8 +642,7 @@ impl App {
             files: Viewport::default(),
             properties: Extent::default(),
             cell: None,
-            typing: None,
-            prompt: None,
+            mode: Mode::default(),
             preferred: None,
             editable: Vec::new(),
             tags: crate::layout::TagsTreatment::Stacked,
@@ -1401,12 +1445,21 @@ impl App {
     }
 
     /// The name prompt, while one is open.
+    /// What the keyboard is doing. Renderers read the mode rather than a pair
+    /// of options, so "both open at once" is not a state they can be handed.
+    pub fn mode(&self) -> &Mode {
+        &self.mode
+    }
+
     pub fn prompt(&self) -> Option<&Prompt> {
-        self.prompt.as_ref()
+        self.mode.entering()
     }
 
     pub fn prompt_mut(&mut self) -> Option<&mut Prompt> {
-        self.prompt.as_mut()
+        match &mut self.mode {
+            Mode::Entering(prompt) => Some(prompt),
+            _ => None,
+        }
     }
 
     /// Opens it on the track under the cursor, with its current name to edit.
@@ -1419,7 +1472,7 @@ impl App {
         };
 
         let caret = name.chars().count();
-        self.prompt = Some(Prompt { what: Editing::Name, label: "name".to_owned(), value: name, caret });
+        self.mode = Mode::Entering(Prompt { what: Editing::Name, label: "name".to_owned(), value: name, caret });
     }
 
     /// Opens it on the output path.
@@ -1431,16 +1484,16 @@ impl App {
         let value = self.state.global.destination.clone();
         let caret = value.chars().count();
 
-        self.prompt = Some(Prompt { what: Editing::Destination, label: "output".to_owned(), value, caret });
+        self.mode = Mode::Entering(Prompt { what: Editing::Destination, label: "output".to_owned(), value, caret });
     }
 
     pub fn cancel_prompt(&mut self) {
-        self.prompt = None;
+        self.mode = Mode::Browsing;
     }
 
     /// Ends it and reports what to store, if anything changed.
     pub fn commit_prompt(&mut self) -> Option<Request> {
-        let prompt = self.prompt.take()?;
+        let Mode::Entering(prompt) = std::mem::take(&mut self.mode) else { return None };
 
         if prompt.what == Editing::Destination {
             let value = prompt.value.trim().to_owned();
@@ -1476,7 +1529,7 @@ impl App {
 
     /// The language field, while one is open.
     pub fn typing(&self) -> Option<&Typing> {
-        self.typing.as_ref()
+        self.mode.choosing()
     }
 
     /// Whether a keystroke should be read as text rather than as a command.
@@ -1494,30 +1547,32 @@ impl App {
     /// Starts or continues the field. The caller has already asked the core what
     /// the candidate matches; an empty answer refuses the keystroke.
     pub fn type_into_cell(&mut self, query: String, matches: Vec<crate::model::Language>) -> bool {
-        let mut field = self.typing.take().unwrap_or_default();
+        // Whatever was open closes: one mode, so a language field cannot be
+        // open beside a prompt.
+        let mut field = match std::mem::take(&mut self.mode) {
+            Mode::Choosing(field) => field,
+            _ => Typing::default(),
+        };
 
-        if !field.accept(query, matches) {
-            self.typing = Some(field);
-            return false;
-        }
+        let accepted = field.accept(query, matches);
+        self.mode = Mode::Choosing(field);
 
-        self.typing = Some(field);
-        true
+        accepted
     }
 
     pub fn step_match(&mut self, down: bool) -> bool {
-        match self.typing.as_mut() {
-            Some(field) => {
+        match &mut self.mode {
+            Mode::Choosing(field) => {
                 field.step(down);
                 true
             }
-            None => false,
+            _ => false,
         }
     }
 
     /// Abandons the field, changing nothing.
     pub fn stop_typing(&mut self) {
-        self.typing = None;
+        self.mode = Mode::Browsing;
     }
 
     /// Ends the field and reports what to store, if anything.
@@ -1525,7 +1580,7 @@ impl App {
     /// Nothing when the value is what the track already had: an edit that
     /// changes nothing is not one, and the core would drop the undo step anyway.
     pub fn commit_typing(&mut self) -> Option<Request> {
-        let field = self.typing.take()?;
+        let Mode::Choosing(field) = std::mem::take(&mut self.mode) else { return None };
         let tag = field.chosen()?.tag.clone();
 
         if self.current_track().and_then(|track| track.stream()).is_some_and(|stream| stream.language() == tag) {
@@ -1701,6 +1756,50 @@ mod tests {
             Some(Action::Quit),
             "ctrl+q quits even where q is a letter"
         );
+    }
+
+    #[test]
+    fn only_one_thing_has_the_keyboard() {
+        // Three options held this: a language field, a prompt, and neither. Both
+        // open at once was representable and nothing prevented it -- and a
+        // renderer reading one of them without asking which is how the output
+        // path came to be typed into a track's name.
+        //
+        // One value, so opening a mode closes whatever was open by construction
+        // rather than by remembering to.
+        use crate::model::Language;
+
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","language":"en","name":"Surround"}],
+                    "global":{"destination":"/media/out.mkv"}}"#,
+            )
+            .expect("a state"),
+        );
+        app.set_viewport(10, 10, 10, 10);
+        app.set_editable_columns(vec![crate::layout::Column::Name]);
+
+        assert_eq!(app.mode(), &Mode::Browsing, "nothing has it to begin with");
+
+        // A language field, then a prompt: the field is gone, not hidden.
+        app.type_into_cell("en".to_owned(), vec![Language { tag: "en".to_owned(), name: "English".to_owned(), common: true }]);
+        assert!(app.typing().is_some());
+
+        app.act(Action::EditDestination);
+        assert!(app.typing().is_none(), "opening a prompt closes the field");
+        assert_eq!(app.prompt().map(Prompt::what), Some(Editing::Destination));
+
+        // And the other way, including between the two kinds of prompt.
+        app.act(Action::Edit);
+        assert_eq!(app.prompt().map(Prompt::what), Some(Editing::Name), "one prompt replaces the other");
+
+        app.type_into_cell("en".to_owned(), vec![Language { tag: "en".to_owned(), name: "English".to_owned(), common: true }]);
+        assert!(app.prompt().is_none(), "opening the field closes the prompt");
+
+        // Leaving one leaves nothing open.
+        app.stop_typing();
+        assert_eq!(app.mode(), &Mode::Browsing);
     }
 
     #[test]

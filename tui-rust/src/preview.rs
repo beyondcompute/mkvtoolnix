@@ -136,7 +136,7 @@ pub fn render_prompt(
     row_cursor: usize,
     prompt: &crate::app::Prompt,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Name), Vec::new(), None, Some(prompt))
+    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Name), Vec::new(), &crate::app::Mode::Entering(prompt.clone()))
 }
 
 /// The same frame with a language field open, for judging where its list lands.
@@ -148,7 +148,7 @@ pub fn render_typing(
     row_cursor: usize,
     typing: &crate::app::Typing,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Language), Vec::new(), Some(typing), None)
+    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Language), Vec::new(), &crate::app::Mode::Choosing(typing.clone()))
 }
 
 fn render_view_cell(
@@ -179,7 +179,7 @@ fn render_view_measuring(
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(state, layout, width, height, row_cursor, track_offset, focus, dragging, cell, measuring, None, None)
+    render_view_full(state, layout, width, height, row_cursor, track_offset, focus, dragging, cell, measuring, &crate::app::Mode::Browsing)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -194,8 +194,7 @@ fn render_view_full(
     dragging: bool,
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
-    typing: Option<&crate::app::Typing>,
-    prompt: Option<&crate::app::Prompt>,
+    mode: &crate::app::Mode,
 ) -> ratatui::buffer::Buffer {
     // Fitted here because this is where every preview and every test reaches
     // the renderer. The live loop fits separately, since the mouse needs the
@@ -216,9 +215,8 @@ fn render_view_full(
         file_offset: 0,
         properties_offset: 0,
         measuring,
-        typing,
-        prompt,
-        cell_takes_text: typing.is_some() || cell == Some(crate::layout::Column::Language),
+        mode,
+        cell_takes_text: mode.choosing().is_some() || cell == Some(crate::layout::Column::Language),
         dragging,
         elapsed_ms: 0,
         cell,

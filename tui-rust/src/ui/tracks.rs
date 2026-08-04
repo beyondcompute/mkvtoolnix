@@ -68,8 +68,8 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     // shows the query rather than the stored value, because the
                     // query is what the next keystroke acts on. With a caret, so
                     // an empty field is still visibly a field.
-                    Column::Language if cursor && view.typing.is_some() => {
-                        let query = view.typing.map(|field| field.query()).unwrap_or_default();
+                    Column::Language if cursor && view.mode.choosing().is_some() => {
+                        let query = view.mode.choosing().map(|field| field.query()).unwrap_or_default();
                         fit(&format!("{query}▏"), *width as usize)
                     }
                     Column::Language => match stream.map(|stream| stream.language()) {
@@ -253,7 +253,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // enter and left with enter or esc. That is the bargain the language
             // cell escapes by being two characters long.
             if *column == Column::Name && cursor {
-                if let Some(prompt) = view.prompt_for(crate::app::Editing::Name) {
+                if let Some(prompt) = view.mode.entering_what(crate::app::Editing::Name) {
                     // Without the cell cursor's reverse. The caret is a reverse
                     // of its own, and two of them cancel -- which is exactly what
                     // happened: the cell went black and the caret vanished into
@@ -472,7 +472,7 @@ pub(crate) fn hint_placement(below: usize, above: usize, wanted: usize) -> (usiz
 }
 
 pub(super) fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u16) {
-    let Some(field) = view.typing else { return };
+    let Some(field) = view.mode.choosing() else { return };
     let body = inner(view.layout, area);
 
     let shown = view.layout.columns_for(body.width);

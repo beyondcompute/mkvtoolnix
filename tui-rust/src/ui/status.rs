@@ -29,7 +29,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // hints half their space -- four of them fell off at a hundred columns --
     // and a bar is for both. Its width is reserved before the hints are laid
     // out, so it is never the thing that gets dropped.
-    let editing = view.prompt_for(crate::app::Editing::Destination);
+    let editing = view.mode.entering_what(crate::app::Editing::Destination);
     let output = destination_row(view, area.width);
     let output_cost = if editing.is_some() { width } else { output.spans.iter().map(|span| span.content.chars().count()).sum() };
 
@@ -109,7 +109,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 /// Whole, and elided at the *start* when it does not fit: two outputs in one
 /// session differ at the end far more often than at the beginning.
 fn destination_row(view: &View, width: u16) -> Line<'static> {
-    let editing = view.prompt_for(crate::app::Editing::Destination);
+    let editing = view.mode.entering_what(crate::app::Editing::Destination);
 
     let Some(prompt) = editing else {
         let destination = &view.state.global.destination;
