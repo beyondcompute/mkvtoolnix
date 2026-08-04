@@ -1046,9 +1046,36 @@ scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
   expect(back["default"] == was["default"], "and the flag")
   expect(back["id"] == first["id"], "with the id it had")
 
-  # An edit that sets what is already set is not an edit.
-  c.result("merge.setTrack", "tracks" => [ first["id"] ], "props" => { "name" => was["name"] })
-  expect(c.result("merge.state")["undo"]["label"] != "edit", "setting a field to what it already was costs no undo")
+  # Undoing the last step empties the stack, and the state has to say so --
+  # otherwise a front-end goes on offering a key that does nothing.
+  loop do
+    break unless c.result("merge.state")["undo"]["can"]
+    c.result("merge.undo")
+  end
+
+  state = c.result("merge.state")
+  expect(state["undo"]["can"] == false, "an emptied stack says it is empty")
+  expect(state["undo"]["label"] == "", "and names nothing, got #{state['undo']['label'].inspect}")
+  expect(state["redo"]["can"] == true, "while everything taken back can be put back")
+
+  # And redo drains the same way.
+  loop do
+    break unless c.result("merge.state")["redo"]["can"]
+    c.result("merge.redo")
+  end
+  expect(c.result("merge.state")["redo"]["can"] == false, "an emptied redo stack says so too")
+
+  # An edit that sets what is already set is not an edit. Checked against an
+  # empty stack, so "nothing was recorded" is observable rather than inferred
+  # from a label that an earlier step also carries.
+  loop do
+    break unless c.result("merge.state")["undo"]["can"]
+    c.result("merge.undo")
+  end
+
+  current = c.result("merge.state")["tracks"].find { |t| t["id"] == first["id"] }["name"]
+  c.result("merge.setTrack", "tracks" => [ first["id"] ], "props" => { "name" => current })
+  expect(c.result("merge.state")["undo"]["can"] == false, "setting a field to what it already was costs no undo")
 
   # Anything that adds or removes objects ends the stack: its records name
   # objects by pointer, and those objects are gone.

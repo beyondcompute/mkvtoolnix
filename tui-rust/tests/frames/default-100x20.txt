@@ -14,7 +14,7 @@
 │⋮ ✓  ¶ subs     SubRip/SRT      ┃  ┃ en                             ║│                            │
 │⋮ ✓  ¶ subs     SubRip/SRT      ┃ F┃ de                  Forced     ║│                            │
 │  ✓  § chapters                          12 entries                 ║│                            │
-│  ✓     type   for track         qty values                         ║│                            │
-│  ✓   ⌗ global …1.part1.mkv · th…  3                                ║│                            │
+│  ✓     type   for track         qty values                         ││                            │
 └────────────────────────────────⌄⌄⌄⌄────────────────────────────────┘└────────────────────────────┘
- arrows move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  u/U undo  space copy  q quit
+ arrows move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  u undo  U redo  space copy
+ enter edit  ctrl+u clear  q quit  → Show.S01E01.mkv

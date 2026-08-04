@@ -11,8 +11,8 @@
 │⋮ ✓  ♪ audio    AC-3           D┃  ┃ en  5.1 48k      384 MB      Surround                        ║
 │⋮ ✓  ♪ audio    AC-3            ┃  ┃ en  stereo 44.1k 96.0 MB     Stereo                          ║
 │⋮    ♪ audio    AC-3            ┃  ┃ en  stereo 48k               Director's commentary           ║
-│⋮ ✓  ¶ subs     SubRip/SRT      ┃  ┃ en                                                           ║
+│⋮ ✓  ¶ subs     SubRip/SRT      ┃  ┃ en                                                           │
 │⋮ ✓  ¶ subs     SubRip/SRT      ┃ F┃ de                           Forced                          │
-│  ✓  § chapters                          12 entries                                               │
 └───────────────────────────────────────────────⌄⌄⌄⌄───────────────────────────────────────────────┘
- arrows move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  u/U undo  space copy  q quit
+ arrows move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  u undo  U redo  space copy
+ enter edit  ctrl+u clear  q quit  → Show.S01E01.mkv

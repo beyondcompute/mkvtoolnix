@@ -397,6 +397,14 @@ fn language_key(client: &mut Client, application: &mut app::App, key: crossterm:
             true
         }
 
+        // Kill-to-start, so it empties what was typed rather than the cell. On
+        // a cell with no field open the same key clears the value itself; here
+        // there is something more immediate to clear.
+        KeyCode::Char('u') if typing && key.modifiers.contains(KeyModifiers::CONTROL) => {
+            application.stop_typing();
+            true
+        }
+
         KeyCode::Enter if typing => {
             if let Some(request) = application.commit_typing() {
                 apply(client, application, request, reordering);

@@ -621,14 +621,21 @@ impl Layout {
     /// something else readable.
     pub fn split(&self, area: Rect) -> Panes {
         const MINIMUM_TRACKS_HEIGHT: u16 = 3;
-        const STATUS_HEIGHT: u16 = 1;
+        // Two rows where there is room for two. One could not hold the hints --
+        // they were dropped off the right, silently, so which keys existed
+        // depended on how wide the terminal was, and a bar that hides the key
+        // you are hunting for is worse than a row of screen.
+        //
+        // One row on a short terminal, because at that size the row costs a row
+        // of the list, and a list with nothing in it discovers nothing either.
+        let status_height = if area.height >= 12 { 2 } else { 1 };
 
         // The status bar comes off the bottom first and unconditionally: without
         // it there is no way to discover any key.
-        let (body, status) = if area.height > STATUS_HEIGHT {
+        let (body, status) = if area.height > status_height {
             let rows = RatatuiLayout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Min(0), Constraint::Length(STATUS_HEIGHT)])
+                .constraints([Constraint::Min(0), Constraint::Length(status_height)])
                 .split(area);
             (rows[0], rows[1])
         } else {
@@ -737,10 +744,13 @@ mod tests {
     #[test]
     fn the_status_bar_always_gets_its_row() {
         // Without it nothing is discoverable, so it is the one pane that is
-        // never dropped.
+        // never dropped -- and it takes a second row only where there is one to
+        // spare, since on a short terminal that row comes out of the list.
         for height in 2..40 {
             let panes = Layout::default().split(area(80, height));
-            assert_eq!(panes.status.height, 1, "at height {height}");
+            let wanted = if height >= 12 { 2 } else { 1 };
+
+            assert_eq!(panes.status.height, wanted, "at height {height}");
         }
     }
 

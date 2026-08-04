@@ -15,6 +15,6 @@
 │Codec        AVC/H.264/MPEG-4p10                          │
 │Source file  Show.S01E01.part1.mkv                        │
 │Resolution   1920x1080                                    │
-│                                                          │
 └──────────────────────────────────────────────────────────┘
- arrows move  tab cycle  shift+K/J reorder  q quit
+ arrows move  tab cycle  shift+K/J reorder  i/t/p pane
+ T all tags  u undo  U redo  space copy  q quit

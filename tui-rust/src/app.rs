@@ -126,6 +126,10 @@ pub enum Action {
     /// the only one that knows which edits changed anything.
     Undo,
     Redo,
+    /// Empty the cell under the cursor, whatever emptying means for it: no
+    /// name, no tick, and `und` for a language -- which is Matroska's own way of
+    /// saying it does not know.
+    ClearCell,
     Edit,
     Quit,
 }
@@ -149,6 +153,7 @@ impl Action {
             Self::ToggleAllTags => "all tags",
             Self::Undo => "undo",
             Self::Redo => "redo",
+            Self::ClearCell => "clear",
             Self::Edit => "edit",
             Self::Quit => "quit",
         }
@@ -176,8 +181,10 @@ impl Action {
             Self::Wheel(pane, d) => Some(Self::Wheel(pane, flip(d))),
             // A click has no opposite, and neither of these appears in the hint
             // bar: the pointer is its own affordance.
-            Self::Undo => Some(Self::Redo),
-            Self::Redo => Some(Self::Undo),
+            // No counterpart: they are hinted separately, so pairing them here
+            // would light each on the other's availability.
+            Self::Undo | Self::Redo => None,
+            Self::ClearCell => None,
             Self::Point(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
@@ -994,6 +1001,46 @@ impl App {
                 })
             }
 
+            // One key, one meaning -- "there is nothing here" -- said in whatever
+            // way the cell says it. Offered only when there is something to
+            // clear, so the hint dims on a cell that is already empty rather
+            // than spending a round trip to set what is already set.
+            Action::ClearCell => {
+                let Some(cell) = self.cell else { return Effect::Nothing };
+                let Some(track) = self.current_track() else { return Effect::Nothing };
+
+                if self.focus != Focus::Tracks || !track.is_editable_in(cell.column()) {
+                    return Effect::Nothing;
+                }
+
+                use crate::layout::Column;
+                let stream = track.stream();
+
+                match cell.column() {
+                    Column::Copy if track.copy => Effect::Ask(Request::SetCopy { track: track.id.clone(), copy: false }),
+
+                    Column::Language if stream.is_some_and(|stream| stream.language() != "und") => {
+                        Effect::Ask(self.set_here("language", serde_json::Value::String("und".to_owned())))
+                    }
+
+                    Column::Name if stream.is_some_and(|stream| !stream.name().is_empty()) => {
+                        Effect::Ask(self.set_here("name", serde_json::Value::String(String::new())))
+                    }
+
+                    Column::Default if stream.is_some_and(|stream| stream.default()) => {
+                        Effect::Ask(self.set_here("default", serde_json::Value::Bool(false)))
+                    }
+                    Column::Forced if stream.is_some_and(|stream| stream.forced()) => {
+                        Effect::Ask(self.set_here("forced", serde_json::Value::Bool(false)))
+                    }
+                    Column::Enabled if stream.is_some_and(|stream| stream.enabled()) => {
+                        Effect::Ask(self.set_here("enabled", serde_json::Value::Bool(false)))
+                    }
+
+                    _ => Effect::Nothing,
+                }
+            }
+
             // Offered only when the core says there is something to take back.
             // It is the only one that knows: an edit that changed nothing is not
             // on its stack, and a hint that lit up for those would promise a key
@@ -1294,6 +1341,11 @@ impl App {
         Some(Request::SetTrack { tracks, property: "language".to_owned(), value: serde_json::Value::String(tag) })
     }
 
+    /// One property, on whatever the edit applies to.
+    fn set_here(&self, property: &str, value: serde_json::Value) -> Request {
+        Request::SetTrack { tracks: self.selected(), property: property.to_owned(), value }
+    }
+
     /// The ids an edit applies to. One track for now; M2 adds multi-select.
     pub fn selected(&self) -> Vec<String> {
         self.current_track().map(|track| vec![track.id.clone()]).into_iter().flatten().collect()
@@ -1395,7 +1447,7 @@ mod tests {
         // that the key is broken.
         assert!(keys::shadowed_by_typing(&keymap, "q"), "q is a letter there");
         assert!(keys::shadowed_by_typing(&keymap, "i/t/p"), "and so are the pane keys");
-        assert!(keys::shadowed_by_typing(&keymap, "u/U"), "and undo");
+        assert!(keys::shadowed_by_typing(&keymap, "u"), "and undo");
 
         // These are not: no letter is involved, or it is a capital.
         assert!(!keys::shadowed_by_typing(&keymap, "arrows"));

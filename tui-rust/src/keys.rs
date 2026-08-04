@@ -76,19 +76,13 @@ pub fn default_keymap() -> Vec<Binding> {
         // configurable with the layout config.
         // Reorder: shift+K up, shift+J down.
         //
-        // Bound for both SHIFT and no modifier. A capital arrives as Char('J')
-        // and terminals differ on whether they also report the SHIFT flag --
-        // Terminal.app does, as --keys showed with Char('A') modifiers SHIFT --
-        // and the matcher below is exact, so binding only one form would leave
-        // the key dead on the other kind of terminal.
-        //
         // J and K are safe from the phantom-keypress problem that rules out
         // brackets and A-D: those are final bytes of arrow escape sequences,
         // which a mangled alt+arrow emits as literal characters. J and K are not.
+        // Once each: the matcher ignores the SHIFT flag on a capital, so both
+        // kinds of terminal land here.
         with(KeyModifiers::SHIFT, KeyCode::Char('K'), Action::ReorderTrack(Direction::Up), Some("shift+K/J")),
         with(KeyModifiers::SHIFT, KeyCode::Char('J'), Action::ReorderTrack(Direction::Down), None),
-        plain(KeyCode::Char('K'), Action::ReorderTrack(Direction::Up), None),
-        plain(KeyCode::Char('J'), Action::ReorderTrack(Direction::Down), None),
 
         // Jump straight to a pane. Stepping there with arrows already works, so
         // these are for going directly, and a letter cannot be intercepted.
@@ -108,8 +102,12 @@ pub fn default_keymap() -> Vec<Binding> {
         // mode hands it to us instead of suspending -- so binding it would take
         // away something a terminal program is expected to do. ctrl+r stays free
         // for reloading.
-        plain(KeyCode::Char('u'), Action::Undo, Some("u/U")),
-        plain(KeyCode::Char('U'), Action::Redo, None),
+        // Two hints, not one. "u/U" was a single entry covering both actions, so
+        // it stayed lit whenever *either* was available -- which after undoing
+        // everything meant an "undo" that could not undo. A hint that has to
+        // stand for two answers cannot give either.
+        plain(KeyCode::Char('u'), Action::Undo, Some("u")),
+        plain(KeyCode::Char('U'), Action::Redo, Some("U")),
 
         // Right steps out of the table into the details, left steps back. The
         // pane is literally to the right, and this is the same rule the vertical
@@ -123,6 +121,11 @@ pub fn default_keymap() -> Vec<Binding> {
 
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
         plain(KeyCode::Enter, Action::Edit, Some("enter")),
+        // Kill-to-start, as readline has it. ctrl+backspace would be the other
+        // obvious choice and cannot be relied on: Terminal.app sends the same
+        // byte for it as for plain backspace, so the two are indistinguishable
+        // by the time they reach us.
+        with(KeyModifiers::CONTROL, KeyCode::Char('u'), Action::ClearCell, Some("ctrl+u")),
         plain(KeyCode::Char('q'), Action::Quit, Some("q")),
         // The same, through a modifier, so that quitting survives a cell that is
         // taking text -- where "q" is a q. No hint of its own: the bar would
@@ -153,9 +156,20 @@ pub fn default_keymap() -> Vec<Binding> {
 /// silently do what alt+up does, which is the opposite of useful while deciding
 /// whether this terminal tells them apart.
 pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
+    // A capital carries its shift in the character, and terminals differ on
+    // whether they set the flag as well -- Terminal.app does. Comparing the flag
+    // too is counting the same thing twice, and left a binding dead on half the
+    // terminals in the world.
+    //
+    // K and J were bound twice to work around it, with a comment explaining why;
+    // U was added later, bound once, and simply did not work. A trap that has to
+    // be remembered at every binding is a trap in the matcher.
+    let ignore_shift = matches!(event.code, KeyCode::Char(character) if character.is_uppercase());
+    let without_shift = |modifiers: KeyModifiers| if ignore_shift { modifiers.difference(KeyModifiers::SHIFT) } else { modifiers };
+
     keymap
         .iter()
-        .find(|binding| binding.code == event.code && binding.modifiers == event.modifiers)
+        .find(|binding| binding.code == event.code && without_shift(binding.modifiers) == without_shift(event.modifiers))
         .map(|binding| binding.action)
 }
 
@@ -202,6 +216,33 @@ pub fn shadowed_by_typing(keymap: &[Binding], hint: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_capital_works_whether_or_not_the_terminal_reports_the_shift() {
+        // The capital already carries the shift; whether the flag comes with it
+        // is a property of the terminal. Terminal.app sets it, others do not,
+        // and an exact comparison leaves the key dead on one of them.
+        //
+        // K and J were bound twice to dodge this, with a comment saying why. U
+        // was added later, bound once, and did nothing at all -- which is what a
+        // trap that must be remembered at every binding eventually costs.
+        let keymap = default_keymap();
+
+        for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+            assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('U'), modifiers)), Some(Action::Redo), "redo, {modifiers:?}");
+            assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('T'), modifiers)), Some(Action::ToggleAllTags), "all tags, {modifiers:?}");
+            assert_eq!(
+                action_for(&keymap, KeyEvent::new(KeyCode::Char('K'), modifiers)),
+                Some(Action::ReorderTrack(Direction::Up)),
+                "reorder, {modifiers:?}"
+            );
+        }
+
+        // Lower case still needs its modifiers to match exactly, or ctrl+u would
+        // be indistinguishable from u.
+        assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE)), Some(Action::Undo));
+        assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)), Some(Action::ClearCell));
+    }
 
     #[test]
     fn a_plain_arrow_only_ever_moves_the_cursor() {
