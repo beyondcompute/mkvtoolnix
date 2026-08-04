@@ -15,4 +15,4 @@
 │⋮ ✓  ¶ subs     SubRip/SRT      ┃ F┃ de                           Forced                          │
 └───────────────────────────────────────────────⌄⌄⌄⌄───────────────────────────────────────────────┘
  arrows move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  u undo  U redo  space copy
- enter edit  ctrl+u clear  q quit  → Show.S01E01.mkv
+ enter edit  o output  ctrl+u clear  q quit                   output  /media/archive/Show.S01E01.mkv

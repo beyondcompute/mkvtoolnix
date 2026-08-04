@@ -322,6 +322,11 @@ fn apply(client: &mut Client, application: &mut app::App, request: app::Request,
                 reply.get("state").cloned()
             }),
 
+        // Answers with the stored value rather than a state -- a destination is
+        // normalised on the way in -- so the state is refetched afterwards, the
+        // way setCopy's is.
+        app::Request::SetGlobal { key, value } => client.call("merge.set", json!({ "key": key, "value": value })).map(|_| None),
+
         app::Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
         app::Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
 

@@ -130,6 +130,8 @@ pub enum Action {
     /// name, no tick, and `und` for a language -- which is Matroska's own way of
     /// saying it does not know.
     ClearCell,
+    /// Edit the output path.
+    EditDestination,
     Edit,
     Quit,
 }
@@ -154,6 +156,7 @@ impl Action {
             Self::Undo => "undo",
             Self::Redo => "redo",
             Self::ClearCell => "clear",
+            Self::EditDestination => "output",
             Self::Edit => "edit",
             Self::Quit => "quit",
         }
@@ -184,7 +187,7 @@ impl Action {
             // No counterpart: they are hinted separately, so pairing them here
             // would light each on the other's availability.
             Self::Undo | Self::Redo => None,
-            Self::ClearCell => None,
+            Self::ClearCell | Self::EditDestination => None,
             Self::Point(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
@@ -207,6 +210,7 @@ pub enum Request {
     Undo,
     Redo,
     MoveTracks { tracks: Vec<String>, up: bool },
+    SetGlobal { key: String, value: String },
     /// One property, many tracks. The core takes a map and applies it across a
     /// list; one key is all any surface here sets at a time, and naming it
     /// singular keeps the reply's `skipped` easy to word.
@@ -220,8 +224,19 @@ pub enum Request {
 /// arrows for a caret is exactly what the language cell avoids by being two
 /// characters long. So this is a deliberate mode, opened with a key and left
 /// with one, which is the honest way to take the arrows.
+/// What a prompt is editing, so committing knows where to send it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Editing {
+    #[default]
+    Name,
+    /// The output path. Edited whole -- a destination is a path, and renaming
+    /// the file without being able to move it is half an answer.
+    Destination,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Prompt {
+    what: Editing,
     label: String,
     value: String,
     /// In characters, not bytes: a name is UTF-8 and the caret is a position in
@@ -230,6 +245,10 @@ pub struct Prompt {
 }
 
 impl Prompt {
+    pub fn what(&self) -> Editing {
+        self.what
+    }
+
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -1067,6 +1086,10 @@ impl App {
                 })
             }
 
+            // Always available: there is always an output path, and it is the
+            // one thing you check before pressing the key that writes a file.
+            Action::EditDestination => Effect::Local,
+
             // One key, one meaning -- "there is nothing here" -- said in whatever
             // way the cell says it. Offered only when there is something to
             // clear, so the hint dims on a cell that is already empty rather
@@ -1249,6 +1272,7 @@ impl App {
                     // Only the name reaches here; every other cell resolves to
                     // Ask and never gets this far.
                     Action::Edit => self.begin_prompt(),
+                    Action::EditDestination => self.begin_destination(),
 
                     // Local means nothing to do here: ToggleCopy on the captions
                     // row resolves to Ask, which act returns before reaching
@@ -1395,7 +1419,19 @@ impl App {
         };
 
         let caret = name.chars().count();
-        self.prompt = Some(Prompt { label: "name".to_owned(), value: name, caret });
+        self.prompt = Some(Prompt { what: Editing::Name, label: "name".to_owned(), value: name, caret });
+    }
+
+    /// Opens it on the output path.
+    ///
+    /// The whole path, not the file name: moving the output is the same edit as
+    /// renaming it, and a field that only renames makes you leave the program to
+    /// do the other half.
+    fn begin_destination(&mut self) {
+        let value = self.state.global.destination.clone();
+        let caret = value.chars().count();
+
+        self.prompt = Some(Prompt { what: Editing::Destination, label: "output".to_owned(), value, caret });
     }
 
     pub fn cancel_prompt(&mut self) {
@@ -1405,6 +1441,19 @@ impl App {
     /// Ends it and reports what to store, if anything changed.
     pub fn commit_prompt(&mut self) -> Option<Request> {
         let prompt = self.prompt.take()?;
+
+        if prompt.what == Editing::Destination {
+            let value = prompt.value.trim().to_owned();
+
+            // An empty destination is not a destination. Refusing here rather
+            // than sending it keeps the core from having to have an opinion
+            // about a front-end's blank field.
+            if value.is_empty() || value == self.state.global.destination {
+                return None;
+            }
+
+            return Some(Request::SetGlobal { key: "destination".to_owned(), value });
+        }
 
         // Trimmed at the ends. A name with a leading or trailing space is a
         // typo every time -- it sorts oddly, it is invisible in the cell it came
@@ -1652,6 +1701,52 @@ mod tests {
             Some(Action::Quit),
             "ctrl+q quits even where q is a letter"
         );
+    }
+
+    #[test]
+    fn the_output_path_is_edited_whole() {
+        // The path, not the file name: moving the output is the same edit as
+        // renaming it, and a field that only renames sends you elsewhere to do
+        // the other half.
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3"}],
+                    "global":{"destination":"/media/out.mkv"}}"#,
+            )
+            .expect("a state"),
+        );
+        app.set_viewport(10, 10, 10, 10);
+
+        // Always offered: there is always an output, and it is the one thing you
+        // check before pressing the key that writes a file.
+        assert!(app.is_available(Action::EditDestination));
+        assert!(app.act(Action::EditDestination).is_none(), "opening it asks the core for nothing");
+
+        let prompt = app.prompt().expect("a prompt");
+        assert_eq!(prompt.what(), Editing::Destination);
+        assert_eq!(prompt.value(), "/media/out.mkv", "the whole path");
+
+        let field = app.prompt_mut().expect("a prompt");
+        field.jump(false);
+        for character in "/archive".chars() {
+            field.insert(character);
+        }
+
+        let Some(Request::SetGlobal { key, value }) = app.commit_prompt() else {
+            panic!("committing should set a global")
+        };
+        assert_eq!((key.as_str(), value.as_str()), ("destination", "/archive/media/out.mkv"));
+
+        // An empty destination is not a destination, and is refused here rather
+        // than making the core have an opinion about a blank field.
+        app.act(Action::EditDestination);
+        app.prompt_mut().expect("a prompt").clear();
+        assert!(app.commit_prompt().is_none(), "an emptied output asks nothing");
+
+        // Unchanged asks nothing either.
+        app.act(Action::EditDestination);
+        assert!(app.commit_prompt().is_none());
     }
 
     #[test]
