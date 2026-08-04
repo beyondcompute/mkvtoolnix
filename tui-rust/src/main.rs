@@ -327,6 +327,12 @@ fn apply(client: &mut Client, application: &mut app::App, request: app::Request,
         // way setCopy's is.
         app::Request::SetGlobal { key, value } => client.call("merge.set", json!({ "key": key, "value": value })).map(|_| None),
 
+        // Both answer at once -- the mux runs on its own thread -- so the state
+        // is refetched to pick up `muxing`, and the progress arrives as
+        // notifications from then on.
+        app::Request::Mux => client.call("merge.run", json!({})).map(|_| None),
+        app::Request::Abort => client.call("merge.abort", json!({})).map(|_| None),
+
         app::Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
         app::Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
 
@@ -539,14 +545,50 @@ fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {
 }
 
 fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool {
-    let finished: Vec<String> = client
-        .take_notifications()
-        .iter()
-        .filter(|note| note.method == "merge.measured")
-        .filter_map(|note| note.params["file"].as_str().map(str::to_owned))
-        .collect();
+    let notes = client.take_notifications();
 
-    if finished.is_empty() {
+    let mut refresh = false;
+
+    for note in &notes {
+        match note.method.as_str() {
+            // A scan or a mux ended: something worth refetching exists.
+            "merge.measured" => refresh = true,
+
+            "merge.finished" => {
+                refresh = true;
+                application.progress = None;
+                application.message = Some(match note.params["status"].as_str().unwrap_or("failed") {
+                    "ok" => "muxing finished".to_owned(),
+                    "warnings" => format!("muxing finished with {} warnings", note.params["warnings"].as_i64().unwrap_or(0)),
+                    "aborted" => "muxing stopped".to_owned(),
+                    _ => format!(
+                        "muxing failed: {}",
+                        note.params["error"].as_str().unwrap_or("mkvmerge reported an error")
+                    ),
+                });
+            }
+
+            // Drawn from, not remembered: the state says whether a mux is
+            // running, and this only says how far it has got.
+            "merge.progress" => {
+                application.progress = note.params["percent"].as_i64().map(|percent| percent as u8);
+                refresh = true;
+            }
+
+            // The output, kept only when it is worth reading. An info line per
+            // file on a fifty-file job would push everything else off a bar two
+            // rows tall.
+            "merge.line" if note.params["kind"] != "info" => {
+                if let Some(text) = note.params["text"].as_str() {
+                    application.message = Some(text.to_owned());
+                }
+            }
+
+            _ => {}
+        }
+    }
+
+    if !refresh {
         return false;
     }
 
@@ -855,6 +897,7 @@ fn interactive(
             properties_offset: application.properties.scroll(),
             measuring: application.spinning(),
             mode: application.mode(),
+            progress: application.progress,
             cell_takes_text: application.cell_takes_text(),
             dragging: pointer.is_dragging(),
             elapsed_ms: started_at.elapsed().as_millis(),

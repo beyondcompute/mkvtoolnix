@@ -652,18 +652,58 @@ scenario "a mux streams progress and output before its reply" do |c, tmp_dir|
     Multiplexing took 0 seconds.
   SCRIPT
   c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
-  outcome = c.result("merge.run")
+
+  # Started, not performed: a mux is minutes, and a reply that took minutes
+  # would stall every other request behind it. The session answers while it
+  # runs -- which is what a front-end draws progress from, and what lets it be
+  # stopped.
+  started = c.result("merge.run")
+  expect(started["started"] == true, "merge.run should report that it started, got #{started.inspect}")
+  expect(c.result("merge.state")["muxing"] == true, "and the state should say one is running")
+
+  outcome = c.wait_for_notification("merge.finished")["params"]
 
   progress = c.notifications.select { |n| n["method"] == "merge.progress" }
              .map { |n| n["params"]["percent"] }
   lines = c.notifications.select { |n| n["method"] == "merge.line" }
 
   expect(outcome["status"] == "ok", "expected a clean run, got #{outcome.inspect}")
+  expect(c.result("merge.state")["muxing"] == false, "and the state should say it is over")
   expect(progress == progress.sort, "progress must not go backwards: #{progress.inspect}")
   expect(progress.include?(100), "expected a 100% report, got #{progress.inspect}")
   expect(!lines.empty?, "expected output lines as notifications")
   expect(lines.none? { |l| l["params"]["text"].include?("#GUI#") },
          "the #GUI# markers must be stripped before a front-end sees them")
+end
+
+scenario "a running mux can be stopped" do |c, tmp_dir|
+  # Aborted was in MuxOutcome::Status from the beginning with nothing able to
+  # produce it: the runner waited on the process for as long as the mux took,
+  # so there was no moment at which anything could ask it to stop.
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #sleep 30
+    #GUI#progress 100%
+  SCRIPT
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  c.result("merge.run")
+
+  # The session answers while it runs. That is the point of the thread, and it
+  # is what makes stopping possible at all.
+  expect(c.result("merge.state")["muxing"] == true, "the state should say one is running")
+
+  stopped = c.result("merge.abort")
+  expect(stopped["stopping"] == true, "abort should report that it asked")
+
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "aborted", "expected an aborted run, got #{outcome.inspect}")
+  expect(c.result("merge.state")["muxing"] == false, "and nothing running afterwards")
+
+  # Nothing to stop is not an error the front-end has to distinguish, but it is
+  # not silence either: a key that reports success while doing nothing is worse.
+  reply = c.call("merge.abort")
+  expect(reply["error"], "aborting nothing should say so")
 end
 
 scenario "a job round-trips through the queue" do |c, tmp_dir|

@@ -370,6 +370,20 @@ ELSEWHERE
     wholesale, and an undo that quietly resurrects a discarded job is worse than
     no undo.
 
+[x] Muxing. `m` runs it and `m` stops it -- while one is running that is the
+    only thing the key could mean. The core runs it off the dispatch thread, as
+    measuring does and for the same reason: a mux is minutes, and a reply that
+    took minutes would stall everything behind it, so a front-end could neither
+    draw progress nor stop it.
+
+    merge.abort kills mkvmerge rather than asking it politely, which is what the
+    GUI does too. MuxOutcome::Status::Aborted had been there from the start with
+    nothing able to produce it: the runner waited on the process for as long as
+    the mux took, so there was no moment at which anything could ask.
+
+    Still to do: the job queue. jobs.add exists and nothing in the TUI uses it,
+    so a mux is run now or not at all.
+
 [ ] The keyboard policy needs rethinking, now that a cell can take text.
 
     Plain letters are commands everywhere except the language cell, where they

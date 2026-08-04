@@ -216,6 +216,7 @@ fn render_view_full(
         properties_offset: 0,
         measuring,
         mode,
+        progress: None,
         cell_takes_text: mode.choosing().is_some() || cell == Some(crate::layout::Column::Language),
         dragging,
         elapsed_ms: 0,

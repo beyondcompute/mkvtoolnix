@@ -23,7 +23,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // that writes a file.
     let mut lines: Vec<Line> = Vec::new();
 
-    let message = view.message.as_ref().map(|message| Line::from(Span::styled(format!(" {message}"), view.theme.notice())));
+    // A running mux takes the message row. It is the only thing happening, it
+    // is minutes long, and the keys that matter while it runs are on the row
+    // below.
+    let message = if view.state.muxing {
+        Some(progress_row(view, area.width))
+    } else {
+        view.message.as_ref().map(|message| Line::from(Span::styled(format!(" {message}"), view.theme.notice())))
+    };
 
     // The output shares the last row rather than owning it. Owning it cost the
     // hints half their space -- four of them fell off at a hundred columns --
@@ -102,6 +109,26 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     }
 
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// A bar for the mux in progress.
+///
+/// Filled with spaces on the accent rather than drawn with block characters:
+/// the blocks tile badly between cells in plenty of fonts, which is the same
+/// reason the scrollbar's thumb is a box-drawing character rather than a block.
+fn progress_row(view: &View, width: u16) -> Line<'static> {
+    let percent = view.progress.unwrap_or(0).min(100);
+    let label = format!(" muxing {percent:>3}%  ");
+
+    let room = (width as usize).saturating_sub(label.chars().count() + 14);
+    let filled = room * percent as usize / 100;
+
+    Line::from(vec![
+        Span::styled(label, view.theme.heading()),
+        Span::styled(" ".repeat(filled), Style::default().bg(view.theme.accent)),
+        Span::styled(" ".repeat(room.saturating_sub(filled)), Style::default().bg(view.theme.editable_ground)),
+        Span::styled("  m stops", view.theme.dim()),
+    ])
 }
 
 /// The output path, and the caret when it is being edited.

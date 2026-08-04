@@ -84,6 +84,25 @@ public:
 
   void reset();
 
+  // ---- muxing -------------------------------------------------------------
+  //
+  // One at a time, off the dispatch thread. A mux is minutes, and a reply that
+  // took minutes would stall every other request behind it -- the same reason
+  // measuring is a thread, and the same reporting: the state says whether one
+  // is running, so a front-end draws from the state rather than remembering
+  // what "started" said.
+  //
+  // Test and set, like beginMeasuring: asking first and setting afterwards
+  // leaves room between the two for a second merge.run.
+  [[nodiscard]] bool beginMuxing();
+  void endMuxing();
+  bool muxing() const;
+
+  /// Asks the running mux to stop. mkvmerge is killed: it has no protocol for
+  /// being told, which is what the GUI does too.
+  void stopMuxing();
+  bool stoppingMux() const;
+
   // ---- undo ---------------------------------------------------------------
   //
   // Beside the configuration rather than inside it: what can be taken back is a
@@ -194,6 +213,10 @@ private:
 
   // Recorded by refreshIds() the moment a file is first given an id, which is
   // the one place that knows a file is new.
+  mutable std::mutex m_muxMutex;
+  bool m_muxing{};
+  bool m_stoppingMux{};
+
   QHash<QString, Identified> m_identified;
 
   QHash<Merge::SourceFile const *, QString> m_fileIds;

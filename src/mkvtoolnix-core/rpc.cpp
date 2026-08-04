@@ -229,6 +229,11 @@ stateObject(Session const &session) {
     measuring << id;
   root[Q("measuring")] = measuring;
 
+  // Whether a mux is running, for the same reason `measuring` is here: a
+  // front-end that remembered what "started" said would show a progress bar
+  // forever if the finishing notification were ever missed.
+  root[Q("muxing")] = session.muxing();
+
   // What can be taken back, and what it would take back. Reported rather than
   // remembered: a front-end that counted its own edits would be keeping a
   // second copy of a fact only the core can be right about -- it does not know
@@ -988,29 +993,76 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.run")) {
-    // Progress and output stream out as notifications while the request is
-    // still in flight; the reply comes last. That is the whole reason the
-    // framing carries a length rather than relying on newlines -- mkvmerge
-    // output is arbitrary bytes and lands in these messages verbatim.
-    MuxCallbacks callbacks;
-    callbacks.progress = [this](unsigned percent) {
-      QJsonObject params;
-      params[Q("percent")] = static_cast<int>(percent);
-      notify(Q("merge.progress"), params);
-    };
-    callbacks.line = [this](QString const &text, char kind) {
-      QJsonObject params;
-      params[Q("text")] = text;
-      params[Q("kind")] = kind == 'w' ? Q("warning") : kind == 'e' ? Q("error") : Q("info");
-      notify(Q("merge.line"), params);
-    };
+    // Started rather than performed. A mux is minutes; a reply that took
+    // minutes would stall every other request behind it, since the dispatch
+    // loop reads one message at a time -- and a front-end that could not ask
+    // anything meanwhile could not draw progress, or stop it.
+    //
+    // Same shape as merge.measure, for the same reason.
+    if (!m_session.beginMuxing())
+      return DispatchResult::error(RpcError::InvalidParams, Q("a mux is already running"));
 
-    auto outcome = runMux(*m_session.config, callbacks);
+    m_session.scanThreadStarted();
 
-    result[Q("status")]   = describeMuxStatus(outcome.status);
-    result[Q("exitCode")] = outcome.exitCode;
-    result[Q("warnings")] = static_cast<int>(outcome.warnings);
-    result[Q("errors")]   = static_cast<int>(outcome.errors);
+    std::thread{[this]() {
+      at_scope_exit_c finished([this]() {
+        m_session.endMuxing();
+        m_session.scanThreadFinished();
+      });
+
+      MuxCallbacks callbacks;
+
+      // Progress and output stream out as notifications while the mux runs.
+      // That is the whole reason the framing carries a length rather than
+      // relying on newlines -- mkvmerge output is arbitrary bytes and lands in
+      // these messages verbatim -- and writeMessage takes the output lock, so
+      // notifying from this thread is safe.
+      callbacks.progress = [this](unsigned percent) {
+        QJsonObject params;
+        params[Q("percent")] = static_cast<int>(percent);
+        notify(Q("merge.progress"), params);
+      };
+      callbacks.line = [this](QString const &text, char kind) {
+        QJsonObject params;
+        params[Q("text")] = text;
+        params[Q("kind")] = kind == 'w' ? Q("warning") : kind == 'e' ? Q("error") : Q("info");
+        notify(Q("merge.line"), params);
+      };
+      callbacks.stopping = [this]() { return m_session.stoppingMux(); };
+
+      QJsonObject params;
+
+      try {
+        auto outcome = runMux(*m_session.config, callbacks);
+
+        params[Q("status")]   = describeMuxStatus(outcome.status);
+        params[Q("exitCode")] = outcome.exitCode;
+        params[Q("warnings")] = static_cast<int>(outcome.warnings);
+        params[Q("errors")]   = static_cast<int>(outcome.errors);
+
+      } catch (std::exception const &error) {
+        // An exception here would otherwise cross a thread boundary and take
+        // the process with it, which is what a detached thread does with one.
+        params[Q("status")] = Q("failed");
+        params[Q("error")]  = Q(error.what());
+      }
+
+      // Last, and always: a front-end that never hears this shows a progress
+      // bar forever. The state says `muxing` as well, so a dropped
+      // notification is a missed refresh rather than a stuck screen.
+      notify(Q("merge.finished"), params);
+    }}.detach();
+
+    result[Q("started")] = true;
+    return DispatchResult::ok(result);
+  }
+
+  if (method == Q("merge.abort")) {
+    if (!m_session.muxing())
+      return DispatchResult::error(RpcError::InvalidParams, Q("nothing is running"));
+
+    m_session.stopMuxing();
+    result[Q("stopping")] = true;
     return DispatchResult::ok(result);
   }
 

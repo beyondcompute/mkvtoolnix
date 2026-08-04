@@ -53,6 +53,14 @@ if mux_script && !mux_script.empty? && ARGV.include?("--gui-mode")
   end
 
   lines.each do |line|
+    # "#sleep <seconds>" holds the process there, so a mux can be caught while
+    # it is still running -- which is what aborting needs to have something to
+    # abort. Everything else is replayed verbatim.
+    if line.start_with?("#sleep ")
+      sleep line.split.last.to_f
+      next
+    end
+
     puts line
     $stdout.flush
   end

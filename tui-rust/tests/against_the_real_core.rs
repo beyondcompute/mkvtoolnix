@@ -150,6 +150,60 @@ fn set_track_reports_the_stored_value_not_the_requested_one() {
 }
 
 #[test]
+fn a_mux_can_be_stopped_while_it_runs() {
+    with_core!(client, scratch, {
+        // Big enough that it is still running when the abort arrives. A mux of
+        // a few kilobytes finishes before anything could ask it to stop, which
+        // is the shape of test that passes whatever the code does.
+        let paths = generate_inputs(scratch, &["Long.eng.wav"]);
+        client.call("merge.addFiles", json!({ "paths": paths })).unwrap();
+
+        let destination = scratch.join("STOPPED.mka");
+        client
+            .call("merge.set", json!({ "key": "destination", "value": destination.to_str().unwrap() }))
+            .unwrap();
+
+        client.call("merge.run", json!({})).expect("the mux should start");
+
+        // Asked, not slept on: the state is what says one is running.
+        let running = client.call("merge.state", json!({})).unwrap()["muxing"].as_bool();
+        if running != Some(true) {
+            // It finished first, which a small input can legitimately do. There
+            // is nothing to stop, and saying so is the documented answer.
+            assert!(client.call("merge.abort", json!({})).is_err(), "aborting nothing should be refused");
+            return;
+        }
+
+        client.call("merge.abort", json!({})).expect("abort should be accepted");
+
+        let mut notes = Vec::new();
+        for _ in 0..300 {
+            notes.extend(client.take_notifications());
+
+            if notes.iter().any(|note| note.method == "merge.finished") {
+                break;
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let finished = notes.iter().find(|note| note.method == "merge.finished").expect("it should report finishing");
+        let status = finished.params["status"].as_str();
+
+        // "ok" is a legitimate race: mkvmerge may have finished between the
+        // state answering and the kill landing. What must not happen is the
+        // session staying stuck as if one were still running.
+        assert!(matches!(status, Some("aborted") | Some("ok")), "unexpected status: {:?}", finished.params);
+
+        assert_eq!(
+            client.call("merge.state", json!({})).unwrap()["muxing"].as_bool(),
+            Some(false),
+            "nothing should be left running"
+        );
+    });
+}
+
+#[test]
 fn notifications_arrive_interleaved_with_a_reply_in_flight() {
     with_core!(client, scratch, {
         let paths = generate_inputs(scratch, &["A.eng.wav"]);
@@ -160,13 +214,39 @@ fn notifications_arrive_interleaved_with_a_reply_in_flight() {
             .call("merge.set", json!({ "key": "destination", "value": destination.to_str().unwrap() }))
             .unwrap();
 
-        // merge.run streams progress while the request is outstanding. This is
-        // the case a naive client gets wrong: it would read the first
-        // merge.progress and mistake it for the result.
-        let outcome = client.call("merge.run", json!({})).expect("the mux should run");
-        assert_eq!(outcome["status"].as_str(), Some("ok"), "expected a clean mux: {outcome}");
+        // merge.run answers at once and the mux runs on its own thread, so the
+        // notifications arrive after the reply rather than during it. That is
+        // still the case a naive client gets wrong -- it would read the first
+        // merge.progress and mistake it for the result of whatever it asked
+        // next.
+        let started = client.call("merge.run", json!({})).expect("the mux should start");
+        assert_eq!(started["started"].as_bool(), Some(true), "expected it to report starting: {started}");
 
-        let notes = client.take_notifications();
+        // Waited for by asking, not by sleeping: the state is what says whether
+        // one is running, which is the whole reason it reports it.
+        let mut notes = Vec::new();
+        for _ in 0..600 {
+            notes.extend(client.take_notifications());
+
+            if notes.iter().any(|note| note.method == "merge.finished") {
+                break;
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let finished = notes
+            .iter()
+            .find(|note| note.method == "merge.finished")
+            .expect("the mux should report finishing");
+        assert_eq!(finished.params["status"].as_str(), Some("ok"), "expected a clean mux: {:?}", finished.params);
+
+        assert_eq!(
+            client.call("merge.state", json!({})).unwrap()["muxing"].as_bool(),
+            Some(false),
+            "and the state should say it is over"
+        );
+
         let progress: Vec<i64> = notes
             .iter()
             .filter(|n| n.method == "merge.progress")
@@ -300,7 +380,10 @@ fn generate_inputs(directory: &Path, names: &[&str]) -> Vec<String> {
             let path = directory.join(name);
 
             if name.ends_with(".wav") {
-                let samples = 4_800usize; // 0.1 s at 48 kHz, stereo, 16-bit
+                // "Long" gets a minute of it, so a mux of it is still running
+                // when something asks it to stop. Everything else stays small:
+                // these run on every build.
+                let samples = if name.starts_with("Long") { 48_000 * 60 } else { 4_800usize }; // at 48 kHz, stereo, 16-bit
                 let data = vec![0u8; samples * 4];
                 let mut wav = Vec::new();
                 wav.extend_from_slice(b"RIFF");

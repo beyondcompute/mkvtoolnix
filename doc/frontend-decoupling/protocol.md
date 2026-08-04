@@ -54,7 +54,14 @@ by the protocol number, so a partial implementation can say what it supports:
 | `merge.state` | the whole state, display-shaped |
 | `merge.buildOptions` | the mkvmerge command line it would run |
 | `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |
-| `merge.run` | starts a mux, reporting through notifications |
+| `merge.run` | starts a mux; answers `started` at once |
+| `merge.abort` | asks the running one to stop |
+
+A mux runs off the dispatch thread and the state reports `muxing` while it does
+-- the same arrangement as `merge.measure`, for the same reason: a reply that
+took minutes would stall every other request behind it, and a front-end that
+could ask nothing meanwhile could neither draw progress nor stop it. mkvmerge is
+killed rather than asked politely, which is what the GUI does too.
 
 `merge.state` is the shape every mutating call returns, so a front-end replaces
 its state rather than patching it. Patching means knowing the rules — that
@@ -156,6 +163,7 @@ No id, no reply expected.
 | `merge.progress` | during a mux |
 | `merge.line` | a line of mkvmerge's output |
 | `merge.measured` | a scan finished |
+| `merge.finished` | a mux finished, with its status |
 | `jobs.progress` | |
 | `jobs.line` | |
 

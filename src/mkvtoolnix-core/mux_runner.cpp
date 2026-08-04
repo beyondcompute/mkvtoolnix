@@ -132,11 +132,34 @@ runMux(Merge::MuxConfig const &config,
     }
   };
 
-  while (process.waitForReadyRead(-1))
+  // Woken periodically rather than waiting for output, so that a request to
+  // stop is noticed while mkvmerge is quiet -- which it is for most of a large
+  // mux, since progress arrives in whole percents.
+  auto aborted = false;
+
+  while (true) {
+    if (callbacks.stopping && callbacks.stopping()) {
+      process.kill();
+      aborted = true;
+      break;
+    }
+
+    if (!process.waitForReadyRead(200)) {
+      if (QProcess::NotRunning == process.state())
+        break;
+      continue;
+    }
+
     drain(false);
+  }
 
   process.waitForFinished(-1);
   drain(true);
+
+  if (aborted) {
+    outcome.status = MuxOutcome::Status::Aborted;
+    return outcome;
+  }
 
   outcome.exitCode = process.exitCode();
 

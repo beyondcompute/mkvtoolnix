@@ -61,6 +61,10 @@ pub struct View<'a> {
     /// two options can disagree, and a renderer reading one without asking which
     /// is how the output path came to be typed into a track's name.
     pub mode: &'a crate::app::Mode,
+    /// How far a running mux has got. `state.muxing` says whether one is
+    /// running; this only says how far, so a lost notification is a stale
+    /// number rather than a bar that never goes away.
+    pub progress: Option<u8>,
     /// Whether the cell under the cursor would take a letter as text. From the
     /// application: the renderer says what is true, it does not work out what is.
     pub cell_takes_text: bool,

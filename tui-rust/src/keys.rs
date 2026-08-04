@@ -122,6 +122,7 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
         plain(KeyCode::Enter, Action::Edit, Some("enter")),
         plain(KeyCode::Char('o'), Action::EditDestination, Some("o")),
+        plain(KeyCode::Char('m'), Action::Mux, Some("m")),
         // Kill-to-start, as readline has it. ctrl+backspace would be the other
         // obvious choice and cannot be relied on: Terminal.app sends the same
         // byte for it as for plain backspace, so the two are indistinguishable

@@ -53,6 +53,14 @@ struct MuxOutcome {
 struct MuxCallbacks {
   std::function<void(unsigned)>                progress;   // 0..100
   std::function<void(QString const &, char)>   line;       // 'i'nfo, 'w'arning, 'e'rror
+
+  /// Asked between reads: true means stop. mkvmerge is killed rather than asked
+  /// politely -- it has no protocol for being told to stop, and the GUI's own
+  /// abort does the same (Jobs::MuxJob::abort calls terminate on the process).
+  ///
+  /// Without this the loop waits on the process for as long as the mux takes,
+  /// which is why `Status::Aborted` existed with nothing able to produce it.
+  std::function<bool()>                        stopping;
 };
 
 // Writes the configuration to a temporary options file and runs

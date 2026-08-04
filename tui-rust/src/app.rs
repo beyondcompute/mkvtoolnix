@@ -132,6 +132,9 @@ pub enum Action {
     ClearCell,
     /// Edit the output path.
     EditDestination,
+    /// Start the mux, or stop the one that is running. One key: while a mux is
+    /// running it is the only thing that key could mean.
+    Mux,
     Edit,
     Quit,
 }
@@ -157,6 +160,7 @@ impl Action {
             Self::Redo => "redo",
             Self::ClearCell => "clear",
             Self::EditDestination => "output",
+            Self::Mux => "mux",
             Self::Edit => "edit",
             Self::Quit => "quit",
         }
@@ -187,7 +191,7 @@ impl Action {
             // No counterpart: they are hinted separately, so pairing them here
             // would light each on the other's availability.
             Self::Undo | Self::Redo => None,
-            Self::ClearCell | Self::EditDestination => None,
+            Self::ClearCell | Self::EditDestination | Self::Mux => None,
             Self::Point(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
@@ -211,6 +215,8 @@ pub enum Request {
     Redo,
     MoveTracks { tracks: Vec<String>, up: bool },
     SetGlobal { key: String, value: String },
+    Mux,
+    Abort,
     /// One property, many tracks. The core takes a map and applies it across a
     /// list; one key is all any surface here sets at a time, and naming it
     /// singular keeps the reply's `skipped` easy to word.
@@ -572,6 +578,10 @@ pub struct App {
     /// other fact about the size of things.
     cell: Option<Cell>,
     mode: Mode,
+    /// How far a running mux has got, as the core last said. Not whether one is
+    /// running -- the state answers that, so a lost notification is a stale
+    /// number rather than a bar that never goes away.
+    pub progress: Option<u8>,
     /// The column the cursor was last put on deliberately.
     ///
     /// Kept because a row can take the cursor's column away: stepping onto a
@@ -643,6 +653,7 @@ impl App {
             properties: Extent::default(),
             cell: None,
             mode: Mode::default(),
+            progress: None,
             preferred: None,
             editable: Vec::new(),
             tags: crate::layout::TagsTreatment::Stacked,
@@ -1128,6 +1139,21 @@ impl App {
                     tracks: rows.iter().map(|track| track.id.clone()).collect(),
                     copy,
                 })
+            }
+
+            // Running, or stopping the one that is. Offered only when there is
+            // something to mux and somewhere to put it -- the core would refuse
+            // otherwise, and a key that reports a refusal is a key that should
+            // have been dim.
+            Action::Mux if self.state.muxing => Effect::Ask(Request::Abort),
+            Action::Mux => {
+                let anything = self.state.tracks.iter().any(|track| track.copy);
+
+                if anything && !self.state.global.destination.is_empty() {
+                    Effect::Ask(Request::Mux)
+                } else {
+                    Effect::Nothing
+                }
             }
 
             // Always available: there is always an output path, and it is the
@@ -1756,6 +1782,34 @@ mod tests {
             Some(Action::Quit),
             "ctrl+q quits even where q is a letter"
         );
+    }
+
+    #[test]
+    fn muxing_is_offered_only_when_there_is_something_to_mux() {
+        // A key that reports a refusal is a key that should have been dim. The
+        // core would refuse both of these, and hearing about it afterwards is
+        // worse than not being offered.
+        let with = |destination: &str, copy: bool, muxing: bool| {
+            let json = format!(
+                r#"{{"files":[{{"id":"f0","fileName":"/x/a.mkv"}}],
+                     "tracks":[{{"id":"t0","type":"audio","file":"f0","codec":"AC-3","copy":{copy}}}],
+                     "global":{{"destination":"{destination}"}},
+                     "muxing":{muxing}}}"#
+            );
+            App::new(serde_json::from_str(&json).expect("a state"))
+        };
+
+        assert_eq!(with("", true, false).effect_of(Action::Mux), Effect::Nothing, "nowhere to put it");
+        assert_eq!(with("/x/out.mkv", false, false).effect_of(Action::Mux), Effect::Nothing, "nothing to put there");
+        assert_eq!(with("/x/out.mkv", true, false).effect_of(Action::Mux), Effect::Ask(Request::Mux));
+
+        // While one runs, the same key stops it: it is the only thing that key
+        // could mean then, and a second mux is what the core refuses anyway.
+        assert_eq!(with("/x/out.mkv", true, true).effect_of(Action::Mux), Effect::Ask(Request::Abort));
+
+        // Even with nothing to mux -- what is running is running regardless of
+        // what the configuration says now.
+        assert_eq!(with("", false, true).effect_of(Action::Mux), Effect::Ask(Request::Abort));
     }
 
     #[test]

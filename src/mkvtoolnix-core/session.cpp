@@ -174,6 +174,46 @@ Session::track(QString const &id)
 }
 
 
+bool
+Session::beginMuxing() {
+  std::lock_guard<std::mutex> lock{m_muxMutex};
+
+  if (m_muxing)
+    return false;
+
+  m_muxing       = true;
+  m_stoppingMux  = false;
+
+  return true;
+}
+
+void
+Session::endMuxing() {
+  std::lock_guard<std::mutex> lock{m_muxMutex};
+  m_muxing      = false;
+  m_stoppingMux = false;
+}
+
+bool
+Session::muxing()
+  const {
+  std::lock_guard<std::mutex> lock{m_muxMutex};
+  return m_muxing;
+}
+
+void
+Session::stopMuxing() {
+  std::lock_guard<std::mutex> lock{m_muxMutex};
+  m_stoppingMux = true;
+}
+
+bool
+Session::stoppingMux()
+  const {
+  std::lock_guard<std::mutex> lock{m_muxMutex};
+  return m_stoppingMux;
+}
+
 std::optional<Session::Identified>
 Session::identifiedAs(QString const &fileId)
   const {
@@ -232,6 +272,12 @@ Session::scanThreadFinished() {
 
 void
 Session::stopScanning() {
+  // A mux is registered as one of these threads too, and waiting for one to
+  // finish on its own is waiting for the whole mux. Asked first, and through
+  // its own lock -- taken and released before the wait below, so the two never
+  // overlap.
+  stopMuxing();
+
   std::unique_lock<std::mutex> lock{m_measurementsMutex};
 
   if (m_scanner)

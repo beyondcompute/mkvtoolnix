@@ -48,6 +48,11 @@ pub struct State {
     /// the next state anyone asks for is the correction.
     #[serde(default)]
     pub measuring: Vec<String>,
+    /// Whether a mux is running. The core's answer, like `measuring`: a
+    /// front-end that remembered what `merge.run` replied would show a progress
+    /// bar for ever if the finishing notification were ever missed.
+    #[serde(default)]
+    pub muxing: bool,
     /// What can be taken back, and what putting it back would restore.
     ///
     /// The core's answer, like `measuring`. Counting our own edits would be a
