@@ -433,12 +433,28 @@ fn place(shown: &[(Column, u16)], short: &[bool], text: &impl Fn(usize, &[bool])
     Ok(placed)
 }
 
-/// The matches for what is being typed, listed under the cell.
+/// The matches for what is being typed, listed against the cell.
 ///
-/// Under it rather than in a corner: it is a list of things the next keystroke
+/// Beside it rather than in a corner: it is a list of things the next keystroke
 /// chooses between, and putting it where you are looking is the difference
-/// between a hint and a reference card. It covers the rows below, which are the
-/// rows you are not working on.
+/// between a hint and a reference card.
+///
+/// Below the row when there is room and above it when there is not -- the last
+/// row of the table is exactly where a list pinned below has nowhere to go, and
+/// a list that vanishes at the bottom of a table is one you cannot trust to be
+/// there.
+/// How many rows of matches to draw, and which side of the cell.
+///
+/// Below while it fits, above when it does not -- the last row of the table is
+/// exactly where a list pinned below has nowhere to go, and a list that
+/// vanishes there is one you cannot trust to be there. When neither side fits
+/// the whole list, the roomier one wins and the rest is cut.
+pub(crate) fn hint_placement(below: usize, above: usize, wanted: usize) -> (usize, bool) {
+    let downwards = below >= wanted || below >= above;
+
+    (wanted.min(if downwards { below } else { above }), downwards)
+}
+
 pub(super) fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u16) {
     let Some(field) = view.typing else { return };
     let body = inner(view.layout, area);
@@ -446,22 +462,34 @@ pub(super) fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u1
     let shown = view.layout.columns_for(body.width);
     let Some(index) = shown.iter().position(|(column, _)| *column == Column::Language) else { return };
 
-    // Widened past the column: a tag is short but the names beside them are not,
-    // and a list of codes with no words is a list you have to already know.
+    // Wider than the column: a tag is short but the names beside them are not,
+    // and a list of codes with no words is one you have to already know.
     const WIDTH: u16 = 28;
-    let left = (body.x + crate::layout::starts_of(&shown)[index]).min(body.x + body.width.saturating_sub(WIDTH));
-    let room = (area.y + area.height).saturating_sub(row + 2).min(6);
+    const MOST: usize = 6;
 
-    for (offset, entry) in field.matches().iter().take(room as usize).enumerate() {
-        let y = row + 1 + offset as u16;
+    let left = (body.x + crate::layout::starts_of(&shown)[index]).min(body.x + body.width.saturating_sub(WIDTH));
+
+    let below = (area.y + area.height).saturating_sub(row + 2) as usize;
+    let above = row.saturating_sub(area.y + 1) as usize;
+
+    let (rows, downwards) = hint_placement(below, above, field.matches().len().min(MOST));
+
+    if rows == 0 {
+        return;
+    }
+
+    for (offset, entry) in field.matches().iter().take(rows).enumerate() {
+        let y = if downwards { row + 1 + offset as u16 } else { row - (rows - offset) as u16 };
         let chosen = offset == field.at();
 
-        // The highlighted one wears the cursor's own band, so what enter would
-        // take is marked the same way as what the arrows are on.
+        // What enter would take wears the colour of the cell being typed into,
+        // so the answer and the question are marked the same way. The rest sit
+        // on the editable lane rather than on a darker tint of their own: a list
+        // floating over the table should read as a surface, not as a shadow.
         let style = if chosen {
-            ratatui::style::Style::default().bg(view.theme.cursor_focused).add_modifier(Modifier::BOLD)
+            ratatui::style::Style::default().bg(view.theme.accent).fg(view.theme.editable_text).add_modifier(Modifier::BOLD)
         } else {
-            ratatui::style::Style::default().bg(view.theme.editable_ground).fg(view.theme.editable_text)
+            ratatui::style::Style::default().bg(view.theme.editable_ground).fg(view.theme.text)
         };
 
         let text = fit(&format!(" {:<5} {}", entry.tag, entry.name), WIDTH as usize);

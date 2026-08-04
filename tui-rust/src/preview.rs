@@ -127,6 +127,18 @@ fn render_view(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The same frame with a language field open, for judging where its list lands.
+pub fn render_typing(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    row_cursor: usize,
+    typing: &crate::app::Typing,
+) -> ratatui::buffer::Buffer {
+    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Language), Vec::new(), Some(typing))
+}
+
 fn render_view_cell(
     state: &State,
     layout: &Layout,
@@ -155,6 +167,23 @@ fn render_view_measuring(
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
 ) -> ratatui::buffer::Buffer {
+    render_view_full(state, layout, width, height, row_cursor, track_offset, focus, dragging, cell, measuring, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_view_full(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    row_cursor: usize,
+    track_offset: usize,
+    focus: Focus,
+    dragging: bool,
+    cell: Option<crate::layout::Column>,
+    measuring: Vec<String>,
+    typing: Option<&crate::app::Typing>,
+) -> ratatui::buffer::Buffer {
     // Fitted here because this is where every preview and every test reaches
     // the renderer. The live loop fits separately, since the mouse needs the
     // same widths the renderer used and gets them from the same binding.
@@ -174,8 +203,8 @@ fn render_view_measuring(
         file_offset: 0,
         properties_offset: 0,
         measuring,
-        typing: None,
-        cell_takes_text: false,
+        typing,
+        cell_takes_text: typing.is_some() || cell == Some(crate::layout::Column::Language),
         dragging,
         elapsed_ms: 0,
         cell,
@@ -715,7 +744,11 @@ mod tests {
 
         let state = sample_state();
         let layout = Layout::default();
-        let buffer = render_view_with_cell(&state, &layout, 130, 30, 0, Focus::Tracks, Some(crate::layout::Column::Language));
+
+        // The copy cell, not the language one: a cell that takes text is marked
+        // with the accent instead of a reverse -- a different kind of cell
+        // rather than a louder one -- so it would answer for the wrong rule.
+        let buffer = render_view_with_cell(&state, &layout, 130, 30, 0, Focus::Tracks, Some(crate::layout::Column::Copy));
 
         let reversed: Vec<u16> = (0..buffer.area.height)
             .filter(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].style().add_modifier.contains(Modifier::REVERSED)))
@@ -1525,6 +1558,30 @@ mod tests {
         let line = |y: u16| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>();
         assert!(line(stream).contains('┃'), "a track's flags are barred: {}", line(stream));
         assert!(!line(chapters).contains('┃'), "a chapters row's are not: {}", line(chapters));
+    }
+
+    #[test]
+    fn the_match_list_is_drawn_wherever_the_cursor_is() {
+        // It was pinned below the row, so on the last row of the table it had
+        // nowhere to go and simply was not drawn.
+        //
+        // Asserted against the geometry rather than a frame: whether the last
+        // row of a *list* is also the last row of its *pane* depends on how many
+        // tracks the fixture has, so a frame test proves it only by accident.
+        use crate::ui::tracks::hint_placement;
+
+        // Room under it: below, all of it.
+        assert_eq!(hint_placement(10, 3, 6), (6, true));
+
+        // The bug: nothing under it at all.
+        assert_eq!(hint_placement(0, 8, 6), (6, false), "with no room below, the list goes above");
+
+        // Tight on both sides: the roomier one, cut to fit.
+        assert_eq!(hint_placement(1, 4, 6), (4, false));
+        assert_eq!(hint_placement(4, 1, 6), (4, true));
+
+        // Nowhere at all, rather than drawing over the frame.
+        assert_eq!(hint_placement(0, 0, 6).0, 0);
     }
 
     #[test]
