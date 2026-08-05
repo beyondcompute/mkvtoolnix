@@ -232,14 +232,17 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
     }
     state.stopping.store(false, Ordering::SeqCst);
 
+    let codec = params.get("codec").and_then(Value::as_str).map(str::to_owned);
+
     let job = Job {
         source: source.into(),
+        layouts: codec.as_deref().map(|codec| found.channel_layouts(codec)).unwrap_or_default(),
         track: params.get("track").and_then(Value::as_u64).unwrap_or(0),
         output: target.into(),
         // Absent means copy. That is the pass-through: it proves the whole path
         // -- start a process, report progress, produce a file -- without an
         // encoder being involved at all.
-        codec: params.get("codec").and_then(Value::as_str).map(str::to_owned),
+        codec,
         bitrate: params.get("bitrate").and_then(Value::as_str).map(str::to_owned),
         // Asked of ffmpeg when the caller does not know, which is the usual
         // case. Without it there is no fraction to report, and reporting

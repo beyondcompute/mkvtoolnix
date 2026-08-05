@@ -29,6 +29,52 @@ impl Ffmpeg {
         Some(Self { path, version: first })
     }
 
+    /// The channel layouts an encoder will accept, as it declares them.
+    ///
+    /// Needed because "it has six channels" is not the same question as "it has
+    /// a layout this encoder knows". A 5.1(side) track -- which is what plenty
+    /// of Blu-ray rips carry -- is rejected outright by libopus:
+    ///
+    ///     Invalid channel layout 5.1(side) for specified mapping family -1.
+    ///
+    /// and `-mapping_family 1`, the usual advice, does not help: the objection
+    /// is to the layout's *name*, not the family. Tried, and it fails
+    /// identically. What works is converting it, and the conversion is
+    /// `aformat=channel_layouts=...` with a list of what the encoder accepts --
+    /// ffmpeg picks the nearest and inserts the remap. 5.1(side) becomes 5.1;
+    /// on libmp3lame, which declares only mono and stereo, 5.1 becomes stereo
+    /// instead of failing.
+    ///
+    /// Empty when the encoder declares nothing, which several do.
+    pub fn channel_layouts(&self, encoder: &str) -> Vec<String> {
+        let Ok(output) = Command::new(&self.path)
+            .args(["-hide_banner", "-h"])
+            .arg(format!("encoder={encoder}"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("Supported channel layouts:").map(str::to_owned))
+            .map(|listed| {
+                listed
+                    .split_whitespace()
+                    // ffmpeg spells the layouts it has no name for as "2
+                    // channels (FC+LFE)", which is prose rather than something
+                    // `aformat` accepts. Three tokens, none of them a layout.
+                    .filter(|token| {
+                        (*token != "channels") && !token.starts_with('(') && token.parse::<u32>().is_err()
+                    })
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// The encoders whose codec is lossless, as ffmpeg reports it.
     ///
     /// Not a list kept here. `ffmpeg -codecs` marks each codec `L` for lossy
@@ -259,6 +305,9 @@ impl Ffmpeg {
 /// What to make, from what.
 pub struct Job {
     pub source: PathBuf,
+    /// What the chosen encoder will accept, so a layout it will not can be
+    /// converted rather than refused. Empty means it did not say.
+    pub layouts: Vec<String>,
     /// The track to take, as mkvmerge numbers them -- which is what the state a
     /// front-end is holding calls `trackId`. ffmpeg is told `-map 0:<id>`.
     pub track: u64,
@@ -304,6 +353,18 @@ impl Job {
         match &self.codec {
             None => arguments.extend(["-c".to_owned(), "copy".to_owned()]),
             Some(codec) => {
+                // Before the codec, because it is an input filter.
+                //
+                // The fallback is for encoders that declare nothing -- libopus
+                // among them, which is the one that started this. These are the
+                // layouts always spelled the canonical way, so asking for them
+                // is asking ffmpeg to normalise, and 5.1(side) becomes the 5.1
+                // that libopus does accept.
+                const CANONICAL: &str = "7.1|5.1|5.0|quad|4.0|3.0|stereo|mono";
+
+                let accepted = if self.layouts.is_empty() { CANONICAL.to_owned() } else { self.layouts.join("|") };
+
+                arguments.extend(["-af".to_owned(), format!("aformat=channel_layouts={accepted}")]);
                 arguments.extend(["-c:a".to_owned(), codec.clone()]);
 
                 if let Some(bitrate) = &self.bitrate {

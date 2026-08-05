@@ -362,3 +362,65 @@ fn the_encoder_list_comes_from_the_build() {
     let names: Vec<&str> = list.iter().filter_map(|entry| entry["name"].as_str()).collect();
     assert!(names.contains(&"flac"), "expected flac among {} encoders", names.len());
 }
+
+/// A surround track whose layout libopus refuses by name.
+///
+/// The reported failure, verbatim:
+///
+///     Invalid channel layout 5.1(side) for specified mapping family -1.
+///
+/// 5.1(side) is what plenty of Blu-ray rips carry, so this is not an exotic
+/// case -- it is most of the files anyone would want to re-encode. The obvious
+/// fix, `-mapping_family 1`, was tried and fails identically: libopus objects
+/// to the layout's name, not to the family.
+#[test]
+fn a_side_surround_source_encodes_rather_than_being_refused() {
+    let mut sidecar = Sidecar::start();
+
+    if !have_ffmpeg(&mut sidecar) {
+        eprintln!("skipping: no ffmpeg");
+        return;
+    }
+
+    let directory = scratch("side-surround");
+    let source = directory.join("side.mka");
+    let target = directory.join("side.opus.mka");
+
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=5.1(side)", "-t", "1", "-c:a", "flac"])
+        .arg(&source)
+        .status();
+
+    if !made.map(|status| status.success()).unwrap_or(false) {
+        eprintln!("skipping: ffmpeg would not make a 5.1(side) source");
+        return;
+    }
+
+    sidecar.call(
+        "encode.run",
+        json!({
+            "source": source.to_string_lossy(),
+            "track": 0,
+            "output": target.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "384k",
+        }),
+    );
+
+    let finished = sidecar.wait_for("encode.finished")["params"].clone();
+    assert_eq!(finished["status"], "ok", "a 5.1(side) source was refused: {finished}");
+    assert!(target.is_file(), "it reported ok and produced nothing");
+
+    // Six channels still. The conversion is a rename of the layout, not a
+    // downmix: losing the surround channels would be a worse answer than the
+    // error was.
+    let probed = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "stream=channels", "-of", "default=nw=1"])
+        .arg(&target)
+        .output();
+
+    if let Ok(probed) = probed {
+        let text = String::from_utf8_lossy(&probed.stdout);
+        assert!(text.contains("channels=6"), "the surround channels were lost: {text}");
+    }
+}

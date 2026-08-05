@@ -155,6 +155,24 @@ re-encoding lossy audio upward spends space to keep the artefacts it came with.
 codec. A lossless encoder takes no bitrate: ffmpeg ignores `-b:a` for FLAC, so
 offering the field was offering a control that does nothing.
 
+## Channel layouts
+
+`aformat=channel_layouts=...` is passed before the codec, and it is not
+cosmetic. A 5.1(side) track -- which is what plenty of Blu-ray rips carry -- is
+refused outright by libopus:
+
+    Invalid channel layout 5.1(side) for specified mapping family -1.
+
+`-mapping_family 1`, the usual advice, was tried and fails identically: the
+objection is to the layout's *name*, not to the family. Converting it works, and
+the list to convert to comes from `ffmpeg -h encoder=<name>`, which declares
+"Supported channel layouts" for the encoders that are fussy -- libmp3lame says
+mono and stereo, ac3 lists fifteen. Encoders that declare nothing, libopus among
+them, get a canonical list, so 5.1(side) is normalised to the 5.1 they accept.
+
+The channels survive it: the conversion renames a layout, and downmixes only
+where the encoder genuinely cannot take them (5.1 meeting mp3).
+
 ## Threads
 
 `-threads 0` is passed, and it is for the decoder.
