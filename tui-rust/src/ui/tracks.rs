@@ -9,7 +9,7 @@ use ratatui::Frame;
 use crate::layout::Column;
 use crate::theme::CursorState;
 
-use super::{colour_for_kind, fit, inner, titled_block, Focus, View};
+use super::{caret_window, colour_for_kind, display_width, fit, inner, titled_block, Focus, View};
 
 /// A set flag reads as a tick and an unset one as nothing. A column of "no"s
 /// carries no information, and the blank is what makes a set flag stand out.
@@ -75,7 +75,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                         fit(&format!("{query}▏"), *width as usize)
                     }
                     Column::Language => match stream.map(|stream| stream.language()) {
-                        Some(language) if !language.is_empty() && language.chars().count() + 2 <= *width as usize => format!(" {language}"),
+                        Some(language) if !language.is_empty() && display_width(language) + 2 <= *width as usize => format!(" {language}"),
                         Some(language) => language.to_owned(),
                         None => String::new(),
                     },
@@ -127,7 +127,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
 
             if let (Some(kind_at), Some(codec_at)) = (kind_at, codec_at) {
                 let room = shown[codec_at].1 as usize;
-                let over = kind.chars().count().saturating_sub(shown[kind_at].1 as usize).min(room);
+                let over = display_width(&kind).saturating_sub(shown[kind_at].1 as usize).min(room);
 
                 cells[kind_at] = fit(&kind, shown[kind_at].1 as usize + over);
                 cells[codec_at] = " ".repeat(room - over);
@@ -575,28 +575,15 @@ fn index_of(shown: &[(Column, u16)], wanted: Column) -> Option<usize> {
 /// A name is longer than its column more often than not, and a caret that walks
 /// off the end is a caret you have to guess at. The window follows it.
 fn typed(prompt: &crate::app::Prompt, width: usize, style: ratatui::style::Style) -> Vec<Span<'static>> {
-    let characters: Vec<char> = prompt.value().chars().collect();
-
-    // One column kept for the caret itself, so it is visible sitting past the
-    // last character rather than replacing it.
-    let start = (prompt.caret() + 1).saturating_sub(width.max(1));
-
-    let at = prompt.caret() - start;
-    let window: Vec<char> = characters[start.min(characters.len())..].iter().copied().take(width).collect();
-
-    let before: String = window.iter().take(at).collect();
-    let under = window.get(at).copied().unwrap_or(' ');
-    let after: String = window.iter().skip(at + 1).collect();
-
-    let written = before.chars().count() + 1 + after.chars().count();
+    let (before, under, after, padding) = caret_window(prompt.value(), prompt.caret(), width);
 
     vec![
         Span::styled(before, style),
         // A block on the character it sits before: a terminal has no cursor of
         // its own to put here.
-        Span::styled(under.to_string(), style.add_modifier(Modifier::REVERSED)),
+        Span::styled(under, style.add_modifier(Modifier::REVERSED)),
         Span::styled(after, style),
-        Span::styled(" ".repeat(width.saturating_sub(written)), style),
+        Span::styled(padding, style),
     ]
 }
 
@@ -614,7 +601,7 @@ pub(super) fn centre_of(shown: &[(Column, u16)], wanted: Column) -> Option<usize
 /// Puts a value in the middle of its cell, so that the highlight the cursor
 /// draws has the value at its centre rather than against one edge.
 fn centred(value: &str, width: usize) -> String {
-    let length = value.chars().count();
+    let length = display_width(value);
     if length >= width {
         return fit(value, width);
     }

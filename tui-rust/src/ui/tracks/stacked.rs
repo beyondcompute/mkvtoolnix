@@ -19,7 +19,7 @@ use ratatui::Frame;
 use crate::model::Track;
 use crate::theme::CursorState;
 
-use super::super::{colour_for_kind, elide_end, fit, inner, titled_block, Focus, View};
+use super::super::{colour_for_kind, display_width, elide_end, fit, inner, titled_block, Focus, View};
 use super::tick;
 
 /// Width of the column naming the track a tags row belongs to. Wide enough for
@@ -300,11 +300,11 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         }
 
         let key = super::super::elide_end(&format!("{name}: "), room);
-        room = room.saturating_sub(key.chars().count());
+        room = room.saturating_sub(display_width(&key));
         spans.push(Span::styled(key, style.patch(view.theme.secondary_cell(cursor_state))));
 
         let said = super::super::elide_end(&value, room);
-        room = room.saturating_sub(said.chars().count());
+        room = room.saturating_sub(display_width(&said));
         spans.push(Span::styled(said, style));
     }
 

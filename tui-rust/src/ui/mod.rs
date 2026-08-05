@@ -11,6 +11,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use crate::layout::{BorderStyle, Layout};
 use crate::model::State;
@@ -176,9 +178,7 @@ pub fn titled_block(layout: &Layout, theme: &Theme, title: impl Into<Line<'stati
 /// than at the start, so cutting the front is what preserves the distinguishing
 /// part.
 pub fn elide_start(text: &str, width: usize) -> String {
-    let characters: Vec<char> = text.chars().collect();
-
-    if characters.len() <= width {
+    if display_width(text) <= width {
         return text.to_owned();
     }
 
@@ -186,7 +186,7 @@ pub fn elide_start(text: &str, width: usize) -> String {
         return "…".repeat(width);
     }
 
-    let kept: String = characters[characters.len() - (width - 1)..].iter().collect();
+    let kept = suffix_within(text, width - 1);
     format!("…{kept}")
 }
 
@@ -198,9 +198,7 @@ pub fn elide_start(text: &str, width: usize) -> String {
 /// extension at the back, and forty characters of codec inventory in between.
 /// Cutting either end alone loses one of the two things you were reading it for.
 pub fn elide_middle(text: &str, width: usize) -> String {
-    let characters: Vec<char> = text.chars().collect();
-
-    if characters.len() <= width {
+    if display_width(text) <= width {
         return text.to_owned();
     }
 
@@ -212,19 +210,18 @@ pub fn elide_middle(text: &str, width: usize) -> String {
     // live there, and they are shorter than titles.
     let keep = width - 1;
     let head = keep / 2;
-    let tail = keep - head;
-
-    let start: String = characters[..head].iter().collect();
-    let end: String = characters[characters.len() - tail..].iter().collect();
+    let start = prefix_within(text, head);
+    // A wide grapheme may not fit the nominal half. Give its unused cells to
+    // the other end, then return any corresponding slack to the front.
+    let end = suffix_within(text, keep - display_width(start));
+    let start = prefix_within(text, keep - display_width(end));
 
     format!("{start}…{end}")
 }
 
 /// Shortens to fit, keeping the start. For anything read left to right.
 pub fn elide_end(text: &str, width: usize) -> String {
-    let characters: Vec<char> = text.chars().collect();
-
-    if characters.len() <= width {
+    if display_width(text) <= width {
         return text.to_owned();
     }
 
@@ -232,7 +229,7 @@ pub fn elide_end(text: &str, width: usize) -> String {
         return "…".repeat(width);
     }
 
-    let kept: String = characters[..width - 1].iter().collect();
+    let kept = prefix_within(text, width - 1);
     format!("{kept}…")
 }
 
@@ -240,8 +237,83 @@ pub fn elide_end(text: &str, width: usize) -> String {
 /// doing its own arithmetic.
 pub fn fit(text: &str, width: usize) -> String {
     let shortened = elide_end(text, width);
-    let length = shortened.chars().count();
+    let length = display_width(&shortened);
     format!("{shortened}{}", " ".repeat(width.saturating_sub(length)))
+}
+
+/// How many terminal cells a string occupies.
+///
+/// Kept beside the fitting helpers so every renderer uses the same unit as
+/// ratatui: bytes locate text, graphemes keep it intact, and display cells lay it
+/// out. A CJK character is one Rust `char` but two terminal cells.
+pub(crate) fn display_width(text: &str) -> usize {
+    UnicodeWidthStr::width(text)
+}
+
+/// The longest whole-grapheme prefix no wider than `width` terminal cells.
+pub(crate) fn prefix_within(text: &str, width: usize) -> &str {
+    let mut end = 0;
+    let mut used = 0usize;
+
+    for (at, grapheme) in text.grapheme_indices(true) {
+        let Some(next) = used.checked_add(display_width(grapheme)) else { break };
+        if next > width {
+            break;
+        }
+        used = next;
+        end = at + grapheme.len();
+    }
+
+    &text[..end]
+}
+
+/// The longest whole-grapheme suffix no wider than `width` terminal cells.
+pub(crate) fn suffix_within(text: &str, width: usize) -> &str {
+    let mut start = text.len();
+    let mut used = 0usize;
+
+    for (at, grapheme) in text.grapheme_indices(true).rev() {
+        let Some(next) = used.checked_add(display_width(grapheme)) else { break };
+        if next > width {
+            break;
+        }
+        used = next;
+        start = at;
+    }
+
+    &text[start..]
+}
+
+/// A display-cell-sized window around a grapheme-indexed text caret.
+///
+/// The caret is drawn by reversing the character under it, or one blank cell at
+/// the end. Text before it gets first claim on the remaining room, matching the
+/// usual left-to-right editing view; whatever is left shows text after it.
+pub(crate) fn caret_window(text: &str, caret: usize, width: usize) -> (String, String, String, String) {
+    if width == 0 {
+        return (String::new(), String::new(), String::new(), String::new());
+    }
+
+    let caret = caret.min(text.graphemes(true).count());
+    let at = text.grapheme_indices(true).nth(caret).map_or(text.len(), |(at, _)| at);
+    let (before_all, from_caret) = text.split_at(at);
+    let under_length = from_caret.graphemes(true).next().map_or(0, str::len);
+    let (under, after_all) = from_caret.split_at(under_length);
+
+    // A double-width character cannot be drawn in a one-cell field. The blank
+    // still makes the caret visible; widening the field reveals the character.
+    let under = if under.is_empty() || display_width(under) == 0 || display_width(under) > width {
+        " "
+    } else {
+        under
+    };
+    let remaining = width.saturating_sub(display_width(under));
+    let before = suffix_within(before_all, remaining);
+    let remaining = remaining.saturating_sub(display_width(before));
+    let after = prefix_within(after_all, remaining);
+    let used = display_width(before) + display_width(under) + display_width(after);
+
+    (before.to_owned(), under.to_owned(), after.to_owned(), " ".repeat(width.saturating_sub(used)))
 }
 
 /// A colour per track type. Scanning a mixed list for "the audio tracks" is the
@@ -613,7 +685,7 @@ mod tests {
             prop_oneof![
                 6 => proptest::char::range('a', 'z'),
                 2 => Just(' '),
-                1 => prop_oneof![Just('日'), Just('é'), Just('→')],
+                1 => prop_oneof![Just('日'), Just('é'), Just('́'), Just('→')],
             ],
             0..30usize,
         )
@@ -626,22 +698,24 @@ mod tests {
         /// ragged table rather than a visibly broken one.
         #[test]
         fn fit_always_produces_exactly_the_width(text in interesting_text(), width in 0usize..40) {
-            prop_assert_eq!(fit(&text, width).chars().count(), width);
+            prop_assert_eq!(display_width(&fit(&text, width)), width);
         }
 
         #[test]
         fn eliding_never_exceeds_the_width(text in interesting_text(), width in 0usize..40) {
-            prop_assert!(elide_end(&text, width).chars().count() <= width);
-            prop_assert!(elide_start(&text, width).chars().count() <= width);
+            prop_assert!(display_width(&elide_end(&text, width)) <= width);
+            prop_assert!(display_width(&elide_start(&text, width)) <= width);
+            prop_assert!(display_width(&elide_middle(&text, width)) <= width);
         }
 
         /// Text that fits must come back untouched. An elision marker on a value
         /// that was already whole says the value is longer than it is.
         #[test]
         fn text_that_fits_is_returned_unchanged(text in interesting_text()) {
-            let width = text.chars().count();
+            let width = display_width(&text);
             prop_assert_eq!(elide_end(&text, width), text.clone());
-            prop_assert_eq!(elide_start(&text, width), text);
+            prop_assert_eq!(elide_start(&text, width), text.clone());
+            prop_assert_eq!(elide_middle(&text, width), text);
         }
 
         /// The direction each one exists for: `elide_start` keeps the end, where
@@ -655,6 +729,20 @@ mod tests {
             prop_assert!(text.ends_with(from_start.trim_start_matches('…')));
             prop_assert!(text.starts_with(from_end.trim_end_matches('…')));
         }
+
+        #[test]
+        fn caret_windows_fill_exactly_the_available_cells(
+            text in interesting_text(),
+            position in any::<usize>(),
+            width in 0usize..40,
+        ) {
+            let caret = position % (text.graphemes(true).count() + 1);
+            let (before, under, after, padding) = caret_window(&text, caret, width);
+            let displayed = display_width(&before) + display_width(&under) + display_width(&after) + display_width(&padding);
+
+            prop_assert_eq!(displayed, width);
+            prop_assert!(width == 0 || !under.is_empty(), "a non-empty field must show its caret");
+        }
     }
 
     #[test]
@@ -666,7 +754,7 @@ mod tests {
 
         assert_ne!(first, second, "elision must not merge two different files");
         assert!(first.ends_with("E01.mkv"));
-        assert_eq!(first.chars().count(), 20);
+        assert_eq!(display_width(&first), 20);
     }
 
     #[test]
@@ -674,7 +762,7 @@ mod tests {
         let name = "Suzume.2022.1080p.CR.WEB-DL.AAC2.0.Eng-Jpn-Ger-Spa.H.264-ToonsHub.mkv";
         let short = elide_middle(name, 28);
 
-        assert_eq!(short.chars().count(), 28);
+        assert_eq!(display_width(&short), 28);
         assert!(short.starts_with("Suzume"), "the title is at the front: {short}");
         assert!(short.ends_with(".mkv"), "the extension is at the back: {short}");
         assert!(short.contains('…'));
@@ -689,20 +777,30 @@ mod tests {
     }
 
     #[test]
+    fn fitting_measures_terminal_cells_not_rust_characters() {
+        // Each ideograph is one `char` but two cells. Counting characters lets
+        // the second one overwrite the column to the right.
+        assert_eq!(fit("日本", 3), "日…");
+        assert_eq!(display_width(&fit("日本", 3)), 3);
+        assert_eq!(elide_start("日本", 3), "…本");
+        assert_eq!(elide_middle("日本", 3), "…本");
+    }
+
+    #[test]
     fn fit_produces_exactly_the_asked_width() {
         for text in ["", "a", "exactly-ten", "much longer than the column"] {
             for width in [0, 1, 5, 11, 40] {
-                assert_eq!(fit(text, width).chars().count(), width, "{text:?} at {width}");
+                assert_eq!(display_width(&fit(text, width)), width, "{text:?} at {width}");
             }
         }
     }
 
     #[test]
-    fn eliding_counts_characters_not_bytes() {
-        // A CJK track name is one character per two or three bytes; slicing by
-        // byte would panic or produce mojibake.
+    fn eliding_counts_display_cells_not_bytes_or_characters() {
+        // A CJK track name is two display cells per character and several bytes
+        // per character. None of those units can safely stand in for another.
         let name = "日本語音声トラック";
         let elided = elide_end(name, 5);
-        assert_eq!(elided.chars().count(), 5, "got {elided:?}");
+        assert_eq!(display_width(&elided), 5, "got {elided:?}");
     }
 }

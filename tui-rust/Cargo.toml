@@ -13,6 +13,10 @@ serde_json = "1"
 # render to an in-memory buffer, so a layout change is a reviewable diff.
 ratatui    = "0.29"
 crossterm  = "0.28"
+# Terminal columns, unlike Rust characters, are not all one cell wide. Keep the
+# measurement and truncation rules shared with ratatui's own Unicode model.
+unicode-segmentation = "1"
+unicode-width = "0.2"
 # The lab-mode config. toml_edit rather than toml for writing, so a knob edit
 # preserves the comments and key order of a hand-written file.
 toml       = "0.8"

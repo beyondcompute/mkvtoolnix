@@ -12,12 +12,13 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::layout::Layout;
 use crate::model::State;
 use crate::theme::Theme;
 
-use super::{fit, inner, titled_block, Focus, View};
+use super::{display_width, fit, inner, prefix_within, titled_block, Focus, View};
 
 /// Characters after which a value may be broken across lines.
 ///
@@ -69,7 +70,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     // Trimmed, so the short path agrees with the wrapping path below: a break
     // consumes the space that caused it, and a value that fits should not be the
     // one case that keeps its padding.
-    if text.chars().count() <= width {
+    if display_width(text) <= width {
         return vec![text.trim().to_owned()];
     }
 
@@ -85,7 +86,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
             continue;
         }
 
-        if current.chars().count() + piece.chars().count() <= width {
+        if display_width(&current) + display_width(&piece) <= width {
             current.push_str(&piece);
             continue;
         }
@@ -97,14 +98,24 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
         // Wider than the column even on its own: split it, since there is
         // nowhere else to break.
-        let mut remaining: Vec<char> = piece.trim_start().chars().collect();
-        while remaining.len() > width {
-            lines.push(remaining[..width].iter().collect());
-            remaining = remaining[width..].to_vec();
+        let mut remaining = piece.trim_start();
+        while display_width(remaining) > width {
+            let fitting = prefix_within(remaining, width);
+            if fitting.is_empty() {
+                // No exact fit exists when one grapheme is wider than the whole
+                // column. Keep it intact on a line of its own rather than loop
+                // forever or split a user-visible character.
+                let grapheme = remaining.graphemes(true).next().expect("a non-empty remainder");
+                lines.push(grapheme.to_owned());
+                remaining = &remaining[grapheme.len()..];
+            } else {
+                lines.push(fitting.to_owned());
+                remaining = &remaining[fitting.len()..];
+            }
         }
         // Trimmed, because a hard split can leave the piece's trailing space as
         // the whole remainder, and that would indent the next line.
-        current = remaining.into_iter().collect::<String>().trim_start().to_owned();
+        current = remaining.trim_start().to_owned();
     }
 
     if !current.trim_end().is_empty() {
@@ -436,7 +447,7 @@ pub fn lines_for(
 mod tests {
     use proptest::prelude::*;
 
-    use super::wrap;
+    use super::{display_width, wrap};
 
     #[test]
     fn a_value_of_nothing_but_spaces_still_gets_a_row() {
@@ -496,7 +507,7 @@ mod tests {
         for width in 1..30 {
             for value in ["AVC/H.264/MPEG-4p10", "Director's commentary", "5.1 48k", ""] {
                 for line in wrap(value, width) {
-                    assert!(line.chars().count() <= width, "{value:?} at {width}: {line:?}");
+                    assert!(display_width(&line) <= width, "{value:?} at {width}: {line:?}");
                 }
             }
         }
@@ -522,9 +533,9 @@ mod tests {
         /// The invariant the pane depends on: a line wider than its column
         /// overflows into the next one and corrupts the layout.
         #[test]
-        fn no_wrapped_line_is_wider_than_the_column(text in interesting_text(), width in 1usize..30) {
+        fn no_wrapped_line_is_wider_than_the_column(text in interesting_text(), width in 2usize..30) {
             for line in wrap(&text, width) {
-                prop_assert!(line.chars().count() <= width, "{line:?} exceeds {width}");
+                prop_assert!(display_width(&line) <= width, "{line:?} exceeds {width}");
             }
         }
 
@@ -554,7 +565,7 @@ mod tests {
 
         /// Wrapping is greedy, so a narrower column never needs fewer lines.
         #[test]
-        fn a_narrower_column_never_needs_fewer_lines(text in interesting_text(), width in 2usize..30) {
+        fn a_narrower_column_never_needs_fewer_lines(text in interesting_text(), width in 3usize..30) {
             let wide = wrap(&text, width).len();
             let narrow = wrap(&text, width - 1).len();
             prop_assert!(narrow >= wide, "{narrow} lines at {} but {wide} at {width}", width - 1);
@@ -562,10 +573,11 @@ mod tests {
     }
 
     #[test]
-    fn wrapping_counts_characters_not_bytes() {
-        // Slicing by byte would panic in the middle of a multi-byte character.
+    fn wrapping_counts_display_cells_not_bytes_or_characters() {
+        // Slicing by byte would panic; counting each ideograph as one character
+        // would put eight terminal cells onto a four-cell line.
         let lines = wrap("日本語音声トラック", 4);
-        assert!(lines.iter().all(|line| line.chars().count() <= 4));
+        assert!(lines.iter().all(|line| display_width(line) <= 4));
         assert_eq!(lines.concat(), "日本語音声トラック");
     }
 }

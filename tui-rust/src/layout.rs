@@ -338,12 +338,12 @@ impl Layout {
     /// The same reasoning covers the tag count and the type word.
     pub fn fitted(&self, state: &crate::model::State) -> Self {
         let widest = |measure: fn(&crate::model::Track) -> usize| {
-            state.tracks.iter().map(measure).max().unwrap_or(0) as u16
+            state.tracks.iter().map(measure).max().unwrap_or(0).min(u16::MAX as usize) as u16
         };
 
         let mut columns = self.columns.clone();
 
-        columns.language = widest(|track| track.stream().map_or(0, |stream| stream.language().chars().count()))
+        columns.language = widest(|track| track.stream().map_or(0, |stream| crate::ui::display_width(stream.language())))
             .clamp(MINIMUM_LANGUAGE, MAXIMUM_LANGUAGE);
         // Only the rows this table draws. Under the stacked treatment the tags
         // rows are a second table with columns of its own, so sizing this one
@@ -358,7 +358,7 @@ impl Layout {
             .tracks
             .iter()
             .filter(|track| in_the_table(track) && track.is_stream())
-            .map(|track| track.kind_cell().chars().count() as u16)
+            .map(|track| crate::ui::display_width(&track.kind_cell()).min(u16::MAX as usize) as u16)
             .max()
             .unwrap_or(0)
             .clamp(3, self.columns.kind);
@@ -371,7 +371,7 @@ impl Layout {
         columns.detail = state
             .tracks
             .iter()
-            .map(|track| state.detail_of(track).chars().count() as u16)
+            .map(|track| crate::ui::display_width(&state.detail_of(track)).min(u16::MAX as usize) as u16)
             .max()
             .unwrap_or(0)
             .min(self.columns.detail);

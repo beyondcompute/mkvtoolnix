@@ -11,6 +11,7 @@
 
 use crate::model::State;
 use crate::ui::Focus;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Up or down. Modelled as data rather than as two unrelated variants, because
 /// almost everything here comes in a pair and the pairing is a fact about the
@@ -658,8 +659,8 @@ pub struct Prompt {
     what: Editing,
     label: String,
     value: String,
-    /// In characters, not bytes: a name is UTF-8 and the caret is a position in
-    /// what is displayed.
+    /// In graphemes, not bytes or scalar values: the caret steps over what the
+    /// user sees as one character, including a base plus combining marks.
     caret: usize,
 }
 
@@ -683,7 +684,8 @@ impl Prompt {
     pub fn insert(&mut self, character: char) {
         let at = self.byte_at(self.caret);
         self.value.insert(at, character);
-        self.caret += 1;
+        let after = at + character.len_utf8();
+        self.caret = self.value[..after].graphemes(true).count();
     }
 
     pub fn backspace(&mut self) {
@@ -691,8 +693,9 @@ impl Prompt {
             return;
         }
 
-        let at = self.byte_at(self.caret - 1);
-        self.value.remove(at);
+        let from = self.byte_at(self.caret - 1);
+        let to = self.byte_at(self.caret);
+        self.value.replace_range(from..to, "");
         self.caret -= 1;
     }
 
@@ -703,15 +706,15 @@ impl Prompt {
     }
 
     pub fn step(&mut self, right: bool) {
-        self.caret = if right { (self.caret + 1).min(self.value.chars().count()) } else { self.caret.saturating_sub(1) };
+        self.caret = if right { (self.caret + 1).min(self.value.graphemes(true).count()) } else { self.caret.saturating_sub(1) };
     }
 
     pub fn jump(&mut self, end: bool) {
-        self.caret = if end { self.value.chars().count() } else { 0 };
+        self.caret = if end { self.value.graphemes(true).count() } else { 0 };
     }
 
     fn byte_at(&self, caret: usize) -> usize {
-        self.value.char_indices().nth(caret).map_or(self.value.len(), |(at, _)| at)
+        self.value.grapheme_indices(true).nth(caret).map_or(self.value.len(), |(at, _)| at)
     }
 }
 
@@ -1936,7 +1939,7 @@ impl App {
             return;
         };
 
-        let caret = name.chars().count();
+        let caret = name.graphemes(true).count();
         self.mode = Mode::Entering(Prompt { what: Editing::Name, label: "name".to_owned(), value: name, caret });
     }
 
@@ -1947,7 +1950,7 @@ impl App {
     /// do the other half.
     fn begin_destination(&mut self) {
         let value = self.state.global.destination.clone();
-        let caret = value.chars().count();
+        let caret = value.graphemes(true).count();
 
         self.mode = Mode::Entering(Prompt { what: Editing::Destination, label: "output".to_owned(), value, caret });
     }
@@ -3008,6 +3011,20 @@ mod tests {
     }
 
     #[test]
+    fn a_caret_treats_a_combining_sequence_as_one_visible_character() {
+        let mut prompt = Prompt::default();
+        prompt.insert('e');
+        prompt.insert('\u{301}');
+
+        assert_eq!(prompt.value(), "e\u{301}");
+        assert_eq!(prompt.caret(), 1, "the accent joins the character before it");
+
+        prompt.backspace();
+        assert_eq!(prompt.value(), "", "backspace removes the visible character whole");
+        assert_eq!(prompt.caret(), 0);
+    }
+
+    #[test]
     fn the_language_field_is_a_search_box_and_the_cell_holds_the_answer() {
         use crate::model::Language;
 
@@ -3671,6 +3688,33 @@ mod tests {
     }
 
     proptest! {
+        /// Prompt editing is a small state machine fed arbitrary Unicode. Every
+        /// operation must leave its caret on a grapheme boundary and within the
+        /// value, even when an inserted scalar joins a neighbouring grapheme.
+        #[test]
+        fn prompt_command_sequences_keep_the_caret_valid(
+            actions in proptest::collection::vec((0u8..7, any::<char>()), 0..80),
+        ) {
+            let mut prompt = Prompt::default();
+
+            for (action, character) in actions {
+                match action {
+                    0 => prompt.insert(character),
+                    1 => prompt.backspace(),
+                    2 => prompt.step(false),
+                    3 => prompt.step(true),
+                    4 => prompt.jump(false),
+                    5 => prompt.jump(true),
+                    _ => prompt.clear(),
+                }
+
+                let graphemes = prompt.value().graphemes(true).count();
+                prop_assert!(prompt.caret() <= graphemes, "caret {} past {graphemes} graphemes in {:?}", prompt.caret(), prompt.value());
+                let boundary = prompt.value().grapheme_indices(true).nth(prompt.caret()).map_or(prompt.value().len(), |(at, _)| at);
+                prop_assert_eq!(prompt.byte_at(prompt.caret()), boundary);
+            }
+        }
+
         /// However the list is arranged, it holds every track once. Arranging is
         /// a permutation with at most one row added, and anything else means a
         /// track you cannot reach or one that answers twice.

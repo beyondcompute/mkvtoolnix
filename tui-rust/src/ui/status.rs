@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{elide_start, View};
+use super::{caret_window, display_width, elide_start, View};
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let rows = area.height.max(1) as usize;
@@ -48,7 +48,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // out, so it is never the thing that gets dropped.
     let editing = view.mode.entering_what(crate::app::Editing::Destination);
     let output = destination_row(view, area.width);
-    let output_cost = if editing.is_some() { width } else { output.spans.iter().map(|span| span.content.chars().count()).sum() };
+    let output_cost = if editing.is_some() { width } else { output.spans.iter().map(|span| display_width(&span.content)).sum() };
 
     let for_hints = rows;
     let mut row: Vec<Span> = vec![Span::raw(" ")];
@@ -108,7 +108,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // Onto the end of that row, or alone on it when it is being edited -- then
     // it wants the width, and the hints have said what they can.
     if let Some(last) = lines.last_mut() {
-        let used: usize = last.spans.iter().map(|span| span.content.chars().count()).sum();
+        let used: usize = last.spans.iter().map(|span| display_width(&span.content)).sum();
 
         if editing.is_some() {
             *last = output;
@@ -228,19 +228,13 @@ fn destination_row(view: &View, width: u16) -> Line<'static> {
     };
 
     let room = (width as usize).saturating_sub(10);
-    let characters: Vec<char> = prompt.value().chars().collect();
-    let start = (prompt.caret() + 1).saturating_sub(room.max(1));
-    let at = prompt.caret() - start;
-    let window: Vec<char> = characters[start.min(characters.len())..].iter().copied().take(room).collect();
-
-    let before: String = window.iter().take(at).collect();
-    let under = window.get(at).copied().unwrap_or(' ');
-    let after: String = window.iter().skip(at + 1).collect();
+    let (before, under, after, padding) = caret_window(prompt.value(), prompt.caret(), room);
 
     Line::from(vec![
         Span::styled(format!(" {}  ", prompt.label()), view.theme.heading()),
         Span::styled(before, Style::default().fg(view.theme.destination)),
-        Span::styled(under.to_string(), Style::default().add_modifier(ratatui::style::Modifier::REVERSED)),
+        Span::styled(under, Style::default().add_modifier(ratatui::style::Modifier::REVERSED)),
         Span::styled(after, Style::default().fg(view.theme.destination)),
+        Span::styled(padding, Style::default().fg(view.theme.destination)),
     ])
 }

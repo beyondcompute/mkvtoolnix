@@ -8,7 +8,7 @@ use ratatui::Frame;
 
 use crate::theme::CursorState;
 
-use super::{elide_start, fit, inner, titled_block, Focus, View};
+use super::{display_width, elide_start, fit, inner, titled_block, Focus, View};
 
 /// Marks a row whose file is not all there, right after its name.
 const MARK: &str = "▲";
@@ -136,7 +136,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                     row.patch(view.theme.alert_mark(cursor_state)).add_modifier(Modifier::BOLD),
                 ),
             },
-            Span::styled(" ".repeat(name_width.saturating_sub(shown.chars().count())), row),
+            Span::styled(" ".repeat(name_width.saturating_sub(display_width(&shown))), row),
             Span::styled(format!(" {} ", fit(&file.container, container_width)), row),
             // What is there, and -- when that is not all of it -- what it should
             // have been. In the notice colours, because "this file is not all
