@@ -243,12 +243,37 @@ pub enum Mode {
     /// A free-text field -- a track name or the output path -- which takes the
     /// arrows for a caret and so is entered and left deliberately.
     Entering(Prompt),
+    /// A question with two answers, and what to do with the yes.
+    Confirming(Confirm),
+}
+
+/// Something worth asking before doing.
+///
+/// One of these rather than a flag per question: what is being confirmed is the
+/// request itself, so the answer has nowhere to be misfiled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Confirm {
+    question: String,
+    then: Request,
+}
+
+impl Confirm {
+    pub fn question(&self) -> &str {
+        &self.question
+    }
 }
 
 impl Mode {
     pub fn choosing(&self) -> Option<&Typing> {
         match self {
             Self::Choosing(field) => Some(field),
+            _ => None,
+        }
+    }
+
+    pub fn confirming(&self) -> Option<&Confirm> {
+        match self {
+            Self::Confirming(confirm) => Some(confirm),
             _ => None,
         }
     }
@@ -1149,10 +1174,18 @@ impl App {
             Action::Mux => {
                 let anything = self.state.tracks.iter().any(|track| track.copy);
 
-                if anything && !self.state.global.destination.is_empty() {
-                    Effect::Ask(Request::Mux)
+                if !anything || self.state.global.destination.is_empty() {
+                    return Effect::Nothing;
+                }
+
+                // Asked first when something is already there. mkvmerge
+                // overwrites without comment, and the destination is usually
+                // derived from an input file's name -- so the file about to be
+                // replaced is often one you meant to keep.
+                if self.state.global.destination_exists {
+                    Effect::Local
                 } else {
-                    Effect::Nothing
+                    Effect::Ask(Request::Mux)
                 }
             }
 
@@ -1344,6 +1377,11 @@ impl App {
                     Action::Edit => self.begin_prompt(),
                     Action::EditDestination => self.begin_destination(),
 
+                    Action::Mux => {
+                        let name = self.state.global.destination.rsplit('/').next().unwrap_or_default().to_owned();
+                        self.mode = Mode::Confirming(Confirm { question: format!("{name} exists — overwrite it?"), then: Request::Mux });
+                    }
+
                     // Local means nothing to do here: ToggleCopy on the captions
                     // row resolves to Ask, which act returns before reaching
                     // this match.
@@ -1511,6 +1549,13 @@ impl App {
         let caret = value.chars().count();
 
         self.mode = Mode::Entering(Prompt { what: Editing::Destination, label: "output".to_owned(), value, caret });
+    }
+
+    /// Answers the question, and reports what was agreed to.
+    pub fn answer(&mut self, yes: bool) -> Option<Request> {
+        let Mode::Confirming(confirm) = std::mem::take(&mut self.mode) else { return None };
+
+        yes.then_some(confirm.then)
     }
 
     pub fn cancel_prompt(&mut self) {
@@ -1810,6 +1855,42 @@ mod tests {
         // Even with nothing to mux -- what is running is running regardless of
         // what the configuration says now.
         assert_eq!(with("", false, true).effect_of(Action::Mux), Effect::Ask(Request::Abort));
+    }
+
+    #[test]
+    fn overwriting_is_asked_about_first() {
+        // mkvmerge overwrites without comment, and the destination is usually
+        // derived from an input file's name -- so the file about to be replaced
+        // is often one you meant to keep.
+        let with = |exists: bool| {
+            let json = format!(
+                r#"{{"files":[{{"id":"f0","fileName":"/x/a.mkv"}}],
+                     "tracks":[{{"id":"t0","type":"audio","file":"f0","codec":"AC-3","copy":true}}],
+                     "global":{{"destination":"/x/out.mkv","destinationExists":{exists}}}}}"#
+            );
+            App::new(serde_json::from_str(&json).expect("a state"))
+        };
+
+        // Nothing there: straight to it.
+        assert_eq!(with(false).effect_of(Action::Mux), Effect::Ask(Request::Mux));
+
+        // Something there: a question, and no request until it is answered.
+        let mut app = with(true);
+        assert_eq!(app.effect_of(Action::Mux), Effect::Local);
+        assert!(app.act(Action::Mux).is_none(), "asking must not also do it");
+
+        let question = app.mode().confirming().expect("a question").question().to_owned();
+        assert!(question.contains("out.mkv"), "it should name the file: {question:?}");
+
+        // No is no, and asks for nothing.
+        assert!(app.answer(false).is_none());
+        assert_eq!(app.mode(), &Mode::Browsing, "and the question is gone either way");
+
+        // Yes is the request that was being confirmed -- carried by the
+        // question rather than worked out again afterwards.
+        app.act(Action::Mux);
+        assert_eq!(app.answer(true), Some(Request::Mux));
+        assert_eq!(app.mode(), &Mode::Browsing);
     }
 
     #[test]

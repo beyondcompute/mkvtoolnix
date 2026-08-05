@@ -43,21 +43,28 @@ configuration keeps the real destination — `merge.buildOptions` has to keep
 showing what the user asked for, and a `.mtxcfg` saved from a session must open
 in the Qt GUI pointing at the right place.
 
-## What then happens on stop
+## What happens on stop
 
-Three answers, and this is the part to choose:
+**Discarded.** The working directory goes with the run. Nothing is left at the
+destination and nothing is left beside it.
 
-1. **Keep it, named as what it is.** Move it to `Show.S01E01.incomplete.mkv`
-   beside the destination. Salvage survives — a sanitised partial is genuinely
-   playable, which is sometimes exactly what someone stopping a two-hour mux
-   wants — and nothing wears the finished name.
-2. **Discard it.** Delete the working directory. Simplest to reason about, and
-   deleting files is the one operation that must never have a bug in it.
-3. **Keep it where it is.** Leave the working directory, and offer to resume or
-   discard next time. This is the only one that could grow into a real resume,
-   and the only one that leaves litter if the program dies.
+Chosen over keeping the fragment because a stopped mux is abandoned rather than
+paused: nothing resumes it, and a playable partial with no way to continue it is
+litter that looks like a result. Salvage remains available deliberately -- stop
+without the staging and mkvmerge's sanitised output is what you get -- but it is
+not what stopping means here.
 
-(1) is the honest default: it is what the SIGINT handler is *for*.
+The one hazard this leaves is a program that dies mid-mux: the working directory
+is removed by a scope guard on the muxing thread, and nothing removes it if the
+process is killed outright. It is named `.mkvtoolnix-core-<uuid>` beside the
+destination, which at least says where it came from.
+
+## Overwriting
+
+Asked about first. mkvmerge overwrites without comment, and a destination is
+usually derived from an input file's name, so the file about to be replaced is
+often one that was meant to be kept. The state reports `destinationExists`, and
+the front-end asks before starting.
 
 ## On pause
 

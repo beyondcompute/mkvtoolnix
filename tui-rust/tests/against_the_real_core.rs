@@ -222,24 +222,23 @@ fn a_mux_can_be_stopped_while_it_runs() {
         // filling in the duration, updating the EBML head -- so a stopped mux
         // produces a short file that plays. SIGKILL runs no handler, and would
         // leave something that looks finished and is not.
-        // Whether anything is left depends on how far it had got: stopped
-        // before the output is opened, there is no file at all, which is the
-        // better outcome and not one to insist on either way. What matters is
-        // that anything left behind is a file rather than a stump -- mkvmerge
-        // handles SIGINT by sanitising what it has written, rendering the cues
-        // and filling in the duration, so a stopped mux leaves something that
-        // plays. SIGKILL runs no handler and would leave something that looks
-        // finished and is not.
-        if status == Some("aborted") && std::fs::metadata(&destination).is_ok_and(|meta| meta.len() > 0) {
-            let identified = client
-                .call("identify.file", json!({ "path": destination.to_str().unwrap() }))
-                .expect("what a stopped mux leaves should still identify as Matroska");
-
-            assert!(
-                identified["tracks"].as_array().is_some_and(|tracks| !tracks.is_empty()),
-                "and should have the track in it: {identified}"
-            );
+        // The destination is never a lie. A mux writes into a working directory
+        // beside it and moves the result into place only on a clean finish, so
+        // a stopped one leaves nothing there at all -- where before it left a
+        // sanitised fragment that plays, and therefore looks finished.
+        if status == Some("aborted") {
+            assert!(!destination.exists(), "a stopped mux must not leave a file at the destination");
         }
+
+        // And no litter: the working directory goes with it.
+        let leftovers: Vec<String> = std::fs::read_dir(scratch)
+            .expect("the scratch directory")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".mkvtoolnix-core-"))
+            .collect();
+
+        assert!(leftovers.is_empty(), "the working directory should be gone: {leftovers:?}");
     });
 }
 

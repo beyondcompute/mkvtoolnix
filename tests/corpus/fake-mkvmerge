@@ -48,6 +48,14 @@ if mux_script && !mux_script.empty? && ARGV.include?("--gui-mode")
   exit_code = 0
   lines     = File.readlines(mux_script, chomp: true)
 
+  # Writes to wherever it was told to. The core muxes into a working directory
+  # beside the destination and moves the result into place only on a clean
+  # finish, so what this writes -- and where -- is what a test can check to see
+  # that a stopped mux leaves the destination alone.
+  args = JSON.parse(File.read(ARGV.find { |a| a.start_with?("@") }[1..])) rescue []
+  at   = args.index("--output")
+  File.write(args[at + 1], "not a real matroska file") if at && args[at + 1]
+
   if lines.first.to_s.start_with?("#exit ")
     exit_code = lines.shift.split.last.to_i
   end

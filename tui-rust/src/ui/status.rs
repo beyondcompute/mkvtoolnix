@@ -26,7 +26,15 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // A running mux takes the message row. It is the only thing happening, it
     // is minutes long, and the keys that matter while it runs are on the row
     // below.
-    let message = if view.state.muxing {
+    let message = if let Some(confirm) = view.mode.confirming() {
+        // On the message row, where anything else that just happened would be:
+        // it is the newest fact, and the keys that answer it are named in it
+        // rather than left to the bar below.
+        Some(Line::from(vec![
+            Span::styled(format!(" {}", confirm.question()), view.theme.notice()),
+            Span::styled("  y / n", view.theme.dim()),
+        ]))
+    } else if view.state.muxing {
         Some(progress_row(view, area.width))
     } else {
         view.message.as_ref().map(|message| Line::from(Span::styled(format!(" {message}"), view.theme.notice())))

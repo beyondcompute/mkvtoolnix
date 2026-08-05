@@ -669,6 +669,16 @@ scenario "a mux streams progress and output before its reply" do |c, tmp_dir|
 
   expect(outcome["status"] == "ok", "expected a clean run, got #{outcome.inspect}")
   expect(c.result("merge.state")["muxing"] == false, "and the state should say it is over")
+
+  # The output is where it was asked for. mkvmerge wrote into a working
+  # directory beside it -- the fake writes wherever --output says -- and a clean
+  # finish moves everything across, so this is the test that the move happens at
+  # all rather than the staging quietly swallowing the result.
+  destination = c.result("merge.state")["global"]["destination"]
+  expect(File.exist?(destination), "the output should be at #{destination}")
+
+  litter = Dir.glob(File.join(File.dirname(destination), ".mkvtoolnix-core-*"))
+  expect(litter.empty?, "and the working directory should be gone, found #{litter.inspect}")
   expect(progress == progress.sort, "progress must not go backwards: #{progress.inspect}")
   expect(progress.include?(100), "expected a 100% report, got #{progress.inspect}")
   expect(!lines.empty?, "expected output lines as notifications")
@@ -699,6 +709,20 @@ scenario "a running mux can be stopped" do |c, tmp_dir|
   outcome = c.wait_for_notification("merge.finished")["params"]
   expect(outcome["status"] == "aborted", "expected an aborted run, got #{outcome.inspect}")
   expect(c.result("merge.state")["muxing"] == false, "and nothing running afterwards")
+
+  # The destination is never a lie. mkvmerge wrote into a working directory
+  # beside it -- the fake writes there too, being told where by --output -- and
+  # only a clean finish moves anything into place. Before this, a stopped mux
+  # left a sanitised fragment at the destination that plays, and therefore looks
+  # finished.
+  destination = JSON.parse(File.read(fixture(tmp_dir, "input.mtxcfg")))["destination"] rescue nil
+  destination ||= c.result("merge.state")["global"]["destination"]
+
+  expect(!File.exist?(destination), "a stopped mux must leave nothing at #{destination}")
+
+  # And no litter beside it.
+  litter = Dir.glob(File.join(File.dirname(destination), ".mkvtoolnix-core-*"))
+  expect(litter.empty?, "the working directory should be gone, found #{litter.inspect}")
 
   # Nothing to stop is not an error the front-end has to distinguish, but it is
   # not silence either: a key that reports success while doing nothing is worse.

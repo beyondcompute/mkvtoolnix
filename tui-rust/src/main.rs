@@ -978,6 +978,27 @@ fn interactive(
                 // needs no caret, so they go on walking rows and cells, and
                 // leaving the cell commits what was typed. That is what makes
                 // "down, fi, down, ja" work.
+                // A question owns the keyboard until it is answered. Two keys
+                // rather than a cursor: there is nothing to navigate, and a
+                // dialog you can get lost in is worse than one you cannot.
+                if application.mode().confirming().is_some() {
+                    use crossterm::event::KeyCode;
+
+                    let answer = match key.code {
+                        KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => Some(true),
+                        KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => Some(false),
+                        _ => None,
+                    };
+
+                    if let Some(yes) = answer {
+                        if let Some(request) = application.answer(yes) {
+                            apply(&mut client, &mut application, request, &mut reordering);
+                        }
+                    }
+
+                    continue;
+                }
+
                 // A prompt owns the keyboard outright, arrows included: it is
                 // free text, so the arrows are a caret. That is the mode the
                 // language cell exists to avoid, and the reason a name does not

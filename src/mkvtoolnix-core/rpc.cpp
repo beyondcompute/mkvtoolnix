@@ -197,6 +197,11 @@ stateObject(Session const &session) {
   QJsonObject root, global;
 
   global[Q("destination")] = config.m_destination;
+
+  // Whether it is already there. A filesystem fact, reported like the source
+  // files' sizes and completeness are, so a front-end can ask before it
+  // overwrites without stat-ing a path it was given rather than resolved.
+  global[Q("destinationExists")] = !config.m_destination.isEmpty() && QFileInfo::exists(config.m_destination);
   global[Q("title")]       = config.m_title;
   global[Q("webm")]        = config.m_webmMode;
   global[Q("splitting")]   = config.isSplittingEnabled();

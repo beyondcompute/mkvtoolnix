@@ -77,6 +77,11 @@ pub struct State {
 pub struct Global {
     #[serde(default)]
     pub destination: String,
+    /// Whether something is already there. The core's answer, like a source
+    /// file's size: the front-end was given a path rather than resolving one,
+    /// and stat-ing it here would be answering a question about a string.
+    #[serde(rename = "destinationExists", default)]
+    pub destination_exists: bool,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
