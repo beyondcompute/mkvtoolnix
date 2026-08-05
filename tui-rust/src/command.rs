@@ -1,0 +1,63 @@
+//! Intentions sent across a process boundary.
+//!
+//! A command says what the user wants without saying which key, pointer gesture
+//! or widget produced it. Keeping this vocabulary outside the TUI state machine
+//! makes the protocol-facing half visible to another frontend without claiming
+//! that the TUI's navigation is reusable.
+
+/// A request a sidecar has to answer. Returned rather than performed, so that
+/// navigation stays pure and testable and every RPC happens in one place.
+///
+/// `must_use` because dropping one silently means the user acted and nothing
+/// happened.
+#[must_use]
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    SetCopy {
+        track: String,
+        copy: bool,
+    },
+    /// Several tracks at once. The core has no bulk setCopy, so this is a list
+    /// the caller walks -- but it is one *intention*, and a front-end that
+    /// issued twenty-six separate actions would report twenty-six outcomes for
+    /// something the user did once.
+    SetCopyMany {
+        tracks: Vec<String>,
+        copy: bool,
+    },
+    Undo,
+    Redo,
+    /// Ask the sidecar what a track is, then open the box on it.
+    ProbeSource {
+        track: String,
+    },
+    /// Re-encode a track, through the encoder sidecar rather than the core.
+    /// mkvmerge cannot transcode by design, so this is the one request in the
+    /// program that does not go to `mkvtoolnix-core` at all.
+    Encode {
+        track: String,
+        codec: Option<String>,
+        bitrate: Option<String>,
+    },
+    /// Stop the running re-encode. Nothing is left behind; the sidecar removes
+    /// its own output, which is what lets the message say so plainly.
+    AbortEncode,
+    MoveTracks {
+        tracks: Vec<String>,
+        up: bool,
+    },
+    SetGlobal {
+        key: String,
+        value: String,
+    },
+    Mux,
+    Abort,
+    /// One property, many tracks. The core takes a map and applies it across a
+    /// list; one key is all any surface here sets at a time, and naming it
+    /// singular keeps the reply's `skipped` easy to word.
+    SetTrack {
+        tracks: Vec<String>,
+        property: String,
+        value: serde_json::Value,
+    },
+}

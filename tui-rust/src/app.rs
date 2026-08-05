@@ -9,9 +9,23 @@
 //! `merge.setCopy` and adopts whatever comes back, because whether a track *can*
 //! be copied depends on its parent — a rule the core owns.
 
+use crate::command::Request;
 use crate::model::State;
-use crate::ui::Focus;
 use unicode_segmentation::UnicodeSegmentation;
+
+/// Where the keyboard is pointing. Which pane has focus changes what the arrow
+/// keys do, so the application owns it and passes it to the renderer as input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Files,
+    Tracks,
+    /// The properties pane. Not a peer of the other two: it describes whichever
+    /// track the table's cursor is on, so it is reached by stepping right out of
+    /// the table rather than by a jump key. `f` and `t` mean "go to that pane
+    /// instead", and this pane cannot be instead of the table -- leaving the
+    /// table would leave it describing nothing.
+    Properties,
+}
 
 /// Up or down. Modelled as data rather than as two unrelated variants, because
 /// almost everything here comes in a pair and the pairing is a fact about the
@@ -199,41 +213,6 @@ impl Action {
             Self::Point(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
-}
-
-/// A request the core has to answer. Returned rather than performed, so that
-/// navigation stays pure and testable and every RPC happens in one place.
-///
-/// `must_use` because dropping one silently means the user pressed a key and
-/// nothing happened.
-#[must_use]
-#[derive(Debug, Clone, PartialEq)]
-pub enum Request {
-    SetCopy { track: String, copy: bool },
-    /// Several tracks at once. The core has no bulk setCopy, so this is a list
-    /// the caller walks -- but it is one *intention*, and a front-end that
-    /// issued twenty-six separate actions would report twenty-six outcomes for
-    /// something the user did once.
-    SetCopyMany { tracks: Vec<String>, copy: bool },
-    Undo,
-    Redo,
-    /// Ask the sidecar what a track is, then open the box on it.
-    ProbeSource { track: String },
-    /// Re-encode a track, through the encoder sidecar rather than the core.
-    /// mkvmerge cannot transcode by design, so this is the one request in the
-    /// program that does not go to `mkvtoolnix-core` at all.
-    Encode { track: String, codec: Option<String>, bitrate: Option<String> },
-    /// Stop the running re-encode. Nothing is left behind; the sidecar removes
-    /// its own output, which is what lets the message say so plainly.
-    AbortEncode,
-    MoveTracks { tracks: Vec<String>, up: bool },
-    SetGlobal { key: String, value: String },
-    Mux,
-    Abort,
-    /// One property, many tracks. The core takes a map and applies it across a
-    /// list; one key is all any surface here sets at a time, and naming it
-    /// singular keeps the reply's `skipped` easy to word.
-    SetTrack { tracks: Vec<String>, property: String, value: serde_json::Value },
 }
 
 /// What the keyboard is doing.
@@ -1096,7 +1075,7 @@ impl App {
             .into_iter()
             .filter(|column| match column {
                 crate::layout::Column::Copy if all_tags => true,
-                column => here.is_some_and(|track| track.is_editable_in(*column)),
+                column => here.is_some_and(|track| column.is_editable_for(track)),
             })
             .collect();
 
@@ -1625,7 +1604,7 @@ impl App {
                 let Some(cell) = self.cell else { return Effect::Nothing };
                 let Some(track) = self.current_track() else { return Effect::Nothing };
 
-                if self.focus != Focus::Tracks || !track.is_editable_in(cell.column()) {
+                if self.focus != Focus::Tracks || !cell.column().is_editable_for(track) {
                     return Effect::Nothing;
                 }
 
@@ -1694,7 +1673,7 @@ impl App {
                 let Some(cell) = self.cell else { return Effect::Nothing };
                 let Some(track) = self.current_track() else { return Effect::Nothing };
 
-                if self.focus != Focus::Tracks || !track.is_editable_in(cell.column()) {
+                if self.focus != Focus::Tracks || !cell.column().is_editable_for(track) {
                     return Effect::Nothing;
                 }
 
@@ -2038,7 +2017,7 @@ impl App {
     pub fn cell_takes_text(&self) -> bool {
         self.focus == Focus::Tracks
             && self.cell.map(Cell::column) == Some(crate::layout::Column::Language)
-            && self.current_track().is_some_and(|track| track.is_editable_in(crate::layout::Column::Language))
+            && self.current_track().is_some_and(|track| crate::layout::Column::Language.is_editable_for(track))
     }
 
     /// Starts or continues the field. The caller has already asked the core what

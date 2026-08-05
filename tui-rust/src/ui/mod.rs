@@ -12,32 +12,19 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 use crate::layout::{BorderStyle, Layout};
 use crate::model::State;
 use crate::theme::Theme;
+
+pub use crate::app::Focus;
+pub(crate) use crate::layout::display_width;
 
 pub mod editor;
 pub mod encode;
 pub mod files;
 pub mod status;
 pub mod tracks;
-
-/// Where the keyboard is pointing. Which pane has focus changes what the arrow
-/// keys do, so it is part of the drawing input rather than something the panes
-/// each work out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Focus {
-    Files,
-    Tracks,
-    /// The properties pane. Not a peer of the other two: it describes whichever
-    /// track the table's cursor is on, so it is reached by stepping right out of
-    /// the table rather than by a jump key. `f` and `t` mean "go to that pane
-    /// instead", and this pane cannot be instead of the table -- leaving the
-    /// table would leave it describing nothing.
-    Properties,
-}
 
 /// Everything the renderer needs. Grouped into one struct so adding an input
 /// does not mean changing the signature of every pane.
@@ -239,15 +226,6 @@ pub fn fit(text: &str, width: usize) -> String {
     let shortened = elide_end(text, width);
     let length = display_width(&shortened);
     format!("{shortened}{}", " ".repeat(width.saturating_sub(length)))
-}
-
-/// How many terminal cells a string occupies.
-///
-/// Kept beside the fitting helpers so every renderer uses the same unit as
-/// ratatui: bytes locate text, graphemes keep it intact, and display cells lay it
-/// out. A CJK character is one Rust `char` but two terminal cells.
-pub(crate) fn display_width(text: &str) -> usize {
-    UnicodeWidthStr::width(text)
 }
 
 /// The longest whole-grapheme prefix no wider than `width` terminal cells.

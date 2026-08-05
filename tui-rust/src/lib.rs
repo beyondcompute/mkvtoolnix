@@ -7,6 +7,7 @@
 //! a test binary rather than a failing assertion.
 
 pub mod app;
+pub mod command;
 pub mod core;
 pub mod encoder;
 pub mod keys;

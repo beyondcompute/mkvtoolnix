@@ -847,17 +847,6 @@ impl Track {
         self.stream().is_some()
     }
 
-    /// Whether this row can be edited in that column.
-    ///
-    /// One function, because two places act on the answer and they must not
-    /// disagree: the cursor decides which cells it stops on, and the renderer
-    /// decides which cells wear the lane that says "you can act here". A cell
-    /// tinted but unreachable, or reachable but plain, is the same bug wearing
-    /// two faces.
-    pub fn is_editable_in(&self, column: crate::layout::Column) -> bool {
-        column.is_editable() && (self.is_stream() || column == crate::layout::Column::Copy)
-    }
-
     pub fn is_tags_row(&self) -> bool {
         matches!(self.kind.as_str(), "tags" | "global-tags")
     }

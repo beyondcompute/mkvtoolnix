@@ -16,8 +16,18 @@
 //! running an interactive program.
 
 use serde::Deserialize;
+use unicode_width::UnicodeWidthStr;
 
 use ratatui::layout::{Constraint, Direction, Layout as RatatuiLayout, Rect};
+
+/// How many terminal cells a string occupies.
+///
+/// Layout and drawing must measure in the same unit: bytes locate text,
+/// graphemes keep it intact, and display cells lay it out. A CJK character is
+/// one Rust `char` but two terminal cells.
+pub(crate) fn display_width(text: &str) -> usize {
+    UnicodeWidthStr::width(text)
+}
 
 /// Where the properties editor sits relative to the track table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -313,6 +323,15 @@ impl Column {
     pub fn is_editable(self) -> bool {
         matches!(self, Self::Copy | Self::Language | Self::Default | Self::Forced | Self::Enabled | Self::Name)
     }
+
+    /// Whether this kind of row can be edited in this column.
+    ///
+    /// The column owns this presentation rule so the protocol model does not
+    /// need to know that the TUI has columns. Both navigation and drawing ask
+    /// this one function, keeping reachability and the editable lane aligned.
+    pub fn is_editable_for(self, track: &crate::model::Track) -> bool {
+        self.is_editable() && (track.is_stream() || self == Self::Copy)
+    }
 }
 
 /// The columns that fit in `width`, in display order.
@@ -343,7 +362,7 @@ impl Layout {
 
         let mut columns = self.columns.clone();
 
-        columns.language = widest(|track| track.stream().map_or(0, |stream| crate::ui::display_width(stream.language())))
+        columns.language = widest(|track| track.stream().map_or(0, |stream| display_width(stream.language())))
             .clamp(MINIMUM_LANGUAGE, MAXIMUM_LANGUAGE);
         // Only the rows this table draws. Under the stacked treatment the tags
         // rows are a second table with columns of its own, so sizing this one
@@ -358,7 +377,7 @@ impl Layout {
             .tracks
             .iter()
             .filter(|track| in_the_table(track) && track.is_stream())
-            .map(|track| crate::ui::display_width(&track.kind_cell()).min(u16::MAX as usize) as u16)
+            .map(|track| display_width(&track.kind_cell()).min(u16::MAX as usize) as u16)
             .max()
             .unwrap_or(0)
             .clamp(3, self.columns.kind);
@@ -371,7 +390,7 @@ impl Layout {
         columns.detail = state
             .tracks
             .iter()
-            .map(|track| crate::ui::display_width(&state.detail_of(track)).min(u16::MAX as usize) as u16)
+            .map(|track| display_width(&state.detail_of(track)).min(u16::MAX as usize) as u16)
             .max()
             .unwrap_or(0)
             .min(self.columns.detail);
@@ -739,6 +758,20 @@ mod tests {
 
     fn area(width: u16, height: u16) -> Rect {
         Rect { x: 0, y: 0, width, height }
+    }
+
+    #[test]
+    fn editable_columns_are_a_property_of_the_tui_row() {
+        let stream: crate::model::Track =
+            serde_json::from_str(r#"{"id":"t0","type":"audio"}"#).expect("a stream");
+        let chapters: crate::model::Track =
+            serde_json::from_str(r#"{"id":"t1","type":"chapters"}"#).expect("chapters");
+
+        assert!(Column::Copy.is_editable_for(&stream));
+        assert!(Column::Copy.is_editable_for(&chapters), "every row has the copy bit");
+        assert!(Column::Name.is_editable_for(&stream));
+        assert!(!Column::Name.is_editable_for(&chapters), "chapters have no name to edit");
+        assert!(!Column::Kind.is_editable_for(&stream), "display columns remain inert");
     }
 
     #[test]

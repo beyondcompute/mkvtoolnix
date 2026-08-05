@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use crate::app;
+use crate::command::Request;
 use crate::core::client::{Client, CallError};
 use crate::model::{self, State};
 
@@ -61,7 +62,7 @@ pub fn apply(
     // doc/frontend-decoupling/transcoding.md.
     encoder: &mut Option<Client>,
     application: &mut app::App,
-    request: app::Request,
+    request: Request,
     reordering: &mut bool,
 ) {
     // Set by an arm that has something to say about what the core
@@ -70,7 +71,7 @@ pub fn apply(
     let mut note: Option<String> = None;
 
     let reply = match request {
-        app::Request::SetCopy { track, copy } => client
+        Request::SetCopy { track, copy } => client
             .call("merge.setCopy", json!({ "track": track, "copy": copy }))
             .map(|_| None),
 
@@ -81,14 +82,14 @@ pub fn apply(
         // One call, not one per track. Keeping or dropping every tags
         // row is one decision, and sending it as one call is what makes
         // it one thing to take back rather than twenty-five.
-        app::Request::SetCopyMany { tracks, copy } => client.call("merge.setCopy", json!({ "tracks": tracks, "copy": copy })).map(|_| None),
+        Request::SetCopyMany { tracks, copy } => client.call("merge.setCopy", json!({ "tracks": tracks, "copy": copy })).map(|_| None),
 
         // The reply carries the new state and what it declined to do.
         // `skipped` is read rather than predicted: which properties
         // apply to which track type is the core's to know, and a
         // front-end that decided for itself would be keeping a second
         // copy of the schema.
-        app::Request::SetTrack { tracks, property, value } => client
+        Request::SetTrack { tracks, property, value } => client
             .call("merge.setTrack", json!({ "tracks": tracks, "props": { &property: value } }))
             .map(|reply| {
                 note = refused(&reply, &property);
@@ -100,19 +101,19 @@ pub fn apply(
         // Answers with the stored value rather than a state -- a destination is
         // normalised on the way in -- so the state is refetched afterwards, the
         // way setCopy's is.
-        app::Request::SetGlobal { key, value } => client.call("merge.set", json!({ "key": key, "value": value })).map(|_| None),
+        Request::SetGlobal { key, value } => client.call("merge.set", json!({ "key": key, "value": value })).map(|_| None),
 
         // Both answer at once -- the mux runs on its own thread -- so the state
         // is refetched to pick up `muxing`, and the progress arrives as
         // notifications from then on.
-        app::Request::Mux => client.call("merge.run", json!({})).map(|_| None),
-        app::Request::Abort => client.call("merge.abort", json!({})).map(|_| None),
+        Request::Mux => client.call("merge.run", json!({})).map(|_| None),
+        Request::Abort => client.call("merge.abort", json!({})).map(|_| None),
 
         // Not to the core: this is the one request in the program that goes to
         // the other sidecar. The result becomes a file, and a file is something
         // the core already understands -- so the substitution afterwards is
         // ordinary `merge.addFiles`, and nothing here is a new merge concept.
-        app::Request::Encode { track, codec, bitrate } => {
+        Request::Encode { track, codec, bitrate } => {
             match encoder.as_mut().zip(encode_job(&application.state, &track)) {
                 None => {
                     note = Some("nothing here can be encoded".to_owned());
@@ -137,7 +138,7 @@ pub fn apply(
             }
         }
 
-        app::Request::AbortEncode => match encoder.as_mut() {
+        Request::AbortEncode => match encoder.as_mut() {
             Some(encoder) => encoder.call("encode.abort", json!({})).map(|_| None),
             None => Ok(None),
         },
@@ -145,7 +146,7 @@ pub fn apply(
         // Asked before the box opens, because what the box offers depends on
         // the answer: a sensible bitrate is a multiple of the channel count,
         // and nothing on this side knows how many there are.
-        app::Request::ProbeSource { track } => {
+        Request::ProbeSource { track } => {
             let about = encoder.as_mut().zip(encode_job(&application.state, &track)).and_then(|(encoder, (source, id, _))| {
                 encoder.call("encode.source", json!({ "source": source, "track": id })).ok()
             });
@@ -164,15 +165,15 @@ pub fn apply(
             Ok(None)
         }
 
-        app::Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
-        app::Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
+        Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
+        Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
 
         // A drag crosses one row at a time -- that is what makes the row
         // move under the pointer -- so it is several calls by necessity.
         // `continues` is what makes it one thing to undo: the core sees
         // three identical calls and cannot tell a gesture from three
         // keypresses, and the pointer is the only thing that can.
-        app::Request::MoveTracks { tracks, up } => client
+        Request::MoveTracks { tracks, up } => client
             .call(
                 "merge.moveTracks",
                 json!({
