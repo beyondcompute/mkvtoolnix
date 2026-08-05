@@ -46,9 +46,9 @@ pub struct View<'a> {
     pub layout: &'a Layout,
     pub theme: &'a Theme,
     pub focus: Focus,
-    /// Index into `state.tracks`, not a track id: the cursor is a position in a
-    /// list, and the caller is responsible for keeping it valid across a
-    /// refresh.
+    /// Index into [`crate::app::rows_of`], not `state.tracks`: synthetic and
+    /// rearranged rows make those two numbering schemes differ. The caller is
+    /// responsible for keeping it valid across a refresh.
     pub row_cursor: usize,
     pub file_cursor: usize,
     /// First row of each list to draw. Computed by the caller, like every other

@@ -169,8 +169,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // Last, over the rows: it is a list of what the next keystroke chooses
     // between, so it has to be readable even where a row would be.
     if view.mode.choosing().is_some() {
-        let row = area.y + view.layout.tracks_header.height() + 1 + (view.row_cursor.saturating_sub(offset)) as u16;
-        super::language_hints(frame, area, view, row);
+        if let Some(row) = super::cursor_screen_row(body, header_height, view.row_cursor, offset) {
+            super::language_hints(frame, area, view, row);
+        }
     }
 }
 

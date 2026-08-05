@@ -481,6 +481,24 @@ pub(crate) fn hint_placement(below: usize, above: usize, wanted: usize) -> (usiz
     (wanted.min(if downwards { below } else { above }), downwards)
 }
 
+/// The first match to show in a window of `shown` rows. The chosen match must
+/// stay in that window: moving the highlight to an entry the popup has clipped
+/// makes Enter commit an answer the screen no longer shows.
+fn match_window(at: usize, total: usize, shown: usize) -> usize {
+    at.saturating_sub(shown.saturating_sub(1))
+        .min(total.saturating_sub(shown))
+}
+
+/// The screen row occupied by the table cursor, if it is in the visible
+/// viewport. Derived from the already-inset body so bordered and borderless
+/// layouts use the same arithmetic.
+pub(super) fn cursor_screen_row(body: Rect, header: u16, cursor: usize, offset: usize) -> Option<u16> {
+    let visible = cursor.checked_sub(offset)?;
+    let rows = body.height.saturating_sub(header) as usize;
+
+    (visible < rows).then(|| body.y + header + visible as u16)
+}
+
 pub(super) fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u16) {
     let Some(field) = view.mode.choosing() else { return };
     let body = inner(view.layout, area);
@@ -493,10 +511,12 @@ pub(super) fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u1
     const WIDTH: u16 = 28;
     const MOST: usize = 6;
 
-    let left = (body.x + crate::layout::starts_of(&shown)[index]).min(body.x + body.width.saturating_sub(WIDTH));
+    let width = WIDTH.min(body.width);
 
-    let below = (area.y + area.height).saturating_sub(row + 2) as usize;
-    let above = row.saturating_sub(area.y + 1) as usize;
+    let left = (body.x + crate::layout::starts_of(&shown)[index]).min(body.x + body.width.saturating_sub(width));
+
+    let below = (body.y + body.height).saturating_sub(row + 1) as usize;
+    let above = row.saturating_sub(body.y) as usize;
 
     let (rows, downwards) = hint_placement(below, above, field.matches().len().min(MOST));
 
@@ -504,9 +524,11 @@ pub(super) fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u1
         return;
     }
 
-    for (offset, entry) in field.matches().iter().take(rows).enumerate() {
+    let from = match_window(field.at(), field.matches().len(), rows);
+    for (index, entry) in field.matches().iter().enumerate().skip(from).take(rows) {
+        let offset = index - from;
         let y = if downwards { row + 1 + offset as u16 } else { row - (rows - offset) as u16 };
-        let chosen = offset == field.at();
+        let chosen = index == field.at();
 
         // What enter would take wears the colour of the cell being typed into,
         // so the answer and the question are marked the same way. The rest sit
@@ -518,13 +540,8 @@ pub(super) fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u1
             view.theme.editable_cell(CursorState::None)
         };
 
-        let text = fit(&format!(" {:<5} {}", entry.tag, entry.name), WIDTH as usize);
-        for (column, character) in text.chars().enumerate() {
-            let x = left + column as u16;
-            if x < area.x + area.width {
-                frame.buffer_mut()[(x, y)].set_symbol(&character.to_string()).set_style(style);
-            }
-        }
+        let text = fit(&format!(" {:<5} {}", entry.tag, entry.name), width as usize);
+        frame.buffer_mut().set_stringn(left, y, text, width as usize, style);
     }
 }
 
@@ -697,4 +714,47 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         _ => None,
     };
     super::overflow_marks(frame, view.layout, view.theme, focused, area, rule_row, offset, rows, total);
+
+    // The selector belongs to the language cell in every tags arrangement.
+    // Keeping this only in the stacked renderer made --tags=rows and --tags=sub
+    // accept typed languages while drawing no matches at all.
+    if view.mode.choosing().is_some() {
+        if let Some(row) = cursor_screen_row(body, view.layout.tracks_header.height(), view.row_cursor, offset) {
+            language_hints(frame, area, view, row);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+    use ratatui::layout::Rect;
+
+    use super::{cursor_screen_row, match_window};
+
+    proptest! {
+        /// Whatever size the popup and vocabulary take, the choice Enter would
+        /// commit is one of the rows on screen.
+        #[test]
+        fn the_match_window_always_contains_the_choice(
+            (total, at, shown) in (1usize..200).prop_flat_map(|total| {
+                (Just(total), 0..total, 1..=total)
+            }),
+        ) {
+            let from = match_window(at, total, shown);
+
+            prop_assert!(from <= at);
+            prop_assert!(at < from + shown);
+            prop_assert!(from + shown <= total);
+        }
+    }
+
+    #[test]
+    fn the_cursor_row_is_measured_from_the_inset_body() {
+        let body = Rect { x: 4, y: 7, width: 40, height: 8 };
+
+        assert_eq!(cursor_screen_row(body, 1, 12, 10), Some(10));
+        assert_eq!(cursor_screen_row(body, 1, 9, 10), None, "above the viewport");
+        assert_eq!(cursor_screen_row(body, 1, 17, 10), None, "below the viewport");
+    }
 }

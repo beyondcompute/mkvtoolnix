@@ -204,6 +204,12 @@ fn render_view_full(
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
 
     let theme = Theme::dark();
+    let selected = crate::app::rows_of(state, layout.tags)
+        .get(row_cursor)
+        .and_then(|row| row.track())
+        .and_then(|at| state.track(at))
+        .map(|track| vec![track.id.clone()])
+        .unwrap_or_default();
     let view = View {
         state,
         layout,
@@ -222,7 +228,7 @@ fn render_view_full(
         dragging,
         elapsed_ms: 0,
         cell,
-        selected: state.tracks.get(row_cursor).map(|t| vec![t.id.clone()]).unwrap_or_default(),
+        selected,
         message: None,
         // Derived from the keymap rather than written out. A hardcoded list had
         // already drifted -- it still advertised alt+arrow for reordering after
@@ -248,7 +254,12 @@ fn render_view_full(
 pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::Mode) -> String {
     let theme = Theme::of(mode);
     let pane = layout.editor_width.saturating_sub(2).max(20);
-    let mut out = vec![render_to_text(state, layout, width, 6 + state.tracks.len() as u16)];
+    let mut out = vec![render_to_text(
+        state,
+        layout,
+        width,
+        6 + crate::app::rows_of(state, layout.tags).len() as u16,
+    )];
 
     for (index, track) in state.tracks.iter().enumerate() {
         let heading = format!("── {index}: {} ", state.describe_track(track));
@@ -272,13 +283,13 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
 /// Renders through the ordinary path with a different `Layout` each time, so
 /// what it prints is what the application would show -- and so that trying a
 /// design costs a knob rather than a branch in the renderer.
-pub fn gallery(state: &State, width: u16, height: u16, cursor: usize) -> String {
+pub fn gallery(state: &State, width: u16, height: u16, track: usize) -> String {
     use crate::layout::TagsTreatment;
 
     let census = state.census();
     let mut out = vec![format!(
-        "{} tracks, {} chapters, {} attachments and {} tags rows, at {width}x{height}. Cursor on row {cursor}.",
-        census.streams, census.chapters, census.attachments, census.tags
+        "{} tracks, {} chapters, {} attachments and {} tags rows, at {width}x{height}. Cursor on track {track}.",
+        census.streams, census.chapters, census.attachments, census.tags,
     )];
 
     for (treatment, what) in [
@@ -287,6 +298,9 @@ pub fn gallery(state: &State, width: u16, height: u16, cursor: usize) -> String 
         (TagsTreatment::Stacked, "stacked — a second table under the list, all the tags together"),
     ] {
         let layout = Layout { tags: treatment, ..Layout::default() };
+        // Compare the same object, not the same row number. Each treatment
+        // deliberately places that object on a different row.
+        let cursor = row_for_track(state, track, &layout).unwrap_or(0);
         out.push(format!("\n════ {treatment:?}: {what} ════\n"));
         // Scrolled to keep the cursor in view, the way the application would.
         // Rendering every variant from row zero would show the top of the list
@@ -301,6 +315,16 @@ pub fn gallery(state: &State, width: u16, height: u16, cursor: usize) -> String 
     }
 
     out.join("\n")
+}
+
+/// The displayed row occupied by one entry of `state.tracks` in a particular
+/// arrangement. Diagnostics accept a track number because that is stable and
+/// meaningful to their caller; renderers accept a row because that is what
+/// they draw.
+pub fn row_for_track(state: &State, track: usize, layout: &Layout) -> Option<usize> {
+    crate::app::rows_of(state, layout.tags)
+        .iter()
+        .position(|row| row.track() == Some(crate::model::TrackIndex(track)))
 }
 
 /// A state with enough shape to judge a layout by: a file with an appended one,
@@ -387,7 +411,7 @@ mod tests {
         // from the state rather than written down, so growing the sample does
         // not silently turn this into a test of something else.
         let rows = 6usize;
-        let total = state.tracks.len();
+        let total = crate::app::rows_of(&state, layout.tags).len();
         assert!(total > rows, "the sample needs more tracks than the pane shows");
         let last = total - rows;
 
@@ -699,10 +723,37 @@ mod tests {
     /// arrangement belongs -- the same confusion the pane had, for the same
     /// reason: both are `usize`.
     fn row_of(state: &State, track: usize, layout: &Layout) -> usize {
-        crate::app::rows_of(state, layout.tags)
-            .iter()
-            .position(|row| row.track() == Some(crate::model::TrackIndex(track)))
-            .expect("the track is on some row")
+        row_for_track(state, track, layout).expect("the track is on some row")
+    }
+
+    #[test]
+    fn every_tags_arrangement_draws_the_chosen_language_match() {
+        let state = sample_state();
+        let matches: Vec<crate::model::Language> = (0..10)
+            .map(|index| crate::model::Language {
+                tag: format!("q{index}"),
+                name: format!("Choice {index}"),
+                common: false,
+            })
+            .collect();
+        let mut typing = crate::app::Typing::default();
+        assert!(typing.accept(String::new(), matches));
+        for _ in 0..7 {
+            typing.step(true);
+        }
+        assert_eq!(typing.chosen().map(|choice| choice.tag.as_str()), Some("q7"));
+
+        for treatment in [TagsTreatment::Rows, TagsTreatment::Sub, TagsTreatment::Stacked] {
+            let layout = Layout { tags: treatment, ..Layout::default() };
+            let cursor = row_of(&state, 2, &layout);
+            let buffer = render_typing(&state, &layout, 110, 30, cursor, &typing);
+            let text: String = (0..buffer.area.height)
+                .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+
+            assert!(text.contains("q7"), "{treatment:?} hid the selected match");
+        }
     }
 
     #[test]
@@ -1019,7 +1070,7 @@ mod tests {
         let layout = Layout::default();
         let theme = Theme::dark();
 
-        let total = state.tracks.len();
+        let total = crate::app::rows_of(&state, layout.tags).len();
         let buffer = render_scrolled(&state, &layout, 100, 18, total - 1, total - 6);
 
         let cells_of = |symbol: &str| -> Vec<ratatui::style::Style> {
