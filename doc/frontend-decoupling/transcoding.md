@@ -93,6 +93,39 @@ like this.
   same question that `interrupting-a-mux.md` had to answer for muxing -- worth
   answering before building, not after.
 
+## What it looks like from the front
+
+Decided, and worth writing down because it is what the workflow is for.
+
+**Initiated on a track, confirmed with options, then it goes.** Nothing blocks:
+the mux already runs in the background and this is the same arrangement.
+
+**If it fails, it failed.** Nothing changes -- the original track is still
+ticked, still the one that will be muxed -- and the error is shown rather than
+swallowed. That is the whole error handling, and it is enough because the
+front-end changes nothing until the encoder says it worked.
+
+**The result is a file, and joins the Files pane as one.** It is a file; there is
+nowhere else it could honestly go, and `merge.addFiles` puts it there for free.
+
+**Its track lands after the original, and the original is unticked.** Both stay
+listed. That is how you compare them, and how you change your mind.
+
+**Its size is visible**, which is usually the reason for doing this at all. A
+file from ffmpeg carries no statistics tags, so per-track sizes need a scan --
+`merge.measure` already does exactly that, and already reports itself in the
+state.
+
+**And the table says where it came from.** Some mark -- an arrow -- on the
+derived track, pointing at the one it was made from.
+
+That last one has nowhere to live in mkvtoolnix: a configuration has no notion
+of one track being derived from another, and inventing a field for it would be
+inventing a merge concept. So it is the front-end's, for the session only, as a
+map from produced track id to source track id -- dropped when the configuration
+is rebuilt, since `merge.open` and `merge.new` mint new ids for everything and a
+remembered pairing would then point at strangers.
+
 ## Defaults come almost free
 
 Identification already reports what the source is, and it is in the state now:
