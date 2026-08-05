@@ -40,6 +40,17 @@ if ARGV.include?("-encoders")
   exit 0
 end
 
+# A probe, not an encode. The sidecar asks this synchronously to learn a
+# duration before it starts the worker. Replaying a scripted 30-second encode
+# here made every abort test spend 30 seconds before there was anything to
+# abort, while still passing eventually.
+unless ARGV.include?("-progress")
+  if ARGV[-2] == "-i"
+    warn "  Duration: 00:02:00.00, start: 0.000000, bitrate: 0 kb/s"
+  end
+  exit ARGV[-2] == "-i" ? 1 : 0
+end
+
 script = ENV["MTX_FAKE_FFMPEG"]
 
 if !script || !File.exist?(script)

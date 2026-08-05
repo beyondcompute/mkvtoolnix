@@ -10,7 +10,7 @@
 //! `tests/against_encoder.rs` drives these functions against the real core, the
 //! real sidecar and real ffmpeg.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
@@ -457,18 +457,50 @@ fn is_noise(line: &str) -> bool {
 ///
 /// Beside the source, named after it. `.mka` because the result is one audio
 /// track in a Matroska container, which is what the substitution then adds as
-/// an ordinary file.
+/// an ordinary file. Repeated encodes get a numbered name instead of replacing
+/// an earlier result that may already be part of the configuration.
 pub fn encode_job(state: &State, id: &str) -> Option<(String, u64, String)> {
     let track = state.tracks.iter().find(|track| track.id == id)?;
     let number = track.track_id()?;
     let file = state.files.iter().find(|file| Some(file.id.as_str()) == track.file.as_deref())?;
 
     let source = PathBuf::from(&file.file_name);
-    let stem = source.file_stem()?.to_string_lossy().into_owned();
     let language = track.stream().map(|stream| stream.language().to_owned()).unwrap_or_default();
     let language = if language.is_empty() { "und".to_owned() } else { language };
 
-    let output = source.with_file_name(format!("{stem}.{language}.{number}.mka"));
+    let output = available_encoded_path(&source, &language, number)?;
 
     Some((file.file_name.clone(), number, output.to_string_lossy().into_owned()))
+}
+
+fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<PathBuf> {
+    let stem = source.file_stem()?.to_string_lossy();
+    let base = format!("{stem}.{language}.{number}");
+    let output = (1u64..)
+        .map(|sequence| {
+            let name = if sequence == 1 { format!("{base}.mka") } else { format!("{base}.{sequence}.mka") };
+            source.with_file_name(name)
+        })
+        .find(|candidate| !candidate.exists())?;
+
+    Some(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::available_encoded_path;
+
+    #[test]
+    fn repeated_encodes_choose_a_new_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("Show.mkv");
+        let first = available_encoded_path(&source, "eng", 1).unwrap();
+        assert_eq!(first.file_name().unwrap(), "Show.eng.1.mka");
+
+        std::fs::write(&first, "an earlier successful encode").unwrap();
+        let second = available_encoded_path(&source, "eng", 1).unwrap();
+
+        assert_eq!(second.file_name().unwrap(), "Show.eng.1.2.mka");
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "an earlier successful encode");
+    }
 }

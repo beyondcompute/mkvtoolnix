@@ -132,7 +132,7 @@ enum Reply {
 
 pub struct Client {
     child: Child,
-    stdin: BufWriter<ChildStdin>,
+    stdin: Option<BufWriter<ChildStdin>>,
     replies: Receiver<Reply>,
     notifications: Receiver<Notification>,
     /// Replies that arrived while waiting for a different id. This cannot
@@ -198,7 +198,7 @@ impl Client {
 
         Ok(Self {
             child,
-            stdin: BufWriter::new(stdin),
+            stdin: Some(BufWriter::new(stdin)),
             replies,
             notifications,
             stashed: HashMap::new(),
@@ -215,7 +215,8 @@ impl Client {
         let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
 
-        write_frame(&mut self.stdin, &body).map_err(|e| CallError::Io(e.to_string()))?;
+        let stdin = self.stdin.as_mut().ok_or_else(|| CallError::Disconnected("the server input is closed".into()))?;
+        write_frame(stdin, &body).map_err(|e| CallError::Io(e.to_string()))?;
 
         if let Some(outcome) = self.stashed.remove(&id) {
             return outcome.map_err(CallError::Rpc);
@@ -245,7 +246,8 @@ impl Client {
     pub fn notify(&mut self, method: &str, params: Value) -> Result<(), CallError> {
         let request = json!({ "jsonrpc": "2.0", "method": method, "params": params });
         let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
-        write_frame(&mut self.stdin, &body).map_err(|e| CallError::Io(e.to_string()))
+        let stdin = self.stdin.as_mut().ok_or_else(|| CallError::Disconnected("the server input is closed".into()))?;
+        write_frame(stdin, &body).map_err(|e| CallError::Io(e.to_string()))
     }
 
     /// Whatever the server has volunteered since this was last called.
@@ -268,11 +270,25 @@ impl Client {
         let _ = self.call("core.shutdown", json!({}));
         // Closing stdin ends the server's read loop even if the request did not
         // land, and the wait keeps a zombie out of the process table.
-        let _ = self.stdin.flush();
-        if let Some(stdin) = self.child.stdin.take() {
+        if let Some(mut stdin) = self.stdin.take() {
+            let _ = stdin.flush();
             drop(stdin);
         }
-        let _ = self.child.wait();
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                _ => {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -280,6 +296,7 @@ impl Drop for Client {
     fn drop(&mut self) {
         // A dropped client must not leave a child behind, however it was
         // dropped -- including by a panic unwinding past it.
+        drop(self.stdin.take());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

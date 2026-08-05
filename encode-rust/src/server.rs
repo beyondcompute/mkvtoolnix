@@ -6,6 +6,7 @@
 //! redirecting `g_mm_stdio` to stderr, and for the same reason.
 
 use std::io::{BufReader, Write};
+use std::fs::OpenOptions;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -56,6 +57,34 @@ struct State {
     /// Killed here instead. That closes its stdout, which ends the reader
     /// immediately, and the thread goes on to tidy up.
     child: Mutex<Option<std::process::Child>>,
+    /// Kept so shutdown can wait until the child has been reaped and its
+    /// reserved output has either become complete or been removed.
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl State {
+    fn request_stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+
+        if let Ok(mut held) = self.child.lock() {
+            if let Some(child) = held.as_mut() {
+                let _ = child.kill();
+            }
+        }
+    }
+
+    fn join_worker(&self) {
+        let worker = self.worker.lock().ok().and_then(|mut held| held.take());
+        if let Some(worker) = worker {
+            let _ = worker.join();
+        }
+    }
+
+    fn reap_finished_worker(&self) {
+        if !self.encoding.load(Ordering::SeqCst) {
+            self.join_worker();
+        }
+    }
 }
 
 pub fn serve() {
@@ -86,10 +115,14 @@ pub fn serve() {
         }
 
         if method == "core.shutdown" {
-            state.stopping.store(true, Ordering::SeqCst);
             break;
         }
     }
+
+    // Also covers EOF: killing the sidecar or closing its stdin must not orphan
+    // ffmpeg. The worker owns cleanup, so stop it and wait for that cleanup.
+    state.request_stop();
+    state.join_worker();
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {
@@ -109,7 +142,10 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
             "capabilities": ["encode", "passthrough", "notifications"],
         })),
 
-        "core.shutdown" => Ok(json!({ "stopping": true })),
+        "core.shutdown" => {
+            state.request_stop();
+            Ok(json!({ "stopping": true }))
+        }
 
         // Whether this machine can do anything at all, asked before offering to.
         // A front-end should be able to say "install ffmpeg" rather than fail at
@@ -196,13 +232,7 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
                 return Err((-32011, "nothing is running".to_owned()));
             }
 
-            state.stopping.store(true, Ordering::SeqCst);
-
-            if let Ok(mut held) = state.child.lock() {
-                if let Some(child) = held.as_mut() {
-                    let _ = child.kill();
-                }
-            }
+            state.request_stop();
 
             Ok(json!({ "stopping": true }))
         }
@@ -225,12 +255,29 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         return Err((-32602, "encode.run needs a source and an output".to_owned()));
     }
 
+    // Reap the previous completed worker before its slot is reused.
+    state.reap_finished_worker();
+
     // Test and set, so that two calls in a row cannot both start one. Asking
     // first and setting afterwards leaves room between the two.
     if state.encoding.swap(true, Ordering::SeqCst) {
         return Err((-32012, "an encode is already running".to_owned()));
     }
     state.stopping.store(false, Ordering::SeqCst);
+
+    // `create_new` is the ownership boundary. ffmpeg may overwrite this empty
+    // reservation with `-y`, and failure/abort may delete it, because it cannot
+    // have existed before this request. A caller-selected or raced-in file is
+    // never silently replaced and never mistaken for ours during cleanup.
+    if let Err(error) = OpenOptions::new().write(true).create_new(true).open(target) {
+        state.encoding.store(false, Ordering::SeqCst);
+        let message = if error.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("the output already exists: {target}")
+        } else {
+            format!("the output could not be reserved: {error}")
+        };
+        return Err((-32013, message));
+    }
 
     let codec = params.get("codec").and_then(Value::as_str).map(str::to_owned);
 
@@ -255,18 +302,20 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
 
     let arguments = job.arguments();
     let output = Arc::clone(output);
-    let state = Arc::clone(state);
+    let worker_state = Arc::clone(state);
 
-    std::thread::spawn(move || {
-        let outcome = run(&found, &job, &output, &state);
+    let worker = std::thread::spawn(move || {
+        let outcome = run(&found, &job, &output, &worker_state);
 
-        state.encoding.store(false, Ordering::SeqCst);
+        worker_state.encoding.store(false, Ordering::SeqCst);
 
         // Last, and always. A front-end that never hears this shows a bar for
         // ever -- which is why `encode.state` exists as well, so a lost
         // notification is a missed refresh rather than a stuck screen.
         output.notify("encode.finished", outcome);
     });
+
+    *state.worker.lock().unwrap_or_else(|error| error.into_inner()) = Some(worker);
 
     Ok(json!({ "started": true, "arguments": arguments }))
 }
@@ -276,7 +325,10 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
 
     let mut running = match Running::start(found, job) {
         Ok(running) => running,
-        Err(error) => return json!({ "status": "failed", "error": error.to_string() }),
+        Err(error) => {
+            let _ = std::fs::remove_file(&job.output);
+            return json!({ "status": "failed", "error": error.to_string() });
+        }
     };
 
     let stdout = running.child.stdout.take();
@@ -286,6 +338,14 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
     // waited on -- a child nobody waits for is a zombie.
     if let Ok(mut held) = state.child.lock() {
         *held = Some(running.child);
+
+        // Abort or shutdown may have won the race between marking the job as
+        // active and registering its child. Honour it before reading a byte.
+        if state.stopping.load(Ordering::SeqCst) {
+            if let Some(child) = held.as_mut() {
+                let _ = child.kill();
+            }
+        }
     }
 
     // stderr on a thread of its own: ffmpeg writes its diagnostics there, and a
@@ -329,6 +389,7 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
         // finished file's name is litter that looks like a result. The same
         // answer the core reached for an interrupted mux.
         let _ = std::fs::remove_file(&job.output);
+        let _ = complaints.join();
 
         return json!({ "status": "aborted" });
     }
@@ -360,6 +421,9 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
             })
         }
 
-        Err(error) => json!({ "status": "failed", "error": error.to_string() }),
+        Err(error) => {
+            let _ = std::fs::remove_file(&job.output);
+            json!({ "status": "failed", "error": error.to_string() })
+        }
     }
 }

@@ -344,6 +344,66 @@ fn a_failure_after_the_output_exists_still_leaves_nothing() {
 }
 
 #[test]
+fn a_preexisting_output_is_refused_and_preserved() {
+    let directory = scratch("existing-output");
+    let mut sidecar = Sidecar::faked(&directory, "write\nexit 0\n");
+    let output = directory.join("important.mka");
+    std::fs::write(&output, "keep this").expect("an existing output");
+
+    let refused = sidecar.call(
+        "encode.run",
+        json!({
+            "source": directory.join("source.mka").to_string_lossy(),
+            "track": 0,
+            "output": output.to_string_lossy(),
+            "codec": "libopus",
+        }),
+    );
+
+    assert_eq!(refused["error"]["code"], -32013, "{refused}");
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "keep this");
+    assert_eq!(sidecar.call("encode.state", json!({}))["result"]["encoding"], false);
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn shutdown_stops_the_child_and_cleans_its_output() {
+    let directory = scratch("shutdown");
+    let mut sidecar = Sidecar::faked(&directory, "write\nprogress 1000000\nsleep 30\nexit 0\n");
+    let output = directory.join("shutdown.mka");
+
+    sidecar.call(
+        "encode.run",
+        json!({
+            "source": directory.join("source.mka").to_string_lossy(),
+            "track": 0,
+            "output": output.to_string_lossy(),
+            "codec": "libopus",
+        }),
+    );
+    sidecar.wait_for("encode.progress");
+    assert!(output.exists(), "the fixture should have written a partial output");
+
+    let began = std::time::Instant::now();
+    let stopped = sidecar.call("core.shutdown", json!({}));
+    assert_eq!(stopped["result"]["stopping"], true, "{stopped}");
+
+    let deadline = began + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if sidecar.child.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    assert!(sidecar.child.try_wait().ok().flatten().is_some(), "the sidecar did not stop promptly");
+    assert!(!output.exists(), "shutdown left the partial output behind");
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
 fn the_encoder_list_comes_from_the_build() {
     let mut sidecar = Sidecar::start();
 

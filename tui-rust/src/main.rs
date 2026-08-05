@@ -869,9 +869,14 @@ fn interactive(
     };
 
     release_unambiguous_keys();
-    disable_raw_mode().map_err(|e| e.to_string())?;
-    crossterm::execute!(terminal.backend_mut(), DisableMouseCapture, LeaveAlternateScreen).map_err(|e| e.to_string())?;
+    let cleanup = disable_raw_mode()
+        .map_err(|e| e.to_string())
+        .and_then(|_| crossterm::execute!(terminal.backend_mut(), DisableMouseCapture, LeaveAlternateScreen).map_err(|e| e.to_string()));
+
+    if let Some(encoder) = encoder.as_mut() {
+        encoder.shutdown();
+    }
     client.shutdown();
 
-    outcome
+    outcome.and(cleanup)
 }
