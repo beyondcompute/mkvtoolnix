@@ -560,7 +560,14 @@ fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool 
                 application.message = Some(match note.params["status"].as_str().unwrap_or("failed") {
                     "ok" => "muxing finished".to_owned(),
                     "warnings" => format!("muxing finished with {} warnings", note.params["warnings"].as_i64().unwrap_or(0)),
-                    "aborted" => "muxing stopped".to_owned(),
+                    // Named, because a stopped mux can leave a short file at
+                    // the destination with an ordinary name -- mkvmerge
+                    // sanitises what it wrote, so it plays, which makes it look
+                    // finished. Running again overwrites it.
+                    "aborted" => match application.state.global.destination.rsplit('/').next() {
+                        Some(name) if !name.is_empty() => format!("muxing stopped — {name} is incomplete"),
+                        _ => "muxing stopped".to_owned(),
+                    },
                     _ => format!(
                         "muxing failed: {}",
                         note.params["error"].as_str().unwrap_or("mkvmerge reported an error")

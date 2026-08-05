@@ -1,6 +1,11 @@
 #include "common/common_pch.h"
 
 #include <QProcess>
+
+#if !defined(SYS_WINDOWS)
+# include <csignal>
+# include <sys/types.h>
+#endif
 #include <QTemporaryFile>
 #include <QRegularExpression>
 
@@ -139,8 +144,28 @@ runMux(Merge::MuxConfig const &config,
 
   while (true) {
     if (callbacks.stopping && callbacks.stopping()) {
-      process.kill();
+      // SIGINT, not kill. mkvmerge handles it (output_control.cpp:255) by
+      // sanitising what it has written: the cues are rendered, the duration is
+      // filled in with the largest timestamp seen, and the EBML head is
+      // updated. What is left at the destination is a short file that plays.
+      //
+      // SIGKILL runs no handler, so what it leaves is a truncated file that
+      // looks finished -- and SIGTERM is no better here, since mkvmerge does
+      // not handle that one.
+      //
+      // Escalated if it does not go: the handler itself warns that it may hang,
+      // and a stop that does not stop is worse than an unsanitised file.
       aborted = true;
+
+#if defined(SYS_WINDOWS)
+      process.kill();
+#else
+      ::kill(static_cast<pid_t>(process.processId()), SIGINT);
+
+      if (!process.waitForFinished(10'000))
+        process.kill();
+#endif
+
       break;
     }
 

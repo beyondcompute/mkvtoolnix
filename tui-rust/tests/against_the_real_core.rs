@@ -165,6 +165,22 @@ fn a_mux_can_be_stopped_while_it_runs() {
 
         client.call("merge.run", json!({})).expect("the mux should start");
 
+        // Waited until it has actually written something. Aborting the instant
+        // it starts catches mkvmerge before it has opened the output, and its
+        // handler bails out when there is no file yet -- so the stop is real
+        // but there is nothing to inspect, and an assertion about the leftovers
+        // would be asserting about a race.
+        let mut seen = Vec::new();
+        for _ in 0..300 {
+            seen.extend(client.take_notifications());
+
+            if seen.iter().any(|note| note.method == "merge.progress" || note.method == "merge.finished") {
+                break;
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
         // Asked, not slept on: the state is what says one is running.
         let running = client.call("merge.state", json!({})).unwrap()["muxing"].as_bool();
         if running != Some(true) {
@@ -176,7 +192,7 @@ fn a_mux_can_be_stopped_while_it_runs() {
 
         client.call("merge.abort", json!({})).expect("abort should be accepted");
 
-        let mut notes = Vec::new();
+        let mut notes = seen;
         for _ in 0..300 {
             notes.extend(client.take_notifications());
 
@@ -200,6 +216,30 @@ fn a_mux_can_be_stopped_while_it_runs() {
             Some(false),
             "nothing should be left running"
         );
+
+        // And what it leaves behind is a file, not a stump. mkvmerge handles
+        // SIGINT by sanitising what it has written -- rendering the cues,
+        // filling in the duration, updating the EBML head -- so a stopped mux
+        // produces a short file that plays. SIGKILL runs no handler, and would
+        // leave something that looks finished and is not.
+        // Whether anything is left depends on how far it had got: stopped
+        // before the output is opened, there is no file at all, which is the
+        // better outcome and not one to insist on either way. What matters is
+        // that anything left behind is a file rather than a stump -- mkvmerge
+        // handles SIGINT by sanitising what it has written, rendering the cues
+        // and filling in the duration, so a stopped mux leaves something that
+        // plays. SIGKILL runs no handler and would leave something that looks
+        // finished and is not.
+        if status == Some("aborted") && std::fs::metadata(&destination).is_ok_and(|meta| meta.len() > 0) {
+            let identified = client
+                .call("identify.file", json!({ "path": destination.to_str().unwrap() }))
+                .expect("what a stopped mux leaves should still identify as Matroska");
+
+            assert!(
+                identified["tracks"].as_array().is_some_and(|tracks| !tracks.is_empty()),
+                "and should have the track in it: {identified}"
+            );
+        }
     });
 }
 
