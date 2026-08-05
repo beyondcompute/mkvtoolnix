@@ -1,6 +1,13 @@
 #include "common/common_pch.h"
 
-#include <sys/stat.h>
+#if defined(SYS_WINDOWS)
+# include <windows.h>
+#else
+# include <sys/stat.h>
+#endif
+
+#include <QDateTime>
+#include <QFileInfo>
 
 #include "common/mm_file_io.h"
 #include "common/mm_io_x.h"
@@ -80,6 +87,27 @@ measureExtent(QString const &fileName) {
 
   auto path = to_utf8(fileName);
 
+#if defined(SYS_WINDOWS)
+  // QFileInfo keeps the path as UTF-16 on Windows. The narrow `stat` interface
+  // would both lose names outside the active code page and, with mingw-w64,
+  // provide no st_blocks member at all.
+  QFileInfo details{fileName};
+  if (!details.exists() || !details.isFile())
+    return extent;
+
+  extent.onDisk   = static_cast<uint64_t>(details.size());
+  extent.modified = details.lastModified().toSecsSinceEpoch();
+
+  // The compressed size is the number of bytes allocated for ordinary,
+  // compressed and sparse files alike. INVALID_FILE_SIZE can also be a valid
+  // low word, so GetLastError is the discriminator documented for this API.
+  DWORD high{};
+  SetLastError(NO_ERROR);
+  auto low = GetCompressedFileSizeW(reinterpret_cast<wchar_t const *>(fileName.utf16()), &high);
+  if ((low != INVALID_FILE_SIZE) || (GetLastError() == NO_ERROR))
+    extent.allocated = (static_cast<uint64_t>(high) << 32) | low;
+
+#else
   // The filesystem's two numbers. st_blocks is in 512-byte units by
   // definition, whatever the filesystem's own block size is.
   struct stat details {};
@@ -89,6 +117,7 @@ measureExtent(QString const &fileName) {
   extent.onDisk    = static_cast<uint64_t>(details.st_size);
   extent.allocated = static_cast<uint64_t>(details.st_blocks) * 512;
   extent.modified  = static_cast<int64_t>(details.st_mtime);
+#endif
 
   // And what the container claims. Anything unreadable, unrecognisable or
   // malformed simply leaves `declared` unset: this reports what is known, and
