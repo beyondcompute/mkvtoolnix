@@ -326,6 +326,11 @@ impl Encoders {
 pub struct Encoder {
     pub name: Option<String>,
     pub description: String,
+    /// Whether the sidecar puts this on its shortlist. ffmpeg lists eighty-odd
+    /// audio encoders and most of them are formats nobody chooses on purpose;
+    /// which ones are worth showing first is a judgement, and it is made once,
+    /// in the sidecar, so that every front-end makes it the same way.
+    pub common: bool,
 }
 
 /// Which field of the box the keys are going to.
@@ -346,7 +351,11 @@ pub struct Encode {
     track: String,
     /// What the box is titled with: the track, as the table shows it.
     subject: String,
-    choices: Vec<Encoder>,
+    /// Every encoder, always. The list on screen is a filter over this rather
+    /// than a second list, so "show me the rest" cannot disagree with it.
+    every: Vec<Encoder>,
+    /// Whether the uncommon ones are being shown.
+    all: bool,
     at: usize,
     bitrate: String,
     field: Setting,
@@ -357,8 +366,42 @@ impl Encode {
         &self.subject
     }
 
-    pub fn choices(&self) -> &[Encoder] {
-        &self.choices
+    /// What is on screen: the shortlist, or everything.
+    pub fn choices(&self) -> Vec<&Encoder> {
+        self.every.iter().filter(|choice| self.all || choice.common || choice.name.is_none()).collect()
+    }
+
+    /// Whether the filter is holding anything back, so the box only offers the
+    /// key when it would do something.
+    pub fn has_more(&self) -> bool {
+        self.every.iter().any(|choice| !choice.common && choice.name.is_some())
+    }
+
+    pub fn showing_all(&self) -> bool {
+        self.all
+    }
+
+    /// Widens or narrows the list, keeping the cursor on what it was on.
+    ///
+    /// By name, not by index: the two lists are different lengths, so an index
+    /// carried across lands on a different encoder -- and the case that matters
+    /// is narrowing while sitting on something the shortlist does not have,
+    /// where there is no answer and the cursor goes to the top.
+    fn widen(&mut self) {
+        if !self.all && !self.has_more() {
+            return;
+        }
+
+        let was = self.choices().get(self.at).and_then(|choice| choice.name.clone());
+        self.all = !self.all;
+
+        self.at = was
+            .and_then(|name| self.choices().iter().position(|choice| choice.name.as_deref() == Some(name.as_str())))
+            .unwrap_or(0);
+
+        if !self.takes_bitrate() {
+            self.field = Setting::Codec;
+        }
     }
 
     pub fn at(&self) -> usize {
@@ -377,16 +420,17 @@ impl Encode {
     /// set -- the stream is copied, bits and all -- so the field is shown and
     /// not offered, rather than appearing and disappearing under the cursor.
     pub fn takes_bitrate(&self) -> bool {
-        self.choices.get(self.at).is_some_and(|choice| choice.name.is_some())
+        self.choices().get(self.at).is_some_and(|choice| choice.name.is_some())
     }
 
     fn step(&mut self, down: bool) {
-        if self.choices.is_empty() {
+        let shown = self.choices().len();
+        if shown == 0 {
             return;
         }
 
         self.at = match down {
-            true => (self.at + 1).min(self.choices.len() - 1),
+            true => (self.at + 1).min(shown - 1),
             false => self.at.saturating_sub(1),
         };
 
@@ -1873,7 +1917,11 @@ impl App {
     pub fn learn_encoders(&mut self, encoders: Encoders) {
         self.encoders = match encoders {
             Encoders::Ready(reported) if !reported.is_empty() => {
-                let mut choices = vec![Encoder { name: None, description: "copy \u{2014} no re-encoding".to_owned() }];
+                // On the shortlist by construction: it is the first thing
+                // offered, and a filter able to hide it would hide the one
+                // choice that needs no encoder at all.
+                let mut choices =
+                    vec![Encoder { name: None, description: "copy \u{2014} no re-encoding".to_owned(), common: true }];
                 choices.extend(reported);
                 Encoders::Ready(choices)
             }
@@ -1922,7 +1970,8 @@ impl App {
         self.mode = Mode::Encoding(Encode {
             track: track.id.clone(),
             subject,
-            choices: self.encoders.ready().unwrap_or_default().to_vec(),
+            every: self.encoders.ready().unwrap_or_default().to_vec(),
+            all: false,
             at: 0,
             // ffmpeg's own default for most encoders, and a number anyone
             // re-encoding an AC-3 track is about to type anyway.
@@ -1937,6 +1986,17 @@ impl App {
         match &mut self.mode {
             Mode::Encoding(setup) => {
                 setup.step(down);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Shows or hides the encoders the sidecar left off its shortlist.
+    pub fn widen_encode(&mut self) -> bool {
+        match &mut self.mode {
+            Mode::Encoding(setup) => {
+                setup.widen();
                 true
             }
             _ => false,
@@ -1986,7 +2046,7 @@ impl App {
     /// Closes the box and reports the job.
     pub fn commit_encode(&mut self) -> Option<Request> {
         let Mode::Encoding(setup) = std::mem::take(&mut self.mode) else { return None };
-        let codec = setup.choices.get(setup.at)?.name.clone();
+        let codec = setup.choices().get(setup.at)?.name.clone();
 
         Some(Request::Encode {
             track: setup.track,
@@ -2017,8 +2077,10 @@ mod encoding {
 
     fn ffmpeg() -> Encoders {
         Encoders::Ready(vec![
-            Encoder { name: Some("libopus".to_owned()), description: "Opus".to_owned() },
-            Encoder { name: Some("aac".to_owned()), description: "AAC (native)".to_owned() },
+            Encoder { name: Some("libopus".to_owned()), description: "Opus".to_owned(), common: true },
+            Encoder { name: Some("aac".to_owned()), description: "AAC (native)".to_owned(), common: true },
+            // Off the shortlist, as most of ffmpeg's are.
+            Encoder { name: Some("adpcm_adx".to_owned()), description: "SEGA CRI ADX".to_owned(), common: false },
         ])
     }
 
@@ -2127,7 +2189,7 @@ mod encoding {
         app.act(Action::Encode);
 
         let setup = app.encoding().expect("the box");
-        assert_eq!(setup.choices().len(), 3, "ffmpeg's two, plus the pass-through");
+        assert_eq!(setup.choices().len(), 3, "the shortlist's two, plus the pass-through -- not the ADPCM one");
         assert_eq!(setup.choices()[0].name, None, "the pass-through is first");
         assert!(!setup.takes_bitrate(), "a copied stream has no bitrate to set");
 
@@ -2191,6 +2253,42 @@ mod encoding {
         let setup = app.encoding().expect("the box");
         assert_eq!(setup.at(), 0);
         assert_eq!(setup.field(), Setting::Codec, "the cursor came back off the bitrate");
+    }
+
+    #[test]
+    fn the_shortlist_hides_nothing_it_cannot_show_again() {
+        // The complaint this answers: ffmpeg lists eighty-odd audio encoders in
+        // alphabetical order, so FLAC sat twenty entries down in a box showing
+        // six -- reported, correctly, as "no flac".
+        let mut app = at_audio(ffmpeg());
+        app.act(Action::Encode);
+
+        let setup = app.encoding().expect("the box");
+        assert!(setup.has_more(), "something is being held back");
+        assert!(!setup.choices().iter().any(|choice| choice.name.as_deref() == Some("adpcm_adx")));
+
+        // And the rest is one key away, with the cursor still on what it was on.
+        app.step_encode(true);
+        let before = app.encoding().expect("the box").choices()[1].name.clone();
+        app.widen_encode();
+
+        let setup = app.encoding().expect("the box");
+        assert!(setup.showing_all());
+        assert_eq!(setup.choices().len(), 4, "everything, now");
+        assert_eq!(setup.choices()[setup.at()].name, before, "the cursor stayed on the same encoder");
+
+        // Narrowing again from a choice the shortlist does not have has no
+        // honest answer, so it goes to the top rather than to whatever happens
+        // to be at that index.
+        app.step_encode(true);
+        app.step_encode(true);
+        assert_eq!(app.encoding().expect("the box").choices()[app.encoding().unwrap().at()].name.as_deref(), Some("adpcm_adx"));
+
+        app.widen_encode();
+        let setup = app.encoding().expect("the box");
+        assert!(!setup.showing_all());
+        assert_eq!(setup.at(), 0, "the cursor came back to something that exists");
+        assert_eq!(setup.choices().len(), 3);
     }
 
     #[test]

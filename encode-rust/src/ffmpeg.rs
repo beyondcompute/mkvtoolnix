@@ -29,6 +29,43 @@ impl Ffmpeg {
         Some(Self { path, version: first })
     }
 
+    /// The encoders worth putting in front of someone, best first.
+    ///
+    /// ffmpeg lists eighty-one audio encoders on an ordinary macOS build, in
+    /// alphabetical order, most of them formats nobody is choosing on purpose
+    /// -- ADPCM variants, G.72x telephony codecs, sixteen flavours of raw PCM.
+    /// FLAC sits about twenty entries down, which in a list showing six at a
+    /// time is the same as absent, and was reported as absent.
+    ///
+    /// So there is an order, and it is a judgement: what someone re-encoding a
+    /// Matroska audio track actually wants. Opus first because it is the best
+    /// lossy encoder at any bitrate and the reason this feature exists; FLAC
+    /// next because lossless-without-the-size is the other half of the job. The
+    /// rest are there for compatibility with something -- a receiver, a phone,
+    /// a car -- rather than for quality.
+    ///
+    /// Preferred spellings, where ffmpeg has several: `libopus` over the native
+    /// `opus`, `libfdk_aac` and `aac_at` over the native `aac`. The native ones
+    /// are still reported, just not promoted.
+    ///
+    /// Nothing is hidden by this. Every encoder ffmpeg has is still in the
+    /// reply, marked `common: false` and sorted after; deciding what a machine
+    /// can do is ffmpeg's job, and deciding what to show first is a front-end
+    /// question this only answers once so that every front-end answers it the
+    /// same way.
+    pub const COMMON: &'static [&'static str] = &[
+        "libopus",
+        "flac",
+        "libfdk_aac",
+        "aac_at",
+        "aac",
+        "libmp3lame",
+        "alac",
+        "ac3",
+        "eac3",
+        "libvorbis",
+    ];
+
     /// The audio encoders this build has, as `(name, description)`.
     ///
     /// Parsed from `ffmpeg -encoders`, whose lines look like
@@ -65,6 +102,14 @@ impl Ffmpeg {
 
                 // Six flag characters, the first of which is the media type.
                 if (flags.len() != 6) || !flags.starts_with('A') {
+                    return None;
+                }
+
+                // Position three is X for experimental -- the native `opus`
+                // encoder is one. ffmpeg refuses to use them without
+                // `-strict experimental`, so offering one is offering a choice
+                // that fails after the job has started.
+                if flags.as_bytes().get(3) == Some(&b'X') {
                     return None;
                 }
 
@@ -203,6 +248,14 @@ mod tests {
                 let (flags, rest) = line.split_once(' ')?;
 
                 if (flags.len() != 6) || !flags.starts_with('A') {
+                    return None;
+                }
+
+                // Position three is X for experimental -- the native `opus`
+                // encoder is one. ffmpeg refuses to use them without
+                // `-strict experimental`, so offering one is offering a choice
+                // that fails after the job has started.
+                if flags.as_bytes().get(3) == Some(&b'X') {
                     return None;
                 }
 

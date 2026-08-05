@@ -25,6 +25,7 @@ still useful, and a front-end should be able to tell.
 | method | answers |
 |---|---|
 | `encode.probe` | `{available}`, and `{version, path}` when there is one |
+| `encode.encoders` | `[{name, description, common}]`, the shortlist first |
 | `encode.encoders` | `[{name, description}]` — audio encoders this build has |
 
 Both come from the local ffmpeg rather than from a table written here, the same
@@ -109,6 +110,31 @@ the original track ticked and the configuration exactly as it was.
 
 Plus the standard JSON-RPC ones. An unknown method is an error the session
 survives.
+
+## Which encoders, and in what order
+
+ffmpeg lists eighty-one audio encoders on an ordinary macOS build, alphabetically,
+and most of them are formats nobody chooses on purpose: ADPCM variants, G.72x
+telephony codecs, sixteen flavours of raw PCM. FLAC sits about twenty entries
+down, which in a front-end showing six at a time is the same as absent -- and was
+reported as absent.
+
+Two things are done about it here rather than in a front-end.
+
+**Experimental encoders are dropped.** Position three of ffmpeg's flag column is
+`X`; the native `opus` encoder is one, and ffmpeg refuses those without
+`-strict experimental`. Offering one is offering a choice that fails after the
+job has started.
+
+**The rest are ordered, and marked.** `Ffmpeg::COMMON` is the shortlist, best
+first: opus because it is the best lossy encoder at any bitrate and the reason
+this exists, flac because lossless-without-the-size is the other half of the job,
+then the ones that exist for compatibility with a receiver, a phone or a car.
+Everything else follows in ffmpeg's own order with `common: false`.
+
+Nothing is hidden. What a machine can do is ffmpeg's answer; what to show first
+is a judgement, and it is made once here so that every front-end makes it the
+same way -- the same bargain `prefs.languages` strikes with its `common` flag.
 
 ## Testing it
 

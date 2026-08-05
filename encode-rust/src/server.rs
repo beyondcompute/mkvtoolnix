@@ -131,10 +131,28 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
                 return Err((-32010, "no ffmpeg".to_owned()));
             };
 
-            let encoders: Vec<Value> = found
+            let mut encoders: Vec<(Option<usize>, String, String)> = found
                 .audio_encoders()
                 .into_iter()
-                .map(|(name, description)| json!({ "name": name, "description": description }))
+                .map(|(name, description)| {
+                    let rank = Ffmpeg::COMMON.iter().position(|common| *common == name);
+                    (rank, name, description)
+                })
+                .collect::<Vec<_>>();
+
+            // The shortlist in its own order, then everything else in ffmpeg's.
+            //
+            // Not `sort_by_key(rank)`: Rust orders `None` *before* `Some`, so
+            // that put the ADPCM variants in front and the shortlist at the
+            // bottom -- the exact complaint this is fixing, upside down. Stable,
+            // so the rest keep ffmpeg's alphabetical listing.
+            encoders.sort_by_key(|(rank, _, _)| rank.unwrap_or(usize::MAX));
+
+            let encoders: Vec<Value> = encoders
+                .into_iter()
+                .map(|(rank, name, description)| {
+                    json!({ "name": name, "description": description, "common": rank.is_some() })
+                })
                 .collect();
 
             Ok(json!({ "encoders": encoders }))

@@ -8,6 +8,7 @@
 
 pub mod app;
 pub mod core;
+pub mod encoder;
 pub mod keys;
 pub mod layout;
 pub mod model;

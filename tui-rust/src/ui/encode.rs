@@ -74,11 +74,12 @@ fn window(at: usize, total: usize) -> usize {
     at.saturating_sub(listed.saturating_sub(1)).min(total.saturating_sub(listed))
 }
 
-fn body<'a>(setup: &'a Encode, view: &View, width: u16) -> Vec<Line<'a>> {
+fn body(setup: &Encode, view: &View, width: u16) -> Vec<Line<'static>> {
     let mut lines: Vec<Line> = Vec::new();
-    let from = window(setup.at(), setup.choices().len());
+    let choices = setup.choices();
+    let from = window(setup.at(), choices.len());
 
-    for (offset, choice) in setup.choices().iter().enumerate().skip(from).take(MOST) {
+    for (offset, choice) in choices.iter().enumerate().skip(from).take(MOST) {
         let chosen = offset == setup.at();
 
         // The label sits beside the first row rather than above the list, so
@@ -138,9 +139,22 @@ fn body<'a>(setup: &'a Encode, view: &View, width: u16) -> Vec<Line<'a>> {
 
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        match live {
-            true => " arrows choose  tab field  enter start  esc cancel",
-            false => " arrows choose  enter start  esc cancel",
+        {
+            // Only where it would do something, which for the widening key
+            // means only while the sidecar is holding something back.
+            let mut keys = vec!["arrows choose"];
+            if live {
+                keys.push("tab field");
+            }
+            if setup.has_more() {
+                keys.push(match setup.showing_all() {
+                    true => "a shortlist",
+                    false => "a all",
+                });
+            }
+            keys.push("enter start");
+            keys.push("esc cancel");
+            format!(" {}", keys.join("  "))
         },
         view.theme.dim(),
     )));
