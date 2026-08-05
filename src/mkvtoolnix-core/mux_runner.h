@@ -46,6 +46,8 @@ struct MuxOutcome {
   unsigned    warnings{};
   unsigned    errors{};
   QStringList output;      // every line, in order, with #GUI# markers stripped
+  QStringList warningLines;
+  QStringList errorLines;
 
   QString describe() const;
 };

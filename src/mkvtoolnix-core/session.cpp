@@ -248,10 +248,18 @@ Session::lockForScanning() {
   return std::unique_lock<std::mutex>{m_scanMutex};
 }
 
-void
+bool
+Session::stoppingScans()
+  const {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+  return m_stoppingScans;
+}
+
+bool
 Session::scanningWith(mtx::kax_info_c *scanner) {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
   m_scanner = scanner;
+  return !scanner || !m_stoppingScans;
 }
 
 void
@@ -279,6 +287,8 @@ Session::stopScanning() {
   stopMuxing();
 
   std::unique_lock<std::mutex> lock{m_measurementsMutex};
+
+  m_stoppingScans = true;
 
   if (m_scanner)
     m_scanner->abort();

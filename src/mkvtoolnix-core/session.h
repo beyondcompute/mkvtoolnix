@@ -177,9 +177,16 @@ public:
   // that what it protects is written down where the reader is.
   [[nodiscard]] std::unique_lock<std::mutex> lockForScanning();
 
+  // Set once shutdown starts. A thread may already be queued behind the scan
+  // lock; checking this after it acquires that lock prevents it from starting a
+  // brand-new walk after stopScanning() has aborted the active one.
+  bool stoppingScans() const;
+
   // A running scan, so shutdown can stop it. Registered by the scan thread for
   // the duration of its walk.
-  void scanningWith(mtx::kax_info_c *scanner);
+  // Returns false when shutdown won the race just before registration. Passing
+  // nullptr unregisters the scanner; its return value is not meaningful.
+  bool scanningWith(mtx::kax_info_c *scanner);
 
   // A scan thread's whole life, which is longer than its walk and longer than
   // its file's time in the measuring set.
@@ -208,6 +215,7 @@ private:
   std::condition_variable m_scansFinished;
   mtx::kax_info_c *m_scanner{};
   unsigned int m_scanThreads{};
+  bool m_stoppingScans{};
   QHash<QString, QHash<uint64_t, Measurement>> m_measurements;
   QSet<QString> m_measuring;
 

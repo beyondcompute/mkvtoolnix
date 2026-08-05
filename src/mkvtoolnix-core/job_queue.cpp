@@ -221,10 +221,16 @@ JobQueue::runPending(MuxCallbacks const &callbacks) {
     job->dateStarted = QDateTime::currentDateTime();
     job->progress    = 0;
 
+    // A crash during runMux must not leave this as PendingAuto on disk, where
+    // the next process would silently run it a second time.
+    save();
+
     auto outcome = runMux(*job->config, callbacks);
 
     job->exitCode     = outcome.exitCode;
     job->output       = outcome.output;
+    job->warnings     = outcome.warningLines;
+    job->errors       = outcome.errorLines;
     job->dateFinished = QDateTime::currentDateTime();
     job->progress     = 100;
     job->status       = outcome.status == MuxOutcome::Status::DoneOk       ? QueuedJob::Status::DoneOk

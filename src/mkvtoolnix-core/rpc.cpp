@@ -555,11 +555,22 @@ Server::dispatch(QString const &method,
         // has to be arranged. Serialising costs little: measuring is bound by
         // the disk, and four parallel reads of four gigabyte files thrash more
         // than they gain.
-        static std::mutex s_scanMutex;
-        std::lock_guard<std::mutex> scanning{s_scanMutex};
+        auto scanning = m_session.lockForScanning();
+
+        // Shutdown may have begun while this thread was queued behind another
+        // file's walk. Do not turn a request to stop into the start of the next
+        // scan in line.
+        if (m_session.stoppingScans()) {
+          m_session.endMeasuring(id);
+          return;
+        }
 
         mtx::kax_info_c info;
-        m_session.scanningWith(&info);
+        if (!m_session.scanningWith(&info)) {
+          m_session.scanningWith(nullptr);
+          m_session.endMeasuring(id);
+          return;
+        }
         at_scope_exit_c forget([this]() { m_session.scanningWith(nullptr); });
 
         info.set_quiet(true);

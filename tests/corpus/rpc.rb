@@ -1392,8 +1392,9 @@ end
 
 scenario "runPending runs a queued job and streams its output" do |c, tmp_dir|
   with_fake_mux(tmp_dir, <<~SCRIPT)
-    #exit 0
+    #exit 1
     #GUI#progress 0%
+    #GUI#warning A deliberate queue warning
     The file 'out.mka' has been opened for writing.
     #GUI#progress 100%
     Multiplexing took 0 seconds.
@@ -1409,7 +1410,36 @@ scenario "runPending runs a queued job and streams its output" do |c, tmp_dir|
   expect(!progress.empty?, "expected jobs.progress notifications")
 
   listed = c.result("jobs.list")["jobs"].first
-  expect(listed["status"] == "ok", "expected a finished job, got #{listed['status'].inspect}")
+  expect(listed["status"] == "warnings", "expected a warning job, got #{listed['status'].inspect}")
+  expect(listed["warnings"] == 1, "the warning was not retained: #{listed.inspect}")
+end
+
+scenario "a running queued job is persisted before it finishes" do |c, tmp_dir|
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 1%
+    #sleep 1
+    Multiplexing took 1 second.
+  SCRIPT
+
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  c.result("jobs.add", "description" => "crash-safe", "startNow" => true)
+
+  # A notification keeps the dispatch occupied without waiting for a reply.
+  # Seeing progress means runMux has begun, so the job must already say Running
+  # on disk at this point.
+  c.notify("jobs.runPending")
+  c.wait_for_notification("jobs.progress")
+
+  queue_files = Dir.glob(File.join(tmp_dir, "jobQueue", "*.mtxcfg"))
+  expect(queue_files.size == 1, "expected one persisted job, found #{queue_files.inspect}")
+  persisted = JSON.parse(File.read(queue_files.first))
+  expect(persisted["status"] == 2, "the in-flight job was not persisted as Running: #{persisted['status'].inspect}")
+
+  # Wait for the synchronous dispatch to leave runMux before asking again.
+  c.wait_for_notification("jobs.line")
+  listed = c.result("jobs.list")["jobs"].first
+  expect(listed["status"] == "ok", "the queued job did not finish: #{listed.inspect}")
 end
 
 scenario "methods needing a path refuse an empty one" do |c|

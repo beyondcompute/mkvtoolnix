@@ -59,6 +59,7 @@ processLine(QString const &rawLine,
   if (line.startsWith(Q("#GUI#warning "))) {
     line.replace(QRegularExpression{Q("^#GUI#warning *")}, Q(""));
     ++outcome.warnings;
+    outcome.warningLines << line;
     report(line, 'w');
     return;
   }
@@ -66,6 +67,7 @@ processLine(QString const &rawLine,
   if (line.startsWith(Q("#GUI#error "))) {
     line.replace(QRegularExpression{Q("^#GUI#error *")}, Q(""));
     ++outcome.errors;
+    outcome.errorLines << line;
     report(line, 'e');
     return;
   }
@@ -116,7 +118,9 @@ promoteOutputs(QDir const &working,
 
   auto reportFailure = [&outcome, &callbacks](QString const &destination) {
     ++outcome.errors;
-    outcome.output << QY("The file could not be moved into place: %1").arg(destination);
+    auto message = QY("The file could not be moved into place: %1").arg(destination);
+    outcome.output << message;
+    outcome.errorLines << message;
 
     if (callbacks.line)
       callbacks.line(outcome.output.last(), 'e');
@@ -163,7 +167,9 @@ promoteOutputs(QDir const &working,
       continue;
 
     ++outcome.warnings;
-    outcome.output << QY("The previous output could not be removed: %1").arg(output.backup);
+    auto message = QY("The previous output could not be removed: %1").arg(output.backup);
+    outcome.output << message;
+    outcome.warningLines << message;
     if (callbacks.line)
       callbacks.line(outcome.output.last(), 'w');
 
@@ -234,7 +240,9 @@ runMux(Merge::MuxConfig const &config,
 
   if (!process.waitForStarted(-1)) {
     ++outcome.errors;
-    outcome.output << QY("The mkvmerge executable was not found.");
+    auto message = QY("The mkvmerge executable was not found.");
+    outcome.output << message;
+    outcome.errorLines << message;
 
     if (callbacks.line)
       callbacks.line(outcome.output.last(), 'e');
