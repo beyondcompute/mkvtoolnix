@@ -16,6 +16,8 @@ Companion documents:
   table by a test. `plan.md`'s sketch of it predates the implementation and is superseded
 - [transcoding.md](transcoding.md) — re-encoding a track through ffmpeg: the shape, the
   hazards, and why it is not built
+- [interrupting-a-mux.md](interrupting-a-mux.md) — what a stopped mux should leave behind,
+  and why "stop" is not "pause". A choice, not yet made
 
 Status: **the merge tool works headlessly, end to end.** `mkvtoolnix-core` identifies
 files, applies the defaults engine, builds and edits a configuration, produces a mkvmerge
