@@ -6,6 +6,7 @@ edition = "2021"
 # merge logic of its own -- see README.md for why that line matters.
 
 [dependencies]
+rpc-framing = { path = "../rpc-framing" }
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Drawing and input. TestBackend is why this rather than an alternative: frames

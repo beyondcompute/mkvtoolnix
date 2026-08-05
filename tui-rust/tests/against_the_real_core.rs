@@ -15,8 +15,9 @@ use mtx_tui::model::State;
 // The crate is a binary, so the modules are reached through the source rather
 // than through a library target. Kept to one place so there is one thing to
 // change if the crate later grows a lib.rs.
-#[path = "../src/core/framing.rs"]
-mod framing;
+//
+// The framing is a crate of its own, shared with the encoder sidecar.
+use rpc_framing as framing;
 #[path = "../src/core/client.rs"]
 mod client;
 

@@ -1,0 +1,11 @@
+[package]
+name    = "rpc-framing"
+version = "0.1.0"
+edition = "2021"
+# The wire format both sides of the sidecar protocol speak, shared rather than
+# written twice. It is a specification, not logic: two implementations of it
+# would be two chances to disagree with `src/mkvtoolnix-core/rpc.cpp`, which is
+# the one that cannot be changed to match.
+
+[dependencies]
+serde_json = "1"
