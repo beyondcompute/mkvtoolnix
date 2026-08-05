@@ -371,6 +371,22 @@ Server::notify(QString const &method,
 
 namespace {
 
+bool
+mutatesMergeConfiguration(QString const &method) {
+  return (method == Q("merge.new"))
+      || (method == Q("merge.open"))
+      || (method == Q("merge.addFiles"))
+      || (method == Q("merge.appendFiles"))
+      || (method == Q("merge.removeFiles"))
+      || (method == Q("merge.setCopy"))
+      || (method == Q("merge.undo"))
+      || (method == Q("merge.redo"))
+      || (method == Q("merge.set"))
+      || (method == Q("merge.setTrack"))
+      || (method == Q("merge.moveFiles"))
+      || (method == Q("merge.moveTracks"));
+}
+
 QJsonObject
 describeJob(QueuedJob const &job) {
   QJsonObject object;
@@ -398,6 +414,13 @@ DispatchResult
 Server::dispatch(QString const &method,
                  QJsonObject const &params) {
   QJsonObject result;
+
+  // The worker below owns an immutable snapshot, but allowing the visible
+  // configuration to change while that snapshot is being muxed is still a
+  // trap: the destination and track choices on screen would no longer describe
+  // the file being written. Queries, saving, progress and abort remain usable.
+  if (m_session.muxing() && mutatesMergeConfiguration(method))
+    return DispatchResult::error(RpcError::InvalidParams, Q("the configuration cannot be changed while a mux is running"));
 
   if (method == Q("core.hello")) {
     result[Q("protocol")] = PROTOCOL_VERSION;
@@ -597,9 +620,9 @@ Server::dispatch(QString const &method,
       }}.detach();
     }
 
-    QJsonObject result;
-    result[Q("started")] = started;
-    return DispatchResult::ok(result);
+    QJsonObject measurementResult;
+    measurementResult[Q("started")] = started;
+    return DispatchResult::ok(measurementResult);
   }
 
   if (method == Q("merge.buildOptions")) {
@@ -1004,12 +1027,18 @@ Server::dispatch(QString const &method,
     // anything meanwhile could not draw progress, or stop it.
     //
     // Same shape as merge.measure, for the same reason.
+    // MuxConfig's copy constructor rebuilds the raw track pointers it owns.
+    // Taking that deep copy on the dispatch thread means the worker never
+    // observes a later request changing or replacing Session::config, even if
+    // a new mutating method is added without being included in the guard above.
+    auto config = std::make_shared<Merge::MuxConfig>(*m_session.config);
+
     if (!m_session.beginMuxing())
       return DispatchResult::error(RpcError::InvalidParams, Q("a mux is already running"));
 
     m_session.scanThreadStarted();
 
-    std::thread{[this]() {
+    std::thread{[this, config]() {
       at_scope_exit_c finished([this]() {
         m_session.endMuxing();
         m_session.scanThreadFinished();
@@ -1038,7 +1067,7 @@ Server::dispatch(QString const &method,
       QJsonObject params;
 
       try {
-        auto outcome = runMux(*m_session.config, callbacks);
+        auto outcome = runMux(*config, callbacks);
 
         params[Q("status")]   = describeMuxStatus(outcome.status);
         params[Q("exitCode")] = outcome.exitCode;

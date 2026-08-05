@@ -730,6 +730,54 @@ scenario "a running mux can be stopped" do |c, tmp_dir|
   expect(reply["error"], "aborting nothing should say so")
 end
 
+scenario "a running mux freezes the configuration it is writing" do |c, tmp_dir|
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 0%
+    #sleep 30
+    #GUI#progress 100%
+  SCRIPT
+  before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  c.result("merge.run")
+
+  [
+    [ "merge.new", {} ],
+    [ "merge.open", { "path" => fixture(tmp_dir, "appended.mtxcfg") } ],
+    [ "merge.set", { "key" => "destination", "value" => File.join(tmp_dir, "different.mkv") } ],
+    [ "merge.removeFiles", { "ids" => [ before["files"].first["id"] ] } ],
+  ].each do |method, params|
+    reply = c.call(method, params)
+    expect(reply["error"], "#{method} changed a configuration while it was being muxed")
+    expect(reply["error"]["message"].include?("cannot be changed"), "#{method} returned the wrong refusal: #{reply.inspect}")
+  end
+
+  after = c.result("merge.state")
+  expect(after["files"] == before["files"], "a refused edit changed the files")
+  expect(after["global"] == before["global"], "a refused edit changed the global settings")
+
+  c.result("merge.abort")
+  expect(c.wait_for_notification("merge.finished")["params"]["status"] == "aborted", "the frozen mux could not be stopped")
+end
+
+scenario "a successful staged mux replaces an existing destination" do |c, tmp_dir|
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 100%
+  SCRIPT
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  destination = c.result("merge.state")["global"]["destination"]
+  FileUtils.mkdir_p(File.dirname(destination))
+  File.write(destination, "previous output")
+
+  c.result("merge.run")
+  outcome = c.wait_for_notification("merge.finished")["params"]
+
+  expect(outcome["status"] == "ok", "replacement failed: #{outcome.inspect}")
+  expect(File.read(destination) != "previous output", "the old destination was not replaced")
+  backups = Dir.glob(File.join(File.dirname(destination), ".mkvtoolnix-core-backup-*"))
+  expect(backups.empty?, "replacement left backups behind: #{backups.inspect}")
+end
+
 scenario "a job round-trips through the queue" do |c, tmp_dir|
   c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
 

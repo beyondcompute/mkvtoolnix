@@ -87,6 +87,91 @@ processLine(QString const &rawLine,
   report(line, 'i');
 }
 
+struct PromotedOutput {
+  QString source;
+  QString destination;
+  QString backup;
+  bool hadDestination{};
+  bool installed{};
+};
+
+void
+promoteOutputs(QDir const &working,
+               QDir const &parent,
+               MuxOutcome &outcome,
+               MuxCallbacks const &callbacks) {
+  QList<PromotedOutput> outputs;
+  auto transaction = QUuid::createUuid().toString(QUuid::WithoutBraces);
+
+  for (auto const &name : working.entryList(QDir::Files | QDir::NoDotAndDotDot)) {
+    auto destination = parent.filePath(name);
+    outputs << PromotedOutput{
+      working.filePath(name),
+      destination,
+      parent.filePath(Q(".mkvtoolnix-core-backup-%1-%2").arg(transaction, name)),
+      QFileInfo::exists(destination),
+      false,
+    };
+  }
+
+  auto reportFailure = [&outcome, &callbacks](QString const &destination) {
+    ++outcome.errors;
+    outcome.output << QY("The file could not be moved into place: %1").arg(destination);
+
+    if (callbacks.line)
+      callbacks.line(outcome.output.last(), 'e');
+
+    outcome.status = MuxOutcome::Status::Failed;
+  };
+
+  for (auto &output : outputs) {
+    // Keep the previous output recoverable until the replacement is in place.
+    // This is especially important for split jobs: if output three fails, the
+    // first two must not leave the destination as a mixture of old and new.
+    if (output.hadDestination && !QFile::rename(output.destination, output.backup)) {
+      reportFailure(output.destination);
+      break;
+    }
+
+    if (!QFile::rename(output.source, output.destination)) {
+      if (output.hadDestination)
+        QFile::rename(output.backup, output.destination);
+
+      reportFailure(output.destination);
+      break;
+    }
+
+    output.installed = true;
+  }
+
+  if (outcome.status == MuxOutcome::Status::Failed) {
+    for (auto it = outputs.rbegin(); it != outputs.rend(); ++it) {
+      if (!it->installed)
+        continue;
+
+      QFile::remove(it->destination);
+      if (it->hadDestination)
+        QFile::rename(it->backup, it->destination);
+    }
+
+    return;
+  }
+
+  // Only after every new output is secure can the old set be discarded.
+  for (auto const &output : outputs) {
+    if (!output.hadDestination || QFile::remove(output.backup))
+      continue;
+
+    ++outcome.warnings;
+    outcome.output << QY("The previous output could not be removed: %1").arg(output.backup);
+    if (callbacks.line)
+      callbacks.line(outcome.output.last(), 'w');
+
+    if (outcome.status == MuxOutcome::Status::DoneOk)
+      outcome.status = MuxOutcome::Status::DoneWarnings;
+  }
+}
+
 }
 
 MuxOutcome
@@ -249,24 +334,7 @@ runMux(Merge::MuxConfig const &config,
   // the names it chose, which are already the names the destination would have
   // given them.
   if (staged && ((MuxOutcome::Status::DoneOk == outcome.status) || (MuxOutcome::Status::DoneWarnings == outcome.status))) {
-    for (auto const &name : working.entryList(QDir::Files | QDir::NoDotAndDotDot)) {
-      auto to = parent.filePath(name);
-
-      // mkvmerge would have overwritten the destination, so moving into place
-      // has to as well -- otherwise a second run of the same job fails at the
-      // last step, having done all the work.
-      QFile::remove(to);
-
-      if (!QFile::rename(working.filePath(name), to)) {
-        ++outcome.errors;
-        outcome.output << QY("The file could not be moved into place: %1").arg(to);
-
-        if (callbacks.line)
-          callbacks.line(outcome.output.last(), 'e');
-
-        outcome.status = MuxOutcome::Status::Failed;
-      }
-    }
+    promoteOutputs(working, parent, outcome, callbacks);
   }
 
   // Deliberately no progress(100) here. MuxJob does not synthesise one --
