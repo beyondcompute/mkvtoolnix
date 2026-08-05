@@ -312,7 +312,11 @@ impl Encoders {
             Self::Unasked => Some("the encoder has not been asked yet".to_owned()),
             Self::NoFfmpeg => Some("no ffmpeg on this machine — install it to re-encode".to_owned()),
             Self::Unstartable(why) => Some(format!("the encoder sidecar would not start: {why}")),
-            Self::Missing(looked) => Some(format!("mtx-encode is not built (looked in {})", looked.join(", "))),
+            // With the command, because the answer is one command and a message
+            // that only says what is wrong makes you go and find it.
+            Self::Missing(looked) => {
+                Some(format!("mtx-encode is not built — run `cargo build` at the repository root (looked in {})", looked.join(", ")))
+            }
         }
     }
 }

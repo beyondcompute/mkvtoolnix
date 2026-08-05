@@ -36,9 +36,9 @@ fn scratch() -> std::path::PathBuf {
 /// test *skip* rather than fail -- it agreed with the bug, because it asked the
 /// bug. A guard that shares its answer with the thing it guards is not a guard.
 fn where_cargo_puts_it() -> Vec<std::path::PathBuf> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("a repository root").join("encode-rust/target");
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("a repository root").join("target");
 
-    vec![root.join("release/mtx-encode"), root.join("debug/mtx-encode")]
+    vec![target.join("release/mtx-encode"), target.join("debug/mtx-encode")]
 }
 
 fn built() -> bool {
@@ -48,7 +48,7 @@ fn built() -> bool {
 #[test]
 fn the_sidecar_is_found_where_it_is_built() {
     if !built() {
-        eprintln!("skipping: mtx-encode is not built ({:?})", mtx_tui::encoder::candidates());
+        eprintln!("skipping: mtx-encode is not built — run `cargo build` at the repository root");
         return;
     }
 
@@ -72,7 +72,7 @@ fn the_sidecar_is_found_where_it_is_built() {
 #[test]
 fn what_it_offers_is_worth_offering() {
     if !built() {
-        eprintln!("skipping: mtx-encode is not built");
+        eprintln!("skipping: mtx-encode is not built — run `cargo build` at the repository root");
         return;
     }
 
@@ -149,7 +149,7 @@ fn a_running_encode_reports_that_it_is_running() {
     // This one drives the front-end's own startup path into the real sidecar
     // into real ffmpeg, and asserts the one thing a user looks for.
     if !built() {
-        eprintln!("skipping: mtx-encode is not built");
+        eprintln!("skipping: mtx-encode is not built — run `cargo build` at the repository root");
         return;
     }
 

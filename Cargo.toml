@@ -1,0 +1,26 @@
+# The Rust side of the front-end split, as one workspace.
+#
+# Three crates that only ever make sense together: a front-end, the encoder
+# sidecar it drives, and the wire format both of them speak. They were three
+# separate builds with three separate `target` directories, which meant
+# rebuilding the front-end left a months-old sidecar in place -- and the
+# front-end has no way to notice, because it finds the sidecar by looking for a
+# file. A stale binary and a correct one are the same file to it.
+#
+# One `cargo build` here now builds all three, into one `target`.
+#
+# The caveat, so nobody goes looking for it: cargo has no dependency edge from
+# one binary to another. `mtx-tui` cannot declare "and build `mtx-encode` too" --
+# artifact dependencies (`-Z bindeps`) are still nightly-only. So `cargo build`
+# *inside* tui-rust still builds only the front-end. Building from here is the
+# thing that builds everything, which is why `default-members` names them all.
+#
+# At the top of a C++ tree deliberately rather than tucked into a `rust/`
+# directory: upstream has no Cargo.toml, so a file at this path can never
+# conflict with one, and moving three crates to buy tidiness would break every
+# path that points at them.
+
+[workspace]
+resolver = "2"
+members = ["rpc-framing", "tui-rust", "encode-rust"]
+default-members = ["rpc-framing", "tui-rust", "encode-rust"]

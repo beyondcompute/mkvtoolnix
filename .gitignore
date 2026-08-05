@@ -129,4 +129,8 @@ BROWSE
 Makefile
 TAGS
 lib*.a
+# One workspace, one target directory (see /Cargo.toml).
+/target
 /tui-rust/target
+/encode-rust/target
+/rpc-framing/target

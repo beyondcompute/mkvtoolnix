@@ -115,11 +115,18 @@ pub fn candidates() -> Vec<PathBuf> {
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().map(Path::to_path_buf).unwrap_or_default();
 
+    // One directory, because the workspace has one `target`. It used to be
+    // `encode-rust/target`, from when these were three separate builds -- which
+    // is also why `cargo build` in the front-end could leave a months-old
+    // sidecar in place with nothing able to notice: a stale binary and a
+    // correct one are the same file to a lookup by path.
+    let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| root.join("target"));
+
     vec![
         // Release before debug: if both are built, the fast one is the one to
         // spend minutes of encoding in.
-        root.join("encode-rust/target/release/mtx-encode"),
-        root.join("encode-rust/target/debug/mtx-encode"),
+        target.join("release/mtx-encode"),
+        target.join("debug/mtx-encode"),
         // Installed beside the core, which is where a packaged build would put
         // it. Last, because in this tree it is the one that does not exist.
         root.join("src/mkvtoolnix-core/mtx-encode"),
