@@ -1,0 +1,18 @@
+[package]
+name    = "mtx-encode"
+version = "0.1.0"
+edition = "2021"
+# A sidecar that re-encodes a track through ffmpeg, speaking the same JSON-RPC
+# over stdio that mkvtoolnix-core does. See doc/frontend-decoupling/transcoding.md
+# for why this is a third process rather than a feature of either of the two
+# that already exist.
+
+[dependencies]
+rpc-framing = { path = "../rpc-framing" }
+serde_json  = "1"
+
+[dev-dependencies]
+rpc-framing = { path = "../rpc-framing" }
+
+[lints.clippy]
+all = "deny"

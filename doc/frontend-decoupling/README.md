@@ -14,6 +14,8 @@ Companion documents:
   profile that made it 6× cheaper, and the sampled estimator that was measured and declined
 - [protocol.md](protocol.md) — the RPC surface **as built**, checked against the dispatch
   table by a test. `plan.md`'s sketch of it predates the implementation and is superseded
+- [encode-protocol.md](encode-protocol.md) — `mtx-encode`'s surface: the second
+  sidecar's methods, and what it deliberately does not do
 - [transcoding.md](transcoding.md) — re-encoding a track through ffmpeg: the shape, the
   hazards, and why it is not built
 - [interrupting-a-mux.md](interrupting-a-mux.md) — what a stopped mux should leave behind,

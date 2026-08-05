@@ -1248,6 +1248,10 @@ namespace :tests do
     # several commits of that crate purely because nothing made it run.
     run "cd tui-rust && cargo clippy --all-targets"
     run "cd tui-rust && cargo test"
+    run "cd rpc-framing && cargo clippy --all-targets"
+    run "cd rpc-framing && cargo test"
+    run "cd encode-rust && cargo clippy --all-targets"
+    run "cd encode-rust && cargo test"
   end
 
   desc "Report how much of the logic under test the corpus exercises"

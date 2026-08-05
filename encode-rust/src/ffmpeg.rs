@@ -1,0 +1,172 @@
+//! Finding ffmpeg, asking what it can do, and running it.
+//!
+//! Nothing here decides what a good encode is. The encoder list comes from the
+//! local build rather than from a table written here, for the same reason the
+//! core reports its own language vocabulary: the answer depends on something
+//! this side cannot see, and a hardcoded list is a list that is wrong on
+//! somebody's machine.
+
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+
+/// Where ffmpeg is, and what it says it is.
+pub struct Ffmpeg {
+    pub path: PathBuf,
+    pub version: String,
+}
+
+impl Ffmpeg {
+    /// `None` when there is none. Reported rather than fatal: a front-end
+    /// should be able to say "install ffmpeg" instead of failing at the moment
+    /// someone asks for an encode.
+    pub fn find() -> Option<Self> {
+        let path = which("ffmpeg")?;
+
+        let output = Command::new(&path).arg("-version").stdout(Stdio::piped()).stderr(Stdio::null()).output().ok()?;
+        let first = String::from_utf8_lossy(&output.stdout).lines().next().unwrap_or_default().to_owned();
+
+        Some(Self { path, version: first })
+    }
+
+    /// The audio encoders this build has, as `(name, description)`.
+    ///
+    /// Parsed from `ffmpeg -encoders`, whose lines look like
+    /// ` A....D libopus              libopus Opus`. The first column is flags:
+    /// position 0 is the media type, so "A" is what is wanted here.
+    pub fn audio_encoders(&self) -> Vec<(String, String)> {
+        let Ok(output) = Command::new(&self.path)
+            .args(["-hide_banner", "-encoders"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let line = line.strip_prefix(' ')?;
+                let (flags, rest) = line.split_once(' ')?;
+
+                // Six flag characters, the first of which is the media type.
+                if (flags.len() != 6) || !flags.starts_with('A') {
+                    return None;
+                }
+
+                let rest = rest.trim_start();
+                let (name, description) = rest.split_once(' ').unwrap_or((rest, ""));
+
+                Some((name.to_owned(), description.trim().to_owned()))
+            })
+            .collect()
+    }
+}
+
+/// What to make, from what.
+pub struct Job {
+    pub source: PathBuf,
+    /// The track to take, as mkvmerge numbers them -- which is what the state a
+    /// front-end is holding calls `trackId`. ffmpeg is told `-map 0:<id>`.
+    pub track: u64,
+    pub output: PathBuf,
+    /// `None` for the pass-through: the stream is copied rather than encoded,
+    /// which proves the whole path without an encoder being involved at all.
+    pub codec: Option<String>,
+    pub bitrate: Option<String>,
+    /// Milliseconds, when the caller knows. Progress is a fraction of it, and
+    /// without it there is no fraction to report -- which is a thing to say
+    /// rather than a thing to guess.
+    pub duration_ms: Option<u64>,
+}
+
+impl Job {
+    pub fn arguments(&self) -> Vec<String> {
+        let mut arguments: Vec<String> = vec![
+            // Overwrite: the caller chose the path and has already decided.
+            "-y".to_owned(),
+            "-nostdin".to_owned(),
+            "-hide_banner".to_owned(),
+            "-loglevel".to_owned(),
+            "error".to_owned(),
+            // Machine-readable progress on stdout, so the human-readable
+            // rewriting-line kind never has to be parsed.
+            "-progress".to_owned(),
+            "pipe:1".to_owned(),
+            "-nostats".to_owned(),
+            "-i".to_owned(),
+            self.source.to_string_lossy().into_owned(),
+            "-map".to_owned(),
+            format!("0:{}", self.track),
+        ];
+
+        match &self.codec {
+            None => arguments.extend(["-c".to_owned(), "copy".to_owned()]),
+            Some(codec) => {
+                arguments.extend(["-c:a".to_owned(), codec.clone()]);
+
+                if let Some(bitrate) = &self.bitrate {
+                    arguments.extend(["-b:a".to_owned(), bitrate.clone()]);
+                }
+            }
+        }
+
+        arguments.push(self.output.to_string_lossy().into_owned());
+        arguments
+    }
+}
+
+pub struct Running {
+    pub child: Child,
+}
+
+impl Running {
+    pub fn start(ffmpeg: &Ffmpeg, job: &Job) -> std::io::Result<Self> {
+        let child = Command::new(&ffmpeg.path)
+            .args(job.arguments())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+
+        Ok(Self { child })
+    }
+}
+
+/// How far along, from one line of `-progress` output.
+///
+/// ffmpeg emits `key=value` lines and a `progress=continue` to end each block.
+/// The only one wanted here is `out_time_us`, against a duration the caller
+/// supplied.
+pub fn percent_of(line: &str, duration_ms: Option<u64>) -> Option<u8> {
+    let duration_ms = duration_ms.filter(|milliseconds| *milliseconds > 0)?;
+    let value = line.strip_prefix("out_time_us=")?.trim();
+
+    let microseconds: u64 = value.parse().ok()?;
+    let done = microseconds / 1_000 * 100 / duration_ms;
+
+    Some(done.min(100) as u8)
+}
+
+/// The first executable of that name on the PATH.
+///
+/// Rather than a crate: this is the whole of what one would provide, and a
+/// dependency for eight lines is a dependency to keep updated.
+fn which(program: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths).find_map(|directory| {
+            let candidate = directory.join(program);
+            candidate.is_file().then_some(candidate)
+        })
+    })
+}
+
+/// Reads a child's stderr to the end, for the message when it fails.
+pub fn drain(reader: impl std::io::Read) -> String {
+    BufReader::new(reader)
+        .lines()
+        .map_while(Result::ok)
+        .collect::<Vec<_>>()
+        .join("\n")
+}

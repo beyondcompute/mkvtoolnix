@@ -1,0 +1,264 @@
+//! The dispatch loop.
+//!
+//! Stdout is the protocol stream, so nothing else may write to it -- ffmpeg's
+//! output is read into memory and reported as notifications rather than
+//! inherited. That is the same rule `mkvtoolnix-core`'s main.cpp keeps by
+//! redirecting `g_mm_stdio` to stderr, and for the same reason.
+
+use std::io::{BufReader, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+
+use crate::ffmpeg::{self, Ffmpeg, Job, Running};
+
+/// Bumped only on a breaking change. Additive features are announced as
+/// capabilities, so a front-end can find one missing rather than fail on it.
+const PROTOCOL: i64 = 1;
+
+/// Every write goes through this. A notification from the encoding thread and a
+/// reply from the dispatch thread would otherwise interleave mid-frame, which
+/// is unrecoverable rather than merely wrong.
+struct Output {
+    lock: Mutex<()>,
+}
+
+impl Output {
+    fn send(&self, message: &Value) {
+        let _held = self.lock.lock().unwrap_or_else(|error| error.into_inner());
+
+        let body = serde_json::to_vec(message).unwrap_or_default();
+        let mut stdout = std::io::stdout().lock();
+
+        let _ = rpc_framing::write_frame(&mut stdout, &body);
+        let _ = stdout.flush();
+    }
+
+    fn notify(&self, method: &str, params: Value) {
+        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+    }
+}
+
+/// What is running, if anything. One at a time: encoding is bound by the disk
+/// and the CPU alike, and two at once finish later than two in a row.
+#[derive(Default)]
+struct State {
+    encoding: AtomicBool,
+    stopping: AtomicBool,
+}
+
+pub fn serve() {
+    let output = Arc::new(Output { lock: Mutex::new(()) });
+    let state = Arc::new(State::default());
+
+    let mut input = BufReader::new(std::io::stdin());
+
+    // Closed, or unreadable: either way there is nobody left to tell.
+    while let Ok(frame) = rpc_framing::read_frame(&mut input) {
+        let Ok(message) = serde_json::from_slice::<Value>(&frame) else {
+            output.send(&error(Value::Null, -32700, "not JSON"));
+            continue;
+        };
+
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        let method = message.get("method").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        // A notification -- no id -- is answered with nothing at all, including
+        // when it is wrong. That is what makes it a notification.
+        let answering = !id.is_null();
+
+        match dispatch(&method, &params, &output, &state) {
+            Ok(result) if answering => output.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result })),
+            Err((code, message)) if answering => output.send(&error(id, code, &message)),
+            _ => {}
+        }
+
+        if method == "core.shutdown" {
+            state.stopping.store(true, Ordering::SeqCst);
+            break;
+        }
+    }
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+type Answer = Result<Value, (i64, String)>;
+
+fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
+    match method {
+        "core.hello" => Ok(json!({
+            "protocol": PROTOCOL,
+            "version": env!("CARGO_PKG_VERSION"),
+            // "passthrough" is announced separately from "encode": a build that
+            // can copy a stream but has no encoders is still useful, and a
+            // front-end should be able to tell.
+            "capabilities": ["encode", "passthrough", "notifications"],
+        })),
+
+        "core.shutdown" => Ok(json!({ "stopping": true })),
+
+        // Whether this machine can do anything at all, asked before offering to.
+        // A front-end should be able to say "install ffmpeg" rather than fail at
+        // the moment somebody asks for an encode.
+        "encode.probe" => Ok(match Ffmpeg::find() {
+            None => json!({ "available": false }),
+            Some(found) => json!({
+                "available": true,
+                "version": found.version,
+                "path": found.path.to_string_lossy(),
+            }),
+        }),
+
+        // What this build can encode to, rather than what was true when this was
+        // written. The same discipline as the core's language vocabulary: the
+        // answer depends on something this side cannot see.
+        "encode.encoders" => {
+            let Some(found) = Ffmpeg::find() else {
+                return Err((-32010, "no ffmpeg".to_owned()));
+            };
+
+            let encoders: Vec<Value> = found
+                .audio_encoders()
+                .into_iter()
+                .map(|(name, description)| json!({ "name": name, "description": description }))
+                .collect();
+
+            Ok(json!({ "encoders": encoders }))
+        }
+
+        "encode.run" => start(params, output, state),
+
+        "encode.abort" => {
+            if !state.encoding.load(Ordering::SeqCst) {
+                return Err((-32011, "nothing is running".to_owned()));
+            }
+
+            state.stopping.store(true, Ordering::SeqCst);
+            Ok(json!({ "stopping": true }))
+        }
+
+        "encode.state" => Ok(json!({ "encoding": state.encoding.load(Ordering::SeqCst) })),
+
+        _ => Err((-32601, format!("no such method: {method}"))),
+    }
+}
+
+fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
+    let Some(found) = Ffmpeg::find() else {
+        return Err((-32010, "no ffmpeg".to_owned()));
+    };
+
+    let source = params.get("source").and_then(Value::as_str).unwrap_or_default();
+    let target = params.get("output").and_then(Value::as_str).unwrap_or_default();
+
+    if source.is_empty() || target.is_empty() {
+        return Err((-32602, "encode.run needs a source and an output".to_owned()));
+    }
+
+    // Test and set, so that two calls in a row cannot both start one. Asking
+    // first and setting afterwards leaves room between the two.
+    if state.encoding.swap(true, Ordering::SeqCst) {
+        return Err((-32012, "an encode is already running".to_owned()));
+    }
+    state.stopping.store(false, Ordering::SeqCst);
+
+    let job = Job {
+        source: source.into(),
+        track: params.get("track").and_then(Value::as_u64).unwrap_or(0),
+        output: target.into(),
+        // Absent means copy. That is the pass-through: it proves the whole path
+        // -- start a process, report progress, produce a file -- without an
+        // encoder being involved at all.
+        codec: params.get("codec").and_then(Value::as_str).map(str::to_owned),
+        bitrate: params.get("bitrate").and_then(Value::as_str).map(str::to_owned),
+        duration_ms: params.get("durationMs").and_then(Value::as_u64),
+    };
+
+    let arguments = job.arguments();
+    let output = Arc::clone(output);
+    let state = Arc::clone(state);
+
+    std::thread::spawn(move || {
+        let outcome = run(&found, &job, &output, &state);
+
+        state.encoding.store(false, Ordering::SeqCst);
+
+        // Last, and always. A front-end that never hears this shows a bar for
+        // ever -- which is why `encode.state` exists as well, so a lost
+        // notification is a missed refresh rather than a stuck screen.
+        output.notify("encode.finished", outcome);
+    });
+
+    Ok(json!({ "started": true, "arguments": arguments }))
+}
+
+fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> Value {
+    use std::io::BufRead;
+
+    let mut running = match Running::start(found, job) {
+        Ok(running) => running,
+        Err(error) => return json!({ "status": "failed", "error": error.to_string() }),
+    };
+
+    let stdout = running.child.stdout.take();
+    let stderr = running.child.stderr.take();
+
+    // stderr on a thread of its own: ffmpeg writes its diagnostics there, and a
+    // pipe nobody reads fills and stops the process it belongs to.
+    let complaints = std::thread::spawn(move || stderr.map(ffmpeg::drain).unwrap_or_default());
+
+    if let Some(stdout) = stdout {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if state.stopping.load(Ordering::SeqCst) {
+                break;
+            }
+
+            if let Some(percent) = ffmpeg::percent_of(&line, job.duration_ms) {
+                output.notify("encode.progress", json!({ "percent": percent }));
+            }
+        }
+    }
+
+    if state.stopping.load(Ordering::SeqCst) {
+        let _ = running.child.kill();
+        let _ = running.child.wait();
+
+        // Whatever it had written is removed. An encode is abandoned rather
+        // than paused -- nothing resumes it -- and a partial file with a
+        // finished file's name is litter that looks like a result. The same
+        // answer the core reached for an interrupted mux.
+        let _ = std::fs::remove_file(&job.output);
+
+        return json!({ "status": "aborted" });
+    }
+
+    let status = running.child.wait();
+    let complaints = complaints.join().unwrap_or_default();
+
+    match status {
+        Ok(status) if status.success() => json!({
+            "status": "ok",
+            "output": job.output.to_string_lossy(),
+            "bytes": std::fs::metadata(&job.output).map(|meta| meta.len()).unwrap_or(0),
+        }),
+
+        Ok(status) => {
+            // Nothing usable was produced, so nothing usable is left. The
+            // original track is what the front-end will mux, which is what
+            // makes "if it failed, it failed" a complete answer.
+            let _ = std::fs::remove_file(&job.output);
+
+            json!({
+                "status": "failed",
+                "exitCode": status.code(),
+                "error": if complaints.is_empty() { "ffmpeg failed".to_owned() } else { complaints },
+            })
+        }
+
+        Err(error) => json!({ "status": "failed", "error": error.to_string() }),
+    }
+}
