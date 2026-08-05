@@ -98,6 +98,19 @@ pub struct Theme {
 
     /// Captions, borders, anything secondary.
     pub secondary: Color,
+    /// A track that is not going into the output.
+    ///
+    /// Its own hue rather than a grey, and this is the second attempt. The
+    /// first dimmed the row -- `secondary` -- which never reached the screen:
+    /// every cell overwrites the foreground afterwards (`read_only` for the
+    /// ones you cannot change, `editable_text` for the ones you can), and on
+    /// both themes `secondary` and `read_only` are the same colour anyway. The
+    /// comment saying the row was dimmed outlived the effect by months.
+    ///
+    /// A hue survives that, because it is applied last and on purpose. Red
+    /// because "not in the output" is the one destructive-looking state in the
+    /// table, and because nothing else here is red except an actual alert.
+    pub excluded: Color,
     /// A caption over an editable column.
     pub heading: Color,
     /// The focused pane's border.
@@ -176,6 +189,11 @@ impl Theme {
             glyph_blue: Color::Indexed(33),
             border_idle: Color::Indexed(240),
             secondary: Color::Indexed(245),
+            // Pale rather than saturated. A straight red clears the page
+            // easily and then fails on everything drawn over it -- the editable
+            // lane and the idle cursor band are both lighter than the page, and
+            // a row can be excluded, editable and under the cursor at once.
+            excluded: Color::Indexed(217),
             // Brighter than the text it sits over, which is the direction that
             // reads as emphasis on a dark background.
             heading: Color::Indexed(245),
@@ -210,6 +228,9 @@ impl Theme {
             // a value you cannot edit is still a value to read, a border is
             // furniture, and a heading is the darkest of the three because it
             // has to be found before what it labels.
+            // Dark, for the same reason the dark theme's is pale: it has to
+            // hold up over the tints, which on white are darker than the page.
+            excluded: Color::Indexed(88),
             read_only: Color::Indexed(241),
             editable_ground: Color::Indexed(252),
             editable_text: Color::Indexed(232),
@@ -544,9 +565,34 @@ mod contrast {
                 ("accent", theme.accent, 4.5),
                 ("destination", theme.destination, 4.5),
                 ("alert", theme.alert, 4.5),
+                ("excluded", theme.excluded, 4.5),
             ] {
                 let got = ratio(colour, ground).unwrap_or(f64::INFINITY);
                 assert!(got >= floor, "{which} {name}: {got:.2}:1, wants {floor}");
+            }
+
+            // `excluded` is the one text colour that has to clear the floor on
+            // more than the page, because the row it colours is also a row you
+            // can edit and a row you can put the cursor on -- so it is drawn
+            // over the tints as often as over the page.
+            //
+            // The focused band is not in the list. Nothing clears 4.5 on it:
+            // it is a light grey on the dark theme, and the ordinary text over
+            // it manages 4.05. Holding one colour to a bar the whole design
+            // misses would be picking a worse red to satisfy a number.
+            for (name, ground, floor) in [
+                ("the editable lane", theme.editable_ground, 4.5),
+                // Lower, and on purpose. Over a cursor band the hue is not the
+                // only thing saying the track is dropped -- the empty tick in
+                // the copy column is, and the properties pane spells it out --
+                // so this is a state signal rather than the text's legibility,
+                // which is the bar non-text contrast is set at. Held to 4.5 it
+                // would force a red pale enough to stop reading as red.
+                ("the idle cursor band", theme.cursor_idle, 3.0),
+                ("the idle lane", theme.cursor_idle_lane, 3.0),
+            ] {
+                let got = ratio(theme.excluded, ground).unwrap_or(f64::INFINITY);
+                assert!(got >= floor, "{which} excluded on {name}: {got:.2}:1, wants {floor}");
             }
 
             // Pairs that bring their own ground.

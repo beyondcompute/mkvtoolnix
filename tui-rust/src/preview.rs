@@ -492,6 +492,48 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_track_says_so_in_every_cell() {
+        // The regression this exists for: the row was set to the dim style and
+        // then every cell overwrote the foreground -- the read-only grey for the
+        // ones you cannot change, the lane's own text colour for the ones you
+        // can, the kind's hue for the glyph. So "not going into the output" was
+        // stated in a variable and never drawn, for months.
+        //
+        // Asserted on one cell of each of those three kinds, because one cell
+        // would have passed against a fix that only reached that cell.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
+
+        let text_of = |row: u16| -> String { (0..buffer.area.width).map(|x| buffer[(x, row)].symbol()).collect() };
+
+        // "Director's commentary" is the sample's one unticked track.
+        let row = (0..buffer.area.height).find(|&y| text_of(y).contains("Director")).expect("the dropped track");
+        let kept = (0..buffer.area.height).find(|&y| text_of(y).contains("Surround")).expect("a kept track");
+
+        // One cell of each kind, found by what it says. The dividers are left
+        // out deliberately: a bar is furniture between two cells, drawn white on
+        // purpose, and it is not making a claim about the track.
+        let cell = |row: u16, want: &str| -> ratatui::style::Color {
+            let text: String = (0..buffer.area.width).map(|x| buffer[(x, row)].symbol()).collect();
+            let at = text.find(want).expect("the cell");
+            let at = text[..at].chars().count() as u16;
+            buffer[(at, row)].fg
+        };
+
+        for (what, want) in [("the kind glyph", "\u{266a}"), ("a read-only cell", "AC-3"), ("an editable cell", "Director")] {
+            assert_eq!(cell(row, want), theme.excluded, "{what} of the dropped row kept its own colour");
+        }
+
+        // And the colour means "dropped" rather than "a track": a kept row must
+        // not wear it, or the table says nothing by saying it everywhere.
+        for want in ["\u{266a}", "AC-3", "Surround"] {
+            assert_ne!(cell(kept, want), theme.excluded, "a kept track wears the excluded colour");
+        }
+    }
+
+    #[test]
     fn the_facts_in_a_tags_row_are_grey_and_the_tick_is_not() {
         // The grey is the only thing saying which cells can be changed, and a
         // text golden cannot see it. Type, the track it is for and the count are
@@ -1109,9 +1151,13 @@ mod tests {
 
         // The table, with the cursor parked on the first track. Its own row is
         // drawn as a single span so that the highlight wins over the cell
-        // colours, which is why one occurrence is allowed to be Reset -- and why
-        // this is not run with the cursor on each track in turn: on an excluded
-        // one the row is dimmed, and dimmed is what the failure looks like.
+        // colours, which is why one occurrence is allowed to be Reset.
+        //
+        // A dropped track's glyph is allowed to be the excluded colour, because
+        // that is the point of it: "not going into the output" is applied after
+        // the kind's hue and takes the whole row, glyph included. A hue that
+        // stopped at the row's text would say the fact about four columns out
+        // of nine.
         let buffer = render_scrolled(&state, &layout, 120, 30, 0, 0);
         let pane_left = properties_pane_left(&buffer);
 
@@ -1131,7 +1177,9 @@ mod tests {
 
             assert!(!found.is_empty(), "no {glyph} in the table at all");
             assert!(
-                found.iter().all(|colour| *colour == expected || *colour == Color::Reset),
+                found.iter().all(|colour| {
+                    (*colour == expected) || (*colour == Color::Reset) || (*colour == theme.excluded)
+                }),
                 "the table's {glyph} is not {expected:?} everywhere: {found:?}"
             );
             assert!(

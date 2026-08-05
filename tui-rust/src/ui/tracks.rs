@@ -151,10 +151,13 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             }
         }
 
-        // An excluded track is still listed, because it can be brought back;
-        // dimming the whole row says "not going into the output" without hiding
-        // it.
-        let mut row = if track.copy { view.theme.normal() } else { view.theme.dim() };
+        // An excluded track is still listed, because it can be brought back.
+        // The colour saying so is applied per cell, at the end, because
+        // everything here overwrites a row-level foreground -- which is what
+        // happened to the dim this replaces: it was set, then overwritten by
+        // every cell, and nothing noticed because `secondary` and `read_only`
+        // are the same grey on both themes.
+        let mut row = view.theme.normal();
         if selected {
             row = row.add_modifier(Modifier::BOLD);
         }
@@ -245,6 +248,19 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // That is exactly what happened while the two shared a cell.
             if *column == Column::Glyph {
                 cell_style = cell_style.fg(colour_for_kind(view.theme, &track.kind));
+            }
+
+            // Last of the foregrounds, so that it survives every one above --
+            // the read-only grey, the editable lane's own text colour, the
+            // grip, and the kind's hue. A row that is not going into the
+            // output is not a row you read column by column; it is one fact,
+            // and it is the loudest thing about the row.
+            //
+            // Not applied to the reverse below: that swaps foreground and
+            // background, so the cell the cursor is on becomes a red block,
+            // which is the same statement said louder.
+            if !track.copy {
+                cell_style = cell_style.fg(view.theme.excluded);
             }
 
             // A name being typed, in the cell it belongs to. The prompt owns
