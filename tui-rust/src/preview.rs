@@ -217,6 +217,7 @@ fn render_view_full(
         measuring,
         mode,
         progress: None,
+        encoding: None,
         cell_takes_text: mode.choosing().is_some() || cell == Some(crate::layout::Column::Language),
         dragging,
         elapsed_ms: 0,
@@ -503,7 +504,6 @@ mod tests {
         // would have passed against a fix that only reached that cell.
         let state = sample_state();
         let layout = Layout::default();
-        let theme = Theme::dark();
         let buffer = render_to_buffer(&state, &layout, 130, 30);
 
         let text_of = |row: u16| -> String { (0..buffer.area.width).map(|x| buffer[(x, row)].symbol()).collect() };

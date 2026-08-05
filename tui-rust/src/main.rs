@@ -204,6 +204,11 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         return Err(format!("the core speaks protocol {protocol}, this front-end speaks 1"));
     }
 
+    // Best effort, and deliberately not fatal: a machine with no encoder is a
+    // supported machine. The key that opens the box stays dark, which is the
+    // honest answer and the one `encode.probe` exists to give.
+    let encoder = spawn_encoder(&scratch);
+
     let state: State = if options.files.is_empty() {
         State::default()
     } else {
@@ -247,7 +252,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         _ => layout::TagsTreatment::Stacked,
     };
 
-    let outcome = interactive(client, state, mode, !options.no_measure, treatment);
+    let outcome = interactive(client, encoder, state, mode, !options.no_measure, treatment);
     let _ = std::fs::remove_dir_all(&scratch);
     outcome.map(|()| None)
 }
@@ -288,7 +293,17 @@ fn refused(reply: &serde_json::Value, property: &str) -> Option<String> {
 /// Hoisted out of the key loop because the language field sends its own: a
 /// commit happens on the way out of the cell, which is a keystroke the keymap
 /// never sees.
-fn apply(client: &mut Client, application: &mut app::App, request: app::Request, reordering: &mut bool) {
+fn apply(
+    client: &mut Client,
+    // The encoder sidecar, when there is one. A separate process because
+    // mkvmerge cannot transcode by design and `mkvtoolnix-core` is worth
+    // something only for being nothing but mkvtoolnix -- see
+    // doc/frontend-decoupling/transcoding.md.
+    encoder: &mut Option<Client>,
+    application: &mut app::App,
+    request: app::Request,
+    reordering: &mut bool,
+) {
     // Set by an arm that has something to say about what the core
     // declined to do, and applied after the state is adopted so that
     // adopting cannot clear it.
@@ -332,6 +347,34 @@ fn apply(client: &mut Client, application: &mut app::App, request: app::Request,
         // notifications from then on.
         app::Request::Mux => client.call("merge.run", json!({})).map(|_| None),
         app::Request::Abort => client.call("merge.abort", json!({})).map(|_| None),
+
+        // Not to the core: this is the one request in the program that goes to
+        // the other sidecar. The result becomes a file, and a file is something
+        // the core already understands -- so the substitution afterwards is
+        // ordinary `merge.addFiles`, and nothing here is a new merge concept.
+        app::Request::Encode { track, codec, bitrate } => {
+            match encoder.as_mut().zip(encode_job(&application.state, &track)) {
+                None => {
+                    note = Some("nothing here can be encoded".to_owned());
+                    Ok(None)
+                }
+                Some((encoder, (source, id, output))) => encoder
+                    .call(
+                        "encode.run",
+                        json!({ "source": source, "track": id, "output": output, "codec": codec, "bitrate": bitrate }),
+                    )
+                    .map(|_| None)
+                    .map_err(|error| {
+                        note = Some(format!("the encoder refused: {error}"));
+                        error
+                    }),
+            }
+        }
+
+        app::Request::AbortEncode => match encoder.as_mut() {
+            Some(encoder) => encoder.call("encode.abort", json!({})).map(|_| None),
+            None => Ok(None),
+        },
 
         app::Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
         app::Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
@@ -382,7 +425,7 @@ fn apply(client: &mut Client, application: &mut app::App, request: app::Request,
 }
 
 /// A keystroke while the name prompt is open. It takes all of them.
-fn prompt_key(client: &mut Client, application: &mut app::App, key: crossterm::event::KeyEvent, reordering: &mut bool) {
+fn prompt_key(client: &mut Client, encoder: &mut Option<Client>, application: &mut app::App, key: crossterm::event::KeyEvent, reordering: &mut bool) {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     match key.code {
@@ -390,7 +433,7 @@ fn prompt_key(client: &mut Client, application: &mut app::App, key: crossterm::e
 
         KeyCode::Enter => {
             if let Some(request) = application.commit_prompt() {
-                apply(client, application, request, reordering);
+                apply(client, encoder, application, request, reordering);
             }
         }
 
@@ -438,7 +481,7 @@ fn prompt_key(client: &mut Client, application: &mut app::App, key: crossterm::e
 /// would leave the box matching nothing is refused rather than shown and
 /// rejected on the way out -- which is the whole of "you cannot type foo", and
 /// needs no rule here about which letter may follow which.
-fn language_key(client: &mut Client, application: &mut app::App, key: crossterm::event::KeyEvent, reordering: &mut bool) -> bool {
+fn language_key(client: &mut Client, encoder: &mut Option<Client>, application: &mut app::App, key: crossterm::event::KeyEvent, reordering: &mut bool) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     let typing = application.typing().is_some();
@@ -480,7 +523,7 @@ fn language_key(client: &mut Client, application: &mut app::App, key: crossterm:
 
         KeyCode::Enter if typing => {
             if let Some(request) = application.commit_typing() {
-                apply(client, application, request, reordering);
+                apply(client, encoder, application, request, reordering);
             }
             true
         }
@@ -529,7 +572,7 @@ fn language_key(client: &mut Client, application: &mut app::App, key: crossterm:
         // function keys -- belongs to the keymap, and takes the value with it.
         _ => {
             if let Some(request) = application.commit_typing() {
-                apply(client, application, request, reordering);
+                apply(client, encoder, application, request, reordering);
             }
             false
         }
@@ -542,6 +585,44 @@ fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {
     let reply = client.call("prefs.languages", json!({ "query": query, "limit": 40 })).ok()?;
 
     serde_json::from_value(reply.get("languages")?.clone()).ok()
+}
+
+/// The encoder's own notifications.
+///
+/// Its own function because it is its own process: there is no ordering between
+/// the two streams and no shared vocabulary, and a single drain reading both
+/// would have to know which client a method name belongs to. Returns whether
+/// the configuration needs refetching -- a finished encode does not change it
+/// yet, but the file it produced is about to.
+fn drain_encoder(encoder: &mut Option<Client>, application: &mut app::App) {
+    let Some(encoder) = encoder.as_mut() else { return };
+
+    for note in &encoder.take_notifications() {
+        match note.method.as_str() {
+            "encode.progress" => {
+                application.encoding = note.params["percent"].as_i64().map(|percent| percent.clamp(0, 100) as u8);
+            }
+
+            "encode.finished" => {
+                application.encoding = None;
+                application.message = Some(match note.params["status"].as_str().unwrap_or("failed") {
+                    // The file exists; putting it into the configuration is the
+                    // next piece of work and is deliberately not done here.
+                    "ok" => "re-encoding finished".to_owned(),
+                    // Nothing is left behind, which is the sidecar's contract
+                    // and why this can say so plainly -- see
+                    // doc/frontend-decoupling/encode-protocol.md.
+                    "aborted" => "re-encoding stopped".to_owned(),
+                    _ => format!(
+                        "re-encoding failed: {}",
+                        note.params["error"].as_str().unwrap_or("ffmpeg reported an error")
+                    ),
+                });
+            }
+
+            _ => {}
+        }
+    }
 }
 
 fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool {
@@ -636,6 +717,49 @@ fn describe(client: &Client, error: core::client::CallError) -> String {
 fn is_noise(line: &str) -> bool {
     const PREFIXES: [&str; 6] = ["Cache::", "FileIdentifier::", "language derivation", "potential matches", "derived language", "testing for"];
     PREFIXES.iter().any(|prefix| line.starts_with(prefix))
+}
+
+/// Starts the encoder sidecar, or reports that there is none.
+///
+/// Never fatal. Two of the three ways this returns `None` -- no sidecar built,
+/// no ffmpeg installed -- are ordinary states of a machine, and the front-end's
+/// answer to all three is the same: the key stays dark.
+fn spawn_encoder(scratch: &std::path::Path) -> Option<Client> {
+    let binary = std::env::var("MTX_ENCODE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| default_core_path().with_file_name("mtx-encode"));
+
+    if !binary.is_file() {
+        return None;
+    }
+
+    let mut encoder = Client::spawn(&binary, &[], scratch).ok()?;
+
+    // Asked rather than assumed. The sidecar can be running perfectly well on a
+    // machine with no ffmpeg on it, which is exactly what `encode.probe` is for.
+    let probe = encoder.call("encode.probe", json!({})).ok()?;
+    probe["found"].as_bool().unwrap_or(false).then_some(encoder)
+}
+
+/// What the sidecar needs to encode one track: the file to read, the track
+/// number as mkvmerge counts them, and where the result goes.
+///
+/// Beside the source, named after it. `.mka` because the result is one audio
+/// track in a Matroska container, which is what the substitution then adds as
+/// an ordinary file.
+fn encode_job(state: &State, id: &str) -> Option<(String, u64, String)> {
+    let track = state.tracks.iter().find(|track| track.id == id)?;
+    let number = track.track_id()?;
+    let file = state.files.iter().find(|file| Some(file.id.as_str()) == track.file.as_deref())?;
+
+    let source = PathBuf::from(&file.file_name);
+    let stem = source.file_stem()?.to_string_lossy().into_owned();
+    let language = track.stream().map(|stream| stream.language().to_owned()).unwrap_or_default();
+    let language = if language.is_empty() { "und".to_owned() } else { language };
+
+    let output = source.with_file_name(format!("{stem}.{language}.{number}.mka"));
+
+    Some((file.file_name.clone(), number, output.to_string_lossy().into_owned()))
 }
 
 fn default_core_path() -> PathBuf {
@@ -734,6 +858,9 @@ fn report_keys() -> Result<(), String> {
 /// Takes over the terminal and runs until quit.
 fn interactive(
     mut client: Client,
+    // The encoder sidecar, when one could be started. `None` is a supported
+    // answer: the key that would use it stays dark.
+    mut encoder: Option<Client>,
     state: State,
     mode: theme::Mode,
     measure: bool,
@@ -781,6 +908,31 @@ fn interactive(
     // the same value, so the list the cursor counts and the list on screen are
     // the same list -- which is the whole point of App::rows.
     application.tags = tags;
+
+    // Asked once. What ffmpeg can encode to is ffmpeg's answer and does not
+    // change while the program runs, and a round trip per keypress to redraw a
+    // list is not worth the freshness -- the same bargain `prefs.languages`
+    // strikes.
+    if let Some(encoder) = encoder.as_mut() {
+        if let Ok(reply) = encoder.call("encode.encoders", json!({})) {
+            application.learn_encoders(
+                reply["encoders"]
+                    .as_array()
+                    .map(|entries| {
+                        entries
+                            .iter()
+                            .filter_map(|entry| {
+                                Some(app::Encoder {
+                                    name: Some(entry["name"].as_str()?.to_owned()),
+                                    description: entry["description"].as_str().unwrap_or_default().to_owned(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            );
+        }
+    }
     let mut pointer = mouse::Pointer::default();
     // One clock for everything that animates, so two spinners turn together.
     let started_at = std::time::Instant::now();
@@ -905,6 +1057,7 @@ fn interactive(
             measuring: application.spinning(),
             mode: application.mode(),
             progress: application.progress,
+        encoding: application.encoding,
             cell_takes_text: application.cell_takes_text(),
             dragging: pointer.is_dragging(),
             elapsed_ms: started_at.elapsed().as_millis(),
@@ -926,6 +1079,7 @@ fn interactive(
         match event::poll(std::time::Duration::from_millis(120)) {
             Ok(false) => {
                 // Nothing typed. Anything the core said in the meantime?
+                drain_encoder(&mut encoder, &mut application);
                 if drain_notifications(&mut client, &mut application) {
                     continue;
                 }
@@ -959,6 +1113,7 @@ fn interactive(
             Err(error) => break Err(error.to_string()),
         };
 
+        drain_encoder(&mut encoder, &mut application);
         drain_notifications(&mut client, &mut application);
 
         let actions: Vec<Action> = match event {
@@ -992,8 +1147,35 @@ fn interactive(
 
                     if let Some(yes) = answer {
                         if let Some(request) = application.answer(yes) {
-                            apply(&mut client, &mut application, request, &mut reordering);
+                            apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
                         }
+                    }
+
+                    continue;
+                }
+
+                // The re-encode box owns the keyboard the same way a question
+                // does, and for the same reason: it is a form over the panes,
+                // and a key that reached the table underneath would act on a
+                // row you cannot see.
+                if application.encoding().is_some() {
+                    use crossterm::event::KeyCode;
+
+                    match key.code {
+                        KeyCode::Up => { application.step_encode(false); }
+                        KeyCode::Down => { application.step_encode(true); }
+                        KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => { application.cross_encode(); }
+                        KeyCode::Backspace => { application.rub_bitrate(); }
+                        KeyCode::Esc => application.stop_encoding(),
+                        KeyCode::Enter => {
+                            if let Some(request) = application.commit_encode() {
+                                apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
+                            }
+                        }
+                        KeyCode::Char(character) => {
+                            application.type_bitrate(character);
+                        }
+                        _ => {}
                     }
 
                     continue;
@@ -1004,11 +1186,11 @@ fn interactive(
                 // language cell exists to avoid, and the reason a name does not
                 // get the same treatment.
                 if application.prompt().is_some() {
-                    prompt_key(&mut client, &mut application, key, &mut reordering);
+                    prompt_key(&mut client, &mut encoder, &mut application, key, &mut reordering);
                     continue;
                 }
 
-                if application.cell_takes_text() && language_key(&mut client, &mut application, key, &mut reordering) {
+                if application.cell_takes_text() && language_key(&mut client, &mut encoder, &mut application, key, &mut reordering) {
                     continue;
                 }
 
@@ -1051,7 +1233,7 @@ fn interactive(
 
             let Some(request) = application.act(action) else { continue };
 
-            apply(&mut client, &mut application, request, &mut reordering);
+            apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
         }
 
         if !application.running {

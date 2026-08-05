@@ -1,0 +1,177 @@
+//! The re-encode settings, over the panes.
+//!
+//! The only surface in the program that is a box rather than a line, because it
+//! is the only one with two fields. Everything else the front-end asks for is
+//! one value -- a name, a language, a path, yes or no -- and a line in the
+//! status bar was enough.
+//!
+//! Two fields is also the whole of it. The sidecar takes a codec and a bitrate
+//! and nothing else, so this box is not a subset of the settings: it is all of
+//! them.
+
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Clear, Paragraph};
+use ratatui::Frame;
+
+use crate::app::{Encode, Setting};
+
+use super::View;
+
+/// How many encoders are listed at once. ffmpeg reports dozens; a box that
+/// covered the table would be answering a different question from the one it
+/// asked.
+const MOST: usize = 6;
+
+const WIDTH: u16 = 46;
+
+/// Centred, and clamped to what there is. A box that runs off a small terminal
+/// is a box you cannot answer, and this one owns the keyboard while it is open.
+fn placed(area: Rect, height: u16) -> Rect {
+    let width = WIDTH.min(area.width);
+    let height = height.min(area.height);
+
+    Rect {
+        x: area.x + (area.width.saturating_sub(width)) / 2,
+        y: area.y + (area.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    }
+}
+
+pub fn render(frame: &mut Frame, area: Rect, view: &View) {
+    let Some(setup) = view.mode.encoding() else { return };
+
+    let listed = setup.choices().len().min(MOST);
+    // Two field labels, a blank between them, the footer, and the frame.
+    let box_area = placed(area, listed as u16 + 6);
+
+    frame.render_widget(Clear, box_area);
+    frame.render_widget(
+        Paragraph::new(body(setup, view, box_area.width.saturating_sub(2)))
+            .block(super::titled_block(
+                view.layout,
+                view.theme,
+                Line::from(vec![
+                    Span::styled(" re-encode ", view.theme.heading()),
+                    Span::styled(setup.subject().to_owned(), Style::default().fg(view.theme.text)),
+                    Span::raw(" "),
+                ]),
+                true,
+            )),
+        box_area,
+    );
+}
+
+/// Which slice of the list is shown, so that the choice under the cursor is
+/// always one of them.
+///
+/// Not a scroll offset kept somewhere: the box is opened, answered and closed,
+/// so there is no history to keep and nothing that could disagree with `at`.
+fn window(at: usize, total: usize) -> usize {
+    let listed = total.min(MOST);
+    at.saturating_sub(listed.saturating_sub(1)).min(total.saturating_sub(listed))
+}
+
+fn body<'a>(setup: &'a Encode, view: &View, width: u16) -> Vec<Line<'a>> {
+    let mut lines: Vec<Line> = Vec::new();
+    let from = window(setup.at(), setup.choices().len());
+
+    for (offset, choice) in setup.choices().iter().enumerate().skip(from).take(MOST) {
+        let chosen = offset == setup.at();
+
+        // The label sits beside the first row rather than above the list, so
+        // that the two fields read as two rows of one form.
+        let label = match offset == from {
+            true => " codec  ",
+            false => "        ",
+        };
+
+        // A pointer rather than a highlight bar. The choice is one line of a
+        // list that is already indented under a label, and a full-width band
+        // would make the list look like the box's main event when the bitrate
+        // beneath it is half the answer.
+        let mark = if chosen { "\u{203a} " } else { "  " };
+        let text = match &choice.name {
+            Some(name) => format!("{name:<14}{}", choice.description),
+            None => choice.description.clone(),
+        };
+
+        let style = match (chosen, setup.field() == Setting::Codec) {
+            (true, true) => Style::default().fg(view.theme.accent).add_modifier(Modifier::BOLD),
+            (true, false) => Style::default().fg(view.theme.text).add_modifier(Modifier::BOLD),
+            (false, _) => Style::default().fg(view.theme.secondary),
+        };
+
+        lines.push(Line::from(vec![
+            Span::styled(label, view.theme.dim()),
+            Span::styled(mark, style),
+            Span::styled(fit(&text, (width as usize).saturating_sub(12)), style),
+        ]));
+    }
+
+    lines.push(Line::from(""));
+
+    // Shown even when it does nothing, greyed. A field that appears and
+    // disappears as the list is walked is one that moves under the hand; this
+    // way the box is the same shape for every choice, and "copy takes no
+    // bitrate" is visible rather than inferred.
+    let live = setup.takes_bitrate();
+    let focused = live && (setup.field() == Setting::Bitrate);
+    let value = match live {
+        true => setup.bitrate().to_owned(),
+        false => "\u{2014}".to_owned(),
+    };
+
+    lines.push(Line::from(vec![
+        Span::styled(" bitrate  ", if live { view.theme.dim() } else { view.theme.read_only() }),
+        Span::styled(
+            value,
+            match focused {
+                true => Style::default().fg(view.theme.accent).add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+                false if live => Style::default().fg(view.theme.text),
+                false => view.theme.read_only(),
+            },
+        ),
+    ]));
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        match live {
+            true => " arrows choose  tab field  enter start  esc cancel",
+            false => " arrows choose  enter start  esc cancel",
+        },
+        view.theme.dim(),
+    )));
+
+    lines
+}
+
+/// Cut to a width, without splitting a character across the edge.
+fn fit(text: &str, width: usize) -> String {
+    match text.chars().count() > width {
+        true => text.chars().take(width).collect(),
+        false => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_always_contains_the_choice() {
+        // The list scrolls by being sliced rather than by keeping an offset, so
+        // this is the one property that makes that safe: whatever `at` is, the
+        // shown range covers it.
+        for total in 1..20usize {
+            for at in 0..total {
+                let from = window(at, total);
+                let listed = total.min(MOST);
+                assert!(at >= from, "choice {at} of {total} is above the window at {from}");
+                assert!(at < from + listed, "choice {at} of {total} is below the window at {from}");
+            }
+        }
+    }
+}

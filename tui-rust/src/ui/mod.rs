@@ -17,6 +17,7 @@ use crate::model::State;
 use crate::theme::Theme;
 
 pub mod editor;
+pub mod encode;
 pub mod files;
 pub mod status;
 pub mod tracks;
@@ -65,6 +66,11 @@ pub struct View<'a> {
     /// running; this only says how far, so a lost notification is a stale
     /// number rather than a bar that never goes away.
     pub progress: Option<u8>,
+    /// How far a running re-encode has got, as the sidecar last said. `None`
+    /// when nothing is encoding. Separate from `progress`: the two processes
+    /// are separate, and one number for both would show the mux's percentage
+    /// under the encoder's label the moment they overlapped.
+    pub encoding: Option<u8>,
     /// Whether the cell under the cursor would take a letter as text. From the
     /// application: the renderer says what is true, it does not work out what is.
     pub cell_takes_text: bool,
@@ -111,6 +117,11 @@ pub fn render(frame: &mut Frame, view: &View) {
     }
 
     status::render(frame, panes.status, view);
+
+    // Last, so it is over everything. It owns the keyboard while it is open,
+    // and a surface that takes every key while sitting under a pane border
+    // would be lying about which of the two you are talking to.
+    encode::render(frame, frame.area(), view);
 }
 
 

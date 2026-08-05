@@ -123,6 +123,10 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Enter, Action::Edit, Some("enter")),
         plain(KeyCode::Char('o'), Action::EditDestination, Some("o")),
         plain(KeyCode::Char('m'), Action::Mux, Some("m")),
+        // Beside it, because it is the other thing that runs a process and
+        // writes a file. Dark on every row but an audio one, and dark
+        // altogether when there is no ffmpeg to run.
+        plain(KeyCode::Char('e'), Action::Encode, Some("e")),
         // Kill-to-start, as readline has it. ctrl+backspace would be the other
         // obvious choice and cannot be relied on: Terminal.app sends the same
         // byte for it as for plain backspace, so the two are indistinguishable

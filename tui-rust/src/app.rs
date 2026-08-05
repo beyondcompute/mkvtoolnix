@@ -135,6 +135,8 @@ pub enum Action {
     /// Start the mux, or stop the one that is running. One key: while a mux is
     /// running it is the only thing that key could mean.
     Mux,
+    /// Open the re-encode settings for the track under the cursor.
+    Encode,
     Edit,
     Quit,
 }
@@ -161,6 +163,7 @@ impl Action {
             Self::ClearCell => "clear",
             Self::EditDestination => "output",
             Self::Mux => "mux",
+            Self::Encode => "encode",
             Self::Edit => "edit",
             Self::Quit => "quit",
         }
@@ -191,7 +194,7 @@ impl Action {
             // No counterpart: they are hinted separately, so pairing them here
             // would light each on the other's availability.
             Self::Undo | Self::Redo => None,
-            Self::ClearCell | Self::EditDestination | Self::Mux => None,
+            Self::ClearCell | Self::EditDestination | Self::Mux | Self::Encode => None,
             Self::Point(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
@@ -213,6 +216,13 @@ pub enum Request {
     SetCopyMany { tracks: Vec<String>, copy: bool },
     Undo,
     Redo,
+    /// Re-encode a track, through the encoder sidecar rather than the core.
+    /// mkvmerge cannot transcode by design, so this is the one request in the
+    /// program that does not go to `mkvtoolnix-core` at all.
+    Encode { track: String, codec: Option<String>, bitrate: Option<String> },
+    /// Stop the running re-encode. Nothing is left behind; the sidecar removes
+    /// its own output, which is what lets the message say so plainly.
+    AbortEncode,
     MoveTracks { tracks: Vec<String>, up: bool },
     SetGlobal { key: String, value: String },
     Mux,
@@ -245,6 +255,97 @@ pub enum Mode {
     Entering(Prompt),
     /// A question with two answers, and what to do with the yes.
     Confirming(Confirm),
+    /// The re-encode settings, over the panes. The only mode with more than one
+    /// field, which is why it is a box rather than a line in the status bar.
+    Encoding(Encode),
+}
+
+/// One thing ffmpeg can encode to, as the sidecar reported it.
+///
+/// `None` is the pass-through -- `-c copy`, the stream taken across unchanged.
+/// It is an entry in the same list rather than a checkbox beside it because it
+/// is a choice of the same kind: what comes out the other end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Encoder {
+    pub name: Option<String>,
+    pub description: String,
+}
+
+/// Which field of the box the keys are going to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    Codec,
+    Bitrate,
+}
+
+/// The re-encode settings for one track.
+///
+/// Two of them, because two is all the sidecar takes: a codec and a bitrate.
+/// The list is not filtered here -- what ffmpeg can encode is ffmpeg's answer,
+/// asked once and carried -- and neither is the track's suitability: the key is
+/// only live on rows that can be encoded, which is decided in one place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Encode {
+    track: String,
+    /// What the box is titled with: the track, as the table shows it.
+    subject: String,
+    choices: Vec<Encoder>,
+    at: usize,
+    bitrate: String,
+    field: Setting,
+}
+
+impl Encode {
+    pub fn subject(&self) -> &str {
+        &self.subject
+    }
+
+    pub fn choices(&self) -> &[Encoder] {
+        &self.choices
+    }
+
+    pub fn at(&self) -> usize {
+        self.at
+    }
+
+    pub fn bitrate(&self) -> &str {
+        &self.bitrate
+    }
+
+    pub fn field(&self) -> Setting {
+        self.field
+    }
+
+    /// Whether the bitrate means anything yet. A pass-through has no bitrate to
+    /// set -- the stream is copied, bits and all -- so the field is shown and
+    /// not offered, rather than appearing and disappearing under the cursor.
+    pub fn takes_bitrate(&self) -> bool {
+        self.choices.get(self.at).is_some_and(|choice| choice.name.is_some())
+    }
+
+    fn step(&mut self, down: bool) {
+        if self.choices.is_empty() {
+            return;
+        }
+
+        self.at = match down {
+            true => (self.at + 1).min(self.choices.len() - 1),
+            false => self.at.saturating_sub(1),
+        };
+
+        if !self.takes_bitrate() {
+            self.field = Setting::Codec;
+        }
+    }
+
+    /// Moves between the two fields, and refuses to land on the one that is not
+    /// offered.
+    fn cross(&mut self) {
+        self.field = match (self.field, self.takes_bitrate()) {
+            (Setting::Codec, true) => Setting::Bitrate,
+            _ => Setting::Codec,
+        };
+    }
 }
 
 /// Something worth asking before doing.
@@ -274,6 +375,13 @@ impl Mode {
     pub fn confirming(&self) -> Option<&Confirm> {
         match self {
             Self::Confirming(confirm) => Some(confirm),
+            _ => None,
+        }
+    }
+
+    pub fn encoding(&self) -> Option<&Encode> {
+        match self {
+            Self::Encoding(setup) => Some(setup),
             _ => None,
         }
     }
@@ -607,6 +715,11 @@ pub struct App {
     /// running -- the state answers that, so a lost notification is a stale
     /// number rather than a bar that never goes away.
     pub progress: Option<u8>,
+    /// How far a running re-encode has got. A second number rather than a
+    /// second meaning for the first: the two processes run independently, and
+    /// sharing the field would put the mux's percentage under the encoder's
+    /// label the first time they overlapped.
+    pub encoding: Option<u8>,
     /// The column the cursor was last put on deliberately.
     ///
     /// Kept because a row can take the cursor's column away: stepping onto a
@@ -641,6 +754,12 @@ pub struct App {
     column: Side,
     pub message: Option<String>,
     pub running: bool,
+    /// What the encoder sidecar said it can encode to, asked once.
+    ///
+    /// Empty means there is no encoder -- no ffmpeg on the machine, or no
+    /// sidecar -- and the key that opens the box is dark, which is the honest
+    /// answer rather than a box with nothing in it.
+    encoders: Vec<Encoder>,
 }
 
 /// What an action would do, worked out without doing it.
@@ -679,6 +798,7 @@ impl App {
             cell: None,
             mode: Mode::default(),
             progress: None,
+            encoding: None,
             preferred: None,
             editable: Vec::new(),
             tags: crate::layout::TagsTreatment::Stacked,
@@ -686,6 +806,7 @@ impl App {
             column: Side::Left,
             message: None,
             running: true,
+            encoders: Vec::new(),
         }
     }
 
@@ -1141,6 +1262,20 @@ impl App {
             // drops them all, and only when none are left does it restore: the
             // key means "get rid of these", and a mixed state usually got that
             // way by dropping some already.
+            // Only where it can do something: an audio row, and only when the
+            // sidecar reported an ffmpeg to do it with. Both are asked in
+            // `encodable`, so the hint dims on exactly the rows the key does
+            // nothing on.
+            // While one is running the key can only mean one thing, which is the
+            // bargain `m` already strikes with the mux -- and the progress bar
+            // says "e stops" on the strength of it.
+            Action::Encode if self.encoding.is_some() => Effect::Ask(Request::AbortEncode),
+
+            Action::Encode => match self.encodable() {
+                Some(_) => Effect::Local,
+                None => Effect::Nothing,
+            },
+
             Action::ToggleAllTags => {
                 // Asked of the arrangement rather than of the state, so the key
                 // acts on exactly the rows the screen is showing as tags. Two
@@ -1346,6 +1481,8 @@ impl App {
                             self.apply(movement);
                         }
                     }
+
+                    Action::Encode => self.begin_encode(),
 
                     Action::Wheel(pane, direction) => {
                         if let Some(movement) = self.wheeling(pane, direction) {
@@ -1666,6 +1803,140 @@ impl App {
         Some(Request::SetTrack { tracks, property: "language".to_owned(), value: serde_json::Value::String(tag) })
     }
 
+    /// What the sidecar answered, once, at startup.
+    ///
+    /// The pass-through goes in front here rather than at the call site, so
+    /// that "there is always one more choice than ffmpeg reported" is true in
+    /// one place.
+    pub fn learn_encoders(&mut self, encoders: Vec<Encoder>) {
+        self.encoders = match encoders.is_empty() {
+            true => Vec::new(),
+            false => {
+                let mut choices = vec![Encoder { name: None, description: "copy \u{2014} no re-encoding".to_owned() }];
+                choices.extend(encoders);
+                choices
+            }
+        };
+    }
+
+    /// The re-encode box, while one is open.
+    pub fn encoding(&self) -> Option<&Encode> {
+        self.mode.encoding()
+    }
+
+    /// Whether the track under the cursor is one this can act on.
+    ///
+    /// Audio only, and that is not a restriction imposed here: the sidecar
+    /// reports ffmpeg's *audio* encoders and builds `-c:a` arguments, so a
+    /// video row would open a box offering it codecs it cannot use. Widening
+    /// this means widening the sidecar first, which is the right order.
+    fn encodable(&self) -> Option<&crate::model::Track> {
+        if self.encoders.is_empty() {
+            return None;
+        }
+
+        match self.rows().get(self.tracks.cursor()) {
+            Some(Row::Stream(at)) => self.state.track(*at).filter(|track| track.kind == "audio"),
+            _ => None,
+        }
+    }
+
+    /// Opens the box on the track under the cursor.
+    fn begin_encode(&mut self) {
+        let Some(track) = self.encodable() else { return };
+
+        // Named the way the table names it, because that is what the eye just
+        // read: the language, then the codec it is now.
+        let language = track.stream().map(|stream| stream.language().to_owned()).unwrap_or_default();
+        let codec = track.codec_display();
+        let subject = match (language.is_empty(), codec.is_empty()) {
+            (false, false) => format!("{language} \u{b7} {codec}"),
+            (false, true) => language,
+            (true, false) => codec,
+            (true, true) => track.id.clone(),
+        };
+
+        self.mode = Mode::Encoding(Encode {
+            track: track.id.clone(),
+            subject,
+            choices: self.encoders.clone(),
+            at: 0,
+            // ffmpeg's own default for most encoders, and a number anyone
+            // re-encoding an AC-3 track is about to type anyway.
+            bitrate: "128k".to_owned(),
+            field: Setting::Codec,
+        });
+    }
+
+    /// Moves inside the box. `None` when no box is open, so the caller can let
+    /// the key mean what it usually means.
+    pub fn step_encode(&mut self, down: bool) -> bool {
+        match &mut self.mode {
+            Mode::Encoding(setup) => {
+                setup.step(down);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn cross_encode(&mut self) -> bool {
+        match &mut self.mode {
+            Mode::Encoding(setup) => {
+                setup.cross();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A keystroke into the bitrate field. Only digits and the multipliers
+    /// ffmpeg understands, so a field that cannot hold a wrong answer does not
+    /// need one rejected later.
+    pub fn type_bitrate(&mut self, character: char) -> bool {
+        let Mode::Encoding(setup) = &mut self.mode else { return false };
+        if setup.field != Setting::Bitrate {
+            return false;
+        }
+
+        if character.is_ascii_digit() || matches!(character, 'k' | 'K' | 'm' | 'M') {
+            setup.bitrate.push(character.to_ascii_lowercase());
+            return true;
+        }
+
+        false
+    }
+
+    pub fn rub_bitrate(&mut self) -> bool {
+        let Mode::Encoding(setup) = &mut self.mode else { return false };
+        if setup.field != Setting::Bitrate {
+            return false;
+        }
+
+        setup.bitrate.pop().is_some()
+    }
+
+    pub fn stop_encoding(&mut self) {
+        self.mode = Mode::Browsing;
+    }
+
+    /// Closes the box and reports the job.
+    pub fn commit_encode(&mut self) -> Option<Request> {
+        let Mode::Encoding(setup) = std::mem::take(&mut self.mode) else { return None };
+        let codec = setup.choices.get(setup.at)?.name.clone();
+
+        Some(Request::Encode {
+            track: setup.track,
+            // A bitrate without a codec is a bitrate for a stream being copied,
+            // which ffmpeg would ignore and a reader would not.
+            bitrate: match (&codec, setup.bitrate.trim()) {
+                (Some(_), rate) if !rate.is_empty() => Some(rate.to_owned()),
+                _ => None,
+            },
+            codec,
+        })
+    }
+
     /// One property, on whatever the edit applies to.
     fn set_here(&self, property: &str, value: serde_json::Value) -> Request {
         Request::SetTrack { tracks: self.selected(), property: property.to_owned(), value }
@@ -1674,6 +1945,153 @@ impl App {
     /// The ids an edit applies to. One track for now; multi-select is not built.
     pub fn selected(&self) -> Vec<String> {
         self.current_track().map(|track| vec![track.id.clone()]).into_iter().flatten().collect()
+    }
+}
+
+#[cfg(test)]
+mod encoding {
+    use super::*;
+
+    fn ffmpeg() -> Vec<Encoder> {
+        vec![
+            Encoder { name: Some("libopus".to_owned()), description: "Opus".to_owned() },
+            Encoder { name: Some("aac".to_owned()), description: "AAC (native)".to_owned() },
+        ]
+    }
+
+    /// The cursor on the sample's first audio track.
+    fn at_audio(encoders: Vec<Encoder>) -> App {
+        let mut app = App::new(crate::preview::sample_state());
+        app.learn_encoders(encoders);
+
+        let rows = app.rows().len();
+        let at = app
+            .rows()
+            .iter()
+            .position(|row| match row {
+                Row::Stream(at) => app.state.track(*at).is_some_and(|track| track.kind == "audio"),
+                _ => false,
+            })
+            .expect("an audio track");
+
+        app.tracks.move_to(at, rows, rows);
+        app
+    }
+
+    #[test]
+    fn the_key_is_live_only_where_it_can_do_something() {
+        let mut app = at_audio(ffmpeg());
+        assert_ne!(app.effect_of(Action::Encode), Effect::Nothing, "an audio track with an encoder");
+
+        // Every other row. Video, subtitles, chapters, tags: the sidecar reports
+        // ffmpeg's *audio* encoders and builds `-c:a` arguments, so a box opened
+        // on a video track would offer it codecs it cannot use.
+        let rows = app.rows().len();
+        for at in 0..rows {
+            app.tracks.move_to(at, rows, rows);
+            let audio = matches!(app.rows()[at], Row::Stream(index) if app.state.track(index).is_some_and(|t| t.kind == "audio"));
+            assert_eq!(
+                app.effect_of(Action::Encode) == Effect::Nothing,
+                !audio,
+                "row {at} ({:?}) disagrees with whether it is audio",
+                app.rows()[at]
+            );
+        }
+    }
+
+    #[test]
+    fn without_an_encoder_the_key_is_dark_everywhere() {
+        // Not a box with nothing in it, and not an error after the keypress: a
+        // machine with no ffmpeg is a supported machine, so the key says so
+        // before it is pressed.
+        let mut app = at_audio(Vec::new());
+        let rows = app.rows().len();
+        for at in 0..rows {
+            app.tracks.move_to(at, rows, rows);
+            assert_eq!(app.effect_of(Action::Encode), Effect::Nothing, "row {at}");
+        }
+    }
+
+    #[test]
+    fn the_pass_through_leads_the_list_and_takes_no_bitrate() {
+        let mut app = at_audio(ffmpeg());
+        app.act(Action::Encode);
+
+        let setup = app.encoding().expect("the box");
+        assert_eq!(setup.choices().len(), 3, "ffmpeg's two, plus the pass-through");
+        assert_eq!(setup.choices()[0].name, None, "the pass-through is first");
+        assert!(!setup.takes_bitrate(), "a copied stream has no bitrate to set");
+
+        // And the field cannot be reached while it means nothing, so the box
+        // never has a cursor on something that would be ignored.
+        app.cross_encode();
+        assert_eq!(app.encoding().expect("the box").field(), Setting::Codec);
+
+        assert_eq!(
+            app.commit_encode(),
+            Some(Request::Encode { track: "t2".to_owned(), codec: None, bitrate: None }),
+            "the pass-through sends no bitrate even though the field holds one"
+        );
+    }
+
+    #[test]
+    fn choosing_an_encoder_opens_the_bitrate() {
+        let mut app = at_audio(ffmpeg());
+        app.act(Action::Encode);
+        app.step_encode(true);
+
+        assert!(app.encoding().expect("the box").takes_bitrate());
+        assert!(app.cross_encode());
+        assert_eq!(app.encoding().expect("the box").field(), Setting::Bitrate);
+
+        // Digits and ffmpeg's multipliers, and nothing else: a field that
+        // cannot hold a wrong answer needs no answer rejected later.
+        for character in ['1', '9', '2', 'q', '.', 'k'] {
+            app.type_bitrate(character);
+        }
+        assert_eq!(app.encoding().expect("the box").bitrate(), "128k192k");
+
+        assert!(app.rub_bitrate());
+        assert_eq!(
+            app.commit_encode(),
+            Some(Request::Encode {
+                track: "t2".to_owned(),
+                codec: Some("libopus".to_owned()),
+                bitrate: Some("128k192".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn stepping_stops_at_the_ends_and_gives_the_bitrate_back() {
+        let mut app = at_audio(ffmpeg());
+        app.act(Action::Encode);
+
+        for _ in 0..5 {
+            app.step_encode(true);
+        }
+        assert_eq!(app.encoding().expect("the box").at(), 2, "the list does not wrap past its end");
+
+        // Stepping back onto the pass-through must take the cursor off the
+        // bitrate with it, or the box is left focused on a field it is not
+        // offering.
+        app.cross_encode();
+        for _ in 0..5 {
+            app.step_encode(false);
+        }
+        let setup = app.encoding().expect("the box");
+        assert_eq!(setup.at(), 0);
+        assert_eq!(setup.field(), Setting::Codec, "the cursor came back off the bitrate");
+    }
+
+    #[test]
+    fn escape_sends_nothing() {
+        let mut app = at_audio(ffmpeg());
+        app.act(Action::Encode);
+        app.stop_encoding();
+
+        assert!(app.encoding().is_none());
+        assert_eq!(app.commit_encode(), None, "a closed box has nothing to send");
     }
 }
 
@@ -1817,7 +2235,7 @@ mod tests {
         assert!(!keys::shadowed_by_typing(&keymap, "arrows"));
         assert!(!keys::shadowed_by_typing(&keymap, "tab"));
         assert!(!keys::shadowed_by_typing(&keymap, "shift+K/J"), "reordering must survive a field");
-        assert!(!keys::shadowed_by_typing(&keymap, "T"), "and so must the capital ones");
+        assert!(!keys::shadowed_by_typing(&keymap, "U"), "and so must the capital ones");
 
         // And there is always a way out, because "I cannot get out" is the one
         // thing a terminal program must never be.

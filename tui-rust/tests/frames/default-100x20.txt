@@ -17,4 +17,4 @@
 │  ✓     type   for track         qty values                         ││                            │
 └────────────────────────────────⌄⌄⌄⌄────────────────────────────────┘└────────────────────────────┘
  arrows move  tab cycle  shift+K/J reorder  i/t/p pane  u undo  U redo  space copy  enter edit
- o output  m mux  ctrl+u clear  q quit                              → /media/archive/Show.S01E01.mkv
+ o output  m mux  e encode  ctrl+u clear  q quit                    → /media/archive/Show.S01E01.mkv
