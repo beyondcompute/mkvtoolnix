@@ -424,3 +424,67 @@ fn a_side_surround_source_encodes_rather_than_being_refused() {
         assert!(text.contains("channels=6"), "the surround channels were lost: {text}");
     }
 }
+
+/// A re-encoded track must not inherit the original's statistics.
+///
+/// mkvmerge writes `BPS` and `NUMBER_OF_BYTES` into every track it muxes, and
+/// ffmpeg copies stream metadata across unasked. So a re-encoded track arrived
+/// describing the track it replaced -- and a front-end believes those, because
+/// a file stating its own size is normally the cheapest truth available. The
+/// reported symptom was a size that was simply wrong; the measured file here is
+/// under ten kilobytes and claimed a gigabyte.
+#[test]
+fn an_encoded_track_does_not_inherit_the_sources_size() {
+    let mut sidecar = Sidecar::start();
+
+    if !have_ffmpeg(&mut sidecar) {
+        eprintln!("skipping: no ffmpeg");
+        return;
+    }
+
+    let directory = scratch("stale-statistics");
+    let source = directory.join("stated.mka");
+    let target = directory.join("stated.opus.mka");
+
+    let made = std::process::Command::new("ffmpeg")
+        .args([
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1", "-c:a", "flac",
+            // What mkvmerge would have written, and a number nothing could
+            // mistake for this file's own.
+            "-metadata:s:a:0", "BPS=4000000",
+            "-metadata:s:a:0", "NUMBER_OF_BYTES=999999999",
+        ])
+        .arg(&source)
+        .status();
+
+    if !made.map(|status| status.success()).unwrap_or(false) {
+        eprintln!("skipping: ffmpeg would not make the source");
+        return;
+    }
+
+    sidecar.call(
+        "encode.run",
+        json!({
+            "source": source.to_string_lossy(),
+            "track": 0,
+            "output": target.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "128k",
+        }),
+    );
+
+    let finished = sidecar.wait_for("encode.finished")["params"].clone();
+    assert_eq!(finished["status"], "ok", "the encode failed: {finished}");
+
+    let probed = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "stream_tags", "-of", "default=nw=1"])
+        .arg(&target)
+        .output();
+
+    let Ok(probed) = probed else { return };
+    let tags = String::from_utf8_lossy(&probed.stdout);
+
+    assert!(!tags.contains("999999999"), "the original's byte count came across: {tags}");
+    assert!(!tags.contains("4000000"), "the original's bitrate came across: {tags}");
+}

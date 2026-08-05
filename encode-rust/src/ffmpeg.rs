@@ -367,6 +367,29 @@ impl Job {
                 arguments.extend(["-af".to_owned(), format!("aformat=channel_layouts={accepted}")]);
                 arguments.extend(["-c:a".to_owned(), codec.clone()]);
 
+                // The source's statistics tags describe the source. ffmpeg
+                // copies stream metadata across, so a re-encoded track arrived
+                // carrying the original's BPS and NUMBER_OF_BYTES -- and a
+                // front-end reading those believes them, because where a file
+                // states its own size that is normally the cheapest truth
+                // available. A 2.7 kB file claimed a gigabyte.
+                //
+                // Cleared by name rather than with `-map_metadata -1`, which
+                // would take the language and title with them. mkvmerge writes
+                // these when it muxes, so the numbers come back correct for the
+                // file they actually describe.
+                for stale in [
+                    "BPS",
+                    "DURATION",
+                    "NUMBER_OF_FRAMES",
+                    "NUMBER_OF_BYTES",
+                    "_STATISTICS_WRITING_APP",
+                    "_STATISTICS_WRITING_DATE_UTC",
+                    "_STATISTICS_TAGS",
+                ] {
+                    arguments.extend(["-metadata:s:0".to_owned(), format!("{stale}=")]);
+                }
+
                 if let Some(bitrate) = &self.bitrate {
                     arguments.extend(["-b:a".to_owned(), bitrate.clone()]);
                 }
