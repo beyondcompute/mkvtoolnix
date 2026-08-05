@@ -27,7 +27,16 @@ pub fn start(scratch: &std::path::Path) -> (Option<Client>, crate::app::Encoders
         );
     };
 
-    let mut encoder = match Client::spawn(binary, &[], scratch) {
+    // Resolve it before the child changes into its scratch directory. Cargo
+    // accepts a relative CARGO_TARGET_DIR, and MTX_ENCODE is allowed to be
+    // relative too; passing either through unchanged finds the file here and
+    // then tries to execute the same relative name from a different directory.
+    let binary = match executable_path(binary) {
+        Ok(binary) => binary,
+        Err(error) => return (None, crate::app::Encoders::Unstartable(error.to_string())),
+    };
+
+    let mut encoder = match Client::spawn(&binary, &[], scratch) {
         Ok(encoder) => encoder,
         Err(error) => return (None, crate::app::Encoders::Unstartable(error.to_string())),
     };
@@ -138,3 +147,22 @@ pub fn candidates() -> Vec<PathBuf> {
     ]
 }
 
+fn executable_path(binary: &Path) -> std::io::Result<PathBuf> {
+    binary.canonicalize()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relative_sidecar_path_is_resolved_before_the_child_moves() {
+        let here = std::env::current_dir().expect("a working directory");
+        let directory = tempfile::tempdir_in(&here).expect("a temporary directory");
+        let binary = directory.path().join("sidecar");
+        std::fs::write(&binary, []).expect("a stand-in sidecar");
+        let relative = binary.strip_prefix(&here).expect("the file was made under the working directory");
+
+        assert!(executable_path(relative).expect("the relative path should resolve").is_absolute());
+    }
+}
