@@ -260,6 +260,63 @@ pub enum Mode {
     Encoding(Encode),
 }
 
+/// Why there is or is not an encoder, and never which of those by inference.
+///
+/// This was a `Vec<Encoder>`, and empty stood for every way it can go wrong:
+/// not asked yet, no sidecar binary, a sidecar that would not start, and a
+/// sidecar running perfectly on a machine with no ffmpeg. Four different
+/// problems, three of which are ours and one of which is the user's, all
+/// reading as "this track cannot be encoded".
+///
+/// The first of them then happened -- the sidecar was looked for at a path
+/// nothing builds to -- and it was invisible, because an empty list is what a
+/// working program looks like on a machine without ffmpeg.
+///
+/// A `Vec` cannot be wrong about this; it just has nowhere to put the answer.
+/// So the answer is the type. Every reader has to match, and the message that
+/// explains it is one exhaustive match rather than a sentence with an "or" in
+/// it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Encoders {
+    /// Startup has not answered yet.
+    #[default]
+    Unasked,
+    /// No sidecar binary at any of the paths tried. Ours: it was not built.
+    Missing(Vec<String>),
+    /// The binary is there and would not start, or would not answer.
+    Unstartable(String),
+    /// The sidecar is running and reports no ffmpeg on the machine. Not a
+    /// fault -- a machine without ffmpeg is a supported machine.
+    NoFfmpeg,
+    Ready(Vec<Encoder>),
+}
+
+impl Encoders {
+    pub fn ready(&self) -> Option<&[Encoder]> {
+        match self {
+            Self::Ready(encoders) if !encoders.is_empty() => Some(encoders),
+            _ => None,
+        }
+    }
+
+    /// What to say when the key is pressed and cannot do its job.
+    ///
+    /// `None` when it can. Exhaustive, so a new way of failing cannot be added
+    /// without deciding what it tells the user.
+    pub fn why(&self) -> Option<String> {
+        match self {
+            Self::Ready(encoders) if !encoders.is_empty() => None,
+            // Running, with ffmpeg, and ffmpeg lists no audio encoders. Barely
+            // possible, and still not the same as the others.
+            Self::Ready(_) => Some("ffmpeg reports no audio encoders".to_owned()),
+            Self::Unasked => Some("the encoder has not been asked yet".to_owned()),
+            Self::NoFfmpeg => Some("no ffmpeg on this machine — install it to re-encode".to_owned()),
+            Self::Unstartable(why) => Some(format!("the encoder sidecar would not start: {why}")),
+            Self::Missing(looked) => Some(format!("mtx-encode is not built (looked in {})", looked.join(", "))),
+        }
+    }
+}
+
 /// One thing ffmpeg can encode to, as the sidecar reported it.
 ///
 /// `None` is the pass-through -- `-c copy`, the stream taken across unchanged.
@@ -754,12 +811,8 @@ pub struct App {
     column: Side,
     pub message: Option<String>,
     pub running: bool,
-    /// What the encoder sidecar said it can encode to, asked once.
-    ///
-    /// Empty means there is no encoder -- no ffmpeg on the machine, or no
-    /// sidecar -- and the key that opens the box is dark, which is the honest
-    /// answer rather than a box with nothing in it.
-    encoders: Vec<Encoder>,
+    /// What came of looking for an encoder, asked once at startup.
+    encoders: Encoders,
 }
 
 /// What an action would do, worked out without doing it.
@@ -806,7 +859,7 @@ impl App {
             column: Side::Left,
             message: None,
             running: true,
-            encoders: Vec::new(),
+            encoders: Encoders::default(),
         }
     }
 
@@ -1488,12 +1541,9 @@ impl App {
                         }
                     }
 
-                    Action::Encode => match self.has_encoder() {
-                        true => self.begin_encode(),
-                        false => {
-                            self.message =
-                                Some("no encoder: mtx-encode is not running, or found no ffmpeg".to_owned())
-                        }
+                    Action::Encode => match self.encoders.why() {
+                        None => self.begin_encode(),
+                        Some(why) => self.message = Some(why),
                     },
 
                     Action::Wheel(pane, direction) => {
@@ -1820,14 +1870,14 @@ impl App {
     /// The pass-through goes in front here rather than at the call site, so
     /// that "there is always one more choice than ffmpeg reported" is true in
     /// one place.
-    pub fn learn_encoders(&mut self, encoders: Vec<Encoder>) {
-        self.encoders = match encoders.is_empty() {
-            true => Vec::new(),
-            false => {
+    pub fn learn_encoders(&mut self, encoders: Encoders) {
+        self.encoders = match encoders {
+            Encoders::Ready(reported) if !reported.is_empty() => {
                 let mut choices = vec![Encoder { name: None, description: "copy \u{2014} no re-encoding".to_owned() }];
-                choices.extend(encoders);
-                choices
+                choices.extend(reported);
+                Encoders::Ready(choices)
             }
+            other => other,
         };
     }
 
@@ -1849,9 +1899,9 @@ impl App {
         }
     }
 
-    /// Whether there is anything to encode *with*.
-    pub fn has_encoder(&self) -> bool {
-        !self.encoders.is_empty()
+    /// Why the encoder cannot be used, if it cannot.
+    pub fn no_encoder(&self) -> Option<String> {
+        self.encoders.why()
     }
 
     /// Opens the box on the track under the cursor.
@@ -1872,7 +1922,7 @@ impl App {
         self.mode = Mode::Encoding(Encode {
             track: track.id.clone(),
             subject,
-            choices: self.encoders.clone(),
+            choices: self.encoders.ready().unwrap_or_default().to_vec(),
             at: 0,
             // ffmpeg's own default for most encoders, and a number anyone
             // re-encoding an AC-3 track is about to type anyway.
@@ -1965,15 +2015,15 @@ impl App {
 mod encoding {
     use super::*;
 
-    fn ffmpeg() -> Vec<Encoder> {
-        vec![
+    fn ffmpeg() -> Encoders {
+        Encoders::Ready(vec![
             Encoder { name: Some("libopus".to_owned()), description: "Opus".to_owned() },
             Encoder { name: Some("aac".to_owned()), description: "AAC (native)".to_owned() },
-        ]
+        ])
     }
 
     /// The cursor on the sample's first audio track.
-    fn at_audio(encoders: Vec<Encoder>) -> App {
+    fn at_audio(encoders: Encoders) -> App {
         let mut app = App::new(crate::preview::sample_state());
         app.learn_encoders(encoders);
 
@@ -2020,17 +2070,42 @@ mod encoding {
         // reads as the first when it is the second -- which is exactly how a
         // sidecar path pointing at a file nothing builds came to look like a key
         // that would not work on DTS-HD.
-        let mut app = at_audio(Vec::new());
+        let mut app = at_audio(Encoders::NoFfmpeg);
         assert_ne!(app.effect_of(Action::Encode), Effect::Nothing, "an audio row still offers the key");
 
         app.act(Action::Encode);
         assert!(app.encoding().is_none(), "and does not open a box with nothing in it");
-        assert!(app.message.as_deref().is_some_and(|text| text.contains("no encoder")), "it explains: {:?}", app.message);
+        assert!(app.message.as_deref().is_some_and(|text| text.contains("ffmpeg")), "it explains: {:?}", app.message);
+    }
+
+    #[test]
+    fn each_way_of_having_no_encoder_says_a_different_thing() {
+        // The fault this type exists for. Every one of these used to be an empty
+        // Vec, so "we never built the sidecar" and "you have no ffmpeg" were the
+        // same fact -- and the first went unnoticed for exactly that reason.
+        let reasons: Vec<String> = [
+            Encoders::Unasked,
+            Encoders::Missing(vec!["/nowhere/mtx-encode".to_owned()]),
+            Encoders::Unstartable("broken pipe".to_owned()),
+            Encoders::NoFfmpeg,
+            Encoders::Ready(Vec::new()),
+        ]
+        .iter()
+        .map(|encoders| encoders.why().expect("none of these can encode"))
+        .collect();
+
+        for (at, reason) in reasons.iter().enumerate() {
+            assert!(!reasons[..at].contains(reason), "two outcomes give the same message: {reason}");
+            // The one thing that made the old message useless.
+            assert!(!reason.contains(" or "), "{reason:?} is not sure what happened");
+        }
+
+        assert_eq!(ffmpeg().why(), None, "and a working one has nothing to explain");
     }
 
     #[test]
     fn a_row_that_is_not_audio_is_dark_with_or_without_an_encoder() {
-        for encoders in [Vec::new(), ffmpeg()] {
+        for encoders in [Encoders::NoFfmpeg, ffmpeg()] {
             let mut app = at_audio(encoders);
             let rows = app.rows().len();
 

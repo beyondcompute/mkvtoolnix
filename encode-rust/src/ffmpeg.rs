@@ -44,7 +44,20 @@ impl Ffmpeg {
             return Vec::new();
         };
 
-        String::from_utf8_lossy(&output.stdout)
+        // ffmpeg prints a legend before the list -- " V..... = Video",
+        // " A..... = Audio" and so on -- terminated by a line of dashes. The
+        // legend's lines have the same shape as an encoder's, so reading from
+        // the top produced an encoder called "=" that ffmpeg would reject if
+        // anyone chose it. Everything before the separator is prose.
+        let text = String::from_utf8_lossy(&output.stdout);
+        let listing = match text.split_once("\n ------\n") {
+            Some((_, listing)) => listing,
+            // No separator: an ffmpeg that prints its list differently. Better
+            // to read what is there than to report none at all.
+            None => &text,
+        };
+
+        listing
             .lines()
             .filter_map(|line| {
                 let line = line.strip_prefix(' ')?;
@@ -169,4 +182,55 @@ pub fn drain(reader: impl std::io::Read) -> String {
         .map_while(Result::ok)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    /// The legend ffmpeg prints above its list, and two real entries.
+    const LISTING: &str = "Encoders:\n V..... = Video\n A..... = Audio\n S..... = Subtitle\n ------\n A....D aac                  AAC (Advanced Audio Coding)\n V....D libx264              H.264\n A....D libopus              libopus Opus\n";
+
+    /// The same parse `audio_encoders` runs, over text rather than a process.
+    fn parsed(text: &str) -> Vec<(String, String)> {
+        let listing = match text.split_once("\n ------\n") {
+            Some((_, listing)) => listing,
+            None => text,
+        };
+
+        listing
+            .lines()
+            .filter_map(|line| {
+                let line = line.strip_prefix(' ')?;
+                let (flags, rest) = line.split_once(' ')?;
+
+                if (flags.len() != 6) || !flags.starts_with('A') {
+                    return None;
+                }
+
+                let rest = rest.trim_start();
+                let (name, description) = rest.split_once(' ').unwrap_or((rest, ""));
+
+                Some((name.to_owned(), description.trim().to_owned()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_legend_is_not_a_list_of_encoders() {
+        // " A..... = Audio" has six flag characters beginning with A and a word
+        // after them, which is the shape of an encoder line. Read from the top,
+        // it produced an encoder named "=" -- offered in the front-end's list,
+        // above the real ones, and rejected by ffmpeg if anyone chose it.
+        let names: Vec<String> = parsed(LISTING).into_iter().map(|(name, _)| name).collect();
+
+        assert_eq!(names, vec!["aac".to_owned(), "libopus".to_owned()]);
+        assert!(!names.iter().any(|name| name == "="), "the legend came through as an encoder");
+    }
+
+    #[test]
+    fn a_listing_with_no_separator_is_still_read() {
+        // An ffmpeg that formats differently should cost the odd bad entry, not
+        // the whole list: an empty list is indistinguishable from "no ffmpeg".
+        let names: Vec<String> = parsed(" A....D aac                  AAC\n").into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, vec!["aac".to_owned()]);
+    }
 }

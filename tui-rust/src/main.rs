@@ -207,7 +207,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     // Best effort, and deliberately not fatal: a machine with no encoder is a
     // supported machine. The key that opens the box stays dark, which is the
     // honest answer and the one `encode.probe` exists to give.
-    let encoder = spawn_encoder(&scratch);
+    let (encoder, encoders) = spawn_encoder(&scratch);
 
     let state: State = if options.files.is_empty() {
         State::default()
@@ -252,7 +252,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         _ => layout::TagsTreatment::Stacked,
     };
 
-    let outcome = interactive(client, encoder, state, mode, !options.no_measure, treatment);
+    let outcome = interactive(client, encoder, encoders, state, mode, !options.no_measure, treatment);
     let _ = std::fs::remove_dir_all(&scratch);
     outcome.map(|()| None)
 }
@@ -724,14 +724,78 @@ fn is_noise(line: &str) -> bool {
 /// Never fatal. Two of the three ways this returns `None` -- no sidecar built,
 /// no ffmpeg installed -- are ordinary states of a machine, and the front-end's
 /// answer to all three is the same: the key stays dark.
-fn spawn_encoder(scratch: &std::path::Path) -> Option<Client> {
-    let binary = encoder_candidates().into_iter().find(|path| path.is_file())?;
-    let mut encoder = Client::spawn(&binary, &[], scratch).ok()?;
+fn spawn_encoder(scratch: &std::path::Path) -> (Option<Client>, app::Encoders) {
+    let candidates = encoder_candidates();
+
+    let Some(binary) = candidates.iter().find(|path| path.is_file()) else {
+        return (
+            None,
+            app::Encoders::Missing(candidates.iter().map(|path| path.display().to_string()).collect()),
+        );
+    };
+
+    let mut encoder = match Client::spawn(binary, &[], scratch) {
+        Ok(encoder) => encoder,
+        Err(error) => return (None, app::Encoders::Unstartable(error.to_string())),
+    };
 
     // Asked rather than assumed. The sidecar can be running perfectly well on a
-    // machine with no ffmpeg on it, which is exactly what `encode.probe` is for.
-    let probe = encoder.call("encode.probe", json!({})).ok()?;
-    probe["found"].as_bool().unwrap_or(false).then_some(encoder)
+    // machine with no ffmpeg on it, which is exactly what `encode.probe` is for
+    // -- and is a different answer from every other one here.
+    // Deserialised rather than indexed. `probe["found"]` is what this asked for
+    // at first -- a field the sidecar has never had -- and indexing a JSON
+    // object with a name it does not hold yields Null, which `as_bool()` turns
+    // into `false`. A typo therefore read as "this machine has no ffmpeg", on a
+    // machine with ffmpeg, and nothing anywhere could have said otherwise.
+    //
+    // A struct cannot do that: a missing field is an error, and the field is
+    // named once instead of at every use.
+    #[derive(serde::Deserialize)]
+    struct Probe {
+        available: bool,
+    }
+
+    let probe: Probe = match encoder.call("encode.probe", json!({})).and_then(|reply| {
+        serde_json::from_value(reply).map_err(|error| core::client::CallError::Io(error.to_string()))
+    }) {
+        Ok(probe) => probe,
+        Err(error) => return (None, app::Encoders::Unstartable(error.to_string())),
+    };
+
+    if !probe.available {
+        return (Some(encoder), app::Encoders::NoFfmpeg);
+    }
+
+    // Asked once. What ffmpeg can encode to is ffmpeg's answer and does not
+    // change while the program runs, and a round trip per keypress to redraw a
+    // list is not worth the freshness -- the same bargain `prefs.languages`
+    // strikes.
+    #[derive(serde::Deserialize)]
+    struct Listing {
+        encoders: Vec<Reported>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Reported {
+        name: String,
+        #[serde(default)]
+        description: String,
+    }
+
+    let listing: Listing = match encoder.call("encode.encoders", json!({})).and_then(|reply| {
+        serde_json::from_value(reply).map_err(|error| core::client::CallError::Io(error.to_string()))
+    }) {
+        Ok(listing) => listing,
+        Err(error) => return (None, app::Encoders::Unstartable(error.to_string())),
+    };
+
+    let listed = listing
+        .encoders
+        .into_iter()
+        .map(|reported| app::Encoder { name: Some(reported.name), description: reported.description })
+        .collect();
+
+    (Some(encoder), app::Encoders::Ready(listed))
 }
 
 /// Where the encoder sidecar might be, best first.
@@ -880,6 +944,9 @@ fn interactive(
     // The encoder sidecar, when one could be started. `None` is a supported
     // answer: the key that would use it stays dark.
     mut encoder: Option<Client>,
+    // What came of looking for it. Separate from the client because "there is
+    // no client" has four different reasons and the user is owed the right one.
+    encoders: app::Encoders,
     state: State,
     mode: theme::Mode,
     measure: bool,
@@ -928,30 +995,8 @@ fn interactive(
     // the same list -- which is the whole point of App::rows.
     application.tags = tags;
 
-    // Asked once. What ffmpeg can encode to is ffmpeg's answer and does not
-    // change while the program runs, and a round trip per keypress to redraw a
-    // list is not worth the freshness -- the same bargain `prefs.languages`
-    // strikes.
-    if let Some(encoder) = encoder.as_mut() {
-        if let Ok(reply) = encoder.call("encode.encoders", json!({})) {
-            application.learn_encoders(
-                reply["encoders"]
-                    .as_array()
-                    .map(|entries| {
-                        entries
-                            .iter()
-                            .filter_map(|entry| {
-                                Some(app::Encoder {
-                                    name: Some(entry["name"].as_str()?.to_owned()),
-                                    description: entry["description"].as_str().unwrap_or_default().to_owned(),
-                                })
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-            );
-        }
-    }
+    application.learn_encoders(encoders);
+
     let mut pointer = mouse::Pointer::default();
     // One clock for everything that animates, so two spinners turn together.
     let started_at = std::time::Instant::now();
