@@ -78,6 +78,10 @@ pub fn start(scratch: &std::path::Path) -> (Option<Client>, crate::app::Encoders
         /// every encoder uncommon, which is the eighty-one-item list this
         /// exists to prevent.
         common: bool,
+        /// Whether its codec is lossless, from ffmpeg's own tables. Required
+        /// for the same reason `common` is: a default would quietly make every
+        /// encoder lossy and put a bitrate field on FLAC.
+        lossless: bool,
     }
 
     let listing: Listing = match encoder.call("encode.encoders", json!({})).and_then(|reply| {
@@ -94,6 +98,7 @@ pub fn start(scratch: &std::path::Path) -> (Option<Client>, crate::app::Encoders
             name: Some(reported.name),
             description: reported.description,
             common: reported.common,
+            lossless: reported.lossless,
         })
         .collect();
 

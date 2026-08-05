@@ -142,6 +142,28 @@ pub fn apply(
             None => Ok(None),
         },
 
+        // Asked before the box opens, because what the box offers depends on
+        // the answer: a sensible bitrate is a multiple of the channel count,
+        // and nothing on this side knows how many there are.
+        app::Request::ProbeSource { track } => {
+            let about = encoder.as_mut().zip(encode_job(&application.state, &track)).and_then(|(encoder, (source, id, _))| {
+                encoder.call("encode.source", json!({ "source": source, "track": id })).ok()
+            });
+
+            // A probe that fails still opens the box. Defaults for a stereo
+            // track are wrong for six channels, but a box that will not open is
+            // wrong for everyone, and the ladder is only ever a starting point.
+            let source = about
+                .map(|about| app::Source {
+                    channels: about["channels"].as_u64().map(|count| count as u16),
+                    bitrate_bps: about["bitrate"].as_u64(),
+                })
+                .unwrap_or_default();
+
+            application.open_encode(source);
+            Ok(None)
+        }
+
         app::Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
         app::Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
 

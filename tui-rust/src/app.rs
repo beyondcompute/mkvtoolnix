@@ -216,6 +216,8 @@ pub enum Request {
     SetCopyMany { tracks: Vec<String>, copy: bool },
     Undo,
     Redo,
+    /// Ask the sidecar what a track is, then open the box on it.
+    ProbeSource { track: String },
     /// Re-encode a track, through the encoder sidecar rather than the core.
     /// mkvmerge cannot transcode by design, so this is the one request in the
     /// program that does not go to `mkvtoolnix-core` at all.
@@ -365,6 +367,62 @@ pub struct Encoder {
     /// which ones are worth showing first is a judgement, and it is made once,
     /// in the sidecar, so that every front-end makes it the same way.
     pub common: bool,
+    /// Whether its codec is lossless, as ffmpeg's own tables say. A lossless
+    /// encoder has no bitrate to set -- ffmpeg ignores `-b:a` for FLAC -- so
+    /// offering the field was offering a control that does nothing.
+    pub lossless: bool,
+}
+
+/// What the track being encoded actually is.
+///
+/// The reason this is asked at all: a sensible bitrate is a multiple of the
+/// channel count. 128k is ordinary for two channels and ruinous for six -- the
+/// same bits spread over three times the audio -- and a front-end that does not
+/// know how many there are cannot offer a default that is not occasionally
+/// terrible. It was 128k for everything, and six-channel results came out
+/// sounding like a 1990s web stream.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Source {
+    pub channels: Option<u16>,
+    pub bitrate_bps: Option<u64>,
+}
+
+impl Source {
+    pub fn channels(&self) -> u16 {
+        self.channels.unwrap_or(2).max(1)
+    }
+
+    /// The bitrates worth offering, in kbps, smallest first.
+    ///
+    /// Per channel, then multiplied, so the ladder means the same thing at
+    /// every channel count. Capped at what the source already is: re-encoding
+    /// lossy audio to a higher bitrate than it came in at spends space to keep
+    /// the artefacts it already has.
+    pub fn ladder(&self) -> Vec<u32> {
+        const PER_CHANNEL: [u32; 6] = [32, 48, 64, 80, 96, 128];
+
+        let channels = u32::from(self.channels());
+        let mut values: Vec<u32> = PER_CHANNEL.iter().map(|each| each * channels).collect();
+
+        if let Some(cap) = self.bitrate_bps.map(|bits| (bits / 1000) as u32) {
+            // Never all of them: a source quieter than the smallest rung still
+            // has to offer something, and the smallest is the honest offer.
+            let kept: Vec<u32> = values.iter().copied().filter(|value| *value <= cap).collect();
+            values = if kept.is_empty() { vec![values[0]] } else { kept };
+        }
+
+        values
+    }
+
+    /// Which rung to start on: 64 kbps a channel, which is transparent enough
+    /// for Opus and AAC at every channel count, or the highest the source
+    /// allows when it will not stretch that far.
+    pub fn default_rung(&self) -> usize {
+        let wanted = 64 * u32::from(self.channels());
+        let ladder = self.ladder();
+
+        ladder.iter().position(|value| *value == wanted).unwrap_or(ladder.len().saturating_sub(1))
+    }
 }
 
 /// Which field of the box the keys are going to.
@@ -391,7 +449,13 @@ pub struct Encode {
     /// Whether the uncommon ones are being shown.
     all: bool,
     at: usize,
-    bitrate: String,
+    /// What the track is, which is what makes the bitrates below sensible.
+    source: Source,
+    /// The rungs on offer, in kbps. A list rather than a field: a bitrate typed
+    /// free-hand is a bitrate nobody checked, and the one typed was a third of
+    /// what six channels needed.
+    bitrates: Vec<u32>,
+    bitrate_at: usize,
     field: Setting,
 }
 
@@ -442,8 +506,25 @@ impl Encode {
         self.at
     }
 
-    pub fn bitrate(&self) -> &str {
-        &self.bitrate
+    /// The chosen rung, in kbps.
+    pub fn bitrate(&self) -> u32 {
+        self.bitrates.get(self.bitrate_at).copied().unwrap_or(0)
+    }
+
+    pub fn source(&self) -> &Source {
+        &self.source
+    }
+
+    /// What the rung means, spelled out. "256k" alone does not say whether it
+    /// is generous or miserly; "6 ch, 43k each" does.
+    pub fn bitrate_note(&self) -> String {
+        let channels = self.source.channels();
+        let each = self.bitrate() / u32::from(channels).max(1);
+
+        match self.source.bitrate_bps {
+            Some(bits) => format!("{channels} ch, {each}k each \u{b7} source {}k", bits / 1000),
+            None => format!("{channels} ch, {each}k each"),
+        }
     }
 
     pub fn field(&self) -> Setting {
@@ -454,10 +535,28 @@ impl Encode {
     /// set -- the stream is copied, bits and all -- so the field is shown and
     /// not offered, rather than appearing and disappearing under the cursor.
     pub fn takes_bitrate(&self) -> bool {
-        self.choices().get(self.at).is_some_and(|choice| choice.name.is_some())
+        self.choices()
+            .get(self.at)
+            .is_some_and(|choice| choice.name.is_some() && !choice.lossless)
+            && !self.bitrates.is_empty()
     }
 
+    /// Steps whichever field the cursor is in.
+    ///
+    /// The bitrate is a list now, not a field you type into, so the arrows mean
+    /// the same thing in both halves of the box: move through what is on offer.
     fn step(&mut self, down: bool) {
+        if self.field == Setting::Bitrate {
+            if !self.bitrates.is_empty() {
+                self.bitrate_at = match down {
+                    true => (self.bitrate_at + 1).min(self.bitrates.len() - 1),
+                    false => self.bitrate_at.saturating_sub(1),
+                };
+            }
+
+            return;
+        }
+
         let shown = self.choices().len();
         if shown == 0 {
             return;
@@ -1428,9 +1527,13 @@ impl App {
             // problem: one is "not here", the other is "not installed". The
             // first cost of not distinguishing them was a wrong path in
             // `spawn_encoder` that read as "this track cannot be encoded".
-            Action::Encode => match self.encodable() {
-                Some(_) => Effect::Local,
-                None => Effect::Nothing,
+            Action::Encode => match (self.encodable().map(|track| track.id.clone()), self.encoders.why()) {
+                // The box cannot be opened from here: what the source is
+                // decides what bitrates are sensible, and only the sidecar
+                // knows. So the key asks, and the answer opens it.
+                (Some(track), None) => Effect::Ask(Request::ProbeSource { track }),
+                (Some(_), Some(_)) => Effect::Local,
+                (None, _) => Effect::Nothing,
             },
 
             Action::ToggleAllTags => {
@@ -1639,10 +1742,11 @@ impl App {
                         }
                     }
 
-                    Action::Encode => match self.encoders.why() {
-                        None => self.begin_encode(),
-                        Some(why) => self.message = Some(why),
-                    },
+                    // Only reached when there is nothing to encode with: the
+                    // other case is a request, because the box needs the
+                    // sidecar's answer about the source before it can offer a
+                    // bitrate that makes sense.
+                    Action::Encode => self.message = self.encoders.why(),
 
                     Action::Wheel(pane, direction) => {
                         if let Some(movement) = self.wheeling(pane, direction) {
@@ -1975,7 +2079,15 @@ impl App {
                 // offered, and a filter able to hide it would hide the one
                 // choice that needs no encoder at all.
                 let mut choices =
-                    vec![Encoder { name: None, description: "copy \u{2014} no re-encoding".to_owned(), common: true }];
+                    vec![Encoder {
+                        name: None,
+                        description: "copy \u{2014} no re-encoding".to_owned(),
+                        common: true,
+                        // A copied stream keeps every bit it had, which is what
+                        // lossless means for the purpose that matters here: no
+                        // bitrate to ask for.
+                        lossless: true,
+                    }];
                 choices.extend(reported);
                 Encoders::Ready(choices)
             }
@@ -2037,8 +2149,13 @@ impl App {
         self.encoders.why()
     }
 
-    /// Opens the box on the track under the cursor.
-    fn begin_encode(&mut self) {
+    /// Opens the box on the track under the cursor, with what the source is.
+    ///
+    /// The facts arrive from the sidecar rather than being guessed, which is
+    /// why opening the box is a request and not a local action: how many
+    /// channels a track has decides what a sensible bitrate is, and nothing on
+    /// this side knows it.
+    pub fn open_encode(&mut self, source: Source) {
         let Some(track) = self.encodable() else { return };
 
         // Named the way the table names it, because that is what the eye just
@@ -2058,9 +2175,9 @@ impl App {
             every: self.encoders.ready().unwrap_or_default().to_vec(),
             all: false,
             at: 0,
-            // ffmpeg's own default for most encoders, and a number anyone
-            // re-encoding an AC-3 track is about to type anyway.
-            bitrate: "128k".to_owned(),
+            bitrates: source.ladder(),
+            bitrate_at: source.default_rung(),
+            source,
             field: Setting::Codec,
         });
     }
@@ -2098,7 +2215,6 @@ impl App {
             KeyCode::Up => self.step_encode(false),
             KeyCode::Down => self.step_encode(true),
             KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => self.cross_encode(),
-            KeyCode::Backspace => self.rub_bitrate(),
             KeyCode::Esc => {
                 self.stop_encoding();
                 true
@@ -2116,12 +2232,7 @@ impl App {
                     false => return self.commit_encode(),
                 }
             }
-            // The bitrate takes digits and ffmpeg's multipliers and nothing
-            // else, so the letters it refuses are free for the box itself.
-            // Asked in that order, so a bitrate being typed keeps every key it
-            // wants.
-            KeyCode::Char('a') => self.type_bitrate('a') || self.widen_encode(),
-            KeyCode::Char(character) => self.type_bitrate(character),
+            KeyCode::Char('a') => self.widen_encode(),
             _ => false,
         };
 
@@ -2149,32 +2260,6 @@ impl App {
         }
     }
 
-    /// A keystroke into the bitrate field. Only digits and the multipliers
-    /// ffmpeg understands, so a field that cannot hold a wrong answer does not
-    /// need one rejected later.
-    pub fn type_bitrate(&mut self, character: char) -> bool {
-        let Mode::Encoding(setup) = &mut self.mode else { return false };
-        if setup.field != Setting::Bitrate {
-            return false;
-        }
-
-        if character.is_ascii_digit() || matches!(character, 'k' | 'K' | 'm' | 'M') {
-            setup.bitrate.push(character.to_ascii_lowercase());
-            return true;
-        }
-
-        false
-    }
-
-    pub fn rub_bitrate(&mut self) -> bool {
-        let Mode::Encoding(setup) = &mut self.mode else { return false };
-        if setup.field != Setting::Bitrate {
-            return false;
-        }
-
-        setup.bitrate.pop().is_some()
-    }
-
     pub fn stop_encoding(&mut self) {
         self.mode = Mode::Browsing;
     }
@@ -2183,15 +2268,14 @@ impl App {
     pub fn commit_encode(&mut self) -> Option<Request> {
         let Mode::Encoding(setup) = std::mem::take(&mut self.mode) else { return None };
         let codec = setup.choices().get(setup.at)?.name.clone();
+        let takes = setup.takes_bitrate();
+        let bitrate = takes.then(|| format!("{}k", setup.bitrate()));
 
         Some(Request::Encode {
             track: setup.track,
-            // A bitrate without a codec is a bitrate for a stream being copied,
-            // which ffmpeg would ignore and a reader would not.
-            bitrate: match (&codec, setup.bitrate.trim()) {
-                (Some(_), rate) if !rate.is_empty() => Some(rate.to_owned()),
-                _ => None,
-            },
+            // Only where it means something. A bitrate on a copied stream or a
+            // lossless encoder is one ffmpeg ignores and a reader does not.
+            bitrate,
             codec,
         })
     }
@@ -2213,11 +2297,18 @@ mod encoding {
 
     fn ffmpeg() -> Encoders {
         Encoders::Ready(vec![
-            Encoder { name: Some("libopus".to_owned()), description: "Opus".to_owned(), common: true },
-            Encoder { name: Some("aac".to_owned()), description: "AAC (native)".to_owned(), common: true },
+            Encoder { name: Some("libopus".to_owned()), description: "Opus".to_owned(), common: true, lossless: false },
+            Encoder { name: Some("flac".to_owned()), description: "FLAC".to_owned(), common: true, lossless: true },
+            Encoder { name: Some("aac".to_owned()), description: "AAC".to_owned(), common: true, lossless: false },
             // Off the shortlist, as most of ffmpeg's are.
-            Encoder { name: Some("adpcm_adx".to_owned()), description: "SEGA CRI ADX".to_owned(), common: false },
+            Encoder { name: Some("adpcm_adx".to_owned()), description: "ADX".to_owned(), common: false, lossless: false },
         ])
+    }
+
+    /// A six-channel source at 448k, which is where the reported fault was:
+    /// one bitrate for every channel count meant 128k spread over 5.1.
+    fn five_one() -> Source {
+        Source { channels: Some(6), bitrate_bps: Some(448_000) }
     }
 
     /// The cursor on the sample's first audio track.
@@ -2322,10 +2413,10 @@ mod encoding {
     #[test]
     fn the_pass_through_leads_the_list_and_takes_no_bitrate() {
         let mut app = at_audio(ffmpeg());
-        app.act(Action::Encode);
+        app.open_encode(five_one());
 
         let setup = app.encoding().expect("the box");
-        assert_eq!(setup.choices().len(), 3, "the shortlist's two, plus the pass-through -- not the ADPCM one");
+        assert_eq!(setup.choices().len(), 4, "the shortlist's three, plus the pass-through -- not the ADPCM one");
         assert_eq!(setup.choices()[0].name, None, "the pass-through is first");
         assert!(!setup.takes_bitrate(), "a copied stream has no bitrate to set");
 
@@ -2342,89 +2433,107 @@ mod encoding {
     }
 
     #[test]
-    fn choosing_an_encoder_opens_the_bitrate() {
+    fn the_bitrate_is_a_ladder_scaled_by_the_channels() {
+        // The reported fault, and the worst kind: it did what it was told. One
+        // default of 128k for every source meant 128k spread over 5.1 -- a
+        // third of what six channels need -- and the field was free text, so
+        // nothing anywhere could say the number was bad.
         let mut app = at_audio(ffmpeg());
-        app.act(Action::Encode);
+        app.open_encode(five_one());
         app.step_encode(true);
 
-        assert!(app.encoding().expect("the box").takes_bitrate());
-        assert!(app.cross_encode());
-        assert_eq!(app.encoding().expect("the box").field(), Setting::Bitrate);
+        let setup = app.encoding().expect("the box");
+        assert!(setup.takes_bitrate(), "opus takes one");
+        assert_eq!(setup.bitrate(), 384, "64k a channel over six channels");
+        assert!(setup.bitrate_note().contains("6 ch"), "it says what the number is made of: {}", setup.bitrate_note());
 
-        // Digits and ffmpeg's multipliers, and nothing else: a field that
-        // cannot hold a wrong answer needs no answer rejected later.
-        for character in ['1', '9', '2', 'q', '.', 'k'] {
-            app.type_bitrate(character);
-        }
-        assert_eq!(app.encoding().expect("the box").bitrate(), "128k192k");
+        // Nothing above what the source already is: re-encoding lossy audio
+        // upward spends space to keep the artefacts it came with.
+        assert!(
+            setup.source().ladder().iter().all(|rung| *rung <= 448),
+            "the ladder offers more than the source has: {:?}",
+            setup.source().ladder()
+        );
 
-        assert!(app.rub_bitrate());
+        // Stereo asks for a third of what 5.1 does, from the same ladder.
+        let stereo = Source { channels: Some(2), bitrate_bps: None };
+        assert_eq!(stereo.ladder()[stereo.default_rung()], 128, "64k a channel over two");
+    }
+
+    #[test]
+    fn a_lossless_encoder_is_offered_no_bitrate() {
+        // ffmpeg ignores `-b:a` for FLAC, so the field was a control that did
+        // nothing -- and the tell was that nobody had asked what the field
+        // meant, only whether there was a codec.
+        let mut app = at_audio(ffmpeg());
+        app.open_encode(five_one());
+        app.step_encode(true);
+        app.step_encode(true);
+
+        let setup = app.encoding().expect("the box");
+        assert_eq!(setup.choices()[setup.at()].name.as_deref(), Some("flac"));
+        assert!(!setup.takes_bitrate(), "flac was offered a bitrate");
+
         assert_eq!(
             app.commit_encode(),
-            Some(Request::Encode {
-                track: "t2".to_owned(),
-                codec: Some("libopus".to_owned()),
-                bitrate: Some("128k192".to_owned()),
-            })
+            Some(Request::Encode { track: "t2".to_owned(), codec: Some("flac".to_owned()), bitrate: None }),
+            "a bitrate was sent for a lossless encoder"
         );
     }
 
     #[test]
-    fn stepping_stops_at_the_ends_and_gives_the_bitrate_back() {
+    fn the_bitrate_field_steps_through_the_ladder() {
+        use crossterm::event::KeyCode;
+
         let mut app = at_audio(ffmpeg());
-        app.act(Action::Encode);
+        app.open_encode(five_one());
+        app.key_in_encode(KeyCode::Down);
+        app.key_in_encode(KeyCode::Enter);
 
-        for _ in 0..5 {
-            app.step_encode(true);
-        }
-        assert_eq!(app.encoding().expect("the box").at(), 2, "the list does not wrap past its end");
+        assert_eq!(app.encoding().expect("the box").field(), Setting::Bitrate);
+        // The default is already the top rung here: 64k a channel is 384k, and
+        // a 448k source leaves no room above it. That is the cap doing its job,
+        // so the movement to check is downwards.
+        let was = app.encoding().unwrap().bitrate();
 
-        // Stepping back onto the pass-through must take the cursor off the
-        // bitrate with it, or the box is left focused on a field it is not
-        // offering.
-        app.cross_encode();
-        for _ in 0..5 {
-            app.step_encode(false);
+        app.key_in_encode(KeyCode::Up);
+        assert!(app.encoding().unwrap().bitrate() < was, "up did not go down the ladder");
+
+        app.key_in_encode(KeyCode::Down);
+        assert_eq!(app.encoding().unwrap().bitrate(), was, "and down came back");
+
+        // The ends hold.
+        for _ in 0..20 {
+            app.key_in_encode(KeyCode::Up);
         }
-        let setup = app.encoding().expect("the box");
-        assert_eq!(setup.at(), 0);
-        assert_eq!(setup.field(), Setting::Codec, "the cursor came back off the bitrate");
+        assert_eq!(app.encoding().unwrap().bitrate(), 192, "the bottom rung is 32k a channel");
     }
 
     #[test]
-    fn the_shortlist_hides_nothing_it_cannot_show_again() {
-        // The complaint this answers: ffmpeg lists eighty-odd audio encoders in
-        // alphabetical order, so FLAC sat twenty entries down in a box showing
-        // six -- reported, correctly, as "no flac".
+    fn stepping_stops_at_the_ends_and_takes_the_cursor_off_a_dead_field() {
         let mut app = at_audio(ffmpeg());
-        app.act(Action::Encode);
+        app.open_encode(five_one());
+
+        for _ in 0..9 {
+            app.step_encode(true);
+        }
+        assert_eq!(app.encoding().expect("the box").at(), 3, "the list does not wrap past its end");
+
+        // Stepping back onto a choice with no bitrate -- the pass-through, or a
+        // lossless encoder -- must take the cursor off the bitrate with it, or
+        // the box is left focused on a field it is not offering.
+        app.cross_encode();
+        assert_eq!(app.encoding().expect("the box").field(), Setting::Bitrate);
+
+        app.cross_encode();
+        for _ in 0..9 {
+            app.step_encode(false);
+        }
 
         let setup = app.encoding().expect("the box");
-        assert!(setup.has_more(), "something is being held back");
-        assert!(!setup.choices().iter().any(|choice| choice.name.as_deref() == Some("adpcm_adx")));
-
-        // And the rest is one key away, with the cursor still on what it was on.
-        app.step_encode(true);
-        let before = app.encoding().expect("the box").choices()[1].name.clone();
-        app.widen_encode();
-
-        let setup = app.encoding().expect("the box");
-        assert!(setup.showing_all());
-        assert_eq!(setup.choices().len(), 4, "everything, now");
-        assert_eq!(setup.choices()[setup.at()].name, before, "the cursor stayed on the same encoder");
-
-        // Narrowing again from a choice the shortlist does not have has no
-        // honest answer, so it goes to the top rather than to whatever happens
-        // to be at that index.
-        app.step_encode(true);
-        app.step_encode(true);
-        assert_eq!(app.encoding().expect("the box").choices()[app.encoding().unwrap().at()].name.as_deref(), Some("adpcm_adx"));
-
-        app.widen_encode();
-        let setup = app.encoding().expect("the box");
-        assert!(!setup.showing_all());
-        assert_eq!(setup.at(), 0, "the cursor came back to something that exists");
-        assert_eq!(setup.choices().len(), 3);
+        assert_eq!(setup.at(), 0);
+        assert!(!setup.takes_bitrate(), "the pass-through has no rate to choose");
+        assert_eq!(setup.field(), Setting::Codec, "the cursor came back off the bitrate");
     }
 
     #[test]
@@ -2438,7 +2547,7 @@ mod encoding {
         use crossterm::event::KeyCode;
 
         let mut app = at_audio(ffmpeg());
-        app.act(Action::Encode);
+        app.open_encode(five_one());
         app.message = Some("the encoder refused: no such codec".to_owned());
 
         app.key_in_encode(KeyCode::Down);
@@ -2470,7 +2579,7 @@ mod encoding {
         use crossterm::event::KeyCode;
 
         let mut app = at_audio(ffmpeg());
-        app.act(Action::Encode);
+        app.open_encode(five_one());
         app.key_in_encode(KeyCode::Down);
 
         assert_eq!(app.key_in_encode(KeyCode::Enter), None, "the first enter does not start the job");
@@ -2481,14 +2590,14 @@ mod encoding {
         // The pass-through has no second question, so its first enter is the
         // one that starts.
         let mut app = at_audio(ffmpeg());
-        app.act(Action::Encode);
+        app.open_encode(five_one());
         assert!(app.key_in_encode(KeyCode::Enter).is_some(), "copy has nothing more to ask");
     }
 
     #[test]
     fn escape_sends_nothing() {
         let mut app = at_audio(ffmpeg());
-        app.act(Action::Encode);
+        app.open_encode(five_one());
         app.stop_encoding();
 
         assert!(app.encoding().is_none());

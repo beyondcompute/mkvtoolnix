@@ -25,7 +25,8 @@ still useful, and a front-end should be able to tell.
 | method | answers |
 |---|---|
 | `encode.probe` | `{available}`, and `{version, path}` when there is one |
-| `encode.encoders` | `[{name, description, common}]`, the shortlist first |
+| `encode.encoders` | `[{name, description, common, lossless}]`, the shortlist first |
+| `encode.source {source, track}` | `{channels, bitrate, durationMs}` |
 | `encode.encoders` | `[{name, description}]` — audio encoders this build has |
 
 Both come from the local ffmpeg rather than from a table written here, the same
@@ -135,6 +136,33 @@ Everything else follows in ffmpeg's own order with `common: false`.
 Nothing is hidden. What a machine can do is ffmpeg's answer; what to show first
 is a judgement, and it is made once here so that every front-end makes it the
 same way -- the same bargain `prefs.languages` strikes with its `common` flag.
+
+## What a bitrate should be
+
+Asked here because ffmpeg is the only side that can answer it, and because the
+front-end got it wrong in the way that matters: it defaulted to 128k for every
+source, so a 5.1 track came out at a third of what six channels need, and the
+field was free text, so nothing could say the number was bad.
+
+`encode.source` reports the track's channel count and its current rate, parsed
+out of ffmpeg's own description of the input. From those a front-end can offer a
+ladder that means the same thing at every channel count -- so many kbps *per
+channel*, multiplied -- capped at what the source already is, because
+re-encoding lossy audio upward spends space to keep the artefacts it came with.
+
+`lossless` on each encoder comes from `ffmpeg -codecs`, whose flag column marks
+`L` for lossy and `S` for lossless and which names the encoders producing each
+codec. A lossless encoder takes no bitrate: ffmpeg ignores `-b:a` for FLAC, so
+offering the field was offering a control that does nothing.
+
+## Threads
+
+`-threads 0` is passed, and it is for the decoder.
+
+Audio *encoders* are single-threaded -- libopus and libmp3lame both encode one
+frame at a time, and no `-threads` value changes that. Decoding is the expensive
+half when the source is lossless (DTS-HD MA, TrueHD), and that does thread.
+Auto rather than a number, because ffmpeg knows how many cores there are.
 
 ## Testing it
 

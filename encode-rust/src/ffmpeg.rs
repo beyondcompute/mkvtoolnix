@@ -29,6 +29,104 @@ impl Ffmpeg {
         Some(Self { path, version: first })
     }
 
+    /// The encoders whose codec is lossless, as ffmpeg reports it.
+    ///
+    /// Not a list kept here. `ffmpeg -codecs` marks each codec `L` for lossy
+    /// and `S` for lossless in its flag column, and names the encoders that
+    /// produce it -- `DEAI.S alac ... (encoders: alac alac_at)`. So the
+    /// question "does this encoder take a bitrate" has an authoritative answer
+    /// on the machine, and a front-end offering a bitrate for FLAC is a
+    /// front-end that never asked.
+    pub fn lossless_encoders(&self) -> std::collections::HashSet<String> {
+        let Ok(output) =
+            Command::new(&self.path).args(["-hide_banner", "-codecs"]).stdout(Stdio::piped()).stderr(Stdio::null()).output()
+        else {
+            return std::collections::HashSet::new();
+        };
+
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let line = line.strip_prefix(' ')?;
+                let (flags, rest) = line.split_once(' ')?;
+
+                // Six flags: D E type I L S. Audio, and lossless.
+                if (flags.len() != 6) || (flags.as_bytes()[2] != b'A') || (flags.as_bytes()[5] != b'S') {
+                    return None;
+                }
+
+                let rest = rest.trim_start();
+                let (codec, description) = rest.split_once(' ').unwrap_or((rest, ""));
+
+                // The encoders it names, or the codec itself when it names
+                // none -- FLAC has one encoder and does not bother listing it.
+                let named = description
+                    .split_once("(encoders:")
+                    .and_then(|(_, tail)| tail.split_once(')'))
+                    .map(|(names, _)| names.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+                    .unwrap_or_else(|| vec![codec.to_owned()]);
+
+                Some(named)
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// What the source track actually is: how many channels, how many bits per
+    /// second, how long.
+    ///
+    /// Asked because the answers decide what a sensible bitrate *is*. 128k is a
+    /// reasonable default for two channels and ruinous for six -- it is the
+    /// same number spread over three times the audio -- and a front-end with no
+    /// idea how many channels there are cannot offer a default that is not
+    /// occasionally terrible.
+    pub fn source(&self, path: &std::path::Path, track: u64) -> Source {
+        let Ok(output) = Command::new(&self.path)
+            .args(["-hide_banner", "-i"])
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+        else {
+            return Source::default();
+        };
+
+        let text = String::from_utf8_lossy(&output.stderr);
+        let mut found = Source { duration_ms: self.duration_ms(path), ..Source::default() };
+
+        // "  Stream #0:1[0x2](jpn): Audio: dts (DTS-HD MA) (...), 48000 Hz,
+        //   5.1(side), fltp, 4523 kb/s"
+        let wanted = format!("Stream #0:{track}");
+        let Some(line) = text.lines().find(|line| line.trim_start().starts_with(&wanted)) else {
+            return found;
+        };
+
+        for field in line.split(',').map(str::trim) {
+            if let Some(rate) = field.strip_suffix(" kb/s") {
+                found.bitrate_bps = rate.trim().parse::<u64>().ok().map(|kilo| kilo * 1000);
+            }
+
+            // Layouts, as ffmpeg names them. A count rather than the name,
+            // because the count is the whole of what a bitrate needs.
+            found.channels = match field.split('(').next().unwrap_or(field).trim() {
+                "mono" => Some(1),
+                "stereo" | "downmix" => Some(2),
+                "3.0" | "2.1" => Some(3),
+                "quad" | "4.0" | "3.1" => Some(4),
+                "5.0" | "4.1" => Some(5),
+                "5.1" | "6.0" | "hexagonal" => Some(6),
+                "6.1" | "7.0" => Some(7),
+                "7.1" | "octagonal" => Some(8),
+                other => match other.strip_suffix(" channels").and_then(|count| count.parse().ok()) {
+                    Some(count) => Some(count),
+                    None => found.channels,
+                },
+            };
+        }
+
+        found
+    }
+
     /// How long the source is, in milliseconds.
     ///
     /// Asked here rather than taken from the caller. A front-end usually does
@@ -182,6 +280,14 @@ impl Job {
             "-y".to_owned(),
             "-nostdin".to_owned(),
             "-hide_banner".to_owned(),
+            // Decoding, not encoding. Audio encoders are single-threaded --
+            // libopus and libmp3lame both encode one frame at a time and no
+            // `-threads` value changes that -- but decoding a lossless source
+            // like DTS-HD MA or TrueHD is the expensive half, and that does
+            // thread. Auto rather than a number: ffmpeg knows how many cores
+            // there are and we do not.
+            "-threads".to_owned(),
+            "0".to_owned(),
             "-loglevel".to_owned(),
             "error".to_owned(),
             // Machine-readable progress on stdout, so the human-readable
@@ -233,6 +339,15 @@ impl Running {
 /// ffmpeg emits `key=value` lines and a `progress=continue` to end each block.
 /// The only one wanted here is `out_time_us`, against a duration the caller
 /// supplied.
+/// What a source track is, as far as it decides how to re-encode it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Source {
+    /// Channels, which is what a sensible bitrate is a multiple of.
+    pub channels: Option<u16>,
+    pub bitrate_bps: Option<u64>,
+    pub duration_ms: Option<u64>,
+}
+
 /// How far into the output ffmpeg is, from one `-progress` line.
 ///
 /// Split from the percentage deliberately. This says "still going", which is

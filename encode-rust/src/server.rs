@@ -131,6 +131,8 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
                 return Err((-32010, "no ffmpeg".to_owned()));
             };
 
+            let lossless = found.lossless_encoders();
+
             let mut encoders: Vec<(Option<usize>, String, String)> = found
                 .audio_encoders()
                 .into_iter()
@@ -151,11 +153,40 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
             let encoders: Vec<Value> = encoders
                 .into_iter()
                 .map(|(rank, name, description)| {
-                    json!({ "name": name, "description": description, "common": rank.is_some() })
+                    json!({
+                        "name": name,
+                        "description": description,
+                        "common": rank.is_some(),
+                        // So a front-end never offers a bitrate for FLAC.
+                        "lossless": lossless.contains(&name),
+                    })
                 })
                 .collect();
 
             Ok(json!({ "encoders": encoders }))
+        }
+
+        // What the source is, which is what decides a sensible bitrate. A
+        // front-end that does not know how many channels there are cannot offer
+        // a default that is not occasionally ruinous: 128k over two channels is
+        // ordinary and over six is a 1990s web stream.
+        "encode.source" => {
+            let Some(found) = Ffmpeg::find() else {
+                return Err((-32010, "no ffmpeg".to_owned()));
+            };
+
+            let source = params.get("source").and_then(Value::as_str).unwrap_or_default();
+            if source.is_empty() {
+                return Err((-32602, "encode.source needs a source".to_owned()));
+            }
+
+            let about = found.source(std::path::Path::new(source), params.get("track").and_then(Value::as_u64).unwrap_or(0));
+
+            Ok(json!({
+                "channels": about.channels,
+                "bitrate": about.bitrate_bps,
+                "durationMs": about.duration_ms,
+            }))
         }
 
         "encode.run" => start(params, output, state),

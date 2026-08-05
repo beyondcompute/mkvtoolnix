@@ -121,7 +121,11 @@ fn body(setup: &Encode, view: &View, width: u16) -> Vec<Line<'static>> {
     let live = setup.takes_bitrate();
     let focused = live && (setup.field() == Setting::Bitrate);
     let value = match live {
-        true => setup.bitrate().to_owned(),
+        true => format!("{}k", setup.bitrate()),
+        // An em dash, and it says something true: a lossless encoder and a
+        // copied stream both keep every bit they had, so there is no rate to
+        // choose. The field used to be offered for FLAC, where ffmpeg ignores
+        // it entirely.
         false => "\u{2014}".to_owned(),
     };
 
@@ -134,6 +138,16 @@ fn body(setup: &Encode, view: &View, width: u16) -> Vec<Line<'static>> {
                 false if live => Style::default().fg(view.theme.text),
                 false => view.theme.read_only(),
             },
+        ),
+        // What the number means. "256k" alone does not say whether it is
+        // generous or miserly, and the bitrate that prompted all of this was
+        // typed by someone with no way to tell.
+        Span::styled(
+            match live {
+                true => format!("   {}", setup.bitrate_note()),
+                false => String::new(),
+            },
+            view.theme.dim(),
         ),
     ]));
 

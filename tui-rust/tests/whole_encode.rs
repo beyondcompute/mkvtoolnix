@@ -234,6 +234,7 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
 #[test]
 fn a_refused_encode_leaves_the_configuration_alone() {
     let Some((mut harness, scratch)) = Harness::start("refused") else { return };
+    let source = scratch.join("source.mka");
 
     let original = harness.onto_audio(0);
     let before = harness.app.state.tracks.len();
@@ -242,15 +243,16 @@ fn a_refused_encode_leaves_the_configuration_alone() {
     harness.key(KeyCode::Down);
     harness.key(KeyCode::Enter);
 
-    // A bitrate ffmpeg will not accept, so the encode starts and fails rather
-    // than being refused up front -- which is the case that used to leave a
-    // half-applied configuration.
-    for _ in 0..8 {
-        harness.key(KeyCode::Backspace);
-    }
-    for character in "1".chars() {
-        harness.key(KeyCode::Char(character));
-    }
+    // The source goes away between choosing and running, so ffmpeg starts and
+    // fails rather than being refused up front -- which is the case that would
+    // leave a half-applied configuration.
+    //
+    // This used to type a bitrate ffmpeg rejects. That is no longer reachable:
+    // the bitrate is a ladder built from the source's own channel count and
+    // capped at its own rate, so there is no bad value to type. A test losing
+    // its way of provoking a failure because the failure became impossible is
+    // the right kind of test breakage.
+    std::fs::remove_file(&source).expect("the source went away");
 
     harness.key(KeyCode::Enter);
     harness.settle();
