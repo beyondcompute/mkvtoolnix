@@ -343,8 +343,10 @@ pub fn sample_state() -> State {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
-    use crate::layout::EditorPosition;
+    use crate::layout::{BorderStyle, EditorPosition, HeaderStyle, TagsTreatment};
     use crate::theme::CursorState;
 
     #[test]
@@ -1227,6 +1229,35 @@ mod tests {
         let text = render_to_text(&sample_state(), &Layout::default(), 100, 24);
         assert_eq!(text.lines().count(), 24);
         assert!(text.lines().all(|l| l.chars().count() <= 100));
+    }
+
+    proptest! {
+        /// Resizing crosses nearly every arithmetic path in the renderer. A
+        /// frame may become sparse at an impractically small size, but it must
+        /// remain a valid frame and must never panic while the terminal is in
+        /// the middle of a resize.
+        #[test]
+        fn every_layout_variant_renders_at_every_terminal_size(
+            width in 1u16..241,
+            height in 1u16..81,
+            editor in 0u8..3,
+            borders in 0u8..3,
+            tracks_header in 0u8..3,
+            header in 0u8..3,
+            tags in 0u8..3,
+        ) {
+            let layout = Layout {
+                editor_position: [EditorPosition::Right, EditorPosition::Bottom, EditorPosition::Hidden][editor as usize],
+                borders: [BorderStyle::Plain, BorderStyle::Rounded, BorderStyle::None][borders as usize],
+                tracks_header: [HeaderStyle::Underline, HeaderStyle::Rule, HeaderStyle::Bare][tracks_header as usize],
+                header: [HeaderStyle::Underline, HeaderStyle::Rule, HeaderStyle::Bare][header as usize],
+                tags: [TagsTreatment::Rows, TagsTreatment::Sub, TagsTreatment::Stacked][tags as usize],
+                ..Layout::default()
+            };
+
+            let buffer = render_to_buffer(&sample_state(), &layout, width, height);
+            prop_assert_eq!(buffer.area, ratatui::layout::Rect::new(0, 0, width, height));
+        }
     }
 
     #[test]
