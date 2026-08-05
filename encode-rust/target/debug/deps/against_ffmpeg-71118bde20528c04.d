@@ -6,5 +6,6 @@ tests/against_ffmpeg.rs:
 Cargo.toml:
 
 # env-dep:CARGO_BIN_EXE_mtx-encode=placeholder:mtx-encode
+# env-dep:CARGO_MANIFEST_DIR=/Users/eugene/code/mkvtoolnix/encode-rust
 # env-dep:CLIPPY_ARGS=
 # env-dep:CLIPPY_CONF_DIR

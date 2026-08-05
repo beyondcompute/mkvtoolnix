@@ -5,3 +5,4 @@
 tests/against_ffmpeg.rs:
 
 # env-dep:CARGO_BIN_EXE_mtx-encode=/Users/eugene/code/mkvtoolnix/encode-rust/target/debug/mtx-encode
+# env-dep:CARGO_MANIFEST_DIR=/Users/eugene/code/mkvtoolnix/encode-rust

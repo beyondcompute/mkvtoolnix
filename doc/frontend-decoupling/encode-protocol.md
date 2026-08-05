@@ -72,6 +72,19 @@ One encode at a time. Test-and-set, so two calls in a row cannot both start one.
 `encode.state` exists so that a lost notification is a missed refresh rather
 than a stuck screen — the same reason the core reports `muxing`.
 
+## Stopping
+
+`encode.abort` kills the process rather than asking the reader loop to notice.
+
+Setting a flag and letting the loop see it between lines is not enough: the loop
+is blocked on ffmpeg's next line, and ffmpeg says nothing while it is working
+hard. A scripted encode that paused for thirty seconds took thirty seconds to
+stop, which is the same as not stopping. Killing it closes its stdout, which
+ends the reader at once.
+
+That was found by a test rather than by reading, and only because the test used
+a *scripted* encoder -- see below.
+
 ## What is left behind
 
 Nothing, unless it worked.
@@ -96,3 +109,25 @@ the original track ticked and the configuration exactly as it was.
 
 Plus the standard JSON-RPC ones. An unknown method is an error the session
 survives.
+
+## Testing it
+
+`tests/support/fake-ffmpeg` stands in for the real one, the same trick
+`tests/corpus/fake-mkvmerge` plays for mkvmerge and for the same reason: the
+sidecar takes the first `ffmpeg` on PATH, so putting one earlier is enough.
+
+It exists because the interesting behaviour is timing-dependent and real ffmpeg
+is too well behaved to exercise it:
+
+* **Stopping.** Two minutes of silence encodes to opus in half a second --
+  faster than the round trip that would ask it to stop. Against the real thing
+  the abort always arrives after the end, so the assertion about what a stopped
+  encode leaves behind never runs, and deleting the code it checks changes
+  nothing.
+* **Failing late.** Real ffmpeg does not open the output until it knows it can,
+  so "a failure leaves nothing" is true whether or not anything tidies up. The
+  fake writes first and fails afterwards.
+
+Both are now sabotage-checked: removing either cleanup fails exactly one test.
+The real-ffmpeg tests stay, and skip when there is none -- a machine without one
+is a supported machine, and that is what `encode.probe` is for.

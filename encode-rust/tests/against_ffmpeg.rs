@@ -19,7 +19,41 @@ struct Sidecar {
 
 impl Sidecar {
     fn start() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_mtx-encode"))
+        Self::with_ffmpeg(None)
+    }
+
+    /// With a scripted stand-in for ffmpeg on the path.
+    ///
+    /// The sidecar takes the first `ffmpeg` on PATH, so putting one earlier is
+    /// enough -- the same way the corpus stands in for mkvmerge. It is how the
+    /// timing-dependent behaviour gets tested at all: a real encode of silence
+    /// finishes faster than a round trip could ask it to stop.
+    fn faked(directory: &std::path::Path, script: &str) -> Self {
+        let scripted = directory.join("ffmpeg.script");
+        std::fs::write(&scripted, script).expect("writing the script");
+
+        let fake = directory.join("ffmpeg");
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/fake-ffmpeg"), &fake).expect("copying the fake");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("making it runnable");
+        }
+
+        Self::with_ffmpeg(Some((directory.to_path_buf(), scripted)))
+    }
+
+    fn with_ffmpeg(fake: Option<(std::path::PathBuf, std::path::PathBuf)>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mtx-encode"));
+
+        if let Some((directory, script)) = fake {
+            let path = std::env::var("PATH").unwrap_or_default();
+            command.env("PATH", format!("{}:{path}", directory.display()));
+            command.env("MTX_FAKE_FFMPEG", script);
+        }
+
+        let mut child = command
             .arg("serve")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -213,8 +247,8 @@ fn a_failure_leaves_nothing_behind() {
     // one thing that could confuse that.
     //
     // ffmpeg does not create the output until it knows it can, so this passes
-    // whether or not the sidecar tidies up; the removal is defence rather than
-    // the mechanism, and the abort test below is where it is load-bearing.
+    // whether or not the sidecar tidies up. The case it cannot reach -- written
+    // first, then failed -- is below, with a scripted encoder.
     let started = sidecar.call(
         "encode.run",
         json!({ "source": directory.join("absent.mka").to_string_lossy(), "track": 0, "output": output.to_string_lossy() }),
@@ -238,41 +272,20 @@ fn a_failure_leaves_nothing_behind() {
 
 #[test]
 fn a_stopped_encode_leaves_nothing_behind() {
-    let mut sidecar = Sidecar::start();
-
-    if !have_ffmpeg(&mut sidecar) {
-        return;
-    }
-
+    // Scripted, because a real one cannot be caught: two minutes of silence
+    // encodes to opus in half a second, faster than the round trip that would
+    // ask it to stop, so the abort always arrives after the end and the
+    // assertion never runs. This one writes its output, says it is working, and
+    // waits to be interrupted.
     let directory = scratch("stopped");
-    let output = directory.join("stopped.mka");
+    let mut sidecar = Sidecar::faked(&directory, "write\nprogress 1000000\nsleep 30\nexit 0\n");
 
-    // Long, to give the abort something to land on. It usually does not: two
-    // minutes of silence encodes to opus in half a second, faster than a round
-    // trip, so this reaches "ok" more often than "aborted" and the branch below
-    // does not run.
-    //
-    // Said plainly rather than dressed up: **the removal on abort is not
-    // covered by a test that bites.** Deleting the sabotage passes. What is
-    // covered is that a stopped encode leaves nothing running and that the
-    // session survives it. Making the rest deterministic needs an encode slow
-    // enough to interrupt, which means either a fixture that takes longer to
-    // build than the suite takes to run, or an ffmpeg flag added for the test's
-    // benefit -- and a feature invented to be tested is worse than an untested
-    // line.
-    let source = directory.join("long.mka");
-    let made = Command::new("ffmpeg")
-        .args(["-y", "-hide_banner", "-loglevel", "error"])
-        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "120", "-c:a", "flac"])
-        .arg(&source)
-        .status()
-        .expect("ffmpeg should run");
-    assert!(made.success());
+    let output = directory.join("stopped.mka");
 
     sidecar.call(
         "encode.run",
         json!({
-            "source": source.to_string_lossy(),
+            "source": directory.join("source.mka").to_string_lossy(),
             "track": 0,
             "output": output.to_string_lossy(),
             "codec": "libopus",
@@ -280,28 +293,52 @@ fn a_stopped_encode_leaves_nothing_behind() {
         }),
     );
 
-    // Waited until it is actually working, so there is a partial file to be
-    // left behind if nothing removes it.
-    for _ in 0..200 {
-        if output.exists() && std::fs::metadata(&output).is_ok_and(|meta| meta.len() > 0) {
-            break;
-        }
-
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    // Waited until it is really working, so there is a partial file to be left
+    // behind if nothing removes it.
+    sidecar.wait_for("encode.progress");
+    assert!(output.exists(), "the fixture should have written something to stop");
 
     let stopping = sidecar.call("encode.abort", json!({}));
-    let finished = sidecar.wait_for("encode.finished");
+    assert_eq!(stopping["result"]["stopping"], true, "{stopping}");
 
-    // "ok" is a legitimate race -- it may have finished between the two -- and
-    // what must never happen is a stopped encode leaving a partial file at the
-    // path the front-end is about to be told is a result.
-    if finished["params"]["status"] == "aborted" {
-        assert_eq!(stopping["result"]["stopping"], true, "{stopping}");
-        assert!(!output.exists(), "a stopped encode must leave nothing at {}", output.display());
-    }
+    let finished = sidecar.wait_for("encode.finished");
+    assert_eq!(finished["params"]["status"], "aborted", "{finished}");
+
+    // The point. An encode is abandoned rather than paused -- nothing resumes
+    // it -- and a partial file at the path a front-end is about to be told is a
+    // result is litter that looks like one.
+    assert!(!output.exists(), "a stopped encode must leave nothing at {}", output.display());
 
     assert_eq!(sidecar.call("encode.state", json!({}))["result"]["encoding"], false, "nothing left running");
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_failure_after_the_output_exists_still_leaves_nothing() {
+    // Real ffmpeg does not open the output until it knows it can, so the
+    // failure test above passes whether or not anything tidies up. This is the
+    // case it cannot reach: written first, then failed.
+    let directory = scratch("failed-late");
+    let mut sidecar = Sidecar::faked(&directory, "write\nprogress 500000\nexit 3\n");
+
+    let output = directory.join("half.mka");
+
+    sidecar.call(
+        "encode.run",
+        json!({
+            "source": directory.join("source.mka").to_string_lossy(),
+            "track": 0,
+            "output": output.to_string_lossy(),
+            "codec": "libopus",
+        }),
+    );
+
+    let finished = sidecar.wait_for("encode.finished");
+    assert_eq!(finished["params"]["status"], "failed", "{finished}");
+    assert_eq!(finished["params"]["exitCode"], 3, "the code it failed with: {finished}");
+
+    assert!(!output.exists(), "what a failed encode wrote must not survive it");
 
     let _ = std::fs::remove_dir_all(&directory);
 }

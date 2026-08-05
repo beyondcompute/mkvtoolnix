@@ -1,0 +1,81 @@
+#!/usr/bin/env ruby
+
+# A stand-in for ffmpeg, so the sidecar's own behaviour can be tested without
+# depending on how fast a real encode happens to be.
+#
+# The problem it solves: two minutes of silence encodes to opus in about half a
+# second, which is quicker than the round trip that would ask it to stop. So an
+# abort test against the real thing reaches "ok" every time, the assertion about
+# what a stopped encode leaves behind never runs, and deleting the code it
+# checks changes nothing. The same was true of failure: real ffmpeg does not
+# create the output until it knows it can, so "a failure leaves nothing" passes
+# whether or not anything tidies up.
+#
+# This is the same trick `tests/corpus/fake-mkvmerge` plays for mkvmerge, and it
+# works for the same reason: the sidecar looks for `ffmpeg` on PATH and takes
+# the first match.
+#
+# Behaviour is read from MTX_FAKE_FFMPEG, a script of directives, one per line:
+#
+#   write            create the output file, with a few bytes in it
+#   progress <us>    emit one -progress block reporting that microsecond
+#   sleep <seconds>  wait, so there is something to interrupt
+#   exit <code>      stop with that status
+#
+# Anything the sidecar asks that is not a run -- `-version`, `-encoders` -- is
+# answered plainly, since it probes before it offers.
+
+if ARGV.include?("-version")
+  puts "ffmpeg version fake-1.0 Copyright (c) 2000-2026 the FFmpeg developers"
+  exit 0
+end
+
+if ARGV.include?("-encoders")
+  puts "Encoders:"
+  puts " V..... = Video"
+  puts " ------"
+  puts " A....D flac                 FLAC (Free Lossless Audio Codec)"
+  puts " A....D libopus              libopus Opus"
+  puts " V....D libx264              H.264 / AVC"
+  exit 0
+end
+
+script = ENV["MTX_FAKE_FFMPEG"]
+
+if !script || !File.exist?(script)
+  warn "fake-ffmpeg: no script at #{script.inspect}"
+  exit 2
+end
+
+# The output is the last argument, as it is for real ffmpeg.
+output = ARGV.last
+
+File.readlines(script, chomp: true).each do |line|
+  directive, argument = line.split(" ", 2)
+
+  case directive
+  when "write"
+    # Something on disk, so that "a stopped encode leaves nothing" has
+    # something to be true about.
+    File.write(output, "partial output from the fake encoder")
+
+  when "progress"
+    # One -progress block. The sidecar reads out_time_us and ignores the rest,
+    # but the rest is emitted anyway so that a parser which starts caring about
+    # it is tested against the real shape.
+    puts "bitrate=  64.0kbits/s"
+    puts "out_time_us=#{argument}"
+    puts "speed=1.0x"
+    puts "progress=continue"
+    $stdout.flush
+
+  when "sleep"
+    sleep argument.to_f
+
+  when "exit"
+    exit argument.to_i
+  end
+end
+
+puts "progress=end"
+exit 0

@@ -46,6 +46,16 @@ impl Output {
 struct State {
     encoding: AtomicBool,
     stopping: AtomicBool,
+    /// The process itself, so that stopping can reach it.
+    ///
+    /// Setting a flag and waiting for the reader to notice is not enough: the
+    /// reader is blocked on ffmpeg's next line, and ffmpeg says nothing while it
+    /// is working hard. A scripted encode that paused for thirty seconds took
+    /// thirty seconds to stop, which is the same as not stopping.
+    ///
+    /// Killed here instead. That closes its stdout, which ends the reader
+    /// immediately, and the thread goes on to tidy up.
+    child: Mutex<Option<std::process::Child>>,
 }
 
 pub fn serve() {
@@ -138,6 +148,13 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
             }
 
             state.stopping.store(true, Ordering::SeqCst);
+
+            if let Ok(mut held) = state.child.lock() {
+                if let Some(child) = held.as_mut() {
+                    let _ = child.kill();
+                }
+            }
+
             Ok(json!({ "stopping": true }))
         }
 
@@ -207,6 +224,12 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
     let stdout = running.child.stdout.take();
     let stderr = running.child.stderr.take();
 
+    // Handed over so that `encode.abort` can reach it. Taken back below to be
+    // waited on -- a child nobody waits for is a zombie.
+    if let Ok(mut held) = state.child.lock() {
+        *held = Some(running.child);
+    }
+
     // stderr on a thread of its own: ffmpeg writes its diagnostics there, and a
     // pipe nobody reads fills and stops the process it belongs to.
     let complaints = std::thread::spawn(move || stderr.map(ffmpeg::drain).unwrap_or_default());
@@ -223,9 +246,15 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
         }
     }
 
+    let mut child = state.child.lock().ok().and_then(|mut held| held.take());
+
     if state.stopping.load(Ordering::SeqCst) {
-        let _ = running.child.kill();
-        let _ = running.child.wait();
+        if let Some(child) = child.as_mut() {
+            // Already killed by the abort in most cases; harmless to repeat, and
+            // the one that matters is the wait.
+            let _ = child.kill();
+            let _ = child.wait();
+        }
 
         // Whatever it had written is removed. An encode is abandoned rather
         // than paused -- nothing resumes it -- and a partial file with a
@@ -236,7 +265,11 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
         return json!({ "status": "aborted" });
     }
 
-    let status = running.child.wait();
+    let status = match child.as_mut() {
+        Some(child) => child.wait(),
+        None => return json!({ "status": "failed", "error": "the encoder went missing".to_owned() }),
+    };
+
     let complaints = complaints.join().unwrap_or_default();
 
     match status {
