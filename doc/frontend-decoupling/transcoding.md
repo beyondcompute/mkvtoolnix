@@ -35,25 +35,63 @@ would not.
 The original track stays in the list, unticked. It is how you compare, and how
 you change your mind.
 
-## Where the code would live
+## Where the code would live: neither of the two things that exist
 
-In the core, announced as its own capability, because **it is not mkvtoolnix's
-domain**. A front-end must be able to find it missing — the encoder may not be
-installed — and a capability string is how the protocol already says that.
+Not in `mkvtoolnix-core`. What makes that binary worth anything is that it is
+*nothing but* mkvtoolnix -- every line in it mirrors or reuses upstream, which
+is the only reason `differential.rb` can say "this agrees with the real Qt item
+models" and the corpus can say "this is faithful". Put ffmpeg in there and those
+claims stop being true of the whole: it becomes a media tool that happens to
+contain mkvtoolnix, and there is no longer a clean sentence describing what it
+is.
 
-Not in the job queue. That is the GUI's own on-disk `.mtxcfg` format, and
-`differential.rb` checks that what the core writes loads back through
-`Jobs::Job::loadJob`; an ffmpeg job is not a `MuxConfig` and would have no
-business there.
+Not in the front-end either -- though not for the reason the Rust crate's own
+rule gives. "Run ffmpeg with these arguments" is genuinely not a *merge* rule,
+so "no merge logic here" does not forbid it. The objection is the principle
+underneath that rule: **one implementation**. Put it in the TUI and the next
+front-end writes it again, differently, and nothing detects the drift.
 
-`mux_runner.h` is the right *shape* to copy — run one process, stream progress,
-map exit codes — but it speaks mkvmerge's `#GUI#` line protocol, so the
-transcoder is a sibling of it rather than a reuse.
+So a third thing: a second sidecar, same framing and same JSON-RPC shape, with
+its own capabilities and its own tests.
 
-**Why not in the front-end.** The same reason as everything else: what carries
-over from the source, and what the muxer must be told afterwards, are rules. A
-second front-end would get them subtly differently, and the corpus can only
-defend the C++ side.
+    mtx-tui --+-- mkvtoolnix-core    merge rules, muxing, the configuration
+              +-- mtx-encode         ffmpeg: what can be encoded, and doing it
+
+This is the shape editors settled on for the same reason -- LSP, DAP and
+formatters are separate servers rather than features of one.
+
+### The seam that keeps them apart
+
+Encoder delay *is* mkvtoolnix domain, because it is a muxing correction -- and
+it is already there: `delay` is one of the sixteen properties `merge.setTrack`
+accepts. So the encoder reports the delay it introduced, as a number, and the
+front-end sets it through the core. No new rule on either side, and neither
+learns about the other.
+
+### What the front-end then owns
+
+A workflow, not a rule:
+
+    transcode           the file
+    merge.addFiles      it joins the configuration
+    merge.setCopy       the original's tick comes off
+    merge.moveTracks    the substitute takes its place
+    merge.setTrack      {delay} from what the encoder reported
+
+Every step is a call that exists, and the TUI already composes calls exactly
+like this.
+
+### The costs, stated rather than discovered
+
+* Two processes to spawn, watch and shut down.
+* A second protocol surface to keep documented -- `protocol.md` gains a sibling,
+  and the drift test that keeps it honest gains one too.
+* **The front-end owns the partial failures.** Transcode succeeds and the add
+  fails; the add succeeds and the reorder fails; the user quits between the two.
+  Today every operation is one call that either happened or did not. This is the
+  first that is several, and "what is left behind when it stops halfway" is the
+  same question that `interrupting-a-mux.md` had to answer for muxing -- worth
+  answering before building, not after.
 
 ## Defaults come almost free
 
@@ -69,9 +107,10 @@ ffmpeg build. It comes from `ffmpeg -encoders`, the same discipline as
 
 1. **Encoder delay.** AAC and Opus emit priming samples, so a re-encoded track
    starts a few milliseconds off. Inaudible alone, infuriating against video.
-   mkvmerge has `--sync`, so the core must compute the offset and set it — and
-   this is the strongest argument for doing the whole thing next to the muxing
-   rules rather than in a front-end.
+   This is the one piece that crosses the boundary, and the seam above is how:
+   the encoder reports the delay it introduced, the core stores it as the
+   `delay` property it already has, and mkvmerge applies it. Neither side gains
+   a rule.
 2. **Lossy to lossy.** Re-encoding AC-3 to AAC loses quality twice. The interface
    has to say so where the choice is made, not in a manual.
 3. **Undo.** Adding a file clears the undo stack today, because its records name
@@ -84,6 +123,10 @@ stream unchanged — same codec, same everything. That proves the whole path: ru
 process, report progress, add the result, untick the original, put the substitute
 in its place, and undo the lot. The encoding matrix is the last thing to add, not
 the first.
+
+It also proves the two-process arrangement on something where a mistake costs
+nothing, which is the part with no precedent here: everything so far has been one
+front-end and one core.
 
 Scope for a first cut: audio only, one encoder, no filters, defaults carried
 over, and a warning where the source is already lossy.
