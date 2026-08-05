@@ -317,6 +317,29 @@ impl Encoders {
     }
 }
 
+/// What the encoder is doing, as the sidecar last said.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Encoding {
+    #[default]
+    Idle,
+    /// Running. `None` means the length of the source is not known, so there is
+    /// a bar but no fraction -- which is a thing to show, not a thing to hide.
+    Running(Option<u8>),
+}
+
+impl Encoding {
+    pub fn running(self) -> bool {
+        matches!(self, Self::Running(_))
+    }
+
+    pub fn percent(self) -> Option<u8> {
+        match self {
+            Self::Running(percent) => percent,
+            Self::Idle => None,
+        }
+    }
+}
+
 /// One thing ffmpeg can encode to, as the sidecar reported it.
 ///
 /// `None` is the pass-through -- `-c copy`, the stream taken across unchanged.
@@ -441,7 +464,7 @@ impl Encode {
 
     /// Moves between the two fields, and refuses to land on the one that is not
     /// offered.
-    fn cross(&mut self) {
+    pub(crate) fn cross(&mut self) {
         self.field = match (self.field, self.takes_bitrate()) {
             (Setting::Codec, true) => Setting::Bitrate,
             _ => Setting::Codec,
@@ -816,11 +839,14 @@ pub struct App {
     /// running -- the state answers that, so a lost notification is a stale
     /// number rather than a bar that never goes away.
     pub progress: Option<u8>,
-    /// How far a running re-encode has got. A second number rather than a
-    /// second meaning for the first: the two processes run independently, and
-    /// sharing the field would put the mux's percentage under the encoder's
-    /// label the first time they overlapped.
-    pub encoding: Option<u8>,
+    /// What the encoder is doing.
+    ///
+    /// Three states, not two. This was `Option<u8>`, which cannot say "running,
+    /// and nobody knows how far" -- so an encode whose duration ffmpeg had not
+    /// reported rendered as *not running at all*: no bar, no sign of life, on a
+    /// process that was working. The type made the true state unrepresentable
+    /// and the screen said the nearest representable falsehood.
+    pub encoding: Encoding,
     /// The column the cursor was last put on deliberately.
     ///
     /// Kept because a row can take the cursor's column away: stepping onto a
@@ -895,7 +921,7 @@ impl App {
             cell: None,
             mode: Mode::default(),
             progress: None,
-            encoding: None,
+            encoding: Encoding::Idle,
             preferred: None,
             editable: Vec::new(),
             tags: crate::layout::TagsTreatment::Stacked,
@@ -1366,7 +1392,7 @@ impl App {
             // While one is running the key can only mean one thing, which is the
             // bargain `m` already strikes with the mux -- and the progress bar
             // says "e stops" on the strength of it.
-            Action::Encode if self.encoding.is_some() => Effect::Ask(Request::AbortEncode),
+            Action::Encode if self.encoding.running() => Effect::Ask(Request::AbortEncode),
 
             // Lit on any audio row, including when there is no encoder -- because
             // then the key has something to say. A dark key and a missing
@@ -1992,6 +2018,57 @@ impl App {
         }
     }
 
+    /// Every key the re-encode box takes, in one place.
+    ///
+    /// Here rather than in the event loop, for the reason the loop found out:
+    /// `act` clears the message on every keypress and the box did not go
+    /// through `act`, so an error from a refused encode sat on the status row
+    /// through the next attempt -- and the message row outranks the progress
+    /// row, so it also hid the bar for the encode that then ran. Two symptoms,
+    /// one missing line, in code no test could reach because it lived in
+    /// `main`.
+    ///
+    /// One entry, one clear, and a box that can be driven from a test.
+    pub fn key_in_encode(&mut self, key: crossterm::event::KeyCode) -> Option<Request> {
+        use crossterm::event::KeyCode;
+
+        self.mode.encoding()?;
+        self.message = None;
+
+        match key {
+            KeyCode::Up => self.step_encode(false),
+            KeyCode::Down => self.step_encode(true),
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => self.cross_encode(),
+            KeyCode::Backspace => self.rub_bitrate(),
+            KeyCode::Esc => {
+                self.stop_encoding();
+                true
+            }
+            // Enter advances, and starts only from the last field. Choosing a
+            // codec is answering the first of two questions, and a key that
+            // ran the job on the first answer meant the second was reachable
+            // only by knowing to press tab instead.
+            KeyCode::Enter => {
+                let on_codec = self.encoding().is_some_and(|setup| setup.field() == Setting::Codec);
+                let more_to_ask = self.encoding().is_some_and(Encode::takes_bitrate);
+
+                match on_codec && more_to_ask {
+                    true => self.cross_encode(),
+                    false => return self.commit_encode(),
+                }
+            }
+            // The bitrate takes digits and ffmpeg's multipliers and nothing
+            // else, so the letters it refuses are free for the box itself.
+            // Asked in that order, so a bitrate being typed keeps every key it
+            // wants.
+            KeyCode::Char('a') => self.type_bitrate('a') || self.widen_encode(),
+            KeyCode::Char(character) => self.type_bitrate(character),
+            _ => false,
+        };
+
+        None
+    }
+
     /// Shows or hides the encoders the sidecar left off its shortlist.
     pub fn widen_encode(&mut self) -> bool {
         match &mut self.mode {
@@ -2289,6 +2366,64 @@ mod encoding {
         assert!(!setup.showing_all());
         assert_eq!(setup.at(), 0, "the cursor came back to something that exists");
         assert_eq!(setup.choices().len(), 3);
+    }
+
+    #[test]
+    fn a_keystroke_in_the_box_clears_what_the_last_one_said() {
+        // The bug: `act` clears the message on every key, and the box did not
+        // go through `act`. So an error from a refused encode stayed on the
+        // status row -- and because the message row outranks the progress row,
+        // it also hid the bar for the encode that ran next. One missing line,
+        // two symptoms, and no test could reach it while the box's keys lived
+        // in `main`.
+        use crossterm::event::KeyCode;
+
+        let mut app = at_audio(ffmpeg());
+        app.act(Action::Encode);
+        app.message = Some("the encoder refused: no such codec".to_owned());
+
+        app.key_in_encode(KeyCode::Down);
+        assert_eq!(app.message, None, "the stale error survived a keystroke");
+    }
+
+    #[test]
+    fn a_running_encode_with_no_percentage_is_still_running() {
+        // `Option<u8>` could not say "running, and nobody knows how far", so an
+        // encode whose duration ffmpeg had not reported rendered as one that
+        // was not happening: no bar at all, on a working process.
+        assert!(Encoding::Running(None).running(), "a bar with no number is still a bar");
+        assert_eq!(Encoding::Running(None).percent(), None);
+        assert!(!Encoding::Idle.running());
+
+        // And the key that stops one is live in both.
+        for state in [Encoding::Running(None), Encoding::Running(Some(40))] {
+            let mut app = at_audio(ffmpeg());
+            app.encoding = state;
+            assert_eq!(app.effect_of(Action::Encode), Effect::Ask(Request::AbortEncode), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn enter_asks_the_second_question_before_starting() {
+        // Choosing a codec answers the first of two. Starting the job on that
+        // answer left the bitrate reachable only by knowing to press tab, which
+        // is a field nobody would find.
+        use crossterm::event::KeyCode;
+
+        let mut app = at_audio(ffmpeg());
+        app.act(Action::Encode);
+        app.key_in_encode(KeyCode::Down);
+
+        assert_eq!(app.key_in_encode(KeyCode::Enter), None, "the first enter does not start the job");
+        assert_eq!(app.encoding().expect("still open").field(), Setting::Bitrate, "it moves to the bitrate");
+
+        assert!(app.key_in_encode(KeyCode::Enter).is_some(), "the second enter starts it");
+
+        // The pass-through has no second question, so its first enter is the
+        // one that starts.
+        let mut app = at_audio(ffmpeg());
+        app.act(Action::Encode);
+        assert!(app.key_in_encode(KeyCode::Enter).is_some(), "copy has nothing more to ask");
     }
 
     #[test]

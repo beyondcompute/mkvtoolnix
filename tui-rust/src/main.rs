@@ -599,12 +599,17 @@ fn drain_encoder(encoder: &mut Option<Client>, application: &mut app::App) {
 
     for note in &encoder.take_notifications() {
         match note.method.as_str() {
+            // Running, whether or not there is a percentage in the message.
+            // The two are different facts and used to share a field, so an
+            // encode ffmpeg could not measure showed as one that was not
+            // happening.
             "encode.progress" => {
-                application.encoding = note.params["percent"].as_i64().map(|percent| percent.clamp(0, 100) as u8);
+                application.encoding =
+                    app::Encoding::Running(note.params["percent"].as_i64().map(|percent| percent.clamp(0, 100) as u8));
             }
 
             "encode.finished" => {
-                application.encoding = None;
+                application.encoding = app::Encoding::Idle;
                 application.message = Some(match note.params["status"].as_str().unwrap_or("failed") {
                     // The file exists; putting it into the configuration is the
                     // next piece of work and is deliberately not done here.
@@ -1118,32 +1123,8 @@ fn interactive(
                 // and a key that reached the table underneath would act on a
                 // row you cannot see.
                 if application.encoding().is_some() {
-                    use crossterm::event::KeyCode;
-
-                    match key.code {
-                        KeyCode::Up => { application.step_encode(false); }
-                        KeyCode::Down => { application.step_encode(true); }
-                        KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => { application.cross_encode(); }
-                        KeyCode::Backspace => { application.rub_bitrate(); }
-                        KeyCode::Esc => application.stop_encoding(),
-                        KeyCode::Enter => {
-                            if let Some(request) = application.commit_encode() {
-                                apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
-                            }
-                        }
-                        // The bitrate takes digits and ffmpeg's multipliers and
-                        // nothing else, so the letters it refuses are free for
-                        // the box itself. `a` is one of them -- and it is asked
-                        // second, so a bitrate being typed keeps every key it
-                        // wants.
-                        KeyCode::Char('a') if !application.type_bitrate('a') => {
-                            application.widen_encode();
-                        }
-
-                        KeyCode::Char(character) => {
-                            application.type_bitrate(character);
-                        }
-                        _ => {}
+                    if let Some(request) = application.key_in_encode(key.code) {
+                        apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
                     }
 
                     continue;

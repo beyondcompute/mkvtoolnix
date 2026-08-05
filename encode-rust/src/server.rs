@@ -210,7 +210,13 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         // encoder being involved at all.
         codec: params.get("codec").and_then(Value::as_str).map(str::to_owned),
         bitrate: params.get("bitrate").and_then(Value::as_str).map(str::to_owned),
-        duration_ms: params.get("durationMs").and_then(Value::as_u64),
+        // Asked of ffmpeg when the caller does not know, which is the usual
+        // case. Without it there is no fraction to report, and reporting
+        // nothing was indistinguishable from not running.
+        duration_ms: params
+            .get("durationMs")
+            .and_then(Value::as_u64)
+            .or_else(|| found.duration_ms(std::path::Path::new(source))),
     };
 
     let arguments = job.arguments();
@@ -258,8 +264,18 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
                 break;
             }
 
-            if let Some(percent) = ffmpeg::percent_of(&line, job.duration_ms) {
-                output.notify("encode.progress", json!({ "percent": percent }));
+            // Sent whether or not there is a percentage in it. "How far" and
+            // "still going" are different facts, and a front-end that hears
+            // only the first cannot tell a silent encoder from a stopped one --
+            // which is exactly what an unknown duration used to look like.
+            if let Some(microseconds) = ffmpeg::out_time_of(&line) {
+                output.notify(
+                    "encode.progress",
+                    json!({
+                        "percent": job.duration_ms.map(|total| ffmpeg::percent_from(microseconds, total)),
+                        "outTimeMs": microseconds / 1000,
+                    }),
+                );
             }
         }
     }

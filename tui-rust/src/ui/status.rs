@@ -36,8 +36,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         ]))
     } else if view.state.muxing {
         Some(progress_row(view, area.width))
-    } else if let Some(percent) = view.encoding {
-        Some(encoding_row(view, area.width, percent))
+    } else if view.encoding.running() {
+        Some(encoding_row(view, area.width, view.encoding.percent(), view.elapsed_ms))
     } else {
         view.message.as_ref().map(|message| Line::from(Span::styled(format!(" {message}"), view.theme.notice())))
     };
@@ -152,22 +152,51 @@ fn progress_row(view: &View, width: u16) -> Line<'static> {
 /// is the destination's, not the frame's, and the bar is stippled rather than
 /// solid. The stipple also survives a terminal that renders our two greens
 /// alike, which is a thing terminals do.
-fn encoding_row(view: &View, width: u16, percent: u8) -> Line<'static> {
-    let percent = percent.min(100);
-    let label = format!(" encoding {percent:>3}%  ");
+fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) -> Line<'static> {
+    let label = match percent {
+        Some(percent) => format!(" encoding {:>3}%  ", percent.min(100)),
+        // No fraction rather than a wrong one. ffmpeg does not always know how
+        // long a source is, and inventing a number is worse than admitting to
+        // the one thing that is certain: it is running.
+        None => " encoding       ".to_owned(),
+    };
 
     let room = (width as usize).saturating_sub(label.chars().count() + 14);
-    let filled = room * percent as usize / 100;
 
-    Line::from(vec![
-        Span::styled(label, Style::default().fg(view.theme.destination).add_modifier(Modifier::BOLD)),
-        // U+2593, three-quarter shade. A block rather than a background, so the
-        // bar carries its colour in the glyph and reads as woven rather than
-        // painted.
-        Span::styled("\u{2593}".repeat(filled), Style::default().fg(view.theme.destination)),
-        Span::styled("\u{2591}".repeat(room.saturating_sub(filled)), view.theme.read_only()),
-        Span::styled("  e stops", view.theme.dim()),
-    ])
+    let bar = match percent {
+        Some(percent) => {
+            let filled = room * (percent.min(100)) as usize / 100;
+            vec![
+                // U+2593, three-quarter shade. A block rather than a
+                // background, so the bar carries its colour in the glyph and
+                // reads as woven rather than painted.
+                Span::styled("\u{2593}".repeat(filled), Style::default().fg(view.theme.destination)),
+                Span::styled("\u{2591}".repeat(room.saturating_sub(filled)), view.theme.read_only()),
+            ]
+        }
+        // A block sliding along an empty track. It says the same thing a
+        // fraction says -- something is happening -- without claiming to know
+        // how much is left.
+        None => {
+            const WIDE: usize = 8;
+            let travel = room.saturating_sub(WIDE).max(1);
+            let at = ((elapsed_ms / 60) as usize) % (travel * 2);
+            let at = if at < travel { at } else { travel * 2 - at };
+
+            vec![
+                Span::styled("\u{2591}".repeat(at), view.theme.read_only()),
+                Span::styled("\u{2593}".repeat(WIDE.min(room)), Style::default().fg(view.theme.destination)),
+                Span::styled("\u{2591}".repeat(room.saturating_sub(at + WIDE)), view.theme.read_only()),
+            ]
+        }
+    };
+
+    let mut spans =
+        vec![Span::styled(label, Style::default().fg(view.theme.destination).add_modifier(Modifier::BOLD))];
+    spans.extend(bar);
+    spans.push(Span::styled("  e stops", view.theme.dim()));
+
+    Line::from(spans)
 }
 
 /// The output path, and the caret when it is being edited.

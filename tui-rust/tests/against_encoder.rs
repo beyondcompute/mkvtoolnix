@@ -124,3 +124,94 @@ fn what_it_offers_is_worth_offering() {
     // there, or "show me the rest" has nothing to show.
     assert!(named.len() > shortlist.len(), "nothing was held back, so nothing was filtered");
 }
+
+/// A short real file, made with ffmpeg, so there is something to encode.
+fn a_source(at: &std::path::Path) -> Option<std::path::PathBuf> {
+    let path = at.join("source.mka");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "3"])
+        .arg(&path)
+        .status()
+        .ok()?;
+
+    made.success().then_some(path)
+}
+
+#[test]
+fn a_running_encode_reports_that_it_is_running() {
+    // The bug this exists for, and the reason it is written on this side of the
+    // process boundary: the sidecar only sent `encode.progress` when it could
+    // compute a percentage, and the percentage needed a duration the front-end
+    // never sent. Both halves were correct and tested. Together they were
+    // silence, and silence renders as "nothing is happening".
+    //
+    // Every unit test in this repository sits on one side of that boundary.
+    // This one drives the front-end's own startup path into the real sidecar
+    // into real ffmpeg, and asserts the one thing a user looks for.
+    if !built() {
+        eprintln!("skipping: mtx-encode is not built");
+        return;
+    }
+
+    let scratch = scratch();
+    let (client, encoders) = mtx_tui::encoder::start(&scratch);
+
+    let (Some(mut client), true) = (client, encoders.ready().is_some()) else {
+        eprintln!("skipping: {:?}", encoders.why());
+        return;
+    };
+
+    let Some(source) = a_source(&scratch) else {
+        eprintln!("skipping: ffmpeg would not make a source file");
+        return;
+    };
+
+    let target = scratch.join("encoded.mka");
+    let _ = std::fs::remove_file(&target);
+
+    // Deliberately without `durationMs`, which is what the front-end sends: it
+    // usually does not know one. The sidecar is the side that can ask ffmpeg.
+    client
+        .call(
+            "encode.run",
+            serde_json::json!({
+                "source": source.to_string_lossy(),
+                "track": 0,
+                "output": target.to_string_lossy(),
+                "codec": "libopus",
+                "bitrate": "64k",
+            }),
+        )
+        .expect("the encode started");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut progressed = false;
+    let mut finished: Option<serde_json::Value> = None;
+
+    while std::time::Instant::now() < deadline {
+        for note in client.take_notifications() {
+            match note.method.as_str() {
+                "encode.progress" => progressed = true,
+                "encode.finished" => finished = Some(note.params.clone()),
+                _ => {}
+            }
+        }
+
+        if finished.is_some() {
+            break;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    let finished = finished.expect("the encode finished within a minute");
+    assert_eq!(finished["status"], "ok", "the encode failed: {finished}");
+
+    // The assertion that was missing. Not "the percentage was right" -- there
+    // may not be one -- but that the front-end was told it was running at all.
+    assert!(progressed, "no encode.progress arrived, so the front-end would have shown no bar");
+    assert!(target.is_file(), "the encode reported ok and produced nothing");
+
+    let _ = std::fs::remove_file(&target);
+    let _ = std::fs::remove_file(&source);
+}

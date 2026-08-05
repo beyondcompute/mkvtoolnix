@@ -152,7 +152,12 @@ fn body(setup: &Encode, view: &View, width: u16) -> Vec<Line<'static>> {
                     false => "a all",
                 });
             }
-            keys.push("enter start");
+            // Named for what it does *here*: on the codec with a bitrate still
+            // to ask, enter is not the key that starts anything.
+            keys.push(match live && (setup.field() == Setting::Codec) {
+                true => "enter bitrate",
+                false => "enter start",
+            });
             keys.push("esc cancel");
             format!(" {}", keys.join("  "))
         },

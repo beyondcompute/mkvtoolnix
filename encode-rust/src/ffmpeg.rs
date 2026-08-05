@@ -29,6 +29,42 @@ impl Ffmpeg {
         Some(Self { path, version: first })
     }
 
+    /// How long the source is, in milliseconds.
+    ///
+    /// Asked here rather than taken from the caller. A front-end usually does
+    /// not know: mkvmerge reports a duration only when the file carries
+    /// statistics tags, and most do not. Requiring it meant the common case
+    /// passed nothing, `percent_of` had no total to divide by, and no progress
+    /// notification was sent *at all* -- so the front-end showed no bar and
+    /// looked broken while working perfectly.
+    ///
+    /// ffmpeg is the one that knows, and it is already here.
+    pub fn duration_ms(&self, source: &std::path::Path) -> Option<u64> {
+        // `-i` with no output makes ffmpeg describe the input and exit; the
+        // description goes to stderr, "At least one output file must be
+        // specified" and all.
+        let output = Command::new(&self.path)
+            .args(["-hide_banner", "-i"])
+            .arg(source)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .ok()?;
+
+        let text = String::from_utf8_lossy(&output.stderr);
+        let at = text.find("Duration: ")? + "Duration: ".len();
+        let stamp = text[at..].split(',').next()?.trim();
+
+        // HH:MM:SS.hh
+        let mut parts = stamp.split(':');
+        let hours: u64 = parts.next()?.parse().ok()?;
+        let minutes: u64 = parts.next()?.parse().ok()?;
+        let seconds: f64 = parts.next()?.parse().ok()?;
+
+        let total = (hours * 3_600_000) + (minutes * 60_000) + (seconds * 1000.0) as u64;
+        (total > 0).then_some(total)
+    }
+
     /// The encoders worth putting in front of someone, best first.
     ///
     /// ffmpeg lists eighty-one audio encoders on an ordinary macOS build, in
@@ -197,15 +233,26 @@ impl Running {
 /// ffmpeg emits `key=value` lines and a `progress=continue` to end each block.
 /// The only one wanted here is `out_time_us`, against a duration the caller
 /// supplied.
-pub fn percent_of(line: &str, duration_ms: Option<u64>) -> Option<u8> {
-    let duration_ms = duration_ms.filter(|milliseconds| *milliseconds > 0)?;
-    let value = line.strip_prefix("out_time_us=")?.trim();
-
-    let microseconds: u64 = value.parse().ok()?;
-    let done = microseconds / 1_000 * 100 / duration_ms;
-
-    Some(done.min(100) as u8)
+/// How far into the output ffmpeg is, from one `-progress` line.
+///
+/// Split from the percentage deliberately. This says "still going", which is
+/// true whether or not anyone knows how long the file is; the percentage is a
+/// second question that needs a total. They used to be one function returning
+/// `Option<u8>`, so an unknown duration produced `None` -- and `None` was also
+/// what a line that says nothing produces, so no notification was sent and the
+/// front-end could not tell a running encoder from a stopped one.
+pub fn out_time_of(line: &str) -> Option<u64> {
+    line.strip_prefix("out_time_us=")?.trim().parse().ok()
 }
+
+pub fn percent_from(microseconds: u64, duration_ms: u64) -> u8 {
+    if duration_ms == 0 {
+        return 0;
+    }
+
+    ((microseconds / 1_000 * 100 / duration_ms).min(100)) as u8
+}
+
 
 /// The first executable of that name on the PATH.
 ///
