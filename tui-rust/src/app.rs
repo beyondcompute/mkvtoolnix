@@ -321,6 +321,13 @@ impl Encoders {
     }
 }
 
+/// An encode that has been asked for and has not landed yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pending {
+    pub track: String,
+    pub output: String,
+}
+
 /// What the encoder is doing, as the sidecar last said.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Encoding {
@@ -887,6 +894,21 @@ pub struct App {
     pub running: bool,
     /// What came of looking for an encoder, asked once at startup.
     encoders: Encoders,
+    /// The encode that was asked for and has not finished, so that the file it
+    /// produces can be put where it belongs.
+    ///
+    /// Remembered here rather than read back off `encode.finished`, which says
+    /// how it went and not what it was: the sidecar was asked to encode one
+    /// track to one path and there is no reason for it to say so again.
+    pending_encode: Option<Pending>,
+    /// Which track each produced one was made from, for this session only.
+    ///
+    /// Not in the configuration, and not able to be: mkvmerge has no notion of
+    /// one track being derived from another, and inventing a field for it would
+    /// be inventing a merge concept. Dropped whenever the configuration is
+    /// rebuilt, since `merge.open` and `merge.new` mint new ids and a remembered
+    /// pairing would then point at strangers.
+    encoded_from: std::collections::HashMap<String, String>,
 }
 
 /// What an action would do, worked out without doing it.
@@ -934,6 +956,8 @@ impl App {
             message: None,
             running: true,
             encoders: Encoders::default(),
+            pending_encode: None,
+            encoded_from: std::collections::HashMap::new(),
         }
     }
 
@@ -1975,6 +1999,37 @@ impl App {
             Some(Row::Stream(at)) => self.state.track(*at).filter(|track| track.kind == "audio"),
             _ => None,
         }
+    }
+
+    pub fn pending_encode(&self) -> Option<&Pending> {
+        self.pending_encode.as_ref()
+    }
+
+    pub fn expect_encode(&mut self, track: String, output: String) {
+        self.pending_encode = Some(Pending { track, output });
+    }
+
+    /// Takes the pending job, whatever became of it. Taken rather than read, so
+    /// a finish cannot be handled twice and a failure cannot leave one behind
+    /// for the next encode to trip over.
+    pub fn took_encode(&mut self) -> Option<Pending> {
+        self.pending_encode.take()
+    }
+
+    /// Records that one track was made from another, and puts the cursor on the
+    /// new one -- it is what just happened, and it is what you check.
+    pub fn encoded(&mut self, made: String, from: String) {
+        self.encoded_from.insert(made.clone(), from);
+
+        if let Some(at) = self.rows().iter().position(|row| row.track().and_then(|at| self.state.track(at)).map(|track| track.id.as_str()) == Some(made.as_str())) {
+            let rows = self.rows().len();
+            self.tracks.move_to(at, rows, rows);
+        }
+    }
+
+    /// The track this one was encoded from, if it was.
+    pub fn made_from(&self, track: &str) -> Option<&str> {
+        self.encoded_from.get(track).map(String::as_str)
     }
 
     /// Why the encoder cannot be used, if it cannot.

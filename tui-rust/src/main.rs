@@ -358,16 +358,22 @@ fn apply(
                     note = Some("nothing here can be encoded".to_owned());
                     Ok(None)
                 }
-                Some((encoder, (source, id, output))) => encoder
+                Some((encoder, (source, id, output))) => {
+                    // Remembered before the call, so a reply that arrives with
+                    // the notification already behind it still finds it.
+                    application.expect_encode(track.clone(), output.clone());
+                    encoder
                     .call(
                         "encode.run",
                         json!({ "source": source, "track": id, "output": output, "codec": codec, "bitrate": bitrate }),
                     )
                     .map(|_| None)
-                    .map_err(|error| {
-                        note = Some(format!("the encoder refused: {error}"));
-                        error
-                    }),
+                        .map_err(|error| {
+                            application.took_encode();
+                            note = Some(format!("the encoder refused: {error}"));
+                            error
+                        })
+                }
             }
         }
 
@@ -587,6 +593,98 @@ fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {
     serde_json::from_value(reply.get("languages")?.clone()).ok()
 }
 
+/// Puts a finished encode where it belongs, and reports what happened.
+///
+/// Four calls, each one that already exists, in the order `transcoding.md`
+/// worked out: the file joins the configuration, the track it replaces stops
+/// being copied, and the new one walks up the list until it is beside the old
+/// one. No new merge concept, and the `.mtxcfg` still opens in the Qt GUI as an
+/// ordinary job pointing at ordinary files.
+///
+/// It returns a message rather than a Result because every outcome here is
+/// something to say: this is the end of a job that took minutes, and "it worked
+/// but I could not place it" is a different sentence from "it worked".
+fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pending) -> String {
+    let added = match client.call("merge.addFiles", json!({ "paths": [job.output.clone()] })) {
+        Ok(value) => value,
+        Err(error) => return format!("re-encoded, but the file would not open: {error}"),
+    };
+
+    let Ok(state) = serde_json::from_value::<State>(added) else {
+        return "re-encoded, but the core's answer could not be read".to_owned();
+    };
+
+    // The produced file's own track. Found by the file it came in rather than
+    // by position: `addFiles` appends, but "the last track" is a guess and this
+    // is a fact.
+    let made = state
+        .files
+        .iter()
+        .find(|file| file.file_name == job.output)
+        .and_then(|file| {
+            state
+                .tracks
+                .iter()
+                .find(|track| (track.file.as_deref() == Some(file.id.as_str())) && (track.kind == "audio"))
+        })
+        .map(|track| track.id.clone());
+
+    application.adopt(state);
+
+    let Some(made) = made else {
+        return "re-encoded, but the new file holds no audio track".to_owned();
+    };
+
+    // The original stops going into the output. It stays listed -- that is how
+    // you compare the two, and how you change your mind.
+    if let Err(error) = client.call("merge.setCopy", json!({ "track": job.track, "copy": false })) {
+        return format!("re-encoded and added, but the original is still ticked: {error}");
+    }
+
+    // Then up the list until it sits under the track it replaces. One position
+    // per call is all `merge.moveTracks` does, and `continues` folds the run
+    // into one undo step -- the same bargain a drag strikes.
+    let mut moved = 0;
+    while let Ok(state) = client.call("merge.state", json!({})).and_then(|value| {
+        serde_json::from_value::<State>(value).map_err(|error| core::client::CallError::Io(error.to_string()))
+    }) {
+        let at = state.tracks.iter().position(|track| track.id == made);
+        let from = state.tracks.iter().position(|track| track.id == job.track);
+        application.adopt(state);
+
+        let (Some(at), Some(from)) = (at, from) else { break };
+
+        // Directly after the original, and no further.
+        if at <= from + 1 {
+            break;
+        }
+
+        // A guard, not a condition: the loop ends by arriving. This is here so
+        // that a core that stops moving things cannot spin the front-end.
+        moved += 1;
+        if moved > 512 {
+            break;
+        }
+
+        if client
+            .call("merge.moveTracks", json!({ "tracks": [made.clone()], "direction": "up", "continues": moved > 1 }))
+            .is_err()
+        {
+            break;
+        }
+    }
+
+    if let Ok(value) = client.call("merge.state", json!({})) {
+        if let Ok(state) = serde_json::from_value::<State>(value) {
+            application.adopt(state);
+        }
+    }
+
+    application.encoded(made, job.track.clone());
+
+    "re-encoded — the new track is in place, the original unticked".to_owned()
+}
+
 /// The encoder's own notifications.
 ///
 /// Its own function because it is its own process: there is no ordering between
@@ -594,7 +692,7 @@ fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {
 /// would have to know which client a method name belongs to. Returns whether
 /// the configuration needs refetching -- a finished encode does not change it
 /// yet, but the file it produced is about to.
-fn drain_encoder(encoder: &mut Option<Client>, application: &mut app::App) {
+fn drain_encoder(client: &mut Client, encoder: &mut Option<Client>, application: &mut app::App) {
     let Some(encoder) = encoder.as_mut() else { return };
 
     for note in &encoder.take_notifications() {
@@ -610,10 +708,13 @@ fn drain_encoder(encoder: &mut Option<Client>, application: &mut app::App) {
 
             "encode.finished" => {
                 application.encoding = app::Encoding::Idle;
+                let job = application.took_encode();
+
                 application.message = Some(match note.params["status"].as_str().unwrap_or("failed") {
-                    // The file exists; putting it into the configuration is the
-                    // next piece of work and is deliberately not done here.
-                    "ok" => "re-encoding finished".to_owned(),
+                    "ok" => match job {
+                        Some(job) => substitute(client, application, &job),
+                        None => "re-encoding finished".to_owned(),
+                    },
                     // Nothing is left behind, which is the sidecar's contract
                     // and why this can say so plainly -- see
                     // doc/frontend-decoupling/encode-protocol.md.
@@ -1043,7 +1144,7 @@ fn interactive(
         match event::poll(std::time::Duration::from_millis(120)) {
             Ok(false) => {
                 // Nothing typed. Anything the core said in the meantime?
-                drain_encoder(&mut encoder, &mut application);
+                drain_encoder(&mut client, &mut encoder, &mut application);
                 if drain_notifications(&mut client, &mut application) {
                     continue;
                 }
@@ -1077,7 +1178,7 @@ fn interactive(
             Err(error) => break Err(error.to_string()),
         };
 
-        drain_encoder(&mut encoder, &mut application);
+        drain_encoder(&mut client, &mut encoder, &mut application);
         drain_notifications(&mut client, &mut application);
 
         let actions: Vec<Action> = match event {
