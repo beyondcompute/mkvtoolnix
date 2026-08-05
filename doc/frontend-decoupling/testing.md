@@ -556,3 +556,40 @@ Verified: the case passes on the current base and fails on the rebased tree.
 
 One three-line conflict and one guarded condition, for 200 upstream commits.
 The sync cost the whole design was betting on is real, and it is small.
+
+## 11. Tests on one side of a boundary
+
+Eleven defects reached a user in one feature while every test passed, and the
+tests were not weak -- they were on the wrong side of the seam. `encode-rust`
+tested the sidecar against a fake ffmpeg. `tui-rust` tested the front-end against
+a fake state. Nothing drove the front-end into the sidecar into ffmpeg, and every
+one of the eleven lived exactly there.
+
+A fake agrees with whatever its author assumed. That is what makes it useful for
+timing and failure injection, and what makes it worthless for "what does the
+other side actually say": the fake said `found` because the code read `found`.
+
+Two harnesses now cross it, and both found things immediately:
+
+* `tui-rust/tests/against_encoder.rs` -- the real startup path against the real
+  sidecar. Caught three defects the day it was written.
+* `tui-rust/tests/whole_encode.rs` -- real core, real sidecar, real ffmpeg, a
+  real two-track file, driven through `App` and `session` as the event loop
+  drives them. It presses keys and looks at the table.
+
+Writing them required moving `apply`, `substitute` and the notification drains
+out of `main.rs`. That was not tidying: three of the eleven were unreachable from
+any test *because they lived in the binary*. Code in `main` is code nothing can
+drive.
+
+Both harnesses had a sabotage that did not bite on the first attempt, which is
+the argument for running them:
+
+* the skip guard called the function under test, so deleting the real paths made
+  the test *skip* rather than fail -- it agreed with the bug because it asked the
+  bug;
+* the test encoded the last audio track, which the new file is appended directly
+  after, so deleting the entire move loop still passed.
+
+See [learnings.md](learnings.md) lesson 10 for the same finding from the type
+system's side.

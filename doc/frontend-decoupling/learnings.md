@@ -183,7 +183,79 @@ It is now a standing check in `differential.rb`: every job file the core writes
 is fed to the GUI's own loader, and the recovered status is asserted. Verified
 to fail by writing a bogus `jobType`.
 
-## 10. Process notes
+## 10. A typed language buys nothing at an untyped seam
+
+The re-encode feature shipped eleven defects in one sitting. Not one of them was
+the kind of fault Rust exists to prevent -- no memory error, no null, no data
+race, no integer that was the wrong width. Every single one lived at a boundary
+where the other side was a subprocess:
+
+| Defect | The seam |
+|---|---|
+| `probe["found"]`; the sidecar sends `available` | JSON reply |
+| Sidecar looked for at a path nothing builds to | filesystem |
+| ffmpeg's legend parsed as an encoder called `=` | `-encoders` output |
+| Progress needed a duration nobody sent, so nothing was sent | two processes each correct alone |
+| `-mapping_family 1` does not fix a 5.1(side) layout | ffmpeg's command line |
+| A re-encoded track inherited the source's `NUMBER_OF_BYTES` | another muxer's metadata |
+| 128k default for a 5.1 track | the domain itself |
+
+`serde_json::Value` is dynamically typed. `value["found"]` on an object without
+that key returns `Null`, and `as_bool().unwrap_or(false)` turns it into a
+confident `false`. That is Python's failure mode, inside a Rust program, paying
+Rust's syntax cost and receiving none of its guarantee. The compiler was never
+asked a question it could answer.
+
+Where the seam *was* typed, it worked immediately and without being asked twice.
+Making the probe's reply a struct turned the same typo from a silent wrong
+answer three layers downstream into `missing field 'found'` at the point the
+message arrived.
+
+### The two shapes that actually paid
+
+**A struct at every reply.** A missing field becomes an error where the message
+is read, and the field name is written once instead of at each use. Required
+rather than `#[serde(default)]` for anything load-bearing: defaulting `common`
+to false would quietly make every encoder uncommon, which is the eighty-one-item
+list the shortlist exists to prevent.
+
+**An enum for every outcome, including the bad ones.** Two bugs came from states
+the type could not express:
+
+* `App::encoding: Option<u8>` could not say "running, and nobody knows how far",
+  so an encode whose length ffmpeg had not reported rendered as *not running* --
+  the nearest representable falsehood. It is `Encoding::{Idle, Running(Option<u8>)}`.
+* `encoders: Vec<Encoder>` used empty for four different situations: not asked
+  yet, no sidecar built, a sidecar that would not start, and a machine with no
+  ffmpeg. Three are ours and one is the user's, and all four read as "this track
+  cannot be encoded". It is `Encoders::{Unasked, Missing(paths), Unstartable(why),
+  NoFfmpeg, Ready(..)}`, and a test asserts that no two of their messages read
+  alike and that none contains the word "or" -- the previous message said "not
+  running, **or** found no ffmpeg", because the code did not know which.
+
+Both were added *after* the bug. Both would have prevented it.
+
+### The rule
+
+**Parse at the boundary; do not index across it.** A `Value` that survives past
+the function that received it is a decision deferred to a place that cannot make
+it. The same applies to the other seams, which are not JSON but behave
+identically: a flag passed to ffmpeg, a path expected to hold a binary, a
+metadata tag believed because it was there. In each case the fix was to ask the
+other side rather than assume -- `ffmpeg -codecs` for what is lossless,
+`-h encoder=X` for what layouts it takes, `-i` for what the source is.
+
+### Where this stands
+
+Typed: `merge.state` and everything under it (`model.rs`, nine structs, since the
+beginning), `encode.probe`, `encode.encoders`.
+
+Still indexed: eleven reads in `session.rs` -- `encode.source`, and the
+notification payloads for `encode.progress`, `encode.finished`, `merge.finished`,
+`merge.progress` and `merge.line`. Every one is a place a renamed field becomes a
+plausible wrong value rather than an error. They are next.
+
+## 11. Process notes
 
 **A 4 MB binary reached a commit.** `git add src/mkvtoolnix-core/` swept in the
 built executable. Caught by checking file sizes before pushing anything; fixed

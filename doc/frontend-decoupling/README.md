@@ -9,7 +9,9 @@ Companion documents:
 - [testing.md](testing.md) — what each test mechanism can and cannot establish, and where
   green runs have already misled
 - [learnings.md](learnings.md) — the transferable lessons, including several that correct
-  a belief stated confidently earlier in this document
+  a belief stated confidently earlier in this document. Lesson 10 is the one that cost the
+  most: a typed language buys nothing at a seam that is not typed, and every process
+  boundary here was one
 - [measuring-track-sizes.md](measuring-track-sizes.md) — what `merge.measure` costs, the
   profile that made it 6× cheaper, and the sampled estimator that was measured and declined
 - [protocol.md](protocol.md) — the RPC surface **as built**, checked against the dispatch
