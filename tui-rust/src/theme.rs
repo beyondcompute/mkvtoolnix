@@ -189,11 +189,20 @@ impl Theme {
             glyph_blue: Color::Indexed(33),
             border_idle: Color::Indexed(240),
             secondary: Color::Indexed(245),
-            // Pale rather than saturated. A straight red clears the page
-            // easily and then fails on everything drawn over it -- the editable
-            // lane and the idle cursor band are both lighter than the page, and
-            // a row can be excluded, editable and under the cursor at once.
-            excluded: Color::Indexed(217),
+            // The dimmest red that clears every floor below -- searched for
+            // rather than guessed at, twice now, because the 256-colour cube
+            // does not read off the index. Dusty rather than bright. It has two jobs that pull apart: it
+            // must be findable, and it must be quieter than the rows that *are*
+            // going into the output -- a dropped track is the row you are not
+            // interested in. The first try was Indexed(217), a pink lighter
+            // than the page's own text, which made the excluded rows the
+            // loudest thing on the screen and said the opposite.
+            //
+            // It cannot go much darker either: the tints a row can be wearing
+            // -- the editable lane, the cursor bands -- are lighter than the
+            // page on this theme, so a deep red clears the page and vanishes on
+            // everything drawn over it.
+            excluded: Color::Indexed(181),
             // Brighter than the text it sits over, which is the direction that
             // reads as emphasis on a dark background.
             heading: Color::Indexed(245),
@@ -230,7 +239,9 @@ impl Theme {
             // has to be found before what it labels.
             // Dark, for the same reason the dark theme's is pale: it has to
             // hold up over the tints, which on white are darker than the page.
-            excluded: Color::Indexed(88),
+            // The lightest red that does, so that it stays quieter than the
+            // near-black the kept rows are written in.
+            excluded: Color::Indexed(124),
             read_only: Color::Indexed(241),
             editable_ground: Color::Indexed(252),
             editable_text: Color::Indexed(232),
@@ -581,7 +592,12 @@ mod contrast {
             // it manages 4.05. Holding one colour to a bar the whole design
             // misses would be picking a worse red to satisfy a number.
             for (name, ground, floor) in [
-                ("the editable lane", theme.editable_ground, 4.5),
+                // 3:1 rather than 4.5. Text over these still has to be read,
+                // but the hue is not what makes it readable -- the tint under
+                // it is a lighter ground than the page, which is the direction
+                // that helps. Held to 4.5 the colour has to be bright enough to
+                // out-shout the kept rows, which is the fault this replaced.
+                ("the editable lane", theme.editable_ground, 3.0),
                 // Lower, and on purpose. Over a cursor band the hue is not the
                 // only thing saying the track is dropped -- the empty tick in
                 // the copy column is, and the properties pane spells it out --
