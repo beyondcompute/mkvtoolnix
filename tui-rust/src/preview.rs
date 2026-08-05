@@ -345,6 +345,7 @@ pub fn sample_state() -> State {
 mod tests {
     use super::*;
     use crate::layout::EditorPosition;
+    use crate::theme::CursorState;
 
     #[test]
     fn the_pane_omits_read_only_rows_that_have_nothing_in_them() {
@@ -573,6 +574,7 @@ mod tests {
         // against the buffer.
         let state = sample_state();
         let layout = Layout::default();
+        let theme = Theme::dark();
 
         let rows = crate::app::rows_of(&state, layout.tags);
         let captions = rows.iter().position(|row| *row == crate::app::Row::TagsCaptions).expect("a captions row");
@@ -596,24 +598,24 @@ mod tests {
         // Three columns of it -- the tick and its padding -- not the whole row.
         assert_eq!(reversed.len(), 3, "the cursor is on the tick, not across the line: {line}");
 
-        // Reversed against the terminal's own foreground, as the table above
-        // does it. The captions carry a grey, and reversed that grey is what you
-        // would see -- a grey block where every other cursor is a black one.
+        // Reversed as the table above does it, but with the cursor lane's fixed
+        // pair. The terminal foreground is only safe on its own background; the
+        // lane is ours, so both halves of the reversed pair have to be ours too.
         for (x, y) in reversed {
             assert_eq!(
                 buffer[(x, y)].style().fg,
-                Some(ratatui::style::Color::Reset),
-                "the cursor reverses against the page, not against the caption's grey"
+                theme.editable_cell(CursorState::Focused).fg,
+                "the cursor reverses the checked lane pair"
             );
         }
     }
 
     #[test]
-    fn the_keep_all_tick_is_darker_than_the_captions_around_it() {
+    fn the_keep_all_control_is_stronger_than_the_captions_around_it() {
         // It is the one thing on that row you can press, and the captions' grey
-        // is light enough to read as furniture. Darker than them, lighter than a
-        // track's own tick -- it does something they do not, and something
-        // different from what a track's tick does.
+        // is light enough to read as furniture. The editable lane's full-strength
+        // text and bold weight make the control an action rather than another
+        // word in the caption.
         let state = sample_state();
         let layout = Layout::default();
         let theme = Theme::dark();
@@ -627,7 +629,11 @@ mod tests {
         let y = text.iter().position(|line| line.contains("for track")).expect("the captions row") as u16;
 
         let tick = (0..buffer.area.width).find(|&x| buffer[(x, y)].symbol() == "\u{2713}").expect("its tick");
-        assert_eq!(buffer[(tick, y)].style().fg, Some(theme.read_only), "the tick is the darker grey");
+        assert_eq!(buffer[(tick, y)].style().fg, theme.editable_cell(CursorState::None).fg, "the tick uses the editable pair");
+        assert!(
+            buffer[(tick, y)].style().add_modifier.contains(ratatui::style::Modifier::BOLD),
+            "the tick is stronger than the caption"
+        );
 
         let word = (0..buffer.area.width).find(|&x| buffer[(x, y)].symbol() == "f").expect("the word \"for\"");
         assert_eq!(buffer[(word, y)].style().fg, Some(theme.secondary), "the captions keep theirs");
@@ -921,8 +927,8 @@ mod tests {
         // as one statement.
         let at = column_of(&text[row], "2.31 GB / 3.73 GB").expect("the cell") as u16;
         let cell = buffer[(at, row as u16)].style();
-        assert_eq!(cell.bg, Some(theme.alert_background));
-        assert_eq!(cell.fg, Some(theme.alert_text));
+        assert_eq!(cell.bg, theme.alert_notice().bg);
+        assert_eq!(cell.fg, theme.alert_notice().fg);
 
         let mark_at = column_of(&text[row], "▲").expect("the mark") as u16;
         assert_eq!(buffer[(mark_at, row as u16)].style().fg, Some(theme.alert), "the mark shares the hue");
@@ -940,7 +946,7 @@ mod tests {
         assert!(!text[whole].contains('▲'), "a finished file carries no mark");
 
         let plain_at = column_of(&text[whole], "176 MB").expect("its size") as u16;
-        assert_ne!(buffer[(plain_at, whole as u16)].style().bg, Some(theme.alert_background));
+        assert_ne!(buffer[(plain_at, whole as u16)].style().bg, theme.alert_notice().bg);
 
         // The figures stay in one straight column, which is the whole point of
         // right-aligning them.
@@ -1091,16 +1097,22 @@ mod tests {
         // colour, so the one row you are working on was the one row written in
         // a different colour from every other.
         let looking_at_it = row_style(Focus::Tracks);
-        assert_eq!(looking_at_it.bg, Some(theme.cursor_focused), "the focused cursor is a band");
+        assert_eq!(looking_at_it.bg, theme.row(CursorState::Focused).bg, "the focused cursor is a band");
+        assert_eq!(looking_at_it.fg, theme.row(CursorState::Focused).fg, "with the foreground paired to that band");
         assert!(!looking_at_it.add_modifier.contains(Modifier::REVERSED), "and never a reverse");
 
         let looking_elsewhere = row_style(Focus::Properties);
         assert_eq!(
             looking_elsewhere.bg,
-            Some(theme.cursor_idle),
+            theme.row(CursorState::Idle).bg,
             "still a band when the focus is elsewhere: the row must not vanish"
         );
-        assert_ne!(theme.cursor_focused, theme.cursor_idle, "and the two are told apart by shade");
+        assert_eq!(looking_elsewhere.fg, theme.row(CursorState::Idle).fg, "and keeps the idle band's checked foreground");
+        assert_ne!(
+            theme.row(CursorState::Focused).bg,
+            theme.row(CursorState::Idle).bg,
+            "and the two are told apart by shade"
+        );
 
         // And the band does not flatten what it sits under. Scanning a list for
         // "the audio tracks" by hue should not stop working on one row because
@@ -1114,7 +1126,7 @@ mod tests {
             .expect("the cursor row's type glyph");
 
         assert_eq!(buffer[(glyph_x, cursor_row)].fg, Color::Magenta, "the glyph keeps its type's colour on the band");
-        assert_eq!(buffer[(glyph_x, cursor_row)].bg, theme.cursor_idle, "and still sits on it");
+        assert_eq!(buffer[(glyph_x, cursor_row)].style().bg, theme.row(CursorState::Idle).bg, "and still sits on it");
     }
 
     #[test]
@@ -1462,7 +1474,7 @@ mod tests {
             for offset in 0..3 {
                 assert_eq!(
                     buffer[(at + offset, y)].style().bg,
-                    Some(theme.editable_ground),
+                    theme.editable_cell(CursorState::None).bg,
                     "{what}: column {offset} of the tick cell should be on the lane"
                 );
             }
@@ -1607,14 +1619,22 @@ mod tests {
         use crate::layout::Column;
 
         let stream = row_of("Surround");
-        assert_eq!(ground(stream, Column::Language), Some(theme.editable_ground), "a track's language can be edited");
-        assert_eq!(ground(stream, Column::Copy), Some(theme.editable_ground), "and so can whether it is copied");
+        assert_eq!(
+            ground(stream, Column::Language),
+            theme.editable_cell(CursorState::None).bg,
+            "a track's language can be edited"
+        );
+        assert_eq!(ground(stream, Column::Copy), theme.editable_cell(CursorState::None).bg, "and so can whether it is copied");
 
         let chapters = row_of("12 entries");
-        assert_eq!(ground(chapters, Column::Copy), Some(theme.editable_ground), "a chapters row keeps its one bit");
+        assert_eq!(
+            ground(chapters, Column::Copy),
+            theme.editable_cell(CursorState::None).bg,
+            "a chapters row keeps its one bit"
+        );
         assert_ne!(
             ground(chapters, Column::Language),
-            Some(theme.editable_ground),
+            theme.editable_cell(CursorState::None).bg,
             "but has no language to offer"
         );
 

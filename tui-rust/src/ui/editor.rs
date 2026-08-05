@@ -8,7 +8,7 @@
 //! than from what a track happens to have.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -233,7 +233,7 @@ pub fn lines_for(
             if selected > 1 {
                 lines.push(Line::from(Span::styled(
                     format!("editing {selected} tracks"),
-                    Style::default().fg(Color::Yellow),
+                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
                 )));
                 lines.push(Line::from(""));
             }

@@ -59,10 +59,12 @@ down beside them:
 - **Ordinary text is `Color::Reset`** -- the terminal's own foreground. Absolute
   colours are wrong on one background or the other, and overriding the user's
   own choice dulls every value on screen to leave headroom for a heading.
-- **Anywhere a background is painted, the foreground is painted too.** That is
-  the one rule with a scar: `editable_ground` sat 1.10:1 from the page, so the
-  lane that says "you can act here" was invisible on one theme and fine on the
-  other, and the contrast test only checked that tints were not *too loud*.
+- **Anywhere a background carries text, the theme supplies the whole style.**
+  Renderers ask for an editable cell, cursor row, cursor lane, text entry,
+  notice or alert rather than combining palette fields themselves. That is the
+  rule with several scars: individually sound colours had produced cursor text
+  at 1.32:1 and active text entry at 1.73:1 because their combinations were
+  never checked.
 - **Real greys, not `Modifier::DIM`.** DIM is optional and some terminals ignore
   it, and a distinction that silently fails to render is not a distinction.
 - **256-colour indices, not 24-bit.** Terminal.app has no truecolor, and
@@ -77,8 +79,9 @@ down beside them:
   that survives both grounds -- navy vanishes on black, bright blue comes out
   violet -- so `glyph_blue` is per theme.
 
-`mod contrast` in `src/theme.rs` checks every colour that carries text against
-the ground it is drawn on, and every tint for being visible *and* not a slab.
+`mod contrast` in `src/theme.rs` checks both page colours and every complete
+foreground/background style, and checks every tint for being visible *and* not
+a slab. A terminal-defined or remappable colour cannot silently skip the test.
 
 ## Reading the table
 

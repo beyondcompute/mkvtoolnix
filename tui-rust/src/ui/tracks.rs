@@ -7,6 +7,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::layout::Column;
+use crate::theme::CursorState;
 
 use super::{colour_for_kind, fit, inner, titled_block, Focus, View};
 
@@ -31,6 +32,7 @@ const HELD_END: char = '↕';
 pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)], view: &View, cursor: bool, dragging: bool) -> Line<'a> {
         let selected = view.selected.contains(&track.id);
         let reorderable = track.has_a_place_in_the_order();
+        let cursor_state = CursorState::for_row(cursor, view.focus == Focus::Tracks);
 
         // An appended track is indented, so the tree is visible without a
         // separate column claiming space for it.
@@ -157,7 +159,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
         // happened to the dim this replaces: it was set, then overwritten by
         // every cell, and nothing noticed because `secondary` and `read_only`
         // are the same grey on both themes.
-        let mut row = view.theme.normal();
+        let mut row = view.theme.row(cursor_state);
         if selected {
             row = row.add_modifier(Modifier::BOLD);
         }
@@ -166,10 +168,6 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
         // reading that pane loses the link between the two. Quieter when the
         // focus is elsewhere -- a band rather than a full reverse -- because two
         // cursors at full strength are two answers to "where am I".
-        if cursor {
-            row = row.bg(if view.focus == Focus::Tracks { view.theme.cursor_focused } else { view.theme.cursor_idle });
-        }
-
         // The type column carries its own colour, so a mixed list can be scanned
         // for "the audio tracks" by hue rather than by reading each row.
         //
@@ -194,18 +192,9 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                 // The row the cursor is on is the row whose cells are about to
                 // change, so it is the last row that should stop saying which
                 // ones can.
-                cell_style = match (cursor, view.focus == Focus::Tracks) {
-                    (true, true) => cell_style.bg(view.theme.cursor_focused_lane),
-                    (true, false) => cell_style.bg(view.theme.cursor_idle_lane),
-                    // Foreground as well as background. The cursor's own lanes
-                    // are drawn over a row that already sets its colours; this
-                    // one is not, so leaving the foreground to the terminal put
-                    // the user's text colour on our grey and left the tick to
-                    // whatever contrast happened to fall out.
-                    (false, _) => cell_style.bg(view.theme.editable_ground).fg(view.theme.editable_text),
-                };
+                cell_style = cell_style.patch(view.theme.editable_cell(cursor_state));
             } else {
-                cell_style = cell_style.patch(view.theme.read_only());
+                cell_style = cell_style.patch(view.theme.read_only_cell(cursor_state));
             }
 
             // Full strength, and after the read-only patch that would
@@ -213,7 +202,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // top, which left it almost invisible -- and it is an
             // affordance: "this row can be moved" is worth nothing if you
             // cannot see which rows have it.
-            if *column == Column::Grip {
+            if *column == Column::Grip && cursor_state == CursorState::None {
                 cell_style = cell_style.fg(view.theme.text);
             }
 
@@ -232,7 +221,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                 // the program where "i" stops meaning "go to the input pane",
                 // and a mode you cannot see is a mode that catches people out.
                 if view.cell_takes_text {
-                    cell_style = cell_style.bg(view.theme.accent).fg(view.theme.editable_text).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+                    cell_style = cell_style.patch(view.theme.text_entry());
                 } else {
                     cell_style = cell_style.add_modifier(Modifier::REVERSED);
                 }
@@ -524,9 +513,9 @@ pub(super) fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u1
         // on the editable lane rather than on a darker tint of their own: a list
         // floating over the table should read as a surface, not as a shadow.
         let style = if chosen {
-            ratatui::style::Style::default().bg(view.theme.accent).fg(view.theme.editable_text).add_modifier(Modifier::BOLD)
+            view.theme.text_entry().remove_modifier(Modifier::UNDERLINED)
         } else {
-            ratatui::style::Style::default().bg(view.theme.editable_ground).fg(view.theme.text)
+            view.theme.editable_cell(CursorState::None)
         };
 
         let text = fit(&format!(" {:<5} {}", entry.tag, entry.name), WIDTH as usize);

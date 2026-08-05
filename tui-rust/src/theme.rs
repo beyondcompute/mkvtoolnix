@@ -17,6 +17,29 @@ pub enum Mode {
     Light,
 }
 
+/// How strongly the row containing a cell is marked.
+///
+/// Kept here rather than in the table renderer because a cursor is a complete
+/// foreground/background treatment. Passing the state to the theme prevents a
+/// renderer from painting one of the cursor backgrounds and accidentally
+/// leaving a foreground chosen for the page underneath it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorState {
+    None,
+    Idle,
+    Focused,
+}
+
+impl CursorState {
+    pub fn for_row(cursor: bool, focused: bool) -> Self {
+        match (cursor, focused) {
+            (false, _) => Self::None,
+            (true, false) => Self::Idle,
+            (true, true) => Self::Focused,
+        }
+    }
+}
+
 /// Every colour here is chosen by rule rather than by eye, and the rule is:
 ///
 ///  * three neutral steps -- `strong`, `muted`, `subtle` -- from the greyscale
@@ -61,7 +84,7 @@ pub struct Theme {
     /// settles for dimming everything else, and marking what is live is a
     /// kinder signal than greying what is not: the greyed cells still carry the
     /// values you came to read.
-    pub editable_ground: Color,
+    editable_ground: Color,
     /// The bar between two editable cells, drawn on the lane rather than in a
     /// column of its own.
     ///
@@ -79,7 +102,7 @@ pub struct Theme {
     /// but the moment we paint a background we own both halves of the contrast.
     /// Left alone, a light terminal foreground landed on the light theme's lane
     /// and the tick all but vanished.
-    pub editable_text: Color,
+    editable_text: Color,
 
     /// The blue the chapters and tags glyphs are drawn in.
     ///
@@ -123,7 +146,7 @@ pub struct Theme {
     /// background and 7 is nearly the light theme's foreground. What is wanted
     /// is a shade just off the terminal's own, which the greyscale ramp has and
     /// the sixteen colours do not.
-    pub cursor_idle: Color,
+    cursor_idle: Color,
     /// The lane, where the row is already wearing a band.
     ///
     /// One step further from the page than the band itself, so the editable
@@ -131,8 +154,8 @@ pub struct Theme {
     /// lane there was the obvious thing and the wrong one: the row you are on is
     /// the row whose cells you are about to change, and it was the only row that
     /// would not say which ones those were.
-    pub cursor_focused_lane: Color,
-    pub cursor_idle_lane: Color,
+    cursor_focused_lane: Color,
+    cursor_idle_lane: Color,
     /// The band under the cursor in the pane that *has* focus.
     ///
     /// A band rather than a reverse. Reversing turned the row's text into the
@@ -140,10 +163,16 @@ pub struct Theme {
     /// table is black on white -- so the row you are working on was the one row
     /// written in a different colour from everything else. One step louder than
     /// `cursor_idle` says the same thing without changing the alphabet.
-    pub cursor_focused: Color,
+    cursor_focused: Color,
+    /// Text on any cursor band or lane.
+    ///
+    /// Cursor grounds are ours, so their foreground cannot remain
+    /// `Color::Reset`. This also replaces the read-only grey on the cursor row:
+    /// the absence of an editable lane still carries that distinction there.
+    cursor_text: Color,
     /// Status messages: a transient thing the application is telling you.
-    pub notice_text: Color,
-    pub notice_background: Color,
+    notice_text: Color,
+    notice_background: Color,
     /// Something wrong with the data itself, rather than with what you just did.
     ///
     /// A separate pair from the notice one, and deliberately red rather than
@@ -152,8 +181,13 @@ pub struct Theme {
     /// the mark and the figures it refers to, so the two read as one statement
     /// rather than as two decorations.
     pub alert: Color,
-    pub alert_text: Color,
-    pub alert_background: Color,
+    alert_text: Color,
+    alert_background: Color,
+    /// Text in the cell that is actively accepting input.
+    ///
+    /// This is not `editable_text`: the ordinary editable lane and the accent
+    /// ground run in opposite luminance directions in both themes.
+    accent_text: Color,
 }
 
 impl Theme {
@@ -183,15 +217,21 @@ impl Theme {
             destination: Color::Indexed(34),
             cursor_idle: Color::Indexed(238),
             cursor_idle_lane: Color::Indexed(241),
-            cursor_focused: Color::Indexed(243),
-            cursor_focused_lane: Color::Indexed(246),
-            notice_text: Color::Black,
-            notice_background: Color::Yellow,
+            // Kept dark enough that the explicit white cursor text clears 4.5:1
+            // on the band and on its lighter editable lane.
+            cursor_focused: Color::Indexed(240),
+            cursor_focused_lane: Color::Indexed(243),
+            cursor_text: Color::Indexed(231),
+            // Cube colours rather than the remappable ANSI pair: once both a
+            // foreground and a background are painted, the contrast is ours.
+            notice_text: Color::Indexed(232),
+            notice_background: Color::Indexed(220),
             // Bright enough to carry on a dark ground without glowing: a
             // straight red disappears into a dark terminal's own black.
             alert: Color::Indexed(167),
             alert_text: Color::Indexed(224),
             alert_background: Color::Indexed(52),
+            accent_text: Color::Indexed(232),
         }
     }
 
@@ -232,13 +272,15 @@ impl Theme {
             cursor_idle_lane: Color::Indexed(248),
             cursor_focused: Color::Indexed(247),
             cursor_focused_lane: Color::Indexed(244),
-            notice_text: Color::Black,
-            notice_background: Color::Yellow,
+            cursor_text: Color::Indexed(232),
+            notice_text: Color::Indexed(232),
+            notice_background: Color::Indexed(220),
             // Dark enough to read as red on white rather than as pink, and its
             // ground pale enough that black-red text sits on it comfortably.
             alert: Color::Indexed(160),
             alert_text: Color::Indexed(88),
             alert_background: Color::Indexed(224),
+            accent_text: Color::Indexed(231),
         }
     }
 
@@ -261,6 +303,55 @@ impl Theme {
         Style::default().fg(self.read_only)
     }
 
+    /// The base treatment for a table row.
+    pub fn row(&self, cursor: CursorState) -> Style {
+        match cursor {
+            CursorState::None => self.normal(),
+            CursorState::Idle => Style::default().fg(self.cursor_text).bg(self.cursor_idle),
+            CursorState::Focused => Style::default().fg(self.cursor_text).bg(self.cursor_focused),
+        }
+    }
+
+    /// A value that cannot be changed, in or out of a cursor row.
+    pub fn read_only_cell(&self, cursor: CursorState) -> Style {
+        match cursor {
+            CursorState::None => self.read_only(),
+            _ => self.row(cursor),
+        }
+    }
+
+    /// A cell that can be changed, in or out of a cursor row.
+    pub fn editable_cell(&self, cursor: CursorState) -> Style {
+        match cursor {
+            CursorState::None => Style::default().fg(self.editable_text).bg(self.editable_ground),
+            CursorState::Idle => Style::default().fg(self.cursor_text).bg(self.cursor_idle_lane),
+            CursorState::Focused => Style::default().fg(self.cursor_text).bg(self.cursor_focused_lane),
+        }
+    }
+
+    /// A secondary label drawn on a row rather than directly on the page.
+    pub fn secondary_cell(&self, cursor: CursorState) -> Style {
+        match cursor {
+            CursorState::None => self.dim(),
+            _ => self.row(cursor),
+        }
+    }
+
+    /// The cell currently accepting text, and the completion that Enter would
+    /// choose for it.
+    pub fn text_entry(&self) -> Style {
+        Style::default()
+            .fg(self.accent_text)
+            .bg(self.accent)
+            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+    }
+
+    /// The unfilled half of a progress bar. It contains no text, so only the
+    /// ground is set; text-bearing editable cells use `editable_cell` instead.
+    pub fn editable_background(&self) -> Style {
+        Style::default().bg(self.editable_ground)
+    }
+
     pub fn divider(&self) -> Style {
         Style::default().fg(self.divider).add_modifier(Modifier::BOLD)
     }
@@ -272,15 +363,22 @@ impl Theme {
         Style::default().fg(self.heading).add_modifier(Modifier::BOLD)
     }
 
-    /// The cursor. Reversed rather than a fixed pair of colours, because
-    /// swapping foreground and background is right in either mode and cannot
-    /// collide with whatever the cell already is.
-    pub fn cursor(&self) -> Style {
-        Style::default().add_modifier(Modifier::REVERSED)
-    }
-
     pub fn notice(&self) -> Style {
         Style::default().fg(self.notice_text).bg(self.notice_background)
+    }
+
+    pub fn alert_notice(&self) -> Style {
+        Style::default().fg(self.alert_text).bg(self.alert_background)
+    }
+
+    /// A compact warning glyph on a table row. On the page its red foreground
+    /// is enough; on a cursor band it becomes the checked alert pair rather
+    /// than placing one arbitrary red over another theme-owned background.
+    pub fn alert_mark(&self, cursor: CursorState) -> Style {
+        match cursor {
+            CursorState::None => Style::default().fg(self.alert),
+            _ => self.alert_notice(),
+        }
     }
 }
 
@@ -464,10 +562,9 @@ mod contrast {
     fn rgb(colour: Color) -> Option<(f64, f64, f64)> {
         let index = match colour {
             Color::Indexed(index) => index,
-            Color::Black => 16,
-            Color::Yellow => 11,
-            // Reset is the terminal's own colour, which is the user's business
-            // and not ours to check.
+            // Reset is the terminal's own colour, and the named ANSI colours
+            // are remappable. Neither has a value this test can honestly claim
+            // to know.
             _ => return None,
         };
 
@@ -526,6 +623,18 @@ mod contrast {
     const DARK_GROUND: Color = Color::Indexed(234);
     const LIGHT_GROUND: Color = Color::Indexed(255);
 
+    fn assert_contrast(which: &str, name: &str, foreground: Color, background: Color, floor: f64) {
+        let got = ratio(foreground, background)
+            .unwrap_or_else(|| panic!("{which} {name} uses a terminal-defined colour and cannot be checked"));
+        assert!(got >= floor, "{which} {name}: {got:.2}:1, wants {floor}");
+    }
+
+    fn assert_style_contrast(which: &str, name: &str, style: Style) {
+        let foreground = style.fg.unwrap_or_else(|| panic!("{which} {name} has no foreground"));
+        let background = style.bg.unwrap_or_else(|| panic!("{which} {name} has no background"));
+        assert_contrast(which, name, foreground, background, 4.5);
+    }
+
     /// Every colour that carries text clears the ratio text needs, on the ground
     /// it is drawn against.
     ///
@@ -545,19 +654,33 @@ mod contrast {
                 ("destination", theme.destination, 4.5),
                 ("alert", theme.alert, 4.5),
             ] {
-                let got = ratio(colour, ground).unwrap_or(f64::INFINITY);
-                assert!(got >= floor, "{which} {name}: {got:.2}:1, wants {floor}");
+                assert_contrast(which, name, colour, ground, floor);
+            }
+
+            // Complete styles, not palette tokens in isolation. These are the
+            // combinations the renderers actually paint, and checking them is
+            // what catches a sound foreground being placed on the wrong ground.
+            for (name, style) in [
+                ("editable cell", theme.editable_cell(CursorState::None)),
+                ("idle cursor row", theme.row(CursorState::Idle)),
+                ("focused cursor row", theme.row(CursorState::Focused)),
+                ("idle cursor lane", theme.editable_cell(CursorState::Idle)),
+                ("focused cursor lane", theme.editable_cell(CursorState::Focused)),
+                ("text entry", theme.text_entry()),
+                ("notice", theme.notice()),
+                ("alert notice", theme.alert_notice()),
+            ] {
+                assert_style_contrast(which, name, style);
             }
 
             // A lane has to be visible over the band it sits on, or the row the
             // cursor is on is the one row that will not say which of its cells
             // can be changed. Visible, and no more: it is still a ground under
             // text, not a second cursor.
-            for (name, band, lane) in [
-                ("focused", theme.cursor_focused, theme.cursor_focused_lane),
-                ("idle", theme.cursor_idle, theme.cursor_idle_lane),
-            ] {
-                let got = ratio(lane, band).unwrap_or(1.0);
+            for (name, cursor) in [("focused", CursorState::Focused), ("idle", CursorState::Idle)] {
+                let band = theme.row(cursor).bg.expect("a cursor band");
+                let lane = theme.editable_cell(cursor).bg.expect("an editable cursor lane");
+                let got = ratio(lane, band).expect("fixed cursor colours");
                 assert!(got >= 1.10, "{which} {name} lane is {got:.2}:1 from its band -- invisible");
                 assert!(got <= 1.8, "{which} {name} lane is {got:.2}:1 from its band -- a second cursor");
             }

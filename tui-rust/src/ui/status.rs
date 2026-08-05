@@ -136,7 +136,7 @@ fn progress_row(view: &View, width: u16) -> Line<'static> {
     Line::from(vec![
         Span::styled(label, view.theme.heading()),
         Span::styled(" ".repeat(filled), Style::default().bg(view.theme.accent)),
-        Span::styled(" ".repeat(room.saturating_sub(filled)), Style::default().bg(view.theme.editable_ground)),
+        Span::styled(" ".repeat(room.saturating_sub(filled)), view.theme.editable_background()),
         Span::styled("  m stops", view.theme.dim()),
     ])
 }

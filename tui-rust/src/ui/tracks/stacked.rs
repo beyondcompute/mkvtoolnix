@@ -17,6 +17,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::model::Track;
+use crate::theme::CursorState;
 
 use super::super::{colour_for_kind, elide_end, fit, inner, titled_block, Focus, View};
 use super::tick;
@@ -119,13 +120,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 // that is mostly labels.
                 let style = view.theme.dim().add_modifier(Modifier::UNDERLINED);
 
-                // The tick is darker than the words beside it. It is a control
-                // among captions, and the captions' own grey is light enough to
-                // read as furniture -- which the one thing on the row you can
-                // press should not. Not the full strength of a track's tick
-                // either: this one keeps or drops all of them, and saying so
-                // needs it to look unlike the rest without looking like one of
-                // them.
+                // The tick is full strength beside grey captions. It is a
+                // control among furniture, and the one thing on the row you can
+                // press should not look like another word in its label.
                 let text = fit(&tags_captions(body.width, &tags, view), body.width as usize);
                 let characters: Vec<char> = text.chars().collect();
 
@@ -134,16 +131,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 let cell = tick_at(view, body.width).saturating_sub(1).min(characters.len());
                 let after = (cell + 3).min(characters.len());
 
-                let mut lane = style.bg(if cursor {
-                    if focused { view.theme.cursor_focused_lane } else { view.theme.cursor_idle_lane }
-                } else {
-                    view.theme.editable_ground
-                });
+                let cursor_state = CursorState::for_row(cursor, focused);
+                let mut lane = style.patch(view.theme.editable_cell(cursor_state));
 
                 if cursor && focused && view.cell == Some(crate::layout::Column::Copy) {
-                    // As above: reversed, the foreground is what you see, so it
-                    // has to be the terminal's rather than the captions' grey.
-                    lane = lane.fg(ratatui::style::Color::Reset).add_modifier(Modifier::REVERSED);
+                    // As above: reverse the cursor lane's checked pair rather
+                    // than the grey the surrounding caption carries.
+                    lane = lane.add_modifier(Modifier::REVERSED);
                 }
 
                 Line::from(vec![
@@ -235,9 +229,10 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         about
     };
 
-    let mut style = if tags_row.copy { view.theme.normal() } else { view.theme.normal().add_modifier(Modifier::DIM) };
-    if cursor {
-        style = style.bg(if view.focus == Focus::Tracks { view.theme.cursor_focused } else { view.theme.cursor_idle });
+    let cursor_state = CursorState::for_row(cursor, view.focus == Focus::Tracks);
+    let mut style = view.theme.row(cursor_state);
+    if !tags_row.copy {
+        style = style.add_modifier(Modifier::DIM);
     }
 
     let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + FIXED);
@@ -249,22 +244,16 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
 
     // The same lane the track table paints on its editable cells, at whatever
     // level this row is drawn.
-    let lane = style.bg(match (cursor, view.focus == Focus::Tracks) {
-        (true, true) => view.theme.cursor_focused_lane,
-        (true, false) => view.theme.cursor_idle_lane,
-        (false, _) => view.theme.editable_ground,
-    });
-    let lane = if cursor { lane } else { lane.fg(view.theme.editable_text) };
+    let lane = style.patch(view.theme.editable_cell(cursor_state));
 
     // And the cell cursor, exactly as the table above draws it: this tick is the
     // one thing on the row that can be acted on, so it is the cell the cursor is
     // on whenever the cursor is on this row.
-    // Reversing swaps foreground and background, so whatever foreground the
-    // cell carries becomes the block's colour. The table above leaves that to
-    // the terminal, and its cursor comes out black; this table's spans carry a
-    // grey, which reversed to a grey block instead.
+    // Reversing swaps foreground and background, so both colours come from the
+    // checked cursor-lane pair rather than from whichever span happened to be
+    // underneath it.
     let lane = if cursor && view.focus == Focus::Tracks && view.cell == Some(crate::layout::Column::Copy) {
-        lane.fg(ratatui::style::Color::Reset).add_modifier(Modifier::REVERSED)
+        lane.add_modifier(Modifier::REVERSED)
     } else {
         lane
     };
@@ -288,9 +277,12 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         // Grey, as in the track table: these are read from the file and cannot
         // be changed here. The tick can, and the values will be able to be, so
         // those keep their colours -- the grey is what says which is which.
-        Span::styled(fit(kind, KIND_WIDTH), style.patch(view.theme.read_only())),
-        Span::styled(about, style.patch(view.theme.read_only())),
-        Span::styled(format!("{:>3} ", tags_row.entries().unwrap_or(0)), style.patch(view.theme.read_only())),
+        Span::styled(fit(kind, KIND_WIDTH), style.patch(view.theme.read_only_cell(cursor_state))),
+        Span::styled(about, style.patch(view.theme.read_only_cell(cursor_state))),
+        Span::styled(
+            format!("{:>3} ", tags_row.entries().unwrap_or(0)),
+            style.patch(view.theme.read_only_cell(cursor_state)),
+        ),
     ];
 
     // Keys and values told apart by colour, as the properties pane does it: the
@@ -309,7 +301,7 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
 
         let key = super::super::elide_end(&format!("{name}: "), room);
         room = room.saturating_sub(key.chars().count());
-        spans.push(Span::styled(key, style.patch(view.theme.dim())));
+        spans.push(Span::styled(key, style.patch(view.theme.secondary_cell(cursor_state))));
 
         let said = super::super::elide_end(&value, room);
         room = room.saturating_sub(said.chars().count());

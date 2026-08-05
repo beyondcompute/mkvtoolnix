@@ -1,10 +1,12 @@
 //! The source files, with appended ones shown under their parent.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
+
+use crate::theme::CursorState;
 
 use super::{elide_start, fit, inner, titled_block, Focus, View};
 
@@ -90,16 +92,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         let (size, expected) = file.size_and_expected();
 
 
-        let mut row = if file.appended { view.theme.dim() } else { view.theme.normal() };
+        let cursor_state = CursorState::for_row(index == view.file_cursor && focused, focused);
+        let mut row = view.theme.row(cursor_state);
+        if file.appended {
+            row = row.add_modifier(Modifier::DIM);
+        }
         // As in the track table: a band rather than a reverse, so the row you
         // are on is written in the same colours as the rows around it. Only
         // while this pane has focus -- unlike the tracks, whose cursor row is
         // what the properties pane is describing and so has to stay visible
         // from elsewhere.
-        if index == view.file_cursor && focused {
-            row = row.bg(view.theme.cursor_focused);
-        }
-
         // The padding is inside the styled span, so the cursor's band covers the
         // whole row rather than stopping short of the frame -- a band with a gap
         // at each end reads as a box, and there is already a box.
@@ -125,8 +127,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             Span::styled(shown.clone(), row),
             match (file.stale, &expected) {
                 (false, None) => Span::styled(" ".repeat(MARK_WIDTH), row),
-                (true, _) => Span::styled(format!(" {CHANGED}"), row.fg(view.theme.alert).add_modifier(Modifier::BOLD)),
-                (false, Some(_)) => Span::styled(format!(" {MARK}"), row.fg(view.theme.alert).add_modifier(Modifier::BOLD)),
+                (true, _) => Span::styled(
+                    format!(" {CHANGED}"),
+                    row.patch(view.theme.alert_mark(cursor_state)).add_modifier(Modifier::BOLD),
+                ),
+                (false, Some(_)) => Span::styled(
+                    format!(" {MARK}"),
+                    row.patch(view.theme.alert_mark(cursor_state)).add_modifier(Modifier::BOLD),
+                ),
             },
             Span::styled(" ".repeat(name_width.saturating_sub(shown.chars().count())), row),
             Span::styled(format!(" {} ", fit(&file.container, container_width)), row),
@@ -138,7 +146,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 None => Span::styled(format!("{size:>size_width$}"), row),
                 Some(whole) => Span::styled(
                     format!("{:>width$}", format!("{size} / {whole}"), width = size_width),
-                    Style::default().fg(view.theme.alert_text).bg(view.theme.alert_background),
+                    view.theme.alert_notice(),
                 ),
             },
             Span::styled(" ".repeat(PADDING), row),
