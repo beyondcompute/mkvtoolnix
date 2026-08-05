@@ -10,5 +10,5 @@
 ┌ Properties ──────────────────────────────────────────────────────────────────┐
 │Type       ▣ video                                                            ║
 └─────────────────────────────────────⌄⌄⌄⌄─────────────────────────────────────┘
- arrows move  tab cycle  shift+K/J reorder  i/t/p pane  T all tags  u undo
- U redo  space copy  enter edit  q quit   output  /media/archive/Show.S01E01.mkv
+ arrows move  tab cycle  shift+K/J reorder  i/t/p pane  u undo  U redo
+ space copy  enter edit  o output  q quit       → /media/archive/Show.S01E01.mkv

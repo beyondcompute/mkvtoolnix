@@ -17,4 +17,4 @@
 │Resolution   1920x1080                                    │
 └──────────────────────────────────────────────────────────┘
  arrows move  tab cycle  shift+K/J reorder  i/t/p pane
- T all tags  q quit   output  /media/archive/Show.S01E01.mkv
+ u undo  U redo  q quit     → /media/archive/Show.S01E01.mkv

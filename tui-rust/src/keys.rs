@@ -93,11 +93,11 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), None),
         plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), None),
 
-        // Shift+T, beside t for the tracks pane: the same letter, the louder
-        // gesture. Keeps or drops every tags row at once, which is what
-        // mkvmerge's own --no-track-tags does and what anyone looking at
-        // twenty-five rows of "Handler name" actually wants.
-        plain(KeyCode::Char('T'), Action::ToggleAllTags, Some("T")),
+        // No binding for keeping or dropping every tags row at once, though the
+        // action exists: `space` on the tags captions row does it, because the
+        // tick under the cursor there *is* the keep-or-drop-all tick. A second
+        // key for a control already on screen spent a hint on saying twice what
+        // the obvious gesture says once.
         // u and U rather than ctrl+z: in a terminal that is SIGTSTP, and raw
         // mode hands it to us instead of suspending -- so binding it would take
         // away something a terminal program is expected to do. ctrl+r stays free
@@ -232,7 +232,6 @@ mod tests {
 
         for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
             assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('U'), modifiers)), Some(Action::Redo), "redo, {modifiers:?}");
-            assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('T'), modifiers)), Some(Action::ToggleAllTags), "all tags, {modifiers:?}");
             assert_eq!(
                 action_for(&keymap, KeyEvent::new(KeyCode::Char('K'), modifiers)),
                 Some(Action::ReorderTrack(Direction::Up)),

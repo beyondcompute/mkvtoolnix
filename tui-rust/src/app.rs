@@ -1548,7 +1548,7 @@ impl App {
         let value = self.state.global.destination.clone();
         let caret = value.chars().count();
 
-        self.mode = Mode::Entering(Prompt { what: Editing::Destination, label: "output".to_owned(), value, caret });
+        self.mode = Mode::Entering(Prompt { what: Editing::Destination, label: "\u{2192}".to_owned(), value, caret });
     }
 
     /// Answers the question, and reports what was agreed to.

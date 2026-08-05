@@ -153,18 +153,21 @@ fn destination_row(view: &View, width: u16) -> Line<'static> {
         }
 
         return Line::from(vec![
-            Span::styled(" output  ", view.theme.dim()),
+            // An arrow rather than the word. It points at the file that is
+            // about to be written, which is all the word was saying, and it
+            // buys back six columns on the row that runs out of them first.
+            Span::styled(" \u{2192} ", view.theme.dim()),
             // Its own hue, not the frame's: this is what you check before
             // pressing the key that writes a file, and sharing a colour with
             // "which pane am I in" made it read as more of that.
             Span::styled(
-                elide_start(destination, (width as usize).saturating_sub(10)),
+                elide_start(destination, (width as usize).saturating_sub(4)),
                 Style::default().fg(view.theme.destination),
             ),
         ]);
     };
 
-    let room = (width as usize).saturating_sub(10);
+    let room = (width as usize).saturating_sub(5);
     let characters: Vec<char> = prompt.value().chars().collect();
     let start = (prompt.caret() + 1).saturating_sub(room.max(1));
     let at = prompt.caret() - start;
