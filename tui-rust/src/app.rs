@@ -1271,6 +1271,12 @@ impl App {
             // says "e stops" on the strength of it.
             Action::Encode if self.encoding.is_some() => Effect::Ask(Request::AbortEncode),
 
+            // Lit on any audio row, including when there is no encoder -- because
+            // then the key has something to say. A dark key and a missing
+            // sidecar look identical from the outside, and they are not the same
+            // problem: one is "not here", the other is "not installed". The
+            // first cost of not distinguishing them was a wrong path in
+            // `spawn_encoder` that read as "this track cannot be encoded".
             Action::Encode => match self.encodable() {
                 Some(_) => Effect::Local,
                 None => Effect::Nothing,
@@ -1482,7 +1488,13 @@ impl App {
                         }
                     }
 
-                    Action::Encode => self.begin_encode(),
+                    Action::Encode => match self.has_encoder() {
+                        true => self.begin_encode(),
+                        false => {
+                            self.message =
+                                Some("no encoder: mtx-encode is not running, or found no ffmpeg".to_owned())
+                        }
+                    },
 
                     Action::Wheel(pane, direction) => {
                         if let Some(movement) = self.wheeling(pane, direction) {
@@ -1831,14 +1843,15 @@ impl App {
     /// video row would open a box offering it codecs it cannot use. Widening
     /// this means widening the sidecar first, which is the right order.
     fn encodable(&self) -> Option<&crate::model::Track> {
-        if self.encoders.is_empty() {
-            return None;
-        }
-
         match self.rows().get(self.tracks.cursor()) {
             Some(Row::Stream(at)) => self.state.track(*at).filter(|track| track.kind == "audio"),
             _ => None,
         }
+    }
+
+    /// Whether there is anything to encode *with*.
+    pub fn has_encoder(&self) -> bool {
+        !self.encoders.is_empty()
     }
 
     /// Opens the box on the track under the cursor.
@@ -2000,15 +2013,36 @@ mod encoding {
     }
 
     #[test]
-    fn without_an_encoder_the_key_is_dark_everywhere() {
-        // Not a box with nothing in it, and not an error after the keypress: a
-        // machine with no ffmpeg is a supported machine, so the key says so
-        // before it is pressed.
+    fn without_an_encoder_the_key_says_so_rather_than_doing_nothing() {
+        // The two ways `e` can decline look identical from the outside, and they
+        // are not the same problem. "This row is not audio" is a fact about the
+        // track; "there is no encoder" is a fact about the machine, and silence
+        // reads as the first when it is the second -- which is exactly how a
+        // sidecar path pointing at a file nothing builds came to look like a key
+        // that would not work on DTS-HD.
         let mut app = at_audio(Vec::new());
-        let rows = app.rows().len();
-        for at in 0..rows {
-            app.tracks.move_to(at, rows, rows);
-            assert_eq!(app.effect_of(Action::Encode), Effect::Nothing, "row {at}");
+        assert_ne!(app.effect_of(Action::Encode), Effect::Nothing, "an audio row still offers the key");
+
+        app.act(Action::Encode);
+        assert!(app.encoding().is_none(), "and does not open a box with nothing in it");
+        assert!(app.message.as_deref().is_some_and(|text| text.contains("no encoder")), "it explains: {:?}", app.message);
+    }
+
+    #[test]
+    fn a_row_that_is_not_audio_is_dark_with_or_without_an_encoder() {
+        for encoders in [Vec::new(), ffmpeg()] {
+            let mut app = at_audio(encoders);
+            let rows = app.rows().len();
+
+            for at in 0..rows {
+                app.tracks.move_to(at, rows, rows);
+                let audio =
+                    matches!(app.rows()[at], Row::Stream(index) if app.state.track(index).is_some_and(|t| t.kind == "audio"));
+
+                if !audio {
+                    assert_eq!(app.effect_of(Action::Encode), Effect::Nothing, "row {at}");
+                }
+            }
         }
     }
 

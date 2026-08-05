@@ -725,20 +725,39 @@ fn is_noise(line: &str) -> bool {
 /// no ffmpeg installed -- are ordinary states of a machine, and the front-end's
 /// answer to all three is the same: the key stays dark.
 fn spawn_encoder(scratch: &std::path::Path) -> Option<Client> {
-    let binary = std::env::var("MTX_ENCODE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| default_core_path().with_file_name("mtx-encode"));
-
-    if !binary.is_file() {
-        return None;
-    }
-
+    let binary = encoder_candidates().into_iter().find(|path| path.is_file())?;
     let mut encoder = Client::spawn(&binary, &[], scratch).ok()?;
 
     // Asked rather than assumed. The sidecar can be running perfectly well on a
     // machine with no ffmpeg on it, which is exactly what `encode.probe` is for.
     let probe = encoder.call("encode.probe", json!({})).ok()?;
     probe["found"].as_bool().unwrap_or(false).then_some(encoder)
+}
+
+/// Where the encoder sidecar might be, best first.
+///
+/// It is a Rust crate of its own, so cargo puts it under `encode-rust/target`
+/// and nowhere near the core -- which is a C++ binary sitting beside its own
+/// sources. The first version of this looked for it beside the core, a path
+/// nothing writes to, so the probe never ran, the encoder list stayed empty and
+/// the key was dark on every row for the one reason that is not "you have no
+/// ffmpeg".
+fn encoder_candidates() -> Vec<PathBuf> {
+    if let Ok(named) = std::env::var("MTX_ENCODE") {
+        return vec![PathBuf::from(named)];
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().map(Path::to_path_buf).unwrap_or_default();
+
+    vec![
+        // Release before debug: if both are built, the fast one is the one to
+        // spend minutes of encoding in.
+        root.join("encode-rust/target/release/mtx-encode"),
+        root.join("encode-rust/target/debug/mtx-encode"),
+        // Installed beside the core, which is where a packaged build would put
+        // it. Last, because in this tree it is the one that does not exist.
+        root.join("src/mkvtoolnix-core/mtx-encode"),
+    ]
 }
 
 /// What the sidecar needs to encode one track: the file to read, the track
