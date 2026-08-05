@@ -1,0 +1,452 @@
+//! Driving the core and the encoder: every request, every notification.
+//!
+//! In the library rather than beside `main`, and that is the point. This code
+//! lived in the binary, where no test could reach it -- so a stale message that
+//! hid the progress bar, an enter key that started a job instead of asking the
+//! second question, and a finished encode that was never placed were all
+//! unreachable by construction. They were found by running the program, which
+//! is the most expensive way to find anything.
+//!
+//! `tests/against_encoder.rs` drives these functions against the real core, the
+//! real sidecar and real ffmpeg.
+
+use std::path::PathBuf;
+
+use serde_json::json;
+
+use crate::app;
+use crate::core::client::{Client, CallError};
+use crate::model::{self, State};
+
+/// Applies whatever the core has said since the last look.
+///
+/// Only one notification changes what is on screen today: a finished
+/// measurement. It is answered by refetching rather than by patching, the same
+/// as every other change -- the numbers reach the table through `merge.state`,
+/// so there is one path from the core to the screen and not two.
+/// What an edit did not do, worded for the status line.
+///
+/// The core answers per track with a reason -- `appended`, `type-mismatch`,
+/// `nothing-applicable` -- and saying nothing when it declines is how a
+/// front-end teaches people that a key sometimes silently does not work.
+pub fn refused(reply: &serde_json::Value, property: &str) -> Option<String> {
+    let skipped = reply.get("skipped")?.as_array()?;
+    if skipped.is_empty() {
+        return None;
+    }
+
+    let reason = skipped.first()?.get("reason")?.as_str().unwrap_or("skipped");
+    let reason = match reason {
+        "appended" => "an appended track takes its identity from the one it follows",
+        "type-mismatch" => "that property does not apply to this kind of track",
+        other => other,
+    };
+
+    Some(match skipped.len() {
+        1 => format!("{property} not set: {reason}"),
+        many => format!("{property} not set on {many} tracks: {reason}"),
+    })
+}
+
+/// Sends one request and adopts what comes back.
+///
+/// Hoisted out of the key loop because the language field sends its own: a
+/// commit happens on the way out of the cell, which is a keystroke the keymap
+/// never sees.
+pub fn apply(
+    client: &mut Client,
+    // The encoder sidecar, when there is one. A separate process because
+    // mkvmerge cannot transcode by design and `mkvtoolnix-core` is worth
+    // something only for being nothing but mkvtoolnix -- see
+    // doc/frontend-decoupling/transcoding.md.
+    encoder: &mut Option<Client>,
+    application: &mut app::App,
+    request: app::Request,
+    reordering: &mut bool,
+) {
+    // Set by an arm that has something to say about what the core
+    // declined to do, and applied after the state is adopted so that
+    // adopting cannot clear it.
+    let mut note: Option<String> = None;
+
+    let reply = match request {
+        app::Request::SetCopy { track, copy } => client
+            .call("merge.setCopy", json!({ "track": track, "copy": copy }))
+            .map(|_| None),
+
+        // One call per track, because the core has no bulk setCopy --
+        // and one refetch afterwards rather than twenty-six, since only
+        // the last state matters. The first failure stops the run: a
+        // half-applied "drop all tags" is worse than a refused one.
+        // One call, not one per track. Keeping or dropping every tags
+        // row is one decision, and sending it as one call is what makes
+        // it one thing to take back rather than twenty-five.
+        app::Request::SetCopyMany { tracks, copy } => client.call("merge.setCopy", json!({ "tracks": tracks, "copy": copy })).map(|_| None),
+
+        // The reply carries the new state and what it declined to do.
+        // `skipped` is read rather than predicted: which properties
+        // apply to which track type is the core's to know, and a
+        // front-end that decided for itself would be keeping a second
+        // copy of the schema.
+        app::Request::SetTrack { tracks, property, value } => client
+            .call("merge.setTrack", json!({ "tracks": tracks, "props": { &property: value } }))
+            .map(|reply| {
+                note = refused(&reply, &property);
+                // Nested here, where every other method answers with the
+                // state itself: setTrack has three things to report.
+                reply.get("state").cloned()
+            }),
+
+        // Answers with the stored value rather than a state -- a destination is
+        // normalised on the way in -- so the state is refetched afterwards, the
+        // way setCopy's is.
+        app::Request::SetGlobal { key, value } => client.call("merge.set", json!({ "key": key, "value": value })).map(|_| None),
+
+        // Both answer at once -- the mux runs on its own thread -- so the state
+        // is refetched to pick up `muxing`, and the progress arrives as
+        // notifications from then on.
+        app::Request::Mux => client.call("merge.run", json!({})).map(|_| None),
+        app::Request::Abort => client.call("merge.abort", json!({})).map(|_| None),
+
+        // Not to the core: this is the one request in the program that goes to
+        // the other sidecar. The result becomes a file, and a file is something
+        // the core already understands -- so the substitution afterwards is
+        // ordinary `merge.addFiles`, and nothing here is a new merge concept.
+        app::Request::Encode { track, codec, bitrate } => {
+            match encoder.as_mut().zip(encode_job(&application.state, &track)) {
+                None => {
+                    note = Some("nothing here can be encoded".to_owned());
+                    Ok(None)
+                }
+                Some((encoder, (source, id, output))) => {
+                    // Remembered before the call, so a reply that arrives with
+                    // the notification already behind it still finds it.
+                    application.expect_encode(track.clone(), output.clone());
+                    encoder
+                    .call(
+                        "encode.run",
+                        json!({ "source": source, "track": id, "output": output, "codec": codec, "bitrate": bitrate }),
+                    )
+                    .map(|_| None)
+                        .map_err(|error| {
+                            application.took_encode();
+                            note = Some(format!("the encoder refused: {error}"));
+                            error
+                        })
+                }
+            }
+        }
+
+        app::Request::AbortEncode => match encoder.as_mut() {
+            Some(encoder) => encoder.call("encode.abort", json!({})).map(|_| None),
+            None => Ok(None),
+        },
+
+        app::Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
+        app::Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
+
+        // A drag crosses one row at a time -- that is what makes the row
+        // move under the pointer -- so it is several calls by necessity.
+        // `continues` is what makes it one thing to undo: the core sees
+        // three identical calls and cannot tell a gesture from three
+        // keypresses, and the pointer is the only thing that can.
+        app::Request::MoveTracks { tracks, up } => client
+            .call(
+                "merge.moveTracks",
+                json!({
+                    "tracks": tracks,
+                    "direction": if up { "up" } else { "down" },
+                    "continues": std::mem::replace(reordering, true),
+                }),
+            )
+            .map(Some),
+    };
+
+    match reply {
+        // Every mutating call returns the new state; adopt it rather
+        // than patching, because patching means knowing rules the core
+        // owns.
+        Ok(Some(state)) => match serde_json::from_value(state) {
+            Ok(state) => application.adopt(state),
+            Err(error) => application.message = Some(format!("unreadable state: {error}")),
+        },
+
+        // setCopy answers with what it applied rather than a state, so
+        // re-read it.
+        Ok(None) => match client.call("merge.state", json!({})) {
+            Ok(state) => match serde_json::from_value(state) {
+                Ok(state) => application.adopt(state),
+                Err(error) => application.message = Some(format!("unreadable state: {error}")),
+            },
+            Err(error) => application.message = Some(error.to_string()),
+        },
+
+        Err(error) => application.message = Some(error.to_string()),
+    }
+
+    // After the state, so adopting cannot lose it.
+    if note.is_some() {
+        application.message = note;
+    }
+}
+
+/// What the core says still matches. `None` when it could not be asked, which
+/// is treated as "do not accept the keystroke" rather than as "no matches".
+pub fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {
+    let reply = client.call("prefs.languages", json!({ "query": query, "limit": 40 })).ok()?;
+
+    serde_json::from_value(reply.get("languages")?.clone()).ok()
+}
+
+/// Puts a finished encode where it belongs, and reports what happened.
+///
+/// Four calls, each one that already exists, in the order `transcoding.md`
+/// worked out: the file joins the configuration, the track it replaces stops
+/// being copied, and the new one walks up the list until it is beside the old
+/// one. No new merge concept, and the `.mtxcfg` still opens in the Qt GUI as an
+/// ordinary job pointing at ordinary files.
+///
+/// It returns a message rather than a Result because every outcome here is
+/// something to say: this is the end of a job that took minutes, and "it worked
+/// but I could not place it" is a different sentence from "it worked".
+pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pending) -> String {
+    let added = match client.call("merge.addFiles", json!({ "paths": [job.output.clone()] })) {
+        Ok(value) => value,
+        Err(error) => return format!("re-encoded, but the file would not open: {error}"),
+    };
+
+    let Ok(state) = serde_json::from_value::<State>(added) else {
+        return "re-encoded, but the core's answer could not be read".to_owned();
+    };
+
+    // The produced file's own track. Found by the file it came in rather than
+    // by position: `addFiles` appends, but "the last track" is a guess and this
+    // is a fact.
+    let made = state
+        .files
+        .iter()
+        .find(|file| file.file_name == job.output)
+        .and_then(|file| {
+            state
+                .tracks
+                .iter()
+                .find(|track| (track.file.as_deref() == Some(file.id.as_str())) && (track.kind == "audio"))
+        })
+        .map(|track| track.id.clone());
+
+    application.adopt(state);
+
+    let Some(made) = made else {
+        return "re-encoded, but the new file holds no audio track".to_owned();
+    };
+
+    // The original stops going into the output. It stays listed -- that is how
+    // you compare the two, and how you change your mind.
+    if let Err(error) = client.call("merge.setCopy", json!({ "track": job.track, "copy": false })) {
+        return format!("re-encoded and added, but the original is still ticked: {error}");
+    }
+
+    // Then up the list until it sits under the track it replaces. One position
+    // per call is all `merge.moveTracks` does, and `continues` folds the run
+    // into one undo step -- the same bargain a drag strikes.
+    let mut moved = 0;
+    while let Ok(state) = client.call("merge.state", json!({})).and_then(|value| {
+        serde_json::from_value::<State>(value).map_err(|error| CallError::Io(error.to_string()))
+    }) {
+        let at = state.tracks.iter().position(|track| track.id == made);
+        let from = state.tracks.iter().position(|track| track.id == job.track);
+        application.adopt(state);
+
+        let (Some(at), Some(from)) = (at, from) else { break };
+
+        // Directly after the original, and no further.
+        if at <= from + 1 {
+            break;
+        }
+
+        // A guard, not a condition: the loop ends by arriving. This is here so
+        // that a core that stops moving things cannot spin the front-end.
+        moved += 1;
+        if moved > 512 {
+            break;
+        }
+
+        if client
+            .call("merge.moveTracks", json!({ "tracks": [made.clone()], "direction": "up", "continues": moved > 1 }))
+            .is_err()
+        {
+            break;
+        }
+    }
+
+    if let Ok(value) = client.call("merge.state", json!({})) {
+        if let Ok(state) = serde_json::from_value::<State>(value) {
+            application.adopt(state);
+        }
+    }
+
+    application.encoded(made, job.track.clone());
+
+    "re-encoded — the new track is in place, the original unticked".to_owned()
+}
+
+/// The encoder's own notifications.
+///
+/// Its own function because it is its own process: there is no ordering between
+/// the two streams and no shared vocabulary, and a single drain reading both
+/// would have to know which client a method name belongs to. Returns whether
+/// the configuration needs refetching -- a finished encode does not change it
+/// yet, but the file it produced is about to.
+pub fn drain_encoder(client: &mut Client, encoder: &mut Option<Client>, application: &mut app::App) {
+    let Some(encoder) = encoder.as_mut() else { return };
+
+    for note in &encoder.take_notifications() {
+        match note.method.as_str() {
+            // Running, whether or not there is a percentage in the message.
+            // The two are different facts and used to share a field, so an
+            // encode ffmpeg could not measure showed as one that was not
+            // happening.
+            "encode.progress" => {
+                application.encoding =
+                    app::Encoding::Running(note.params["percent"].as_i64().map(|percent| percent.clamp(0, 100) as u8));
+            }
+
+            "encode.finished" => {
+                application.encoding = app::Encoding::Idle;
+                let job = application.took_encode();
+
+                application.message = Some(match note.params["status"].as_str().unwrap_or("failed") {
+                    "ok" => match job {
+                        Some(job) => substitute(client, application, &job),
+                        None => "re-encoding finished".to_owned(),
+                    },
+                    // Nothing is left behind, which is the sidecar's contract
+                    // and why this can say so plainly -- see
+                    // doc/frontend-decoupling/encode-protocol.md.
+                    "aborted" => "re-encoding stopped".to_owned(),
+                    _ => format!(
+                        "re-encoding failed: {}",
+                        note.params["error"].as_str().unwrap_or("ffmpeg reported an error")
+                    ),
+                });
+            }
+
+            _ => {}
+        }
+    }
+}
+
+pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool {
+    let notes = client.take_notifications();
+
+    let mut refresh = false;
+
+    for note in &notes {
+        match note.method.as_str() {
+            // A scan or a mux ended: something worth refetching exists.
+            "merge.measured" => refresh = true,
+
+            "merge.finished" => {
+                refresh = true;
+                application.progress = None;
+                application.message = Some(match note.params["status"].as_str().unwrap_or("failed") {
+                    "ok" => "muxing finished".to_owned(),
+                    "warnings" => format!("muxing finished with {} warnings", note.params["warnings"].as_i64().unwrap_or(0)),
+                    // Named, because a stopped mux can leave a short file at
+                    // the destination with an ordinary name -- mkvmerge
+                    // sanitises what it wrote, so it plays, which makes it look
+                    // finished. Running again overwrites it.
+                    "aborted" => match application.state.global.destination.rsplit('/').next() {
+                        Some(name) if !name.is_empty() => format!("muxing stopped — {name} is incomplete"),
+                        _ => "muxing stopped".to_owned(),
+                    },
+                    _ => format!(
+                        "muxing failed: {}",
+                        note.params["error"].as_str().unwrap_or("mkvmerge reported an error")
+                    ),
+                });
+            }
+
+            // Drawn from, not remembered: the state says whether a mux is
+            // running, and this only says how far it has got.
+            "merge.progress" => {
+                application.progress = note.params["percent"].as_i64().map(|percent| percent as u8);
+                refresh = true;
+            }
+
+            // The output, kept only when it is worth reading. An info line per
+            // file on a fifty-file job would push everything else off a bar two
+            // rows tall.
+            "merge.line" if note.params["kind"] != "info" => {
+                if let Some(text) = note.params["text"].as_str() {
+                    application.message = Some(text.to_owned());
+                }
+            }
+
+            _ => {}
+        }
+    }
+
+    if !refresh {
+        return false;
+    }
+
+    // Nothing is cleared here. The notification says a state worth refetching
+    // exists; the state it fetches is what says which scans are still running,
+    // and a notification lost on the way no longer strands a spinner.
+    if let Ok(value) = client.call("merge.state", json!({})) {
+        if let Ok(state) = serde_json::from_value(value) {
+            application.adopt(state);
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Adds the core's own explanation to an error. It writes the useful detail --
+/// which file failed to identify, and why -- to stderr, and a front-end that
+/// dropped that would be hiding the answer.
+pub fn describe(client: &Client, error: CallError) -> String {
+    let tail: Vec<String> = client
+        .stderr_tail()
+        .into_iter()
+        .filter(|line| !is_noise(line))
+        .rev()
+        .take(3)
+        .collect();
+
+    if tail.is_empty() {
+        error.to_string()
+    } else {
+        format!("{error}\n  core said: {}", tail.join("\n  core said: "))
+    }
+}
+
+/// The core narrates identification and caching on stderr. Useful when
+/// debugging, noise in an error message.
+fn is_noise(line: &str) -> bool {
+    const PREFIXES: [&str; 6] = ["Cache::", "FileIdentifier::", "language derivation", "potential matches", "derived language", "testing for"];
+    PREFIXES.iter().any(|prefix| line.starts_with(prefix))
+}
+
+/// What the sidecar needs to encode one track: the file to read, the track
+/// number as mkvmerge counts them, and where the result goes.
+///
+/// Beside the source, named after it. `.mka` because the result is one audio
+/// track in a Matroska container, which is what the substitution then adds as
+/// an ordinary file.
+pub fn encode_job(state: &State, id: &str) -> Option<(String, u64, String)> {
+    let track = state.tracks.iter().find(|track| track.id == id)?;
+    let number = track.track_id()?;
+    let file = state.files.iter().find(|file| Some(file.id.as_str()) == track.file.as_deref())?;
+
+    let source = PathBuf::from(&file.file_name);
+    let stem = source.file_stem()?.to_string_lossy().into_owned();
+    let language = track.stream().map(|stream| stream.language().to_owned()).unwrap_or_default();
+    let language = if language.is_empty() { "und".to_owned() } else { language };
+
+    let output = source.with_file_name(format!("{stem}.{language}.{number}.mka"));
+
+    Some((file.file_name.clone(), number, output.to_string_lossy().into_owned()))
+}
