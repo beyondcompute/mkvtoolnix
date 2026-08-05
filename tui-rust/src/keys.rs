@@ -208,15 +208,25 @@ pub fn hints(keymap: &[Binding]) -> Vec<(&'static str, Vec<Action>)> {
 
 /// Whether this hint's key stops working while a cell is taking text.
 ///
-/// A lower-case letter is a letter there. The hint has to say so, or the bar
-/// goes on advertising `i` for the input pane at the moment `i` types an i --
-/// which is worse than not advertising it, because it is wrong rather than
+/// A *bare* lower-case letter is a letter there. The hint has to say so, or the
+/// bar goes on advertising `i` for the input pane at the moment `i` types an i
+/// -- which is worse than not advertising it, because it is wrong rather than
 /// missing.
+///
+/// A modifier is what takes a key back out of the text. That is the whole
+/// reason `ctrl+q` is bound beside `q` and `ctrl+u` clears a cell, and this
+/// function used to ignore it: it read `KeyCode::Char('u')` off the `ctrl+u`
+/// binding and dimmed a hint for a key that works perfectly well there. The
+/// modifiers are half of what identifies a binding, and every reader has to use
+/// both halves.
 pub fn shadowed_by_typing(keymap: &[Binding], hint: &str) -> bool {
     keymap
         .iter()
         .filter(|binding| binding.hint == Some(hint))
-        .any(|binding| matches!(binding.code, KeyCode::Char(character) if !character.is_uppercase()))
+        .any(|binding| {
+            binding.modifiers.is_empty()
+                && matches!(binding.code, KeyCode::Char(character) if !character.is_uppercase())
+        })
 }
 
 #[cfg(test)]

@@ -2236,6 +2236,11 @@ mod tests {
         assert!(!keys::shadowed_by_typing(&keymap, "tab"));
         assert!(!keys::shadowed_by_typing(&keymap, "shift+K/J"), "reordering must survive a field");
         assert!(!keys::shadowed_by_typing(&keymap, "U"), "and so must the capital ones");
+        // A modifier takes the key back out of the text, which is the entire
+        // reason these two are bound with one. Reading the character off the
+        // binding and ignoring the modifiers dimmed both of them on the one cell
+        // where they are the way out.
+        assert!(!keys::shadowed_by_typing(&keymap, "ctrl+u"), "ctrl+u is not a u");
 
         // And there is always a way out, because "I cannot get out" is the one
         // thing a terminal program must never be.
