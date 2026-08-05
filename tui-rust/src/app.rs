@@ -1152,14 +1152,31 @@ impl App {
     /// table's cursor is on and so has nothing to describe when there are no
     /// tracks, was the one most often left off.
     fn look_at(&mut self, focus: Focus) {
-        let has_content = match focus {
-            Focus::Files => !self.state.files.is_empty(),
-            Focus::Tracks | Focus::Properties => !self.rows().is_empty(),
-        };
-
-        if has_content {
+        if self.has_content(Pane::of(focus)) {
             self.focus = focus;
         }
+    }
+
+    /// Restores the focus invariant after something other than a focus action
+    /// changes the row it depends on: a wheel over the tracks, or a refreshed
+    /// state. The properties pane is only a view of the current track; the
+    /// synthetic tags-captions row deliberately has no track and therefore no
+    /// details pane to focus.
+    fn settle_focus(&mut self) {
+        self.focus = match self.focus {
+            Focus::Files if self.state.files.is_empty() => Focus::Tracks,
+            Focus::Tracks if self.rows().is_empty() && !self.state.files.is_empty() => Focus::Files,
+            Focus::Properties if self.current_track().is_none() => {
+                if self.rows().is_empty() && !self.state.files.is_empty() { Focus::Files } else { Focus::Tracks }
+            }
+            focus => focus,
+        };
+
+        self.column = match self.focus {
+            Focus::Tracks => Side::Left,
+            Focus::Properties => Side::Right,
+            Focus::Files => self.column,
+        };
     }
 
     /// The rows of the track pane, in the order they are drawn.
@@ -1277,13 +1294,14 @@ impl App {
         self.current_track().is_some_and(crate::model::Track::has_a_place_in_the_order)
     }
 
-    /// Where the cursor would land, or nothing if it cannot move.
     /// Whether a pane has anything to show. The properties pane describes the
-    /// track under the cursor, so it has content exactly when the tracks do.
+    /// track under the cursor, so a synthetic captions row does not give it
+    /// content merely because other tracks exist elsewhere in the table.
     fn has_content(&self, pane: Pane) -> bool {
         match pane {
             Pane::Files => !self.state.files.is_empty(),
-            Pane::Tracks | Pane::Properties => !self.state.tracks.is_empty(),
+            Pane::Tracks => !self.rows().is_empty(),
+            Pane::Properties => self.current_track().is_some(),
         }
     }
 
@@ -1341,12 +1359,18 @@ impl App {
             // Down from the last file crosses into whichever lower pane the
             // cursor was last in, landing on the first row of the table.
             (Focus::Files, Direction::Down) if self.files.cursor() + 1 >= self.state.files.len() => {
-                (!self.state.tracks.is_empty()).then_some(match self.column {
+                (!self.rows().is_empty()).then_some(match self.column {
                     Side::Left => Movement::To { focus: Focus::Tracks, index: 0, take_focus: true },
                     // Entering from above lands at the top of the pane, which
                     // is what makes the move reversible: up from a pane that has
                     // nothing above it leaves the pane.
-                    Side::Right => Movement::To { focus: Focus::Properties, index: 0, take_focus: true },
+                    Side::Right if self.current_track().is_some() => {
+                        Movement::To { focus: Focus::Properties, index: 0, take_focus: true }
+                    }
+                    // The remembered right-hand pane has nothing to describe on
+                    // the tags captions. The table still has a real row, so go
+                    // there rather than reporting a move that changes no focus.
+                    Side::Right => Movement::To { focus: Focus::Tracks, index: 0, take_focus: true },
                 })
             }
             (Focus::Files, Direction::Down) => Some(Movement::To { focus: Focus::Files, index: self.files.cursor() + 1, take_focus: true }),
@@ -1449,6 +1473,8 @@ impl App {
                     // the only thing in it that a cursor could mean.
                     Focus::Properties => self.properties.scroll_to(index),
                 }
+
+                self.settle_focus();
             }
         }
     }
@@ -1475,7 +1501,7 @@ impl App {
             // `p` still gets there in one press from anywhere.
             Action::CrossPane(side) => match (self.focus, side) {
                 (Focus::Tracks, _) if self.can_step_cell(side) => Effect::Local,
-                (Focus::Tracks, Side::Right) if !self.rows().is_empty() => Effect::Local,
+                (Focus::Tracks, Side::Right) if self.current_track().is_some() => Effect::Local,
                 (Focus::Properties, Side::Left) => Effect::Local,
                 _ => Effect::Nothing,
             },
@@ -1484,13 +1510,13 @@ impl App {
             // focused one -- a lit hint for a key that leaves the screen exactly
             // as it was is the hint bar lying.
             Action::Focus(Pane::Files) => {
-                if self.state.files.is_empty() || self.focus == Focus::Files { Effect::Nothing } else { Effect::Local }
+                if !self.has_content(Pane::Files) || self.focus == Focus::Files { Effect::Nothing } else { Effect::Local }
             }
             Action::Focus(Pane::Tracks) => {
-                if self.state.tracks.is_empty() || self.focus == Focus::Tracks { Effect::Nothing } else { Effect::Local }
+                if !self.has_content(Pane::Tracks) || self.focus == Focus::Tracks { Effect::Nothing } else { Effect::Local }
             }
             Action::Focus(Pane::Properties) => {
-                if self.state.tracks.is_empty() || self.focus == Focus::Properties { Effect::Nothing } else { Effect::Local }
+                if !self.has_content(Pane::Properties) || self.focus == Focus::Properties { Effect::Nothing } else { Effect::Local }
             }
 
             Action::MoveCursor(direction) => match self.movement(direction) {
@@ -1643,7 +1669,10 @@ impl App {
             // keep-or-drop-all one, so the key that toggles a tick toggles that.
             // Anything else would put a control on screen that the obvious
             // gesture does not work on.
-            Action::ToggleCopy if self.rows().get(self.tracks.cursor()) == Some(&Row::TagsCaptions) => {
+            Action::ToggleCopy
+                if self.focus == Focus::Tracks
+                    && self.rows().get(self.tracks.cursor()) == Some(&Row::TagsCaptions) =>
+            {
                 self.effect_of(Action::ToggleAllTags)
             }
 
@@ -1899,17 +1928,10 @@ impl App {
         self.tracks.follow(rows, usize::MAX);
         self.files.follow(self.state.files.len(), usize::MAX);
 
-        // The focused pane can empty out underneath us -- removing the last file
-        // while the cursor is in that pane. Same reasoning as at startup.
-        // The focused pane can empty out underneath us -- removing the last file
-        // while the cursor is in that pane. `look_at` declines a pane with
-        // nothing in it, so asking for the other one and letting it refuse is
-        // the whole rule.
-        match self.focus {
-            Focus::Files if self.state.files.is_empty() => self.look_at(Focus::Tracks),
-            Focus::Tracks | Focus::Properties if self.rows().is_empty() => self.look_at(Focus::Files),
-            _ => {}
-        }
+        // A focused pane can empty out underneath us -- including Properties
+        // when the current row becomes the synthetic tags caption. The same
+        // invariant is repaired after wheel movement above.
+        self.settle_focus();
     }
 
     /// The name prompt, while one is open.
@@ -3391,6 +3413,48 @@ mod tests {
     }
 
     #[test]
+    fn the_tags_caption_has_a_control_but_no_details() {
+        let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
+        let captions = app.rows().iter().position(|row| *row == Row::TagsCaptions).expect("a captions row");
+        app.tracks.move_to(captions, app.rows().len(), usize::MAX);
+        app.set_editable_columns(vec![crate::layout::Column::Copy]);
+
+        // It is a real table stop because its copy tick toggles every tags row.
+        assert!(app.is_available(Action::ToggleCopy));
+
+        // It is not a track, though, so the pane whose sole job is describing a
+        // track has nothing to focus and every route to it agrees.
+        for action in [
+            Action::CrossPane(Side::Right),
+            Action::Focus(Pane::Properties),
+            Action::Point(Pane::Properties, None),
+        ] {
+            assert!(!app.is_available(action), "{action:?} should not open track details from a caption");
+        }
+
+        app.act(Action::CyclePane(Direction::Down));
+        assert_eq!(app.focus(), Focus::Files, "Tab skips the empty details pane");
+
+        // The tick belongs to the table, not to whichever pane happens to have
+        // focus while the table retains its cursor.
+        assert_eq!(app.effect_of(Action::ToggleCopy), Effect::Nothing);
+    }
+
+    #[test]
+    fn wheeling_the_table_cannot_leave_focus_in_details_for_no_track() {
+        let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
+        app.act(Action::CrossPane(Side::Right));
+        assert_eq!(app.focus(), Focus::Properties);
+
+        // In this fixture one wheel notch lands exactly on TagsCaptions. A
+        // wheel normally leaves focus alone, except that Properties would then
+        // be an empty focused pane describing no track at all.
+        app.act(Action::Wheel(Pane::Tracks, Direction::Down));
+        assert_eq!(app.rows().get(app.tracks.cursor()), Some(&Row::TagsCaptions));
+        assert_eq!(app.focus(), Focus::Tracks);
+    }
+
+    #[test]
     fn keeping_or_dropping_all_tags_covers_every_tags_row() {
         let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
 
@@ -3758,6 +3822,28 @@ mod tests {
             }
         }
 
+        /// The details pane is a projection of the current track, never a
+        /// freestanding empty destination. This spans direct jumps, Tab,
+        /// pointer focus and the less obvious case where a wheel changes the
+        /// table cursor without normally changing focus.
+        #[test]
+        fn focused_details_always_describe_a_track(
+            mut app in any_app(),
+            treatment in any_treatment(),
+            actions in proptest::collection::vec(any_action(), 0..30),
+        ) {
+            app.tags = treatment;
+            app.set_viewport(6, 4, 4, 12);
+
+            for action in actions {
+                app.act(action);
+                app.set_viewport(6, 4, 4, 12);
+
+                prop_assert!(app.focus != Focus::Properties || app.current_track().is_some(),
+                             "Properties focused on {:?} at row {}", app.rows().get(app.tracks.cursor()), app.tracks.cursor());
+            }
+        }
+
         /// The invariant everything else rests on. A cursor past the end is an
         /// index into an empty pane -- and `current_track` returning None where
         /// the screen shows a highlighted row.
@@ -3818,10 +3904,12 @@ mod tests {
         #[test]
         fn a_move_is_undone_by_the_opposite_move(
             mut app in any_app(),
+            treatment in any_treatment(),
             actions in proptest::collection::vec(any_action(), 0..20),
             direction in any_direction(),
             pane_lines in 0usize..20,
         ) {
+            app.tags = treatment;
             // A real extent, or the properties pane could never scroll and this
             // would pass without ever entering it.
             app.set_viewport(4, 4, 4, pane_lines);
@@ -3850,10 +3938,12 @@ mod tests {
         #[test]
         fn the_cursor_is_never_scrolled_off_screen(
             mut app in any_app(),
+            treatment in any_treatment(),
             actions in proptest::collection::vec(any_action(), 0..30),
             rows in 1usize..6,
             pane_lines in 0usize..20,
         ) {
+            app.tags = treatment;
             for action in actions {
                 app.act(action);
                 app.set_viewport(rows, rows, rows, pane_lines);
@@ -3866,7 +3956,7 @@ mod tests {
                     app.properties.scroll()
                 );
 
-                if !app.state.tracks.is_empty() {
+                if !app.rows().is_empty() {
                     let visible = app.tracks.offset()..app.tracks.offset() + rows;
                     prop_assert!(visible.contains(&app.tracks.cursor()),
                                  "track cursor {} outside {:?}", app.tracks.cursor(), visible);
@@ -3880,8 +3970,9 @@ mod tests {
 
                 // And never scrolled past what there is to show: blank rows
                 // below a list that continues above reads as the list ending.
-                prop_assert!(app.tracks.offset() == 0 || app.tracks.offset() + rows <= app.state.tracks.len(),
-                             "{} blank rows at the bottom of the tracks", app.tracks.offset() + rows - app.state.tracks.len());
+                let track_rows = app.rows().len();
+                prop_assert!(app.tracks.offset() == 0 || app.tracks.offset() + rows <= track_rows,
+                             "{} blank rows at the bottom of the tracks", app.tracks.offset() + rows - track_rows);
                 prop_assert!(app.files.offset() == 0 || app.files.offset() + rows <= app.state.files.len(),
                              "blank rows at the bottom of the files");
             }
@@ -3892,8 +3983,9 @@ mod tests {
         /// nothing is skipped, and no row is unreachable -- including the ones
         /// in the pane you did not start in.
         #[test]
-        fn pressing_down_from_the_top_visits_every_row_once(mut app in any_app()) {
-            let rows = app.state.files.len() + app.state.tracks.len();
+        fn pressing_down_from_the_top_visits_every_row_once(mut app in any_app(), treatment in any_treatment()) {
+            app.tags = treatment;
+            let rows = app.state.files.len() + app.rows().len();
             prop_assume!(rows > 0);
 
             let mut guard = 0;
