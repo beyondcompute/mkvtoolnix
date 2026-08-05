@@ -235,7 +235,7 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         about
     };
 
-    let mut style = if tags_row.copy { view.theme.normal() } else { view.theme.normal().fg(view.theme.excluded) };
+    let mut style = if tags_row.copy { view.theme.normal() } else { view.theme.normal().add_modifier(Modifier::DIM) };
     if cursor {
         style = style.bg(if view.focus == Focus::Tracks { view.theme.cursor_focused } else { view.theme.cursor_idle });
     }

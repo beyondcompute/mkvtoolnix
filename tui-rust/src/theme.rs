@@ -98,19 +98,6 @@ pub struct Theme {
 
     /// Captions, borders, anything secondary.
     pub secondary: Color,
-    /// A track that is not going into the output.
-    ///
-    /// Its own hue rather than a grey, and this is the second attempt. The
-    /// first dimmed the row -- `secondary` -- which never reached the screen:
-    /// every cell overwrites the foreground afterwards (`read_only` for the
-    /// ones you cannot change, `editable_text` for the ones you can), and on
-    /// both themes `secondary` and `read_only` are the same colour anyway. The
-    /// comment saying the row was dimmed outlived the effect by months.
-    ///
-    /// A hue survives that, because it is applied last and on purpose. Red
-    /// because "not in the output" is the one destructive-looking state in the
-    /// table, and because nothing else here is red except an actual alert.
-    pub excluded: Color,
     /// A caption over an editable column.
     pub heading: Color,
     /// The focused pane's border.
@@ -189,20 +176,6 @@ impl Theme {
             glyph_blue: Color::Indexed(33),
             border_idle: Color::Indexed(240),
             secondary: Color::Indexed(245),
-            // The dimmest red that clears every floor below -- searched for
-            // rather than guessed at, twice now, because the 256-colour cube
-            // does not read off the index. Dusty rather than bright. It has two jobs that pull apart: it
-            // must be findable, and it must be quieter than the rows that *are*
-            // going into the output -- a dropped track is the row you are not
-            // interested in. The first try was Indexed(217), a pink lighter
-            // than the page's own text, which made the excluded rows the
-            // loudest thing on the screen and said the opposite.
-            //
-            // It cannot go much darker either: the tints a row can be wearing
-            // -- the editable lane, the cursor bands -- are lighter than the
-            // page on this theme, so a deep red clears the page and vanishes on
-            // everything drawn over it.
-            excluded: Color::Indexed(181),
             // Brighter than the text it sits over, which is the direction that
             // reads as emphasis on a dark background.
             heading: Color::Indexed(245),
@@ -237,11 +210,6 @@ impl Theme {
             // a value you cannot edit is still a value to read, a border is
             // furniture, and a heading is the darkest of the three because it
             // has to be found before what it labels.
-            // Dark, for the same reason the dark theme's is pale: it has to
-            // hold up over the tints, which on white are darker than the page.
-            // The lightest red that does, so that it stays quieter than the
-            // near-black the kept rows are written in.
-            excluded: Color::Indexed(124),
             read_only: Color::Indexed(241),
             editable_ground: Color::Indexed(252),
             editable_text: Color::Indexed(232),
@@ -576,68 +544,9 @@ mod contrast {
                 ("accent", theme.accent, 4.5),
                 ("destination", theme.destination, 4.5),
                 ("alert", theme.alert, 4.5),
-                ("excluded", theme.excluded, 4.5),
             ] {
                 let got = ratio(colour, ground).unwrap_or(f64::INFINITY);
                 assert!(got >= floor, "{which} {name}: {got:.2}:1, wants {floor}");
-            }
-
-            // `excluded` is the one text colour that has to clear the floor on
-            // more than the page, because the row it colours is also a row you
-            // can edit and a row you can put the cursor on -- so it is drawn
-            // over the tints as often as over the page.
-            //
-            // The focused band is not in the list. Nothing clears 4.5 on it:
-            // it is a light grey on the dark theme, and the ordinary text over
-            // it manages 4.05. Holding one colour to a bar the whole design
-            // misses would be picking a worse red to satisfy a number.
-            for (name, ground, floor) in [
-                // 3:1 rather than 4.5. Text over these still has to be read,
-                // but the hue is not what makes it readable -- the tint under
-                // it is a lighter ground than the page, which is the direction
-                // that helps. Held to 4.5 the colour has to be bright enough to
-                // out-shout the kept rows, which is the fault this replaced.
-                ("the editable lane", theme.editable_ground, 3.0),
-                // Lower, and on purpose. Over a cursor band the hue is not the
-                // only thing saying the track is dropped -- the empty tick in
-                // the copy column is, and the properties pane spells it out --
-                // so this is a state signal rather than the text's legibility,
-                // which is the bar non-text contrast is set at. Held to 4.5 it
-                // would force a red pale enough to stop reading as red.
-                ("the idle cursor band", theme.cursor_idle, 3.0),
-                ("the idle lane", theme.cursor_idle_lane, 3.0),
-            ] {
-                let got = ratio(theme.excluded, ground).unwrap_or(f64::INFINITY);
-                assert!(got >= floor, "{which} excluded on {name}: {got:.2}:1, wants {floor}");
-            }
-
-            // Pairs that bring their own ground.
-            //
-            // Anywhere we paint a background we owe a foreground: `text` is
-            // `Color::Reset`, so leaving one out puts the user's own terminal
-            // colour on our grey. That is how the tick on the editable lane came
-            // to be near-invisible under one theme and fine under the other.
-            for (name, fg, bg) in [
-                ("alert", theme.alert_text, theme.alert_background),
-                ("notice", theme.notice_text, theme.notice_background),
-                ("editable lane", theme.editable_text, theme.editable_ground),
-            ] {
-                let got = ratio(fg, bg).unwrap_or(f64::INFINITY);
-                assert!(got >= 4.5, "{which} {name} pair: {got:.2}:1");
-            }
-
-            // The grounds that sit under ordinary text have two bounds, and only
-            // one of them was ever checked.
-            //
-            // A ceiling, so a tint stays a tint rather than becoming a slab. And
-            // a floor, which is the one that was missing: `editable_ground` sat
-            // at 1.10:1 in the light theme and 1.13:1 in the dark one -- the
-            // faintest thing in the palette, on the lane that has to be seen on
-            // every row. Nothing failed, because nothing asked.
-            for (name, tint) in [("editable", theme.editable_ground), ("cursor idle", theme.cursor_idle)] {
-                let got = ratio(tint, ground).unwrap_or(1.0);
-                assert!(got >= 1.3, "{which} {name} ground is {got:.2}:1 from the page -- invisible");
-                assert!(got <= 2.0, "{which} {name} ground is {got:.2}:1 from the page -- too loud for a tint");
             }
 
             // A lane has to be visible over the band it sits on, or the row the

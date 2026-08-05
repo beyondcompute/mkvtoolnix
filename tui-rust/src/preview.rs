@@ -515,21 +515,27 @@ mod tests {
         // One cell of each kind, found by what it says. The dividers are left
         // out deliberately: a bar is furniture between two cells, drawn white on
         // purpose, and it is not making a claim about the track.
-        let cell = |row: u16, want: &str| -> ratatui::style::Color {
+        let cell = |row: u16, want: &str| -> ratatui::style::Style {
             let text: String = (0..buffer.area.width).map(|x| buffer[(x, row)].symbol()).collect();
             let at = text.find(want).expect("the cell");
             let at = text[..at].chars().count() as u16;
-            buffer[(at, row)].fg
+            buffer[(at, row)].style()
         };
 
+        let faint = |style: ratatui::style::Style| style.add_modifier.contains(ratatui::style::Modifier::DIM);
+
         for (what, want) in [("the kind glyph", "\u{266a}"), ("a read-only cell", "AC-3"), ("an editable cell", "Director")] {
-            assert_eq!(cell(row, want), theme.excluded, "{what} of the dropped row kept its own colour");
+            assert!(faint(cell(row, want)), "{what} of the dropped row is not faint");
+            // And it still carries its own colour underneath: faint is applied
+            // over the palette rather than instead of it, so the kind stays
+            // findable by hue in a list that has dropped rows in it.
+            assert_ne!(cell(row, "\u{266a}").fg, cell(row, "AC-3").fg, "the glyph lost its hue to the fade");
         }
 
-        // And the colour means "dropped" rather than "a track": a kept row must
+        // And the fade means "dropped" rather than "a track": a kept row must
         // not wear it, or the table says nothing by saying it everywhere.
         for want in ["\u{266a}", "AC-3", "Surround"] {
-            assert_ne!(cell(kept, want), theme.excluded, "a kept track wears the excluded colour");
+            assert!(!faint(cell(kept, want)), "a kept track is drawn faint");
         }
     }
 
@@ -1153,11 +1159,9 @@ mod tests {
         // drawn as a single span so that the highlight wins over the cell
         // colours, which is why one occurrence is allowed to be Reset.
         //
-        // A dropped track's glyph is allowed to be the excluded colour, because
-        // that is the point of it: "not going into the output" is applied after
-        // the kind's hue and takes the whole row, glyph included. A hue that
-        // stopped at the row's text would say the fact about four columns out
-        // of nine.
+        // A dropped track's glyph keeps its hue: the row is faded with the
+        // terminal's own faint rather than recoloured, so "which type is this"
+        // survives "this one is not going into the output".
         let buffer = render_scrolled(&state, &layout, 120, 30, 0, 0);
         let pane_left = properties_pane_left(&buffer);
 
@@ -1178,7 +1182,7 @@ mod tests {
             assert!(!found.is_empty(), "no {glyph} in the table at all");
             assert!(
                 found.iter().all(|colour| {
-                    (*colour == expected) || (*colour == Color::Reset) || (*colour == theme.excluded)
+                    (*colour == expected) || (*colour == Color::Reset)
                 }),
                 "the table's {glyph} is not {expected:?} everywhere: {found:?}"
             );

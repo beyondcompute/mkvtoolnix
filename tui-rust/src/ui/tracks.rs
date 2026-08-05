@@ -250,17 +250,22 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                 cell_style = cell_style.fg(colour_for_kind(view.theme, &track.kind));
             }
 
-            // Last of the foregrounds, so that it survives every one above --
-            // the read-only grey, the editable lane's own text colour, the
-            // grip, and the kind's hue. A row that is not going into the
-            // output is not a row you read column by column; it is one fact,
-            // and it is the loudest thing about the row.
+            // Faint, and last, so that it survives every foreground above --
+            // the read-only grey, the editable lane's text colour, the grip,
+            // the kind's hue. The row keeps all of them; the terminal renders
+            // them faded.
             //
-            // Not applied to the reverse below: that swaps foreground and
-            // background, so the cell the cursor is on becomes a red block,
-            // which is the same statement said louder.
+            // A modifier rather than a colour of our own, which is the second
+            // thing tried here and the right one. A colour means picking an
+            // index out of the 256-cube and checking its luminance against a
+            // background we assume but never paint -- the page is
+            // `Color::Reset`, the user's own -- and luminance says nothing
+            // about how loud a hue reads, which is what made two attempts at a
+            // red too shouty for a row you are meant to look past. SGR 2 is the
+            // terminal's own answer to "the same text, quieter", on whatever
+            // background it happens to be.
             if !track.copy {
-                cell_style = cell_style.fg(view.theme.excluded);
+                cell_style = cell_style.add_modifier(Modifier::DIM);
             }
 
             // A name being typed, in the cell it belongs to. The prompt owns

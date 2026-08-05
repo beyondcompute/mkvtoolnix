@@ -167,7 +167,7 @@ fn destination_row(view: &View, width: u16) -> Line<'static> {
         ]);
     };
 
-    let room = (width as usize).saturating_sub(5);
+    let room = (width as usize).saturating_sub(10);
     let characters: Vec<char> = prompt.value().chars().collect();
     let start = (prompt.caret() + 1).saturating_sub(room.max(1));
     let at = prompt.caret() - start;
