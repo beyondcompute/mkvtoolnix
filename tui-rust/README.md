@@ -171,12 +171,14 @@ reader reports the id it actually saw, so a mismatch is detectable at all.
 
 ## The theme is asked for, not guessed
 
-`theme::detected` tries three things in order, and reports which one answered:
+Theme selection tries four things in order, and reports which one answered:
 
-1. `MTXTUI_THEME=light` or `--theme light`, if set.
-2. **OSC 11** — `\x1b]11;?` — which asks the terminal what colour its background
+1. `--theme light`, if set. The CLI only accepts `light` or `dark`; a typo is an
+   error rather than a silent request for automatic detection.
+2. `MTXTUI_THEME=light`, if set.
+3. **OSC 11** — `\x1b]11;?` — which asks the terminal what colour its background
    actually is. Answered by essentially everything modern.
-3. `COLORFGBG`, a urxvt convention that a handful of terminals copied.
+4. `COLORFGBG`, a urxvt convention that a handful of terminals copied.
    Terminal.app and iTerm2 do not set it.
 
 `--theme-probe` prints the answer and the reason, so "why is it dark" needs no

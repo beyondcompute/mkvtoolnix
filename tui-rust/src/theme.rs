@@ -11,7 +11,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Mode {
     Dark,
     Light,
@@ -382,16 +382,6 @@ impl Theme {
     }
 }
 
-/// Which mode the terminal appears to be in.
-///
-/// `COLORFGBG` is the only signal available without asking the terminal and
-/// waiting for a reply. Querying with OSC 11 is more widely supported but needs
-/// a write, a read with a timeout, and special handling under tmux and over
-/// ssh — worth adding if the guess proves wrong often, and not before.
-///
-/// Dark is the default because it is what most terminals ship as, and because
-/// being wrong there is the milder failure: the dark theme on a light terminal
-/// is drab, whereas the light theme on a dark one is glaring.
 /// Asks the terminal what colour its background is, and works out which theme
 /// that means.
 ///
@@ -484,26 +474,30 @@ pub fn parse_background(reply: &str) -> Option<Mode> {
 
     let (red, green, blue) = (channel()?, channel()?, channel()?);
 
-    // Relative luminance, the sRGB weights. A mid grey lands near 0.5 and could
-    // go either way; erring towards dark keeps the previous behaviour for the
-    // ambiguous case rather than flipping it.
-    let luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    Some(mode_for_rgb(red, green, blue))
+}
 
-    Some(if luminance > 0.5 { Mode::Light } else { Mode::Dark })
+/// Picks the palette whose text direction has the better contrast.
+///
+/// `0.179` is the relative luminance where black and white have equal WCAG
+/// contrast. Above it, the dark text of the light palette is the safer side;
+/// below it, the light text of the dark palette is. Components arrive as sRGB,
+/// so they have to be linearised before applying the luminance weights.
+fn mode_for_rgb(red: f64, green: f64, blue: f64) -> Mode {
+    let linear = |channel: f64| {
+        if channel <= 0.04045 { channel / 12.92 } else { ((channel + 0.055) / 1.055).powf(2.4) }
+    };
+    let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
+
+    if luminance > 0.179 { Mode::Light } else { Mode::Dark }
 }
 
 /// The theme to use, from an explicit choice if there is one and a guess if not.
 ///
-/// The guess is bad and cannot be made good from inside this function. COLORFGBG
-/// is a urxvt convention that a handful of terminals copied; Terminal.app and
-/// iTerm2 do not set it, so every user of those got the dark theme regardless of
-/// what they were actually looking at -- which is exactly what happened here,
-/// and it meant every colour decision was being judged against the wrong theme.
-///
-/// Asking the terminal directly (OSC 11) is the real answer and needs a raw-mode
-/// read with a deadline, since a terminal that does not implement it says
-/// nothing at all. Until that exists, an explicit choice is what makes the app
-/// usable on a light terminal: MTXTUI_THEME=light, or --theme light.
+/// The terminal is asked directly first, with `COLORFGBG` retained as a fallback
+/// for terminals that do not answer OSC 11. Dark is the final default because
+/// being wrong there is the milder failure: the dark theme on a light terminal
+/// is drab, whereas the light theme on a dark one is glaring.
 pub fn detect() -> Mode {
     detected().1
 }
@@ -522,8 +516,9 @@ pub fn detected() -> (&'static str, Mode) {
         return ("the terminal's own background (OSC 11)", mode);
     }
 
-    // "foreground;background", where the background is an ANSI colour number.
-    // 0-6 and 8 are dark; 7 and 9-15 are light.
+    // "foreground;background", where the background is an ANSI or 256-colour
+    // index. The first sixteen need the conventional light/dark split; the rest
+    // have fixed RGB values and can be classified directly.
     let Ok(value) = std::env::var("COLORFGBG") else {
         return ("nothing -- neither the terminal nor the environment said", Mode::Dark);
     };
@@ -536,8 +531,8 @@ pub fn detected() -> (&'static str, Mode) {
 }
 
 impl Mode {
-    /// From a name, for the flag and the environment variable. Anything else is
-    /// no answer rather than a wrong one, so a typo falls through to the guess
+    /// From a name in the environment variable. Anything else is no answer
+    /// rather than a wrong one, so a typo falls through to the terminal query
     /// instead of silently choosing.
     pub fn parse(name: &str) -> Option<Mode> {
         match name.trim().to_ascii_lowercase().as_str() {
@@ -548,10 +543,49 @@ impl Mode {
     }
 }
 
-/// ANSI colour 7 is light grey and 9-15 are the bright half of the palette;
-/// everything else is a dark background.
+/// ANSI colour 7 is light grey and 9-15 are the bright half of the palette. The
+/// 256-colour extension is fixed, so its entries can be classified by their
+/// actual RGB value rather than treating every index above 8 as light.
 fn is_light(background: u8) -> bool {
-    background == 7 || background >= 9
+    match background {
+        7 | 9..=15 => true,
+        0..=15 => false,
+        index => {
+            let (red, green, blue) = indexed_rgb(index);
+            mode_for_rgb(red / 255.0, green / 255.0, blue / 255.0) == Mode::Light
+        }
+    }
+}
+
+/// The xterm 256-colour table as sRGB bytes.
+fn indexed_rgb(index: u8) -> (f64, f64, f64) {
+    let value = |v: u8| f64::from(v);
+
+    match index {
+        0..=15 => {
+            let base: [(u8, u8, u8); 16] = [
+                (0, 0, 0), (128, 0, 0), (0, 128, 0), (128, 128, 0),
+                (0, 0, 128), (128, 0, 128), (0, 128, 128), (192, 192, 192),
+                (128, 128, 128), (255, 0, 0), (0, 255, 0), (255, 255, 0),
+                (0, 0, 255), (255, 0, 255), (0, 255, 255), (255, 255, 255),
+            ];
+            let (red, green, blue) = base[index as usize];
+            (value(red), value(green), value(blue))
+        }
+        16..=231 => {
+            let steps = [0u8, 95, 135, 175, 215, 255];
+            let at = index - 16;
+            (
+                value(steps[(at / 36) as usize]),
+                value(steps[((at / 6) % 6) as usize]),
+                value(steps[(at % 6) as usize]),
+            )
+        }
+        _ => {
+            let grey = value(8 + (index - 232) * 10);
+            (grey, grey, grey)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -568,33 +602,7 @@ mod contrast {
             _ => return None,
         };
 
-        let value = |v: u8| f64::from(v);
-
-        Some(match index {
-            0..=15 => {
-                let base: [(u8, u8, u8); 16] = [
-                    (0, 0, 0), (128, 0, 0), (0, 128, 0), (128, 128, 0),
-                    (0, 0, 128), (128, 0, 128), (0, 128, 128), (192, 192, 192),
-                    (128, 128, 128), (255, 0, 0), (0, 255, 0), (255, 255, 0),
-                    (0, 0, 255), (255, 0, 255), (0, 255, 255), (255, 255, 255),
-                ];
-                let (r, g, b) = base[index as usize];
-                (value(r), value(g), value(b))
-            }
-            16..=231 => {
-                let steps = [0u8, 95, 135, 175, 215, 255];
-                let at = index - 16;
-                (
-                    value(steps[(at / 36) as usize]),
-                    value(steps[((at / 6) % 6) as usize]),
-                    value(steps[(at % 6) as usize]),
-                )
-            }
-            _ => {
-                let grey = value(8 + (index - 232) * 10);
-                (grey, grey, grey)
-            }
-        })
+        Some(indexed_rgb(index))
     }
 
     fn luminance(colour: Color) -> Option<f64> {
@@ -701,6 +709,11 @@ mod tests {
         assert_eq!(parse_background("\x1b]11;rgb:fdfd/f6f6/e3e3\x07"), Some(Mode::Light), "solarized light");
         assert_eq!(parse_background("\x1b]11;rgb:0000/2b2b/3636\x07"), Some(Mode::Dark), "solarized dark");
 
+        // Around the middle, choose the side on which text has the greater
+        // contrast rather than comparing gamma-encoded components with 0.5.
+        assert_eq!(parse_background("\x1b]11;rgb:7777/7777/7777\x07"), Some(Mode::Light), "dark text wins on #777");
+        assert_eq!(parse_background("\x1b]11;rgb:7070/7070/7070\x07"), Some(Mode::Dark), "light text wins on #707070");
+
         // Green is most of luminance and blue is almost none, so neither a
         // bright blue nor a dark green may be judged by brightness alone.
         assert_eq!(parse_background("\x1b]11;rgb:0000/0000/ffff\x07"), Some(Mode::Dark), "pure blue is dark");
@@ -800,6 +813,8 @@ mod tests {
         assert_eq!(mode_for("15;0"), Mode::Dark, "white on black");
         assert_eq!(mode_for("0;15"), Mode::Light, "black on white");
         assert_eq!(mode_for("0;7"), Mode::Light, "black on light grey");
+        assert_eq!(mode_for("15;234"), Mode::Dark, "a dark 256-colour background");
+        assert_eq!(mode_for("0;255"), Mode::Light, "a light 256-colour background");
         assert_eq!(mode_for("nonsense"), Mode::Dark, "an unparseable value guesses dark");
     }
 }

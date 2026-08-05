@@ -54,11 +54,9 @@ struct Options {
     #[arg(long)]
     once: bool,
 
-    /// light or dark. Detection is a guess: it reads COLORFGBG, which
-    /// Terminal.app and iTerm2 do not set, so those default to dark whatever the
-    /// screen actually looks like.
-    #[arg(long)]
-    theme: Option<String>,
+    /// Pin the theme instead of asking the terminal whether it is light or dark.
+    #[arg(long, value_enum)]
+    theme: Option<theme::Mode>,
 
     /// Print which theme was chosen and what decided it, then exit.
     #[arg(long)]
@@ -138,7 +136,7 @@ fn main() -> std::process::ExitCode {
     }
 
     if options.theme_probe {
-        let (reason, mode) = theme::detected();
+        let (reason, mode) = selected_theme(options.theme);
         println!("theme: {mode:?}\nfrom:  {reason}");
         return std::process::ExitCode::SUCCESS;
     }
@@ -167,13 +165,7 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, String> {
-    // An explicit choice beats the guess, and the guess is wrong on any terminal
-    // that does not set COLORFGBG -- which is most of them.
-    let mode = options
-        .theme
-        .as_deref()
-        .and_then(theme::Mode::parse)
-        .unwrap_or_else(theme::detect);
+    let mode = selected_theme(options.theme).1;
 
     let binary = options.core.clone().unwrap_or_else(default_core_path);
 
@@ -258,8 +250,12 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     outcome.map(|()| None)
 }
 
-
-
+/// Resolves the CLI override in the same place for normal startup and
+/// `--theme-probe`, so the diagnostic reports the theme the application would
+/// actually use.
+fn selected_theme(chosen: Option<theme::Mode>) -> (&'static str, theme::Mode) {
+    chosen.map_or_else(theme::detected, |mode| ("--theme", mode))
+}
 
 /// A keystroke while the name prompt is open. It takes all of them.
 fn prompt_key(client: &mut Client, encoder: &mut Option<Client>, application: &mut app::App, key: crossterm::event::KeyEvent, reordering: &mut bool) {
@@ -879,4 +875,22 @@ fn interactive(
     client.shutdown();
 
     outcome.and(cleanup)
+}
+
+#[cfg(test)]
+mod theme_options {
+    use super::*;
+
+    #[test]
+    fn the_probe_reports_the_cli_override() {
+        let options = Options::try_parse_from(["mtx-tui", "--theme", "light", "--theme-probe"])
+            .expect("valid theme options");
+
+        assert_eq!(selected_theme(options.theme), ("--theme", theme::Mode::Light));
+    }
+
+    #[test]
+    fn an_unknown_cli_theme_is_an_error() {
+        assert!(Options::try_parse_from(["mtx-tui", "--theme", "sepia"]).is_err());
+    }
 }
