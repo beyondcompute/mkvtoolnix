@@ -33,7 +33,7 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 /// The default keymap.
 ///
 /// Arrows move and cross between panes at an edge; shift+K and shift+J reorder;
-/// f and t jump straight to a pane.
+/// i, t and p jump straight to a pane.
 ///
 /// No binding depends on a modifier surviving *on an arrow key*: measurement with
 /// --keys on Terminal.app showed shift stripped, ctrl taken by the system, and
@@ -90,8 +90,8 @@ pub fn default_keymap() -> Vec<Binding> {
         // for help are deliberately not bound yet: there is no output pane and no
         // help screen, and a key that answers nothing is worse than no key.
         plain(KeyCode::Char('i'), Action::Focus(Pane::Files), Some("i/t/p")),
-        plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), None),
-        plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), None),
+        plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), Some("i/t/p")),
+        plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), Some("i/t/p")),
 
         // No binding for keeping or dropping every tags row at once, though the
         // action exists: `space` on the tags captions row does it, because the
@@ -181,29 +181,32 @@ pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
 
 /// The bindings worth showing, in order, each with every action it labels.
 ///
-/// A hint covers its own action and that action's counterpart, which the action
-/// type supplies: `ReorderTrack(Up)` knows its opposite is `ReorderTrack(Down)`.
-/// So a hint labelling a pair is available when either direction is, and the
-/// caller cannot accidentally ask about only one -- there is no "first" action
-/// in a pair to privilege, because the pair is one value with a direction inside
-/// it.
+/// Bindings with the same displayed hint form one group, and each action also
+/// contributes the counterpart its type supplies: `ReorderTrack(Up)` knows its
+/// opposite is `ReorderTrack(Down)`. Thus both a directional pair and a label
+/// such as `i/t/p` are available when any key they visibly name is available.
 ///
 /// The earlier shape, `(hint, Action)` with the directions as separate variants,
 /// is what let "reorder" grey out on the first track: up was impossible, down
 /// was fine, and the hint only knew about up.
 pub fn hints(keymap: &[Binding]) -> Vec<(&'static str, Vec<Action>)> {
-    keymap
-        .iter()
-        .filter_map(|binding| {
-            binding.hint.map(|hint| {
-                let mut actions = vec![binding.action];
-                if let Some(counterpart) = binding.action.counterpart() {
-                    actions.push(counterpart);
-                }
-                (hint, actions)
-            })
-        })
-        .collect()
+    let mut grouped: Vec<(&'static str, Vec<Action>)> = Vec::new();
+
+    for binding in keymap {
+        let Some(hint) = binding.hint else { continue };
+        let index = grouped.iter().position(|(shown, _)| *shown == hint).unwrap_or_else(|| {
+            grouped.push((hint, Vec::new()));
+            grouped.len() - 1
+        });
+
+        for action in std::iter::once(binding.action).chain(binding.action.counterpart()) {
+            if !grouped[index].1.contains(&action) {
+                grouped[index].1.push(action);
+            }
+        }
+    }
+
+    grouped
 }
 
 /// Whether this hint's key stops working while a cell is taking text.
@@ -376,5 +379,16 @@ mod tests {
 
         let movement = hints.iter().find(|(hint, _)| hint.contains("arrows")).expect("a movement hint");
         assert!(movement.1.contains(&Action::MoveCursor(Direction::Up)) && movement.1.contains(&Action::MoveCursor(Direction::Down)));
+    }
+
+    #[test]
+    fn the_pane_hint_covers_every_key_it_names() {
+        let hints = hints(&default_keymap());
+        let panes: Vec<_> = hints.iter().filter(|(hint, _)| *hint == "i/t/p").collect();
+
+        assert_eq!(panes.len(), 1, "one grouped hint, not one copy per binding");
+        for pane in [Pane::Files, Pane::Tracks, Pane::Properties] {
+            assert!(panes[0].1.contains(&Action::Focus(pane)), "the hint omitted {pane:?}");
+        }
     }
 }

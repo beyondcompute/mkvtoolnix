@@ -81,11 +81,10 @@ struct Options {
     #[arg(long)]
     inspect: bool,
 
-    /// How tags are shown: "rows" as mkvmerge reports them, or "sub" as an
-    /// indented sub-row under the track they belong to. The design is being chosen; this is
-    /// how it gets used rather than looked at.
-    #[arg(long, default_value = "stacked")]
-    tags: String,
+    /// How tags are shown: "stacked" in their own table, "rows" as mkvmerge
+    /// reports them, or "sub" under the track they belong to.
+    #[arg(long, value_enum, default_value = "stacked")]
+    tags: layout::TagsTreatment,
 
     /// Render a real file under every tags treatment, one after another, for
     /// choosing between them. The designs only misbehave at scale, and the
@@ -218,32 +217,31 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         serde_json::from_value(reply).map_err(|e| format!("could not read the state: {e}"))?
     };
 
+    let treatment = options.tags;
+    let diagnostic_layout = Layout { tags: treatment, ..Layout::default() };
+    let track = options.cursor.min(state.tracks.len().saturating_sub(1));
+
     if options.inspect {
-        let text = preview::inspect(&state, &Layout::default(), width, mode);
+        let text = preview::inspect(&state, &diagnostic_layout, width, mode);
         client.shutdown();
         let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(text));
     }
 
     if options.gallery {
-        let text = preview::gallery(&state, width, height, options.cursor.min(state.tracks.len().saturating_sub(1)));
+        let text = preview::gallery(&state, width, height, track);
         client.shutdown();
         let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(text));
     }
 
     if options.once {
-        let frame = preview::render_state(&state, &Layout::default(), width, height, options.cursor.min(state.tracks.len().saturating_sub(1)));
+        let row = preview::row_for_track(&state, track, &diagnostic_layout).unwrap_or(0);
+        let frame = preview::render_state(&state, &diagnostic_layout, width, height, row);
         client.shutdown();
         let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(frame));
     }
-
-    let treatment = match options.tags.as_str() {
-        "sub" => layout::TagsTreatment::Sub,
-        "rows" => layout::TagsTreatment::Rows,
-        _ => layout::TagsTreatment::Stacked,
-    };
 
     let outcome = interactive(client, encoder, encoders, state, mode, !options.no_measure, treatment);
     let _ = std::fs::remove_dir_all(&scratch);
@@ -460,6 +458,54 @@ fn release_unambiguous_keys() {
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::PopKeyboardEnhancementFlags);
 }
 
+/// What one status-bar hint truthfully means in the keyboard mode that will
+/// receive the next event.
+fn hint_state(
+    application: &app::App,
+    keymap: &[keys::Binding],
+    hint: &'static str,
+    actions: &[app::Action],
+) -> (&'static str, bool) {
+    use app::{Action, Direction, Mode};
+
+    let label = actions[0].label();
+
+    // These surfaces own every key and draw their own instructions. Leaving
+    // the ordinary commands lit underneath them advertises keys the event loop
+    // deliberately never sends to the keymap.
+    if matches!(application.mode(), Mode::Entering(_) | Mode::Confirming(_) | Mode::Encoding(_)) {
+        return (label, false);
+    }
+
+    // A bare lower-case letter is text in the language cell, not a command.
+    if application.cell_takes_text() && keys::shadowed_by_typing(keymap, hint) {
+        return (label, false);
+    }
+
+    if application.cell_takes_text() && actions.contains(&Action::Edit) {
+        return (if application.typing().is_some() { "choose" } else { label }, true);
+    }
+
+    if let Some(field) = application.typing() {
+        if actions.iter().any(|action| matches!(action, Action::MoveCursor(_))) {
+            let available = actions.iter().any(|action| match action {
+                Action::MoveCursor(Direction::Up) => field.at() > 0,
+                Action::MoveCursor(Direction::Down) => field.at() + 1 < field.matches().len(),
+                _ => false,
+            });
+            return ("choose", available);
+        }
+
+        // ctrl+u closes the active search even if the stored language was
+        // already empty, so its availability is about the field, not the cell.
+        if actions.contains(&Action::ClearCell) {
+            return (label, true);
+        }
+    }
+
+    (label, actions.iter().any(|action| application.is_available(*action)))
+}
+
 /// Prints what the terminal actually delivers.
 fn report_keys() -> Result<(), String> {
     use crossterm::event::{self, Event};
@@ -548,7 +594,11 @@ fn interactive(
         .map_err(|e| format!("this needs a terminal; try --once to render a single frame instead ({e})"))?;
     request_unambiguous_keys();
     let mut out = std::io::stdout();
-    crossterm::execute!(out, EnterAlternateScreen).map_err(|e| e.to_string())?;
+    if let Err(error) = crossterm::execute!(out, EnterAlternateScreen) {
+        release_unambiguous_keys();
+        let _ = disable_raw_mode();
+        return Err(error.to_string());
+    }
     // Reported as escape sequences on the same stream as the keys; there is no
     // pointer for an application to own, so this is the whole of "mouse
     // support". It costs the terminal's own click-drag selection, which is why
@@ -561,7 +611,16 @@ fn interactive(
     // strange way to say so.
     let _ = crossterm::execute!(out, EnableMouseCapture);
 
-    let mut terminal = Terminal::new(CrosstermBackend::new(out)).map_err(|e| e.to_string())?;
+    let mut terminal = match Terminal::new(CrosstermBackend::new(out)) {
+        Ok(terminal) => terminal,
+        Err(error) => {
+            release_unambiguous_keys();
+            let _ = disable_raw_mode();
+            let mut out = std::io::stdout();
+            let _ = crossterm::execute!(out, DisableMouseCapture, LeaveAlternateScreen);
+            return Err(error.to_string());
+        }
+    };
     let keymap = keys::default_keymap();
     let mut application = App::new(state);
     // The one place the arrangement is chosen. The layout below is built from
@@ -616,25 +675,6 @@ fn interactive(
         // a drag is a new edit, not a continuation of it.
         reordering &= pointer.is_dragging();
 
-        // A hint is live when *any* action it labels is: "reorder" should not
-        // grey out at the top of the list, where up is impossible but down is
-        // not.
-        let hints: Vec<(&'static str, &'static str, bool)> = keys::hints(&keymap)
-            .into_iter()
-            .map(|(hint, actions)| {
-                // Shadowed while a cell is taking text: on the language cell a
-                // lower-case letter is a letter, so the bar must stop offering
-                // "i" for the input pane at the moment "i" types an i. Wrong is
-                // worse than missing.
-                if application.cell_takes_text() && keys::shadowed_by_typing(&keymap, hint) {
-                    return (hint, actions[0].label(), false);
-                }
-
-                let available = actions.iter().any(|action| application.is_available(*action));
-                (hint, actions[0].label(), available)
-            })
-            .collect();
-
         // Scrolling depends on the terminal's current size, so it is settled
         // here, against the same split the renderer will use, rather than in the
         // action layer -- which is deliberately size-unaware.
@@ -681,6 +721,21 @@ fn interactive(
                 .map(|(column, _)| column)
                 .collect(),
         );
+
+        // After both viewport and cell have been settled for this frame. Doing
+        // this before them made edit/clear hints describe the row and columns
+        // from the preceding frame after navigation or a resize.
+        //
+        // A hint is live when *any* action it labels is: "reorder" should not
+        // grey out at the top of the list, where up is impossible but down is
+        // not.
+        let hints: Vec<(&'static str, &'static str, bool)> = keys::hints(&keymap)
+            .into_iter()
+            .map(|(hint, actions)| {
+                let (label, available) = hint_state(&application, &keymap, hint, &actions);
+                (hint, label, available)
+            })
+            .collect();
 
         let view = ui::View {
             state: &application.state,
@@ -832,7 +887,10 @@ fn interactive(
                 // rows and columns and deliberately nothing about tracks.
                 let movable = landed
                     .and_then(|landed| landed.row)
-                    .and_then(|row| application.state.tracks.get(row))
+                    // A hit names a displayed row. Stacked and sub-tag layouts
+                    // deliberately do not use state.tracks numbering, so map it
+                    // through the same arrangement as the renderer and cursor.
+                    .and_then(|row| application.track_at_row(row))
                     .is_some_and(model::Track::has_a_place_in_the_order);
 
                 pointer.actions(mouse.kind, landed, application.tracks.cursor(), movable)
@@ -878,7 +936,7 @@ fn interactive(
 }
 
 #[cfg(test)]
-mod theme_options {
+mod tests {
     use super::*;
 
     #[test]
@@ -892,5 +950,65 @@ mod theme_options {
     #[test]
     fn an_unknown_cli_theme_is_an_error() {
         assert!(Options::try_parse_from(["mtx-tui", "--theme", "sepia"]).is_err());
+    }
+
+    #[test]
+    fn an_unknown_tags_arrangement_is_an_error() {
+        assert!(Options::try_parse_from(["mtx-tui", "--tags", "row"]).is_err());
+    }
+
+    #[test]
+    fn the_grouped_pane_hint_is_live_when_properties_is_the_only_destination() {
+        let application = app::App::new(
+            serde_json::from_str(r#"{"files":[],"tracks":[{"id":"t0","type":"video"}]}"#).expect("a state"),
+        );
+        let keymap = keys::default_keymap();
+        let (hint, actions) = keys::hints(&keymap)
+            .into_iter()
+            .find(|(hint, _)| *hint == "i/t/p")
+            .expect("the pane hint");
+
+        assert!(!application.is_available(app::Action::Focus(app::Pane::Files)));
+        assert!(!application.is_available(app::Action::Focus(app::Pane::Tracks)));
+        assert!(application.is_available(app::Action::Focus(app::Pane::Properties)));
+        assert_eq!(hint_state(&application, &keymap, hint, &actions), ("pane", true));
+    }
+
+    #[test]
+    fn language_and_modal_modes_report_the_keys_that_really_receive_events() {
+        use app::{Action, Direction};
+
+        let mut application = app::App::new(
+            serde_json::from_str(
+                r#"{"files":[],"tracks":[{"id":"t0","type":"audio","language":"und"}]}"#,
+            )
+            .expect("a state"),
+        );
+        application.set_editable_columns(vec![layout::Column::Language]);
+        let keymap = keys::default_keymap();
+        let hints = keys::hints(&keymap);
+        let named = |wanted| hints.iter().find(|(hint, _)| *hint == wanted).expect("a named hint");
+
+        let (enter, edit) = named("enter");
+        assert!(!application.is_available(Action::Edit), "App itself does not query the language vocabulary");
+        assert_eq!(hint_state(&application, &keymap, enter, edit), ("edit", true), "the event loop does");
+
+        application.type_into_cell(
+            String::new(),
+            vec![
+                model::Language { tag: "en".to_owned(), name: "English".to_owned(), common: true },
+                model::Language { tag: "fi".to_owned(), name: "Finnish".to_owned(), common: true },
+            ],
+        );
+        let (arrows, movement) = named("arrows");
+        assert!(movement.contains(&Action::MoveCursor(Direction::Down)));
+        assert_eq!(hint_state(&application, &keymap, arrows, movement), ("choose", true));
+        assert_eq!(hint_state(&application, &keymap, enter, edit), ("choose", true));
+
+        application.stop_typing();
+        application.act(Action::EditDestination);
+        for (hint, actions) in &hints {
+            assert!(!hint_state(&application, &keymap, hint, actions).1, "{hint} bypasses the prompt");
+        }
     }
 }

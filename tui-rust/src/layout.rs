@@ -106,7 +106,7 @@ pub struct Layout {
 /// A tags row is one bit belonging to a track (mkvmerge offers `--track-tags`
 /// and `--no-track-tags`, nothing finer), so the question is only where that bit
 /// is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum TagsTreatment {
     /// As mkvmerge reports them: one row per tags entry, peers of the tracks.
