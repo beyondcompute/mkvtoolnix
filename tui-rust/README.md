@@ -2,6 +2,11 @@
 
 A terminal front-end for MKVToolNix, driving `mkvtoolnix-core` over JSON-RPC.
 
+[`ARCHITECTURE.md`](ARCHITECTURE.md) records which parts are a contract or a
+useful reference for another frontend, which parts deliberately remain
+terminal-specific, and the small controller seam to extract when a second
+frontend actually begins.
+
 ```sh
 rake tests:tui                     # clippy, then the tests
 cd tui-rust && cargo test          # tests alone
