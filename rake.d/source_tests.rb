@@ -2,7 +2,12 @@ module Mtx::SourceTests
   def self.collect_header_files
     ui_file_names        = FileList["src/**/*.ui"]
     ui_header_file_names = ui_file_names.collect { |file_name| file_name.ext 'h' }.to_a
-    header_file_names    = FileList["src/**/*.h"].to_a.sort
+    header_file_names    = FileList["src/**/*.h"].to_a.sort.reject do |file_name|
+      # Produced by the build from the current version rather than maintained
+      # as source. It may be present in an incremental tree, but there is
+      # nothing in the repository for this test to enforce on it.
+      File.expand_path(file_name) == File.expand_path($version_header_name)
+    end
 
     header_file_names - ui_header_file_names
   end
@@ -15,10 +20,15 @@ module Mtx::SourceTests
   end
 
   def self.test_include_guard_for_file file_name, lines
+    # The tree migrated to the simpler, compiler-supported form years ago.
+    # Keep validating legacy guards for headers that still use one, but do not
+    # report a correct `#pragma once` as an unprotected header.
+    return true if lines.any? { |line| %r{^#pragma once\s*$}.match?(line) }
+
     guard_line_idx = (0...lines.size).select { |idx| %r{^#ifndef +MTX_}.match(lines[idx]) }[0]
 
     if !guard_line_idx
-      puts "#{file_name}:1: error: no include guard line found"
+      puts "#{file_name}:1: error: no #pragma once or include guard found"
       return false
     end
 

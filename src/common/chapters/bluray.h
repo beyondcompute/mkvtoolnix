@@ -10,6 +10,8 @@
 
   Written by Moritz Bunkus <mo@bunkus.online>.
 */
+#pragma once
+
 #include "common/common_pch.h"
 
 #include "common/bluray/mpls.h"
