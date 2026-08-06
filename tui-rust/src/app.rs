@@ -988,8 +988,45 @@ impl Viewport {
         self.follow(len, rows);
     }
 
+    /// Puts the cursor on a row without moving the window, for the callers that
+    /// do not know how tall the pane is.
+    ///
+    /// The action layer is deliberately size-unaware and the height arrives once
+    /// per frame from the renderer, where `follow` settles both. It used to pass
+    /// `usize::MAX` to mean "I do not know", and that was not inert: `follow`
+    /// reads a height larger than the list as "everything fits", so
+    /// `offset.min(len - rows)` came out zero and every cursor move threw the
+    /// window away. The next frame then rebuilt the *smallest* window containing
+    /// the cursor -- which pinned the cursor to the bottom row, so walking up a
+    /// scrolled list dragged the whole list down one row per keypress and the
+    /// scrollbar moved when nothing should have.
+    ///
+    /// What can be settled without a height is settled: the window never starts
+    /// below the cursor, and never past the end of the list. The other half --
+    /// the cursor having fallen off the bottom of the window -- needs the height,
+    /// and waits one frame for it.
+    pub fn place(&mut self, row: usize, len: usize) {
+        if len == 0 {
+            *self = Self::default();
+            return;
+        }
+
+        self.cursor = row.min(len - 1);
+        self.offset = self.offset.min(self.cursor);
+    }
+
+    /// Re-clamps into a list that changed size, leaving the window where it is.
+    /// The same bargain as [`Self::place`]: no height, so only half of it.
+    pub fn clamp_into(&mut self, len: usize) {
+        self.place(self.cursor, len);
+    }
+
     /// Re-settles the window: after the list changed under it, or the terminal
     /// resized. The one place either number moves on its own.
+    ///
+    /// `rows` is the pane's own row count and nothing else. A stand-in for
+    /// "unknown" is read here as a pane tall enough for the whole list, which is
+    /// a statement about the screen -- see [`Self::place`] for what that cost.
     pub fn follow(&mut self, len: usize, rows: usize) {
         if len == 0 {
             *self = Self::default();
@@ -1666,8 +1703,8 @@ impl App {
                 }
 
                 match focus {
-                    Focus::Tracks => self.tracks.move_to(index, self.rows().len(), usize::MAX),
-                    Focus::Files => self.files.move_to(index, self.state.files.len(), usize::MAX),
+                    Focus::Tracks => self.tracks.place(index, self.rows().len()),
+                    Focus::Files => self.files.place(index, self.state.files.len()),
                     // For this pane the index *is* the scroll position, being
                     // the only thing in it that a cursor could mean.
                     Focus::Properties => self.properties.scroll_to(index),
@@ -2150,16 +2187,17 @@ impl App {
             if let Some(at) = at {
                 if let Some(row) = self.rows().iter().position(|row| row.track() == Some(at)) {
                     let len = self.rows().len();
-                    self.tracks.move_to(row, len, usize::MAX);
+                    self.tracks.place(row, len);
                 }
             }
         }
 
-        // Both lists may have shrunk under their cursors; `follow` is what puts
-        // each back inside its own list, and it is the only thing that can.
-        let rows = self.rows().len();
-        self.tracks.follow(rows, usize::MAX);
-        self.files.follow(self.state.files.len(), usize::MAX);
+        // Both lists may have shrunk under their cursors, which is what this puts
+        // right. Only that: where the window sits is settled once per frame, by
+        // the caller that knows how tall the pane is, and an adopted state is no
+        // reason to scroll -- every edit adopts one.
+        self.tracks.clamp_into(self.rows().len());
+        self.files.clamp_into(self.state.files.len());
 
         // A focused pane can empty out underneath us -- including Properties
         // when the current row becomes the synthetic tags caption. The same
@@ -3256,6 +3294,76 @@ mod tests {
     }
 
     #[test]
+    fn walking_a_long_list_moves_the_window_only_when_it_has_to() {
+        // Reported as the scrollbar jiggling: it moved on keypresses where
+        // nothing on screen should have. Every cursor move threw the window away
+        // -- the action layer, which does not know how tall the pane is, passed a
+        // stand-in height that `follow` read as "the whole list fits", so the
+        // offset came out zero -- and the next frame rebuilt the smallest window
+        // containing the cursor. Going *up* that pins the cursor to the bottom
+        // row, so the list slid down one row per press with the highlight
+        // standing still.
+        const ROWS: usize = 6;
+        let mut app = app_with(1, &["audio"; 40]);
+
+        // One frame, as the loop draws it: the height arrives, then the window
+        // settles, then the screen is drawn from what it settled on.
+        let frame = |app: &mut App| {
+            app.set_viewport(ROWS, 3, 10, 10);
+            (app.tracks.cursor(), app.tracks.offset())
+        };
+
+        // Down to the fold and one past it. Nothing scrolls until the cursor
+        // reaches the last visible row, and then it scrolls by one.
+        for _ in 0..ROWS - 1 {
+            app.act(Action::MoveCursor(Direction::Down));
+        }
+        assert_eq!(frame(&mut app), (ROWS - 1, 0), "the window moved before it had to");
+
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(frame(&mut app), (ROWS, 1), "the window did not follow the cursor off the bottom");
+
+        // Deeper in, and then back up. The window holds while the cursor crosses
+        // it -- this is the assertion the bug failed.
+        for _ in 0..6 {
+            app.act(Action::MoveCursor(Direction::Down));
+        }
+        let (cursor, offset) = frame(&mut app);
+        assert_eq!((cursor, offset), (12, 7));
+
+        for step in 1..ROWS {
+            app.act(Action::MoveCursor(Direction::Up));
+            assert_eq!(
+                frame(&mut app),
+                (cursor - step, offset),
+                "the window moved while the cursor was still inside it, {step} rows up"
+            );
+        }
+
+        // Only when the cursor reaches the top row does the window come with it.
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(frame(&mut app), (offset - 1, offset - 1), "the window did not follow off the top");
+    }
+
+    #[test]
+    fn adopting_a_state_is_not_a_reason_to_scroll() {
+        // Every edit adopts a state, so a window that re-derived itself on adopt
+        // moved the list under the hand of whoever was editing.
+        const ROWS: usize = 6;
+        let mut app = app_with(1, &["audio"; 40]);
+        app.tracks.move_to(20, app.rows().len(), ROWS);
+        app.set_viewport(ROWS, 3, 10, 10);
+
+        let before = (app.tracks.cursor(), app.tracks.offset());
+
+        let same = app.state.clone();
+        app.adopt(same);
+        app.set_viewport(ROWS, 3, 10, 10);
+
+        assert_eq!((app.tracks.cursor(), app.tracks.offset()), before, "the same state scrolled the list");
+    }
+
+    #[test]
     fn an_extent_cannot_scroll_past_what_it_measures() {
         let mut extent = Extent::default();
         extent.measured(4, 10);
@@ -3981,7 +4089,7 @@ mod tests {
     fn the_tags_caption_has_a_control_but_no_details() {
         let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
         let captions = app.rows().iter().position(|row| *row == Row::TagsCaptions).expect("a captions row");
-        app.tracks.move_to(captions, app.rows().len(), usize::MAX);
+        app.tracks.place(captions, app.rows().len());
         app.set_editable_columns(vec![crate::layout::Column::Copy]);
 
         // It is a real table stop because its copy tick toggles every tags row.
@@ -4129,14 +4237,14 @@ mod tests {
         // Wrapping from the last track to the first file would make holding an
         // arrow key cycle forever, which hides where the list ends.
         let mut app = app_with(1, &["video", "audio"]);
-        app.tracks.move_to(1, app.rows().len(), usize::MAX);
+        app.tracks.place(1, app.rows().len());
 
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.tracks.cursor(), 1, "the bottom should stay put");
         assert_eq!(app.focus(), Focus::Tracks);
 
         app.focus = Focus::Files;
-        app.files.move_to(0, app.state.files.len(), usize::MAX);
+        app.files.place(0, app.state.files.len());
         app.act(Action::MoveCursor(Direction::Up));
         assert_eq!(app.focus(), Focus::Files, "the top should stay put");
     }
@@ -4149,7 +4257,7 @@ mod tests {
         assert!(!app.is_available(Action::MoveCursor(Direction::Up)), "up should be dimmed with no files above");
         assert!(app.is_available(Action::MoveCursor(Direction::Down)));
 
-        app.tracks.move_to(1, app.rows().len(), usize::MAX);
+        app.tracks.place(1, app.rows().len());
         assert!(app.is_available(Action::MoveCursor(Direction::Up)));
         assert!(!app.is_available(Action::MoveCursor(Direction::Down)), "down should be dimmed at the last track");
     }
@@ -4160,10 +4268,10 @@ mod tests {
         // be offering something that does nothing.
         let mut app = app_with(0, &["video", "chapters"]);
 
-        app.tracks.move_to(0, app.rows().len(), usize::MAX);
+        app.tracks.place(0, app.rows().len());
         assert!(app.is_available(Action::ReorderTrack(Direction::Down)), "a video track can be reordered");
 
-        app.tracks.move_to(1, app.rows().len(), usize::MAX);
+        app.tracks.place(1, app.rows().len());
         assert!(!app.is_available(Action::ReorderTrack(Direction::Up)), "a chapters track cannot");
         assert!(!app.is_available(Action::ReorderTrack(Direction::Down)));
     }
@@ -4182,7 +4290,7 @@ mod tests {
     #[test]
     fn adopting_state_keeps_the_cursor_on_the_same_track_after_a_reorder() {
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
-        app.tracks.move_to(2, app.rows().len(), usize::MAX); // on t2
+        app.tracks.place(2, app.rows().len()); // on t2
 
         // The core reports the same tracks in a different order.
         let reordered = serde_json::from_str(
@@ -4201,7 +4309,7 @@ mod tests {
     #[test]
     fn adopting_a_shorter_state_pulls_the_cursor_back_into_range() {
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
-        app.tracks.move_to(2, app.rows().len(), usize::MAX);
+        app.tracks.place(2, app.rows().len());
 
         let fewer = serde_json::from_str(r#"{"global":{},"files":[],"tracks":[{"id":"t9","type":"video"}]}"#).unwrap();
         app.adopt(fewer);
@@ -4216,11 +4324,11 @@ mod tests {
         // from the up direction alone.
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
 
-        app.tracks.move_to(0, app.rows().len(), usize::MAX);
+        app.tracks.place(0, app.rows().len());
         assert!(!app.is_available(Action::ReorderTrack(Direction::Up)), "nothing above the first row");
         assert!(app.is_available(Action::ReorderTrack(Direction::Down)), "but it can still go down");
 
-        app.tracks.move_to(2, app.rows().len(), usize::MAX);
+        app.tracks.place(2, app.rows().len());
         assert!(app.is_available(Action::ReorderTrack(Direction::Up)));
         assert!(!app.is_available(Action::ReorderTrack(Direction::Down)), "nothing below the last row");
 
@@ -4580,18 +4688,18 @@ mod tests {
         app.follow_cursors(2, 0);
         assert_eq!(app.tracks.offset(), 0, "no reason to scroll yet");
 
-        app.tracks.move_to(3, app.rows().len(), usize::MAX);
+        app.tracks.place(3, app.rows().len());
         app.follow_cursors(2, 0);
         assert_eq!(app.tracks.offset(), 2, "should show rows 2 and 3");
 
-        app.tracks.move_to(0, app.rows().len(), usize::MAX);
+        app.tracks.place(0, app.rows().len());
         app.follow_cursors(2, 0);
         assert_eq!(app.tracks.offset(), 0, "back to the top");
 
         // At the end, the last row sits at the bottom rather than the top --
         // scrolling further would show blank rows below a list that continues
         // above, which reads as the end of a shorter list.
-        app.tracks.move_to(4, app.rows().len(), usize::MAX);
+        app.tracks.place(4, app.rows().len());
         app.follow_cursors(2, 0);
         assert_eq!(app.tracks.offset(), 3);
     }
@@ -4599,7 +4707,7 @@ mod tests {
     #[test]
     fn a_list_that_fits_never_scrolls() {
         let mut app = app_with(0, &["video", "audio"]);
-        app.tracks.move_to(1, app.rows().len(), usize::MAX);
+        app.tracks.place(1, app.rows().len());
         app.follow_cursors(10, 0);
         assert_eq!(app.tracks.offset(), 0, "two rows in ten cannot need scrolling");
     }
@@ -4609,11 +4717,11 @@ mod tests {
         // The list is redrawn at whatever size the terminal now is, so an offset
         // computed for a taller window has to be reconsidered rather than kept.
         let mut app = app_with(0, &["video", "audio", "subtitles", "audio"]);
-        app.tracks.move_to(3, app.rows().len(), usize::MAX);
+        app.tracks.place(3, app.rows().len());
         app.follow_cursors(1, 0);
         assert_eq!(app.tracks.offset(), 3);
 
-        app.tracks.move_to(0, app.rows().len(), usize::MAX);
+        app.tracks.place(0, app.rows().len());
         app.follow_cursors(4, 0);
         assert_eq!(app.tracks.offset(), 0, "everything fits again");
     }
