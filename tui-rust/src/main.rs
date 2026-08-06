@@ -738,7 +738,13 @@ fn interactive(
                 // does not change what a key is about.
                 let scope = actions.first().map(|action| action.scope()).unwrap_or(app::Scope::Global);
 
-                ui::Hint { key: hint, label, available, scope }
+                ui::Hint {
+                    key: hint,
+                    label,
+                    available,
+                    scope,
+                    essential: actions.iter().any(|action| matches!(action, Action::Quit)),
+                }
             })
             .collect();
 

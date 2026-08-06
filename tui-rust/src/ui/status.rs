@@ -25,16 +25,23 @@ use super::{caret_window, display_width, elide_start, View};
 /// On a chapters row that is the difference between three bright entries and
 /// eleven with eight of them dim, which is a bar that has stopped being read.
 ///
-/// Contextual first, then global, so the two are not interleaved: the front of
-/// the bar is what you can do here and the back is what you can always do. Each
-/// group keeps the keymap's order, so `q` stays where it was.
+/// Global first, contextual last, and that order is the reason the split works
+/// at all. The global set is the same on every row, so anchoring it at the front
+/// means it never moves: `q` is where `q` was, and the eye learns the row once.
+/// The contextual set changes as the cursor does, and everything after a thing
+/// that comes and goes moves with it -- so it goes at the end, where there is
+/// nothing after it to shift.
+///
+/// Contextual-first was tried and is worse for exactly that reason: the stable
+/// keys were pushed around by the unstable ones, which is the opposite of what
+/// having two kinds is for. Each group keeps the keymap's order within itself.
 pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     use crate::app::Scope;
 
     hints
         .iter()
-        .filter(|hint| (hint.scope == Scope::Contextual) && hint.available)
-        .chain(hints.iter().filter(|hint| hint.scope == Scope::Global))
+        .filter(|hint| hint.scope == Scope::Global)
+        .chain(hints.iter().filter(|hint| (hint.scope == Scope::Contextual) && hint.available))
         .collect()
 }
 
@@ -81,13 +88,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     let shown = arranged(&view.hints);
 
-    let count = shown.len();
-    let quit_cost =
-        shown.last().map(|hint| hint.key.chars().count() + hint.label.chars().count() + 3).unwrap_or(0);
+    // Room kept for the hint that must survive, found rather than assumed to be
+    // last. It was `shown.last()`, which was quit only because the keymap
+    // happened to end with it -- putting the global keys first silently stopped
+    // reserving anything, and quit fell off a narrow terminal.
+    let quit_cost = shown
+        .iter()
+        .find(|hint| hint.essential)
+        .map(|hint| hint.key.chars().count() + hint.label.chars().count() + 3)
+        .unwrap_or(0);
 
-    for (index, entry) in shown.iter().enumerate() {
+    for entry in shown.iter() {
         let (hint, label, available) = (&entry.key, entry.label, entry.available);
-        let is_last = index + 1 == count;
         let cost = hint.chars().count() + label.chars().count() + 3;
         let last_row = lines.len() + 1 >= for_hints;
 
@@ -98,7 +110,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
         // Out of rows: drop what does not fit rather than truncating a hint
         // mid-word, and keep the room quit and the output were promised.
-        if !is_last && last_row && used + cost + quit_cost + output_cost > width {
+        if !entry.essential && last_row && used + cost + quit_cost + output_cost > width {
             continue;
         }
 
@@ -275,7 +287,7 @@ mod tests {
     use crate::ui::Hint;
 
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
-        Hint { key, label: "does", available, scope }
+        Hint { key, label: "does", available, scope, essential: key == "q" }
     }
 
     #[test]
@@ -289,7 +301,7 @@ mod tests {
 
         let shown: Vec<&str> = arranged(&hints).iter().map(|hint| hint.key).collect();
 
-        assert_eq!(shown, vec!["enter", "u", "q"], "the wrong ones survived");
+        assert_eq!(shown, vec!["u", "q", "enter"], "the wrong ones survived, or in the wrong order");
         assert!(!shown.contains(&"space"), "an unavailable contextual hint stayed");
         assert!(shown.contains(&"u"), "an unavailable global hint left");
     }
@@ -297,8 +309,9 @@ mod tests {
     #[test]
     fn the_two_kinds_are_not_interleaved() {
         // The keymap orders them by binding, which puts contextual and global
-        // keys next to each other. The bar's front is what you can do here; a
-        // list alternating between the two says neither.
+        // keys next to each other -- so a contextual key appearing shifts every
+        // global key after it. Sorting them apart, global first, is what keeps
+        // the stable half stable.
         let hints = vec![
             hint("g1", Scope::Global, true),
             hint("c1", Scope::Contextual, true),
@@ -307,7 +320,7 @@ mod tests {
         ];
 
         let shown: Vec<&str> = arranged(&hints).iter().map(|hint| hint.key).collect();
-        assert_eq!(shown, vec!["c1", "c2", "g1", "g2"]);
+        assert_eq!(shown, vec!["g1", "g2", "c1", "c2"]);
     }
 
     #[test]

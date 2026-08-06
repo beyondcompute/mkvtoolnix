@@ -247,6 +247,7 @@ fn render_view_full(
                 label: actions[0].label(),
                 available: true,
                 scope: actions[0].scope(),
+                essential: actions.iter().any(|action| matches!(action, crate::app::Action::Quit)),
             })
             .collect(),
     };
@@ -1350,11 +1351,24 @@ mod tests {
     }
 
     #[test]
-    fn the_status_bar_is_present_at_every_size() {
-        for (width, height) in [(80, 24), (120, 40), (60, 10), (200, 60)] {
+    fn the_way_out_survives_every_width() {
+        // "I cannot get out" is the one thing a terminal program must never be,
+        // so quit is the hint whose room is reserved before the others are laid
+        // out -- by asking which is essential rather than taking whichever
+        // happens to be last, which was quit only because the keymap ended with
+        // it until the bar was reordered.
+        //
+        // Tested as the requirement rather than as the mechanism: at any width,
+        // the bar says how to leave.
+        for (width, height) in [(44, 10), (60, 10), (80, 24), (120, 40), (200, 60)] {
             let text = render_to_text(&sample_state(), &Layout::default(), width, height);
-            assert!(text.contains("quit"), "no key hints at {width}x{height}:\n{text}");
+            assert!(text.contains("quit"), "no way out at {width}x{height}:\n{text}");
         }
+
+        // And it is not vacuous: at the narrowest of those, quit is nearly the
+        // only hint that fits, so the drop path is what this walks through.
+        let narrow = render_to_text(&sample_state(), &Layout::default(), 44, 10);
+        assert!(!narrow.contains("undo"), "44 columns fit more than expected; the drop path is untested");
     }
 
     #[test]

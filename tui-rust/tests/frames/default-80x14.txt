@@ -10,5 +10,5 @@
 ┌ Properties ──────────────────────────────────────────────────────────────────┐
 │Type       ▣ video                                                            ║
 └─────────────────────────────────────⌄⌄⌄⌄─────────────────────────────────────┘
- shift+K/J reorder  space copy  enter edit  a append  e encode  ctrl+u clear
- arrows move  tab cycle  i/t/p pane  q quit     → /media/archive/Show.S01E01.mkv
+ arrows move  tab cycle  i/t/p pane  u undo  U redo  o open  d output  m mux
+ q quit  shift+K/J reorder  a append            → /media/archive/Show.S01E01.mkv

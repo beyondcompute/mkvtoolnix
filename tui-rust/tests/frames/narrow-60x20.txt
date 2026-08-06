@@ -16,5 +16,5 @@
 │Source file  Show.S01E01.part1.mkv                        │
 │Resolution   1920x1080                                    │
 └──────────────────────────────────────────────────────────┘
- shift+K/J reorder  space copy  enter edit  a append
- e encode  u undo  q quit   → /media/archive/Show.S01E01.mkv
+ arrows move  tab cycle  i/t/p pane  u undo  U redo
+ o open  d output  q quit   → /media/archive/Show.S01E01.mkv
