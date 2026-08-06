@@ -611,7 +611,7 @@ impl Default for Layout {
             // Four rows of files plus the caption row and two borders.
             files_height: 5,
             editor_position: EditorPosition::Right,
-            editor_width: 30,
+            editor_width: 31,
             editor_height: 9,
             log_height: 0,
             borders: BorderStyle::Plain,
