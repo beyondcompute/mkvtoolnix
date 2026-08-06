@@ -228,6 +228,20 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
         "the new track is not beside the one it replaces"
     );
 
+    // Two undos put the ticks back where they were.
+    //
+    // `merge.addFiles` clears the undo stack, so the file itself cannot be
+    // taken back -- but the choice of which track goes into the output can, and
+    // that is the part worth changing your mind about. One `u` used to restore
+    // the original and leave the substitute ticked as well: both in the output.
+    for _ in 0..2 {
+        harness.act(Action::Undo);
+    }
+
+    assert!(harness.track(&original).copy, "undo did not put the original back");
+    assert!(!harness.track(&made).copy, "undo left the substitute ticked as well");
+    assert!(harness.track(&other).copy, "undo disturbed a track it had nothing to do with");
+
     let _ = std::fs::remove_dir_all(&scratch);
 }
 

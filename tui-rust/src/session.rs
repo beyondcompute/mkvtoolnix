@@ -283,12 +283,6 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
         return "re-encoded, but the new file holds no audio track".to_owned();
     };
 
-    // The original stops going into the output. It stays listed -- that is how
-    // you compare the two, and how you change your mind.
-    if let Err(error) = client.call("merge.setCopy", json!({ "track": job.track, "copy": false })) {
-        return format!("re-encoded and added, but the original is still ticked: {error}");
-    }
-
     // Then up the list until it sits under the track it replaces. One position
     // per call is all `merge.moveTracks` does, and `continues` folds the run
     // into one undo step -- the same bargain a drag strikes.
@@ -324,6 +318,42 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
 
     if let Ok(value) = client.call("merge.state", json!({})) {
         if let Ok(state) = serde_json::from_value::<State>(value) {
+            application.adopt(state);
+        }
+    }
+
+    // Last, and that ordering is the point.
+    //
+    // Three calls where one would do, so that undo lands somewhere useful.
+    //
+    // `merge.addFiles` clears the undo stack -- its records name objects that
+    // stop existing -- and it adds the new track already ticked. So the only
+    // recorded step used to be the original's unticking, and one `u` restored
+    // the original while leaving the substitute ticked as well: both in the
+    // output, which is the one arrangement nobody asked for.
+    //
+    // Unticking the substitute first makes its tick an edit rather than a
+    // default, so it becomes a step of its own. The order is what makes the
+    // second `u` land right:
+    //
+    //     untick substitute .. untick original .. tick substitute
+    //     u  -> substitute off, original off
+    //     u  -> substitute off, original on   <- where you started
+    //
+    // And after the reordering, not before: `merge.moveTracks` records a step
+    // too, so ticking first buried the interesting ones under a move and made
+    // it three presses. Undoing past the file's arrival is not available at any
+    // price, so two is as far back as this can go.
+    for (track, copy) in [(&made, false), (&job.track, false), (&made, true)] {
+        if let Err(error) = client.call("merge.setCopy", json!({ "track": track, "copy": copy })) {
+            return format!("re-encoded and added, but the ticks are wrong: {error}");
+        }
+    }
+
+    // After the ticks, not before them. The refetch used to sit at the end of
+    // the reordering, which was the last thing that happened; now it is not.
+    if let Ok(value) = client.call("merge.state", json!({})) {
+        if let Ok(state) = serde_json::from_value(value) {
             application.adopt(state);
         }
     }
