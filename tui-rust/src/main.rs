@@ -762,6 +762,7 @@ fn interactive(
             mode: application.mode(),
             progress: application.progress,
         encoding: application.encoding,
+            mux_pace: application.mux_pace,
             cell_takes_text: application.cell_takes_text(),
             dragging: pointer.is_dragging(),
             elapsed_ms: started_at.elapsed().as_millis(),

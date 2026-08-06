@@ -484,18 +484,40 @@ pub enum Encoding {
     Idle,
     /// Running. `None` means the length of the source is not known, so there is
     /// a bar but no fraction -- which is a thing to show, not a thing to hide.
-    Running(Option<u8>),
+    ///
+    /// The pace rides with it rather than sitting in a field beside it: a start
+    /// time that can exist while nothing is running is one that will eventually
+    /// be read while nothing is running.
+    Running { percent: Option<u8>, pace: crate::pace::Pace },
 }
 
 impl Encoding {
     pub fn running(self) -> bool {
-        matches!(self, Self::Running(_))
+        matches!(self, Self::Running { .. })
     }
 
     pub fn percent(self) -> Option<u8> {
         match self {
-            Self::Running(percent) => percent,
+            Self::Running { percent, .. } => percent,
             Self::Idle => None,
+        }
+    }
+
+    /// How much longer, when there is something honest to say.
+    pub fn remaining(self) -> Option<std::time::Duration> {
+        match self {
+            Self::Running { percent, pace } => pace.remaining(percent),
+            Self::Idle => None,
+        }
+    }
+
+    /// The same run, further along. Keeps the pace, which is the point: an
+    /// estimate needs to know when the run started, not when this message
+    /// arrived.
+    pub fn at(self, percent: Option<u8>) -> Self {
+        match self {
+            Self::Running { pace, .. } => Self::Running { percent, pace },
+            Self::Idle => Self::Running { percent, pace: crate::pace::Pace::started() },
         }
     }
 }
@@ -1105,6 +1127,8 @@ pub struct App {
     /// running -- the state answers that, so a lost notification is a stale
     /// number rather than a bar that never goes away.
     pub progress: Option<u8>,
+    /// When the running mux started, for its estimate. `None` when none is.
+    pub mux_pace: Option<crate::pace::Pace>,
     /// What the encoder is doing.
     ///
     /// Three states, not two. This was `Option<u8>`, which cannot say "running,
@@ -1202,6 +1226,7 @@ impl App {
             cell: None,
             mode: Mode::default(),
             progress: None,
+            mux_pace: None,
             encoding: Encoding::Idle,
             preferred: None,
             editable: Vec::new(),
@@ -3062,16 +3087,40 @@ mod encoding {
     }
 
     #[test]
+    fn a_run_keeps_its_pace_as_it_progresses() {
+        // The estimate needs to know when the *run* started, not when the last
+        // message arrived. Restarting the clock on every progress report would
+        // make every estimate the same wrong number: the time between two
+        // reports, divided by the whole remainder.
+        let started = Encoding::Idle.at(Some(5));
+        let later = started.at(Some(50));
+
+        let (Encoding::Running { pace: first, .. }, Encoding::Running { pace: second, .. }) = (started, later) else {
+            panic!("both should be running");
+        };
+
+        assert_eq!(first, second, "the clock restarted mid-run");
+
+        // And a finished run that starts again gets a new one, or the second
+        // encode would be estimated from the first one's start.
+        let (Encoding::Running { pace: fresh, .. }, _) = (Encoding::Idle.at(Some(5)), ()) else {
+            panic!("should be running");
+        };
+        assert_ne!(fresh.elapsed_ms(), u128::MAX, "a new run has its own clock");
+    }
+
+    #[test]
     fn a_running_encode_with_no_percentage_is_still_running() {
         // `Option<u8>` could not say "running, and nobody knows how far", so an
         // encode whose duration ffmpeg had not reported rendered as one that
         // was not happening: no bar at all, on a working process.
-        assert!(Encoding::Running(None).running(), "a bar with no number is still a bar");
-        assert_eq!(Encoding::Running(None).percent(), None);
+        let unknown = Encoding::Idle.at(None);
+        assert!(unknown.running(), "a bar with no number is still a bar");
+        assert_eq!(unknown.percent(), None);
         assert!(!Encoding::Idle.running());
 
         // And the key that stops one is live in both.
-        for state in [Encoding::Running(None), Encoding::Running(Some(40))] {
+        for state in [Encoding::Idle.at(None), Encoding::Idle.at(Some(40))] {
             let mut app = at_audio(ffmpeg());
             app.encoding = state;
             assert_eq!(app.effect_of(Action::Encode), Effect::Ask(Request::AbortEncode), "{state:?}");

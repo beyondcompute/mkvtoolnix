@@ -171,15 +171,33 @@ fn progress_row(view: &View, width: u16) -> Line<'static> {
     let percent = view.progress.unwrap_or(0).min(100);
     let label = format!(" muxing {percent:>3}%  ");
 
-    let room = (width as usize).saturating_sub(label.chars().count() + 14);
+    let left = view.mux_pace.and_then(|pace| pace.remaining(view.progress));
+    let estimate = written_estimate(left);
+
+    // The bar gives up the room rather than the estimate being squeezed in
+    // after it: a bar is a shape and reads at any width, where a time that has
+    // been elided is a time you cannot use.
+    let room = (width as usize).saturating_sub(label.chars().count() + 14 + estimate.chars().count());
     let filled = room * percent as usize / 100;
 
     Line::from(vec![
         Span::styled(label, view.theme.heading()),
         Span::styled(" ".repeat(filled), Style::default().bg(view.theme.accent)),
         Span::styled(" ".repeat(room.saturating_sub(filled)), view.theme.editable_background()),
+        Span::styled(estimate, view.theme.dim()),
         Span::styled("  m stops", view.theme.dim()),
     ])
+}
+
+/// The estimate as it is written beside a bar, or nothing at all.
+///
+/// Empty rather than a placeholder when there is no estimate: a bar with a gap
+/// where a time will appear is a bar that looks broken until it does.
+fn written_estimate(left: Option<std::time::Duration>) -> String {
+    match left {
+        Some(left) => format!("  {} left", crate::pace::written(left)),
+        None => String::new(),
+    }
 }
 
 /// The encoder's progress, told apart from the mux's on sight.
@@ -202,7 +220,8 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
         None => " encoding       ".to_owned(),
     };
 
-    let room = (width as usize).saturating_sub(label.chars().count() + 14);
+    let estimate = written_estimate(view.encoding.remaining());
+    let room = (width as usize).saturating_sub(label.chars().count() + 14 + estimate.chars().count());
 
     let bar = match percent {
         Some(percent) => {
@@ -235,6 +254,7 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
     let mut spans =
         vec![Span::styled(label, Style::default().fg(view.theme.destination).add_modifier(Modifier::BOLD))];
     spans.extend(bar);
+    spans.push(Span::styled(estimate, view.theme.dim()));
     spans.push(Span::styled("  e stops", view.theme.dim()));
 
     Line::from(spans)

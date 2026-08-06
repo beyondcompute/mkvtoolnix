@@ -351,7 +351,7 @@ pub fn drain_encoder(client: &mut Client, encoder: &mut Option<Client>, applicat
             // happening.
             "encode.progress" => {
                 application.encoding =
-                    app::Encoding::Running(note.params["percent"].as_i64().map(|percent| percent.clamp(0, 100) as u8));
+                    application.encoding.at(note.params["percent"].as_i64().map(|percent| percent.clamp(0, 100) as u8));
             }
 
             "encode.finished" => {
@@ -390,6 +390,7 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
             "merge.measured" => refresh = true,
 
             "merge.finished" => {
+                application.mux_pace = None;
                 refresh = true;
                 application.progress = None;
                 application.message = Some(match note.params["status"].as_str().unwrap_or("failed") {
@@ -414,6 +415,10 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
             // running, and this only says how far it has got.
             "merge.progress" => {
                 application.progress = note.params["percent"].as_i64().map(|percent| percent as u8);
+                // Started when the first report arrives rather than when the
+                // run was asked for: the gap between the two is mkvmerge
+                // opening files, which is not part of what is being estimated.
+                application.mux_pace.get_or_insert_with(crate::pace::Pace::started);
                 refresh = true;
             }
 

@@ -224,6 +224,7 @@ fn render_view_full(
         mode,
         progress: None,
         encoding: crate::app::Encoding::Idle,
+        mux_pace: None,
         cell_takes_text: mode.choosing().is_some() || cell == Some(crate::layout::Column::Language),
         dragging,
         elapsed_ms: 0,

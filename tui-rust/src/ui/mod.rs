@@ -83,6 +83,8 @@ pub struct View<'a> {
     /// are separate, and one number for both would show the mux's percentage
     /// under the encoder's label the moment they overlapped.
     pub encoding: crate::app::Encoding,
+    /// When the running mux started, for the estimate beside its bar.
+    pub mux_pace: Option<crate::pace::Pace>,
     /// Whether the cell under the cursor would take a letter as text. From the
     /// application: the renderer says what is true, it does not work out what is.
     pub cell_takes_text: bool,

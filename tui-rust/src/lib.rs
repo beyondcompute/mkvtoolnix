@@ -14,6 +14,7 @@ pub mod keys;
 pub mod layout;
 pub mod model;
 pub mod mouse;
+pub mod pace;
 pub mod paths;
 pub mod preview;
 pub mod session;
