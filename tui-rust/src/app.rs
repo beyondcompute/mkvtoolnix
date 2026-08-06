@@ -337,6 +337,10 @@ pub struct Opening {
     matches: Vec<crate::paths::Entry>,
     at: usize,
     what: Opens,
+    /// Which extensions the core reads, carried by the field rather than passed to
+    /// every listing: the field is the thing that lists, and a set threaded through
+    /// four call sites is four chances to pass the wrong one.
+    media: std::collections::HashSet<String>,
 }
 
 impl Opening {
@@ -393,7 +397,7 @@ impl Opening {
     }
 
     fn relist(&mut self) {
-        self.matches = crate::paths::matching(&self.query, 200);
+        self.matches = crate::paths::matching(&self.query, 200, &self.media);
         self.at = 0;
     }
 
@@ -1216,6 +1220,11 @@ pub struct App {
     pub message: Option<String>,
     pub running: bool,
     /// What came of looking for an encoder, asked once at startup.
+    /// Which extensions this core reads, asked once at startup.
+    ///
+    /// Empty when it could not be asked, which the dialog reads as "say nothing
+    /// about any of them" -- see `paths::matching`.
+    media: std::collections::HashSet<String>,
     /// Where the open field last pointed, so a second `o` starts where the first
     /// one left off.
     ///
@@ -1290,8 +1299,14 @@ impl App {
             encoders: Encoders::default(),
             pending_encode: None,
             encoded_from: std::collections::HashMap::new(),
+            media: std::collections::HashSet::new(),
             opened_in: None,
         }
+    }
+
+    /// Tells the application what the core reads, once, at startup.
+    pub fn knows_media(&mut self, media: std::collections::HashSet<String>) {
+        self.media = media;
     }
 
     pub fn focus(&self) -> Focus {
@@ -2427,7 +2442,7 @@ impl App {
             })
             .unwrap_or_default();
 
-        let mut field = Opening { query, matches: Vec::new(), at: 0, what };
+        let mut field = Opening { query, matches: Vec::new(), at: 0, what, media: self.media.clone() };
         field.relist();
 
         self.mode = Mode::Opening(field);

@@ -151,12 +151,19 @@ fn body(field: &Opening, view: &View, width: u16, most: usize) -> Vec<Line<'stat
     for (offset, entry) in field.matches().iter().enumerate().skip(from).take(most) {
         let chosen = offset == field.at();
 
-        let style = match (chosen, entry.directory) {
+        let style = match (chosen, entry.directory || !entry.media) {
             // The theme's own "this is what enter would take", shared with the
             // language field so the two pickers mark their answer alike.
             (true, _) => view.theme.text_entry(),
-            // Directories are the ones you pass through rather than pick, so
-            // they are quieter than the files they lead to.
+            // Quieter: a directory is passed through rather than picked, and a
+            // file the core does not read is not what you came for. One grey for
+            // both, and no colour of its own -- the box should not become a
+            // paintbox, and a directory is told from a text file by its slash
+            // rather than by its shade.
+            //
+            // Dimmed, never hidden, and never filtered: what a front-end thinks
+            // mkvmerge reads is a hint, and the core is what refuses. A file
+            // wrongly dimmed still opens by being typed or chosen.
             (false, true) => view.theme.dim(),
             (false, false) => Style::default().fg(view.theme.text),
         };

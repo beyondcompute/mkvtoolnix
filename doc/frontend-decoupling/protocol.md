@@ -140,10 +140,22 @@ draws its spinner from the state rather than remembering what `started` said.
 | method | answers |
 |---|---|
 | `prefs.languages {query, limit?}` | `languages` — `[{tag, name, common}]` |
+| `prefs.fileTypes` | `types` — `[{title, extensions}]`, what this build can read |
 
 Searched rather than listed: there are 8,783 of them. An empty query is the
 shortlist. Each tag is round-tripped through `language_c`, so what is offered is
 what would be stored.
+
+`prefs.fileTypes` is mkvmerge's own table of what it reads -- the same one the Qt
+GUI builds its file dialog filters from -- and it is answered here because it is a
+fact about *this build*: one without libFLAC reads no FLAC, so a list kept by a
+front-end would be right for one binary at best. Extensions are bare and lower
+case: `mkv`, not `*.mkv`. A front-end matching a file name does that comparison
+itself, and the glob is a Qt convention rather than a fact.
+
+Note what is *not* in it: `.mtxcfg`, which is a configuration rather than a source
+file, and image formats, which are attachments. A front-end that opens either adds
+them itself.
 
 ## Jobs
 

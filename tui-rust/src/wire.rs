@@ -227,6 +227,30 @@ pub struct Vocabulary {
     pub languages: Vec<Language>,
 }
 
+/// What this build of mkvmerge can read, asked once.
+///
+/// The core's answer rather than a list kept here: which extensions are media is
+/// a fact about mkvmerge, it changes with the build -- one without libFLAC reads no
+/// FLAC -- and a copy on this side would be right for one binary at best.
+#[derive(Serialize)]
+pub struct FileTypes {}
+
+#[derive(Debug, Deserialize)]
+pub struct SupportedTypes {
+    pub types: Vec<FileType>,
+}
+
+/// One kind of file, named and with the extensions that mean it.
+#[derive(Debug, Deserialize)]
+pub struct FileType {
+    /// mkvmerge's own name for it, for a picker that ever groups by type. Unread
+    /// today, and declared because the protocol has it.
+    #[allow(dead_code)]
+    pub title: String,
+    /// Bare and lower case -- `mkv`, not `*.mkv`.
+    pub extensions: Vec<String>,
+}
+
 // ---------------------------------------------------------------------------
 // The encoder sidecar
 // ---------------------------------------------------------------------------
@@ -375,6 +399,7 @@ methods! {
     Redo            => "merge.redo",         State;
     SetTrack        => "merge.setTrack",     Edited;
     Languages<'_>   => "prefs.languages",    Vocabulary;
+    FileTypes       => "prefs.fileTypes",    SupportedTypes;
 
     // Answered with something this front-end does not read. `setCopy` reports the
     // *effective* value, which it then re-reads the state for anyway -- and note

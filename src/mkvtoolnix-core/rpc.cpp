@@ -18,6 +18,7 @@
 #include <string>
 
 #include "common/at_scope_exit.h"
+#include "common/file_types.h"
 #include "common/kax_info.h"
 #include "common/qt.h"
 #include "common/version.h"
@@ -923,6 +924,40 @@ Server::dispatch(QString const &method,
     // The stored value, which is not always the one sent: a language is
     // normalised, and an enum comes back as its canonical name.
     result[Q("value")] = *applied;
+    return DispatchResult::ok(result);
+  }
+
+  if (method == Q("prefs.fileTypes")) {
+    // What this build can read, as mkvmerge's own table of it -- the same table
+    // the Qt GUI builds its file dialog's filters from (Util::FileTypeFilter).
+    //
+    // Asked for rather than assumed on the other side, and that is the whole
+    // point of answering it here: which extensions are media is a fact about
+    // mkvmerge, and a front-end keeping its own list of them would be keeping a
+    // second copy of something only this side can be right about. It changes with
+    // the build -- a version without libFLAC reads no FLAC -- so even a correct
+    // list would be correct only for one binary.
+    //
+    // Bare extensions, lower case, as the table stores them: `mkv`, not `*.mkv`
+    // and not `.mkv`. A front-end matching a file name does that comparison
+    // itself, and the glob is a Qt dialog's convention rather than a fact.
+    QJsonArray types;
+
+    for (auto const &type : mtx::file_type_t::get_supported()) {
+      QJsonArray extensions;
+      for (auto const &extension : Q(type.extensions).split(QChar{' '}, Qt::SkipEmptyParts))
+        extensions << extension;
+
+      if (extensions.isEmpty())
+        continue;
+
+      QJsonObject described;
+      described[Q("title")]      = Q(type.title);
+      described[Q("extensions")] = extensions;
+      types << described;
+    }
+
+    result[Q("types")] = types;
     return DispatchResult::ok(result);
   }
 

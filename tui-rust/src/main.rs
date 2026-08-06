@@ -627,6 +627,10 @@ fn interactive(
 
     application.learn_encoders(encoders);
 
+    // Asked once, here rather than per keystroke: it is a fact about the build, and
+    // the open box would otherwise spend a round trip to dim a file name.
+    application.knows_media(session::media_extensions(&mut client));
+
     let mut pointer = mouse::Pointer::default();
     // One clock for everything that animates, so two spinners turn together.
     let started_at = std::time::Instant::now();

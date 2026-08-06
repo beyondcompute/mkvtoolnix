@@ -1114,6 +1114,33 @@ scenario "each method reads the parameters it is documented to take" do |_c, _tm
   end
 end
 
+scenario "what this build reads is answered rather than assumed" do |c, _tmp_dir|
+  # A front-end dims what mkvmerge cannot read, and the list has to come from here:
+  # it is a fact about this binary. A build without libFLAC reads no FLAC, so a copy
+  # kept on the other side would be right for one build at best -- the same argument
+  # as the language vocabulary above.
+  types = c.result("prefs.fileTypes")["types"]
+
+  expect(types.size > 20, "expected mkvmerge's whole table, got #{types.size} entries")
+  expect(types.all? { |kind| kind["title"].to_s != "" }, "a type with no title: #{types.inspect}")
+
+  extensions = types.flat_map { |kind| kind["extensions"] }
+  expect(extensions.all? { |extension| extension == extension.downcase },
+         "extensions should be lower case: #{extensions.reject { |e| e == e.downcase }.inspect}")
+  expect(extensions.none? { |extension| extension.include?("*") || extension.start_with?(".") },
+         "extensions should be bare, not globs: #{extensions.select { |e| e.include?('*') || e.start_with?('.') }.inspect}")
+
+  %w{mkv mka mp4 srt flac ac3 dts}.each do |wanted|
+    expect(extensions.include?(wanted), "#{wanted} is missing from the table")
+  end
+
+  # And what is deliberately absent, because a front-end adds these itself: a
+  # configuration is not a source file, and an image is an attachment.
+  %w{mtxcfg txt}.each do |absent|
+    expect(!extensions.include?(absent), "#{absent} should not be a media type")
+  end
+end
+
 scenario "the language vocabulary is searched, not shipped" do |c, _tmp_dir|
   # 8,783 of them: half a megabyte of JSON at startup to serve the session that
   # opens a picker. So the query goes down and a page comes back.

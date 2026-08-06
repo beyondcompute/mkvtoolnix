@@ -237,6 +237,26 @@ pub fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language
     Some(client.ask(wire::Languages { query, limit: 40 }).ok()?.languages)
 }
 
+/// Which extensions this core calls media, flattened and lower case.
+///
+/// Asked once and cached by the caller, like the language vocabulary and the
+/// encoder list: it is a fact about the build, and a round trip per keystroke to
+/// dim a file name is not worth the freshness.
+///
+/// Empty when the core cannot be asked -- an older one without the method. The
+/// dialog reads an empty set as "say nothing about any of them", because dimming
+/// on ignorance would mislabel every file in the directory.
+pub fn media_extensions(client: &mut Client) -> std::collections::HashSet<String> {
+    let Ok(supported) = client.ask(wire::FileTypes {}) else { return std::collections::HashSet::new() };
+
+    supported
+        .types
+        .into_iter()
+        .flat_map(|kind| kind.extensions)
+        .map(|extension| extension.to_lowercase())
+        .collect()
+}
+
 /// Puts a finished encode where it belongs, and reports what happened.
 ///
 /// Four calls, each one that already exists, in the order `transcoding.md`

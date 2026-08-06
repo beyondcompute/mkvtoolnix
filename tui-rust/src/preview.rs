@@ -1267,6 +1267,14 @@ mod tests {
     /// It touches the filesystem because the box does: what it lists is what is
     /// there, which is also why it had no picture until it grew a bug.
     fn opened_over(directory: &std::path::Path) -> (State, crate::app::Opening) {
+        opened_knowing(directory, std::collections::HashSet::new())
+    }
+
+    /// The same, with the core's answer about what it reads.
+    fn opened_knowing(
+        directory: &std::path::Path,
+        media: std::collections::HashSet<String>,
+    ) -> (State, crate::app::Opening) {
         for name in [
             "A.mkv",
             "B.mka",
@@ -1285,6 +1293,7 @@ mod tests {
         .expect("the fixture should parse");
 
         let mut application = crate::app::App::new(state.clone());
+        application.knows_media(media);
         application.act(crate::app::Action::Open);
         let field = application.mode().opening().expect("the field should be open").clone();
 
@@ -1335,6 +1344,44 @@ mod tests {
                 "{what}: something sits between the keys and the frame:\n{below}"
             );
         }
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn what_the_core_cannot_read_is_quieter_but_still_there() {
+        // One grey for both a directory and a file the core does not read, and no
+        // colour of its own: the box should not become a paintbox, and a directory
+        // is told from a text file by its slash rather than by its shade.
+        let directory = std::env::temp_dir().join(format!("mtx-open-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        for name in ["Show.mkv", "notes.txt"] {
+            std::fs::write(directory.join(name), []).expect("a fixture file");
+        }
+
+        let theme = Theme::dark();
+        let media: std::collections::HashSet<String> = ["mkv"].iter().map(|e| e.to_string()).collect();
+        let (state, field) = opened_knowing(&directory, media);
+        let buffer = render_opening(&state, &Layout::default(), 80, 24, &field);
+        let text = characters(&buffer);
+
+        let colour_of = |needle: &str| -> Option<ratatui::style::Color> {
+            let row = text.iter().position(|line| line.contains(needle)).expect("the entry");
+            let at = column_of(&text[row], needle).expect("its name") as u16;
+
+            buffer[(at, row as u16)].style().fg
+        };
+
+        // The highlighted entry wears the picker's own "this is what enter takes",
+        // so the comparison is between the two that are not chosen. Directories sort
+        // first and the field opens on the first entry, so neither of these is it.
+        assert_eq!(colour_of("Show.mkv"), Some(theme.text), "a file the core reads should be at full strength");
+        assert_eq!(colour_of("notes.txt"), theme.dim().fg, "a file it cannot read should be dimmed");
+        assert_ne!(colour_of("notes.txt"), colour_of("Show.mkv"), "the two read alike");
+
+        // Dimmed, not hidden: the mark is a hint and the core is what refuses.
+        assert!(text.iter().any(|line| line.contains("notes.txt")), "it was filtered out rather than dimmed");
 
         let _ = std::fs::remove_dir_all(&directory);
     }
