@@ -76,11 +76,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     // The output shares the last row rather than owning it. Owning it cost the
     // hints half their space -- four of them fell off at a hundred columns --
-    // and a bar is for both. Its width is reserved before the hints are laid
-    // out, so it is never the thing that gets dropped.
+    // and a bar is for both. Room for it is reserved before the hints are laid
+    // out, so the hints are what yields.
+    //
+    // It asks for the whole path, so that a hint is what shortens and not the
+    // name. What it *gets* is settled afterwards, against the room actually
+    // left: reserving alone made the block all-or-nothing, and a release name at
+    // eighty columns cost more than was left, so the destination vanished from
+    // the bar entirely -- the opposite of what reserving anything was for. Now it
+    // shortens instead, from the front, and only stops being shown when what is
+    // left could not hold a recognisable tail of it.
     let editing = view.mode.entering_what(crate::app::Editing::Destination);
-    let output = destination_row(view, area.width);
-    let output_cost = if editing.is_some() { width } else { output.spans.iter().map(|span| display_width(&span.content)).sum() };
+    let estimate = projected(view);
+    let output_cost = if editing.is_some() { width } else { wanted_room(view, estimate.as_deref()) };
 
     let for_hints = rows;
     let mut row: Vec<Span> = vec![Span::raw(" ")];
@@ -101,12 +109,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     for entry in shown.iter() {
         let (hint, label, available) = (&entry.key, entry.label, entry.available);
         let cost = hint.chars().count() + label.chars().count() + 3;
-        let last_row = lines.len() + 1 >= for_hints;
 
-        if used + cost > width && !last_row {
+        if used + cost > width && lines.len() + 1 < for_hints {
             lines.push(Line::from(std::mem::replace(&mut row, vec![Span::raw(" ")])));
             used = 1;
         }
+
+        // Asked after the wrap, not before it. Before, a hint that started the
+        // last row was tested against the row it was leaving, so the first hint
+        // of the last row was let in without answering to the reservation -- and
+        // it is exactly the hint that then takes the output's room.
+        let last_row = lines.len() + 1 >= for_hints;
 
         // Out of rows: drop what does not fit rather than truncating a hint
         // mid-word, and keep the room quit and the output were promised.
@@ -151,11 +164,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     if let Some(last) = lines.last_mut() {
         let used: usize = last.spans.iter().map(|span| display_width(&span.content)).sum();
 
-        if editing.is_some() {
-            *last = output;
-        } else if !output.spans.is_empty() && used + output_cost <= width {
-            last.spans.push(Span::raw(" ".repeat(width - used - output_cost)));
-            last.spans.extend(output.spans);
+        if let Some(prompt) = editing {
+            *last = destination_prompt(view, prompt, area.width);
+        } else {
+            let output = output_block(view, estimate, width.saturating_sub(used));
+            let cost: usize = output.iter().map(|span| display_width(&span.content)).sum();
+
+            if cost > 0 {
+                last.spans.push(Span::raw(" ".repeat(width - used - cost)));
+                last.spans.extend(output);
+            }
         }
     }
 
@@ -260,34 +278,108 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
     Line::from(spans)
 }
 
-/// The output path, and the caret when it is being edited.
+/// The least a destination is worth showing at all: the arrow, and enough of the
+/// name to recognise it by.
 ///
-/// Whole, and elided at the *start* when it does not fit: two outputs in one
-/// session differ at the end far more often than at the beginning.
-fn destination_row(view: &View, width: u16) -> Line<'static> {
-    let editing = view.mode.entering_what(crate::app::Editing::Destination);
+/// Below this the row is better off without it. An arrow pointing at "…v" says
+/// only that there is an output somewhere, which the destination key already
+/// says, and it would be bought with a hint.
+const LEAST_PATH: usize = 12;
 
-    let Some(prompt) = editing else {
-        let destination = &view.state.global.destination;
-        if destination.is_empty() {
-            return Line::from(Span::raw(""));
-        }
+/// What the output would take if nothing were in its way, which is what the
+/// hints are asked to leave clear.
+fn wanted_room(view: &View, estimate: Option<&str>) -> usize {
+    let destination = &view.state.global.destination;
+    if destination.is_empty() {
+        return 0;
+    }
 
-        return Line::from(vec![
-            // An arrow rather than the word. It points at the file that is
-            // about to be written, which is all the word was saying, and it
-            // buys back six columns on the row that runs out of them first.
-            Span::styled(" \u{2192} ", view.theme.dim()),
-            // Its own hue, not the frame's: this is what you check before
-            // pressing the key that writes a file, and sharing a colour with
-            // "which pane am I in" made it read as more of that.
-            Span::styled(
-                elide_start(destination, (width as usize).saturating_sub(4)),
-                Style::default().fg(view.theme.destination),
-            ),
-        ]);
+    3 + display_width(destination) + estimate.map_or(0, display_width)
+}
+
+/// The destination, and how big it is going to be, fitted to the room left.
+///
+/// The two are read in one glance -- what is being written, and how big it will
+/// be -- so they are laid out together, and they give way in the order they are
+/// wanted in. The path is never dropped while there is room for a tail of it; the
+/// estimate is dropped whole rather than shortened, since a cut number is not a
+/// number.
+///
+/// Empty when there is no destination to point at, or when what is left of the
+/// row could not hold the least of one.
+fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<'static>> {
+    let destination = &view.state.global.destination;
+    if destination.is_empty() {
+        return Vec::new();
+    }
+
+    let estimate = estimate.filter(|text| room >= 3 + LEAST_PATH + display_width(text));
+    let for_path = room.saturating_sub(3 + estimate.as_ref().map_or(0, |text| display_width(text)));
+
+    if for_path < LEAST_PATH {
+        return Vec::new();
+    }
+
+    let mut spans = vec![
+        // An arrow rather than the word. It points at the file that is about to
+        // be written, which is all the word was saying, and it buys back six
+        // columns on the row that runs out of them first.
+        Span::styled(" \u{2192} ", view.theme.dim()),
+        // Its own hue, not the frame's: this is what you check before pressing
+        // the key that writes a file, and sharing a colour with "which pane am I
+        // in" made it read as more of that.
+        Span::styled(elide_start(destination, for_path), Style::default().fg(view.theme.destination)),
+    ];
+
+    // Grey, where the path is coloured. They are not the same kind of fact: the
+    // path is a decision, and this is a note about it.
+    if let Some(estimate) = estimate {
+        spans.push(Span::styled(estimate, view.theme.dim()));
+    }
+
+    spans
+}
+
+/// How big the output is going to be, or nothing when the state cannot say.
+///
+/// Two marks, one distinction, and it is the only thing this row can get badly
+/// wrong. `~` is every stream that goes in, counted, so it is short only by what
+/// writing a container costs -- 0.24% on a real file. `≥` says a stream that goes
+/// in does not report a size, and an unmeasured video track is most of a file, so
+/// the number is a floor and nothing more.
+///
+/// A mark rather than a shade or a word, because it has to survive being glanced
+/// at: this is read in the same moment as the path, right before the key that
+/// writes the file.
+fn projected(view: &View) -> Option<String> {
+    use crate::model::Projection;
+
+    let (mark, bytes) = match view.state.projection() {
+        Projection::Unknown => return None,
+        Projection::Whole { bytes } => ("~", bytes),
+        Projection::Floor { bytes, .. } => ("\u{2265}", bytes),
     };
 
+    // Splitting makes the sum a total over the parts rather than the size of the
+    // file named beside it: mkvmerge writes `<base>-001.<suffix>` and as many
+    // more as it needs, so without the word the number would read as the size of
+    // a file that is never written.
+    let across = if view.state.global.splitting { " total" } else { "" };
+
+    // Tight, where a size in the table or the pane keeps its space. This one is
+    // read as a single token at the end of a row of words -- mark, number, unit --
+    // and the space let the unit read as the next word along.
+    let size = crate::model::human_bytes(bytes.get()).replace(' ', "");
+
+    Some(format!("  {mark}{size}{across}"))
+}
+
+/// The output path being typed, with the caret in it.
+///
+/// The row is its own while this is open -- it takes the width, and the estimate
+/// goes with the path it is an estimate of: the number belongs to the destination
+/// that is set, and half a typed path is not one.
+fn destination_prompt(view: &View, prompt: &crate::app::Prompt, width: u16) -> Line<'static> {
     let room = (width as usize).saturating_sub(10);
     let (before, under, after, padding) = caret_window(prompt.value(), prompt.caret(), room);
 
@@ -305,6 +397,97 @@ mod tests {
     use super::*;
     use crate::app::Scope;
     use crate::ui::Hint;
+
+    /// A state with a destination and the given streams, `(copy, size)`.
+    fn bound_for(destination: &str, splitting: bool, streams: &[(bool, Option<u64>)]) -> crate::model::State {
+        let tracks: Vec<String> = streams
+            .iter()
+            .enumerate()
+            .map(|(index, (copy, size))| {
+                let properties = match size {
+                    Some(bytes) => format!(r#"{{"tag_number_of_bytes":"{bytes}"}}"#),
+                    None => "{}".to_owned(),
+                };
+                format!(r#"{{"id":"t{index}","type":"audio","copy":{copy},"properties":{properties}}}"#)
+            })
+            .collect();
+
+        serde_json::from_str(&format!(
+            r#"{{"global":{{"destination":"{destination}","splitting":{splitting}}},
+                 "files":[],"tracks":[{}]}}"#,
+            tracks.join(",")
+        ))
+        .expect("the fixture should deserialise")
+    }
+
+    /// The bar as it is drawn, which is where the estimate has to be read.
+    fn bar(state: &crate::model::State, width: u16) -> String {
+        let text = crate::preview::render_to_text(state, &crate::layout::Layout::default(), width, 14);
+        text.lines().last().expect("a frame has a last row").to_owned()
+    }
+
+    #[test]
+    fn a_complete_sum_and_a_floor_are_told_apart_by_the_glyph() {
+        let whole = bar(&bound_for("/media/out.mkv", false, &[(true, Some(1_000_000_000)), (true, Some(100_000_000))]), 100);
+        assert!(whole.ends_with("~1.02GB"), "not the whole-sum mark and total:\n{whole}");
+
+        // The same bytes, with a track that reports none beside them. The number
+        // is the same and what it means is not.
+        let floor = bar(&bound_for("/media/out.mkv", false, &[(true, Some(1_000_000_000)), (true, Some(100_000_000)), (true, None)]), 100);
+        assert!(floor.ends_with("\u{2265}1.02GB"), "not a floor:\n{floor}");
+    }
+
+    #[test]
+    fn nothing_to_say_is_said_by_saying_nothing() {
+        let bar = bar(&bound_for("/media/out.mkv", false, &[(true, None), (false, Some(500_000_000))]), 100);
+
+        assert!(bar.contains("/media/out.mkv"), "the destination went with it:\n{bar}");
+        assert!(!bar.contains('~') && !bar.contains('\u{2265}'), "an estimate of nothing:\n{bar}");
+        assert!(!bar.contains("0B"), "a sum of zero rendered as a real, empty file:\n{bar}");
+    }
+
+    #[test]
+    fn splitting_makes_the_number_a_total_rather_than_a_file_size() {
+        // mkvmerge writes `<base>-001.mkv` and as many more as it needs, so the
+        // sum is not the size of the path it sits beside.
+        let bar = bar(&bound_for("/media/out.mkv", true, &[(true, Some(2_000_000_000))]), 100);
+        assert!(bar.ends_with("~1.86GB total"), "the parts are unaccounted for:\n{bar}");
+    }
+
+    #[test]
+    fn the_path_gives_up_room_to_the_estimate_rather_than_overwriting_it() {
+        // Both are wanted and one has to shorten. The path is the one that can:
+        // a name cut at the front is still recognisable, where "1.0" is not a
+        // size. The reserved room is for the pair, so the hints shorten first
+        // and neither of these is dropped.
+        let bar = bar(
+            &bound_for("/media/archive/a-release-name-that-runs-well-past-the-fold.mkv", false, &[(true, Some(1_000_000_000))]),
+            70,
+        );
+
+        assert!(bar.ends_with("~954MB"), "the estimate was cut short:\n{bar}");
+        assert!(bar.contains('\u{2026}'), "nothing was elided, so this is no longer the case being tested:\n{bar}");
+        assert!(bar.contains(".mkv"), "the end of the name, which is what tells two outputs apart:\n{bar}");
+        assert!(bar.contains("q quit"), "the one hint that has to survive did not:\n{bar}");
+    }
+
+    #[test]
+    fn a_release_name_still_reaches_the_bar_at_eighty_columns() {
+        // What reserving the room for the whole block used to do instead: cost
+        // more than the row had left, so the destination was dropped rather than
+        // shortened -- at the widths where a release name and a hint bar are
+        // both present, which is every one of them. Found by adding the estimate,
+        // which made the same arithmetic fail at a width where it had not.
+        for width in [70, 80, 100, 120] {
+            let bar = bar(
+                &bound_for("/media/archive/Show.S01E01.2160p.WEB-DL.DDP5.1.HDR.x265.mkv", false, &[(true, Some(4_000_000_000))]),
+                width,
+            );
+
+            assert!(bar.contains(".mkv"), "no destination at all at {width} columns:\n{bar}");
+            assert!(bar.ends_with("~3.73GB"), "no estimate at {width} columns:\n{bar}");
+        }
+    }
 
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
         Hint { key, label: "does", available, scope, essential: key == "q" }

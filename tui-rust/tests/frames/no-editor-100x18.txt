@@ -15,4 +15,4 @@
 │⋮ ✓  ¶ subs     SubRip/SRT      ┃ F┃ de                           Forced                          │
 └───────────────────────────────────────────────⌄⌄⌄⌄───────────────────────────────────────────────┘
  arrows move  tab cycle  i/t/p pane  u undo  U redo  o open  d output  m mux  q quit
- shift+K/J reorder  space copy  enter edit  a append                → /media/archive/Show.S01E01.mkv
+ shift+K/J reorder  space copy  enter edit                  → /media/archive/Show.S01E01.mkv  ≥480MB

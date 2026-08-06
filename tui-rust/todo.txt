@@ -109,12 +109,12 @@ next step if it is ever felt to be slow again. Do not re-derive any of that here
 ASKED FOR, NOT BUILT YET
 ------------------------
 
-[ ] Editing. `merge.setTrack` is built and takes a list of tracks so the core
-    does the per-track type filtering; nothing calls it. The plan's core
-    deliverable, and the reason the TUI exists -- until it lands the app can show
-    a language and not change one.
+[x] Editing. Built as decided: a cell cursor, and editing in place where the
+    value fits. `merge.setTrack` is what every edit goes through, and what it
+    declines it reports.
 
-    Decided: a cell cursor, and editing in place where the value fits.
+    The keys and the editors below are what is on screen now; the notes are kept
+    because they say why each one is where it is.
 
     The core already says what each property needs -- track_props.cpp gives
     every one a PropKind and merge.trackSchema hands it over:
@@ -157,37 +157,57 @@ ASKED FOR, NOT BUILT YET
     evidence the pair wants to be a type rather than a second `usize` beside the
     first.
 
-[ ] Muxing. `merge.run` streams progress and the client handles interleaved
-    notifications; the TUI never calls it, so the app cannot produce a file.
-
-[ ] Abort during a mux. Unlike measuring, this is not simply a thread: there is a
-    child process to kill, a configuration that mutates underneath it, and
-    cancel-safety to get right. Measuring was easy *because* it is read-only.
+[x] Muxing, and stopping one. Written up under ELSEWHERE, with the core side of
+    it.
 
 [ ] Multi-select. `App::selected` returns one track. `merge.setTrack` takes a
     list precisely so the core does the filtering, so this is a front-end change
-    only.
+    only, and the properties pane already says "editing N tracks" when it is
+    given more than one.
 
-[ ] Save and open .mtxcfg. `merge.save` and `merge.open` are built. This is what
-    makes "start in the TUI, finish in the Qt GUI" true, which is the strongest
-    argument the project has.
+    Worth being honest about who it is for, since space is already one press per
+    row and a three-track file needs none of this. It is for the files that
+    arrive with a dozen audio tracks and thirty subtitle tracks: dropping all but
+    two is thirty presses today, and setting one language across a group is the
+    same edit typed out once per row. That is the case -- a long list and one
+    decision -- and nothing smaller than it justifies the marked set, the second
+    cursor state and the undo record that come with it.
 
-[ ] Open and Add in the files pane. The app can only show files given on the
-    command line.
+[ ] Save a .mtxcfg. Opening one is done -- the path field takes a configuration
+    or a media file and tells them apart -- so this is the half that is missing,
+    and it is the half that makes "start in the TUI, finish in the Qt GUI" true.
+    `merge.save` is built but nothing calls it.
 
-[ ] The output file name should be navigable. It sits in the status bar and is
-    the one value you check before starting a mux, but the cursor cannot reach
-    it. The screen is `App::rows` plus the files list now, so a third stop is a
-    third thing that list can hold rather than a branch in a match.
+    Note before starting: `MuxConfig::save` returns void and removes the target
+    before writing it, so a write that fails destroys the configuration that was
+    there and `merge.save` still answers ok. Whatever calls it wants the core to
+    say whether the file arrived.
 
-[ ] A projected size for the output, bottom right, beside the destination. Now
-    that measuring exists there are real per-track numbers to sum -- but it is
-    still a projection: container overhead is unaccounted for and splitting
-    changes the answer. It has to read as an estimate.
+[ ] The output file name should be a cursor stop. `d` edits it from anywhere,
+    which is most of what was wanted, but the cursor still cannot reach it: the
+    screen is `App::rows` plus the files list, so a third stop is a third thing
+    that list can hold rather than a branch in a match.
 
-    Measured on a real file: the overhead is 3.1 MB on 1.36 GB, 0.24%. Small,
-    but it is exactly what a user hunting the difference between a file and its
-    tracks is looking at, so name it rather than hide it in the estimate.
+[x] A projected size for the output, bottom right, beside the destination.
+    `State::projection` sums the streams that go in and says how complete the sum
+    is in the same value -- three cases, with the zeroes gone from the
+    representation rather than checked for, since a sum of no bytes is not a size
+    and a floor with nothing missing is a whole sum.
+
+    Two marks, because the difference between them is the only thing this row can
+    get badly wrong: `~1.36GB` is every included stream counted, short only by
+    what the container costs; `≥480MB` says one of them reports no size, and an
+    unmeasured video track is most of a file. The overhead is named in the README
+    rather than folded in as a fudge factor -- 3.1 MB on 1.36 GB, 0.24% -- which
+    is the promise "the tracks, not the file" makes good on. Splitting adds the
+    word `total`, since mkvmerge writes `<base>-001.mkv` and the sum is not the
+    size of the path it sits beside.
+
+    It also turned up a real defect in the bar: the room for the destination was
+    reserved as one block, so a release name at eighty columns cost more than the
+    row had left and the destination was dropped rather than shortened -- with the
+    reservation still keeping hints out of the space it then did not use. The path
+    now elides from the front and the estimate is dropped whole rather than cut.
 
 [ ] Lab mode proper: layout.toml as the source of truth with hot reload, live
     knobs that write back, named presets. Two details that each cost an

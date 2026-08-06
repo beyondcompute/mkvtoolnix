@@ -11,4 +11,4 @@
 │Type       ▣ video                                                            ║
 └─────────────────────────────────────⌄⌄⌄⌄─────────────────────────────────────┘
  arrows move  tab cycle  i/t/p pane  u undo  U redo  o open  d output  m mux
- q quit  shift+K/J reorder  a append            → /media/archive/Show.S01E01.mkv
+ q quit  shift+K/J reorder              → /media/archive/Show.S01E01.mkv  ≥480MB

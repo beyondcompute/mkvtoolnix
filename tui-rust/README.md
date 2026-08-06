@@ -107,6 +107,8 @@ a slab. A terminal-defined or remappable colour cannot silently skip the test.
 | grey cell | you can act on it -- the lane says which cells take a keystroke |
 | `≠` beside a file name | the file on disk is no longer the one that was identified |
 | `▲` beside a file name | part of the file is missing: truncated, or still arriving |
+| `~` beside the destination | how big the output will be, with every track counted |
+| `≥` beside the destination | the same sum, but a track that goes in reports no size, so it is only a floor |
 
 The columns are **fitted to the file in hand**, not to a worst case: the language
 column is as wide as the widest tag present (four at its narrowest, five at its
@@ -130,6 +132,31 @@ shows it for the track under the cursor. It is still editable through
 into everything it produces. A file carrying none shows nothing rather than
 zero — the size is genuinely unknown without reading the file, and
 `mkvinfo --track-info` is what would read it, at the cost of a pass over it.
+
+**The number beside the destination is the tracks, not the file.** It is the sum
+of the streams that go into the output and nothing else, so the file on disk is
+always a little larger: writing a container costs something — 3.1 MB on a
+1.36 GB file, 0.24%, measured — and chapters, tags and attachments report no size
+at all. That difference is named here rather than hidden in a fudge factor,
+because it is exactly what someone comparing the estimate with `ls -l` is looking
+at.
+
+The two marks carry the distinction that matters. `~83.5GB` means every stream
+that goes in was counted, so the only thing missing is the container. `≥83.5GB`
+means one of them reports no size, and an unmeasured video track is most of a
+file — the number is a floor, not an estimate. The scan that runs at startup is
+what turns one into the other, so `≥` on a file with no statistics tags is
+usually a number that is still arriving; with `--no-measure` it is the final
+answer.
+
+When splitting is on the sum is labelled `total`: mkvmerge writes
+`<base>-001.mkv` and as many more as it needs, so it is not the size of the path
+it sits beside.
+
+The path and the estimate shorten in the order they are wanted. The hints yield
+first — the bar asks for room for the whole path before laying them out — then the
+path elides from the front, and the estimate is dropped whole rather than cut,
+since half a number is not a number.
 
 ## Deliberate divergences from the rest of mkvtoolnix
 
@@ -209,24 +236,24 @@ Three things make OSC 11 fiddly, and each is a way to get it wrong:
 Recorded here rather than left in a conversation, since each is a decision
 already taken and only the work is outstanding.
 
-**The output file name should be navigable.** It sits in the status bar and is
-the one value you check before starting a mux, but the cursor cannot reach it —
-arrows move between the files and tracks panes only. It needs to be a cursor
-stop like any other cell, and editable there. Note that `App::cursor_destination`
-currently models the screen as two lists; a third stop is a change to that shape,
-not another branch in the same match.
+**The output file name should be a cursor stop.** `d` edits it from anywhere,
+which is most of what was wanted, but the cursor still cannot reach it — arrows
+move between the files and tracks panes only. Note that `App::cursor_destination`
+models the screen as two lists; a third stop is a change to that shape, not
+another branch in the same match.
 
-**Open and Add in the files pane.** The app can only show files given on the
-command line. Deferred deliberately until editing works.
+**Save a `.mtxcfg`.** Opening one works — the path field takes a configuration or
+a media file and tells them apart — so this is the half that makes "start in the
+TUI, finish in the Qt GUI" true, and `merge.save` is built and uncalled. It wants
+a core-side fix first: `MuxConfig::save` returns void and removes the target
+before writing, so a failed write destroys the configuration that was there while
+`merge.save` still answers ok.
 
-**A projected size for the output, in the bottom right corner.** Beside the
-destination in the status bar, since the two are read together: what is being
-written, and how big it will be. Summing `tag_number_of_bytes` over the included
-tracks gets most of the way there, but note that it is a projection and not a
-measurement -- tracks without statistics tags contribute nothing, container
-overhead is unaccounted for, and splitting changes the answer entirely. It should
-read as an estimate rather than as a figure, or the first person to compare it
-with `ls -l` will file a bug.
+**Multi-select.** `App::selected` returns one track today, and the properties pane
+already says "editing N tracks" when given more than one. `merge.setTrack` takes a
+list precisely so the core does the per-track type filtering, so this is a
+front-end change only. It is for the files that arrive with a dozen audio tracks
+and thirty subtitle tracks; below that, space is already one press per row.
 
 **Multi-select.** `App::selected` returns one track today. `merge.setTrack` takes
 a list precisely so that the core does the per-track type filtering, so this is a
