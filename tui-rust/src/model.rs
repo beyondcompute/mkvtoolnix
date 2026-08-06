@@ -16,8 +16,15 @@ use serde::Deserialize;
 /// The tag is what would be stored, not the code the list is keyed by: the core
 /// round-trips each through `language_c` on the way out, so choosing an entry
 /// cannot make the cell say something other than what was offered.
+/// Unknown fields ignored, as everything here is: `deny_unknown_fields` sat on
+/// this struct and on `Reversible` against the rule at the top of this module, and
+/// on `Reversible` it was one core release from taking the whole application down
+/// -- `undo` is part of every `merge.state`, a field whose *value* fails to parse
+/// fails the reply that contains it, and `#[serde(default)]` does not save it
+/// because the key was present. Strictness belongs on the fields this crate needs
+/// to be there, not on the ones it has never heard of.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Language {
     pub tag: String,
     pub name: String,
@@ -27,7 +34,7 @@ pub struct Language {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Reversible {
     pub can: bool,
     /// What it would reverse: "copy", "copying", "reorder". Shown beside the
@@ -1222,6 +1229,30 @@ mod tests {
 
     fn track_from(json: &str) -> Track {
         serde_json::from_str(json).expect("the fixture should deserialise")
+    }
+
+    #[test]
+    fn a_core_that_grows_a_field_does_not_take_the_front_end_with_it() {
+        // Found by asking a third time whether the seam was really safe. Two
+        // structs carried `deny_unknown_fields`, and one of them -- `Reversible`,
+        // which is `undo` and `redo` on every state -- meant that a core adding a
+        // field there would fail *the whole reply*: a field whose value will not
+        // parse fails its parent, and `#[serde(default)]` does not help, because
+        // the key was present. The app would have stopped adopting any state at
+        // all, one release after somebody added a counter beside a label.
+        let grown = r#"{"global":{},"files":[],"tracks":[],
+                        "undo":{"can":true,"label":"copying","steps":3},
+                        "redo":{"can":false,"label":"","steps":0}}"#;
+
+        let state: State = serde_json::from_str(grown).expect("a state with an unfamiliar field must still parse");
+        assert!(state.undo.can, "and the fields we do know must survive it");
+        assert_eq!(state.undo.label, "copying");
+
+        // The same for a language entry, which arrives inside a list: one
+        // unfamiliar field there used to lose the entire vocabulary.
+        let listed = r#"{"tag":"de","name":"German","common":true,"deprecated":false}"#;
+        let language: Language = serde_json::from_str(listed).expect("a language with an unfamiliar field");
+        assert_eq!(language.tag, "de");
     }
 
     #[test]

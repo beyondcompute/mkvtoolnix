@@ -31,6 +31,13 @@ use serde_json::Value;
 
 use super::framing::{read_frame, write_frame, FramingError};
 
+/// The error object of a reply, whose two fields both carry meaning.
+#[derive(Debug, serde::Deserialize)]
+struct Failure {
+    code: i64,
+    message: String,
+}
+
 /// The JSON-RPC envelope, which is the *specification's* shape rather than this
 /// protocol's -- which is why it is here and not in [`crate::wire`], the one
 /// object in the crate assembled from anything other than a typed request.
@@ -368,14 +375,26 @@ fn read_loop<R: std::io::BufRead>(mut input: R, mut emit: impl FnMut(Incoming) -
         let outgoing = match message.get("id").and_then(Value::as_u64) {
             Some(id) => {
                 let outcome = match message.get("error") {
-                    Some(error) => Err(RpcError {
-                        code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                        message: error
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("(no message)")
-                            .to_owned(),
+                    // Parsed, not indexed. The two fields carry meaning --
+                    // behaviour depends on the code, and `is_unknown_object`
+                    // decides whether a refresh would fix things -- and reading
+                    // them by hand meant an error object we could not understand
+                    // became code 0 with "(no message)": a reply that says
+                    // nothing, indistinguishable from a server that sent a code
+                    // of zero. Unknown fields are still ignored, because
+                    // JSON-RPC allows an error to carry `data` and neither of our
+                    // servers does yet.
+                    Some(error) => Err(match serde_json::from_value::<Failure>(error.clone()) {
+                        Ok(failure) => RpcError { code: failure.code, message: failure.message },
+                        // Still an error reply -- that much the envelope did say
+                        // -- and now it says why it cannot say more, instead of
+                        // inventing a code that other code reads for meaning.
+                        Err(error) => RpcError { code: 0, message: format!("an error reply that could not be read: {error}") },
                     }),
+                    // A reply with neither result nor error is a null result
+                    // here, and every typed reply refuses it at `ask`. The
+                    // transport does not know what shape was expected, so it is
+                    // not the layer to complain in.
                     None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
                 };
                 Incoming::Reply { id, outcome }
