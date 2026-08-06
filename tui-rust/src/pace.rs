@@ -8,9 +8,11 @@
 //! Four rules, because an estimate that misbehaves is worse than none: people
 //! stop reading a number that has lied to them once.
 //!
-//! 1. **Not before three seconds and three percent.** The first percent of a long
-//!    encode arrives in a few seconds and implies a wildly wrong total, which
-//!    then corrects itself by an order of magnitude while being watched.
+//! 1. **Not before a second and a half, and three percent.** The first percent of
+//!    a long encode arrives in a moment and implies a wildly wrong total, which
+//!    then corrects itself by an order of magnitude while being watched. Of the
+//!    two halves, the percentage is what guards the arithmetic; the delay is only
+//!    there so the first report has arrived.
 //! 2. **Once shown, it stays.** Not enforced anywhere -- it falls out, because
 //!    both halves of rule 1 only ever grow. A rule that cannot be violated
 //!    needs no code, and this one would otherwise be a flicker on every stall.
@@ -50,10 +52,17 @@ pub struct Pace {
 }
 
 /// How long to watch before deciding.
-const DECIDE_AFTER_MS: u128 = 2_500;
+///
+/// A second and a half. It was three seconds and then two and a half, and each cut
+/// was the same observation: the wait that wants a number is the one where you have
+/// already started wondering, and that happens sooner than a cautious threshold
+/// admits. What the delay buys is a percentage worth dividing -- which arrives well
+/// inside this on any real file -- and rule 1's other half, three percent, is what
+/// actually guards the arithmetic.
+const DECIDE_AFTER_MS: u128 = 1_500;
 
 /// Past this at the deciding moment, the run is short enough that an estimate
-/// would be a flash. 40% in three seconds is a job of about seven.
+/// would be a flash. 40% at a second and a half is a job of about four.
 const ALREADY_WELL_ALONG: u8 = 40;
 
 impl Pace {
@@ -63,7 +72,7 @@ impl Pace {
 
     /// A pace that began some time ago.
     ///
-    /// For tests, which otherwise cannot reach the three second mark without
+    /// For tests, which otherwise cannot reach the deciding moment without
     /// sleeping for it -- and a test that sleeps is a test that gets deleted.
     #[cfg(test)]
     pub(crate) fn began_ms_ago(ms: u64) -> Self {
@@ -77,8 +86,8 @@ impl Pace {
     /// Takes a progress report, and makes the decision if it is time.
     ///
     /// Called on each report rather than each frame, which is what makes the
-    /// decision reproducible: it is answered by the first report at or after
-    /// three seconds, and the reports are the same whatever the terminal is
+    /// decision reproducible: it is answered by the first report at or after the
+    /// deciding moment, and the reports are the same whatever the terminal is
     /// doing.
     pub fn observe(&mut self, percent: Option<u8>) {
         if self.worth_it.is_none() && (self.elapsed_ms() >= DECIDE_AFTER_MS) {
@@ -227,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_fast_run_never_gets_an_estimate() {
-        // 40% in three seconds is a job of about seven, and a remaining time
+        // 40% at the deciding moment is a job of about four, and a remaining time
         // that appears and vanishes inside that window is a flash rather than
         // information.
         let quick = decided_at(60);
@@ -259,11 +268,13 @@ mod tests {
     }
 
     #[test]
-    fn the_decision_waits_for_three_seconds_and_is_made_once() {
+    fn the_decision_waits_for_the_deciding_moment_and_is_made_once() {
         let mut fresh = Pace::started();
 
         // Too early to judge: a run that is at 90% after 200ms has not been
-        // watched long enough to say anything about.
+        // watched long enough to say anything about. Named for the constant rather
+        // than for a number of seconds, because the number has been cut twice and
+        // the test outlived both spellings of it.
         fresh.observe(Some(90));
         assert_eq!(fresh.remaining(), None, "it decided too early");
         assert_eq!(fresh.worth_it, None, "it decided too early");

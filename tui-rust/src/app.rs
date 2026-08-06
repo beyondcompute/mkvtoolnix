@@ -521,7 +521,7 @@ impl Encoding {
         };
 
         // Every report, because the decision is made from one of them: the
-        // first at or after three seconds. Asked here rather than at render
+        // first at or after the deciding moment. Asked here rather than at render
         // time so it cannot depend on how often the terminal redraws.
         pace.observe(percent);
 

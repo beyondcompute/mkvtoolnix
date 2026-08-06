@@ -212,6 +212,56 @@ fn render_view_measuring(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A frame with something running in it, for the row that only exists then.
+///
+/// The progress bars and their estimates are drawn from `progress`, `mux_pace` and
+/// `encoding`, none of which any other preview sets -- so the status bar's busiest
+/// state had no picture at all, and a colour there cannot be caught by a golden:
+/// `render_to_text` throws styling away, which is how two colour regressions
+/// slipped through before.
+pub fn render_running(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    progress: Option<u8>,
+    mux_pace: Option<crate::pace::Pace>,
+    encoding: crate::app::Encoding,
+) -> ratatui::buffer::Buffer {
+    let layout = &layout.fitted(state);
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
+    let theme = Theme::dark();
+
+    let view = View {
+        state,
+        layout,
+        theme: &theme,
+        focus: Focus::Tracks,
+        row_cursor: 0,
+        file_cursor: 0,
+        track_offset: 0,
+        file_offset: 0,
+        properties_offset: 0,
+        measuring: Vec::new(),
+        mode: &crate::app::Mode::Browsing,
+        progress,
+        encoding,
+        mux_pace,
+        cell_takes_text: false,
+        dragging: false,
+        elapsed_ms: 0,
+        cell: None,
+        selected: Vec::new(),
+        source_file: None,
+        message: None,
+        hints: Vec::new(),
+    };
+
+    terminal.draw(|frame| ui::render(frame, &view)).expect("drawing cannot fail");
+
+    terminal.backend().buffer().clone()
+}
+
 fn render_view_full(
     state: &State,
     layout: &Layout,

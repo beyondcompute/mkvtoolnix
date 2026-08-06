@@ -202,7 +202,7 @@ fn progress_row(view: &View, width: u16) -> Line<'static> {
         Span::styled(label, view.theme.heading()),
         Span::styled(" ".repeat(filled), Style::default().bg(view.theme.accent)),
         Span::styled(" ".repeat(room.saturating_sub(filled)), view.theme.editable_background()),
-        Span::styled(estimate, view.theme.dim()),
+        Span::styled(estimate, Style::default().fg(view.theme.accent)),
         Span::styled("  m stops", view.theme.dim()),
     ])
 }
@@ -211,6 +211,12 @@ fn progress_row(view: &View, width: u16) -> Line<'static> {
 ///
 /// Empty rather than a placeholder when there is no estimate: a bar with a gap
 /// where a time will appear is a bar that looks broken until it does.
+///
+/// It wears its own bar's colour -- the accent for a mux, the destination's hue for
+/// an encode -- because it is part of that bar rather than a note beside it, and
+/// the two bars are told apart by colour in the first place. Grey made both
+/// estimates the same grey, which is the one thing the two rows were designed not
+/// to be.
 fn written_estimate(left: Option<std::time::Duration>) -> String {
     match left {
         Some(left) => format!("  {} left", crate::pace::written(left)),
@@ -272,7 +278,7 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
     let mut spans =
         vec![Span::styled(label, Style::default().fg(view.theme.destination).add_modifier(Modifier::BOLD))];
     spans.extend(bar);
-    spans.push(Span::styled(estimate, view.theme.dim()));
+    spans.push(Span::styled(estimate, Style::default().fg(view.theme.destination)));
     spans.push(Span::styled("  e stops", view.theme.dim()));
 
     Line::from(spans)
@@ -334,7 +340,7 @@ fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<
     // Grey, where the path is coloured. They are not the same kind of fact: the
     // path is a decision, and this is a note about it.
     if let Some(estimate) = estimate {
-        spans.push(Span::styled(estimate, view.theme.dim()));
+        spans.push(Span::styled(estimate, Style::default().fg(view.theme.destination)));
     }
 
     spans
@@ -424,6 +430,66 @@ mod tests {
     fn bar(state: &crate::model::State, width: u16) -> String {
         let text = crate::preview::render_to_text(state, &crate::layout::Layout::default(), width, 14);
         text.lines().last().expect("a frame has a last row").to_owned()
+    }
+
+    /// The colour of the estimate on a rendered frame, found by the word beside it.
+    ///
+    /// Scanned cell by cell rather than by searching the joined row: a row of this
+    /// frame is full of box-drawing glyphs, and a byte offset into that string is
+    /// not a column.
+    fn estimate_colour(buffer: &ratatui::buffer::Buffer) -> Option<ratatui::style::Color> {
+        let word = ["l", "e", "f", "t"];
+
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width.saturating_sub(word.len() as u16) {
+                let matched = word.iter().enumerate().all(|(offset, letter)| {
+                    buffer[(x + offset as u16, y)].symbol() == *letter
+                });
+
+                if matched {
+                    return buffer[(x, y)].style().fg;
+                }
+            }
+        }
+
+        None
+    }
+
+    #[test]
+    fn an_estimate_wears_the_colour_of_its_own_bar() {
+        // The two rows are told apart by colour in the first place -- a mux wears
+        // the accent, an encode the destination's hue, and both bars are drawn in
+        // it. The estimates beside them were the same grey, which made the one
+        // thing those rows were designed not to be: alike.
+        //
+        // A golden cannot catch this. `render_to_text` throws styling away, which
+        // is how two colour regressions reached commits before this.
+        let theme = crate::theme::Theme::dark();
+        let layout = crate::layout::Layout::default();
+        let state = bound_for("/media/out.mkv", false, &[(true, Some(1_000))]);
+
+        // Three seconds in and a fifth done: past the deciding moment, and slow
+        // enough to be worth an estimate.
+        let paced = || {
+            let mut pace = crate::pace::Pace::began_ms_ago(3_000);
+            pace.observe(Some(20));
+            pace
+        };
+
+        let mut muxing = state.clone();
+        muxing.muxing = true;
+        let bar = crate::preview::render_running(&muxing, &layout, 120, 20, Some(20), Some(paced()), crate::app::Encoding::Idle);
+
+        assert_eq!(estimate_colour(&bar), Some(theme.accent), "the mux estimate is not its bar's accent");
+
+        let encoding = crate::app::Encoding::Running { percent: Some(20), pace: paced() };
+        let bar = crate::preview::render_running(&state, &layout, 120, 20, None, None, encoding);
+
+        assert_eq!(
+            estimate_colour(&bar),
+            Some(theme.destination),
+            "the encode estimate is not the hue its own bar is drawn in"
+        );
     }
 
     #[test]
