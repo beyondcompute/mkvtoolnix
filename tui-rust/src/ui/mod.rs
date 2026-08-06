@@ -527,6 +527,12 @@ pub fn list_title(what: &str, offset: usize, rows: usize, total: usize) -> Strin
 ///
 /// Skipped entirely when there is no border to draw in: it would have to take a
 /// column of content instead, and the title already says the same thing.
+///
+/// It runs the full height of those rows, both ends flush. Giving up a cell at an
+/// end was considered and declined: the thumb arriving at an end is what says
+/// there is nothing more that way, and a cell of track beyond it says the
+/// opposite. What it would have bought is that the thumb never sits directly
+/// above the pane's corner, which is a smaller thing than the signal it costs.
 pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: bool, area: Rect, header_height: u16, offset: usize, rows: usize, total: usize) {
     if layout.borders == BorderStyle::None || rows == 0 || total <= rows {
         return;
