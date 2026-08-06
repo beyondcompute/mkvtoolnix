@@ -1118,6 +1118,72 @@ mod tests {
     }
 
     #[test]
+    fn a_thumb_is_one_run_of_cells_and_never_touches_a_border() {
+        // Written to answer a ghost: a stray thumb cell was seen sitting on the
+        // bottom border of the tracks pane after scrolling, and the first
+        // question is whether we drew it. We do not -- and this is what says so
+        // whenever it is asked again, rather than the question being re-derived.
+        //
+        // Two laws, and each one is a real failure if broken. A thumb outside the
+        // rows it measures is a mark on the frame; a thumb in two pieces is two
+        // answers to "where am I in this list". The way to get either is a caller
+        // passing a row count that is not the pane's own -- the bar's rectangle is
+        // built from that number, so it is the one thing `ui::scrollbar` cannot
+        // check for itself.
+        let state = sample_state();
+        let mut seen = 0;
+
+        for tags in [TagsTreatment::Rows, TagsTreatment::Sub, TagsTreatment::Stacked] {
+            for header in [HeaderStyle::Rule, HeaderStyle::Underline, HeaderStyle::Bare] {
+                let layout = Layout { tracks_header: header, tags, ..Layout::default() };
+                let total = crate::app::rows_of(&state, tags).len();
+
+                // Two sizes each, chosen for the shapes they make rather than for
+                // coverage by volume: a pane too short to hold its list, and one wide
+                // enough for every column. The suite runs on every change.
+                for height in [10u16, 20] {
+                    for width in [60u16, 130] {
+                        for offset in 0..total {
+                            let buffer =
+                                render_scrolled(&state, &layout, width, height, offset.min(total - 1), offset);
+                            let panes = layout.fitted(&state).split(ratatui::layout::Rect::new(0, 0, width, height));
+
+                            for (name, area) in [("tracks", Some(panes.tracks)), ("files", panes.files)] {
+                                let Some(area) = area else { continue };
+                                if area.height < 3 || area.width < 2 {
+                                    continue;
+                                }
+
+                                let x = area.x + area.width - 1;
+                                let thumb: Vec<u16> = (area.y..area.y + area.height)
+                                    .filter(|&y| buffer[(x, y)].symbol() == "\u{2551}")
+                                    .collect();
+
+                                let (Some(&first), Some(&last)) = (thumb.first(), thumb.last()) else { continue };
+                                seen += 1;
+
+                                let where_ = format!("{name} {width}x{height} {header:?} {tags:?} offset {offset}");
+                                assert_eq!(
+                                    thumb.len() as u16,
+                                    last - first + 1,
+                                    "{where_}: the thumb is in pieces at {thumb:?}"
+                                );
+                                assert!(first > area.y, "{where_}: a thumb cell on the top border");
+                                assert!(
+                                    last < area.y + area.height - 1,
+                                    "{where_}: a thumb cell on the bottom border"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        assert!(seen > 200, "only {seen} scrollbars were drawn -- this stopped covering anything");
+    }
+
+    #[test]
     fn the_file_a_row_came_from_is_marked_in_the_files_pane() {
         // A tags row is the case this exists for. It says which track it is for,
         // and its file only as much of the name as the column holds -- so which

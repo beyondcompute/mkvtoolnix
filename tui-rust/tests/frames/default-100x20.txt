@@ -13,7 +13,7 @@
 │⋮    ♪ audio    AC-3            ┃  ┃ en  stereo 48k      Director's…║│                            │
 │⋮ ✓  ¶ subs     SubRip/SRT      ┃  ┃ en                             ║│                            │
 │⋮ ✓  ¶ subs     SubRip/SRT      ┃ F┃ de                  Forced     ║│                            │
-│  ✓  § chapters                          12 entries                 ║│                            │
+│  ✓  § chapters                          12 entries                 ││                            │
 │  ✓     type   for track         qty values                         ││                            │
 └────────────────────────────────⌄⌄⌄⌄────────────────────────────────┘└────────────────────────────┘
  arrows move  tab cycle  i/t/p pane  u undo  U redo  o open  d output  m mux  q quit

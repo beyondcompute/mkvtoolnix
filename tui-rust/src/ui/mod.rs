@@ -528,47 +528,70 @@ pub fn list_title(what: &str, offset: usize, rows: usize, total: usize) -> Strin
 /// Skipped entirely when there is no border to draw in: it would have to take a
 /// column of content instead, and the title already says the same thing.
 pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: bool, area: Rect, header_height: u16, offset: usize, rows: usize, total: usize) {
-    use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
-
     if layout.borders == BorderStyle::None || rows == 0 || total <= rows {
         return;
     }
 
-    let bar = Rect {
-        x: area.x,
-        y: area.y + 1 + header_height,
-        width: area.width,
-        height: rows as u16,
-    };
+    // The track is the border, so it is the border's colour -- which follows
+    // focus, as `titled_block` does. Anything else draws a second line down a
+    // pane that already has one.
+    let track = if focused { Style::default().fg(theme.accent) } else { Style::default().fg(theme.border_idle) };
+    // The text colour, not a hue of its own. It has to stand against the track,
+    // which is the frame -- and the frame changes colour with focus, so anything
+    // coloured would clash with one state or the other. Black on either.
+    let thumb_style = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
 
-    frame.render_stateful_widget(
-        Scrollbar::new(ScrollbarOrientation::VerticalRight)
-            .begin_symbol(None)
-            .end_symbol(None)
-            // The track is the border, so it is the border's colour -- which
-            // follows focus, as `titled_block` does. Anything else draws a
-            // second line down a pane that already has one.
-            .track_symbol(Some("│"))
-            .track_style(if focused { Style::default().fg(theme.accent) } else { Style::default().fg(theme.border_idle) })
-            // The double vertical. Box-drawing characters are designed to tile,
-            // so they join between rows where block elements do not -- ▌ ▐ ▊ and
-            // even █ leave gaps in fonts that draw them short of the cell.
-            //
-            // It is wider rather than heavier: two thin strokes where the track
-            // has one. That is the only way the box-drawing set offers to grow
-            // past ┃, which is its thickest single stroke.
-            //
-            // A filled block in the pane's colour was tried here and reverted --
-            // it read as a slab down the side of the table.
-            .thumb_symbol("║")
-            // The text colour, not a hue of its own. It has to stand against the
-            // track, which is the frame -- and the frame changes colour with
-            // focus, so anything coloured would clash with one state or the
-            // other. Black on either.
-            .thumb_style(Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
-        bar,
-        &mut ScrollbarState::new(total - rows).position(offset),
-    );
+    let thumb = thumb(rows, total, offset);
+    let x = area.x + area.width - 1;
+
+    for (row, y) in (area.y + 1 + header_height..).take(rows).enumerate() {
+        // The double vertical. Box-drawing characters are designed to tile, so
+        // they join between rows where block elements do not -- ▌ ▐ ▊ and even █
+        // leave gaps in fonts that draw them short of the cell.
+        //
+        // It is wider rather than heavier: two thin strokes where the track has
+        // one. That is the only way the box-drawing set offers to grow past ┃,
+        // which is its thickest single stroke.
+        //
+        // A filled block in the pane's colour was tried here and reverted -- it
+        // read as a slab down the side of the table.
+        let (symbol, style) = if thumb.contains(&row) { ("\u{2551}", thumb_style) } else { ("\u{2502}", track) };
+        frame.buffer_mut().set_string(x, y, symbol, style);
+    }
+}
+
+/// Which cells of the track the thumb covers.
+///
+/// Ours rather than the widget's, and that is the whole point of it. ratatui's
+/// `Scrollbar` rounds the thumb's two ends independently, so its length is the
+/// difference of two roundings and changes as you scroll: on a 53-row list in a
+/// 20-row pane it alternates between seven cells and eight. A cell appearing and
+/// disappearing at one end reads as the bar coming apart, and it was reported as
+/// exactly that. Its position also stops moving one row early, since it clamps
+/// the offset to one short of the end.
+///
+/// Here the length is worked out once from the geometry, so nothing but a resize
+/// can change it, and the start is measured against the room the thumb leaves --
+/// which puts it hard against the top at the first row and hard against the
+/// bottom at the last, with no cell of track showing beyond it at either end.
+///
+/// The caller has already established that the list overflows: `rows` is both the
+/// pane's row count and the track's length, which is why there is one parameter
+/// for the two and no way for them to disagree.
+fn thumb(rows: usize, total: usize, offset: usize) -> std::ops::Range<usize> {
+    // Proportional, and never nothing: a list a thousand rows long still has to
+    // say where in it you are.
+    let length = ((rows * rows + total / 2) / total).clamp(1, rows);
+
+    // How far each can travel: the offset over its own range, the thumb over the
+    // cells it does not fill. Both ends are exact because the two ranges are
+    // measured the same way -- offset 0 to the top cell, the last offset to the
+    // last cell.
+    let scrolled = total - rows;
+    let travel = rows - length;
+    let start = (offset.min(scrolled) * travel + scrolled / 2) / scrolled;
+
+    start..start + length
 }
 
 /// Marks the edges of a pane whose list runs past them.
@@ -793,6 +816,41 @@ mod tests {
         assert_eq!(display_width(&fit("日本", 3)), 3);
         assert_eq!(elide_start("日本", 3), "…本");
         assert_eq!(elide_middle("日本", 3), "…本");
+    }
+
+    proptest! {
+        /// The three things a thumb has to do, at every geometry a pane can have.
+        ///
+        /// The first is the one that was wrong, and it was wrong in the widget we
+        /// used to hand this to: a length that changes as you scroll shows a cell
+        /// appearing and disappearing at one end, which reads as the bar coming
+        /// apart rather than as movement. The other two are what make the ends
+        /// mean something -- a thumb that stops one cell short of the bottom says
+        /// there is more below when there is not.
+        #[test]
+        fn a_thumb_keeps_its_length_moves_one_way_and_reaches_both_ends(
+            rows in 1usize..40,
+            beyond in 1usize..200,
+        ) {
+            let total = rows + beyond;
+            let scrolled = total - rows;
+
+            let first = thumb(rows, total, 0);
+            prop_assert_eq!(first.start, 0, "the first row does not put the thumb at the top");
+            prop_assert!(!first.is_empty(), "a thumb of nothing says nothing");
+            prop_assert_eq!(thumb(rows, total, scrolled).end, rows, "the last row does not reach the bottom");
+
+            let mut previous = first.clone();
+            for offset in 0..=scrolled {
+                let thumb = thumb(rows, total, offset);
+
+                prop_assert_eq!(thumb.len(), first.len(), "the length changed at offset {}", offset);
+                prop_assert!(thumb.end <= rows, "past the end of the track at offset {}", offset);
+                prop_assert!(thumb.start >= previous.start, "the thumb went backwards at offset {}", offset);
+
+                previous = thumb;
+            }
+        }
     }
 
     #[test]
