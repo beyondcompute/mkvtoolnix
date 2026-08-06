@@ -184,12 +184,24 @@ fn a_running_encode_reports_that_it_is_running() {
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let mut progressed = false;
+    let mut measured = false;
     let mut finished: Option<serde_json::Value> = None;
 
     while std::time::Instant::now() < deadline {
         for note in client.take_notifications() {
             match note.method.as_str() {
-                "encode.progress" => progressed = true,
+                "encode.progress" => {
+                    progressed = true;
+                    // And a *fraction*, which is the half nothing was checking.
+                    // No `durationMs` was sent above, so the only way a percentage
+                    // exists is the sidecar having read one out of ffmpeg's own
+                    // description of the file -- the parse this covers end to end,
+                    // from real output to the number a bar is drawn from. Every
+                    // other percentage test passes the duration in as a hint and
+                    // so proves nothing about it.
+                    measured |= mtx_tui::wire::payload::<mtx_tui::wire::EncodeProgress>(&note)
+                        .is_some_and(|progress| progress.percent.is_some());
+                }
                 "encode.finished" => finished = Some(note.params.clone()),
                 _ => {}
             }
@@ -208,6 +220,7 @@ fn a_running_encode_reports_that_it_is_running() {
     // The assertion that was missing. Not "the percentage was right" -- there
     // may not be one -- but that the front-end was told it was running at all.
     assert!(progressed, "no encode.progress arrived, so the front-end would have shown no bar");
+    assert!(measured, "progress arrived with no percentage in it, so the sidecar found no duration of its own");
     assert!(target.is_file(), "the encode reported ok and produced nothing");
 
     let _ = std::fs::remove_file(&target);
