@@ -176,17 +176,40 @@ fn body(field: &Opening, view: &View, width: u16, most: usize) -> Vec<Line<'stat
         //
         // Cells rather than characters, too: `chars().take(room)` counts a CJK
         // name at half its width and overflows the box.
-        let shown = super::elide_middle(&entry.shown(), room);
+        // A tick in a lane of its own, so the names stay in one column whether
+        // anything is marked or not -- the same reason the tracks table gives its
+        // grip a column rather than a prefix.
+        let mark = match field.is_marked(entry) {
+            true => "\u{2713}",
+            false => " ",
+        };
 
-        lines.push(Line::from(Span::styled(format!(" {shown}"), style)));
+        let shown = super::elide_middle(&entry.shown(), room.saturating_sub(2));
+
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {mark} "), style),
+            Span::styled(shown, style),
+        ]));
     }
 
     lines.push(Line::from(""));
-    // One wording for both. "goes in" and "opens" were two ways of saying that
-    // enter takes what is highlighted, and which of them was on screen depended
-    // on what the cursor happened to be sitting on -- a line that rewrites itself
-    // as you move is a line you re-read.
-    lines.push(footer(" enter opens  ctrl+u up  tab completes  esc cancels", width, view));
+    // One wording for both acts. "goes in" and "opens" were two ways of saying
+    // that enter takes what is highlighted, and which of them was on screen
+    // depended on what the cursor happened to be sitting on -- a line that
+    // rewrites itself as you move is a line you re-read.
+    //
+    // It does change when something is marked, and that is a different thing: the
+    // count is the only place the box says how many enter would take, and esc
+    // means something else while they exist.
+    lines.push(footer(
+        &match field.marked() {
+            0 => " enter opens  space marks  ctrl+u up  tab completes  esc cancels".to_owned(),
+            1 => " 1 marked  enter opens it  space unmarks  esc clears".to_owned(),
+            many => format!(" {many} marked  enter opens them  space marks  esc clears"),
+        },
+        width,
+        view,
+    ));
 
     lines
 }

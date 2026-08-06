@@ -269,6 +269,13 @@ a core-side fix first: `MuxConfig::save` returns void and removes the target
 before writing, so a failed write destroys the configuration that was there while
 `merge.save` still answers ok.
 
+**Attachments have no key yet, and the keyspace is why.** The mnemonic letter is
+`a`, which appends, and `A` reads as the same word. The scheme worth trying is that
+verbs acting on a file belong to the open box rather than to the keymap -- the box
+already names its act in its own title, so a third one costs no global key. See
+todo.txt; the note is there so the next key spent does not make the scheme
+impossible.
+
 **Multi-select.** `App::selected` returns one track today, and the properties pane
 already says "editing N tracks" when given more than one. `merge.setTrack` takes a
 list precisely so the core does the per-track type filtering, so this is a

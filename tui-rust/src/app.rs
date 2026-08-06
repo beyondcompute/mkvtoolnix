@@ -341,11 +341,38 @@ pub struct Opening {
     /// every listing: the field is the thing that lists, and a set threaded through
     /// four call sites is four chances to pass the wrong one.
     media: std::collections::HashSet<String>,
+    /// What space has marked, as absolute paths, in the order they were marked.
+    ///
+    /// Paths rather than positions in the listing, and that is what makes the
+    /// feature worth having: a position means nothing once another character is
+    /// typed, and marks that survive retyping also survive *walking* -- so several
+    /// files from several directories can be added in one go, which the Qt GUI's
+    /// dialog cannot do.
+    ///
+    /// A list rather than a set, because appending is ordered: part two before part
+    /// three is the whole point of appending, and the order they were marked in is
+    /// the only order the front-end can honestly claim to know.
+    marked: Vec<String>,
 }
 
 impl Opening {
     pub fn query(&self) -> &str {
         &self.query
+    }
+
+    /// How many are marked, for the count the box shows.
+    pub fn marked(&self) -> usize {
+        self.marked.len()
+    }
+
+    /// Whether this entry of the listing is one of them.
+    pub fn is_marked(&self, entry: &crate::paths::Entry) -> bool {
+        self.absolute(entry).is_some_and(|path| self.marked.contains(&path))
+    }
+
+    /// An entry's absolute path, which is what a mark is.
+    fn absolute(&self, entry: &crate::paths::Entry) -> Option<String> {
+        (!entry.directory).then(|| crate::paths::taken(&self.query, entry))
     }
 
     pub fn matches(&self) -> &[crate::paths::Entry] {
@@ -2442,7 +2469,14 @@ impl App {
             })
             .unwrap_or_default();
 
-        let mut field = Opening { query, matches: Vec::new(), at: 0, what, media: self.media.clone() };
+        let mut field = Opening {
+            query,
+            matches: Vec::new(),
+            at: 0,
+            what,
+            media: self.media.clone(),
+            marked: Vec::new(),
+        };
         field.relist();
 
         self.mode = Mode::Opening(field);
@@ -2486,11 +2520,20 @@ impl App {
         match key {
             KeyCode::Up => self.step_opening(false),
             KeyCode::Down => self.step_opening(true),
+            // Clears the marks first, and closes when there are none. Two stages
+            // rather than a key of its own: esc already means "undo the state I am
+            // in", marking is a state, and a box that shut on the first press
+            // after eight marks would be a box you stop marking in.
             KeyCode::Esc => {
+                if self.unmark_all_in_opening() {
+                    return None;
+                }
+
                 self.remember_opening();
                 self.mode = Mode::Browsing;
                 true
             }
+            KeyCode::Char(' ') => self.mark_in_opening(),
             KeyCode::Enter => return self.commit_opening(),
             // Completes rather than commits: taking the entry under the cursor
             // fills the field with it, and a directory gains its slash so the
@@ -2511,6 +2554,37 @@ impl App {
         };
 
         None
+    }
+
+    /// Marks or unmarks the entry under the cursor, and steps past it.
+    ///
+    /// Stepping is what makes marking a run of files one press each. A directory
+    /// cannot be marked -- it is walked into, and "add this directory" is not
+    /// something the core would take -- so space on one steps without marking,
+    /// which is still the useful half.
+    fn mark_in_opening(&mut self) -> bool {
+        let Mode::Opening(field) = &mut self.mode else { return false };
+        let Some(entry) = field.matches.get(field.at) else { return false };
+
+        if let Some(path) = field.absolute(entry) {
+            match field.marked.iter().position(|marked| *marked == path) {
+                Some(at) => {
+                    field.marked.remove(at);
+                }
+                None => field.marked.push(path),
+            }
+        }
+
+        field.step(true);
+
+        true
+    }
+
+    /// Drops every mark, and says whether there were any.
+    fn unmark_all_in_opening(&mut self) -> bool {
+        let Mode::Opening(field) = &mut self.mode else { return false };
+
+        !std::mem::take(&mut field.marked).is_empty()
     }
 
     /// Keeps the directory the field is pointing at, for the next time it opens.
@@ -2619,9 +2693,24 @@ impl App {
             return None;
         }
 
+        // The marks when there are any, and what is under the cursor otherwise.
+        // One rule rather than a combination: marking eight files and pressing
+        // enter on a ninth should not quietly add nine, and a mark is a deliberate
+        // act where the cursor is only where you happen to be.
+        //
+        // The act is not asked about. mkvtoolnix's dialog asks whether several
+        // files are added or appended; here the question was answered before the
+        // box opened -- `o` adds beside, `a` appends onto the file the cursor was
+        // on -- and the box says which in its own title. Both methods take a list,
+        // so several paths is the same request with more of them.
+        let paths = match field.marked.is_empty() {
+            true => vec![path],
+            false => field.marked.clone(),
+        };
+
         Some(match field.what {
-            Opens::Beside => Request::AddFiles { paths: vec![path] },
-            Opens::After(target) => Request::AppendFiles { paths: vec![path], target },
+            Opens::Beside => Request::AddFiles { paths },
+            Opens::After(target) => Request::AppendFiles { paths, target },
         })
     }
 
@@ -2848,6 +2937,86 @@ mod opening {
 
     fn control(app: &mut App, key: char) {
         app.key_in_opening(KeyCode::Char(key), crossterm::event::KeyModifiers::CONTROL);
+    }
+
+    #[test]
+    fn space_marks_several_files_and_enter_takes_all_of_them() {
+        // The Qt GUI asks whether several files are added or appended. Here the
+        // question was answered by the key that opened the box, so marking only
+        // multiplies the paths -- and both methods take a list already.
+        let directory = scratch("marked");
+        for name in ["Show.part1.mkv", "Show.part2.mkv", "Show.part3.mkv"] {
+            std::fs::write(directory.join(name), []).expect("a fixture file");
+        }
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/Show", directory.display()));
+
+        assert_eq!(app.opening().expect("the field").matches().len(), 3, "the fixture should list three");
+
+        // Space marks and steps, so a run of files is one press each.
+        for _ in 0..2 {
+            app.key_in_opening(KeyCode::Char(' '), crossterm::event::KeyModifiers::NONE);
+        }
+        assert_eq!(app.opening().expect("the field").marked(), 2);
+
+        // Order is the order they were marked in, because appending is ordered --
+        // part two before part three is the whole point of appending.
+        let request = app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
+        let Some(Request::AddFiles { paths }) = request else { panic!("expected an add, got {request:?}") };
+        assert_eq!(paths.len(), 2, "enter took something other than the marks");
+        assert!(paths[0].ends_with("Show.part1.mkv"), "the first marked is not first: {paths:?}");
+        assert!(paths[1].ends_with("Show.part2.mkv"), "the second marked is not second: {paths:?}");
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_mark_survives_retyping_and_esc_clears_before_it_closes() {
+        // Marks are paths, not positions in the listing -- which is what makes them
+        // survive another keystroke, and what lets files from two directories go in
+        // together. A position would mean nothing after the next character.
+        let directory = scratch("marks-survive");
+        std::fs::create_dir_all(directory.join("one")).expect("a subdirectory");
+        std::fs::create_dir_all(directory.join("two")).expect("another");
+        std::fs::write(directory.join("one/A.mkv"), []).expect("a fixture file");
+        std::fs::write(directory.join("two/B.mkv"), []).expect("a fixture file");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+
+        typed(&mut app, &format!("{}/one/A", directory.display()));
+        app.key_in_opening(KeyCode::Char(' '), crossterm::event::KeyModifiers::NONE);
+        assert_eq!(app.opening().expect("the field").marked(), 1);
+
+        // Walk to the other directory: the mark is still there.
+        typed(&mut app, "");
+        for _ in 0..2 {
+            app.key_in_opening(KeyCode::Char('u'), crossterm::event::KeyModifiers::CONTROL);
+        }
+        typed(&mut app, "two/B");
+        assert_eq!(app.opening().expect("the field").marked(), 1, "retyping lost the mark");
+
+        app.key_in_opening(KeyCode::Char(' '), crossterm::event::KeyModifiers::NONE);
+        let request = app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
+        let Some(Request::AddFiles { paths }) = request else { panic!("expected an add, got {request:?}") };
+        assert_eq!(paths.len(), 2, "two directories, two files");
+        assert!(paths[0].ends_with("one/A.mkv") && paths[1].ends_with("two/B.mkv"), "{paths:?}");
+
+        // And esc clears the marks before it closes the box: shutting on the first
+        // press after eight marks is a box you stop marking in.
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/one/A", directory.display()));
+        app.key_in_opening(KeyCode::Char(' '), crossterm::event::KeyModifiers::NONE);
+
+        app.key_in_opening(KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        assert_eq!(app.opening().expect("still open").marked(), 0, "esc should clear the marks first");
+
+        app.key_in_opening(KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        assert!(app.opening().is_none(), "a second esc should close it");
+
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

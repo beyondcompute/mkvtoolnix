@@ -1349,6 +1349,52 @@ mod tests {
     }
 
     #[test]
+    fn a_marked_file_is_ticked_and_counted() {
+        // The count is the only place the box says how many enter would take, and
+        // the tick is the only place it says which. Both belong to the same
+        // keystroke, so they are checked together on a rendered frame.
+        let directory = std::env::temp_dir().join(format!("mtx-open-marks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        for name in ["Show.part1.mkv", "Show.part2.mkv"] {
+            std::fs::write(directory.join(name), []).expect("a fixture file");
+        }
+
+        let state: State = serde_json::from_str(&format!(
+            r#"{{"global":{{}},"files":[{{"id":"f0","fileName":"{}/Show.part1.mkv"}}],"tracks":[]}}"#,
+            directory.display()
+        ))
+        .expect("the fixture should parse");
+
+        let mut application = crate::app::App::new(state.clone());
+        application.act(crate::app::Action::Open);
+
+        // Nothing marked: no ticks, and the footer offers the key instead of a
+        // count.
+        let field = application.mode().opening().expect("open").clone();
+        let text = characters(&render_opening(&state, &Layout::default(), 80, 24, &field));
+        assert!(text.iter().any(|line| line.contains("space marks")), "the key is not offered");
+        assert!(!text.iter().any(|line| line.contains('\u{2713}')), "something is ticked already");
+
+        application.key_in_opening(crossterm::event::KeyCode::Char(' '), crossterm::event::KeyModifiers::NONE);
+
+        let field = application.mode().opening().expect("open").clone();
+        let text = characters(&render_opening(&state, &Layout::default(), 80, 24, &field));
+
+        let ticked: Vec<&String> = text.iter().filter(|line| line.contains('\u{2713}')).collect();
+        assert_eq!(ticked.len(), 1, "expected exactly one tick: {ticked:#?}");
+        assert!(ticked[0].contains("Show.part1.mkv"), "the tick is on the wrong row: {}", ticked[0]);
+
+        assert!(
+            text.iter().any(|line| line.contains("1 marked") && line.contains("esc clears")),
+            "the count and what esc now means are not both said:\n{}",
+            text.join("\n")
+        );
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn what_the_core_cannot_read_is_quieter_but_still_there() {
         // One grey for both a directory and a file the core does not read, and no
         // colour of its own: the box should not become a paintbox, and a directory

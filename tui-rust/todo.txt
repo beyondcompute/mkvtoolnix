@@ -218,8 +218,31 @@ ASKED FOR, NOT BUILT YET
       including glyphs. maybe a storybook at this point
       but with realistic display window
 
-[ ] `o` for the output pane collides with `o` for Open. Settle it before either
-    is built.
+[ ] The keyspace is nearly full, and attachments are the next thing that wants a
+    letter. Settle the scheme before spending another key.
+
+    Taken: i/t/p panes, u/U undo, o open, a append, d destination, m mux, e
+    encode, q quit, space copy, enter edit, shift+K/J reorder, ctrl+u clear,
+    ctrl+q quit. Free and worth keeping free: h/j/k/l, in case motions ever want
+    them. Free and spoken for by name: s for save, which the .mtxcfg item needs.
+
+    Attachments are the case that shows the problem. The mnemonic letter is `a`,
+    which is append; `A` is one shift away from append and reads as the same word.
+    Either would be the confusion this entry exists to avoid.
+
+    The scheme worth trying instead: **verbs that act on a file belong to the open
+    box, not to the keymap.** The box already names the act in its own title --
+    " open ", " append to Show.part1.mkv " -- because the act is chosen before it
+    opens. A third act, " attach ", costs no global key if it is reached from
+    inside the box, where `ctrl+a` collides with nothing. The box owns the
+    keyboard while it is open, which is what makes its keys cheap.
+
+    That also settles the two collisions already written down: `o` never has to
+    mean the output pane, because the pane it would name is reachable as a cursor
+    stop, and `d` already edits the destination.
+
+    Not built. The note is the point: the next key spent without a scheme is the
+    one that makes the scheme impossible.
 
 [ ] `i` reads better if the files pane is titled "Input" -- mkvtoolnix's own
     word for it. It currently says "Files", so the mnemonic does not match the
@@ -234,8 +257,20 @@ ASKED FOR, NOT BUILT YET
     list. Revisit when attachments arrive, which is when the long form gets
     longer.
 
-[ ] “Adding”/merging input files: so promoting files from several inputs to “added” ones
-    Support for multiple input files at all
+[x] Several input files at once. Space marks in the open box, enter takes all the
+    marks, esc clears them before it closes, and the footer counts them.
+
+    Marks are absolute paths rather than positions in the listing, which is what
+    makes them survive another keystroke -- and what lets files from two
+    directories go in together, which the Qt GUI's own dialog cannot do. A list
+    rather than a set, because appending is ordered: part two before part three is
+    the whole point of appending.
+
+    The act is not asked about. mkvtoolnix's dialog asks whether several files are
+    added or appended; here the question was answered by the key that opened the
+    box -- `o` beside, `a` onto the file under the cursor -- and the box says which
+    in its title. Both methods already take a list, so several paths is the same
+    request with more of them.
 
 POINTER
 -------
