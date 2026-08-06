@@ -289,9 +289,21 @@ across it" means when the message is going out.
 Both directions are typed. `src/wire.rs` declares every message either server
 exchanges with this front-end -- one line per method carrying its dispatch name,
 its parameters and the shape of its answer -- and `Client::ask` is the only way a
-request leaves. There are no `json!` literals left outside the tests, and no
-indexed read of a reply or a notification anywhere: `session.rs`, `encoder.rs` and
-`main.rs` mention `serde_json::Value` not at all.
+request leaves. `session.rs`, `encoder.rs` and `main.rs` mention
+`serde_json::Value` not at all.
+
+"No literals left" was claimed once before it was true, which is worth recording
+next to the claim. `core.shutdown` was still going out as a string with a
+hand-built params object, from inside the transport rather than from the
+application -- a place a survey of call sites walks straight past, and one the
+front-end's own coverage test could not see because the method was not declared.
+The audit that found it also names the two remaining ways to slip past the types:
+
+* `Client::call` and `Client::notify` stay public for the protocol tests, which
+  need to send a malformed frame and an unknown method on purpose. Nothing in the
+  application uses them.
+* A `Method` implemented by hand rather than through the table would work and
+  would be invisible to every check below, because `SENT` is what the table emits.
 
 Two `Value`s remain, both deliberately:
 

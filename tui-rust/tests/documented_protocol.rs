@@ -67,6 +67,7 @@ fn sent() -> Vec<(&'static str, Value)> {
 
     vec![
         (wire::Hello::NAME, as_json(&wire::Hello {})),
+        (wire::Shutdown::NAME, as_json(&wire::Shutdown {})),
         (wire::WholeState::NAME, as_json(&wire::WholeState {})),
         (wire::AddFiles::NAME, as_json(&wire::AddFiles { paths: vec!["a.mkv".to_owned()] })),
         (

@@ -80,6 +80,15 @@ pub enum Direction {
 #[derive(Serialize)]
 pub struct Hello {}
 
+/// Asks either server to stop.
+///
+/// The one method that was still travelling as a string with a hand-built params
+/// object, in `Client::shutdown`, because it is sent by the transport rather than
+/// by the application -- which is exactly the sort of place a survey of call sites
+/// walks past. It answers `{stopping}` and nothing reads it.
+#[derive(Serialize)]
+pub struct Shutdown {}
+
 #[derive(Debug, Deserialize)]
 pub struct Greeting {
     /// Required, unlike everything else here that is not read: the event loop
@@ -299,9 +308,14 @@ pub struct AbortEncode {}
 /// How far a mux or an encode has got.
 #[derive(Debug, Deserialize)]
 pub struct Progress {
-    /// Absent when the encoder does not know the length of what it is encoding.
+    /// Absent when the sender does not know the length of what it is working on.
     /// Running and how-far are different facts, and a front-end told only the
     /// second cannot tell a silent encoder from a stopped one.
+    ///
+    /// Defaulted as well as optional, so a message with no `percent` key at all
+    /// still parses: the fact that one arrived is the half that matters, and
+    /// dropping the message would throw that away to be strict about the other.
+    #[serde(default)]
     pub percent: Option<i64>,
 }
 
@@ -378,7 +392,9 @@ macro_rules! methods {
         /// Every method this front-end sends, from the table that declares them.
         ///
         /// Emitted by the macro rather than written out, so it cannot fall behind
-        /// the declarations it lists. `tests/documented_protocol.rs` checks each
+        /// the declarations it lists -- which is also the reason to declare
+        /// through the table and never by writing `impl Method` by hand: a method
+        /// declared that way works, and is invisible to every check below. `tests/documented_protocol.rs` checks each
         /// against the protocol documents and insists every one of them is
         /// exercised there.
         pub const SENT: &[&str] = &[$($name),*];
@@ -395,6 +411,7 @@ macro_rules! notes {
 
 methods! {
     Hello           => "core.hello",         Greeting;
+    Shutdown        => "core.shutdown",      Acknowledged;
     WholeState      => "merge.state",        State;
     AddFiles        => "merge.addFiles",     State;
     AppendFiles     => "merge.appendFiles",  State;
@@ -436,6 +453,8 @@ notes! {
 /// that reached for `Progress::NAME` when it meant the encoder's would compile.
 #[derive(Debug, Deserialize)]
 pub struct EncodeProgress {
+    /// See [`Progress::percent`]: absent means running, at an unknown fraction.
+    #[serde(default)]
     pub percent: Option<i64>,
 }
 

@@ -27,9 +27,24 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::framing::{read_frame, write_frame, FramingError};
+
+/// The JSON-RPC envelope, which is the *specification's* shape rather than this
+/// protocol's -- which is why it is here and not in [`crate::wire`], the one
+/// object in the crate assembled from anything other than a typed request.
+///
+/// An absent id makes it a notification, and that is the specification's own
+/// distinction rather than a convenience of ours.
+#[derive(serde::Serialize)]
+struct Envelope<'a> {
+    jsonrpc: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<u64>,
+    method: &'a str,
+    params: Value,
+}
 
 /// A message with a method and no id: progress, output lines, anything the
 /// server volunteers.
@@ -229,7 +244,7 @@ impl Client {
         self.next_id += 1;
         let id = self.next_id;
 
-        let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let request = Envelope { jsonrpc: "2.0", id: Some(id), method, params };
         let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
 
         let stdin = self.stdin.as_mut().ok_or_else(|| CallError::Disconnected("the server input is closed".into()))?;
@@ -261,7 +276,7 @@ impl Client {
     /// Sends a request with no id, which the server answers with silence.
     #[allow(dead_code)]
     pub fn notify(&mut self, method: &str, params: Value) -> Result<(), CallError> {
-        let request = json!({ "jsonrpc": "2.0", "method": method, "params": params });
+        let request = Envelope { jsonrpc: "2.0", id: None, method, params };
         let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
         let stdin = self.stdin.as_mut().ok_or_else(|| CallError::Disconnected("the server input is closed".into()))?;
         write_frame(stdin, &body).map_err(|e| CallError::Io(e.to_string()))
@@ -284,7 +299,7 @@ impl Client {
 
     /// Asks the server to stop, then makes sure it did.
     pub fn shutdown(&mut self) {
-        let _ = self.call("core.shutdown", json!({}));
+        let _ = self.ask(crate::wire::Shutdown {});
         // Closing stdin ends the server's read loop even if the request did not
         // land, and the wait keeps a zombie out of the process table.
         if let Some(mut stdin) = self.stdin.take() {
