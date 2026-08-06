@@ -1,0 +1,272 @@
+//! What the front-end and the encoder sidecar say to each other.
+//!
+//! One declaration per message, used by both ends. That is the difference
+//! between this seam and the core's: the core is C++, so the best available there
+//! is three checks that compare two spellings and complain -- and it took two
+//! shipped defects to build them (see lesson 10 in
+//! `doc/frontend-decoupling/learnings.md`). Here both ends are Rust in one
+//! workspace, so the spelling can simply be one thing. Rename a field and neither
+//! `mtx-tui` nor `mtx-encode` compiles.
+//!
+//! The prose is in `doc/frontend-decoupling/encode-protocol.md`. This is the part
+//! a compiler can read.
+//!
+//! **Required fields are the point.** The sidecar used to read its parameters as
+//! `params.get("track").and_then(Value::as_u64).unwrap_or(0)`, so a caller that
+//! misspelled `track` -- or a protocol that renamed it -- encoded track zero and
+//! reported success. Every field below that the sidecar cannot sensibly guess is
+//! required, and a request missing one is refused rather than filled in.
+
+use serde::{Deserialize, Serialize};
+
+/// Method names, spelled once for the client that sends them and the server that
+/// dispatches on them.
+pub mod method {
+    pub const HELLO: &str = "core.hello";
+    pub const SHUTDOWN: &str = "core.shutdown";
+    pub const PROBE: &str = "encode.probe";
+    pub const ENCODERS: &str = "encode.encoders";
+    pub const SOURCE: &str = "encode.source";
+    pub const RUN: &str = "encode.run";
+    pub const ABORT: &str = "encode.abort";
+    pub const STATE: &str = "encode.state";
+}
+
+/// Notification names, likewise.
+pub mod note {
+    pub const PROGRESS: &str = "encode.progress";
+    pub const FINISHED: &str = "encode.finished";
+}
+
+// ---------------------------------------------------------------------------
+// Requests
+// ---------------------------------------------------------------------------
+
+/// `encode.source`: what a track is, before offering to re-encode it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SourceOf {
+    pub source: String,
+    /// Which track of that file. Required: guessing zero here answers about a
+    /// different track than the one asked about, and answers confidently.
+    pub track: u64,
+}
+
+/// `encode.run`: start one.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Run {
+    pub source: String,
+    /// Required, for the reason in the module note: the default was zero, and
+    /// zero is a real track.
+    pub track: u64,
+    pub output: String,
+    /// Absent means copy, which is the pass-through -- it proves the whole path
+    /// without an encoder being involved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
+    /// Absent for a lossless codec, where a bitrate means nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bitrate: Option<String>,
+    /// What the caller already knows, so the sidecar need not ask ffmpeg. Absent
+    /// is the usual case.
+    #[serde(default, rename = "durationMs", skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+}
+
+/// The requests that carry nothing: `core.hello`, `core.shutdown`,
+/// `encode.probe`, `encode.encoders`, `encode.abort`, `encode.state`.
+///
+/// A braced struct rather than a unit one, because a unit struct serialises to
+/// `null` and these have to arrive as an object.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Nothing {}
+
+// ---------------------------------------------------------------------------
+// Replies
+// ---------------------------------------------------------------------------
+
+/// `encode.probe`: whether this machine can encode at all.
+///
+/// A machine with no ffmpeg is a different answer from a sidecar that will not
+/// start, and the front-end says something different for each.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Probe {
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// `encode.encoders`: what this ffmpeg can encode to, shortlist first.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Listing {
+    pub encoders: Vec<Encoder>,
+}
+
+/// One encoder.
+///
+/// `common` and `lossless` are required in both directions. A defaulted `common`
+/// would make every encoder uncommon -- the eighty-one-item list the shortlist
+/// exists to prevent -- and a defaulted `lossless` would put a bitrate field on
+/// FLAC. A description is decoration.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Encoder {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub common: bool,
+    pub lossless: bool,
+}
+
+/// `encode.source`: what ffmpeg could tell about the track.
+///
+/// Every field optional and none guessed at: ffmpeg does not always report a
+/// channel count or a bitrate, and an invented channel count is what makes a
+/// bitrate ladder ruinous -- 128k is ordinary over two channels and a 1990s web
+/// stream over six.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct About {
+    pub channels: Option<u16>,
+    pub bitrate: Option<u64>,
+    #[serde(rename = "durationMs")]
+    pub duration_ms: Option<u64>,
+}
+
+/// `encode.run`: it started, and this is the command line it started.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Started {
+    pub started: bool,
+    pub arguments: Vec<String>,
+}
+
+/// `core.shutdown` and `encode.abort`: it is stopping.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Stopping {
+    pub stopping: bool,
+}
+
+/// `encode.state`: whether one is running.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Encoding {
+    pub encoding: bool,
+}
+
+/// `core.hello`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Greeting {
+    pub protocol: i64,
+    pub version: String,
+    pub capabilities: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+/// `encode.progress`: sent whether or not there is a percentage in it.
+///
+/// "Running" and "how far" are different facts, and a front-end told only the
+/// second cannot tell a silent encoder from a stopped one -- which is exactly
+/// what an unknown duration used to look like. So the field is optional *and*
+/// defaulted: a message without it still parses, because its arrival is the half
+/// that matters.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Progress {
+    #[serde(default)]
+    pub percent: Option<u8>,
+    #[serde(default, rename = "outTimeMs", skip_serializing_if = "Option::is_none")]
+    pub out_time_ms: Option<u64>,
+}
+
+/// `encode.finished`: always sent, whatever happened.
+///
+/// The three fields after the status are each present on exactly one path, which
+/// is why every one of them is optional: a finished encode says what it wrote and
+/// how big it is, and a failed one says what ffmpeg exited with. Declaring them
+/// keeps the message the same message it was before it had a type -- a front-end
+/// reads only the status today, and `against_ffmpeg.rs` reads the other two.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Finished {
+    pub status: Outcome,
+    /// The file it produced, on the path that produced one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    /// What ffmpeg exited with, when it exited badly rather than not at all.
+    #[serde(default, rename = "exitCode", skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Present when it failed. Nothing is left behind either way -- the sidecar
+    /// removes its own output -- which is what lets the front-end say so plainly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// How an encode ended.
+///
+/// Three, not four: the sidecar has no partial success to report, so a front-end
+/// matching on this exhaustively has no unreachable arm to write. The core's mux
+/// does have one, and says so in its own protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Outcome {
+    Ok,
+    Aborted,
+    Failed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_with_nothing_in_it_is_still_an_object() {
+        // A unit struct would serialise to `null`, and the far side reads params
+        // as an object.
+        assert_eq!(serde_json::to_value(Nothing {}).unwrap(), serde_json::json!({}));
+    }
+
+    #[test]
+    fn a_run_without_a_track_is_refused_rather_than_given_track_zero() {
+        // The defect this crate exists to prevent. The sidecar read
+        // `params.get("track")…unwrap_or(0)`, so a caller that named the field
+        // anything else encoded the first track and was told it worked.
+        let missing = serde_json::json!({ "source": "a.mkv", "output": "b.mka" });
+        let error = serde_json::from_value::<Run>(missing).expect_err("a run with no track must not parse");
+        assert!(error.to_string().contains("track"), "the error should name the field: {error}");
+
+        let named = serde_json::json!({ "source": "a.mkv", "output": "b.mka", "track": 3 });
+        assert_eq!(serde_json::from_value::<Run>(named).expect("a complete run").track, 3);
+    }
+
+    #[test]
+    fn what_the_sidecar_may_leave_out_it_may_leave_out() {
+        // Optional means optional in both directions: absent on the way in, and
+        // absent rather than null on the way out.
+        let run: Run = serde_json::from_value(serde_json::json!({ "source": "a", "track": 0, "output": "b" }))
+            .expect("the pass-through form");
+        assert!(run.codec.is_none() && run.bitrate.is_none() && run.duration_ms.is_none());
+        assert_eq!(
+            serde_json::to_value(&run).unwrap(),
+            serde_json::json!({ "source": "a", "track": 0, "output": "b" }),
+            "an absent option should not travel as a null"
+        );
+    }
+
+    #[test]
+    fn an_ending_is_one_of_three_words() {
+        assert_eq!(serde_json::to_value(Outcome::Ok).unwrap(), serde_json::json!("ok"));
+        assert_eq!(serde_json::to_value(Outcome::Aborted).unwrap(), serde_json::json!("aborted"));
+        assert_eq!(serde_json::to_value(Outcome::Failed).unwrap(), serde_json::json!("failed"));
+
+        let finished: Finished =
+            serde_json::from_value(serde_json::json!({ "status": "failed", "error": "no ffmpeg" })).expect("a failure");
+        assert_eq!((finished.status, finished.error.as_deref()), (Outcome::Failed, Some("no ffmpeg")));
+    }
+
+    #[test]
+    fn progress_survives_having_no_percentage() {
+        let quiet: Progress = serde_json::from_value(serde_json::json!({})).expect("a bare progress note");
+        assert!(quiet.percent.is_none(), "the arrival is the fact; the fraction is the extra");
+    }
+}

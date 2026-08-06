@@ -5,6 +5,18 @@ A second sidecar, speaking the same wire format as `mkvtoolnix-core`: LSP-style
 implied. Why it is a third process rather than a feature of either of the two
 that already exist is in `transcoding.md`.
 
+**The declarations are in `encode-protocol/src/lib.rs`, and both ends use them.**
+Unlike the core's protocol -- whose other end is C++, so the best available there
+is `tests/corpus/rpc.rb` comparing two spellings after the fact -- this seam has
+Rust on both sides. Renaming a field there fails to compile in `mtx-tui` and
+`mtx-encode` at once, which is checked by doing it. What follows is the prose; the
+crate is the part a compiler can read.
+
+This matters more than it sounds: the sidecar used to read its parameters as
+`params.get("track").and_then(Value::as_u64).unwrap_or(0)`, so a request whose
+field name did not match encoded track zero -- a real track, the wrong one -- and
+reported success.
+
 **It never touches a configuration.** It reads one file and writes another.
 Adding the result to a merge, unticking the original and putting the new track
 in its place are `mkvtoolnix-core` calls, made by whoever is driving both.

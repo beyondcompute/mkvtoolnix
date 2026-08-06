@@ -96,7 +96,7 @@ fn sent() -> Vec<(&'static str, Value)> {
         (<wire::Languages as Method>::NAME, as_json(&wire::Languages { query: "ger", limit: 40 })),
         (wire::Probe::NAME, as_json(&wire::Probe {})),
         (wire::Encoders::NAME, as_json(&wire::Encoders {})),
-        (<wire::Source as Method>::NAME, as_json(&wire::Source { source: "a.mkv", track: 1 })),
+        (wire::Source::NAME, as_json(&wire::Source { source: "a.mkv".to_owned(), track: 1 })),
         (
             wire::Encode::NAME,
             as_json(&wire::Encode {
@@ -105,6 +105,7 @@ fn sent() -> Vec<(&'static str, Value)> {
                 output: "b.mka".to_owned(),
                 codec: Some("libopus".to_owned()),
                 bitrate: Some("192k".to_owned()),
+                duration_ms: None,
             }),
         ),
         (wire::AbortEncode::NAME, as_json(&wire::AbortEncode {})),

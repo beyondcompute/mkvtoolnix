@@ -120,7 +120,16 @@ pub fn apply(
                     // the notification already behind it still finds it.
                     application.expect_encode(track.clone(), output.clone());
                     encoder
-                        .ask(wire::Encode { source, track: id, output: output.clone(), codec, bitrate })
+                        .ask(wire::Encode {
+                            source,
+                            track: id,
+                            output: output.clone(),
+                            codec,
+                            bitrate,
+                            // Asked of ffmpeg by the sidecar, which is the only
+                            // side that can see the file.
+                            duration_ms: None,
+                        })
                         .map(|_| None)
                         .map_err(|error| {
                             application.took_encode();
@@ -141,7 +150,7 @@ pub fn apply(
         // and nothing on this side knows how many there are.
         Request::ProbeSource { track } => {
             let about = encoder.as_mut().zip(encode_job(&application.state, &track)).and_then(|(encoder, (source, id, _))| {
-                encoder.ask(wire::Source { source: &source, track: id }).ok()
+                encoder.ask(wire::Source { source, track: id }).ok()
             });
 
             // A probe that fails still opens the box. Defaults for a stereo
@@ -372,8 +381,7 @@ pub fn drain_encoder(client: &mut Client, encoder: &mut Option<Client>, applicat
             // happening.
             wire::EncodeProgress::NAME => {
                 if let Some(progress) = wire::payload::<wire::EncodeProgress>(note) {
-                    application.encoding =
-                        application.encoding.at(progress.percent.map(|percent| percent.clamp(0, 100) as u8));
+                    application.encoding = application.encoding.at(progress.percent.map(|percent| percent.min(100)));
                 }
             }
 
@@ -383,16 +391,19 @@ pub fn drain_encoder(client: &mut Client, encoder: &mut Option<Client>, applicat
                 application.encoding = app::Encoding::Idle;
                 let job = application.took_encode();
 
+                // Three cases, not four: the sidecar has no partial success
+                // to report, so there is no unreachable arm here. The core's mux
+                // does have one, which is why its own status is a different type.
                 application.message = Some(match finished.status {
-                    wire::Outcome::Ok | wire::Outcome::Warnings => match job {
+                    wire::EncodeOutcome::Ok => match job {
                         Some(job) => substitute(client, application, &job),
                         None => "re-encoding finished".to_owned(),
                     },
                     // Nothing is left behind, which is the sidecar's contract
                     // and why this can say so plainly -- see
                     // doc/frontend-decoupling/encode-protocol.md.
-                    wire::Outcome::Aborted => "re-encoding stopped".to_owned(),
-                    wire::Outcome::Failed => format!(
+                    wire::EncodeOutcome::Aborted => "re-encoding stopped".to_owned(),
+                    wire::EncodeOutcome::Failed => format!(
                         "re-encoding failed: {}",
                         finished.error.as_deref().unwrap_or("ffmpeg reported an error")
                     ),

@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
+use encode_protocol as wire;
+
 use crate::ffmpeg::{self, Ffmpeg, Job, Running};
 
 /// Bumped only on a breaking change. Additive features are announced as
@@ -131,38 +133,56 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 
 type Answer = Result<Value, (i64, String)>;
 
+/// One request's parameters, as the shared declaration spells them.
+///
+/// Refused rather than filled in. This used to be `params.get("track")
+/// .and_then(Value::as_u64).unwrap_or(0)` and its neighbours: a caller that
+/// misspelled a field -- or a protocol that renamed one -- got a request the
+/// sidecar completed out of thin air, and `track` completed to zero, which is a
+/// real track. Now the field names live in `encode-protocol`, shared with the
+/// front-end so that neither end compiles if they disagree, and a message missing
+/// one is an error naming it.
+fn asked<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, (i64, String)> {
+    serde_json::from_value(params.clone()).map_err(|error| (-32602, error.to_string()))
+}
+
+/// A reply, from the same shared declarations.
+fn answered<T: serde::Serialize>(reply: T) -> Answer {
+    serde_json::to_value(reply).map_err(|error| (-32603, error.to_string()))
+}
+
 fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
     match method {
-        "core.hello" => Ok(json!({
-            "protocol": PROTOCOL,
-            "version": env!("CARGO_PKG_VERSION"),
+        wire::method::HELLO => answered(wire::Greeting {
+            protocol: PROTOCOL,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
             // "passthrough" is announced separately from "encode": a build that
             // can copy a stream but has no encoders is still useful, and a
             // front-end should be able to tell.
-            "capabilities": ["encode", "passthrough", "notifications"],
-        })),
+            capabilities: ["encode", "passthrough", "notifications"].map(str::to_owned).to_vec(),
+        }),
 
-        "core.shutdown" => {
+        wire::method::SHUTDOWN => {
             state.request_stop();
-            Ok(json!({ "stopping": true }))
+            answered(wire::Stopping { stopping: true })
         }
 
         // Whether this machine can do anything at all, asked before offering to.
         // A front-end should be able to say "install ffmpeg" rather than fail at
         // the moment somebody asks for an encode.
-        "encode.probe" => Ok(match Ffmpeg::find() {
-            None => json!({ "available": false }),
-            Some(found) => json!({
-                "available": true,
-                "version": found.version,
-                "path": found.path.to_string_lossy(),
-            }),
+        wire::method::PROBE => answered(match Ffmpeg::find() {
+            None => wire::Probe { available: false, version: None, path: None },
+            Some(found) => wire::Probe {
+                available: true,
+                version: Some(found.version),
+                path: Some(found.path.to_string_lossy().into_owned()),
+            },
         }),
 
         // What this build can encode to, rather than what was true when this was
         // written. The same discipline as the core's language vocabulary: the
         // answer depends on something this side cannot see.
-        "encode.encoders" => {
+        wire::method::ENCODERS => {
             let Some(found) = Ffmpeg::find() else {
                 return Err((-32010, "no ffmpeg".to_owned()));
             };
@@ -186,58 +206,56 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
             // so the rest keep ffmpeg's alphabetical listing.
             encoders.sort_by_key(|(rank, _, _)| rank.unwrap_or(usize::MAX));
 
-            let encoders: Vec<Value> = encoders
+            let encoders = encoders
                 .into_iter()
-                .map(|(rank, name, description)| {
-                    json!({
-                        "name": name,
-                        "description": description,
-                        "common": rank.is_some(),
-                        // So a front-end never offers a bitrate for FLAC.
-                        "lossless": lossless.contains(&name),
-                    })
+                .map(|(rank, name, description)| wire::Encoder {
+                    common: rank.is_some(),
+                    // So a front-end never offers a bitrate for FLAC.
+                    lossless: lossless.contains(&name),
+                    name,
+                    description,
                 })
                 .collect();
 
-            Ok(json!({ "encoders": encoders }))
+            answered(wire::Listing { encoders })
         }
 
         // What the source is, which is what decides a sensible bitrate. A
         // front-end that does not know how many channels there are cannot offer
         // a default that is not occasionally ruinous: 128k over two channels is
         // ordinary and over six is a 1990s web stream.
-        "encode.source" => {
+        wire::method::SOURCE => {
             let Some(found) = Ffmpeg::find() else {
                 return Err((-32010, "no ffmpeg".to_owned()));
             };
 
-            let source = params.get("source").and_then(Value::as_str).unwrap_or_default();
-            if source.is_empty() {
+            let asked: wire::SourceOf = asked(params)?;
+            if asked.source.is_empty() {
                 return Err((-32602, "encode.source needs a source".to_owned()));
             }
 
-            let about = found.source(std::path::Path::new(source), params.get("track").and_then(Value::as_u64).unwrap_or(0));
+            let about = found.source(std::path::Path::new(&asked.source), asked.track);
 
-            Ok(json!({
-                "channels": about.channels,
-                "bitrate": about.bitrate_bps,
-                "durationMs": about.duration_ms,
-            }))
+            answered(wire::About {
+                channels: about.channels,
+                bitrate: about.bitrate_bps,
+                duration_ms: about.duration_ms,
+            })
         }
 
-        "encode.run" => start(params, output, state),
+        wire::method::RUN => start(params, output, state),
 
-        "encode.abort" => {
+        wire::method::ABORT => {
             if !state.encoding.load(Ordering::SeqCst) {
                 return Err((-32011, "nothing is running".to_owned()));
             }
 
             state.request_stop();
 
-            Ok(json!({ "stopping": true }))
+            answered(wire::Stopping { stopping: true })
         }
 
-        "encode.state" => Ok(json!({ "encoding": state.encoding.load(Ordering::SeqCst) })),
+        wire::method::STATE => answered(wire::Encoding { encoding: state.encoding.load(Ordering::SeqCst) }),
 
         _ => Err((-32601, format!("no such method: {method}"))),
     }
@@ -248,8 +266,8 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         return Err((-32010, "no ffmpeg".to_owned()));
     };
 
-    let source = params.get("source").and_then(Value::as_str).unwrap_or_default();
-    let target = params.get("output").and_then(Value::as_str).unwrap_or_default();
+    let asked: wire::Run = asked(params)?;
+    let (source, target) = (asked.source.as_str(), asked.output.as_str());
 
     if source.is_empty() || target.is_empty() {
         return Err((-32602, "encode.run needs a source and an output".to_owned()));
@@ -279,25 +297,25 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         return Err((-32013, message));
     }
 
-    let codec = params.get("codec").and_then(Value::as_str).map(str::to_owned);
+    let codec = asked.codec.clone();
 
     let job = Job {
         source: source.into(),
         layouts: codec.as_deref().map(|codec| found.channel_layouts(codec)).unwrap_or_default(),
-        track: params.get("track").and_then(Value::as_u64).unwrap_or(0),
+        // From the request, and required there: this was `unwrap_or(0)`, so a
+        // caller whose field name did not match encoded the first track instead
+        // and was told it worked.
+        track: asked.track,
         output: target.into(),
         // Absent means copy. That is the pass-through: it proves the whole path
         // -- start a process, report progress, produce a file -- without an
         // encoder being involved at all.
         codec,
-        bitrate: params.get("bitrate").and_then(Value::as_str).map(str::to_owned),
+        bitrate: asked.bitrate.clone(),
         // Asked of ffmpeg when the caller does not know, which is the usual
         // case. Without it there is no fraction to report, and reporting
         // nothing was indistinguishable from not running.
-        duration_ms: params
-            .get("durationMs")
-            .and_then(Value::as_u64)
-            .or_else(|| found.duration_ms(std::path::Path::new(source))),
+        duration_ms: asked.duration_ms.or_else(|| found.duration_ms(std::path::Path::new(source))),
     };
 
     let arguments = job.arguments();
@@ -312,22 +330,22 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         // Last, and always. A front-end that never hears this shows a bar for
         // ever -- which is why `encode.state` exists as well, so a lost
         // notification is a missed refresh rather than a stuck screen.
-        output.notify("encode.finished", outcome);
+        output.notify(wire::note::FINISHED, serde_json::to_value(outcome).unwrap_or_default());
     });
 
     *state.worker.lock().unwrap_or_else(|error| error.into_inner()) = Some(worker);
 
-    Ok(json!({ "started": true, "arguments": arguments }))
+    answered(wire::Started { started: true, arguments })
 }
 
-fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> Value {
+fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> wire::Finished {
     use std::io::BufRead;
 
     let mut running = match Running::start(found, job) {
         Ok(running) => running,
         Err(error) => {
             let _ = std::fs::remove_file(&job.output);
-            return json!({ "status": "failed", "error": error.to_string() });
+            return failed(error.to_string());
         }
     };
 
@@ -363,13 +381,12 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
             // only the first cannot tell a silent encoder from a stopped one --
             // which is exactly what an unknown duration used to look like.
             if let Some(microseconds) = ffmpeg::out_time_of(&line) {
-                output.notify(
-                    "encode.progress",
-                    json!({
-                        "percent": job.duration_ms.map(|total| ffmpeg::percent_from(microseconds, total)),
-                        "outTimeMs": microseconds / 1000,
-                    }),
-                );
+                let progress = wire::Progress {
+                    percent: job.duration_ms.map(|total| ffmpeg::percent_from(microseconds, total)),
+                    out_time_ms: Some(microseconds / 1000),
+                };
+
+                output.notify(wire::note::PROGRESS, serde_json::to_value(progress).unwrap_or_default());
             }
         }
     }
@@ -391,22 +408,24 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
         let _ = std::fs::remove_file(&job.output);
         let _ = complaints.join();
 
-        return json!({ "status": "aborted" });
+        return wire::Finished { status: wire::Outcome::Aborted, output: None, bytes: None, exit_code: None, error: None };
     }
 
     let status = match child.as_mut() {
         Some(child) => child.wait(),
-        None => return json!({ "status": "failed", "error": "the encoder went missing".to_owned() }),
+        None => return failed("the encoder went missing".to_owned()),
     };
 
     let complaints = complaints.join().unwrap_or_default();
 
     match status {
-        Ok(status) if status.success() => json!({
-            "status": "ok",
-            "output": job.output.to_string_lossy(),
-            "bytes": std::fs::metadata(&job.output).map(|meta| meta.len()).unwrap_or(0),
-        }),
+        Ok(status) if status.success() => wire::Finished {
+            status: wire::Outcome::Ok,
+            output: Some(job.output.to_string_lossy().into_owned()),
+            bytes: Some(std::fs::metadata(&job.output).map(|meta| meta.len()).unwrap_or(0)),
+            exit_code: None,
+            error: None,
+        },
 
         Ok(status) => {
             // Nothing usable was produced, so nothing usable is left. The
@@ -414,16 +433,23 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> V
             // makes "if it failed, it failed" a complete answer.
             let _ = std::fs::remove_file(&job.output);
 
-            json!({
-                "status": "failed",
-                "exitCode": status.code(),
-                "error": if complaints.is_empty() { "ffmpeg failed".to_owned() } else { complaints },
-            })
+            wire::Finished {
+                status: wire::Outcome::Failed,
+                output: None,
+                bytes: None,
+                exit_code: status.code(),
+                error: Some(if complaints.is_empty() { "ffmpeg failed".to_owned() } else { complaints }),
+            }
         }
 
         Err(error) => {
             let _ = std::fs::remove_file(&job.output);
-            json!({ "status": "failed", "error": error.to_string() })
+            failed(error.to_string())
         }
     }
+}
+
+/// An ending that says why, with the fields the other paths fill in left empty.
+fn failed(why: String) -> wire::Finished {
+    wire::Finished { status: wire::Outcome::Failed, output: None, bytes: None, exit_code: None, error: Some(why) }
 }

@@ -1,0 +1,18 @@
+[package]
+name    = "encode-protocol"
+version = "0.1.0"
+edition = "2021"
+# The messages the front-end and the encoder sidecar exchange, declared once for
+# both ends. Unlike the core's protocol -- whose other end is C++ and can only be
+# checked, by `tests/corpus/rpc.rb` -- this seam has Rust on both sides, so it can
+# be closed instead: rename a field here and neither end compiles.
+#
+# It is a specification, not logic. Nothing here does anything; see
+# doc/frontend-decoupling/encode-protocol.md for the prose.
+
+[dependencies]
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints.clippy]
+all = "deny"

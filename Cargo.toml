@@ -22,5 +22,5 @@
 
 [workspace]
 resolver = "2"
-members = ["rpc-framing", "tui-rust", "encode-rust"]
-default-members = ["rpc-framing", "tui-rust", "encode-rust"]
+members = ["rpc-framing", "encode-protocol", "tui-rust", "encode-rust"]
+default-members = ["rpc-framing", "encode-protocol", "tui-rust", "encode-rust"]

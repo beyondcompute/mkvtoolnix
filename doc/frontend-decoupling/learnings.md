@@ -316,6 +316,33 @@ Two `Value`s remain, both deliberately:
   `tag_*` and all, which is a dynamic map by design; `model.rs` parses each value
   where it reads it.
 
+### A seam is only untyped if one of its ends is not yours
+
+The lesson's title is right and its scope was too wide. There are two seams here,
+and they are not the same kind of problem:
+
+* **The core.** Its other end is `rpc.cpp`, where a parameter is a lookup in a
+  `QJsonObject` and a missing one is a default. No Rust type can reach across
+  that, so the best available is to compare the two spellings and complain --
+  which is what the checks below do, and what two shipped defects were needed to
+  motivate.
+* **The encoder.** Both of its ends are ours and in one workspace, and the seam
+  was untyped only because nobody had made it one thing. `encode-protocol` is that
+  one thing: the requests, the replies and the notification payloads, declared
+  once and used by `mtx-tui` and `mtx-encode` both. Renaming a field there fails
+  to compile on both sides at once, which is verified by doing it -- two errors in
+  each crate.
+
+The sidecar's half was the worse of the two while it lasted, and it lasted
+longer because it was never counted. It read
+`params.get("track").and_then(Value::as_u64).unwrap_or(0)`: a request whose field
+name did not match encoded **track zero**, which is a real track, and reported
+success. Every field it cannot sensibly guess is required now, and a request
+missing one is refused with an error naming it.
+
+So the generalisation worth carrying: *where both ends of a seam are yours, do not
+check it -- close it.* Checks are what you build when you cannot.
+
 What the types do not reach is the far side, and three checks stand where a
 compiler cannot:
 

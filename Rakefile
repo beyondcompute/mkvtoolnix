@@ -1250,6 +1250,11 @@ namespace :tests do
     run "cd tui-rust && cargo test"
     run "cd rpc-framing && cargo clippy --all-targets"
     run "cd rpc-framing && cargo test"
+    # The declarations both Rust ends of the encode protocol share, so that a
+    # renamed field is a compile error on both sides rather than a test failure
+    # on one. Its own tests are about what the wire looks like.
+    run "cd encode-protocol && cargo clippy --all-targets"
+    run "cd encode-protocol && cargo test"
     run "cd encode-rust && cargo clippy --all-targets"
     run "cd encode-rust && cargo test"
   end

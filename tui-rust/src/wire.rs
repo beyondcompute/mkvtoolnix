@@ -231,72 +231,25 @@ pub struct Vocabulary {
 // The encoder sidecar
 // ---------------------------------------------------------------------------
 
+// Declared in `encode-protocol` and used from there rather than mirrored here,
+// which is the difference between this seam and the core's. Both of its ends are
+// Rust in one workspace, so a renamed field is a compile error on both sides
+// instead of something three checks compare after the fact. The core is C++ and
+// can only ever have the checks.
+pub use encode_protocol::{About, Encoder, Finished as EncodeFinished, Listing, Probe as Ffmpeg, Progress as EncodeProgress};
+
+pub use encode_protocol::{Outcome as EncodeOutcome, Run as Encode, SourceOf as Source};
+
+/// The sidecar's requests that carry nothing.
+///
+/// Markers rather than the shared `Nothing`, because [`Method`] hangs a name off
+/// the type: three methods that take no parameters need three types to hang three
+/// names on. They serialise to the same `{}` it would.
 #[derive(Serialize)]
 pub struct Probe {}
 
-#[derive(Debug, Deserialize)]
-pub struct Ffmpeg {
-    pub available: bool,
-}
-
 #[derive(Serialize)]
 pub struct Encoders {}
-
-#[derive(Debug, Deserialize)]
-pub struct Listing {
-    pub encoders: Vec<Encoder>,
-}
-
-/// One encoder the sidecar offers, as it reports it.
-///
-/// `common` and `lossless` are required rather than defaulted, and that is the
-/// rule lesson 10 arrived at: a sidecar that stopped sending `common` would
-/// silently make every encoder uncommon -- the eighty-one-item list the shortlist
-/// exists to prevent -- and a defaulted `lossless` would put a bitrate field on
-/// FLAC. A description is decoration and may be absent.
-#[derive(Debug, Deserialize)]
-pub struct Encoder {
-    pub name: String,
-    #[serde(default)]
-    pub description: String,
-    pub common: bool,
-    pub lossless: bool,
-}
-
-#[derive(Serialize)]
-pub struct Source<'a> {
-    pub source: &'a str,
-    pub track: u64,
-}
-
-/// What the sidecar can say about a source track without encoding it.
-///
-/// Every field optional and none guessed at: ffmpeg does not always report a
-/// channel count or a bitrate, and a default channel count is what makes a
-/// bitrate ladder ruinous -- 128k is ordinary over two channels and a 1990s web
-/// stream over six.
-#[derive(Debug, Default, Deserialize)]
-pub struct About {
-    pub channels: Option<u16>,
-    pub bitrate: Option<u64>,
-    #[allow(dead_code)]
-    #[serde(rename = "durationMs")]
-    pub duration_ms: Option<u64>,
-}
-
-#[derive(Serialize)]
-pub struct Encode {
-    pub source: String,
-    pub track: u64,
-    pub output: String,
-    /// Absent means copy, which is the pass-through: it proves the whole path --
-    /// start a process, report progress, produce a file -- with no encoder
-    /// involved. The sidecar reads an absent key and a null alike, so `None`
-    /// travelling as null is the same request the literal used to send.
-    pub codec: Option<String>,
-    /// Absent for a lossless codec, where a bitrate is meaningless.
-    pub bitrate: Option<String>,
-}
 
 #[derive(Serialize)]
 pub struct AbortEncode {}
@@ -436,7 +389,7 @@ methods! {
 
     Probe           => "encode.probe",       Ffmpeg;
     Encoders        => "encode.encoders",    Listing;
-    Source<'_>      => "encode.source",      About;
+    Source          => "encode.source",      About;
     Encode          => "encode.run",         Acknowledged;
     AbortEncode     => "encode.abort",       Acknowledged;
 }
@@ -448,24 +401,10 @@ notes! {
     Measured => "merge.measured";
 }
 
-/// The encoder's notifications share their payloads with the core's and differ
-/// only in name, so they are their own types rather than an alias: a match arm
-/// that reached for `Progress::NAME` when it meant the encoder's would compile.
-#[derive(Debug, Deserialize)]
-pub struct EncodeProgress {
-    /// See [`Progress::percent`]: absent means running, at an unknown fraction.
-    #[serde(default)]
-    pub percent: Option<i64>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct EncodeFinished {
-    #[serde(default)]
-    pub status: Outcome,
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
+// The encoder's notification payloads are the shared declarations too. They are
+// distinct types from the core's rather than aliases of them, which is what stops
+// a match arm reaching for the wrong protocol's status: the sidecar reports three
+// endings and the core four.
 notes! {
     EncodeProgress => "encode.progress";
     EncodeFinished => "encode.finished";
