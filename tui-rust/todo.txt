@@ -208,25 +208,25 @@ ASKED FOR, NOT BUILT YET
     word `total`, since mkvmerge writes `<base>-001.mkv` and the sum is not the
     size of the path it sits beside.
 
-[ ] The projection ignores attachments, and wears `~` while doing it. Measured: a
-    file with two audio tracks and a 3 MB attachment projects 1.54 MB and muxes to
-    4.54 MB -- a third of the answer, presented as the confident mark, because an
-    attachment is skipped by kind and so never counts as something missing. Fonts
-    for a subtitle track are tens of megabytes, which is an order more than the
-    container overhead the README carefully names.
+[x] The projection ignored attachments, and wore `~` while doing it. Measured: two
+    audio tracks and a 3 MB attachment projected 1.54 MB and muxed to 4.54 MB -- a
+    third of the answer, presented as the confident mark, because a row skipped by
+    kind is not a row whose size is unknown.
 
-    Two-sided. mkvmerge reports an attachment's `size` and the GUI's identifier
-    keeps it (`file_identifier.cpp:219`, into `Track::m_size`); the core sends
-    `entries` for chapters and tags out of that same field and nothing at all for
-    an attachment, so the number never reaches a front-end. Send it under its own
-    name -- `bytes`, not `entries`, since one is a size and the other is a count --
-    and count copied attachment rows in `projection`. Their bytes go in whole,
-    unlike a stream's, which is if anything a better number than the rest of the
-    sum.
+    It turned out to be larger than a missing number: a source file's attachments
+    were in no list the state offered, since `m_tracks` does not hold them. So the
+    core sends them as rows now, with `bytes` under its own name -- chapters and
+    tags keep `entries`, and mkvmerge holds both in one member, so "3000000
+    entries" was the alternative. The row shows its file name, its content type
+    where a chapters row puts its count, and its size in the size column.
 
-    Multiple video tracks, appended files and excluded parents are all fine, for
-    the record: the sum is per row, and the core applies "excluding a track
-    excludes what was appended to it" before the state leaves it
+    Checked against a file rather than by arithmetic: the corpus scenario muxes
+    with the core's own argv, compares, then unticks the attachment and watches
+    three megabytes leave the output.
+
+    Multiple video tracks, appended files and excluded parents were all fine, which
+    is what the question was about: the sum is per row, and the core applies
+    "excluding a track excludes what was appended to it" before the state leaves it
     (`tab_policy.cpp:232`).
 
     It also turned up a real defect in the bar: the room for the destination was

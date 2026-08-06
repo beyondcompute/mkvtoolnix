@@ -118,6 +118,19 @@ describeTrack(Session const &session,
   if (track.isChapters() || track.isGlobalTags() || track.isTags())
     object[Q("entries")] = static_cast<qint64>(track.m_size);
 
+  // The same field, and for an attachment it holds something else entirely: the
+  // number of bytes mkvmerge reported for the attached file
+  // (FileIdentifier::parseAttachment reads identification's "size" into it). Sent
+  // under its own name for that reason -- a front-end told "entries: 3000000"
+  // would have every right to draw three million tag entries.
+  //
+  // Worth sending because those bytes go into the output whole, unlike a
+  // stream's, and a front-end summing what the output will weigh cannot see them
+  // otherwise: a font pack for a subtitle track is tens of megabytes, which is an
+  // order more than a container costs.
+  if (track.isAttachment())
+    object[Q("bytes")] = static_cast<qint64>(track.m_size);
+
   // The identification output, verbatim: pixel_dimensions, audio_channels,
   // audio_sampling_frequency, and whatever else mkvmerge reported. Without it
   // two audio tracks are indistinguishable in a list.
@@ -236,6 +249,31 @@ stateObject(Session const &session) {
 
     for (auto const &appended : track->m_appendedTracks)
       tracks << describeTrack(session, *appended);
+  }
+
+  // The files carried inside the source files -- fonts for a subtitle track, cover
+  // art -- which are not in `m_tracks` and so were in no list a front-end could
+  // read. They have ids like every other row (refreshIds mints them), they take
+  // `copy` from the same flag mkvmerge's `--attachments` is built from, and their
+  // bytes land in the output, so leaving them out made the front-end's own row
+  // list disagree with what would be written.
+  //
+  // At the end rather than after each file's tracks: `m_tracks` is in mux order,
+  // which interleaves files, so there is no "after this file's tracks" position to
+  // put them in. An attachment has no place in the track order anyway.
+  auto attachmentsOf = [&session, &tracks](Merge::SourceFile const &file) {
+    for (auto const &attached : file.m_attachedFiles)
+      tracks << describeTrack(session, *attached);
+  };
+
+  for (auto const &file : config.m_files) {
+    attachmentsOf(*file);
+
+    // Appended files carry their own, and mkvmerge is told about them per file --
+    // SourceFile::buildMkvmergeOptions recurses into the appended ones and each
+    // builds its own `--attachments`.
+    for (auto const &appended : file->m_appendedFiles)
+      attachmentsOf(*appended);
   }
   root[Q("tracks")] = tracks;
 

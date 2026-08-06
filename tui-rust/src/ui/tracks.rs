@@ -103,7 +103,7 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                         None => String::new(),
                     },
                     Column::Size => track.human_size(),
-                    Column::Name => stream.map(|stream| stream.name().to_owned()).unwrap_or_default(),
+                    Column::Name => track.name_display(),
                 };
                 if column.is_centred() {
                     centred(&value, *width as usize)

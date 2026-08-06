@@ -69,6 +69,21 @@ parent says what an operation on it would reach, because **removing a file remov
 everything appended to it**. A front-end that knew only the flag had to guess
 parentage from the order of the list.
 
+**`tracks` holds every row that can be ticked**, which is more than the streams:
+chapters, global tags, a track's tags, and the files carried inside a source file.
+Each says which `type` it is, and a front-end that treats an unknown one as a row
+it cannot detail — rather than as an error — keeps working against a newer core.
+
+An attachment carries `bytes`, its size, where chapters and tags carry `entries`,
+a count. Two fields rather than one because mkvmerge keeps both in one member and
+they are not the same kind of number: "3000000 entries" is a sentence a front-end
+would have every right to draw. Those bytes go into the output whole, so a
+projected output size that leaves them out is short by a font pack — tens of
+megabytes, against the 0.24% a container costs. `copy` on an attachment is the
+same flag `--attachments` is built from, so excluding one really does take its
+bytes out. They come after the streams: `m_tracks` is in mux order, which
+interleaves files, and an attachment has no place in that order anyway.
+
 `merge.state` is the shape every mutating call returns, so a front-end replaces
 its state rather than patching it. Patching means knowing the rules — that
 excluding a parent excludes its appended tracks, that adding a file recomputes

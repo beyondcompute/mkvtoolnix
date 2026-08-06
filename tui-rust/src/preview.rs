@@ -1575,6 +1575,48 @@ mod tests {
     }
 
     #[test]
+    fn an_attachment_row_says_what_it_is_and_counts_towards_the_output() {
+        // The first version of this row was a nameless three megabytes: the core
+        // had never sent attachments at all, so nothing that draws a row had ever
+        // been given one, and every cell that reads a *stream* came back empty.
+        //
+        // Its file name goes in the name column -- two fonts are otherwise
+        // "attachment" twice -- and its content type in the detail column, where a
+        // chapters row puts its count, because the codec cell is given up so the
+        // long type word can run into it.
+        let state: State = serde_json::from_str(
+            r#"{
+              "global": {"destination":"/media/archive/Show.mkv"},
+              "files": [{"id":"f0","fileName":"/media/incoming/Show.mkv","container":"Matroska","size":4542975,"properties":{}}],
+              "tracks": [
+                {"id":"t0","type":"audio","codec":"PCM","copy":true,"file":"f0",
+                 "properties":{"tag_number_of_bytes":"960000","audio_channels":2}},
+                {"id":"t1","type":"attachment","codec":"font/ttf","name":"subs.ttf","copy":true,"file":"f0",
+                 "bytes":3000000,"properties":{}}
+              ]
+            }"#,
+        )
+        .expect("the fixture should deserialise");
+
+        let text = characters(&render_to_buffer(&state, &Layout::default(), 130, 24));
+        let row = text.iter().find(|line| line.contains("subs.ttf") || line.contains("@ attachment")).expect("the attachment's row");
+
+        assert!(row.contains("subs.ttf"), "an attachment with no name is three megabytes of mystery:\n{row}");
+        assert!(row.contains("font/ttf"), "and nothing says what kind of thing it is:\n{row}");
+
+        // The size column, which is the same column the streams above use: those
+        // bytes are written into the output like theirs, so they are shown like
+        // theirs. 3,000,000 bytes, in the units this program prints.
+        assert!(row.contains("2.86 MB"), "the attachment does not say what it weighs:\n{row}");
+
+        // And the sum beside the destination has counted it. Without it this read
+        // `~937.50kB` -- the audio alone, wearing the confident mark, on a file
+        // that would be four times that.
+        let status = text.last().expect("the status bar");
+        assert!(status.contains("~3.78MB"), "the projection does not include the attachment:\n{status}");
+    }
+
+    #[test]
     fn the_file_being_read_says_so_on_its_own_row() {
         // The spinner on the size caption says a scan is running; with three
         // files open it does not say which, and `measuring` is a list of files --

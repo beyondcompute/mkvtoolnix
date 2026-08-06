@@ -165,13 +165,24 @@ into everything it produces. A file carrying none shows nothing rather than
 zero — the size is genuinely unknown without reading the file, and
 `mkvinfo --track-info` is what would read it, at the cost of a pass over it.
 
+An attachment is the exception: identification reports its size, because an
+attached file's length is a fact about the file rather than something to be
+counted through it. Its row shows that size, its file name in the name column, and
+its content type where a chapters row puts its count — the codec cell is given up
+so the long word "attachment" can run into it.
+
 **The number beside the destination is the tracks, not the file.** It is the sum
-of the streams that go into the output and nothing else, so the file on disk is
-always a little larger: writing a container costs something — 3.1 MB on a
-1.36 GB file, 0.24%, measured — and chapters, tags and attachments report no size
-at all. That difference is named here rather than hidden in a fudge factor,
-because it is exactly what someone comparing the estimate with `ls -l` is looking
-at.
+of what goes into the output and nothing else, so the file on disk is always a
+little larger: writing a container costs something — 3.1 MB on a 1.36 GB file,
+0.24%, measured — and chapters and tags report no size at all. That difference is
+named here rather than hidden in a fudge factor, because it is exactly what
+someone comparing the estimate with `ls -l` is looking at.
+
+Attachments are in the sum, and were the one real hole in it: a file with two
+audio tracks and a 3 MB attachment projected 1.54 MB and muxed to 4.54 MB. Their
+bytes are copied in whole, which makes them a surer number than a stream's — and
+the danger was not the error but the mark, since a row skipped by kind is not a
+row whose size is unknown, so the sum still wore `~`.
 
 The two marks carry the distinction that matters. `~83.5GB` means every stream
 that goes in was counted, so the only thing missing is the container. `≥83.5GB`

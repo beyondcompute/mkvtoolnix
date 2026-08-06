@@ -24,6 +24,9 @@ require "fileutils"
 
 ROOT_DIR   = File.expand_path("../..", __dir__)
 CORPUS_DIR = File.expand_path(__dir__)
+# The one this tree builds, not whatever is installed: these scenarios compare what
+# it writes with what the core says it would write.
+MKVMERGE   = File.join(ROOT_DIR, "src", "mkvmerge")
 CORE       = ENV["MTXCORE_BIN"] || File.join(ROOT_DIR, "src", "mkvtoolnix-core", "mkvtoolnix-core")
 
 abort "rpc: #{CORE} is not executable (rake apps:core)" unless File.executable?(CORE)
@@ -219,15 +222,15 @@ end
 # anything to do with: mkvmerge writes statistics tags into everything it
 # produces, and a file that states its sizes is skipped. `seconds` decides how
 # long the walk takes, which is what the scenarios below need to control.
-def bare_mkv(tmp_dir, name, seconds)
+def bare_mkv(tmp_dir, name, seconds, extra = [])
   bytes = 192_000 * seconds
   wav   = File.join(tmp_dir, "#{File.basename(name, '.mkv')}.wav")
   File.binwrite(wav, [ "RIFF", 36 + bytes, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", bytes ]
                        .pack("a4Va8VvvVVvva4V") + ("\0" * bytes))
 
   target = File.join(tmp_dir, name)
-  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "--disable-track-statistics-tags",
-         "-o", target, wav, out: File::NULL, err: File::NULL) || raise("could not build #{name}")
+  system(MKVMERGE, "-q", "--disable-track-statistics-tags", *extra, "-o", target, wav,
+         out: File::NULL, err: File::NULL) || raise("could not build #{name}")
 
   target
 end
@@ -953,6 +956,77 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
   # notification goes out, so a front-end that refetches on hearing it is told
   # the truth rather than a moment of it.
   expect(after["measuring"] == [], "the scan should have left the set, got #{after['measuring'].inspect}")
+end
+
+scenario "an attachment is a row, with the bytes it will add" do |c, tmp_dir|
+  # The files carried inside a source file -- fonts for a subtitle track, cover art
+  # -- were in no list the state offered: `m_tracks` does not hold them, and
+  # nothing else in the state did either. So a front-end could not show them, could
+  # not exclude them, and could not count them, and the sum beside a destination was
+  # short by however large they were. Silently: a row that is not there is not a row
+  # whose size is unknown.
+  font = File.join(tmp_dir, "subs.ttf")
+  File.binwrite(font, "\0" * 3_000_000)
+
+  # With its statistics tags this time, unlike the scan fixtures: the point here is
+  # the sum a front-end can do from identification alone, and the stream sizes have
+  # to come from somewhere that is not a scan.
+  wav = File.join(tmp_dir, "Attached.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 960_000, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 960_000 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 960_000))
+  source = File.join(tmp_dir, "Attached.mkv")
+  system(MKVMERGE, "-q", "--attach-file", font, "-o", source, wav, out: File::NULL, err: File::NULL) ||
+    raise("could not build the fixture")
+
+  state  = c.result("merge.addFiles", "paths" => [ source ])
+  rows   = state["tracks"]
+  attach = rows.find { |track| track["type"] == "attachment" }
+
+  expect(attach, "no attachment row in #{rows.map { |t| t['type'] }.inspect}")
+  expect(attach["bytes"] == 3_000_000, "the attachment's size is #{attach['bytes'].inspect}")
+  expect(attach["copy"], "an attachment the file carries starts included, as mkvmerge would copy it")
+
+  # Under its own name, not the one chapters and tags use. mkvmerge keeps both in
+  # one member, and a front-end told "entries: 3000000" would have every right to
+  # draw three million tag entries.
+  expect(attach["entries"].nil?, "an attachment's size arrived as a count: #{attach.inspect}")
+  expect(attach["id"] && attach["file"], "an attachment needs an id and a file like any row: #{attach.inspect}")
+
+  # Now the part arithmetic cannot settle: whether those bytes really land in the
+  # output. Muxed with the core's own argv, so what is compared is what this build
+  # would actually run.
+  destination = File.join(tmp_dir, "out.mkv")
+  c.result("merge.set", "key" => "destination", "value" => destination)
+  mux = ->() do
+    File.delete(destination) if File.exist?(destination)
+    system(MKVMERGE, *c.result("merge.buildOptions")["options"], out: File::NULL, err: File::NULL) ||
+      raise("the mux failed")
+    File.size(destination)
+  end
+
+  streams = rows.select { |track| track["type"] == "audio" }
+                .sum { |track| track["properties"]["tag_number_of_bytes"].to_i }
+  expect(streams > 0, "the fixture should state its stream sizes")
+
+  with_attachment = mux.call()
+  projected       = streams + 3_000_000
+
+  # Larger than the sum and not by much: a container costs something, and that is
+  # the whole claim the front-end's `~` makes. Without the attachment counted this
+  # sum was a third of the file.
+  expect(with_attachment > projected, "the output is smaller than the tracks in it: #{with_attachment} < #{projected}")
+  expect(with_attachment < projected * 1.02,
+         "the output is #{with_attachment} against a projection of #{projected} -- more than a container's worth")
+
+  # And excluding it takes those bytes back out, which is what makes counting it
+  # right rather than a coincidence. `copy` is the same flag `--attachments` is
+  # built from, so the front-end changes nothing here that mkvmerge does not see.
+  c.result("merge.setCopy", "track" => attach["id"], "copy" => false)
+  without = mux.call()
+
+  expect(without < with_attachment - 2_900_000,
+         "excluding the attachment saved #{with_attachment - without} of 3,000,000")
+  expect(without > streams, "the streams are still there: #{without} against #{streams}")
 end
 
 scenario "a scan belongs to its file, not to its position" do |c, tmp_dir|

@@ -293,14 +293,21 @@ impl State {
         let mut missing = 0usize;
 
         for track in self.tracks.iter().filter(|track| track.copy) {
-            // Streams only, by kind rather than by whether a size turned up.
-            // `size_in_bytes` reads a property bag every row has, and
+            // Streams and attachments, by kind rather than by whether a size
+            // turned up. `size_in_bytes` reads a property bag every row has, and
             // `tag_number_of_bytes` on anything but a stream would be some other
             // track's size: mkvmerge flattens a track's tags onto that track, so
             // a core that ever sent a tags row its subject's properties -- which
             // is what the properties pane already borrows -- would have this
             // adding the audio twice.
-            if !matches!(self.classify(track), RowKind::Stream) {
+            //
+            // An attachment counts because its bytes are written into the output
+            // like a stream's, and it is if anything the surer of the two: a
+            // stream is re-framed on the way in, an attachment is copied. Leaving
+            // it out understated a file with a font pack by tens of megabytes --
+            // and worse, silently, since a row skipped by kind is not a row whose
+            // size is unknown, so the sum still wore `~`.
+            if !matches!(self.classify(track), RowKind::Stream | RowKind::Attachment) {
                 continue;
             }
 
@@ -489,6 +496,19 @@ enum What {
     Tags { track_id: Option<u64>, entries: u64 },
     /// Chapters, or tags describing the segment: a count and nothing else.
     Counted { entries: u64 },
+    /// A file carried inside a source file: a font, cover art. Not a stream --
+    /// it has no language, no duration and no place in the track order -- but
+    /// unlike chapters and tags it has a size, and that size goes into the
+    /// output whole.
+    ///
+    /// `Option` on the bytes, because an older core sends none at all, and the
+    /// difference between "nothing to add" and "a number nobody told us" is the
+    /// difference between `~` and `≥` on the projected size.
+    ///
+    /// The name and the content type are what identify the row -- `subs.ttf`,
+    /// `font/ttf`. Without them an attachment is an anonymous few megabytes in a
+    /// list, which is what it was on the first pass through this.
+    Attached { name: String, content_type: String, bytes: Option<u64> },
     /// A kind this front-end does not know. Deliberately not an error: a core
     /// that grows a kind should leave an older front-end showing a row it
     /// cannot detail, rather than refusing to start.
@@ -550,6 +570,11 @@ struct Wire {
     file: Option<String>,
     #[serde(default)]
     entries: Option<u64>,
+    /// An attachment's size. Its own field rather than `entries`, because
+    /// mkvmerge keeps both in one member and they mean different things: three
+    /// million bytes is not three million tag entries.
+    #[serde(default)]
+    bytes: Option<u64>,
     #[serde(rename = "trackId", default)]
     track_id: Option<u64>,
     #[serde(rename = "measuredBytes", default)]
@@ -580,6 +605,9 @@ impl<'de> Deserialize<'de> for Track {
             })),
             "tags" => What::Tags { track_id: wire.track_id, entries: wire.entries.unwrap_or_default() },
             "chapters" | "global-tags" => What::Counted { entries: wire.entries.unwrap_or_default() },
+            // mkvmerge's `content_type` arrives in `codec`, which is where the
+            // core puts it and where the Qt GUI reads it from.
+            "attachment" => What::Attached { name: wire.name, content_type: wire.codec, bytes: wire.bytes },
             _ => What::Other,
         };
 
@@ -755,6 +783,11 @@ impl Track {
             } else if !stream.language().is_empty() && stream.language() != "und" {
                 parts.push(stream.language().to_owned());
             }
+        } else if let What::Attached { name, .. } = &self.what {
+            // Its file name, for the same reason a stream's name is used: it is
+            // what distinguishes this row from the next one of the same kind, and
+            // two fonts are otherwise "attachment" twice.
+            parts.push(name.clone());
         }
 
         parts.join(" ")
@@ -768,6 +801,19 @@ impl Track {
     /// by either front-end reads the same way.
     pub fn codec_display(&self) -> String {
         self.stream().map(|stream| stream.codec().to_owned()).unwrap_or_default()
+    }
+
+    /// The name to show in the name column.
+    ///
+    /// A stream's name is the one the file gives it; an attachment's is its file
+    /// name, which is the only thing telling two fonts apart. Both are "what this
+    /// row is called", so both belong in the column called name.
+    pub fn name_display(&self) -> String {
+        match &self.what {
+            What::Stream(stream) => stream.name.clone(),
+            What::Attached { name, .. } => name.clone(),
+            _ => String::new(),
+        }
     }
 
     /// How many chapters, or how many tags. The count a counted row is.
@@ -792,7 +838,15 @@ impl Track {
     /// rightly empty rather than guessed at. `mkvinfo --track-info` computes the
     /// real figure by scanning, which costs a pass over the file and so belongs
     /// behind an explicit request rather than in every identification.
+    ///
+    /// An attachment is the one row that knows its size without any of that:
+    /// identification reports it, because an attached file's length is a fact
+    /// about the file rather than something to be counted through it.
     pub fn size_in_bytes(&self) -> Option<u64> {
+        if let What::Attached { bytes, .. } = self.what {
+            return bytes;
+        }
+
         // The file's own claim first, a measurement second. The tag was written
         // by whoever muxed the file and costs nothing to read; the measurement
         // cost a pass over the whole file, and where both exist they agree.
@@ -938,7 +992,9 @@ impl Track {
     pub fn entries(&self) -> Option<u64> {
         match self.what {
             What::Tags { entries, .. } | What::Counted { entries } => Some(entries),
-            What::Stream(_) | What::Other => None,
+            // An attachment has a size, not a count, and it is reported as one:
+            // the codec cell shows its content type and the size cell its bytes.
+            What::Stream(_) | What::Attached { .. } | What::Other => None,
         }
     }
 
@@ -949,7 +1005,11 @@ impl Track {
         match &self.what {
             What::Stream(stream) => stream.track_id,
             What::Tags { track_id, .. } => *track_id,
-            What::Counted { .. } | What::Other => None,
+            // An attachment does carry mkvmerge's id -- `--attachments 1` is how
+            // one is selected -- but nothing here needs it: the front-end names
+            // rows by their session id, and only tags rows use this to find the
+            // track they are about.
+            What::Counted { .. } | What::Attached { .. } | What::Other => None,
         }
     }
 
@@ -1118,6 +1178,15 @@ impl Track {
     /// cannot spare the width, so this is terser. That difference is exactly
     /// why the core does not decide it.
     pub fn detail(&self) -> String {
+        // An attachment has no properties worth a column -- identification gives
+        // it a uid and nothing else -- and what it does have is a content type.
+        // It goes here rather than in the codec cell for the same reason a
+        // chapters row's count does: that cell is given up so the type word can
+        // run into it, "attachment" being longer than any word a stream carries.
+        if let What::Attached { content_type, .. } = &self.what {
+            return content_type.clone();
+        }
+
         let mut parts = Vec::new();
 
         if let Some(dimensions) = self.properties.get("pixel_dimensions").and_then(|v| v.as_str()) {
@@ -1915,13 +1984,18 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, (kind, copy, size))| {
-                let properties = match size {
+                // An attachment's size arrives in a field of its own, because
+                // identification reports it rather than the file's tags stating
+                // it. Putting it where a stream's goes would test nothing: the
+                // projection reads each from where the core actually sends it.
+                let (properties, bytes) = match (kind, size) {
+                    (&"attachment", Some(bytes)) => ("{}".to_owned(), format!(r#","bytes":{bytes}"#)),
                     // As the file carries it: a string, since statistics tags are
                     // strings in Matroska.
-                    Some(bytes) => format!(r#"{{"tag_number_of_bytes":"{bytes}"}}"#),
-                    None => "{}".to_owned(),
+                    (_, Some(bytes)) => (format!(r#"{{"tag_number_of_bytes":"{bytes}"}}"#), String::new()),
+                    (_, None) => ("{}".to_owned(), String::new()),
                 };
-                format!(r#"{{"id":"t{index}","type":"{kind}","copy":{copy},"properties":{properties}}}"#)
+                format!(r#"{{"id":"t{index}","type":"{kind}","copy":{copy},"properties":{properties}{bytes}}}"#)
             })
             .collect();
 
@@ -1971,6 +2045,46 @@ mod tests {
     }
 
     #[test]
+    fn an_attachment_is_counted_because_its_bytes_are_written() {
+        // A font pack for a subtitle track is tens of megabytes, and it is copied
+        // in whole -- it is if anything a surer number than a stream's, which is
+        // re-framed on the way in. Leaving it out understated the sum by all of
+        // it, and did so wearing `~`: a row skipped by kind is not a row whose
+        // size is unknown.
+        let with_font = projected_from(&[("audio", true, Some(960_000)), ("attachment", true, Some(3_000_000))]);
+
+        assert_eq!(
+            with_font.projection(),
+            Projection::Whole { bytes: std::num::NonZeroU64::new(3_960_000).unwrap() },
+            "the attachment's bytes are missing from the sum"
+        );
+
+        // And excluding it takes them out again -- the same flag mkvmerge's
+        // `--attachments` is built from, so this cannot disagree with the mux.
+        let dropped = projected_from(&[("audio", true, Some(960_000)), ("attachment", false, Some(3_000_000))]);
+
+        assert_eq!(
+            dropped.projection(),
+            Projection::Whole { bytes: std::num::NonZeroU64::new(960_000).unwrap() },
+            "an excluded attachment was counted"
+        );
+
+        // An older core sends no `bytes` at all. That is a number nobody told us,
+        // not an attachment of no size, so the sum becomes a floor and says so --
+        // the same treatment a stream with no statistics tags gets.
+        let silent = projected_from(&[("audio", true, Some(960_000)), ("attachment", true, None)]);
+
+        assert_eq!(
+            silent.projection(),
+            Projection::Floor {
+                bytes: std::num::NonZeroU64::new(960_000).unwrap(),
+                missing: std::num::NonZeroUsize::new(1).unwrap(),
+            },
+            "an attachment of unknown size passed for one that adds nothing"
+        );
+    }
+
+    #[test]
     fn the_rows_that_are_not_streams_are_not_sizes() {
         // Chapters and tags go into the output and cost bytes, but neither
         // reports any -- and a tags row's properties are its *track's*. Counting
@@ -1998,7 +2112,7 @@ mod tests {
         fn dropping_a_track_never_raises_the_estimate(
             rows in proptest::collection::vec(
                 (
-                    proptest::sample::select(vec!["video", "audio", "subtitles", "chapters", "tags"]),
+                    proptest::sample::select(vec!["video", "audio", "subtitles", "chapters", "tags", "attachment"]),
                     proptest::bool::ANY,
                     proptest::option::of(1u64..10_000_000_000),
                 ),
@@ -2034,7 +2148,7 @@ mod tests {
         fn a_whole_sum_means_every_included_stream_reported(
             rows in proptest::collection::vec(
                 (
-                    proptest::sample::select(vec!["video", "audio", "subtitles", "chapters", "tags"]),
+                    proptest::sample::select(vec!["video", "audio", "subtitles", "chapters", "tags", "attachment"]),
                     proptest::bool::ANY,
                     proptest::option::of(1u64..10_000_000_000),
                 ),
@@ -2047,6 +2161,8 @@ mod tests {
 
             let unreported = rows
                 .iter()
+                // Chapters and tags carry no size and are not counted as
+                // lacking one; a stream and an attachment both are.
                 .filter(|(kind, copy, size)| *copy && size.is_none() && *kind != "chapters" && *kind != "tags")
                 .count();
 
