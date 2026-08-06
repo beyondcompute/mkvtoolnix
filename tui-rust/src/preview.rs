@@ -99,6 +99,46 @@ pub fn render_dragged(state: &State, layout: &Layout, width: u16, height: u16, r
     render_view(state, layout, width, height, row_cursor, 0, Focus::Tracks, true)
 }
 
+/// The same, with the file under the cursor held by the pointer.
+///
+/// Its own entry point because the files pane's drag has its own mark, and a
+/// dragged row keeps the cursor -- so the state is "the cursor row, while a button
+/// is down", which no other preview can produce.
+pub fn render_file_dragged(state: &State, layout: &Layout, width: u16, height: u16, file_cursor: usize) -> ratatui::buffer::Buffer {
+    let layout = &layout.fitted(state);
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
+    let theme = Theme::dark();
+
+    let view = View {
+        state,
+        layout,
+        theme: &theme,
+        focus: Focus::Files,
+        row_cursor: 0,
+        file_cursor,
+        track_offset: 0,
+        file_offset: 0,
+        properties_offset: 0,
+        measuring: Vec::new(),
+        mode: &crate::app::Mode::Browsing,
+        progress: None,
+        encoding: crate::app::Encoding::Idle,
+        mux_pace: None,
+        cell_takes_text: false,
+        dragging: true,
+        elapsed_ms: 0,
+        cell: None,
+        selected: Vec::new(),
+        source_file: None,
+        message: None,
+        hints: Vec::new(),
+    };
+
+    terminal.draw(|frame| ui::render(frame, &view)).expect("drawing cannot fail");
+
+    terminal.backend().buffer().clone()
+}
+
 /// The same, with a cell selected. For testing the mark the cursor leaves
 /// inside its row.
 pub fn render_view_with_cell(
@@ -998,6 +1038,28 @@ mod tests {
         let needle: Vec<char> = needle.chars().collect();
 
         haystack.windows(needle.len()).position(|window| window == needle.as_slice())
+    }
+
+    #[test]
+    fn a_held_file_is_marked_while_it_is_dragged() {
+        // Without a mark, a drag in this pane looked like nothing: the row moves
+        // under the pointer, which is feedback of a sort, and a refused move --
+        // which is what the band edge produces -- is indistinguishable from no
+        // movement at all.
+        let state = sample_state();
+        let layout = Layout::default();
+
+        let held = characters(&render_file_dragged(&state, &layout, 100, 20, 1));
+        let row = held.iter().find(|line| line.contains("part2.mkv")).expect("the file's row");
+        assert!(row.contains('\u{2195}'), "a held row carries no mark:\n{row}");
+
+        // And only while it is held: the same row, not dragged, is unmarked.
+        let still = characters(&render_focused(&state, &layout, 100, 20, Focus::Files));
+        assert!(
+            !still.iter().any(|line| line.contains('\u{2195}')),
+            "the mark is there when nothing is held:\n{}",
+            still.join("\n")
+        );
     }
 
     #[test]

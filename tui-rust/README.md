@@ -106,6 +106,7 @@ a slab. A terminal-defined or remappable colour cannot silently skip the test.
 | `↳` | appended to the track above rather than muxed beside it |
 | grey cell | you can act on it -- the lane says which cells take a keystroke |
 | `²` after the type glyph | the row came from the second file, `³` the third, `⁺` the tenth or later |
+| `↕` before a file name | the pointer is holding this row |
 | `▸` before a file name | the row under the cursor came from this file; shown only when there is more than one |
 | `≠` beside a file name | the file on disk is no longer the one that was identified |
 | `▲` beside a file name | part of the file is missing: truncated, or still arriving |
@@ -189,6 +190,13 @@ uses the familiar labels instead, which understates by about 2.4% at GB. That is
 known and accepted: the audience is better served by a unit read without pausing
 than by one defensible in a standards document. The cost is that the same file
 reads as "2.3 GB" here and "2.3 GiB" in the GUI.
+
+**Both lists reorder, with the same keys and the same drag.** shift+K and shift+J
+move whatever the cursor is on, and the pointer picks a row up in either pane. A
+file moves only within its own band, though: the core's mover carries an appended
+file off the end of its parent's list and re-parents it onto the neighbour, and a
+reorder should not change a relationship by accident. When that gesture is wanted it
+should be its own -- a drop onto a parent, not one step too many.
 
 **Reordering is shift+K and shift+J, not ctrl+arrow.** The Qt GUI uses
 ctrl+arrow. Measured with `--keys` on Terminal.app: ctrl+arrow never arrives —

@@ -130,6 +130,18 @@ pub struct OpenConfig {
     pub path: String,
 }
 
+/// One position, within the list the file is in.
+///
+/// The core's mover carries an appended file off the end of its parent's band and
+/// re-parents it onto the neighbour. That is a change of relationship rather than a
+/// reorder, so the front-end does not send the step that would -- see
+/// `App::file_step`.
+#[derive(Serialize)]
+pub struct MoveFiles {
+    pub files: Vec<String>,
+    pub direction: Direction,
+}
+
 #[derive(Serialize)]
 pub struct MoveTracks {
     pub tracks: Vec<String>,
@@ -394,6 +406,7 @@ methods! {
     AppendFiles     => "merge.appendFiles",  State;
     RemoveFiles     => "merge.removeFiles",  State;
     OpenConfig      => "merge.open",         State;
+    MoveFiles       => "merge.moveFiles",    State;
     MoveTracks      => "merge.moveTracks",   State;
     Undo            => "merge.undo",         State;
     Redo            => "merge.redo",         State;

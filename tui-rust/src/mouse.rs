@@ -114,16 +114,24 @@ fn column_in(layout: &Layout, body: Rect, x: u16) -> Option<Column> {
 /// where it cannot.
 #[derive(Debug, Default)]
 pub struct Pointer {
-    /// Set when the button went down on a row that can move, and not yet
-    /// released.
-    dragging: bool,
+    /// Which pane the button went down in, when it went down on a row that can
+    /// move and has not been released.
+    ///
+    /// The pane rather than a flag: both lists can be dragged now, and a drag that
+    /// wanders from one pane into the other must do nothing rather than move
+    /// whatever the other pane's cursor happens to be on.
+    held: Option<Pane>,
 }
 
 impl Pointer {
-    /// Whether a track is being held. The table marks the row while it is, which
-    /// is the only sign a drag is happening at all.
+    /// Whether a row is being held. The list marks it while it is, which is the
+    /// only sign a drag is happening at all.
     pub fn is_dragging(&self) -> bool {
-        self.dragging
+        self.held.is_some()
+    }
+
+    fn dragging(&self) -> bool {
+        self.held.is_some()
     }
 }
 
@@ -134,7 +142,13 @@ impl Pointer {
     /// both places the cursor and toggles it, and a drag that crosses three rows
     /// is three moves. `track_cursor` is where the table's cursor is now, which
     /// is what a drag is measured from.
-    pub fn actions(&mut self, kind: MouseEventKind, landed: Option<Hit>, track_cursor: usize, movable: bool) -> Vec<Action> {
+    /// What a mouse event means, as actions the keyboard could also have produced.
+    ///
+    /// `cursor` is the cursor of the pane the pointer is *over*, and `movable`
+    /// whether the row it is over can be picked up -- both worked out by the
+    /// caller, which knows about tracks and files where this deliberately knows
+    /// about rows and columns.
+    pub fn actions(&mut self, kind: MouseEventKind, landed: Option<Hit>, cursor: usize, movable: bool) -> Vec<Action> {
         let on_track = |landed: &Hit, column| landed.pane == Pane::Tracks && landed.row.is_some() && landed.column == Some(column);
 
         match (kind, landed) {
@@ -150,7 +164,12 @@ impl Pointer {
                 // because a press that does not move produces no motion events
                 // at all -- which is also what will separate a tap from a hold
                 // when tapping a cell starts editing it.
-                self.dragging = landed.pane == Pane::Tracks && landed.row.is_some() && movable;
+                // Either list. The files pane got this when dragging one file past
+                // another became a thing you would try -- and the pane it was
+                // picked up in is remembered, so a drag that wanders into the other
+                // one does nothing rather than moving the wrong thing.
+                let list = matches!(landed.pane, Pane::Tracks | Pane::Files);
+                self.held = (list && landed.row.is_some() && movable).then_some(landed.pane);
 
                 let mut actions = vec![Action::Point(landed.pane, landed.row)];
 
@@ -168,18 +187,21 @@ impl Pointer {
             // Dragging the grip carries the track to the row under the pointer,
             // a step at a time, because a step is what the core offers -- and
             // each step is a question the core may answer no to.
-            (MouseEventKind::Drag(MouseButton::Left), Some(landed)) if self.dragging => match landed.row {
-                Some(target) if landed.pane == Pane::Tracks => {
-                    let direction = if target > track_cursor { Direction::Down } else { Direction::Up };
-                    vec![Action::ReorderTrack(direction); target.abs_diff(track_cursor)]
+            (MouseEventKind::Drag(MouseButton::Left), Some(landed)) if self.dragging() => match landed.row {
+                // Only in the pane it was picked up in, and only on a row. One
+                // action for both lists: it means "move this", and which list is
+                // decided by the focus the press already set.
+                Some(target) if Some(landed.pane) == self.held => {
+                    let direction = if target > cursor { Direction::Down } else { Direction::Up };
+                    vec![Action::Reorder(direction); target.abs_diff(cursor)]
                 }
-                // Off the table, or on its header: hold the track where it is
-                // rather than guessing which end was meant.
+                // Off the list, or on its header: hold the row where it is rather
+                // than guessing which end was meant.
                 _ => Vec::new(),
             },
 
             (MouseEventKind::Up(MouseButton::Left), _) => {
-                self.dragging = false;
+                self.held = None;
                 Vec::new()
             }
 
@@ -313,10 +335,10 @@ mod tests {
         pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Grip)), 0, true);
 
         let down = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), 2, true);
-        assert_eq!(down, vec![Action::ReorderTrack(Direction::Down); 3]);
+        assert_eq!(down, vec![Action::Reorder(Direction::Down); 3]);
 
         let up = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(1), None), 4, true);
-        assert_eq!(up, vec![Action::ReorderTrack(Direction::Up); 3]);
+        assert_eq!(up, vec![Action::Reorder(Direction::Up); 3]);
 
         // Dragged off the table: the track waits where it is rather than being
         // carried to whichever end the pointer is nearest.
@@ -336,7 +358,7 @@ mod tests {
 
         assert_eq!(
             pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(4), None), 2, true),
-            vec![Action::ReorderTrack(Direction::Down); 2]
+            vec![Action::Reorder(Direction::Down); 2]
         );
     }
 
@@ -350,6 +372,35 @@ mod tests {
 
         assert!(!pointer.is_dragging());
         assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), 2, false), vec![]);
+    }
+
+    #[test]
+    fn a_file_can_be_dragged_and_a_drag_stays_in_its_own_pane() {
+        // The files pane got this when dragging one file past another became a
+        // thing you would try. The pane it was picked up in is remembered, so a
+        // drag that wanders into the other list does nothing -- moving whatever the
+        // other cursor happens to be on would be the wrong thing done confidently.
+        let mut pointer = Pointer::default();
+
+        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Files, Some(1), None), 1, true);
+        assert!(pointer.is_dragging(), "a file row should be pickable");
+
+        // Two rows down, two steps: one action per position, because one position
+        // is what the core offers and each step is a question it may answer no to.
+        assert_eq!(
+            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Files, Some(3), None), 1, true),
+            vec![Action::Reorder(Direction::Down); 2]
+        );
+
+        // Into the other list: nothing.
+        assert_eq!(
+            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(9), None), 1, true),
+            vec![],
+            "a drag that left its pane moved something in the other one"
+        );
+
+        pointer.actions(MouseEventKind::Up(MouseButton::Left), None, 0, false);
+        assert!(!pointer.is_dragging(), "the button came up and the row is still held");
     }
 
     #[test]

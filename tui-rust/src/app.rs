@@ -116,7 +116,12 @@ pub enum Action {
     /// Move the cursor, crossing into the neighbouring pane at an edge.
     MoveCursor(Direction),
     /// Move the *track* under the cursor.
-    ReorderTrack(Direction),
+    /// Move what the cursor is on, one position, within the list it is in.
+    ///
+    /// One action for both panes rather than one each: it means "move this", the
+    /// pane under the cursor says what "this" is, and a key that changed name
+    /// between panes would need two hints for one gesture.
+    Reorder(Direction),
     /// Step to the next or previous pane.
     CyclePane(Direction),
     /// Step sideways: out of the table into the properties pane, and back.
@@ -209,7 +214,7 @@ impl Action {
             // definition of the kind.
             Self::ToggleCopy
             | Self::ToggleAllTags
-            | Self::ReorderTrack(_)
+            | Self::Reorder(_)
             | Self::ClearCell
             | Self::Edit
             | Self::Detach
@@ -224,7 +229,7 @@ impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Self::MoveCursor(_) => "move",
-            Self::ReorderTrack(_) => "reorder",
+            Self::Reorder(_) => "reorder",
             Self::CyclePane(_) => "cycle",
             Self::CrossPane(_) => "details",
             // One label for all three, because they share one hint: naming the
@@ -264,7 +269,7 @@ impl Action {
 
         match self {
             Self::MoveCursor(d) => Some(Self::MoveCursor(flip(d))),
-            Self::ReorderTrack(d) => Some(Self::ReorderTrack(flip(d))),
+            Self::Reorder(d) => Some(Self::Reorder(flip(d))),
             Self::CyclePane(d) => Some(Self::CyclePane(flip(d))),
             Self::CrossPane(Side::Left) => Some(Self::CrossPane(Side::Right)),
             Self::CrossPane(Side::Right) => Some(Self::CrossPane(Side::Left)),
@@ -2068,24 +2073,33 @@ impl App {
                 }
             }
 
-            Action::ReorderTrack(direction) => {
-                if self.focus != Focus::Tracks || !self.track_has_a_position() {
-                    return Effect::Nothing;
+            Action::Reorder(direction) => match self.focus {
+                Focus::Tracks => {
+                    if !self.track_has_a_position() {
+                        return Effect::Nothing;
+                    }
+
+                    let room = match direction {
+                        Direction::Up => self.tracks.cursor() > 0,
+                        Direction::Down => self.tracks.cursor() + 1 < self.rows().len(),
+                    };
+
+                    match (room, self.current_track()) {
+                        (true, Some(track)) => Effect::Ask(Request::MoveTracks {
+                            tracks: vec![track.id.clone()],
+                            up: direction == Direction::Up,
+                        }),
+                        _ => Effect::Nothing,
+                    }
                 }
 
-                let room = match direction {
-                    Direction::Up => self.tracks.cursor() > 0,
-                    Direction::Down => self.tracks.cursor() + 1 < self.rows().len(),
-                };
+                Focus::Files => match self.file_step(direction) {
+                    Some(file) => Effect::Ask(Request::MoveFiles { files: vec![file], up: direction == Direction::Up }),
+                    None => Effect::Nothing,
+                },
 
-                match (room, self.current_track()) {
-                    (true, Some(track)) => Effect::Ask(Request::MoveTracks {
-                        tracks: vec![track.id.clone()],
-                        up: direction == Direction::Up,
-                    }),
-                    _ => Effect::Nothing,
-                }
-            }
+                Focus::Properties => Effect::Nothing,
+            },
         }
     }
 
@@ -2736,6 +2750,33 @@ impl App {
             Opens::Beside => Request::AddFiles { paths },
             Opens::After(target) => Request::AppendFiles { paths, target },
         })
+    }
+
+    /// The file to move, when a step in that direction would only reorder it.
+    ///
+    /// The band rule, and it is a *product* decision rather than something the core
+    /// refuses: `moveFilesUpOrDown` will happily carry an appended file off the end
+    /// of its parent's list and re-parent it onto the neighbouring file. That is a
+    /// change of relationship, and a reorder should not make one by accident -- so
+    /// the step past the edge is not offered. When that gesture is wanted it should
+    /// be its own gesture, a drop onto a parent rather than one step too many.
+    ///
+    /// Siblings are found by parent id rather than by adjacency in the list. The
+    /// order does group them, and reading it that way would be an inference where
+    /// the core is offering a fact.
+    fn file_step(&self, direction: Direction) -> Option<String> {
+        let file = self.state.files.get(self.files.cursor())?;
+
+        let band: Vec<&crate::model::File> =
+            self.state.files.iter().filter(|other| other.appended_to == file.appended_to).collect();
+        let at = band.iter().position(|other| other.id == file.id)?;
+
+        let room = match direction {
+            Direction::Up => at > 0,
+            Direction::Down => at + 1 < band.len(),
+        };
+
+        room.then(|| file.id.clone())
     }
 
     /// The file the cursor is on, when it is on one.
@@ -4207,6 +4248,87 @@ mod tests {
         assert_eq!(app.cell().map(Cell::column), Some(Default), "the column comes back with the row that can hold it");
     }
 
+    /// Two files, each with one appended child. Enough shape for the band rule:
+    /// four rows, two bands, and an edge in the middle of the list.
+    fn two_parents_with_children() -> App {
+        let state: State = serde_json::from_str(
+            r#"{"global":{},"files":[
+                 {"id":"f0","fileName":"/media/A.mkv"},
+                 {"id":"f1","fileName":"/media/A.part2.mkv","appended":true,"appendedTo":"f0"},
+                 {"id":"f2","fileName":"/media/B.mkv"},
+                 {"id":"f3","fileName":"/media/B.part2.mkv","appended":true,"appendedTo":"f2"}],
+               "tracks":[{"id":"t0","type":"video","copy":true,"file":"f0"}]}"#,
+        )
+        .expect("the fixture should parse");
+
+        let mut app = App::new(state);
+        app.look_at(Focus::Files);
+        app.set_viewport(6, 6, 6, 6);
+        app
+    }
+
+    #[test]
+    fn a_file_moves_within_its_own_band_and_no_further() {
+        // The core's mover would carry an appended file off the end of its parent's
+        // list and re-parent it onto the neighbour. That is a change of
+        // relationship, and a reorder should not make one by accident -- so the step
+        // past the edge is not offered, and the hint greys there.
+        let mut app = two_parents_with_children();
+
+        // The first top-level file: nothing above it in its own band.
+        assert!(!app.is_available(Action::Reorder(Direction::Up)), "moved above the top of its band");
+        // Down swaps it with the other top-level file -- its child travels with it,
+        // which is the core's business rather than ours.
+        let request = app.act(Action::Reorder(Direction::Down));
+        assert_eq!(request, Some(Request::MoveFiles { files: vec!["f0".to_owned()], up: false }));
+
+        // The appended file under it: alone in its band, so neither direction is
+        // offered even though there are rows above and below it on screen.
+        app.files.move_to(1, 4, 6);
+        for direction in [Direction::Up, Direction::Down] {
+            assert!(
+                !app.is_available(Action::Reorder(direction)),
+                "an only child was offered a move {direction:?}, which would re-parent it"
+            );
+        }
+
+        // And the last row: the other parent's child, equally alone.
+        app.files.move_to(3, 4, 6);
+        assert!(!app.is_available(Action::Reorder(Direction::Up)), "the last row was offered a move out of its band");
+    }
+
+    #[test]
+    fn siblings_move_past_each_other() {
+        // The case the band rule must not forbid: two files appended to the same
+        // parent swap places, which changes nothing about what they belong to.
+        let state: State = serde_json::from_str(
+            r#"{"global":{},"files":[
+                 {"id":"f0","fileName":"/media/A.mkv"},
+                 {"id":"f1","fileName":"/media/A.part2.mkv","appended":true,"appendedTo":"f0"},
+                 {"id":"f2","fileName":"/media/A.part3.mkv","appended":true,"appendedTo":"f0"}],
+               "tracks":[{"id":"t0","type":"video","copy":true,"file":"f0"}]}"#,
+        )
+        .expect("the fixture should parse");
+
+        let mut app = App::new(state);
+        app.look_at(Focus::Files);
+        app.set_viewport(6, 6, 6, 6);
+
+        app.files.move_to(1, 3, 6);
+        assert_eq!(
+            app.act(Action::Reorder(Direction::Down)),
+            Some(Request::MoveFiles { files: vec!["f1".to_owned()], up: false }),
+            "two files under one parent should swap"
+        );
+
+        app.files.move_to(2, 3, 6);
+        assert_eq!(
+            app.act(Action::Reorder(Direction::Up)),
+            Some(Request::MoveFiles { files: vec!["f2".to_owned()], up: true })
+        );
+        assert!(!app.is_available(Action::Reorder(Direction::Down)), "the last sibling has nowhere below to go");
+    }
+
     #[test]
     fn a_file_stands_on_its_own_only_if_it_is_appended_now() {
         // One direction, deliberately. An appended file has nothing appended to it
@@ -4516,7 +4638,7 @@ mod tests {
         assert!(matches!(app.effect_of(Action::ToggleCopy), Effect::Ask(Request::SetCopyMany { .. })));
 
         // The actions that genuinely need a track still decline.
-        assert_eq!(app.effect_of(Action::ReorderTrack(Direction::Down)), Effect::Nothing);
+        assert_eq!(app.effect_of(Action::Reorder(Direction::Down)), Effect::Nothing);
     }
 
     #[test]
@@ -4703,11 +4825,11 @@ mod tests {
         let mut app = app_with(0, &["video", "chapters"]);
 
         app.tracks.place(0, app.rows().len());
-        assert!(app.is_available(Action::ReorderTrack(Direction::Down)), "a video track can be reordered");
+        assert!(app.is_available(Action::Reorder(Direction::Down)), "a video track can be reordered");
 
         app.tracks.place(1, app.rows().len());
-        assert!(!app.is_available(Action::ReorderTrack(Direction::Up)), "a chapters track cannot");
-        assert!(!app.is_available(Action::ReorderTrack(Direction::Down)));
+        assert!(!app.is_available(Action::Reorder(Direction::Up)), "a chapters track cannot");
+        assert!(!app.is_available(Action::Reorder(Direction::Down)));
     }
 
     #[test]
@@ -4759,17 +4881,17 @@ mod tests {
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
 
         app.tracks.place(0, app.rows().len());
-        assert!(!app.is_available(Action::ReorderTrack(Direction::Up)), "nothing above the first row");
-        assert!(app.is_available(Action::ReorderTrack(Direction::Down)), "but it can still go down");
+        assert!(!app.is_available(Action::Reorder(Direction::Up)), "nothing above the first row");
+        assert!(app.is_available(Action::Reorder(Direction::Down)), "but it can still go down");
 
         app.tracks.place(2, app.rows().len());
-        assert!(app.is_available(Action::ReorderTrack(Direction::Up)));
-        assert!(!app.is_available(Action::ReorderTrack(Direction::Down)), "nothing below the last row");
+        assert!(app.is_available(Action::Reorder(Direction::Up)));
+        assert!(!app.is_available(Action::Reorder(Direction::Down)), "nothing below the last row");
 
         // Only a single reorderable track has neither direction available.
         let alone = app_with(0, &["video"]);
-        assert!(!alone.is_available(Action::ReorderTrack(Direction::Up)));
-        assert!(!alone.is_available(Action::ReorderTrack(Direction::Down)));
+        assert!(!alone.is_available(Action::Reorder(Direction::Up)));
+        assert!(!alone.is_available(Action::Reorder(Direction::Down)));
     }
 
     // ---- properties ------------------------------------------------------
@@ -4823,7 +4945,7 @@ mod tests {
     fn any_action() -> impl Strategy<Value = Action> {
         prop_oneof![
             4 => any_direction().prop_map(Action::MoveCursor),
-            2 => any_direction().prop_map(Action::ReorderTrack),
+            2 => any_direction().prop_map(Action::Reorder),
             2 => any_direction().prop_map(Action::CyclePane),
             2 => prop_oneof![
                 Just(Action::Focus(Pane::Files)),

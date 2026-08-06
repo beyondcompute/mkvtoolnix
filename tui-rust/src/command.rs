@@ -89,6 +89,14 @@ pub enum Request {
     /// Stop the running re-encode. Nothing is left behind; the sidecar removes
     /// its own output, which is what lets the message say so plainly.
     AbortEncode,
+    /// Move a file one position within the list it is in.
+    ///
+    /// One position per call, as the core offers it, and never past the end of its
+    /// own band: see `App::file_step` for why the front-end stops there.
+    MoveFiles {
+        files: Vec<String>,
+        up: bool,
+    },
     MoveTracks {
         tracks: Vec<String>,
         up: bool,

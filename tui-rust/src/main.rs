@@ -901,18 +901,33 @@ fn interactive(
                 let offsets = mouse::Offsets { tracks: application.tracks.offset(), files: application.files.offset() };
                 let landed = mouse::hit(&settings, terminal.get_frame().area(), offsets, mouse.column, mouse.row);
 
-                // Whether the row under the pointer can be picked up at all.
-                // Read here rather than inside the pointer, which knows about
-                // rows and columns and deliberately nothing about tracks.
-                let movable = landed
-                    .and_then(|landed| landed.row)
+                // Whether the row under the pointer can be picked up, and which
+                // cursor a drag counts its steps against. Both asked of the pane
+                // the pointer is over: the two lists have their own cursors, and
+                // "can this move" means different things in each.
+                //
+                // Read here rather than inside the pointer, which knows about rows
+                // and columns and deliberately nothing about tracks or files.
+                let over = landed.and_then(|landed| landed.row.map(|row| (landed.pane, row)));
+
+                let (cursor, movable) = match over {
                     // A hit names a displayed row. Stacked and sub-tag layouts
                     // deliberately do not use state.tracks numbering, so map it
                     // through the same arrangement as the renderer and cursor.
-                    .and_then(|row| application.track_at_row(row))
-                    .is_some_and(model::Track::has_a_place_in_the_order);
+                    Some((app::Pane::Tracks, row)) => (
+                        application.tracks.cursor(),
+                        application.track_at_row(row).is_some_and(model::Track::has_a_place_in_the_order),
+                    ),
+                    // Every file can be dragged; whether a particular *step* would
+                    // only reorder it is asked of each step, in `effect_of`, the
+                    // same way the core is asked about a track.
+                    Some((app::Pane::Files, row)) => {
+                        (application.files.cursor(), row < application.state.files.len())
+                    }
+                    _ => (0, false),
+                };
 
-                pointer.actions(mouse.kind, landed, application.tracks.cursor(), movable)
+                pointer.actions(mouse.kind, landed, cursor, movable)
             }
 
             _ => Vec::new(),

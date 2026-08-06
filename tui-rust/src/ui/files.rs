@@ -23,6 +23,14 @@ const MARK: &str = "▲";
 const CHANGED: &str = "≠";
 const MARK_WIDTH: usize = 2;
 
+/// What a held row shows in the column of air at its left.
+///
+/// The same glyph the track table uses for the same state, and in the same place:
+/// the pane's own gutter, which is blank every other moment. Without it a drag here
+/// had no sign at all -- the row moves under the pointer, which is feedback of a
+/// sort, and a refused move looks identical to no movement.
+const HELD: &str = "↕";
+
 /// Marks the file the row under the tracks cursor came from.
 ///
 /// In the column of air at the left edge, which is the one position on the row
@@ -116,6 +124,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         let (size, expected) = file.size_and_expected();
 
 
+        // Held only where the cursor is: a dragged row keeps the cursor, so there
+        // is no second position to carry and no way for the two to disagree.
+        let held = view.dragging && focused && index == view.file_cursor;
+
         let cursor_state = CursorState::for_row(index == view.file_cursor && focused, focused);
         let mut row = view.theme.row(cursor_state);
         if file.appended {
@@ -145,7 +157,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // being said is "this file is not all here". It should be seen without
         // being looked for.
         lines.push(Line::from(vec![
-            Span::styled(if from_here { format!("{SOURCE} ") } else { " ".repeat(GUTTER) }, marked),
+            // One gutter, two marks, and held wins for as long as it lasts: it is
+            // what you are doing, where the pointer is about a row in the other
+            // pane, and it comes back the moment the button does.
+            Span::styled(
+                match (held, from_here) {
+                    (true, _) => format!("{HELD} "),
+                    (false, true) => format!("{SOURCE} "),
+                    (false, false) => " ".repeat(GUTTER),
+                },
+                marked,
+            ),
             // Immediately after the name, not at the end of the column and not
             // in a gutter: both were tried, and both put the mark somewhere the
             // eye reads as belonging to a different column.

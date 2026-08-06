@@ -81,8 +81,8 @@ pub fn default_keymap() -> Vec<Binding> {
         // which a mangled alt+arrow emits as literal characters. J and K are not.
         // Once each: the matcher ignores the SHIFT flag on a capital, so both
         // kinds of terminal land here.
-        with(KeyModifiers::SHIFT, KeyCode::Char('K'), Action::ReorderTrack(Direction::Up), Some("shift+K/J")),
-        with(KeyModifiers::SHIFT, KeyCode::Char('J'), Action::ReorderTrack(Direction::Down), None),
+        with(KeyModifiers::SHIFT, KeyCode::Char('K'), Action::Reorder(Direction::Up), Some("shift+K/J")),
+        with(KeyModifiers::SHIFT, KeyCode::Char('J'), Action::Reorder(Direction::Down), None),
 
         // Jump straight to a pane. Stepping there with arrows already works, so
         // these are for going directly, and a letter cannot be intercepted.
@@ -208,8 +208,8 @@ pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
 /// The bindings worth showing, in order, each with every action it labels.
 ///
 /// Bindings with the same displayed hint form one group, and each action also
-/// contributes the counterpart its type supplies: `ReorderTrack(Up)` knows its
-/// opposite is `ReorderTrack(Down)`. Thus both a directional pair and a label
+/// contributes the counterpart its type supplies: `Reorder(Up)` knows its
+/// opposite is `Reorder(Down)`. Thus both a directional pair and a label
 /// such as `i/t/p` are available when any key they visibly name is available.
 ///
 /// The earlier shape, `(hint, Action)` with the directions as separate variants,
@@ -277,7 +277,7 @@ mod tests {
             assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('U'), modifiers)), Some(Action::Redo), "redo, {modifiers:?}");
             assert_eq!(
                 action_for(&keymap, KeyEvent::new(KeyCode::Char('K'), modifiers)),
-                Some(Action::ReorderTrack(Direction::Up)),
+                Some(Action::Reorder(Direction::Up)),
                 "reorder, {modifiers:?}"
             );
         }
@@ -332,12 +332,12 @@ mod tests {
         for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
             assert_eq!(
                 action_for(&keymap, KeyEvent::new(KeyCode::Char('K'), modifiers)),
-                Some(Action::ReorderTrack(Direction::Up)),
+                Some(Action::Reorder(Direction::Up)),
                 "shift+K should reorder upwards with modifiers {modifiers:?}"
             );
             assert_eq!(
                 action_for(&keymap, KeyEvent::new(KeyCode::Char('J'), modifiers)),
-                Some(Action::ReorderTrack(Direction::Down))
+                Some(Action::Reorder(Direction::Down))
             );
         }
     }
@@ -401,7 +401,7 @@ mod tests {
         let hints = hints(&default_keymap());
 
         let reorder = hints.iter().find(|(hint, _)| hint.contains('K')).expect("a reorder hint");
-        assert!(reorder.1.contains(&Action::ReorderTrack(Direction::Up)) && reorder.1.contains(&Action::ReorderTrack(Direction::Down)));
+        assert!(reorder.1.contains(&Action::Reorder(Direction::Up)) && reorder.1.contains(&Action::Reorder(Direction::Down)));
 
         let movement = hints.iter().find(|(hint, _)| hint.contains("arrows")).expect("a movement hint");
         assert!(movement.1.contains(&Action::MoveCursor(Direction::Up)) && movement.1.contains(&Action::MoveCursor(Direction::Down)));

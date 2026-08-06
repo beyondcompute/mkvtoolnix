@@ -211,6 +211,13 @@ pub fn apply(
         // `continues` is what makes it one thing to undo: the core sees
         // three identical calls and cannot tell a gesture from three
         // keypresses, and the pointer is the only thing that can.
+        Request::MoveFiles { files, up } => client
+            .ask(wire::MoveFiles {
+                files,
+                direction: if up { wire::Direction::Up } else { wire::Direction::Down },
+            })
+            .map(Some),
+
         Request::MoveTracks { tracks, up } => client
             .ask(wire::MoveTracks {
                 tracks,
