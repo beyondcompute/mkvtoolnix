@@ -151,6 +151,35 @@ pub fn render_typing(
     render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Language), Vec::new(), &crate::app::Mode::Choosing(typing.clone()))
 }
 
+/// The same frame with the open field over it, for judging a box that has no
+/// golden of its own.
+///
+/// It has none because it reads the filesystem: what it lists depends on where it
+/// is pointed. That is also why it went unlooked at long enough to grow a blank
+/// row at the bottom -- a state with no picture is a state nobody sees until they
+/// are using it.
+pub fn render_opening(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    field: &crate::app::Opening,
+) -> ratatui::buffer::Buffer {
+    render_view_full(
+        state,
+        layout,
+        width,
+        height,
+        0,
+        0,
+        Focus::Tracks,
+        false,
+        None,
+        Vec::new(),
+        &crate::app::Mode::Opening(field.clone()),
+    )
+}
+
 fn render_view_cell(
     state: &State,
     layout: &Layout,
@@ -1181,6 +1210,76 @@ mod tests {
         }
 
         assert!(seen > 200, "only {seen} scrollbars were drawn -- this stopped covering anything");
+    }
+
+    /// A state whose one file lives in `directory`, with the open field over it.
+    ///
+    /// It touches the filesystem because the box does: what it lists is what is
+    /// there, which is also why it had no picture until it grew a bug.
+    fn opened_over(directory: &std::path::Path) -> (State, crate::app::Opening) {
+        for name in ["A.mkv", "B.mka", "C.srt"] {
+            std::fs::write(directory.join(name), []).expect("a fixture file");
+        }
+
+        let state: State = serde_json::from_str(&format!(
+            r#"{{"global":{{}},"files":[{{"id":"f0","fileName":"{}/A.mkv"}}],"tracks":[]}}"#,
+            directory.display()
+        ))
+        .expect("the fixture should parse");
+
+        let mut application = crate::app::App::new(state.clone());
+        application.act(crate::app::Action::Open);
+        let field = application.mode().opening().expect("the field should be open").clone();
+
+        (state, field)
+    }
+
+    #[test]
+    fn the_open_box_ends_on_its_keys_and_not_on_a_blank() {
+        // The box counted its height in one place -- `listed + 5` -- and pushed its
+        // lines in another, and the two disagreed by one. The frame clipped the
+        // last line, which is the footer, so the box ended on the blank above it:
+        // an empty row at the bottom, and no keys named anywhere in a box whose
+        // whole job is to say what enter will do.
+        //
+        // Both shapes are checked, because they are different lengths: a list is
+        // its entries plus four lines, and an empty one is five whatever the count
+        // says. One formula could satisfy either and not both, which is how the
+        // empty case would have stayed broken after a fix aimed at the other.
+        let directory = std::env::temp_dir().join(format!("mtx-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+
+        let (state, listing) = opened_over(&directory);
+
+        // And the same field with nothing to list, typed until it matches nothing.
+        let empty = {
+            let mut application = crate::app::App::new(state.clone());
+            application.act(crate::app::Action::Open);
+            for character in "zzzz-not-here".chars() {
+                application.key_in_opening(crossterm::event::KeyCode::Char(character));
+            }
+            application.mode().opening().expect("still open").clone()
+        };
+
+        for (what, field) in [("a list", &listing), ("nothing to list", &empty)] {
+            let text = characters(&render_opening(&state, &Layout::default(), 80, 24, field));
+
+            let footer = text
+                .iter()
+                .position(|line| line.contains("esc cancels"))
+                .unwrap_or_else(|| panic!("{what}: the box names no keys at all:\n{}", text.join("\n")));
+
+            // The row under the footer is the frame, which is what says the footer
+            // was the last line and not merely present somewhere above the fold.
+            let below = &text[footer + 1];
+            assert!(
+                below.contains('\u{2570}') || below.contains('\u{2518}'),
+                "{what}: something sits between the keys and the frame:\n{below}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

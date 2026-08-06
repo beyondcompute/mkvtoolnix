@@ -22,8 +22,14 @@ use super::View;
 /// How many candidates are listed at once.
 const MOST: usize = 8;
 
+/// How wide the box is, which does not depend on how tall it is -- so the height
+/// can be worked out from the lines after the width is known.
+fn box_width(area: Rect) -> u16 {
+    area.width.saturating_sub(8).clamp(20, 72)
+}
+
 fn placed(area: Rect, height: u16) -> Rect {
-    let width = area.width.saturating_sub(8).clamp(20, 72);
+    let width = box_width(area);
     let height = height.min(area.height);
 
     Rect {
@@ -43,9 +49,19 @@ fn window(at: usize, total: usize) -> usize {
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let Some(field) = view.mode.opening() else { return };
 
-    let listed = field.matches().len().min(MOST);
-    // The field, a blank, the list, and the footer, inside a frame.
-    let box_area = placed(area, listed as u16 + 5);
+    // Tall enough for what is in it, counted from the lines themselves.
+    //
+    // It was `listed + 5` here and a push per line in `body`: two counts of one
+    // thing, and they disagreed by one. The frame clipped the last line, which is
+    // the footer, so the box ended on the blank above it -- an empty row at the
+    // bottom and no keys named anywhere in a box whose whole job is to say what
+    // enter will do. Worse in the empty case, where the body is five lines
+    // whatever `listed` says.
+    //
+    // The width does not depend on the height, so this asks for the lines first
+    // and sizes the box around them. Now there is one count.
+    let lines = body(field, view, box_width(area).saturating_sub(2));
+    let box_area = placed(area, lines.len() as u16 + 2);
 
     // What it will do, named. For an append that includes the file it will be
     // joined onto, because the target is the whole difference between the two
@@ -67,7 +83,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     frame.render_widget(Clear, box_area);
     frame.render_widget(
-        Paragraph::new(body(field, view, box_area.width.saturating_sub(2))).block(super::titled_block(
+        Paragraph::new(lines).block(super::titled_block(
             view.layout,
             view.theme,
             Line::from(Span::styled(title, view.theme.heading())),
