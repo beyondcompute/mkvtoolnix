@@ -1871,8 +1871,13 @@ impl App {
                 }
             }
 
-            // Always available: there is always an output path, and it is the
-            // one thing you check before pressing the key that writes a file.
+            // Only with something to write. "There is always an output path" was
+            // the reason this was unconditional, and it is not true of an empty
+            // configuration: the core derives a destination from the files, so
+            // with none there is nothing to derive it from and nothing the path
+            // would name. The key offered a prompt that could only set a
+            // destination for a mux that cannot run.
+            Action::EditDestination if self.state.files.is_empty() => Effect::Nothing,
             Action::EditDestination => Effect::Local,
 
             // One key, one meaning -- "there is nothing here" -- said in whatever
@@ -3831,6 +3836,24 @@ mod tests {
         app.act(Action::MoveCursor(Direction::Up));
         app.set_editable_columns(all);
         assert_eq!(app.cell().map(Cell::column), Some(Default), "the column comes back with the row that can hold it");
+    }
+
+    #[test]
+    fn the_output_key_waits_for_something_to_write() {
+        // It was unconditional, on the reasoning that there is always an output
+        // path. With nothing open there is not: the core derives a destination
+        // from the files, so an empty configuration has none, and the key offered
+        // a prompt for a path that would name a mux that cannot run.
+        let mut empty = app_with(0, &[]);
+        assert!(!empty.is_available(Action::EditDestination), "offered with nothing open");
+        assert_eq!(empty.act(Action::EditDestination), None, "and it sends nothing");
+        assert_eq!(empty.prompt().map(Prompt::what), None, "and opens nothing");
+
+        // And the moment there is a file, it is back.
+        let mut opened = app_with(1, &["audio"]);
+        assert!(opened.is_available(Action::EditDestination), "not offered with a file open");
+        opened.act(Action::EditDestination);
+        assert_eq!(opened.prompt().map(Prompt::what), Some(Editing::Destination));
     }
 
     #[test]

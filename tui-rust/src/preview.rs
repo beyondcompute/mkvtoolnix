@@ -1217,7 +1217,14 @@ mod tests {
     /// It touches the filesystem because the box does: what it lists is what is
     /// there, which is also why it had no picture until it grew a bug.
     fn opened_over(directory: &std::path::Path) -> (State, crate::app::Opening) {
-        for name in ["A.mkv", "B.mka", "C.srt"] {
+        for name in [
+            "A.mkv",
+            "B.mka",
+            "C.srt",
+            // A release name, for the elision: longer than any box, and the part
+            // that says what it is lives at the end.
+            "Show.S01E01.2160p.WEB-DL.DDP5.1.Atmos.HDR.HEVC-GROUP.eng.forced.srt",
+        ] {
             std::fs::write(directory.join(name), []).expect("a fixture file");
         }
 
@@ -1278,6 +1285,27 @@ mod tests {
                 "{what}: something sits between the keys and the frame:\n{below}"
             );
         }
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_listed_name_keeps_its_extension() {
+        // Cut at the end -- which is what this did -- a release name loses the one
+        // part of it that says what the file is: `…DDP5.1.Atmos.HDR.HEVC-G` could
+        // be the video, its subtitles or a directory of both. Elided in the middle,
+        // the answer survives at the width the box actually has.
+        let directory = std::env::temp_dir().join(format!("mtx-open-long-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+
+        let (state, field) = opened_over(&directory);
+        let text = characters(&render_opening(&state, &Layout::default(), 52, 24, &field));
+
+        let listed = text.iter().find(|line| line.contains("Show.S01E01")).expect("the release name");
+
+        assert!(listed.contains('\u{2026}'), "nothing was elided, so this is no longer the case being tested:\n{listed}");
+        assert!(listed.contains("forced.srt"), "the end went, which is the end that says what it is:\n{listed}");
 
         let _ = std::fs::remove_dir_all(&directory);
     }

@@ -138,13 +138,17 @@ fn body(field: &Opening, view: &View, width: u16) -> Vec<Line<'static>> {
             (false, false) => Style::default().fg(view.theme.text),
         };
 
-        let shown = entry.shown();
-        let text: String = match shown.chars().count() > room {
-            true => shown.chars().take(room).collect(),
-            false => shown,
-        };
+        // Elided in the middle, so the extension survives. Cut at the end -- which
+        // is what this did -- a release name loses the one part of it that says
+        // what the file *is*: `Show.S01E01.2160p.WEB-DL.DDP5.1.HDR.x2` could be a
+        // video, a subtitle track or a directory. The properties pane made the
+        // same choice for the same reason.
+        //
+        // Cells rather than characters, too: `chars().take(room)` counts a CJK
+        // name at half its width and overflows the box.
+        let shown = super::elide_middle(&entry.shown(), room);
 
-        lines.push(Line::from(Span::styled(format!(" {text}"), style)));
+        lines.push(Line::from(Span::styled(format!(" {shown}"), style)));
     }
 
     lines.push(Line::from(""));
