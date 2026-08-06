@@ -89,10 +89,11 @@ impl Harness {
             return None;
         }
 
-        let state: State = serde_json::from_value(
-            core.call("merge.addFiles", serde_json::json!({ "paths": [source.to_string_lossy()] })).ok()?,
-        )
-        .ok()?;
+        // Through the same declaration the application uses, and typed on the way
+        // back. A hand-built request here would be a mirror: it could keep
+        // working while the app's own spelling drifted, which is how two defects
+        // survived a green suite.
+        let state: State = core.ask(mtx_tui::wire::AddFiles { paths: vec![source.to_string_lossy().into_owned()] }).ok()?;
 
         let mut app = App::new(state);
         app.learn_encoders(encoders);

@@ -169,19 +169,17 @@ fn a_running_encode_reports_that_it_is_running() {
     let target = scratch.join("encoded.mka");
     let _ = std::fs::remove_file(&target);
 
-    // Deliberately without `durationMs`, which is what the front-end sends: it
-    // usually does not know one. The sidecar is the side that can ask ffmpeg.
     client
-        .call(
-            "encode.run",
-            serde_json::json!({
-                "source": source.to_string_lossy(),
-                "track": 0,
-                "output": target.to_string_lossy(),
-                "codec": "libopus",
-                "bitrate": "64k",
-            }),
-        )
+        .ask(mtx_tui::wire::Encode {
+            source: source.to_string_lossy().into_owned(),
+            track: 0,
+            output: target.to_string_lossy().into_owned(),
+            codec: Some("libopus".to_owned()),
+            bitrate: Some("64k".to_owned()),
+            // Deliberately absent, which is what the front-end sends: it usually
+            // does not know one, and the sidecar is the side that can ask ffmpeg.
+            duration_ms: None,
+        })
         .expect("the encode started");
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
