@@ -343,6 +343,53 @@ missing one is refused with an error naming it.
 So the generalisation worth carrying: *where both ends of a seam are yours, do not
 check it -- close it.* Checks are what you build when you cannot.
 
+### Walk the seams deliberately, and do it three times
+
+Every hole in this story was found by an audit rather than by use, and each audit
+found something after the previous one had declared the work finished:
+
+| Asked | Found |
+|---|---|
+| "why is this possible?" | two live defects, `to`/`target` and `ids`/`files` |
+| "are you sure?" | `core.shutdown` still sent as a literal, from inside the transport |
+| "are you sure?" | the sidecar completing requests out of thin air -- `track` to zero |
+| "are. you. sure." | `deny_unknown_fields` on `undo`, one core release from breaking every state |
+| "then check" | three defaults in the C++ dispatcher that turned a malformed request into an edit |
+
+The pattern is worth more than the list: **every hole was in a place the previous
+survey had excluded.** The first grep skipped `client.rs`; the second audit covered
+the client and not the server; the third looked at code and not at serde
+attributes; the fourth looked at Rust and not at the C++ on the other side. A
+survey shaped by what you expect to find will keep returning what you expect.
+
+So when a change moves messages about -- a refactor, a new method, a new field, a
+rename, a second front-end, a third process -- walk the seam by enumeration
+instead:
+
+1. **Every send path.** Not "every call site I remember": grep for the transport's
+   own write, and follow what reaches it. `core.shutdown` was sent by the client
+   itself, which no survey of application code would ever have listed.
+2. **Every read.** Both replies and notifications, and on both ends of a seam that
+   has two of yours.
+3. **Every strictness setting.** `deny_unknown_fields`, `#[serde(default)]`,
+   required versus optional. Strict about presence, lenient about the unfamiliar --
+   and check that each one is on the right side of that line, because both
+   mistakes are silent and one of them is fatal.
+4. **Every default on the far side.** `unwrap_or`, `toBool()`, `toString()` on an
+   absent key. Ask what an *absent* value does, and ask it separately for queries
+   and for edits: a query that answers wrongly is a bug, and an edit that proceeds
+   anyway changes the file somebody is about to write.
+5. **Then break one thing on purpose** and watch the failure arrive. Renaming a
+   field in `encode-protocol` produced two compile errors in each crate; deleting
+   one guard in `rpc.cpp` produced the corpus failure that guard exists for. A
+   check nobody has seen fail is a check nobody has tested -- lesson 6, one layer
+   up.
+
+A smaller note from the same round, in the spirit of lesson 8: the parameter check
+shapes the C++ it guards. Hoisting a `params[...]` read into a helper made the read
+invisible to it, and it said so -- so the helper takes the *value* and the read
+stays where a reader of that handler can see it.
+
 What the types do not reach is the far side, and three checks stand where a
 compiler cannot:
 

@@ -1514,6 +1514,49 @@ scenario "methods needing a path refuse an empty one" do |c|
   expect(reply["error"], "merge.addFiles accepted an empty list")
 end
 
+scenario "an edit that does not say what it means is refused" do |c, tmp_dir|
+  # Three defaults that each turned a malformed request into a plausible edit,
+  # found by walking every parameter the dispatcher reads and asking what an
+  # absent one does. A query answering wrongly is a bug; an *edit* doing it
+  # changes the file somebody is about to write.
+  file = File.join(tmp_dir, "A.eng.wav")
+  File.binwrite(file, [ "RIFF", 36 + 4_800, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 4_800 ]
+                        .pack("a4Va8VvvVVvva4V") + ("\0" * 4_800))
+  state = c.result("merge.addFiles", "paths" => [ file ])
+  track = state["tracks"].first["id"]
+
+  # `copy` was read with toBool(), so a request naming a track and forgetting to
+  # say what to do with it *unticked* the track and answered as though asked.
+  reply = c.call("merge.setCopy", "track" => track)
+  expect(reply["error"], "setCopy accepted a request that never said copy or not")
+  expect(reply["error"]["code"] == -32602, "expected InvalidParams, got #{reply['error']['code']}")
+
+  # And a value that is not a boolean is the same mistake spelled differently:
+  # "true" reads as false through toBool().
+  reply = c.call("merge.setCopy", "track" => track, "copy" => "true")
+  expect(reply["error"], "setCopy accepted a string where a flag belongs")
+
+  # Naming no track at all used to build a list holding one empty id, which came
+  # back as "no such track: " -- blaming the caller's bookkeeping for a mistake in
+  # its message.
+  reply = c.call("merge.setCopy", "copy" => false)
+  expect(reply["error"], "setCopy accepted a request naming no track")
+  expect(reply["error"]["code"] == -32602, "expected InvalidParams, got #{reply['error']['code']}")
+
+  # The ticks are untouched by all three refusals.
+  expect(c.result("merge.state")["tracks"].first["copy"], "a refused setCopy still changed the track")
+
+  # `direction` was compared with "up", so anything else -- absent, misspelled,
+  # "Up" -- moved the track *down* and reported success.
+  [ [ "merge.moveTracks", { "tracks" => [ track ] } ],
+    [ "merge.moveTracks", { "tracks" => [ track ], "direction" => "Up" } ],
+    [ "merge.moveFiles",  { "files" => [ state["files"].first["id"] ] } ] ].each do |method, params|
+    reply = c.call(method, params)
+    expect(reply["error"], "#{method} accepted #{params.inspect} and picked a direction itself")
+    expect(reply["error"]["code"] == -32602, "#{method}: expected InvalidParams, got #{reply['error']['code']}")
+  end
+end
+
 scenario "identification failure is reported, not swallowed" do |c, tmp_dir|
   # No fake mkvmerge and no such file: identification cannot succeed.
   missing = File.join(tmp_dir, "not-here.mkv")

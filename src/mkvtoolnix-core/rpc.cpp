@@ -400,6 +400,27 @@ describeJob(QueuedJob const &job) {
   return object;
 }
 
+// A direction, said rather than defaulted.
+//
+// This was `params[Q("direction")].toString() == Q("up")` at both call sites,
+// which reads an absent key -- or a misspelled one, or "Up" -- as *down*. So a
+// caller that meant up moved the track the other way and was told it worked, and
+// a move is an edit rather than a query. The documentation has always listed
+// `direction` as required; only the code was generous.
+// Takes the word rather than the object, so that the parameter is read where it
+// is used: `tests/corpus/rpc.rb` compares the keys each handler reads against the
+// ones protocol.md promises, and a read hidden inside a helper is a read it cannot
+// see -- it said so the moment this was written the other way.
+std::optional<bool>
+upwards(QString const &named) {
+  if (named == Q("up"))
+    return true;
+  if (named == Q("down"))
+    return false;
+
+  return std::nullopt;
+}
+
 QString
 describeMuxStatus(MuxOutcome::Status status) {
   return status == MuxOutcome::Status::DoneOk       ? Q("ok")
@@ -799,6 +820,13 @@ Server::dispatch(QString const &method,
     // One track or many. Many because a front-end's "keep or drop every tags
     // row" is one decision, and sending it as one call is what makes it one
     // thing to undo rather than twenty-five.
+    // Named, rather than an empty id standing in for a missing key. Without
+    // this the fallback produced a list holding one empty string, which failed
+    // the lookup below as "no such track: " -- naming nothing, and telling a
+    // caller its bookkeeping was wrong when its message was.
+    if (!params.contains(Q("track")) && !params.contains(Q("tracks")))
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.setCopy needs a track or tracks"));
+
     QList<Merge::Track *> tracks;
     auto named = params.contains(Q("tracks")) ? stringList(params[Q("tracks")]) : QStringList{params[Q("track")].toString()};
 
@@ -811,6 +839,14 @@ Server::dispatch(QString const &method,
 
     if (tracks.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.setCopy needs a track"));
+
+    // Said, not assumed. `toBool()` on an absent key is false, so a request that
+    // named a track and forgot to say what to do with it *unticked* the track --
+    // an edit nobody asked for, answered as though they had. A value that is not
+    // a boolean is the same mistake with a different spelling: `"true"` reads as
+    // false here.
+    if (!params[Q("copy")].isBool())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.setCopy needs copy to be true or false"));
 
     auto before = Arrangement::of(*m_session.config);
     auto copy   = params[Q("copy")].toBool();
@@ -1022,6 +1058,10 @@ Server::dispatch(QString const &method,
     if (ids.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveFiles needs files"));
 
+    auto up = upwards(params[Q("direction")].toString());
+    if (!up)
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveFiles needs a direction of up or down"));
+
     QList<Merge::SourceFile *> files;
     for (auto const &id : ids) {
       auto file = m_session.file(id);
@@ -1030,7 +1070,7 @@ Server::dispatch(QString const &method,
       files << file;
     }
 
-    moveFilesUpOrDown(*m_session.config, files, params[Q("direction")].toString() == Q("up"));
+    moveFilesUpOrDown(*m_session.config, files, *up);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
@@ -1048,8 +1088,12 @@ Server::dispatch(QString const &method,
     if (tracks.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveTracks needs tracks"));
 
+    auto up = upwards(params[Q("direction")].toString());
+    if (!up)
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveTracks needs a direction of up or down"));
+
     auto before = Arrangement::of(*m_session.config);
-    moveTracksUpOrDown(*m_session.config, tracks, params[Q("direction")].toString() == Q("up"));
+    moveTracksUpOrDown(*m_session.config, tracks, *up);
     m_session.undo.record(Q("reorder"), before, *m_session.config, params[Q("continues")].toBool());
 
     m_session.refreshIds();
