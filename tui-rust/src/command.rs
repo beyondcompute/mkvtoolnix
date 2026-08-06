@@ -40,7 +40,12 @@ pub enum Request {
     /// by adding, so it is a different request and a different key.
     AppendFiles {
         paths: Vec<String>,
-        to: String,
+        /// The file they are appended onto. Named as the protocol names it, and
+        /// as `merge.canDrop` names the same idea: one word for "the object this
+        /// attaches to", spelled the same in the request, on the wire and in the
+        /// core. It was `to` here and `target` there, which cost an append that
+        /// could never work -- see the note in `session::apply`.
+        target: String,
     },
     /// A saved configuration, which replaces the one open rather than joining
     /// it. Confirmed before it is sent, because it discards work and the undo

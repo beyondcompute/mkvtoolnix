@@ -174,8 +174,14 @@ pub fn apply(
         // one track continuing into another rather than a second beside it.
         // mkvmerge distinguishes them, so this does too, and the two have
         // separate keys rather than one key that guesses.
-        Request::AppendFiles { paths, to } => {
-            client.call("merge.appendFiles", json!({ "paths": paths, "to": to })).map(Some)
+        //
+        // `target`, and the same word in the enum above and in the core. It was
+        // `to` on this side and `target` on that one, and nothing compared them:
+        // a JSON object is an untyped bag, an absent key reads as an empty
+        // string, and an empty file id looks exactly like a file id that names
+        // nothing -- so every append answered "no such file: " and named none.
+        Request::AppendFiles { paths, target } => {
+            client.call("merge.appendFiles", json!({ "paths": paths, "target": target })).map(Some)
         }
 
         // Replaces everything, and takes the undo stack with it: those records

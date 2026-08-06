@@ -2526,7 +2526,7 @@ impl App {
 
         Some(match field.what {
             Opens::Beside => Request::AddFiles { paths: vec![path] },
-            Opens::After(to) => Request::AppendFiles { paths: vec![path], to },
+            Opens::After(target) => Request::AppendFiles { paths: vec![path], target },
         })
     }
 
@@ -2815,7 +2815,7 @@ mod opening {
 
         let appended = app.key_in_opening(KeyCode::Enter);
         assert!(
-            matches!(&appended, Some(Request::AppendFiles { to, .. }) if *to == onto),
+            matches!(&appended, Some(Request::AppendFiles { target, .. }) if *target == onto),
             "appending did not name its target: {appended:?}"
         );
     }

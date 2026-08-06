@@ -12,16 +12,11 @@ use serde_json::{json, Value};
 use mtx_tui::layout::Layout;
 use mtx_tui::model::State;
 
-// The crate is a binary, so the modules are reached through the source rather
-// than through a library target. Kept to one place so there is one thing to
-// change if the crate later grows a lib.rs.
-//
-// The framing is a crate of its own, shared with the encoder sidecar.
-use rpc_framing as framing;
-#[path = "../src/core/client.rs"]
-mod client;
-
-use client::{CallError, Client};
+// Through the library, like any other consumer. It was a `#[path]` include of
+// `src/core/client.rs`, which compiles a second copy of the type: the client this
+// file drove and the client `session::apply` takes were different types with the
+// same name, so the application's own code could not be called from here at all.
+use mtx_tui::core::client::{CallError, Client};
 
 fn core_binary() -> Option<PathBuf> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -114,7 +109,7 @@ fn ids_survive_a_removal_but_a_stale_one_is_refused() {
         assert_eq!(ids.len(), 2, "expected two files");
 
         let after = client
-            .call("merge.removeFiles", json!({ "ids": [ ids[0] ] }))
+            .call("merge.removeFiles", json!({ "files": [ ids[0] ] }))
             .expect("removing should work");
 
         let survivor = after["files"][0]["id"].as_str().unwrap();
@@ -123,7 +118,7 @@ fn ids_survive_a_removal_but_a_stale_one_is_refused() {
         // And the removed id must not resolve to something else, which is the
         // property stable ids exist to provide.
         let error = client
-            .call("merge.removeFiles", json!({ "ids": [ ids[0] ] }))
+            .call("merge.removeFiles", json!({ "files": [ ids[0] ] }))
             .expect_err("a stale id should be refused");
         assert!(error.is_unknown_object(), "expected UnknownObject, got {error}");
     });
@@ -387,6 +382,74 @@ fn a_notification_arrives_without_being_asked_for() {
             note.params["tracks"].as_object().is_some_and(|tracks| !tracks.is_empty()),
             "and carry the numbers: {:?}",
             note.params
+        );
+    });
+}
+
+/// The requests the application sends, sent by the application's own code.
+///
+/// Everything else in this file writes its own `json!`, which is the gap this
+/// closes: a test written by reading the core proves that the *test* agrees with
+/// the core. `merge.appendFiles` read `target` while `session::apply` sent `to`,
+/// and `merge.removeFiles` read `ids` while it sent `files` -- so appending
+/// answered "no such file: " and named none, and removing silently removed
+/// nothing. Both were live for as long as they existed, under a suite that passed.
+///
+/// So this one goes through `session::apply`, with the spelling the application
+/// actually uses. Anything a front-end can ask for belongs here for the same
+/// reason -- a request nothing sends over the real wire is a request nobody has
+/// tried.
+#[test]
+fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
+    use mtx_tui::app::App;
+    use mtx_tui::command::Request;
+
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["Part1.eng.wav", "Part2.eng.wav", "Extra.ger.srt"]);
+        let state: State = serde_json::from_value(
+            client.call("merge.addFiles", json!({ "paths": [ paths[0].clone() ] })).expect("adding should work"),
+        )
+        .expect("the state should deserialise");
+
+        let mut app = App::new(state);
+        let mut encoder = None;
+        let mut reordering = false;
+        let mut send = |app: &mut App, request| {
+            mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
+        };
+
+        let first = app.state.files[0].id.clone();
+
+        // Appended, not added: the file joins the one already open rather than
+        // being muxed beside it, and the state says which by marking the track.
+        send(&mut app, Request::AppendFiles { paths: vec![paths[1].clone()], target: first.clone() });
+
+        assert_eq!(app.state.files.len(), 2, "the appended file never arrived: {:?}", app.message);
+        assert!(app.state.files[1].appended, "it arrived, but beside rather than appended");
+
+        // Added, for contrast, and then removed again -- which is the request
+        // that used to answer ok and change nothing.
+        send(&mut app, Request::AddFiles { paths: vec![paths[2].clone()] });
+        assert_eq!(app.state.files.len(), 3, "the added file never arrived: {:?}", app.message);
+
+        let extra = app.state.files[2].id.clone();
+        send(&mut app, Request::RemoveFiles { files: vec![extra] });
+        assert_eq!(app.state.files.len(), 2, "the file was not removed: {:?}", app.message);
+
+        // And an ordinary edit, since it travels the same way.
+        let track = app.state.tracks[0].id.clone();
+        send(&mut app, Request::SetTrack {
+            tracks: vec![track.clone()],
+            property: "language".to_owned(),
+            value: serde_json::json!("ger"),
+        });
+
+        let applied = app.state.tracks.iter().find(|candidate| candidate.id == track).expect("the track");
+        assert_eq!(
+            applied.stream().map(|stream| stream.language()),
+            Some("de"),
+            "the stored value should come back, not the requested one: {:?}",
+            app.message
         );
     });
 }
