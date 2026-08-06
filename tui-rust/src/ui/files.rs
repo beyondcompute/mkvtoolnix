@@ -23,6 +23,19 @@ const MARK: &str = "▲";
 const CHANGED: &str = "≠";
 const MARK_WIDTH: usize = 2;
 
+/// Marks the file the row under the tracks cursor came from.
+///
+/// In the column of air at the left edge, which is the one position on the row
+/// that belongs to no column: the two marks that follow the name are about the
+/// file itself, and this is about something on the other side of the screen. It
+/// also means the names do not move when it appears, which a mark in front of
+/// each name would have cost every row.
+///
+/// A pointer rather than a triangle. `▲` in this pane is red, bold, after the
+/// name, and means something is wrong; nothing here should be able to read as a
+/// quieter version of that.
+const SOURCE: &str = "▸";
+
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Files;
     let body = inner(view.layout, area);
@@ -57,12 +70,23 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .unwrap_or(0)
         .max(9);
     let container_width = 10usize;
-    // A column of air at each edge, so a file name does not start against the
-    // frame. The captions in the border are drawn against the same geometry
-    // below, so each still sits over the column it names.
+    // A column of air at the right edge, so a figure does not sit against the
+    // frame; two at the left, one for the mark and one so the names clear it.
+    // The tracks table's grip lane is the same shape and for the same reason: a
+    // mark that comes and goes belongs in a lane of its own, or every name in
+    // the list moves when it appears.
+    //
+    // The captions in the border are drawn against this same geometry below, so
+    // each still sits over the column it names.
     const PADDING: usize = 1;
-    let content_width = (body.width as usize).saturating_sub(PADDING * 2);
+    const GUTTER: usize = 2;
+    let content_width = (body.width as usize).saturating_sub(GUTTER + PADDING);
     let name_width = content_width.saturating_sub(size_width + container_width + MARK_WIDTH + 2);
+
+    // Only with more than one file to tell apart. With one, every row in the
+    // table came from it and the mark would be permanent decoration -- the same
+    // reason, and the same test, as the properties pane's "Source file" row.
+    let source = view.source_file.filter(|_| view.state.files.len() > 1);
 
     let mut lines: Vec<Line> = Vec::new();
 
@@ -70,13 +94,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // the pane's own title reaches it, which it does: "Files" over the file
     // names says the same thing.
     let captions = vec![
-        (PADDING as u16, "file".to_owned()),
-        ((PADDING + MARK_WIDTH + name_width + 1) as u16, "container".to_owned()),
+        (GUTTER as u16, "file".to_owned()),
+        ((GUTTER + MARK_WIDTH + name_width + 1) as u16, "container".to_owned()),
         // Right-aligned, because the sizes under it are: a caption flush left
         // over figures flush right points at empty space. The padding is what
         // now keeps it one short of flush, so a rule character closes it off
         // rather than the corner running straight into the "e".
-        ((PADDING + MARK_WIDTH + name_width + container_width + 2 + size_width - "size".len()) as u16, "size".to_owned()),
+        ((GUTTER + MARK_WIDTH + name_width + container_width + 2 + size_width - "size".len()) as u16, "size".to_owned()),
     ];
 
     for (index, file) in view.state.files.iter().enumerate().skip(offset).take(rows) {
@@ -97,6 +121,15 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         if file.appended {
             row = row.add_modifier(Modifier::DIM);
         }
+
+        // Where the row under the tracks cursor came from. The name takes the
+        // hue as well as the gutter taking the glyph, which is what makes it read
+        // as one file lifted out of the list rather than as a symbol beside one:
+        // on a cursor band the theme gives the band's own text back, so the
+        // stronger statement wins without either mark having to know about the
+        // other.
+        let from_here = source == Some(file.id.as_str());
+        let marked = if from_here { row.patch(view.theme.source_mark(cursor_state)) } else { row };
         // As in the track table: a band rather than a reverse, so the row you
         // are on is written in the same colours as the rows around it. Only
         // while this pane has focus -- unlike the tracks, whose cursor row is
@@ -112,7 +145,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         // being said is "this file is not all here". It should be seen without
         // being looked for.
         lines.push(Line::from(vec![
-            Span::styled(" ".repeat(PADDING), row),
+            Span::styled(if from_here { format!("{SOURCE} ") } else { " ".repeat(GUTTER) }, marked),
             // Immediately after the name, not at the end of the column and not
             // in a gutter: both were tried, and both put the mark somewhere the
             // eye reads as belonging to a different column.
@@ -124,7 +157,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             //
             // The same hue as the figures it refers to, so the mark and the
             // numbers read as one statement rather than as two decorations.
-            Span::styled(shown.clone(), row),
+            Span::styled(shown.clone(), marked),
             match (file.stale, &expected) {
                 (false, None) => Span::styled(" ".repeat(MARK_WIDTH), row),
                 (true, _) => Span::styled(

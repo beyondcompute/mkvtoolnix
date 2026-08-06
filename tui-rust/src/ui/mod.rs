@@ -100,6 +100,11 @@ pub struct View<'a> {
     pub cell: Option<crate::layout::Column>,
     /// Ids of tracks the next edit would apply to.
     pub selected: Vec<String>,
+    /// Id of the file the row under the tracks cursor came from, which the files
+    /// pane marks. Passed in rather than worked out here: which row the cursor is
+    /// on is the application's business, and this renderer already has two
+    /// numbering schemes not to confuse.
+    pub source_file: Option<&'a str>,
     /// A transient message for the status bar.
     pub message: Option<String>,
     /// Key hints. Passed in rather than derived here, because availability

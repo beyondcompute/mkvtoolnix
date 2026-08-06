@@ -1460,6 +1460,20 @@ impl App {
         self.track_at(self.tracks.cursor())
     }
 
+    /// Which file the row under the cursor came from, when the core says.
+    ///
+    /// The files pane marks it. A tags row is the case that wanted it -- it says
+    /// which *track* it is for, and a file's name only as much of it as its
+    /// column holds -- but it is one rule for every row, and a stream row needs
+    /// it more: nothing on a track's row says where it came from, and the
+    /// properties pane says so only when there is more than one file.
+    ///
+    /// Nothing on the tags captions row, which is about every tags row rather
+    /// than one of them, and nothing on a row the core sent no file for.
+    pub fn source_file(&self) -> Option<&str> {
+        self.current_track()?.file.as_deref()
+    }
+
     /// Whether an action would do anything right now.
     ///
     /// Derived from [`Self::effect_of`] rather than computed separately, which is

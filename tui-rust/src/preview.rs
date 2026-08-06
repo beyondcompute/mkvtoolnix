@@ -204,12 +204,14 @@ fn render_view_full(
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
 
     let theme = Theme::dark();
-    let selected = crate::app::rows_of(state, layout.tags)
+    // The row the cursor is on, which two fields are about: which tracks an edit
+    // would reach, and which file that row came from. Read once, so a preview
+    // cannot show a mark on one file and describe another.
+    let cursor_track = crate::app::rows_of(state, layout.tags)
         .get(row_cursor)
         .and_then(|row| row.track())
-        .and_then(|at| state.track(at))
-        .map(|track| vec![track.id.clone()])
-        .unwrap_or_default();
+        .and_then(|at| state.track(at));
+    let selected = cursor_track.map(|track| vec![track.id.clone()]).unwrap_or_default();
     let view = View {
         state,
         layout,
@@ -230,6 +232,7 @@ fn render_view_full(
         elapsed_ms: 0,
         cell,
         selected,
+        source_file: cursor_track.and_then(|track| track.file.as_deref()),
         message: None,
         // Derived from the keymap rather than written out. A hardcoded list had
         // already drifted -- it still advertised alt+arrow for reordering after
@@ -1105,6 +1108,91 @@ mod tests {
             down.iter().all(|style| style.fg == Some(theme.accent)),
             "a down-mark in a focused pane's border wears the border's colour: {down:?}"
         );
+    }
+
+    /// The rendered frame as lines of characters, for asking where something is.
+    fn characters(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
+        (0..buffer.area.height)
+            .map(|y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_file_a_row_came_from_is_marked_in_the_files_pane() {
+        // A tags row is the case this exists for. It says which track it is for,
+        // and its file only as much of the name as the column holds -- so which
+        // of three files carries it was a question the row could not answer.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        // The second global-tags row: the one from the commentary file, which is
+        // neither the file the cursor's pane starts on nor the appended one.
+        let row = row_for_track(&state, 9, &layout).expect("the global-tags row");
+        let text = characters(&render_scrolled(&state, &layout, 130, 30, row, 0));
+
+        let marked = text.iter().position(|line| line.contains("commentary.eng.ac3")).expect("its file");
+        let other = text.iter().position(|line| line.contains("part1.mkv")).expect("another file");
+
+        assert!(text[marked].contains('\u{25b8}'), "the file the row came from is unmarked:\n{}", text[marked]);
+        assert!(!text[other].contains('\u{25b8}'), "a file the row did not come from is marked:\n{}", text[other]);
+
+        // In the accent, which is what "this is the one you are looking at" is
+        // drawn in everywhere else on screen.
+        let at = column_of(&text[marked], "\u{25b8}").expect("the mark") as u16;
+        let buffer = render_scrolled(&state, &layout, 130, 30, row, 0);
+        assert_eq!(buffer[(at, marked as u16)].style().fg, Some(theme.accent));
+
+        // And the mark has a lane of its own, so the names do not move when it
+        // arrives -- the reason it is not simply put in front of the name.
+        let name_of = |line: &String, name: &str| column_of(line, name);
+        assert_eq!(
+            name_of(&text[marked], "commentary.eng.ac3"),
+            name_of(&text[other], "Show.S01E01.part1.mkv"),
+            "a marked name starts in a different column from an unmarked one:\n{}\n{}",
+            text[marked],
+            text[other],
+        );
+    }
+
+    #[test]
+    fn a_band_and_a_mark_on_one_row_do_not_argue() {
+        // The file cursor is on the file the tracks cursor's row came from, which
+        // is two statements about one row: "you are here" and "that row came from
+        // here". The band is the louder of the two and keeps the name -- two
+        // full-strength marks on one row is two answers to "where am I" -- and the
+        // relation is still drawn, by the glyph.
+        let state = sample_state();
+        let theme = Theme::dark();
+        let buffer = render_focused(&state, &Layout::default(), 130, 30, Focus::Files);
+        let text = characters(&buffer);
+
+        let row = text.iter().position(|line| line.contains("part1.mkv")).expect("the file's row");
+        assert!(text[row].contains('\u{25b8}'), "the mark left with the band:\n{}", text[row]);
+
+        let at = column_of(&text[row], "Show.S01E01.part1.mkv").expect("the name") as u16;
+        let style = buffer[(at, row as u16)].style();
+        assert_eq!(style.bg, theme.row(crate::theme::CursorState::Focused).bg, "the band is not under the name");
+        assert_ne!(style.fg, Some(theme.accent), "the mark's hue is fighting the band for the name");
+    }
+
+    #[test]
+    fn one_file_needs_no_mark() {
+        // With a single file every row in the table came from it, so the mark
+        // would be on screen permanently and would distinguish nothing. Same rule
+        // as the properties pane's "Source file" row, which appears only when
+        // there is more than one file.
+        let state: State = serde_json::from_str(
+            r#"{"global":{"destination":"/tmp/out.mkv"},
+                "files":[{"id":"f0","fileName":"/tmp/only.mkv","container":"Matroska","size":1048576,"properties":{}}],
+                "tracks":[{"id":"t0","type":"audio","codec":"AC-3","copy":true,"file":"f0","properties":{}}]}"#,
+        )
+        .expect("the fixture should parse");
+
+        let text = render_to_text(&state, &Layout::default(), 100, 20);
+
+        assert!(text.contains("only.mkv"), "the file is not even listed:\n{text}");
+        assert!(!text.contains('\u{25b8}'), "a mark with nothing to distinguish:\n{text}");
     }
 
     #[test]

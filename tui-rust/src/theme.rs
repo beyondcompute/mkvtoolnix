@@ -380,6 +380,21 @@ impl Theme {
             _ => self.alert_notice(),
         }
     }
+
+    /// The file the row under the tracks cursor came from.
+    ///
+    /// The accent, which is what "this is the one you are looking at" is drawn in
+    /// everywhere else -- the focused frame, the captions over editable columns.
+    ///
+    /// On a cursor band it is the band's own text, like every other mark here: a
+    /// band is the louder statement, and two of them on one row is two answers to
+    /// "where am I". The relation is still drawn there, by the glyph.
+    pub fn source_mark(&self, cursor: CursorState) -> Style {
+        match cursor {
+            CursorState::None => Style::default().fg(self.accent),
+            _ => self.row(cursor),
+        }
+    }
 }
 
 /// Asks the terminal what colour its background is, and works out which theme

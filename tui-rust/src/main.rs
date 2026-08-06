@@ -768,6 +768,7 @@ fn interactive(
             elapsed_ms: started_at.elapsed().as_millis(),
             cell: application.cell().map(|cell| cell.column()),
             selected: application.selected(),
+            source_file: application.source_file(),
             message: application.message.clone(),
             hints,
         };
