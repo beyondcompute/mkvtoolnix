@@ -729,10 +729,19 @@ Server::dispatch(QString const &method,
     // The other half of adding. mkvmerge concatenates an appended file onto the
     // one it is appended to instead of muxing them side by side, which is what
     // people reach for when a recording is split across several files.
-    auto target = m_session.file(params[Q("target")].toString());
+    // Absent and unknown are different failures, and saying so is not
+    // pedantry: an absent key reads as an empty string, an empty string finds
+    // no file, and "no such file: " -- naming nothing -- is what a front-end
+    // spelling this key differently got for every append it ever sent. One of
+    // those is a bug in the caller's message and the other is a bug in its
+    // bookkeeping, and a caller cannot tell them apart from one code.
+    auto targetId = params[Q("target")].toString();
+    if (targetId.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles needs a target"));
+
+    auto target = m_session.file(targetId);
     if (!target)
-      return DispatchResult::error(RpcError::UnknownObject,
-                                   Q("no such file: %1").arg(params[Q("target")].toString()));
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(targetId));
 
     auto paths = stringList(params[Q("paths")]);
     if (paths.isEmpty())
@@ -761,7 +770,17 @@ Server::dispatch(QString const &method,
   if (method == Q("merge.removeFiles")) {
     // Records name objects by pointer, and this adds or removes them.
     m_session.undo.clear();
-    auto ids = stringList(params[Q("ids")]);
+    // `files`, as the documentation promises and as every other method here
+    // names the objects it acts on -- `tracks`, `paths`, `target`. It read
+    // `ids` while the front-end sent `files`, and an untyped bag makes that
+    // silent: an absent key is an empty list, an empty list removes nothing,
+    // and the reply is a successful state with the file still in it. Empty is
+    // refused now for the same reason -- asking to remove nothing is a bug in
+    // the caller, and a no-op that answers ok is how this hid.
+    auto ids = stringList(params[Q("files")]);
+    if (ids.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.removeFiles needs files"));
+
     QVector<Merge::SourceFile *> files;
 
     for (auto const &id : ids) {
@@ -997,8 +1016,14 @@ Server::dispatch(QString const &method,
   if (method == Q("merge.moveFiles")) {
     // Records name objects by pointer, and this adds or removes them.
     m_session.undo.clear();
+    // `files`, and refused when empty -- see merge.removeFiles for what the
+    // other spelling cost.
+    auto ids = stringList(params[Q("files")]);
+    if (ids.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveFiles needs files"));
+
     QList<Merge::SourceFile *> files;
-    for (auto const &id : stringList(params[Q("ids")])) {
+    for (auto const &id : ids) {
       auto file = m_session.file(id);
       if (!file)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));

@@ -73,11 +73,11 @@ the title and the destination — and those rules are the reason this seam exist
 | method | answers |
 |---|---|
 | `merge.addFiles {paths}` | identifies and adds; returns the state |
-| `merge.appendFiles {paths, to}` | appends rather than muxing beside |
+| `merge.appendFiles {paths, target}` | appends rather than muxing beside |
 | `merge.removeFiles {files}` | |
 | `merge.moveFiles {files, direction}` | |
 | `merge.moveTracks {tracks, direction, continues?}` | one position per call |
-| `merge.canDrop {track, target}` | a query, so a front-end can refuse before trying |
+| `merge.canDrop {tracks, target}` | a query, so a front-end can refuse before trying |
 
 `continues` folds the edit into the one before it for undo. A drag crosses one
 row at a time — that is what makes the row move under the pointer — and only the
@@ -87,11 +87,15 @@ front-end knows where the gesture ends.
 
 | method | answers |
 |---|---|
-| `merge.setCopy` | `applied` — the *effective* value |
+| `merge.setCopy {track?, tracks?, copy}` | `applied` — the *effective* value |
 | `merge.setTrack {tracks, props}` | `{applied, skipped, state}` |
 | `merge.set {key, value}` | one global; answers with the stored value |
 | `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
 | `merge.globalSchema` | the globals, their kinds, and their current values |
+
+`setCopy` takes one track or a list of them — one of the two, not both. The list
+exists so that a front-end's "keep or drop every tags row" arrives as one call
+and is therefore one thing to undo, rather than twenty-five.
 
 Three disciplines hold across all of these, and a front-end that assumes
 otherwise displays a configuration that does not exist:
@@ -145,10 +149,14 @@ what would be stored.
 
 | method | answers |
 |---|---|
-| `jobs.list` | |
-| `jobs.add` | |
-| `jobs.remove` | |
-| `jobs.runPending` | |
+| `jobs.list` | `jobs` — each as `{uuid, status, description, progress, exitCode, warnings, errors}` |
+| `jobs.add {description?, startNow?}` | the queued job, described as above |
+| `jobs.remove {uuid}` | `removed` — the uuid it took off the queue |
+| `jobs.runPending` | runs them, streaming `jobs.progress` and `jobs.line` |
+
+`jobs.add` queues the configuration that is open. Both its parameters are
+optional and neither is guessed at: an absent description means the core writes
+its own, and `startNow` defaults to false, which queues without running.
 
 The on-disk queue is the GUI's own format, and `differential.rb` checks that what
 this writes loads back through `Jobs::Job::loadJob`. **Single writer**: nothing

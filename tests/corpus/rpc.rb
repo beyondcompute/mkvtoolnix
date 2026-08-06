@@ -297,7 +297,7 @@ end
 scenario "a notification that fails is still silent" do |c|
   # There is nobody waiting for an answer, so a failure has nowhere to go.
   # Inventing an id to report it would be worse than saying nothing.
-  c.notify("merge.removeFiles", "ids" => [ "f999" ])
+  c.notify("merge.removeFiles", "files" => [ "f999" ])
   c.notify("nope.missing")
 
   expect(c.result("core.hello")["protocol"], "expected the server to carry on after failed notifications")
@@ -351,7 +351,7 @@ scenario "object ids survive a removal, unlike positions" do |c, tmp_dir|
   expect(before["files"].size >= 2, "fixture needs at least two files")
 
   first, second = before["files"][0]["id"], before["files"][1]["id"]
-  after = c.result("merge.removeFiles", "ids" => [ first ])
+  after = c.result("merge.removeFiles", "files" => [ first ])
 
   expect(after["files"].size == before["files"].size - 1, "expected one fewer file")
   expect(after["files"].first["id"] == second,
@@ -361,7 +361,7 @@ end
 
 scenario "an id that names nothing is refused" do |c, tmp_dir|
   c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
-  reply = c.call("merge.removeFiles", "ids" => [ "f999" ])
+  reply = c.call("merge.removeFiles", "files" => [ "f999" ])
   expect(reply["error"], "expected an error for an unknown id")
   expect(reply["error"]["code"] == -32001, "expected UnknownObject, got #{reply['error']['code']}")
 end
@@ -369,9 +369,9 @@ end
 scenario "a stale id is refused rather than resolving to another object" do |c, tmp_dir|
   before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
   removed = before["files"].first["id"]
-  c.result("merge.removeFiles", "ids" => [ removed ])
+  c.result("merge.removeFiles", "files" => [ removed ])
 
-  reply = c.call("merge.removeFiles", "ids" => [ removed ])
+  reply = c.call("merge.removeFiles", "files" => [ removed ])
   expect(reply["error"], "a removed id must not resolve again")
   expect(reply["error"]["code"] == -32001, "expected UnknownObject, got #{reply['error']['code']}")
 end
@@ -621,7 +621,7 @@ scenario "moving files reorders them and keeps their ids" do |c, tmp_dir|
   expect(before["files"].size >= 2, "fixture needs two files")
 
   ids_before = before["files"].map { |f| f["id"] }
-  after = c.result("merge.moveFiles", "ids" => [ ids_before[1] ], "direction" => "up")
+  after = c.result("merge.moveFiles", "files" => [ ids_before[1] ], "direction" => "up")
   ids_after = after["files"].map { |f| f["id"] }
 
   expect(ids_after != ids_before, "expected the order to change")
@@ -744,7 +744,7 @@ scenario "a running mux freezes the configuration it is writing" do |c, tmp_dir|
     [ "merge.new", {} ],
     [ "merge.open", { "path" => fixture(tmp_dir, "appended.mtxcfg") } ],
     [ "merge.set", { "key" => "destination", "value" => File.join(tmp_dir, "different.mkv") } ],
-    [ "merge.removeFiles", { "ids" => [ before["files"].first["id"] ] } ],
+    [ "merge.removeFiles", { "files" => [ before["files"].first["id"] ] } ],
   ].each do |method, params|
     reply = c.call(method, params)
     expect(reply["error"], "#{method} changed a configuration while it was being muxed")
@@ -1053,6 +1053,67 @@ scenario "the documented protocol is the one that answers" do |c, _tmp_dir|
   expect(announced == listed, "capabilities differ: core #{announced.inspect}, doc #{listed.inspect}")
 end
 
+scenario "each method reads the parameters it is documented to take" do |_c, _tmp_dir|
+  # The method names were checked and the parameter names were not, which is a
+  # gap with a scar: the doc said merge.appendFiles took `to`, the core read
+  # `target`, and the front-end -- reading the doc -- sent `to`. Nothing compared
+  # the three. A JSON object is an untyped bag, so an absent key came back as an
+  # empty string, an empty string matched no file, and every append in the
+  # terminal front-end answered "no such file: " and named none.
+  #
+  # No compiler can reach across a process boundary to catch that. What can is
+  # this: read both sides and refuse to let them drift, the same as the scenario
+  # above and for the same reason.
+  doc    = File.read(File.join(CORPUS_DIR, "..", "..", "doc", "frontend-decoupling", "protocol.md"))
+  source = File.read(File.join(CORPUS_DIR, "..", "..", "src", "mkvtoolnix-core", "rpc.cpp"))
+
+  # Each method's handler, taken as the text from its own `if` to the next one.
+  # Crude, and enough: a handler that reads a parameter does it inside its own
+  # block, and anything hoisted out of one is named in the exception list below.
+  starts = source.enum_for(:scan, /if \(method == Q\("([a-zA-Z.]+)"\)\)/).map { [Regexp.last_match(1), Regexp.last_match.begin(0)] }
+  blocks = starts.each_with_index.to_h do |(method, from), index|
+    to = starts[index + 1]&.last || source.length
+    [method, source[from...to]]
+  end
+
+  # What the documentation promises, from the tables: `merge.appendFiles {paths,
+  # target}`. A trailing `?` marks one that is optional, which says nothing about
+  # whether it is read.
+  # Merged across rows rather than taken from one: a method can appear in the
+  # table that lists it and again in a table about what it answers, and the
+  # second row says nothing about what it takes. Overwriting with that row is
+  # what made setCopy look like it took nothing at all.
+  promised = {}
+  doc.lines.grep(/^\| `/).each do |row|
+    method = row[/`([a-z]+\.[a-zA-Z]+)/, 1]
+    next unless method
+
+    names = row[/`[a-z]+\.[a-zA-Z]+ \{([^}]*)\}/, 1].to_s.split(",").map { |name| name.strip.delete("?") }
+    (promised[method] ||= []).concat(names.reject(&:empty?))
+  end
+  promised.each_value { |names| names.uniq!.nil? && names.sort! }
+  promised.each_value(&:sort!)
+
+  promised.each do |method, names|
+    block = blocks[method]
+    next unless block   # the notifications table, and anything not dispatched
+
+    # Reads, not writes. `merge.run` builds its progress notifications in local
+    # objects it also calls `params`, and assigning to one of those says nothing
+    # about what the request takes -- it was the first thing this caught, and it
+    # was not a drift.
+    read = block.scan(/params\[Q\("([a-zA-Z]+)"\)\](?!\s*=[^=])/).flatten.uniq
+
+    undocumented = read.sort - names
+    expect(undocumented.empty?,
+           "#{method} reads #{undocumented.inspect}, which protocol.md does not promise")
+
+    unread = names - read
+    expect(unread.empty?,
+           "protocol.md promises #{method} takes #{unread.inspect}, which nothing reads")
+  end
+end
+
 scenario "the language vocabulary is searched, not shipped" do |c, _tmp_dir|
   # 8,783 of them: half a megabyte of JSON at startup to serve the session that
   # opens a picker. So the query goes down and a page comes back.
@@ -1296,7 +1357,7 @@ scenario "new discards the open configuration" do |c, tmp_dir|
 
   # Ids must not be recycled: one that meant something before must not now mean
   # something else.
-  reply = c.call("merge.removeFiles", "ids" => [ before["files"].first["id"] ])
+  reply = c.call("merge.removeFiles", "files" => [ before["files"].first["id"] ])
   expect(reply["error"], "an id from the discarded configuration must not resolve")
 end
 
@@ -1471,7 +1532,7 @@ scenario "operations naming an unknown object are refused" do |c, tmp_dir|
   c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
 
   [ [ "merge.setCopy",   { "track" => "t999", "copy" => true } ],
-    [ "merge.moveFiles", { "ids" => [ "f999" ], "direction" => "up" } ] ].each do |method, params|
+    [ "merge.moveFiles", { "files" => [ "f999" ], "direction" => "up" } ] ].each do |method, params|
     reply = c.call(method, params)
     expect(reply["error"], "#{method} accepted an unknown id")
     expect(reply["error"]["code"] == -32001, "#{method}: expected UnknownObject, got #{reply['error']['code']}")
