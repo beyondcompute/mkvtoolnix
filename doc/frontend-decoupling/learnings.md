@@ -245,15 +245,59 @@ metadata tag believed because it was there. In each case the fix was to ask the
 other side rather than assume -- `ffmpeg -codecs` for what is lossless,
 `-h encoder=X` for what layouts it takes, `-i` for what the source is.
 
+### The same seam, outbound
+
+This lesson was written about replies and it is not about replies. Two defects
+found later were the request side of the identical fault, and they had been live
+since the day each was written:
+
+| Defect | The seam |
+|---|---|
+| `merge.appendFiles` reads `target`; the front-end sent `to` | JSON request |
+| `merge.removeFiles` read `ids`; the front-end sent `files` | JSON request |
+
+`json!({ "to": target })` is a `Value` built by hand, which is `probe["found"]`
+with the arrow reversed: the field name is a string literal that nothing ties to
+the `to` in the enum it came from, and the receiver reads a key that is not there.
+A missing key on the way *in* at least yields `Null`; on the way *out* it yields
+nothing at all, and the far side supplies its own default. `params["target"]` on
+an object without it is an empty QString, an empty QString is a file id naming
+nothing, and the front-end got "no such file: " naming none. The removal was
+worse: an absent list is an empty list, an empty list of files removes nothing,
+and the reply is a *successful* state with the file still in it.
+
+Three layers of tests passed throughout, and the reason is worth more than the
+bugs. Every test was written by reading the core, so every test spelled the key
+the way the core did. A test that agrees with the implementation it was derived
+from is a mirror, not a check -- lesson 6 again, from a direction it did not
+anticipate.
+
+What holds them now is not the compiler, which cannot reach across a process
+boundary into C++, but two external checks. `tests/corpus/rpc.rb` compares this
+protocol's documented parameter names against the ones `rpc.cpp` reads, both
+directions -- it found four drifts on its first run, of which the two above were
+live. And `against_the_real_core.rs` gained a case that drives `session::apply`
+rather than writing its own `json!`, so the spelling under test is the
+application's own.
+
+Neither is the fix the rule above asks for. Serialising each request from a struct
+would make the field name and the wire key one name, which is what "do not index
+across it" means when the message is going out.
+
 ### Where this stands
 
 Typed: `merge.state` and everything under it (`model.rs`, nine structs, since the
 beginning), `encode.probe`, `encode.encoders`.
 
-Still indexed: eleven reads in `session.rs` -- `encode.source`, and the
+Still indexed, inbound: eleven reads in `session.rs` -- `encode.source`, and the
 notification payloads for `encode.progress`, `encode.finished`, `merge.finished`,
 `merge.progress` and `merge.line`. Every one is a place a renamed field becomes a
-plausible wrong value rather than an error. They are next.
+plausible wrong value rather than an error.
+
+Still literal, outbound: **twenty-six** `json!` objects in `session.rs`, which is
+every request the application sends. This half was not in the inventory when the
+lesson was written, which is part of why it took two shipped defects to notice:
+an inventory of one direction reads as an inventory.
 
 ## 11. Process notes
 
