@@ -22,6 +22,7 @@ pub(crate) use crate::layout::display_width;
 
 pub mod editor;
 pub mod encode;
+pub mod open;
 pub mod files;
 pub mod status;
 pub mod tracks;
@@ -111,6 +112,7 @@ pub fn render(frame: &mut Frame, view: &View) {
     // and a surface that takes every key while sitting under a pane border
     // would be lying about which of the two you are talking to.
     encode::render(frame, frame.area(), view);
+    open::render(frame, frame.area(), view);
 }
 
 

@@ -15,4 +15,4 @@
   ✓  § chapters                          12 entries
   ✓     type   for track         qty values
  arrows move  tab cycle  shift+K/J reorder  i/t/p pane  u undo  U redo  space copy  enter edit
- o output  m mux  e encode  ctrl+u clear  q quit                    → /media/archive/Show.S01E01.mkv
+ o open  a append  d output  m mux  e encode  q quit                → /media/archive/Show.S01E01.mkv

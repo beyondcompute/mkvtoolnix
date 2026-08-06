@@ -152,6 +152,14 @@ pub enum Action {
     Mux,
     /// Open the re-encode settings for the track under the cursor.
     Encode,
+    /// Open a file: a source file joins the configuration, a `.mtxcfg` replaces
+    /// it.
+    Open,
+    /// Append a file onto the one under the cursor -- concatenation, not
+    /// another file beside it.
+    Append,
+    /// Close the file under the cursor, and its tracks with it.
+    CloseFile,
     Edit,
     Quit,
 }
@@ -179,6 +187,9 @@ impl Action {
             Self::EditDestination => "output",
             Self::Mux => "mux",
             Self::Encode => "encode",
+            Self::Open => "open",
+            Self::Append => "append",
+            Self::CloseFile => "close",
             Self::Edit => "edit",
             Self::Quit => "quit",
         }
@@ -210,6 +221,7 @@ impl Action {
             // would light each on the other's availability.
             Self::Undo | Self::Redo => None,
             Self::ClearCell | Self::EditDestination | Self::Mux | Self::Encode => None,
+            Self::Open | Self::Append | Self::CloseFile => None,
             Self::Point(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
@@ -240,6 +252,110 @@ pub enum Mode {
     /// The re-encode settings, over the panes. The only mode with more than one
     /// field, which is why it is a box rather than a line in the status bar.
     Encoding(Encode),
+    /// A path being typed, with what it could become listed under it.
+    Opening(Opening),
+}
+
+/// What opening a path is meant to do.
+///
+/// Two acts, and mkvmerge means different things by them. Adding puts a file
+/// *beside* the others: more tracks to choose from, muxed in parallel.
+/// Appending *concatenates* it onto one that is already there -- part two of a
+/// film, one track continuing into another. They are not degrees of the same
+/// thing and a front-end that guessed between them would eventually guess
+/// wrong, so each has its own key and this says which was pressed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Opens {
+    /// Beside whatever is already open. A `.mtxcfg` chosen here replaces the
+    /// configuration instead, which is why the reply is a confirmation.
+    Beside,
+    /// Concatenated onto the file under the cursor, whose id this holds.
+    After(String),
+}
+
+/// A path being typed, and what it could become.
+///
+/// The same shape as the language field, for the same reason: a field that
+/// shows what it would accept needs no second key to ask. The completions come
+/// from the filesystem rather than the core -- there is no merge rule in "what
+/// is in this directory" -- so a keystroke costs a `read_dir` and not a round
+/// trip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opening {
+    query: String,
+    matches: Vec<crate::paths::Entry>,
+    at: usize,
+    what: Opens,
+}
+
+impl Opening {
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn matches(&self) -> &[crate::paths::Entry] {
+        &self.matches
+    }
+
+    pub fn at(&self) -> usize {
+        self.at
+    }
+
+    pub fn what(&self) -> &Opens {
+        &self.what
+    }
+
+    /// What the box calls itself, so the two acts are never the same screen.
+    pub fn label(&self) -> &'static str {
+        match self.what {
+            Opens::Beside => "open",
+            Opens::After(_) => "append to",
+        }
+    }
+
+    pub fn chosen(&self) -> Option<&crate::paths::Entry> {
+        self.matches.get(self.at)
+    }
+
+    /// Takes a character, with the one rule every path field has.
+    ///
+    /// The field opens prefilled with the directory the last file came from,
+    /// because the next one is usually beside it. That makes typing an
+    /// *absolute* path impossible unless a second slash means "start again" --
+    /// otherwise `/var/x` typed into `/media/incoming/` becomes
+    /// `/media/incoming//var/x`, which is a path to nowhere and reads as the
+    /// field ignoring what was typed.
+    ///
+    /// `//` restarting at the root and `~` restarting at home are what shells
+    /// and GTK's file chooser both do, so this is a convention rather than an
+    /// invention.
+    fn accept(&mut self, character: char) {
+        let restarting = self.query.ends_with('/') || self.query.is_empty();
+
+        match (character, restarting) {
+            ('/', true) => self.query = "/".to_owned(),
+            ('~', true) => self.query = "~".to_owned(),
+            _ => self.query.push(character),
+        }
+
+        self.relist();
+    }
+
+    fn relist(&mut self) {
+        self.matches = crate::paths::matching(&self.query, 200);
+        self.at = 0;
+    }
+
+    fn step(&mut self, down: bool) {
+        if self.matches.is_empty() {
+            return;
+        }
+
+        self.at = match down {
+            true => (self.at + 1).min(self.matches.len() - 1),
+            false => self.at.saturating_sub(1),
+        };
+    }
 }
 
 /// Why there is or is not an encoder, and never which of those by inference.
@@ -596,6 +712,13 @@ impl Mode {
     pub fn encoding(&self) -> Option<&Encode> {
         match self {
             Self::Encoding(setup) => Some(setup),
+            _ => None,
+        }
+    }
+
+    pub fn opening(&self) -> Option<&Opening> {
+        match self {
+            Self::Opening(field) => Some(field),
             _ => None,
         }
     }
@@ -1527,6 +1650,28 @@ impl App {
             // While one is running the key can only mean one thing, which is the
             // bargain `m` already strikes with the mux -- and the progress bar
             // says "e stops" on the strength of it.
+            // Always available: there is always somewhere to open a file into,
+            // even when nothing is open yet.
+            Action::Open => Effect::Local,
+
+            // Only on a file, and that is the whole of the appending UX.
+            //
+            // Appending needs a target -- it concatenates *onto* something --
+            // and "the file under the cursor" is a rule you have to be told
+            // unless the key is dark everywhere a file is not under the cursor.
+            // So the key is live exactly where the target exists, and the box
+            // it opens names that target rather than leaving it implied. The
+            // same bargain `e` strikes with audio rows.
+            Action::Append => match self.file_under_cursor() {
+                Some(_) => Effect::Local,
+                None => Effect::Nothing,
+            },
+
+            Action::CloseFile => match self.file_under_cursor() {
+                Some(file) => Effect::Ask(Request::RemoveFiles { files: vec![file.id.clone()] }),
+                None => Effect::Nothing,
+            },
+
             Action::Encode if self.encoding.running() => Effect::Ask(Request::AbortEncode),
 
             // Lit on any audio row, including when there is no encoder -- because
@@ -1600,6 +1745,11 @@ impl App {
             // way the cell says it. Offered only when there is something to
             // clear, so the hint dims on a cell that is already empty rather
             // than spending a round trip to set what is already set.
+            // In the files pane the thing to get rid of is the file. Delegated
+            // rather than branched in the keymap, so one key stays one action
+            // and the hint stays honest about whether it would do anything.
+            Action::ClearCell if self.focus == Focus::Files => self.effect_of(Action::CloseFile),
+
             Action::ClearCell => {
                 let Some(cell) = self.cell else { return Effect::Nothing };
                 let Some(track) = self.current_track() else { return Effect::Nothing };
@@ -1758,6 +1908,13 @@ impl App {
                     // sidecar's answer about the source before it can offer a
                     // bitrate that makes sense.
                     Action::Encode => self.message = self.encoders.why(),
+
+                    Action::Open => self.begin_opening(Opens::Beside),
+                    Action::Append => {
+                        if let Some(file) = self.file_under_cursor().map(|file| file.id.clone()) {
+                            self.begin_opening(Opens::After(file));
+                        }
+                    }
 
                     Action::Wheel(pane, direction) => {
                         if let Some(movement) = self.wheeling(pane, direction) {
@@ -2104,6 +2261,152 @@ impl App {
         self.mode.encoding()
     }
 
+    /// Opens the path field, for whichever of the two acts was asked for.
+    fn begin_opening(&mut self, what: Opens) {
+        // Starting from the directory the last file came from, because the next
+        // one is usually beside it. An empty configuration starts wherever the
+        // program was started, which is what a shell would have completed
+        // against.
+        let query = self
+            .state
+            .files
+            .last()
+            .and_then(|file| std::path::Path::new(&file.file_name).parent().map(|at| format!("{}/", at.display())))
+            .unwrap_or_default();
+
+        let mut field = Opening { query, matches: Vec::new(), at: 0, what };
+        field.relist();
+
+        self.mode = Mode::Opening(field);
+    }
+
+    /// The path field, while one is open.
+    pub fn opening(&self) -> Option<&Opening> {
+        self.mode.opening()
+    }
+
+    /// Every key the path field takes, in one place -- the same arrangement the
+    /// re-encode box uses, and for the reason that one found out: keys handled
+    /// in the event loop are keys no test can press.
+    pub fn key_in_opening(&mut self, key: crossterm::event::KeyCode) -> Option<Request> {
+        use crossterm::event::KeyCode;
+
+        self.mode.opening()?;
+        self.message = None;
+
+        match key {
+            KeyCode::Up => self.step_opening(false),
+            KeyCode::Down => self.step_opening(true),
+            KeyCode::Esc => {
+                self.mode = Mode::Browsing;
+                true
+            }
+            KeyCode::Enter => return self.commit_opening(),
+            // Completes rather than commits: taking the entry under the cursor
+            // fills the field with it, and a directory gains its slash so the
+            // next listing is its contents. Enter would have opened it.
+            KeyCode::Tab => self.take_completion(),
+            KeyCode::Backspace => {
+                let Mode::Opening(field) = &mut self.mode else { return None };
+                field.query.pop();
+                field.relist();
+                true
+            }
+            KeyCode::Char(character) => {
+                let Mode::Opening(field) = &mut self.mode else { return None };
+                field.accept(character);
+                true
+            }
+            _ => false,
+        };
+
+        None
+    }
+
+    pub fn step_opening(&mut self, down: bool) -> bool {
+        match &mut self.mode {
+            Mode::Opening(field) => {
+                field.step(down);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn take_completion(&mut self) -> bool {
+        let Mode::Opening(field) = &mut self.mode else { return false };
+        let Some(entry) = field.matches.get(field.at).cloned() else { return false };
+
+        field.query = crate::paths::taken(&field.query, &entry);
+        field.relist();
+        true
+    }
+
+    /// Ends the field and reports what to do with what was chosen.
+    ///
+    /// A directory is descended into rather than opened, because there is
+    /// nothing to open: this is the one key that has to mean two things, and
+    /// which it means is decided by what is under the cursor rather than by a
+    /// second key.
+    fn commit_opening(&mut self) -> Option<Request> {
+        {
+            let field = self.mode.opening()?;
+
+            if field.chosen().is_some_and(|entry| entry.directory) {
+                self.take_completion();
+                return None;
+            }
+        }
+
+        let Mode::Opening(field) = std::mem::take(&mut self.mode) else { return None };
+
+        // What was typed, unless something is highlighted -- the list is the
+        // affordance, so what it points at is what enter takes.
+        let path = match field.chosen() {
+            Some(entry) => crate::paths::taken(&field.query, entry),
+            None => crate::paths::expand(&field.query),
+        };
+
+        if path.is_empty() {
+            return None;
+        }
+
+        // A saved configuration replaces what is open rather than joining it,
+        // and the undo stack cannot take that back: its records name objects
+        // that stop existing. So it is asked about, and appending a
+        // configuration is not a thing that could be meant.
+        if crate::paths::is_configuration(&path) && matches!(field.what, Opens::Beside) {
+            if self.state.files.is_empty() {
+                return Some(Request::OpenConfig { path });
+            }
+
+            let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+            self.mode = Mode::Confirming(Confirm {
+                question: format!("{name} replaces everything open — continue?"),
+                then: Request::OpenConfig { path },
+            });
+
+            return None;
+        }
+
+        Some(match field.what {
+            Opens::Beside => Request::AddFiles { paths: vec![path] },
+            Opens::After(to) => Request::AppendFiles { paths: vec![path], to },
+        })
+    }
+
+    /// The file the cursor is on, when it is on one.
+    ///
+    /// The files pane only. A track row belongs to a file too, but "append onto
+    /// the file this track came from" is an inference, and an operation that
+    /// concatenates one file onto another should not be reached by inference.
+    pub fn file_under_cursor(&self) -> Option<&crate::model::File> {
+        match self.focus == Focus::Files {
+            true => self.state.files.get(self.files.cursor()),
+            false => None,
+        }
+    }
+
     /// Whether the track under the cursor is one this can act on.
     ///
     /// Audio only, and that is not a restriction imposed here: the sidecar
@@ -2292,6 +2595,155 @@ impl App {
     /// The ids an edit applies to. One track for now; multi-select is not built.
     pub fn selected(&self) -> Vec<String> {
         self.current_track().map(|track| vec![track.id.clone()]).into_iter().flatten().collect()
+    }
+}
+
+#[cfg(test)]
+mod opening {
+    use super::*;
+    use crossterm::event::KeyCode;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("mtx-open-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a scratch directory");
+        path
+    }
+
+    fn typed(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.key_in_opening(KeyCode::Char(character));
+        }
+    }
+
+    #[test]
+    fn a_second_slash_starts_the_path_again() {
+        // The field opens prefilled with the directory of the last file, so
+        // without this an absolute path cannot be typed at all: `/var/x` after
+        // `/media/incoming/` becomes `/media/incoming//var/x`. The tests found
+        // it before anyone had to.
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+
+        let prefilled = app.opening().expect("the field").query().to_owned();
+        assert!(!prefilled.is_empty(), "the field should start where the last file lives");
+
+        typed(&mut app, "/etc");
+        assert_eq!(app.opening().expect("the field").query(), "/etc", "the prefill was not shaken off");
+
+        // And the same for home, which is the other way a path is written from
+        // its start.
+        app.act(Action::Open);
+        typed(&mut app, "~");
+        assert_eq!(app.opening().expect("the field").query(), "~");
+    }
+
+    #[test]
+    fn appending_is_offered_only_where_there_is_something_to_append_to() {
+        // The whole of how the two acts are told apart, and the reason it is
+        // not a rule anyone has to be taught. Adding puts a file beside the
+        // others; appending concatenates it onto one, so it needs a target --
+        // and a key that is dark wherever a target does not exist cannot be
+        // aimed at nothing.
+        let mut app = App::new(crate::preview::sample_state());
+
+        app.look_at(Focus::Tracks);
+        assert_eq!(app.effect_of(Action::Append), Effect::Nothing, "a track is not something to append onto");
+        assert_ne!(app.effect_of(Action::Open), Effect::Nothing, "but opening is always available");
+
+        app.look_at(Focus::Files);
+        assert_ne!(app.effect_of(Action::Append), Effect::Nothing, "a file is");
+    }
+
+    #[test]
+    fn the_two_acts_produce_different_requests() {
+        let at = scratch("acts");
+        std::fs::write(at.join("part2.mkv"), b"").expect("a file");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.look_at(Focus::Files);
+
+        // Beside.
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/part2", at.display()));
+
+        let beside = app.key_in_opening(KeyCode::Enter);
+        assert!(
+            matches!(&beside, Some(Request::AddFiles { paths }) if paths[0].ends_with("part2.mkv")),
+            "opening did not add: {beside:?}"
+        );
+
+        // Onto.
+        let onto = app.state.files[app.files.cursor()].id.clone();
+        app.act(Action::Append);
+        typed(&mut app, &format!("{}/part2", at.display()));
+
+        let appended = app.key_in_opening(KeyCode::Enter);
+        assert!(
+            matches!(&appended, Some(Request::AppendFiles { to, .. }) if *to == onto),
+            "appending did not name its target: {appended:?}"
+        );
+    }
+
+    #[test]
+    fn a_directory_is_walked_into_rather_than_opened() {
+        // One key that has to mean two things, decided by what is under the
+        // cursor rather than by a second key. Opening a directory is not a
+        // thing that could be meant.
+        let at = scratch("descend");
+        std::fs::create_dir_all(at.join("season-1")).expect("a directory");
+        std::fs::write(at.join("season-1/ep1.mkv"), b"").expect("a file");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/sea", at.display()));
+
+        assert_eq!(app.key_in_opening(KeyCode::Enter), None, "a directory was opened as a file");
+
+        let field = app.opening().expect("the field is still open");
+        assert!(field.query().ends_with('/'), "the field did not descend: {}", field.query());
+        assert_eq!(field.matches().len(), 1, "it did not list what is inside");
+    }
+
+    #[test]
+    fn a_configuration_asks_before_it_replaces_everything() {
+        // `merge.open` discards the configuration *and* the undo stack -- those
+        // records name objects that stop existing when it is rebuilt -- so it
+        // is the one open that cannot be taken back.
+        let at = scratch("config");
+        std::fs::write(at.join("job.mtxcfg"), b"{}").expect("a file");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/job", at.display()));
+
+        assert_eq!(app.key_in_opening(KeyCode::Enter), None, "it replaced without asking");
+        let question = app.mode().confirming().expect("a confirmation").question().to_owned();
+        assert!(question.contains("job.mtxcfg"), "the question does not name it: {question}");
+
+        assert!(
+            matches!(app.answer(true), Some(Request::OpenConfig { .. })),
+            "answering yes did not open it"
+        );
+    }
+
+    #[test]
+    fn closing_reaches_the_file_and_only_from_the_files_pane() {
+        let mut app = App::new(crate::preview::sample_state());
+
+        app.look_at(Focus::Tracks);
+        assert!(
+            !matches!(app.effect_of(Action::ClearCell), Effect::Ask(Request::RemoveFiles { .. })),
+            "ctrl+u in the table closed a file"
+        );
+
+        app.look_at(Focus::Files);
+        let file = app.state.files[app.files.cursor()].id.clone();
+        assert_eq!(
+            app.effect_of(Action::ClearCell),
+            Effect::Ask(Request::RemoveFiles { files: vec![file] }),
+            "ctrl+u in the files pane did not close the file"
+        );
     }
 }
 

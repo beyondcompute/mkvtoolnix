@@ -851,6 +851,15 @@ fn interactive(
                 // does, and for the same reason: it is a form over the panes,
                 // and a key that reached the table underneath would act on a
                 // row you cannot see.
+                // The path field owns the keyboard, as every box here does.
+                if application.opening().is_some() {
+                    if let Some(request) = application.key_in_opening(key.code) {
+                        apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
+                    }
+
+                    continue;
+                }
+
                 if application.encoding().is_some() {
                     if let Some(request) = application.key_in_encode(key.code) {
                         apply(&mut client, &mut encoder, &mut application, request, &mut reordering);

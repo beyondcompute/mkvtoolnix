@@ -31,6 +31,26 @@ pub enum Request {
     ProbeSource {
         track: String,
     },
+    /// Files joining the configuration, muxed beside what is already there.
+    AddFiles {
+        paths: Vec<String>,
+    },
+    /// A file concatenated onto another: part two of a film, one track
+    /// continuing into another. mkvmerge means something different by this than
+    /// by adding, so it is a different request and a different key.
+    AppendFiles {
+        paths: Vec<String>,
+        to: String,
+    },
+    /// A saved configuration, which replaces the one open rather than joining
+    /// it. Confirmed before it is sent, because it discards work and the undo
+    /// stack cannot take it back -- the records name objects that stop existing.
+    OpenConfig {
+        path: String,
+    },
+    RemoveFiles {
+        files: Vec<String>,
+    },
     /// Re-encode a track, through the encoder sidecar rather than the core.
     /// mkvmerge cannot transcode by design, so this is the one request in the
     /// program that does not go to `mkvtoolnix-core` at all.

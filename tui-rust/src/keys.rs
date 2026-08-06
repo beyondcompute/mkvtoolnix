@@ -121,7 +121,18 @@ pub fn default_keymap() -> Vec<Binding> {
 
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
         plain(KeyCode::Enter, Action::Edit, Some("enter")),
-        plain(KeyCode::Char('o'), Action::EditDestination, Some("o")),
+        // `o` is open, as every editor has it. The output moved to `d` for
+        // destination: it is where the result is written, and "open" is the
+        // more frequent act by far.
+        plain(KeyCode::Char('o'), Action::Open, Some("o")),
+        // Beside it, and dark unless the cursor is on a file -- which is the
+        // whole of how the two are told apart. Adding puts a file *next to* the
+        // others; appending concatenates it *onto* one, and that needs a target.
+        // A key that is live only where a target exists cannot be aimed at
+        // nothing, and the box it opens names what it will append to rather
+        // than leaving it to be inferred.
+        plain(KeyCode::Char('a'), Action::Append, Some("a")),
+        plain(KeyCode::Char('d'), Action::EditDestination, Some("d")),
         plain(KeyCode::Char('m'), Action::Mux, Some("m")),
         // Beside it, because it is the other thing that runs a process and
         // writes a file. Dark on every row but an audio one, and dark
@@ -131,6 +142,12 @@ pub fn default_keymap() -> Vec<Binding> {
         // obvious choice and cannot be relied on: Terminal.app sends the same
         // byte for it as for plain backspace, so the two are indistinguishable
         // by the time they reach us.
+        // One key, and in the files pane it closes the file instead. Not a
+        // second meaning bolted on: ctrl+u means "get rid of what is here", and
+        // in a pane of files what is here is a file. The two can never both
+        // apply -- a file row has no cell -- so the action delegates rather
+        // than the keymap branching, which is how `space` already reaches the
+        // keep-or-drop-all tick.
         with(KeyModifiers::CONTROL, KeyCode::Char('u'), Action::ClearCell, Some("ctrl+u")),
         plain(KeyCode::Char('q'), Action::Quit, Some("q")),
         // The same, through a modifier, so that quitting survives a cell that is

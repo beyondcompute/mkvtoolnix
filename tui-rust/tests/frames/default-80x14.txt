@@ -11,4 +11,4 @@
 │Type       ▣ video                                                            ║
 └─────────────────────────────────────⌄⌄⌄⌄─────────────────────────────────────┘
  arrows move  tab cycle  shift+K/J reorder  i/t/p pane  u undo  U redo
- space copy  enter edit  o output  q quit       → /media/archive/Show.S01E01.mkv
+ space copy  enter edit  o open  q quit         → /media/archive/Show.S01E01.mkv

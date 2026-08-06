@@ -165,6 +165,26 @@ pub fn apply(
             Ok(None)
         }
 
+        // Beside what is already open: more tracks to choose from, muxed in
+        // parallel. The reply is the whole state, so nothing here works out
+        // where the new tracks went.
+        Request::AddFiles { paths } => client.call("merge.addFiles", json!({ "paths": paths })).map(Some),
+
+        // Concatenated onto another file, which is a different thing entirely:
+        // one track continuing into another rather than a second beside it.
+        // mkvmerge distinguishes them, so this does too, and the two have
+        // separate keys rather than one key that guesses.
+        Request::AppendFiles { paths, to } => {
+            client.call("merge.appendFiles", json!({ "paths": paths, "to": to })).map(Some)
+        }
+
+        // Replaces everything, and takes the undo stack with it: those records
+        // name objects that stop existing when the configuration is rebuilt.
+        // Which is why the front-end asks first.
+        Request::OpenConfig { path } => client.call("merge.open", json!({ "path": path })).map(Some),
+
+        Request::RemoveFiles { files } => client.call("merge.removeFiles", json!({ "files": files })).map(Some),
+
         Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
         Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
 
