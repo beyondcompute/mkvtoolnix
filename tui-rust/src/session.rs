@@ -330,6 +330,17 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
 
     application.encoded(made, job.track.clone());
 
+    // Its size is usually the reason for doing this at all, and the produced
+    // file cannot state it: ffmpeg writes no statistics tags, and the ones it
+    // would have copied from the source are stripped precisely because they
+    // describe the source. So the only way to know is to read the file, which
+    // is what `merge.measure` does -- and it was never asked, so the new track
+    // showed no size at all.
+    //
+    // The answer arrives as a `merge.measured` notification, which the drain
+    // already turns into a refetch.
+    let _ = client.call("merge.measure", json!({}));
+
     "re-encoded — the new track is in place, the original unticked".to_owned()
 }
 
