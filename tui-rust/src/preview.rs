@@ -359,7 +359,7 @@ pub fn sample_state() -> State {
           "tracks": [
             {"id":"t0","type":"video","codec":"AVC/H.264/MPEG-4p10","language":"und","name":"","copy":true,"enabled":true,"default":true,"forced":false,"appended":false,"file":"f0",
              "properties":{"pixel_dimensions":"1920x1080"}},
-            {"id":"t1","type":"video","codec":"AVC/H.264/MPEG-4p10","language":"und","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":true,"appendedTo":"t0",
+            {"id":"t1","type":"video","codec":"AVC/H.264/MPEG-4p10","language":"und","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":true,"appendedTo":"t0","file":"f1",
              "properties":{"pixel_dimensions":"1920x1080"}},
             {"id":"t2","type":"audio","codec":"AC-3","language":"en","name":"Surround","copy":true,"enabled":true,"default":true,"forced":false,"appended":false,"file":"f0",
              "properties":{"audio_channels":6,"audio_sampling_frequency":48000,
@@ -368,7 +368,7 @@ pub fn sample_state() -> State {
                            "tag__statistics_writing_app":"mkvmerge v98.0"}},
             {"id":"t3","type":"audio","codec":"AC-3","language":"en","name":"Stereo","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,
              "properties":{"audio_channels":2,"audio_sampling_frequency":44100,"tag_number_of_bytes":"100663296"}},
-            {"id":"t4","type":"audio","codec":"AC-3","language":"en","name":"Director's commentary","copy":false,"enabled":true,"default":false,"forced":false,"appended":false,
+            {"id":"t4","type":"audio","codec":"AC-3","language":"en","name":"Director's commentary","copy":false,"enabled":true,"default":false,"forced":false,"appended":false,"file":"f2",
              "properties":{"audio_channels":2,"audio_sampling_frequency":48000}},
             {"id":"t5","type":"subtitles","codec":"SubRip/SRT","language":"en","name":"","copy":true,"enabled":true,"default":false,"forced":false,"appended":false,"properties":{}},
             {"id":"t6","type":"subtitles","codec":"SubRip/SRT","language":"de","name":"Forced","copy":true,"enabled":false,"default":false,"forced":true,"appended":false,"properties":{}},
@@ -1181,6 +1181,42 @@ mod tests {
         }
 
         assert!(seen > 200, "only {seen} scrollbars were drawn -- this stopped covering anything");
+    }
+
+    #[test]
+    fn a_row_says_which_file_it_came_from_beside_its_type() {
+        // The relation, told on every row at once rather than on the row the
+        // cursor happens to be on. It replaced a mark in the files pane -- a
+        // pointer in its gutter and the name in the accent, then the name in bold
+        // -- which was one fact told loudly on a pane you are not working in, and
+        // told differently as the cursor moved.
+        let state = sample_state();
+        let layout = Layout::default();
+        let text = characters(&render_scrolled(&state, &layout, 130, 30, 0, 0));
+
+        // The appended part's video comes from the second file and the
+        // commentary from the third, and the mark sits immediately right of the
+        // type glyph -- in the blank the table already had there, so it costs no
+        // column and moves nothing.
+        let after_the_glyph = |needle: &str, glyph: char| -> Option<char> {
+            let line = text.iter().find(|line| line.contains(needle))?;
+            let at = line.chars().position(|character| character == glyph)?;
+
+            line.chars().nth(at + 1)
+        };
+
+        assert_eq!(after_the_glyph("\u{21b3}video", '\u{25a3}'), Some('\u{b2}'), "the appended part is the second file");
+        assert_eq!(after_the_glyph("Director", '\u{266a}'), Some('\u{b3}'), "the commentary is the third");
+
+        // And a row from the first file leaves that blank alone, which is what
+        // keeps the ordinary case -- one file, or every row from the top one --
+        // free of marks entirely.
+        let first = text
+            .iter()
+            .find(|line| line.contains("1920x1080") && !line.contains('\u{21b3}'))
+            .expect("the first file's video row");
+        let at = first.chars().position(|character| character == '\u{25a3}').expect("its glyph");
+        assert_eq!(first.chars().nth(at + 1), Some(' '), "the first file was marked: {first}");
     }
 
     #[test]

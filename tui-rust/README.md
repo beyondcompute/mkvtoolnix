@@ -91,10 +91,10 @@ a slab. A terminal-defined or remappable colour cannot silently skip the test.
 ## Reading the table
 
 ```
- cp    type     codec        def frc lang detail       tags name
-⋮ ✓  ♪ audio    AC-3          D┃  ┃ en  5.1 48k         2  Surround
-⋮ ✓  ♪   ↳audio AC-3           ┃  ┃ en  stereo             Commentary
-  ✓  § chapters                          34 entries
+ cp   type     codec        def frc lang detail       tags name
+⋮ ✓ ♪ audio    AC-3          D┃  ┃ en  5.1 48k         2  Surround
+⋮ ✓ ♪²  ↳audio AC-3           ┃  ┃ en  stereo             Commentary
+  ✓ § chapters                          34 entries
 ```
 
 | | |
@@ -105,6 +105,7 @@ a slab. A terminal-defined or remappable colour cannot silently skip the test.
 | `┃` | the seam between two cells the cursor can stop on |
 | `↳` | appended to the track above rather than muxed beside it |
 | grey cell | you can act on it -- the lane says which cells take a keystroke |
+| `²` after the type glyph | the row came from the second file, `³` the third, `⁺` the tenth or later |
 | `▸` before a file name | the row under the cursor came from this file; shown only when there is more than one |
 | `≠` beside a file name | the file on disk is no longer the one that was identified |
 | `▲` beside a file name | part of the file is missing: truncated, or still arriving |
@@ -129,14 +130,23 @@ any width** -- it is on for essentially every track, and the properties pane
 shows it for the track under the cursor. It is still editable through
 `merge.setTrack`, and would be the first column dropped if it ever got one.
 
-**The files pane marks where the row under the cursor came from.** A tags row is
-the case that wanted it — it names the *track* it is for, and its file only as
-much of the name as the column holds — but it is one rule for every row, and a
-stream row needs it more: nothing on a track's row says where it came from. The
-mark has a lane of its own at the left of the pane, like the tracks table's grip,
-so no name moves when it appears; it is shown only when there is more than one
-file, since with one the answer is already on screen. Where it meets the file
-cursor's own band, the band keeps the name and the mark keeps its glyph.
+**Which file a row came from is said twice, in two registers.** On the row itself,
+a superscript beside the type glyph — `²` for the second file, `³` for the third —
+which is static, costs no column (it sits in a blank the table already had) and
+says it about every row at once. Nothing marks the first file, so the ordinary case
+of one file carries no marks at all.
+
+The tenth file and beyond share `⁺`. Two digits would not fit the blank, a
+truncated number would be a wrong number, and widening every row for the
+twenty-part recording would charge the file that has two; the properties pane names
+the file exactly, one keypress away.
+
+**And the files pane points at the one the cursor's row came from**, with `▸` in a
+lane of its own at the left, so no name moves when it appears. That one follows the
+cursor, which is what makes the pair work: the superscripts are the map, and the
+pointer is where you are on it. Both appear only when there is more than one file.
+Where the pointer meets the file cursor's own band, the band keeps the name and the
+pointer keeps its glyph.
 
 **Per-track sizes come from the file's statistics tags**, which mkvmerge writes
 into everything it produces. A file carrying none shows nothing rather than

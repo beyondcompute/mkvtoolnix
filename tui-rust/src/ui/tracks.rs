@@ -296,8 +296,30 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             }
 
             if let Some((next, _)) = shown.get(position + 1) {
-                for _ in 0..crate::layout::gap_between(*column, *next) {
-                    spans.push(Span::styled(" ", row));
+                // Which file the row came from, in the blank the table already
+                // has after the type glyph. It costs no column and moves nothing:
+                // the blank is there either way, and a row from the first file --
+                // every row, in the ordinary case of one file -- leaves it blank.
+                //
+                // Quiet on purpose, and the only thing that says this now. The
+                // files pane used to mark the file the cursor's row came from --
+                // a pointer in its gutter and the name in the accent, then just
+                // the name in bold -- which was one fact told loudly, on a pane
+                // you are not working in, and told differently as the cursor
+                // moved. A mark per row says it about every row at once, costs no
+                // column, and holds still.
+                let mark = (*column == Column::Glyph)
+                    .then(|| view.state.file_number(track).map(crate::model::file_mark))
+                    .flatten()
+                    .filter(|mark| !mark.is_empty());
+
+                match mark {
+                    Some(mark) => spans.push(Span::styled(mark, row.patch(view.theme.secondary_cell(cursor_state)))),
+                    None => {
+                        for _ in 0..crate::layout::gap_between(*column, *next) {
+                            spans.push(Span::styled(" ", row));
+                        }
+                    }
                 }
             }
         }

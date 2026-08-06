@@ -444,6 +444,13 @@ pub fn gap_between(before: Column, after: Column) -> u16 {
         return 0;
     }
 
+    // Nor between the copy tick and the type glyph. The tick's column is centred
+    // and three wide, so it already ends in a blank; a gap on top of that put two
+    // spaces there and left the glyph looking adrift from the row it belongs to.
+    if matches!((before, after), (Column::Copy, Column::Glyph)) {
+        return 0;
+    }
+
     if after.is_centred() && !before.is_editable() {
         0
     } else {

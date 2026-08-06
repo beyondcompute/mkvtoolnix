@@ -316,10 +316,56 @@ impl State {
         }
     }
 
+    /// Which file a row came from, counting from one, when it is not the first.
+    ///
+    /// `None` for the first file and for a row whose file the core did not name,
+    /// which is what keeps the mark off the common case entirely: one file, or
+    /// every row from the file at the top, and the table says nothing.
+    ///
+    /// A position rather than an id, because the mark is read against the files
+    /// pane above it and that pane is a list. It moves when the list is
+    /// reordered, which is correct: it names a place in the list, and the list is
+    /// what it points at.
+    pub fn file_number(&self, track: &Track) -> Option<usize> {
+        let id = track.file.as_deref()?;
+        let at = self.files.iter().position(|file| file.id == id)?;
+
+        (at > 0).then_some(at + 1)
+    }
+
     /// The file a track came from.
     pub fn source_of(&self, track: &Track) -> Option<&File> {
         let id = track.file.as_deref()?;
         self.files.iter().find(|file| file.id == id)
+    }
+}
+
+/// Which file a row came from, as one character beside its type glyph.
+///
+/// Superscript digits rather than ordinary ones: an ordinary `2` in a table of
+/// counts, channels and sample rates reads as data, and this is a reference --
+/// small, high, and shaped like the footnote it is.
+///
+/// One cell, because it goes in the blank the table already has between the glyph
+/// and the type word, so it costs no column and moves nothing. That is also why
+/// the tenth file and beyond share `⁺`: two digits would not fit, and the
+/// alternatives were worse -- a truncated number is a wrong number, and widening
+/// every row for a case that arrives with twenty appended parts is paying for it
+/// on every file that has two. The properties pane names the file exactly, which
+/// is one keypress from the row.
+pub fn file_mark(number: usize) -> &'static str {
+    match number {
+        2 => "\u{b2}",
+        3 => "\u{b3}",
+        4 => "\u{2074}",
+        5 => "\u{2075}",
+        6 => "\u{2076}",
+        7 => "\u{2077}",
+        8 => "\u{2078}",
+        9 => "\u{2079}",
+        // The first file has no mark at all; `file_number` never offers 1.
+        0 | 1 => "",
+        _ => "\u{207a}",
     }
 }
 
@@ -1752,6 +1798,38 @@ mod tests {
             panic!("a tags row with a trackId is about that track");
         };
         assert_eq!(owner.expect("its owner").id, "t0");
+    }
+
+    #[test]
+    fn a_row_from_the_first_file_is_the_row_with_no_mark() {
+        let state: State = serde_json::from_str(
+            r#"{"global":{},"files":[{"id":"f0"},{"id":"f1"},{"id":"f2"}],"tracks":[
+                 {"id":"t0","type":"audio","file":"f0"},
+                 {"id":"t1","type":"audio","file":"f1"},
+                 {"id":"t2","type":"audio","file":"f2"},
+                 {"id":"t3","type":"audio"}]}"#,
+        )
+        .expect("the fixture should parse");
+
+        // Nothing for the first file, which is what keeps the table quiet when
+        // there is one -- and nothing for a row whose file the core did not name.
+        assert_eq!(state.file_number(&state.tracks[0]), None);
+        assert_eq!(state.file_number(&state.tracks[1]), Some(2));
+        assert_eq!(state.file_number(&state.tracks[2]), Some(3));
+        assert_eq!(state.file_number(&state.tracks[3]), None, "a row with no file has nothing to point at");
+
+        // One cell each, because the mark goes in a blank the table already has.
+        for number in 2..=9 {
+            assert_eq!(super::file_mark(number).chars().count(), 1, "{number} is not one character");
+        }
+
+        // And the tenth onwards share one, since two digits would not fit and a
+        // truncated number would be a wrong one. The properties pane names the
+        // file exactly.
+        assert_eq!(file_mark(10), file_mark(37));
+        assert_eq!(file_mark(10).chars().count(), 1);
+        assert_ne!(file_mark(10), file_mark(9));
+        assert!(file_mark(1).is_empty(), "the first file has no mark to draw");
     }
 
     #[test]
