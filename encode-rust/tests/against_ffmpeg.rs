@@ -158,6 +158,25 @@ fn a_source(directory: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// A file whose stream 0 is video and stream 1 audio, for the numbering check.
+///
+/// The shape that makes a mismatched index dangerous: two streams, so an index
+/// off by one lands on something real rather than on nothing.
+fn a_source_with_video(directory: &std::path::Path) -> String {
+    let path = directory.join("both.mkv");
+
+    let made = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(["-f", "lavfi", "-i", "testsrc=size=32x32:rate=5", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"])
+        .args(["-t", "1", "-c:v", "libx264", "-c:a", "flac", "-shortest"])
+        .arg(&path)
+        .status()
+        .expect("ffmpeg should run");
+
+    assert!(made.success(), "the fixture should be made");
+    path.to_string_lossy().into_owned()
+}
+
 fn scratch(name: &str) -> std::path::PathBuf {
     let directory = std::env::temp_dir().join(format!("mtx-encode-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
@@ -547,4 +566,46 @@ fn an_encoded_track_does_not_inherit_the_sources_size() {
 
     assert!(!tags.contains("999999999"), "the original's byte count came across: {tags}");
     assert!(!tags.contains("4000000"), "the original's bitrate came across: {tags}");
+}
+
+#[test]
+fn an_index_that_names_a_video_stream_is_refused() {
+    // The number crosses a seam: the front-end sends mkvmerge's track id and this
+    // side spends it as an ffmpeg stream index. They agree for Matroska, which is
+    // why nothing had noticed; where they do not, the index lands on another
+    // stream. Encoding the video as audio is the half that can be seen from here,
+    // so it is refused with the reason rather than left to fail somewhere in
+    // ffmpeg -- or, worse, to succeed at the wrong thing.
+    let mut sidecar = Sidecar::start();
+    if !have_ffmpeg(&mut sidecar) {
+        eprintln!("skipping: no ffmpeg");
+        return;
+    }
+
+    let directory = scratch("numbering");
+    let source = a_source_with_video(&directory);
+    let output = directory.join("wrong.mka");
+
+    let refused = sidecar.call(
+        "encode.run",
+        json!({ "source": source, "track": 0, "output": output.to_string_lossy() }),
+    );
+
+    assert_eq!(refused["error"]["code"], -32602, "stream 0 is the video: {refused}");
+    assert!(
+        refused["error"]["message"].as_str().is_some_and(|why| why.contains("not audio")),
+        "the message should say what it found: {refused}"
+    );
+    assert!(!output.exists(), "a refused run reserved an output anyway");
+
+    // And the audio stream of the same file is accepted, so the check refuses the
+    // wrong index rather than the fixture.
+    let started = sidecar.call(
+        "encode.run",
+        json!({ "source": source, "track": 1, "output": output.to_string_lossy(), "codec": "libopus", "bitrate": "64k" }),
+    );
+
+    assert!(started["result"]["started"].as_bool().unwrap_or(false), "the audio track should start: {started}");
+
+    let _ = std::fs::remove_dir_all(&directory);
 }

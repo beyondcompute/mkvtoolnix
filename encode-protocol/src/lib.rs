@@ -48,6 +48,12 @@ pub struct SourceOf {
     pub source: String,
     /// Which track of that file. Required: guessing zero here answers about a
     /// different track than the one asked about, and answers confidently.
+    ///
+    /// **An ffmpeg stream index**, and the front-end sends mkvmerge's track id
+    /// for it. Those agree for Matroska -- both enumerate the Tracks element in
+    /// order -- and are not guaranteed to for every container. Written down
+    /// because it is the one number here whose meaning differs between the two
+    /// programs that handle it; see `Run::track` for what is done about it.
     pub track: u64,
 }
 
@@ -57,6 +63,15 @@ pub struct Run {
     pub source: String,
     /// Required, for the reason in the module note: the default was zero, and
     /// zero is a real track.
+    ///
+    /// **An ffmpeg stream index**, spent as `-map 0:{track}`, and the front-end
+    /// sends mkvmerge's track id for it. The sidecar refuses an index that names
+    /// a stream ffmpeg calls anything but audio, which catches the mismatch that
+    /// lands on the video. The one it cannot catch is a mismatch that lands on
+    /// *another audio track*: both ends see an audio stream and nothing on either
+    /// side can tell which one was meant. ffmpeg offers no selector that carries
+    /// identity -- `0:a:1` is positional too -- so this is a residual risk, named
+    /// rather than papered over.
     pub track: u64,
     pub output: String,
     /// Absent means copy, which is the pass-through -- it proves the whole path

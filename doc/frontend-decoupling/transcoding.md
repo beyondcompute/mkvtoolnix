@@ -3,6 +3,32 @@
 Nothing here is built. This records the shape and the hazards, so that if it is
 built it is not designed twice, and if it is not, the reasons are findable.
 
+## The one number that means two things
+
+`encode.run`'s `track` is an **ffmpeg stream index** -- it becomes
+`-map 0:{track}` -- and the front-end sends **mkvmerge's track id** for it. For
+Matroska those agree, because both enumerate the Tracks element in order, and that
+is why this has worked since the first encode. It is not guaranteed for every
+container, and the failure is quiet in the worst case: the index lands on a
+different stream and the wrong track is re-encoded and put in place of the one that
+was chosen.
+
+What is done about it:
+
+* The sidecar asks ffmpeg what that index names before reserving anything, and
+  refuses an index that is not audio -- with the kind in the message, so the
+  reason is the numbering rather than "ffmpeg failed". Covered by
+  `an_index_that_names_a_video_stream_is_refused`, against real ffmpeg.
+* A mismatch that lands on *another audio track* is not detectable from either
+  side. Both see an audio stream; neither can say which was meant. ffmpeg has no
+  selector that carries identity -- `0:a:1` is positional too -- and comparing
+  channel counts is not conclusive, because mkvmerge reports the container's and
+  ffmpeg the decoded stream's, which legitimately differ on DTS-HD MA and TrueHD.
+
+So it is a named residual rather than a solved problem, which is the honest state
+of it. If it ever bites, the fix is a hint in the request -- the codec the
+front-end believes it is asking about -- and a refusal when the stream disagrees.
+
 ## Why it needs anything at all
 
 **mkvmerge cannot transcode, by design.** It is a muxer: it copies streams and

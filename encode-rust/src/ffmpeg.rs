@@ -147,6 +147,14 @@ impl Ffmpeg {
             return found;
         };
 
+        // "Stream #0:1[0x2](jpn): Audio: dts (DTS-HD MA) ..." -- the word after
+        // the colon that follows the stream's own name.
+        found.kind = line
+            .split_once("): ")
+            .or_else(|| line.split_once(": "))
+            .and_then(|(_, rest)| rest.split(':').next())
+            .map(|kind| kind.trim().to_owned());
+
         for field in line.split(',').map(str::trim) {
             if let Some(rate) = field.strip_suffix(" kb/s") {
                 found.bitrate_bps = rate.trim().parse::<u64>().ok().map(|kilo| kilo * 1000);
@@ -430,6 +438,15 @@ pub struct Source {
     pub channels: Option<u16>,
     pub bitrate_bps: Option<u64>,
     pub duration_ms: Option<u64>,
+    /// What ffmpeg called the stream at the index asked about: "Audio", "Video",
+    /// "Subtitle". `None` when there is no stream at that index at all.
+    ///
+    /// Here because the index arrives from a caller that counted differently.
+    /// The front-end sends mkvmerge's track id and this side spends it as an
+    /// ffmpeg stream index; for Matroska the two agree, and for a container
+    /// where they do not, an index that lands on the video is a wrong-track
+    /// encode. Free to notice, so noticed -- see `Running::start`.
+    pub kind: Option<String>,
 }
 
 /// How far into the output ffmpeg is, from one `-progress` line.

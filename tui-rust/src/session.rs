@@ -528,6 +528,11 @@ fn is_noise(line: &str) -> bool {
 /// an earlier result that may already be part of the configuration.
 pub fn encode_job(state: &State, id: &str) -> Option<(String, u64, String)> {
     let track = state.tracks.iter().find(|track| track.id == id)?;
+    // mkvmerge's own number for the track within its file, which the sidecar
+    // spends as an ffmpeg stream index. The two agree for Matroska; where they
+    // would not, the sidecar refuses an index that names a video stream, and a
+    // mismatch landing on another audio track is a risk neither side can see --
+    // it is written down on `encode_protocol::Run::track`.
     let number = track.track_id()?;
     let file = state.files.iter().find(|file| Some(file.id.as_str()) == track.file.as_deref())?;
 

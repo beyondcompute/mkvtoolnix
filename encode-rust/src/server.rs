@@ -273,6 +273,27 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         return Err((-32602, "encode.run needs a source and an output".to_owned()));
     }
 
+    // What that index actually names, asked before anything is reserved or
+    // started.
+    //
+    // The number arrives from a caller that counted differently: the front-end
+    // sends mkvmerge's track id and this side spends it as an ffmpeg stream
+    // index. For Matroska the two agree, which is why this has always worked;
+    // for a container where they do not, the index lands on another stream and
+    // the encode is of the wrong thing. Refused here when that other stream is
+    // not audio, which is the half that can be seen from this side.
+    //
+    // Only when ffmpeg named a kind. No kind means it could not describe the
+    // file, or there is no such stream -- and ffmpeg says both of those better
+    // than a guess from here would ("Stream map '0:9' matches no streams").
+    let about = found.source(std::path::Path::new(source), asked.track);
+    if let Some(kind) = about.kind.as_deref().filter(|kind| !kind.eq_ignore_ascii_case("audio")) {
+        return Err((
+            -32602,
+            format!("track {} of that file is {kind}, not audio -- the numbering does not match", asked.track),
+        ));
+    }
+
     // Reap the previous completed worker before its slot is reused.
     state.reap_finished_worker();
 
@@ -315,7 +336,9 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         // Asked of ffmpeg when the caller does not know, which is the usual
         // case. Without it there is no fraction to report, and reporting
         // nothing was indistinguishable from not running.
-        duration_ms: asked.duration_ms.or_else(|| found.duration_ms(std::path::Path::new(source))),
+        // The caller's, when it has one; otherwise the probe above already asked
+        // -- so this costs no extra run of ffmpeg for having checked the kind.
+        duration_ms: asked.duration_ms.or(about.duration_ms),
     };
 
     let arguments = job.arguments();
