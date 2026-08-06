@@ -37,13 +37,20 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pace {
     since: Instant,
-    /// Whether this run gets an estimate at all. `None` until three seconds
-    /// have passed and the question has been answered.
+    /// Whether this run gets an estimate at all. `None` until the deciding
+    /// moment has passed and the question has been answered.
     worth_it: Option<bool>,
+    /// The estimate as of the last report.
+    ///
+    /// Stored rather than computed on demand, which is what keeps it still
+    /// between reports: read from a live clock it grew while nothing was
+    /// happening, because at a fixed percentage more elapsed time really does
+    /// mean more remaining. The bar would count up and then snap back.
+    estimate: Option<Duration>,
 }
 
 /// How long to watch before deciding.
-const DECIDE_AFTER_MS: u128 = 3_000;
+const DECIDE_AFTER_MS: u128 = 2_500;
 
 /// Past this at the deciding moment, the run is short enough that an estimate
 /// would be a flash. 40% in three seconds is a job of about seven.
@@ -51,7 +58,7 @@ const ALREADY_WELL_ALONG: u8 = 40;
 
 impl Pace {
     pub fn started() -> Self {
-        Self { since: Instant::now(), worth_it: None }
+        Self { since: Instant::now(), worth_it: None, estimate: None }
     }
 
     /// A pace that began some time ago.
@@ -60,7 +67,7 @@ impl Pace {
     /// sleeping for it -- and a test that sleeps is a test that gets deleted.
     #[cfg(test)]
     pub(crate) fn began_ms_ago(ms: u64) -> Self {
-        Self { since: Instant::now() - Duration::from_millis(ms), worth_it: None }
+        Self { since: Instant::now() - Duration::from_millis(ms), worth_it: None, estimate: None }
     }
 
     pub fn elapsed_ms(&self) -> u128 {
@@ -74,23 +81,27 @@ impl Pace {
     /// three seconds, and the reports are the same whatever the terminal is
     /// doing.
     pub fn observe(&mut self, percent: Option<u8>) {
-        if self.worth_it.is_some() || (self.elapsed_ms() < DECIDE_AFTER_MS) {
-            return;
+        if self.worth_it.is_none() && (self.elapsed_ms() >= DECIDE_AFTER_MS) {
+            self.worth_it = Some(percent.unwrap_or(0) < ALREADY_WELL_ALONG);
         }
 
-        self.worth_it = Some(percent.unwrap_or(0) < ALREADY_WELL_ALONG);
+        // Recomputed here and nowhere else, so the number on screen belongs to
+        // the last thing that was reported rather than to the moment it was
+        // drawn.
+        if let Some(percent) = percent {
+            self.estimate = remaining(self.elapsed_ms(), percent);
+        }
     }
 
     /// How much longer, or nothing.
     ///
     /// Nothing when the run was judged too short to bother, when the decision
     /// has not been made yet, or when there is not enough progress to divide by.
-    pub fn remaining(&self, percent: Option<u8>) -> Option<Duration> {
-        if self.worth_it != Some(true) {
-            return None;
+    pub fn remaining(&self) -> Option<Duration> {
+        match self.worth_it {
+            Some(true) => self.estimate,
+            _ => None,
         }
-
-        remaining(self.elapsed_ms(), percent?)
     }
 }
 
@@ -112,21 +123,16 @@ pub fn remaining(elapsed_ms: u128, percent: u8) -> Option<Duration> {
     Some(stepped(left))
 }
 
-/// Rounds so the number ticks rather than wobbles.
-///
-/// The quotient moves by a few seconds between frames as the rate varies, and
-/// an estimate that counts 5:35, 5:38, 5:33 reads as a broken clock rather than
-/// as an estimate. Coarser the further away it is, because nobody wants
-/// second-accuracy on twenty minutes and everybody wants it on twenty seconds.
+/// Rounds a long estimate, so it is not claiming a precision it does not have.
 fn stepped(left: Duration) -> Duration {
     let seconds = left.as_secs();
 
-    let step = match seconds {
-        // Near the end the seconds are the point.
-        0..=59 => 5,
-        60..=599 => 5,
-        _ => 30,
-    };
+    // Barely any, now that the estimate is frozen between reports: what looked
+    // like jitter was the live clock, and the heavy rounding that hid it also
+    // made the number update once every half minute, which reads as stuck.
+    // Seconds are the unit right up to ten minutes; beyond that a countdown in
+    // ten-second steps is still moving every few reports.
+    let step = if seconds < 600 { 1 } else { 10 };
 
     Duration::from_secs(seconds / step * step)
 }
@@ -158,24 +164,38 @@ mod tests {
     }
 
     #[test]
-    fn it_ticks_rather_than_wobbles() {
-        // The rate varies between frames, so the raw quotient does too. An
-        // estimate that counts 5:35, 5:38, 5:33 reads as a broken clock; the
-        // same three samples must land on one number.
-        // Frames, not seconds apart: the bar redraws about eight times a
-        // second, and that is the interval over which the number must hold
-        // still. A full second at 15% genuinely adds six seconds to the
-        // estimate, and hiding *that* would be smoothing away the truth.
-        let samples = [remaining(60_000, 15), remaining(60_120, 15), remaining(60_240, 15)];
-        let written: Vec<String> = samples.into_iter().flatten().map(written).collect();
+    fn the_estimate_belongs_to_the_last_report_not_to_the_clock() {
+        // Read from a live clock it grew while nothing was happening: at a
+        // fixed percentage, more elapsed time genuinely means more remaining.
+        // So the bar counted *upwards* between reports and snapped back when
+        // the next one arrived, which reads as a broken clock -- and was why
+        // rounding to thirty seconds had seemed necessary, which in turn made
+        // it look stuck.
+        let mut pace = Pace::began_ms_ago(4_000);
+        pace.observe(Some(20));
 
-        assert_eq!(written.len(), 3, "the samples should all produce an estimate");
-        assert!(written.windows(2).all(|pair| pair[0] == pair[1]), "the estimate wobbled: {written:?}");
+        let first = pace.remaining().expect("an estimate");
+        std::thread::sleep(Duration::from_millis(30));
 
-        // Coarser further out, finer near the end -- nobody wants seconds on
-        // twenty minutes and everybody wants them on twenty seconds.
-        assert_eq!(stepped(Duration::from_secs(47)), Duration::from_secs(45));
-        assert_eq!(stepped(Duration::from_secs(1_247)), Duration::from_secs(1_230));
+        assert_eq!(pace.remaining(), Some(first), "the estimate moved without a report");
+
+        // And a report is what moves it.
+        pace.observe(Some(40));
+        assert_ne!(pace.remaining(), Some(first), "a report did not move it");
+    }
+
+    #[test]
+    fn it_ticks_in_units_worth_reading() {
+        // Seconds all the way to ten minutes, so a countdown looks like one.
+        // The heavy rounding this replaces was hiding the live clock rather
+        // than any real jitter, and it made the number change once every half
+        // minute -- which reads as stuck.
+        assert_eq!(stepped(Duration::from_secs(47)), Duration::from_secs(47));
+        assert_eq!(stepped(Duration::from_secs(335)), Duration::from_secs(335));
+
+        // Beyond ten minutes, ten-second steps: still moving every few reports,
+        // and not claiming a precision the estimate does not have.
+        assert_eq!(stepped(Duration::from_secs(1_247)), Duration::from_secs(1_240));
     }
 
     #[test]
@@ -211,25 +231,31 @@ mod tests {
         // that appears and vanishes inside that window is a flash rather than
         // information.
         let quick = decided_at(60);
-        assert_eq!(quick.remaining(Some(60)), None, "a fast run was given an estimate");
+        assert_eq!(quick.remaining(), None, "a fast run was given an estimate");
 
         // And it does not change its mind later, however the rate varies. That
         // is the whole reason the decision is latched rather than re-asked: a
         // condition re-evaluated each frame is the flicker this avoids.
-        assert_eq!(quick.remaining(Some(70)), None, "it reconsidered");
-        assert_eq!(quick.remaining(Some(95)), None, "it reconsidered near the end");
+        let mut quick = quick;
+        quick.observe(Some(70));
+        assert_eq!(quick.remaining(), None, "it reconsidered");
+        quick.observe(Some(95));
+        assert_eq!(quick.remaining(), None, "it reconsidered near the end");
     }
 
     #[test]
     fn a_slow_run_gets_one_and_keeps_it() {
-        let slow = decided_at(5);
-        assert!(slow.remaining(Some(5)).is_some(), "a slow run was given no estimate");
-        assert!(slow.remaining(Some(50)).is_some(), "it stopped part-way");
+        let mut slow = decided_at(5);
+        assert!(slow.remaining().is_some(), "a slow run was given no estimate");
+
+        slow.observe(Some(50));
+        assert!(slow.remaining().is_some(), "it stopped part-way");
 
         // Including the very end, which is what "keep showing" means. An
         // estimate that vanishes at 95% is one that disappeared while being
         // read.
-        assert!(slow.remaining(Some(95)).is_some(), "it vanished near the end");
+        slow.observe(Some(95));
+        assert!(slow.remaining().is_some(), "it vanished near the end");
     }
 
     #[test]
@@ -239,8 +265,8 @@ mod tests {
         // Too early to judge: a run that is at 90% after 200ms has not been
         // watched long enough to say anything about.
         fresh.observe(Some(90));
-        assert_eq!(fresh.remaining(Some(90)), None, "it decided before three seconds");
-        assert_eq!(fresh.worth_it, None, "it decided before three seconds");
+        assert_eq!(fresh.remaining(), None, "it decided too early");
+        assert_eq!(fresh.worth_it, None, "it decided too early");
 
         // And once made, later reports do not remake it.
         let mut later = decided_at(5);
@@ -254,7 +280,6 @@ mod tests {
         assert!(pace.elapsed_ms() < 1_000, "a fresh pace has barely elapsed");
         // And says nothing yet, because nothing has been decided: the guard
         // doing its job rather than an accident of the clock.
-        assert_eq!(pace.remaining(Some(50)), None);
-        assert_eq!(pace.remaining(None), None);
+        assert_eq!(pace.remaining(), None);
     }
 }

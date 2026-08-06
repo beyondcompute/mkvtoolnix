@@ -506,7 +506,7 @@ impl Encoding {
     /// How much longer, when there is something honest to say.
     pub fn remaining(self) -> Option<std::time::Duration> {
         match self {
-            Self::Running { percent, pace } => pace.remaining(percent),
+            Self::Running { pace, .. } => pace.remaining(),
             Self::Idle => None,
         }
     }

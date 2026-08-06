@@ -171,7 +171,7 @@ fn progress_row(view: &View, width: u16) -> Line<'static> {
     let percent = view.progress.unwrap_or(0).min(100);
     let label = format!(" muxing {percent:>3}%  ");
 
-    let left = view.mux_pace.and_then(|pace| pace.remaining(view.progress));
+    let left = view.mux_pace.and_then(|pace| pace.remaining());
     let estimate = written_estimate(left);
 
     // The bar gives up the room rather than the estimate being squeezed in
