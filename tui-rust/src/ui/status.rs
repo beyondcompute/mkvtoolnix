@@ -13,6 +13,31 @@ use ratatui::Frame;
 
 use super::{caret_window, display_width, elide_start, View};
 
+/// Which hints are shown, and in which order.
+///
+/// Contextual hints that would do nothing are gone rather than greyed. The two
+/// kinds earn different treatment: a global key is part of the program --
+/// quitting, opening, moving between panes -- so it stays and greys, because
+/// its absence would read as a capability having disappeared. A contextual key
+/// is about the row under the cursor, and on a row it does not apply to there
+/// is nothing to say, so it leaves.
+///
+/// On a chapters row that is the difference between three bright entries and
+/// eleven with eight of them dim, which is a bar that has stopped being read.
+///
+/// Contextual first, then global, so the two are not interleaved: the front of
+/// the bar is what you can do here and the back is what you can always do. Each
+/// group keeps the keymap's order, so `q` stays where it was.
+pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
+    use crate::app::Scope;
+
+    hints
+        .iter()
+        .filter(|hint| (hint.scope == Scope::Contextual) && hint.available)
+        .chain(hints.iter().filter(|hint| hint.scope == Scope::Global))
+        .collect()
+}
+
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let rows = area.height.max(1) as usize;
     let width = area.width as usize;
@@ -54,10 +79,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let mut row: Vec<Span> = vec![Span::raw(" ")];
     let mut used = 1usize;
 
-    let count = view.hints.len();
-    let quit_cost = view.hints.last().map(|(hint, label, _)| hint.chars().count() + label.chars().count() + 3).unwrap_or(0);
+    let shown = arranged(&view.hints);
 
-    for (index, (hint, label, available)) in view.hints.iter().enumerate() {
+    let count = shown.len();
+    let quit_cost =
+        shown.last().map(|hint| hint.key.chars().count() + hint.label.chars().count() + 3).unwrap_or(0);
+
+    for (index, entry) in shown.iter().enumerate() {
+        let (hint, label, available) = (&entry.key, entry.label, entry.available);
         let is_last = index + 1 == count;
         let cost = hint.chars().count() + label.chars().count() + 3;
         let last_row = lines.len() + 1 >= for_hints;
@@ -73,7 +102,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             continue;
         }
 
-        let (key_style, label_style) = if *available {
+        let (key_style, label_style) = if available {
             (view.theme.heading(), view.theme.normal())
         } else {
             // Dimmed, not hidden: the key still exists, it just would not do
@@ -237,4 +266,61 @@ fn destination_row(view: &View, width: u16) -> Line<'static> {
         Span::styled(after, Style::default().fg(view.theme.destination)),
         Span::styled(padding, Style::default().fg(view.theme.destination)),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Scope;
+    use crate::ui::Hint;
+
+    fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
+        Hint { key, label: "does", available, scope }
+    }
+
+    #[test]
+    fn a_contextual_hint_leaves_and_a_global_one_greys() {
+        let hints = vec![
+            hint("space", Scope::Contextual, false),
+            hint("enter", Scope::Contextual, true),
+            hint("u", Scope::Global, false),
+            hint("q", Scope::Global, true),
+        ];
+
+        let shown: Vec<&str> = arranged(&hints).iter().map(|hint| hint.key).collect();
+
+        assert_eq!(shown, vec!["enter", "u", "q"], "the wrong ones survived");
+        assert!(!shown.contains(&"space"), "an unavailable contextual hint stayed");
+        assert!(shown.contains(&"u"), "an unavailable global hint left");
+    }
+
+    #[test]
+    fn the_two_kinds_are_not_interleaved() {
+        // The keymap orders them by binding, which puts contextual and global
+        // keys next to each other. The bar's front is what you can do here; a
+        // list alternating between the two says neither.
+        let hints = vec![
+            hint("g1", Scope::Global, true),
+            hint("c1", Scope::Contextual, true),
+            hint("g2", Scope::Global, true),
+            hint("c2", Scope::Contextual, true),
+        ];
+
+        let shown: Vec<&str> = arranged(&hints).iter().map(|hint| hint.key).collect();
+        assert_eq!(shown, vec!["c1", "c2", "g1", "g2"]);
+    }
+
+    #[test]
+    fn a_row_with_nothing_to_offer_shows_only_the_program() {
+        // A chapters row: no copy, no name, no language, nothing to encode. The
+        // bar should be short rather than mostly grey.
+        let hints = vec![
+            hint("space", Scope::Contextual, false),
+            hint("enter", Scope::Contextual, false),
+            hint("e", Scope::Contextual, false),
+            hint("q", Scope::Global, true),
+        ];
+
+        assert_eq!(arranged(&hints).len(), 1, "the dead keys are still there");
+    }
 }

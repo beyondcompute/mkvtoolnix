@@ -14,5 +14,5 @@
 ⋮ ✓  ¶ subs     SubRip/SRT      ┃ F┃ de                  Forced
   ✓  § chapters                          12 entries
   ✓     type   for track         qty values
- arrows move  tab cycle  shift+K/J reorder  i/t/p pane  u undo  U redo  space copy  enter edit
- o open  a append  d output  m mux  e encode  q quit                → /media/archive/Show.S01E01.mkv
+ shift+K/J reorder  space copy  enter edit  a append  e encode  ctrl+u clear  arrows move
+ tab cycle  i/t/p pane  u undo  U redo  o open  d output  q quit    → /media/archive/Show.S01E01.mkv

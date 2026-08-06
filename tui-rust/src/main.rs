@@ -729,11 +729,16 @@ fn interactive(
         // A hint is live when *any* action it labels is: "reorder" should not
         // grey out at the top of the list, where up is impossible but down is
         // not.
-        let hints: Vec<(&'static str, &'static str, bool)> = keys::hints(&keymap)
+        let hints: Vec<ui::Hint> = keys::hints(&keymap)
             .into_iter()
             .map(|(hint, actions)| {
                 let (label, available) = hint_state(&application, &keymap, hint, &actions);
-                (hint, label, available)
+                // A hint's scope is its actions'. They agree by construction --
+                // a hint groups an action with its counterpart, and a direction
+                // does not change what a key is about.
+                let scope = actions.first().map(|action| action.scope()).unwrap_or(app::Scope::Global);
+
+                ui::Hint { key: hint, label, available, scope }
             })
             .collect();
 

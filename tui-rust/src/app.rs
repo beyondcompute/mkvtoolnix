@@ -164,7 +164,58 @@ pub enum Action {
     Quit,
 }
 
+/// Whether a hint is about the program or about what is under the cursor.
+///
+/// Two kinds, and they earn different treatment in the bar. A global key is
+/// always part of the program -- quitting, opening, moving between panes -- so
+/// it stays on screen and greys when it would do nothing: its absence would
+/// read as the program having lost a capability. A contextual key is about the
+/// row you are on, and there is nothing to say about it when you are somewhere
+/// else, so it leaves rather than sitting there greyed.
+///
+/// The distinction is what stops the bar being a wall of grey: on a chapters row
+/// most of the editing keys mean nothing, and eight dim entries say less than
+/// three bright ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Global,
+    Contextual,
+}
+
 impl Action {
+    /// Whether this is a key the program always has, or one about what is under
+    /// the cursor.
+    pub fn scope(self) -> Scope {
+        match self {
+            // The program: navigation, and the things you can always do to the
+            // configuration as a whole.
+            Self::MoveCursor(_)
+            | Self::CyclePane(_)
+            | Self::CrossPane(_)
+            | Self::Focus(_)
+            | Self::Point(..)
+            | Self::Wheel(..)
+            | Self::Undo
+            | Self::Redo
+            | Self::Open
+            | Self::EditDestination
+            | Self::Mux
+            | Self::Quit => Scope::Global,
+
+            // The row: what can be done to whatever the cursor is on. Every one
+            // of these is dark on some rows and bright on others, which is the
+            // definition of the kind.
+            Self::ToggleCopy
+            | Self::ToggleAllTags
+            | Self::ReorderTrack(_)
+            | Self::ClearCell
+            | Self::Edit
+            | Self::Encode
+            | Self::Append
+            | Self::CloseFile => Scope::Contextual,
+        }
+    }
+
     /// What the hint bar calls it. Directional actions share a label, which is
     /// what makes one hint able to cover both.
     pub fn label(self) -> &'static str {

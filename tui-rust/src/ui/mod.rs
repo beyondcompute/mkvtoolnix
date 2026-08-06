@@ -27,6 +27,19 @@ pub mod files;
 pub mod status;
 pub mod tracks;
 
+/// One entry in the hint bar.
+///
+/// A struct rather than a tuple because it grew a fourth field, and
+/// `(&str, &str, bool, Scope)` is four things nobody can read at the call site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hint {
+    pub key: &'static str,
+    pub label: &'static str,
+    /// Whether pressing it right now would do anything.
+    pub available: bool,
+    pub scope: crate::app::Scope,
+}
+
 /// Everything the renderer needs. Grouped into one struct so adding an input
 /// does not mean changing the signature of every pane.
 pub struct View<'a> {
@@ -78,10 +91,10 @@ pub struct View<'a> {
     pub selected: Vec<String>,
     /// A transient message for the status bar.
     pub message: Option<String>,
-    /// Key hints as (key, what it does, whether it would work now). Passed in
-    /// rather than derived here, because availability depends on application
+    /// Key hints. Passed in rather than derived here, because availability
+    /// depends on application
     /// state and the renderer is not allowed to reach for it.
-    pub hints: Vec<(&'static str, &'static str, bool)>,
+    pub hints: Vec<Hint>,
 }
 
 pub fn render(frame: &mut Frame, view: &View) {

@@ -234,9 +234,20 @@ fn render_view_full(
         // already drifted -- it still advertised alt+arrow for reordering after
         // the primary binding became J/K -- and a preview that shows keys the
         // application does not have is worse than no preview.
+        //
+        // Every one marked available, which is deliberate: contextual hints are
+        // hidden when they would do nothing, so a golden frame that computed
+        // availability would show a different-width bar for every cursor
+        // position. This shows the widest bar that can occur, which is what a
+        // layout golden is for.
         hints: crate::keys::hints(&crate::keys::default_keymap())
             .into_iter()
-            .map(|(hint, actions)| (hint, actions[0].label(), true))
+            .map(|(hint, actions)| ui::Hint {
+                key: hint,
+                label: actions[0].label(),
+                available: true,
+                scope: actions[0].scope(),
+            })
             .collect(),
     };
 
