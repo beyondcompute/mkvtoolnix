@@ -14,7 +14,7 @@
 │⋮ ✓ ¶ subs     SubRip/SRT      ┃  ┃ en                             ║│                             │
 │⋮ ✓ ¶ subs     SubRip/SRT      ┃ F┃ de                  Forced     ║│                             │
 │  ✓ § chapters                          12 entries                 ││                             │
-│  ✓     type   for track         qty values                        ││                             │
+│  ✓   type   for track         qty values                          ││                             │
 └───────────────────────────────⌄⌄⌄⌄────────────────────────────────┘└─────────────────────────────┘
  arrows move  tab cycle  i/t/p pane  u undo  U redo  o open  d output  m mux  q quit
  shift+K/J reorder  space copy  enter edit                  → /media/archive/Show.S01E01.mkv  ≥480MB

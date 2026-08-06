@@ -2109,6 +2109,57 @@ mod tests {
     }
 
     #[test]
+    fn the_tags_table_stands_in_the_same_columns_as_the_table_above() {
+        // Two renderers, one geometry. The tags table used to step a fixed number of
+        // spaces past its tick, on a comment explaining what the table above spends
+        // before its glyph -- so the moment a gap up there was removed, every column
+        // down here sat two places right of the one it belongs under, superscript
+        // included. Nothing noticed, because the only alignment under test was the
+        // tick's.
+        //
+        // Asked of `starts_of`, which is where that arithmetic lives, so this cannot
+        // drift with it: if the columns move, both tables and this test move together.
+        let state = sample_state();
+        let layout = Layout { tags: crate::layout::TagsTreatment::Stacked, ..Layout::default() };
+        let buffer = render_to_buffer(&state, &layout, 130, 30);
+        let text = characters(&buffer);
+
+        let body = crate::ui::inner(&layout, layout.split(buffer.area).tracks);
+        let shown = layout.fitted(&state).columns_for(body.width);
+        let starts = crate::layout::starts_of(&shown);
+        let at = |wanted: crate::layout::Column| {
+            body.x as usize + starts[shown.iter().position(|(column, _)| *column == wanted).expect("the column")] as usize
+        };
+
+        let row = |needle: &str| text.iter().find(|line| line.contains(needle)).expect("a row").clone();
+        let column_of_char = |line: &str, wanted: char| line.chars().position(|character| character == wanted);
+
+        // The type glyph, in the glyph column.
+        let tags = row("\u{2317}");
+        assert_eq!(
+            column_of_char(&tags, '\u{2317}'),
+            Some(at(crate::layout::Column::Glyph)),
+            "the tags glyph is not in the glyph column:\n{tags}"
+        );
+
+        // The word after it, in the type column -- one place further right than the
+        // glyph, because the blank between them is where the file mark goes.
+        let kind = at(crate::layout::Column::Kind);
+        assert!(
+            tags.chars().skip(kind).collect::<String>().starts_with("global")
+                || tags.chars().skip(kind).collect::<String>().starts_with("tags"),
+            "the tags row's type word does not start in the type column:\n{tags}"
+        );
+
+        // And its captions over the same column as the table's own.
+        let captions = row("for track");
+        assert!(
+            captions.chars().skip(kind).collect::<String>().starts_with("type"),
+            "the tags captions do not stand over the type column:\n{captions}"
+        );
+    }
+
+    #[test]
     fn the_tags_table_tints_its_tick_like_the_table_above() {
         // The tags table has one editable thing per row -- whether those tags go
         // into the output -- and it is the same control as the copy tick above

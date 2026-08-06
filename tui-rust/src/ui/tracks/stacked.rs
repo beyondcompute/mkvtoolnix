@@ -48,6 +48,21 @@ fn tick_at(view: &View, width: u16) -> usize {
     super::centre_of(&view.layout.columns_for(width), crate::layout::Column::Copy).unwrap_or(TICK_FALLBACK)
 }
 
+/// Which column the type glyph stands in, from the same arithmetic the table uses.
+///
+/// Asked rather than counted. This row used to step two spaces past the tick, on a
+/// comment explaining that the track table spends six columns before its glyph --
+/// and the moment the gap between the copy cell and the glyph was taken out, every
+/// column of this table sat two places right of the one above it, superscript
+/// included. `starts_of` is where that arithmetic lives; there is no reason for a
+/// second copy of it here.
+fn glyph_at(view: &View, width: u16) -> usize {
+    let columns = view.layout.columns_for(width);
+    let index = columns.iter().position(|(column, _)| *column == crate::layout::Column::Glyph);
+
+    index.map(|index| crate::layout::starts_of(&columns)[index] as usize).unwrap_or(TICK_FALLBACK + 2)
+}
+
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Tracks;
     let body = inner(view.layout, area);
@@ -187,13 +202,29 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
         _ => "–",
     };
 
-    // Built from the same widths tags_line uses, so the captions stand over
-    // their own columns. Two places computing one layout is how a caption ends
-    // up describing the column beside it.
-    let _ = view;
+    // Built from the same widths tags_line uses, so the captions stand over their
+    // own columns. Two places computing one layout is how a caption ends up
+    // describing the column beside it -- and the tick and the glyph are asked for
+    // rather than counted, for the same reason the row asks: a gap taken out of the
+    // table above moved every column of this one and nothing here noticed.
     let about = fit("for track", ABOUT_WIDTH);
     let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + FIXED);
-    format!("{}{all}   {}{}{}{:>3} {}", " ".repeat(tick_at(view, width)), fit("", 2), fit("type", KIND_WIDTH), about, "qty", fit("values", rest))
+
+    // The glyph's own column stays blank here: `⌗` is what a row carries there and
+    // a caption over it would be labelling a symbol. The type word starts one to
+    // its right, where a row's does, because the blank between them is the file
+    // mark's.
+    let before_the_kind = (glyph_at(view, width) + 2).saturating_sub(tick_at(view, width) + 1);
+
+    format!(
+        "{}{all}{}{}{}{:>3} {}",
+        " ".repeat(tick_at(view, width)),
+        " ".repeat(before_the_kind),
+        fit("type", KIND_WIDTH),
+        about,
+        "qty",
+        fit("values", rest)
+    )
 }
 
 /// One tags row: the track it belongs to, how many it carries, and what they
@@ -269,7 +300,12 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         // is what says a cell can be acted on, so leaving it off here made the
         // one editable thing in this table the only one not saying so.
         Span::styled(format!(" {} ", fit(&tick(tags_row.copy), 1)), lane.add_modifier(Modifier::BOLD)),
-        Span::styled("  ".to_owned(), style),
+        // Up to the column the table's glyph stands in, so the two tables line up
+        // whatever the widths and gaps above have settled on.
+        Span::styled(
+            " ".repeat(glyph_at(view, width).saturating_sub(tick_at(view, width) + 2)),
+            style,
+        ),
         Span::styled("⌗", style.patch(ratatui::style::Style::default().fg(colour_for_kind(view.theme, "tags")))),
         // In the blank after the glyph, quiet, exactly as the track rows carry it:
         // one cell either way, so the columns after it do not move when a second

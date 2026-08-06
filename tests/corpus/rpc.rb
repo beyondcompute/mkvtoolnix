@@ -1655,8 +1655,16 @@ scenario "shutdown ends the session" do |c|
     c.notify("merge.state")
     c.call("core.hello")
     raise "the server answered after core.shutdown"
-  rescue Client::ProtocolError
-    # expected: the connection is gone
+  rescue Client::ProtocolError, Errno::EPIPE
+    # Expected, and either of them: the server is entitled to close its end as
+    # soon as it has answered the shutdown, so whether our write lands first is a
+    # race. A write that arrives after the close raises EPIPE; one that gets in
+    # before it leaves us waiting for an answer that never comes, which is the
+    # protocol error. Both say the connection is gone.
+    #
+    # Rescuing only the second failed about half the time -- "Broken pipe" -- which
+    # is worse than a flaky test usually is: a suite this one is meant to guard
+    # gets read as unreliable rather than as red.
   end
 end
 
