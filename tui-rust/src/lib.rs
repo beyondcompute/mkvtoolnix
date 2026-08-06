@@ -20,3 +20,4 @@ pub mod preview;
 pub mod session;
 pub mod theme;
 pub mod ui;
+pub mod wire;

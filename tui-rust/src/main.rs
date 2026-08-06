@@ -5,14 +5,13 @@
 //! rather than a pretty shell over nothing -- the state on screen comes from the
 //! core, through the protocol, with no merge logic on this side.
 
-use mtx_tui::{app, core, keys, layout, model, mouse, preview, session, theme, ui};
+use mtx_tui::{app, core, keys, layout, model, mouse, preview, session, theme, ui, wire};
 use session::{apply, describe, drain_encoder, drain_notifications, languages};
 
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use ratatui::layout::Rect;
-use serde_json::json;
 
 use core::client::Client;
 use layout::Layout;
@@ -190,10 +189,12 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
 
     // Checked before anything else: a version mismatch should be reported as
     // one, not as a confusing failure three calls later.
-    let hello = client.call("core.hello", json!({})).map_err(|e| describe(&client, e))?;
-    let protocol = hello["protocol"].as_i64().unwrap_or(0);
-    if protocol != 1 {
-        return Err(format!("the core speaks protocol {protocol}, this front-end speaks 1"));
+    // Required rather than defaulted to zero, which is what indexing gave: a
+    // handshake with no protocol number in it is not a handshake, and reading it
+    // as "protocol 0" turned a malformed greeting into a version complaint.
+    let hello = client.ask(wire::Hello {}).map_err(|e| describe(&client, e))?;
+    if hello.protocol != 1 {
+        return Err(format!("the core speaks protocol {}, this front-end speaks 1", hello.protocol));
     }
 
     // Best effort, and deliberately not fatal: a machine with no encoder is a
@@ -210,11 +211,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
             .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()).to_string_lossy().into_owned())
             .collect();
 
-        let reply = client
-            .call("merge.addFiles", json!({ "paths": paths }))
-            .map_err(|e| describe(&client, e))?;
-
-        serde_json::from_value(reply).map_err(|e| format!("could not read the state: {e}"))?
+        client.ask(wire::AddFiles { paths }).map_err(|e| describe(&client, e))?
     };
 
     let treatment = options.tags;
@@ -641,11 +638,9 @@ fn interactive(
         // The reply says which files it began on; the state says which are still
         // going, and that is what the screen is drawn from. Refetched rather
         // than remembered, so there is one answer to "is this being scanned".
-        if client.call("merge.measure", json!({})).is_ok() {
-            if let Ok(value) = client.call("merge.state", json!({})) {
-                if let Ok(state) = serde_json::from_value(value) {
-                    application.adopt(state);
-                }
+        if client.ask(wire::Measure {}).is_ok() {
+            if let Ok(state) = client.ask(wire::WholeState {}) {
+                application.adopt(state);
             }
         }
     }
@@ -801,10 +796,8 @@ fn interactive(
                 if watched_at.elapsed() >= WATCH_EVERY {
                     watched_at = std::time::Instant::now();
 
-                    if let Ok(value) = client.call("merge.state", json!({})) {
-                        if let Ok(state) = serde_json::from_value(value) {
-                            application.adopt(state);
-                        }
+                    if let Ok(state) = client.ask(wire::WholeState {}) {
+                        application.adopt(state);
                     }
                 }
 

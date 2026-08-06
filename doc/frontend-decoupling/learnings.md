@@ -286,18 +286,38 @@ across it" means when the message is going out.
 
 ### Where this stands
 
-Typed: `merge.state` and everything under it (`model.rs`, nine structs, since the
-beginning), `encode.probe`, `encode.encoders`.
+Both directions are typed. `src/wire.rs` declares every message either server
+exchanges with this front-end -- one line per method carrying its dispatch name,
+its parameters and the shape of its answer -- and `Client::ask` is the only way a
+request leaves. There are no `json!` literals left outside the tests, and no
+indexed read of a reply or a notification anywhere: `session.rs`, `encoder.rs` and
+`main.rs` mention `serde_json::Value` not at all.
 
-Still indexed, inbound: eleven reads in `session.rs` -- `encode.source`, and the
-notification payloads for `encode.progress`, `encode.finished`, `merge.finished`,
-`merge.progress` and `merge.line`. Every one is a place a renamed field becomes a
-plausible wrong value rather than an error.
+Two `Value`s remain, both deliberately:
 
-Still literal, outbound: **twenty-six** `json!` objects in `session.rs`, which is
-every request the application sends. This half was not in the inventory when the
-lesson was written, which is part of why it took two shipped defects to notice:
-an inventory of one direction reads as an inventory.
+* **`merge.setTrack`'s `props`**, outbound. Which property is being set is chosen
+  by the cell under the cursor, and the values are variously flags, strings and
+  numbers. It could be checked against `merge.trackSchema` and is not, because
+  that is a second copy of rules the core owns -- it answers `skipped` with a
+  reason instead, which is typed and reported.
+* **A track's `properties`**, inbound. The identification output verbatim,
+  `tag_*` and all, which is a dynamic map by design; `model.rs` parses each value
+  where it reads it.
+
+What the types do not reach is the far side, and three checks stand where a
+compiler cannot:
+
+| Check | What it holds |
+|---|---|
+| `tests/corpus/rpc.rb`, "each method reads the parameters it is documented to take" | protocol.md against what `rpc.cpp` reads |
+| `tui-rust/tests/documented_protocol.rs` | what the application serialises against what the documents promise |
+| `against_the_real_core.rs`, "the requests the app sends are the ones the core answers" | the application's own requests, against the real core |
+
+Each was written after a defect the other two would not have caught, and each was
+sabotage-checked by reintroducing it. The first found four drifts on its first
+run; the second fails on a renamed field before anything is sent; the third is the
+only one that would notice a core that starts refusing a request it used to
+accept.
 
 ## 11. Process notes
 

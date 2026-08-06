@@ -12,12 +12,11 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
-
 use crate::app;
 use crate::command::Request;
-use crate::core::client::{Client, CallError};
+use crate::core::client::{CallError, Client};
 use crate::model::{self, State};
+use crate::wire::{self, Note};
 
 /// Applies whatever the core has said since the last look.
 ///
@@ -30,14 +29,10 @@ use crate::model::{self, State};
 /// The core answers per track with a reason -- `appended`, `type-mismatch`,
 /// `nothing-applicable` -- and saying nothing when it declines is how a
 /// front-end teaches people that a key sometimes silently does not work.
-pub fn refused(reply: &serde_json::Value, property: &str) -> Option<String> {
-    let skipped = reply.get("skipped")?.as_array()?;
-    if skipped.is_empty() {
-        return None;
-    }
+pub fn refused(skipped: &[wire::Skipped], property: &str) -> Option<String> {
+    let first = skipped.first()?;
 
-    let reason = skipped.first()?.get("reason")?.as_str().unwrap_or("skipped");
-    let reason = match reason {
+    let reason = match first.reason.as_str() {
         "appended" => "an appended track takes its identity from the one it follows",
         "type-mismatch" => "that property does not apply to this kind of track",
         other => other,
@@ -71,9 +66,7 @@ pub fn apply(
     let mut note: Option<String> = None;
 
     let reply = match request {
-        Request::SetCopy { track, copy } => client
-            .call("merge.setCopy", json!({ "track": track, "copy": copy }))
-            .map(|_| None),
+        Request::SetCopy { track, copy } => client.ask(wire::SetCopy { track, copy }).map(|_| None),
 
         // One call per track, because the core has no bulk setCopy --
         // and one refetch afterwards rather than twenty-six, since only
@@ -82,32 +75,35 @@ pub fn apply(
         // One call, not one per track. Keeping or dropping every tags
         // row is one decision, and sending it as one call is what makes
         // it one thing to take back rather than twenty-five.
-        Request::SetCopyMany { tracks, copy } => client.call("merge.setCopy", json!({ "tracks": tracks, "copy": copy })).map(|_| None),
+        Request::SetCopyMany { tracks, copy } => client.ask(wire::SetCopyMany { tracks, copy }).map(|_| None),
 
         // The reply carries the new state and what it declined to do.
         // `skipped` is read rather than predicted: which properties
         // apply to which track type is the core's to know, and a
         // front-end that decided for itself would be keeping a second
         // copy of the schema.
-        Request::SetTrack { tracks, property, value } => client
-            .call("merge.setTrack", json!({ "tracks": tracks, "props": { &property: value } }))
-            .map(|reply| {
-                note = refused(&reply, &property);
-                // Nested here, where every other method answers with the
-                // state itself: setTrack has three things to report.
-                reply.get("state").cloned()
-            }),
+        Request::SetTrack { tracks, property, value } => {
+            let mut props = serde_json::Map::new();
+            props.insert(property.clone(), value);
+
+            client.ask(wire::SetTrack { tracks, props }).map(|edited| {
+                note = refused(&edited.skipped, &property);
+                // Nested there, where every other method answers with the state
+                // itself: setTrack has three things to report.
+                Some(edited.state)
+            })
+        }
 
         // Answers with the stored value rather than a state -- a destination is
         // normalised on the way in -- so the state is refetched afterwards, the
         // way setCopy's is.
-        Request::SetGlobal { key, value } => client.call("merge.set", json!({ "key": key, "value": value })).map(|_| None),
+        Request::SetGlobal { key, value } => client.ask(wire::SetGlobal { key, value }).map(|_| None),
 
         // Both answer at once -- the mux runs on its own thread -- so the state
         // is refetched to pick up `muxing`, and the progress arrives as
         // notifications from then on.
-        Request::Mux => client.call("merge.run", json!({})).map(|_| None),
-        Request::Abort => client.call("merge.abort", json!({})).map(|_| None),
+        Request::Mux => client.ask(wire::Run {}).map(|_| None),
+        Request::Abort => client.ask(wire::Abort {}).map(|_| None),
 
         // Not to the core: this is the one request in the program that goes to
         // the other sidecar. The result becomes a file, and a file is something
@@ -124,11 +120,8 @@ pub fn apply(
                     // the notification already behind it still finds it.
                     application.expect_encode(track.clone(), output.clone());
                     encoder
-                    .call(
-                        "encode.run",
-                        json!({ "source": source, "track": id, "output": output, "codec": codec, "bitrate": bitrate }),
-                    )
-                    .map(|_| None)
+                        .ask(wire::Encode { source, track: id, output: output.clone(), codec, bitrate })
+                        .map(|_| None)
                         .map_err(|error| {
                             application.took_encode();
                             note = Some(format!("the encoder refused: {error}"));
@@ -139,7 +132,7 @@ pub fn apply(
         }
 
         Request::AbortEncode => match encoder.as_mut() {
-            Some(encoder) => encoder.call("encode.abort", json!({})).map(|_| None),
+            Some(encoder) => encoder.ask(wire::AbortEncode {}).map(|_| None),
             None => Ok(None),
         },
 
@@ -148,17 +141,14 @@ pub fn apply(
         // and nothing on this side knows how many there are.
         Request::ProbeSource { track } => {
             let about = encoder.as_mut().zip(encode_job(&application.state, &track)).and_then(|(encoder, (source, id, _))| {
-                encoder.call("encode.source", json!({ "source": source, "track": id })).ok()
+                encoder.ask(wire::Source { source: &source, track: id }).ok()
             });
 
             // A probe that fails still opens the box. Defaults for a stereo
             // track are wrong for six channels, but a box that will not open is
             // wrong for everyone, and the ladder is only ever a starting point.
             let source = about
-                .map(|about| app::Source {
-                    channels: about["channels"].as_u64().map(|count| count as u16),
-                    bitrate_bps: about["bitrate"].as_u64(),
-                })
+                .map(|about| app::Source { channels: about.channels, bitrate_bps: about.bitrate })
                 .unwrap_or_default();
 
             application.open_encode(source);
@@ -168,7 +158,7 @@ pub fn apply(
         // Beside what is already open: more tracks to choose from, muxed in
         // parallel. The reply is the whole state, so nothing here works out
         // where the new tracks went.
-        Request::AddFiles { paths } => client.call("merge.addFiles", json!({ "paths": paths })).map(Some),
+        Request::AddFiles { paths } => client.ask(wire::AddFiles { paths }).map(Some),
 
         // Concatenated onto another file, which is a different thing entirely:
         // one track continuing into another rather than a second beside it.
@@ -180,19 +170,17 @@ pub fn apply(
         // a JSON object is an untyped bag, an absent key reads as an empty
         // string, and an empty file id looks exactly like a file id that names
         // nothing -- so every append answered "no such file: " and named none.
-        Request::AppendFiles { paths, target } => {
-            client.call("merge.appendFiles", json!({ "paths": paths, "target": target })).map(Some)
-        }
+        Request::AppendFiles { paths, target } => client.ask(wire::AppendFiles { paths, target }).map(Some),
 
         // Replaces everything, and takes the undo stack with it: those records
         // name objects that stop existing when the configuration is rebuilt.
         // Which is why the front-end asks first.
-        Request::OpenConfig { path } => client.call("merge.open", json!({ "path": path })).map(Some),
+        Request::OpenConfig { path } => client.ask(wire::OpenConfig { path }).map(Some),
 
-        Request::RemoveFiles { files } => client.call("merge.removeFiles", json!({ "files": files })).map(Some),
+        Request::RemoveFiles { files } => client.ask(wire::RemoveFiles { files }).map(Some),
 
-        Request::Undo => client.call("merge.undo", json!({})).map(|_| None),
-        Request::Redo => client.call("merge.redo", json!({})).map(|_| None),
+        Request::Undo => client.ask(wire::Undo {}).map(|_| None),
+        Request::Redo => client.ask(wire::Redo {}).map(|_| None),
 
         // A drag crosses one row at a time -- that is what makes the row
         // move under the pointer -- so it is several calls by necessity.
@@ -200,14 +188,11 @@ pub fn apply(
         // three identical calls and cannot tell a gesture from three
         // keypresses, and the pointer is the only thing that can.
         Request::MoveTracks { tracks, up } => client
-            .call(
-                "merge.moveTracks",
-                json!({
-                    "tracks": tracks,
-                    "direction": if up { "up" } else { "down" },
-                    "continues": std::mem::replace(reordering, true),
-                }),
-            )
+            .ask(wire::MoveTracks {
+                tracks,
+                direction: if up { wire::Direction::Up } else { wire::Direction::Down },
+                continues: std::mem::replace(reordering, true),
+            })
             .map(Some),
     };
 
@@ -215,18 +200,16 @@ pub fn apply(
         // Every mutating call returns the new state; adopt it rather
         // than patching, because patching means knowing rules the core
         // owns.
-        Ok(Some(state)) => match serde_json::from_value(state) {
-            Ok(state) => application.adopt(state),
-            Err(error) => application.message = Some(format!("unreadable state: {error}")),
-        },
+        //
+        // Already a `State` by the time it arrives: the parse happens where the
+        // message does, so a state that will not read is one error from one
+        // place rather than a second failure mode at each site.
+        Ok(Some(state)) => application.adopt(state),
 
         // setCopy answers with what it applied rather than a state, so
         // re-read it.
-        Ok(None) => match client.call("merge.state", json!({})) {
-            Ok(state) => match serde_json::from_value(state) {
-                Ok(state) => application.adopt(state),
-                Err(error) => application.message = Some(format!("unreadable state: {error}")),
-            },
+        Ok(None) => match client.ask(wire::WholeState {}) {
+            Ok(state) => application.adopt(state),
             Err(error) => application.message = Some(error.to_string()),
         },
 
@@ -242,9 +225,7 @@ pub fn apply(
 /// What the core says still matches. `None` when it could not be asked, which
 /// is treated as "do not accept the keystroke" rather than as "no matches".
 pub fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {
-    let reply = client.call("prefs.languages", json!({ "query": query, "limit": 40 })).ok()?;
-
-    serde_json::from_value(reply.get("languages")?.clone()).ok()
+    Some(client.ask(wire::Languages { query, limit: 40 }).ok()?.languages)
 }
 
 /// Puts a finished encode where it belongs, and reports what happened.
@@ -259,13 +240,9 @@ pub fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language
 /// something to say: this is the end of a job that took minutes, and "it worked
 /// but I could not place it" is a different sentence from "it worked".
 pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pending) -> String {
-    let added = match client.call("merge.addFiles", json!({ "paths": [job.output.clone()] })) {
-        Ok(value) => value,
+    let state = match client.ask(wire::AddFiles { paths: vec![job.output.clone()] }) {
+        Ok(state) => state,
         Err(error) => return format!("re-encoded, but the file would not open: {error}"),
-    };
-
-    let Ok(state) = serde_json::from_value::<State>(added) else {
-        return "re-encoded, but the core's answer could not be read".to_owned();
     };
 
     // The produced file's own track. Found by the file it came in rather than
@@ -293,9 +270,7 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
     // per call is all `merge.moveTracks` does, and `continues` folds the run
     // into one undo step -- the same bargain a drag strikes.
     let mut moved = 0;
-    while let Ok(state) = client.call("merge.state", json!({})).and_then(|value| {
-        serde_json::from_value::<State>(value).map_err(|error| CallError::Io(error.to_string()))
-    }) {
+    while let Ok(state) = client.ask(wire::WholeState {}) {
         let at = state.tracks.iter().position(|track| track.id == made);
         let from = state.tracks.iter().position(|track| track.id == job.track);
         application.adopt(state);
@@ -314,18 +289,19 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
             break;
         }
 
-        if client
-            .call("merge.moveTracks", json!({ "tracks": [made.clone()], "direction": "up", "continues": moved > 1 }))
-            .is_err()
-        {
+        let up = wire::MoveTracks {
+            tracks: vec![made.clone()],
+            direction: wire::Direction::Up,
+            continues: moved > 1,
+        };
+
+        if client.ask(up).is_err() {
             break;
         }
     }
 
-    if let Ok(value) = client.call("merge.state", json!({})) {
-        if let Ok(state) = serde_json::from_value::<State>(value) {
-            application.adopt(state);
-        }
+    if let Ok(state) = client.ask(wire::WholeState {}) {
+        application.adopt(state);
     }
 
     // Last, and that ordering is the point.
@@ -351,17 +327,15 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
     // it three presses. Undoing past the file's arrival is not available at any
     // price, so two is as far back as this can go.
     for (track, copy) in [(&made, false), (&job.track, false), (&made, true)] {
-        if let Err(error) = client.call("merge.setCopy", json!({ "track": track, "copy": copy })) {
+        if let Err(error) = client.ask(wire::SetCopy { track: track.clone(), copy }) {
             return format!("re-encoded and added, but the ticks are wrong: {error}");
         }
     }
 
     // After the ticks, not before them. The refetch used to sit at the end of
     // the reordering, which was the last thing that happened; now it is not.
-    if let Ok(value) = client.call("merge.state", json!({})) {
-        if let Ok(state) = serde_json::from_value(value) {
-            application.adopt(state);
-        }
+    if let Ok(state) = client.ask(wire::WholeState {}) {
+        application.adopt(state);
     }
 
     application.encoded(made, job.track.clone());
@@ -375,7 +349,7 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
     //
     // The answer arrives as a `merge.measured` notification, which the drain
     // already turns into a refetch.
-    let _ = client.call("merge.measure", json!({}));
+    let _ = client.ask(wire::Measure {});
 
     "re-encoded — the new track is in place, the original unticked".to_owned()
 }
@@ -396,27 +370,31 @@ pub fn drain_encoder(client: &mut Client, encoder: &mut Option<Client>, applicat
             // The two are different facts and used to share a field, so an
             // encode ffmpeg could not measure showed as one that was not
             // happening.
-            "encode.progress" => {
-                application.encoding =
-                    application.encoding.at(note.params["percent"].as_i64().map(|percent| percent.clamp(0, 100) as u8));
+            wire::EncodeProgress::NAME => {
+                if let Some(progress) = wire::payload::<wire::EncodeProgress>(note) {
+                    application.encoding =
+                        application.encoding.at(progress.percent.map(|percent| percent.clamp(0, 100) as u8));
+                }
             }
 
-            "encode.finished" => {
+            wire::EncodeFinished::NAME => {
+                let Some(finished) = wire::payload::<wire::EncodeFinished>(note) else { continue };
+
                 application.encoding = app::Encoding::Idle;
                 let job = application.took_encode();
 
-                application.message = Some(match note.params["status"].as_str().unwrap_or("failed") {
-                    "ok" => match job {
+                application.message = Some(match finished.status {
+                    wire::Outcome::Ok | wire::Outcome::Warnings => match job {
                         Some(job) => substitute(client, application, &job),
                         None => "re-encoding finished".to_owned(),
                     },
                     // Nothing is left behind, which is the sidecar's contract
                     // and why this can say so plainly -- see
                     // doc/frontend-decoupling/encode-protocol.md.
-                    "aborted" => "re-encoding stopped".to_owned(),
-                    _ => format!(
+                    wire::Outcome::Aborted => "re-encoding stopped".to_owned(),
+                    wire::Outcome::Failed => format!(
                         "re-encoding failed: {}",
-                        note.params["error"].as_str().unwrap_or("ffmpeg reported an error")
+                        finished.error.as_deref().unwrap_or("ffmpeg reported an error")
                     ),
                 });
             }
@@ -433,35 +411,42 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
 
     for note in &notes {
         match note.method.as_str() {
-            // A scan or a mux ended: something worth refetching exists.
-            "merge.measured" => refresh = true,
+            // A scan or a mux ended: something worth refetching exists. The
+            // payload names the file and its tracks and nothing here reads
+            // either -- the numbers arrive through `merge.state`, so there is one
+            // path from the core to the screen rather than two.
+            wire::Measured::NAME => refresh = true,
 
-            "merge.finished" => {
+            wire::Finished::NAME => {
+                let Some(finished) = wire::payload::<wire::Finished>(note) else { continue };
+
                 application.mux_pace = None;
                 refresh = true;
                 application.progress = None;
-                application.message = Some(match note.params["status"].as_str().unwrap_or("failed") {
-                    "ok" => "muxing finished".to_owned(),
-                    "warnings" => format!("muxing finished with {} warnings", note.params["warnings"].as_i64().unwrap_or(0)),
+                application.message = Some(match finished.status {
+                    wire::Outcome::Ok => "muxing finished".to_owned(),
+                    wire::Outcome::Warnings => format!("muxing finished with {} warnings", finished.warnings),
                     // Named, because a stopped mux can leave a short file at
                     // the destination with an ordinary name -- mkvmerge
                     // sanitises what it wrote, so it plays, which makes it look
                     // finished. Running again overwrites it.
-                    "aborted" => match application.state.global.destination.rsplit('/').next() {
+                    wire::Outcome::Aborted => match application.state.global.destination.rsplit('/').next() {
                         Some(name) if !name.is_empty() => format!("muxing stopped — {name} is incomplete"),
                         _ => "muxing stopped".to_owned(),
                     },
-                    _ => format!(
+                    wire::Outcome::Failed => format!(
                         "muxing failed: {}",
-                        note.params["error"].as_str().unwrap_or("mkvmerge reported an error")
+                        finished.error.as_deref().unwrap_or("mkvmerge reported an error")
                     ),
                 });
             }
 
             // Drawn from, not remembered: the state says whether a mux is
             // running, and this only says how far it has got.
-            "merge.progress" => {
-                application.progress = note.params["percent"].as_i64().map(|percent| percent as u8);
+            wire::Progress::NAME => {
+                let Some(progress) = wire::payload::<wire::Progress>(note) else { continue };
+
+                application.progress = progress.percent.map(|percent| percent as u8);
                 // Started when the first report arrives rather than when the
                 // run was asked for: the gap between the two is mkvmerge
                 // opening files, which is not part of what is being estimated.
@@ -472,9 +457,9 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
             // The output, kept only when it is worth reading. An info line per
             // file on a fifty-file job would push everything else off a bar two
             // rows tall.
-            "merge.line" if note.params["kind"] != "info" => {
-                if let Some(text) = note.params["text"].as_str() {
-                    application.message = Some(text.to_owned());
+            wire::Line::NAME => {
+                if let Some(line) = wire::payload::<wire::Line>(note).filter(|line| line.kind != "info") {
+                    application.message = Some(line.text);
                 }
             }
 
@@ -489,11 +474,9 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
     // Nothing is cleared here. The notification says a state worth refetching
     // exists; the state it fetches is what says which scans are still running,
     // and a notification lost on the way no longer strands a spinner.
-    if let Ok(value) = client.call("merge.state", json!({})) {
-        if let Ok(state) = serde_json::from_value(value) {
-            application.adopt(state);
-            return true;
-        }
+    if let Ok(state) = client.ask(wire::WholeState {}) {
+        application.adopt(state);
+        return true;
     }
 
     false

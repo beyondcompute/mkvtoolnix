@@ -207,6 +207,23 @@ impl Client {
         })
     }
 
+    /// Sends one typed request and reads its typed answer.
+    ///
+    /// The way the application talks to either server. `call` below is the same
+    /// conversation with the types taken off, which the protocol tests want and
+    /// nothing else should: a `Value` built by hand is a message whose field
+    /// names nothing checks, and two of those shipped as silent defects -- see
+    /// [`crate::wire`].
+    ///
+    /// A reply that will not parse is `Protocol`, not `Io`: the pipe worked and
+    /// the answer was not the one this method promises.
+    pub fn ask<M: crate::wire::Method>(&mut self, request: M) -> Result<M::Reply, CallError> {
+        let params = serde_json::to_value(&request).map_err(crate::wire::misshapen)?;
+        let reply = self.call(M::NAME, params)?;
+
+        serde_json::from_value(reply).map_err(crate::wire::misshapen)
+    }
+
     /// Issues a request and waits for the reply bearing its id.
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
         self.next_id += 1;

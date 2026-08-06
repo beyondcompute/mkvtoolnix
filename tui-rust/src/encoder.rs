@@ -8,7 +8,6 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
 
 use crate::core::client::Client;
 
@@ -44,22 +43,18 @@ pub fn start(scratch: &std::path::Path) -> (Option<Client>, crate::app::Encoders
     // Asked rather than assumed. The sidecar can be running perfectly well on a
     // machine with no ffmpeg on it, which is exactly what `encode.probe` is for
     // -- and is a different answer from every other one here.
+    //
     // Deserialised rather than indexed. `probe["found"]` is what this asked for
     // at first -- a field the sidecar has never had -- and indexing a JSON
     // object with a name it does not hold yields Null, which `as_bool()` turns
     // into `false`. A typo therefore read as "this machine has no ffmpeg", on a
     // machine with ffmpeg, and nothing anywhere could have said otherwise.
     //
-    // A struct cannot do that: a missing field is an error, and the field is
-    // named once instead of at every use.
-    #[derive(serde::Deserialize)]
-    struct Probe {
-        available: bool,
-    }
-
-    let probe: Probe = match encoder.call("encode.probe", json!({})).and_then(|reply| {
-        serde_json::from_value(reply).map_err(|error| crate::core::client::CallError::Io(error.to_string()))
-    }) {
+    // The shapes live in `wire` now, with every other message: they were
+    // declared here, next to their one caller, which is the right place for a
+    // type and the wrong place for a protocol -- nothing could compare them with
+    // the requests that fetch them.
+    let probe = match encoder.ask(crate::wire::Probe {}) {
         Ok(probe) => probe,
         Err(error) => return (None, crate::app::Encoders::Unstartable(error.to_string())),
     };
@@ -72,30 +67,7 @@ pub fn start(scratch: &std::path::Path) -> (Option<Client>, crate::app::Encoders
     // change while the program runs, and a round trip per keypress to redraw a
     // list is not worth the freshness -- the same bargain `prefs.languages`
     // strikes.
-    #[derive(serde::Deserialize)]
-    struct Listing {
-        encoders: Vec<Reported>,
-    }
-
-    #[derive(serde::Deserialize)]
-    struct Reported {
-        name: String,
-        #[serde(default)]
-        description: String,
-        /// Whether the sidecar puts it on its shortlist. Required, not
-        /// defaulted: a sidecar that stopped sending it would silently make
-        /// every encoder uncommon, which is the eighty-one-item list this
-        /// exists to prevent.
-        common: bool,
-        /// Whether its codec is lossless, from ffmpeg's own tables. Required
-        /// for the same reason `common` is: a default would quietly make every
-        /// encoder lossy and put a bitrate field on FLAC.
-        lossless: bool,
-    }
-
-    let listing: Listing = match encoder.call("encode.encoders", json!({})).and_then(|reply| {
-        serde_json::from_value(reply).map_err(|error| crate::core::client::CallError::Io(error.to_string()))
-    }) {
+    let listing = match encoder.ask(crate::wire::Encoders {}) {
         Ok(listing) => listing,
         Err(error) => return (None, crate::app::Encoders::Unstartable(error.to_string())),
     };

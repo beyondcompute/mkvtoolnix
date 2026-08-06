@@ -39,6 +39,7 @@ Every adopted state can reorder or rebuild the displayed collection.
 | Concern | Intended treatment |
 |---|---|
 | JSON-RPC framing, correlation and notifications | Reuse directly when the language permits, otherwise implement the protocol |
+| Message declarations (`wire`) | Reuse or generate; they are the protocol in one file, checked against its documents by `tests/documented_protocol.rs` |
 | Wire state and capability shapes | Reuse or generate equivalents |
 | Semantic commands such as set-track, move-tracks and mux | Share as a vocabulary, not as buttons or keys |
 | Applied values and structured refusal reasons | Consume in every frontend |
@@ -57,9 +58,9 @@ selection model, inspectors, menus and model indices of its own.
 The intended dependency direction inside this crate is:
 
 ```text
-model       command
-  ^            ^
-  |            |
+model       command       wire
+  ^            ^           ^
+  |            |           |
 layout <----- app <----- keys / mouse / main
   ^            ^
   +----- ui ---+
@@ -73,6 +74,12 @@ The names in that sketch mean:
   awkward wire shapes, but must not depend on panes, columns or terminal types.
 - `command` describes intentions that cross a process boundary. It must not
   know which gesture produced one.
+- `wire` is how those intentions are *said*: one declaration per method, carrying
+  its dispatch name, its parameters and the shape of its answer. Deliberately not
+  `command` -- an intention and a message are not the same shape, and folding them
+  together would put the protocol's spelling into the vocabulary the front-end
+  thinks in. Nothing above it may build a request by hand; `Client::ask` is the
+  only way one leaves, which is what makes a field name checkable at all.
 - `layout`, `app`, `keys`, `mouse`, `theme` and `ui` are the TUI. Clean
   separation among them is valuable for tests, but does not make them a shared
   GUI abstraction.
