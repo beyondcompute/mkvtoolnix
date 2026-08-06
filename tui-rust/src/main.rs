@@ -859,7 +859,7 @@ fn interactive(
                 // row you cannot see.
                 // The path field owns the keyboard, as every box here does.
                 if application.opening().is_some() {
-                    if let Some(request) = application.key_in_opening(key.code) {
+                    if let Some(request) = application.key_in_opening(key.code, key.modifiers) {
                         apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
                     }
 
@@ -993,9 +993,14 @@ mod tests {
     fn language_and_modal_modes_report_the_keys_that_really_receive_events() {
         use app::{Action, Direction};
 
+        // With a file, because the destination prompt below needs one: the core
+        // derives a destination from the files, so the key that edits it is dark
+        // on an empty configuration. The fixture had a track and no file, which no
+        // core sends.
         let mut application = app::App::new(
             serde_json::from_str(
-                r#"{"files":[],"tracks":[{"id":"t0","type":"audio","language":"und"}]}"#,
+                r#"{"files":[{"id":"f0","fileName":"/tmp/a.mka"}],
+                    "tracks":[{"id":"t0","type":"audio","language":"und","file":"f0"}]}"#,
             )
             .expect("a state"),
         );

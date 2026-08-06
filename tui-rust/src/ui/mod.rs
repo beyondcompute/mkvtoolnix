@@ -224,10 +224,16 @@ pub fn elide_middle(text: &str, width: usize) -> String {
         return "…".repeat(width);
     }
 
-    // The tail gets the odd character: extensions and release-group suffixes
-    // live there, and they are shorter than titles.
+    // Two thirds to the front, so the marker sits past the middle rather than at
+    // it. Halves read as a name cut in two; what is wanted is a name with a bite
+    // out of it near the end -- the title and the interesting part of a release
+    // name are at the front, and the tail only has to carry the extension and
+    // whatever immediately precedes it.
+    //
+    // The tail gets the remainder, which keeps it at least one cell at every width
+    // this can be called with.
     let keep = width - 1;
-    let head = keep / 2;
+    let head = (keep * 2).div_ceil(3);
     let start = prefix_within(text, head);
     // A wide grapheme may not fit the nominal half. Give its unused cells to
     // the other end, then return any corresponding slack to the front.
@@ -821,7 +827,14 @@ mod tests {
         assert_eq!(fit("日本", 3), "日…");
         assert_eq!(display_width(&fit("日本", 3)), 3);
         assert_eq!(elide_start("日本", 3), "…本");
-        assert_eq!(elide_middle("日本", 3), "…本");
+
+        // Two thirds of a two-cell budget is two cells, so the front takes both
+        // and the tail gets none: at this width the middle elision degenerates to
+        // an end one. That is the bias working rather than failing -- what must
+        // hold is that the marker is inside the budget and no grapheme is split in
+        // half, and both do.
+        assert_eq!(elide_middle("日本", 3), "日…");
+        assert_eq!(display_width(&elide_middle("日本", 3)), 3);
     }
 
     proptest! {

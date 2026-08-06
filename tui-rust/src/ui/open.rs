@@ -17,10 +17,27 @@ use ratatui::Frame;
 
 use crate::app::{Opening, Opens};
 
-use super::View;
+use super::{fit, View};
 
-/// How many candidates are listed at once.
-const MOST: usize = 8;
+/// How many candidates are listed at once, at most.
+///
+/// Raised from eight: the box exists to let you pick without typing, and a media
+/// directory holds more than eight things. What actually gets listed is this or
+/// what the terminal has room for, whichever is smaller -- see [`most_in`].
+const MOST: usize = 14;
+
+/// How many can be listed in a terminal this tall.
+///
+/// The furniture is the frame, the typed path, the blanks around the list and the
+/// footer: six rows that are there whatever the list does. Bounding the list by this is
+/// what stops the box asking for more rows than the screen has -- `placed` would
+/// clamp the frame and the paragraph would clip its last line, which is the footer,
+/// and a box that does not say what enter does is the bug this had before.
+fn most_in(area: Rect) -> usize {
+    const FURNITURE: u16 = 6;
+
+    (area.height.saturating_sub(FURNITURE) as usize).clamp(1, MOST)
+}
 
 /// How wide the box is, which does not depend on how tall it is -- so the height
 /// can be worked out from the lines after the width is known.
@@ -41,8 +58,8 @@ fn placed(area: Rect, height: u16) -> Rect {
 }
 
 /// Which slice is shown, so the highlighted entry is always one of them.
-fn window(at: usize, total: usize) -> usize {
-    let listed = total.min(MOST);
+fn window(at: usize, total: usize, most: usize) -> usize {
+    let listed = total.min(most);
     at.saturating_sub(listed.saturating_sub(1)).min(total.saturating_sub(listed))
 }
 
@@ -60,7 +77,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     //
     // The width does not depend on the height, so this asks for the lines first
     // and sizes the box around them. Now there is one count.
-    let lines = body(field, view, box_width(area).saturating_sub(2));
+    let lines = body(field, view, box_width(area).saturating_sub(2), most_in(area));
     let box_area = placed(area, lines.len() as u16 + 2);
 
     // What it will do, named. For an append that includes the file it will be
@@ -93,7 +110,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     );
 }
 
-fn body(field: &Opening, view: &View, width: u16) -> Vec<Line<'static>> {
+fn body(field: &Opening, view: &View, width: u16, most: usize) -> Vec<Line<'static>> {
     let mut lines: Vec<Line> = Vec::new();
 
     // The typed path, with a caret. Elided at the start when it does not fit:
@@ -111,21 +128,27 @@ fn body(field: &Opening, view: &View, width: u16) -> Vec<Line<'static>> {
         Span::styled(" ", Style::default().add_modifier(Modifier::REVERSED)),
     ]));
 
+    // A blank under the path and another above the keys, so the list is a block
+    // with air around it rather than three things touching.
+    //
+    // Both were taken out while the footer was a dim line on the page: a gap above
+    // a line you could barely see read as the box ending early, which is what an
+    // "empty row at the bottom" was. The footer wears a band now, so the gap is
+    // plainly a gap.
     lines.push(Line::from(""));
 
     if field.matches().is_empty() {
         // Said rather than left blank. An empty box under a path reads as a
         // list that has not loaded, and this one has: there is nothing there.
         lines.push(Line::from(Span::styled(" nothing here by that name", view.theme.read_only())));
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(" enter opens what is typed  esc cancels", view.theme.dim())));
+        lines.push(footer(" enter opens what is typed  esc cancels", width, view));
 
         return lines;
     }
 
-    let from = window(field.at(), field.matches().len());
+    let from = window(field.at(), field.matches().len(), most);
 
-    for (offset, entry) in field.matches().iter().enumerate().skip(from).take(MOST) {
+    for (offset, entry) in field.matches().iter().enumerate().skip(from).take(most) {
         let chosen = offset == field.at();
 
         let style = match (chosen, entry.directory) {
@@ -152,15 +175,23 @@ fn body(field: &Opening, view: &View, width: u16) -> Vec<Line<'static>> {
     }
 
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        match field.chosen().is_some_and(|entry| entry.directory) {
-            true => " enter goes in  tab completes  esc cancels",
-            false => " enter opens  tab completes  esc cancels",
-        },
-        view.theme.dim(),
-    )));
+    // One wording for both. "goes in" and "opens" were two ways of saying that
+    // enter takes what is highlighted, and which of them was on screen depended
+    // on what the cursor happened to be sitting on -- a line that rewrites itself
+    // as you move is a line you re-read.
+    lines.push(footer(" enter opens  ctrl+u up  tab completes  esc cancels", width, view));
 
     lines
+}
+
+/// The keys, on a band of their own across the whole box.
+///
+/// `fit` rather than padding, because it does both halves: a band that stops where
+/// the words do is a highlight on a sentence rather than a bar, and a line longer
+/// than the box runs under the frame -- which is what happened the moment the
+/// wording grew a fourth key.
+fn footer(keys: &str, width: u16, view: &View) -> Line<'static> {
+    Line::from(Span::styled(fit(keys, width as usize), view.theme.footer()))
 }
 
 #[cfg(test)]
@@ -169,13 +200,17 @@ mod tests {
 
     #[test]
     fn the_window_always_contains_the_choice() {
+        // At every cap, because the cap is the terminal's now: a short screen lists
+        // fewer, and the choice still has to be one of them.
+        for most in [1usize, 3, 8, MOST] {
         for total in 1..25usize {
             for at in 0..total {
-                let from = window(at, total);
-                let listed = total.min(MOST);
+                let from = window(at, total, most);
+                let listed = total.min(most);
                 assert!(at >= from, "choice {at} of {total} is above the window at {from}");
                 assert!(at < from + listed, "choice {at} of {total} is below the window at {from}");
             }
+        }
         }
     }
 }

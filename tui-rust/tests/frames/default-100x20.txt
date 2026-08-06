@@ -7,7 +7,7 @@
 │ cp   type     codec        def frc lang detail    tags name       ││Type       ▣ video           │
 │───────────────────────────────────────────────────────────────────││Codec        AVC/H.264/MPEG- │
 │⋮ ✓ ▣ video    AVC/H.264/MPE… D┃  ┃und  1920x1080                  ║│             4p10            │
-│⋮ ✓ ▣²  ↳video AVC/H.264/MPE…  ┃  ┃und  1920x1080                  ║│Source file  Show.S0…art1.mkv│
+│⋮ ✓ ▣²  ↳video AVC/H.264/MPE…  ┃  ┃und  1920x1080                  ║│Source file  Show.S01E0…1.mkv│
 │⋮ ✓ ♪ audio    AC-3           D┃  ┃ en  5.1 48k         Surround   ║│Resolution   1920x1080       │
 │⋮ ✓ ♪ audio    AC-3            ┃  ┃ en  stereo 44.1k    Stereo     ║│                             │
 │⋮   ♪³audio    AC-3            ┃  ┃ en  stereo 48k      Director's…║│                             │

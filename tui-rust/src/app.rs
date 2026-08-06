@@ -1216,6 +1216,14 @@ pub struct App {
     pub message: Option<String>,
     pub running: bool,
     /// What came of looking for an encoder, asked once at startup.
+    /// Where the open field last pointed, so a second `o` starts where the first
+    /// one left off.
+    ///
+    /// Session-lived and deliberately not persisted: it is about the run you are
+    /// in rather than about you, and a path remembered across launches is a path
+    /// that has probably moved. Kept whether the box was committed or cancelled --
+    /// looking somewhere and changing your mind is still where you were looking.
+    opened_in: Option<String>,
     encoders: Encoders,
     /// The encode that was asked for and has not finished, so that the file it
     /// produces can be put where it belongs.
@@ -1282,6 +1290,7 @@ impl App {
             encoders: Encoders::default(),
             pending_encode: None,
             encoded_from: std::collections::HashMap::new(),
+            opened_in: None,
         }
     }
 
@@ -2408,10 +2417,14 @@ impl App {
         // program was started, which is what a shell would have completed
         // against.
         let query = self
-            .state
-            .files
-            .last()
-            .and_then(|file| std::path::Path::new(&file.file_name).parent().map(|at| format!("{}/", at.display())))
+            .opened_in
+            .clone()
+            .or_else(|| {
+                self.state
+                    .files
+                    .last()
+                    .and_then(|file| std::path::Path::new(&file.file_name).parent().map(|at| format!("{}/", at.display())))
+            })
             .unwrap_or_default();
 
         let mut field = Opening { query, matches: Vec::new(), at: 0, what };
@@ -2428,8 +2441,29 @@ impl App {
     /// Every key the path field takes, in one place -- the same arrangement the
     /// re-encode box uses, and for the reason that one found out: keys handled
     /// in the event loop are keys no test can press.
-    pub fn key_in_opening(&mut self, key: crossterm::event::KeyCode) -> Option<Request> {
-        use crossterm::event::KeyCode;
+    pub fn key_in_opening(&mut self, key: crossterm::event::KeyCode, modifiers: crossterm::event::KeyModifiers) -> Option<Request> {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        // Modifiers reach the field now. They did not, and the field takes every
+        // letter as text -- so ctrl+u typed a `u` into the path, which is a
+        // keystroke doing the one thing it certainly did not mean.
+        if modifiers.contains(KeyModifiers::CONTROL) {
+            let changed = match key {
+                // Up one directory: drop the last component of what is typed,
+                // whatever it is. A partial name goes first and then the
+                // directories, so holding it walks up rather than stalling on the
+                // half-typed thing at the end.
+                //
+                // `ctrl+w` as well, because a path component is a word and that is
+                // what every shell binds it to.
+                KeyCode::Char('u') | KeyCode::Char('w') => self.upwards_in_opening(),
+                // Nothing else, and not as text: a control combination this field
+                // has no meaning for should do nothing rather than type a letter.
+                _ => false,
+            };
+
+            return changed.then_some(()).and(None);
+        }
 
         self.mode.opening()?;
         self.message = None;
@@ -2438,6 +2472,7 @@ impl App {
             KeyCode::Up => self.step_opening(false),
             KeyCode::Down => self.step_opening(true),
             KeyCode::Esc => {
+                self.remember_opening();
                 self.mode = Mode::Browsing;
                 true
             }
@@ -2461,6 +2496,44 @@ impl App {
         };
 
         None
+    }
+
+    /// Keeps the directory the field is pointing at, for the next time it opens.
+    ///
+    /// The directory rather than the whole query: what follows the last separator
+    /// is a name or a fragment of one, and starting the next open inside a
+    /// half-typed name would list nothing at all.
+    fn remember_opening(&mut self) {
+        let Some(field) = self.mode.opening() else { return };
+
+        self.opened_in = field.query().rfind('/').map(|cut| field.query()[..=cut].to_owned());
+    }
+
+    /// Drops the last component of the typed path, and lists what that leaves.
+    ///
+    /// `/media/films/Show.2024/` becomes `/media/films/`, and `/media/films/Sho`
+    /// becomes `/media/films/` as well -- a half-typed name is a component like any
+    /// other, so the first press finishes the thought and the next one goes up.
+    /// The root has nothing above it and says so by not moving.
+    fn upwards_in_opening(&mut self) -> bool {
+        let Mode::Opening(field) = &mut self.mode else { return false };
+
+        let trimmed = field.query.trim_end_matches('/');
+        let Some(cut) = trimmed.rfind('/') else {
+            // No separator left: whatever was typed was one bare component, so
+            // there is nothing above it that this field can name.
+            return false;
+        };
+
+        let above = field.query[..=cut].to_owned();
+        if above == field.query {
+            return false;
+        }
+
+        field.query = above;
+        field.relist();
+
+        true
     }
 
     pub fn step_opening(&mut self, down: bool) -> bool {
@@ -2497,6 +2570,8 @@ impl App {
                 return None;
             }
         }
+
+        self.remember_opening();
 
         let Mode::Opening(field) = std::mem::take(&mut self.mode) else { return None };
 
@@ -2752,8 +2827,94 @@ mod opening {
 
     fn typed(app: &mut App, text: &str) {
         for character in text.chars() {
-            app.key_in_opening(KeyCode::Char(character));
+            app.key_in_opening(KeyCode::Char(character), crossterm::event::KeyModifiers::NONE);
         }
+    }
+
+    fn control(app: &mut App, key: char) {
+        app.key_in_opening(KeyCode::Char(key), crossterm::event::KeyModifiers::CONTROL);
+    }
+
+    #[test]
+    fn ctrl_u_goes_up_one_component_at_a_time() {
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+
+        typed(&mut app, "/media/films/Show.2024/Sho");
+
+        // A half-typed name is a component like any other, so the first press
+        // finishes the thought rather than doing nothing visible.
+        control(&mut app, 'u');
+        assert_eq!(app.opening().expect("the field").query(), "/media/films/Show.2024/");
+
+        control(&mut app, 'u');
+        assert_eq!(app.opening().expect("the field").query(), "/media/films/");
+
+        control(&mut app, 'u');
+        assert_eq!(app.opening().expect("the field").query(), "/media/");
+
+        control(&mut app, 'u');
+        assert_eq!(app.opening().expect("the field").query(), "/");
+
+        // The root has nothing above it, and says so by not moving rather than by
+        // emptying the field -- an empty field lists the working directory, which
+        // is somewhere else entirely.
+        control(&mut app, 'u');
+        assert_eq!(app.opening().expect("the field").query(), "/", "it went above the root");
+
+        // ctrl+w is the same thing, because a path component is a word and that is
+        // what every shell binds it to.
+        typed(&mut app, "etc/passwd");
+        control(&mut app, 'w');
+        assert_eq!(app.opening().expect("the field").query(), "/etc/");
+    }
+
+    #[test]
+    fn a_control_combination_is_not_a_letter() {
+        // The field takes every letter as text, and modifiers were not reaching it
+        // at all -- so ctrl+u typed a `u` into the path: a keystroke doing the one
+        // thing it certainly did not mean.
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, "/etc/");
+
+        control(&mut app, 'x');
+        assert_eq!(app.opening().expect("the field").query(), "/etc/", "a control key typed itself");
+    }
+
+    #[test]
+    fn the_second_open_starts_where_the_first_one_was_looking() {
+        // One launch, two presses of `o`. Without this the field goes back to the
+        // directory of the last file added, which is where you were before you
+        // went looking -- so browsing away and coming back means walking there
+        // again.
+        let directory = scratch("remembered");
+        std::fs::write(directory.join("A.mkv"), []).expect("a fixture file");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/", directory.display()));
+
+        // Cancelled, not committed: changing your mind is still where you were
+        // looking.
+        app.key_in_opening(KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        assert!(app.opening().is_none(), "esc should close it");
+
+        app.act(Action::Open);
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            format!("{}/", directory.display()),
+            "the second open forgot where the first one was"
+        );
+
+        // And a name typed after the directory is not carried over -- the next
+        // open lists the directory, not the inside of a half-typed file.
+        typed(&mut app, "A.mk");
+        app.key_in_opening(KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        app.act(Action::Open);
+        assert_eq!(app.opening().expect("the field").query(), format!("{}/", directory.display()));
+
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
@@ -2807,7 +2968,7 @@ mod opening {
         app.act(Action::Open);
         typed(&mut app, &format!("{}/part2", at.display()));
 
-        let beside = app.key_in_opening(KeyCode::Enter);
+        let beside = app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
         assert!(
             matches!(&beside, Some(Request::AddFiles { paths }) if paths[0].ends_with("part2.mkv")),
             "opening did not add: {beside:?}"
@@ -2818,7 +2979,7 @@ mod opening {
         app.act(Action::Append);
         typed(&mut app, &format!("{}/part2", at.display()));
 
-        let appended = app.key_in_opening(KeyCode::Enter);
+        let appended = app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
         assert!(
             matches!(&appended, Some(Request::AppendFiles { target, .. }) if *target == onto),
             "appending did not name its target: {appended:?}"
@@ -2838,7 +2999,7 @@ mod opening {
         app.act(Action::Open);
         typed(&mut app, &format!("{}/sea", at.display()));
 
-        assert_eq!(app.key_in_opening(KeyCode::Enter), None, "a directory was opened as a file");
+        assert_eq!(app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE), None, "a directory was opened as a file");
 
         let field = app.opening().expect("the field is still open");
         assert!(field.query().ends_with('/'), "the field did not descend: {}", field.query());
@@ -2857,7 +3018,7 @@ mod opening {
         app.act(Action::Open);
         typed(&mut app, &format!("{}/job", at.display()));
 
-        assert_eq!(app.key_in_opening(KeyCode::Enter), None, "it replaced without asking");
+        assert_eq!(app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE), None, "it replaced without asking");
         let question = app.mode().confirming().expect("a confirmation").question().to_owned();
         assert!(question.contains("job.mtxcfg"), "the question does not name it: {question}");
 

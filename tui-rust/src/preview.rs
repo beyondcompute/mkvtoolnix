@@ -1264,7 +1264,7 @@ mod tests {
             let mut application = crate::app::App::new(state.clone());
             application.act(crate::app::Action::Open);
             for character in "zzzz-not-here".chars() {
-                application.key_in_opening(crossterm::event::KeyCode::Char(character));
+                application.key_in_opening(crossterm::event::KeyCode::Char(character), crossterm::event::KeyModifiers::NONE);
             }
             application.mode().opening().expect("still open").clone()
         };
