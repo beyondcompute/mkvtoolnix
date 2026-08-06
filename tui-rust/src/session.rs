@@ -418,7 +418,7 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
                 // Started when the first report arrives rather than when the
                 // run was asked for: the gap between the two is mkvmerge
                 // opening files, which is not part of what is being estimated.
-                application.mux_pace.get_or_insert_with(crate::pace::Pace::started);
+                application.mux_pace.get_or_insert_with(crate::pace::Pace::started).observe(application.progress);
                 refresh = true;
             }
 

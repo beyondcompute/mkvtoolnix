@@ -515,10 +515,17 @@ impl Encoding {
     /// estimate needs to know when the run started, not when this message
     /// arrived.
     pub fn at(self, percent: Option<u8>) -> Self {
-        match self {
-            Self::Running { pace, .. } => Self::Running { percent, pace },
-            Self::Idle => Self::Running { percent, pace: crate::pace::Pace::started() },
-        }
+        let mut pace = match self {
+            Self::Running { pace, .. } => pace,
+            Self::Idle => crate::pace::Pace::started(),
+        };
+
+        // Every report, because the decision is made from one of them: the
+        // first at or after three seconds. Asked here rather than at render
+        // time so it cannot depend on how often the terminal redraws.
+        pace.observe(percent);
+
+        Self::Running { percent, pace }
     }
 }
 
@@ -3084,6 +3091,19 @@ mod encoding {
 
         app.key_in_encode(KeyCode::Down);
         assert_eq!(app.message, None, "the stale error survived a keystroke");
+    }
+
+    #[test]
+    fn a_progress_report_is_what_makes_the_decision() {
+        // The wiring, which nothing checked: `Pace::observe` was correct and
+        // `Encoding::at` did not call it, so the estimate would never have
+        // appeared at all. Deleting the call left every test passing.
+        let watched = Encoding::Running { percent: Some(4), pace: crate::pace::Pace::began_ms_ago(4_000) };
+
+        assert_eq!(watched.remaining(), None, "nothing is decided until a report arrives");
+
+        let reported = watched.at(Some(5));
+        assert!(reported.remaining().is_some(), "the report did not make the decision");
     }
 
     #[test]

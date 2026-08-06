@@ -37,57 +37,77 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pace {
     since: Instant,
+    /// Whether this run gets an estimate at all. `None` until three seconds
+    /// have passed and the question has been answered.
+    worth_it: Option<bool>,
 }
+
+/// How long to watch before deciding.
+const DECIDE_AFTER_MS: u128 = 3_000;
+
+/// Past this at the deciding moment, the run is short enough that an estimate
+/// would be a flash. 40% in three seconds is a job of about seven.
+const ALREADY_WELL_ALONG: u8 = 40;
 
 impl Pace {
     pub fn started() -> Self {
-        Self { since: Instant::now() }
+        Self { since: Instant::now(), worth_it: None }
+    }
+
+    /// A pace that began some time ago.
+    ///
+    /// For tests, which otherwise cannot reach the three second mark without
+    /// sleeping for it -- and a test that sleeps is a test that gets deleted.
+    #[cfg(test)]
+    pub(crate) fn began_ms_ago(ms: u64) -> Self {
+        Self { since: Instant::now() - Duration::from_millis(ms), worth_it: None }
     }
 
     pub fn elapsed_ms(&self) -> u128 {
         self.since.elapsed().as_millis()
     }
 
-    /// How much longer, or nothing when saying would be guessing.
+    /// Takes a progress report, and makes the decision if it is time.
+    ///
+    /// Called on each report rather than each frame, which is what makes the
+    /// decision reproducible: it is answered by the first report at or after
+    /// three seconds, and the reports are the same whatever the terminal is
+    /// doing.
+    pub fn observe(&mut self, percent: Option<u8>) {
+        if self.worth_it.is_some() || (self.elapsed_ms() < DECIDE_AFTER_MS) {
+            return;
+        }
+
+        self.worth_it = Some(percent.unwrap_or(0) < ALREADY_WELL_ALONG);
+    }
+
+    /// How much longer, or nothing.
+    ///
+    /// Nothing when the run was judged too short to bother, when the decision
+    /// has not been made yet, or when there is not enough progress to divide by.
     pub fn remaining(&self, percent: Option<u8>) -> Option<Duration> {
+        if self.worth_it != Some(true) {
+            return None;
+        }
+
         remaining(self.elapsed_ms(), percent?)
     }
 }
 
-/// Split from `Pace` so it can be tested without waiting for a clock.
+/// The arithmetic, split from `Pace` so it can be tested without a clock.
 ///
-/// `None` in three cases, each of which is a thing not to say rather than a
-/// thing to say badly:
-///
-/// * nothing has happened yet -- 0% gives a division by zero, and "infinite"
-///   is not an estimate;
-/// * it has barely started. The first percent of a two-hour encode arrives in a
-///   few seconds and implies eight minutes; the number is wrong by an order of
-///   magnitude and settles within seconds, so showing it means showing a
-///   number that visibly lies before it stabilises;
-/// * it is done, where the answer is not "remaining" at all.
+/// Whether the run *deserves* an estimate is decided elsewhere and once; this
+/// only says whether a number can be computed yet. `None` when there is nothing
+/// to divide by, or when the answer would not be a remaining time at all.
 pub fn remaining(elapsed_ms: u128, percent: u8) -> Option<Duration> {
-    if (percent == 0) || (percent >= 100) {
-        return None;
-    }
-
-    // Three seconds, and at least three percent. Either alone is not enough: a
-    // fast encode reaches 40% in under a second, and a slow one takes a minute
-    // to reach 1%.
-    if (elapsed_ms < 3_000) || (percent < 3) {
+    // Below three percent the quotient is mostly noise: one percent of a long
+    // job is a sample too short to extrapolate a total from.
+    if !(3..100).contains(&percent) {
         return None;
     }
 
     let left = elapsed_ms * u128::from(100 - percent) / u128::from(percent);
     let left = Duration::from_millis(left.min(u128::from(u64::MAX)) as u64);
-
-    // Nothing worth saying about the last few seconds. A countdown from eight
-    // is gone before it is read, and the bar itself already says the same thing
-    // by being nearly full -- so this is where the estimate stops competing
-    // with it.
-    if left < Duration::from_secs(10) {
-        return None;
-    }
 
     Some(stepped(left))
 }
@@ -159,29 +179,12 @@ mod tests {
     }
 
     #[test]
-    fn it_says_nothing_rather_than_something_wrong() {
-        // No progress: the arithmetic is a division by zero and the honest
-        // answer is that nobody knows yet.
-        assert_eq!(remaining(60_000, 0), None);
-
-        // Finished: "remaining" is the wrong word for none.
-        assert_eq!(remaining(60_000, 100), None);
-
-        // Barely started. One percent after three seconds implies five minutes,
-        // and the number would visibly change by an order of magnitude within
-        // the next second -- an estimate that is seen to lie is worse than one
-        // that has not appeared yet.
-        assert_eq!(remaining(3_000, 1), None);
-        assert_eq!(remaining(2_900, 50), None, "three seconds, whatever the percentage");
-
-        // And a fast job that is already far along still waits the two seconds,
-        // because the sample is too short to divide by.
-        assert_eq!(remaining(500, 40), None);
-
-        // And nothing about the last few seconds: 95% after a minute is three
-        // seconds left, which is gone before it can be read.
-        assert_eq!(remaining(60_000, 95), None);
-        assert!(remaining(60_000, 80).is_some(), "fifteen seconds is still worth saying");
+    fn it_says_nothing_until_there_is_something_to_divide_by() {
+        // Whether the run deserves an estimate is decided elsewhere; this is
+        // only about whether a number can be computed.
+        assert_eq!(remaining(60_000, 0), None, "no progress is a division by zero");
+        assert_eq!(remaining(60_000, 100), None, "finished is not a remaining time");
+        assert_eq!(remaining(3_000, 1), None, "one percent is a sample too short to extrapolate from");
     }
 
     #[test]
@@ -195,12 +198,62 @@ mod tests {
         assert_eq!(written(Duration::from_secs(3600)), "1:00:00");
     }
 
+    /// A pace that started long enough ago to have decided, without waiting.
+    fn decided_at(percent: u8) -> Pace {
+        let mut pace = Pace::began_ms_ago(4_000);
+        pace.observe(Some(percent));
+        pace
+    }
+
+    #[test]
+    fn a_fast_run_never_gets_an_estimate() {
+        // 40% in three seconds is a job of about seven, and a remaining time
+        // that appears and vanishes inside that window is a flash rather than
+        // information.
+        let quick = decided_at(60);
+        assert_eq!(quick.remaining(Some(60)), None, "a fast run was given an estimate");
+
+        // And it does not change its mind later, however the rate varies. That
+        // is the whole reason the decision is latched rather than re-asked: a
+        // condition re-evaluated each frame is the flicker this avoids.
+        assert_eq!(quick.remaining(Some(70)), None, "it reconsidered");
+        assert_eq!(quick.remaining(Some(95)), None, "it reconsidered near the end");
+    }
+
+    #[test]
+    fn a_slow_run_gets_one_and_keeps_it() {
+        let slow = decided_at(5);
+        assert!(slow.remaining(Some(5)).is_some(), "a slow run was given no estimate");
+        assert!(slow.remaining(Some(50)).is_some(), "it stopped part-way");
+
+        // Including the very end, which is what "keep showing" means. An
+        // estimate that vanishes at 95% is one that disappeared while being
+        // read.
+        assert!(slow.remaining(Some(95)).is_some(), "it vanished near the end");
+    }
+
+    #[test]
+    fn the_decision_waits_for_three_seconds_and_is_made_once() {
+        let mut fresh = Pace::started();
+
+        // Too early to judge: a run that is at 90% after 200ms has not been
+        // watched long enough to say anything about.
+        fresh.observe(Some(90));
+        assert_eq!(fresh.remaining(Some(90)), None, "it decided before three seconds");
+        assert_eq!(fresh.worth_it, None, "it decided before three seconds");
+
+        // And once made, later reports do not remake it.
+        let mut later = decided_at(5);
+        later.observe(Some(90));
+        assert_eq!(later.worth_it, Some(true), "a later report changed the decision");
+    }
+
     #[test]
     fn a_pace_measures_from_when_it_started() {
         let pace = Pace::started();
         assert!(pace.elapsed_ms() < 1_000, "a fresh pace has barely elapsed");
-        // And says nothing yet, which is the guard doing its job rather than an
-        // accident of the clock.
+        // And says nothing yet, because nothing has been decided: the guard
+        // doing its job rather than an accident of the clock.
         assert_eq!(pace.remaining(Some(50)), None);
         assert_eq!(pace.remaining(None), None);
     }
