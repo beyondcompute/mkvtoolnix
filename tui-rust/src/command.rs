@@ -47,6 +47,28 @@ pub enum Request {
         /// could never work -- see the note in `session::apply`.
         target: String,
     },
+    /// Stand an appended file on its own: no longer part of the file above it, but
+    /// a file of its own with its own tracks.
+    ///
+    /// Two calls rather than one, because the core has no operation for it -- and
+    /// the Qt GUI has none either: appending is decided when a file is added, and
+    /// its drag-and-drop refuses both directions of the change. So this closes the
+    /// file and opens it again, which is what a person would otherwise do by hand,
+    /// and the state that comes back is the answer.
+    ///
+    /// It costs what re-reading a file costs, and the status line says so: the
+    /// file's tracks return at the end of the order with the ticks identification
+    /// gives them, and the undo stack clears, because adding and removing files is
+    /// what clears it.
+    ///
+    /// Only for a file that *is* appended. The other direction -- making a
+    /// top-level file appended -- is the same two calls with the other one, and it
+    /// is not here: removing a file removes everything appended to it, so doing it
+    /// to a file with children of its own would drop them.
+    Detach {
+        file: String,
+        path: String,
+    },
     /// A saved configuration, which replaces the one open rather than joining
     /// it. Confirmed before it is sent, because it discards work and the undo
     /// stack cannot take it back -- the records name objects that stop existing.

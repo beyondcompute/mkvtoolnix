@@ -454,6 +454,76 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
     });
 }
 
+#[test]
+fn an_appended_file_can_be_stood_on_its_own() {
+    // The one direction that is safe to compose out of a close and an open, and it
+    // is composed by the application rather than by this test -- so what is checked
+    // is what the front-end really sends, twice, in order.
+    //
+    // Neither the core nor the Qt GUI can undo appending in place: it is decided
+    // when a file is added, and the GUI's own drag-and-drop refuses both directions
+    // of the change. This is what a person would otherwise do by hand.
+    use mtx_tui::app::App;
+    use mtx_tui::command::Request;
+
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["Part1.eng.wav", "Part2.eng.wav"]);
+        let state: State = serde_json::from_value(
+            client.call("merge.addFiles", json!({ "paths": [ paths[0].clone() ] })).expect("adding"),
+        )
+        .expect("the state should deserialise");
+
+        let mut app = App::new(state);
+        let mut encoder = None;
+        let mut reordering = false;
+        let mut send = |app: &mut App, request| {
+            mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
+        };
+
+        let parent = app.state.files[0].id.clone();
+        send(&mut app, Request::AppendFiles { paths: vec![paths[1].clone()], target: parent.clone() });
+
+        let appended = app.state.files.iter().find(|file| file.appended).expect("the appended file").clone();
+        assert_eq!(appended.appended_to.as_deref(), Some(parent.as_str()), "the core should name the parent");
+
+        // Its track is a row of its own -- the table draws it as `↳audio` -- but it
+        // is bound to a track of the parent's, which is what appending means and
+        // what standing the file on its own has to undo.
+        let bound = |app: &App| {
+            app.state
+                .tracks
+                .iter()
+                .filter(|track| track.stream().is_some_and(|stream| stream.appended()))
+                .count()
+        };
+
+        assert_eq!(app.state.tracks.len(), 2, "expected a row per track: {:?}", app.state.tracks);
+        assert_eq!(bound(&app), 1, "the appended file's track is not bound to the parent's");
+
+        send(&mut app, Request::Detach { file: appended.id.clone(), path: appended.file_name.clone() });
+
+        assert_eq!(app.state.files.len(), 2, "the file should still be here: {:?}", app.message);
+        assert!(app.state.files.iter().all(|file| !file.appended), "it is still appended: {:?}", app.state.files);
+        assert!(
+            app.state.files.iter().all(|file| file.appended_to.is_none()),
+            "a file with no parent still reports one"
+        );
+
+        // And its track is unbound now, where before it followed one of the
+        // parent's -- which is the whole point of the operation, and the half a flag
+        // on the file would not have told us.
+        assert_eq!(app.state.tracks.len(), 2, "a track went missing: {:?}", app.state.tracks);
+        assert_eq!(bound(&app), 0, "its track still follows the parent's: {:?}", app.state.tracks);
+
+        // The status line says what it cost, because re-reading a file is not free.
+        assert!(
+            app.message.as_deref().is_some_and(|said| said.contains("on its own")),
+            "nothing was said about it: {:?}",
+            app.message
+        );
+    });
+}
+
 /// A tiny Matroska file that carries no statistics tags, so that measuring it
 /// is the only way to learn its track's size.
 fn matroska_without_statistics(directory: &Path) -> String {

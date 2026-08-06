@@ -146,6 +146,17 @@ describeFile(Session const &session,
   object[Q("container")] = file.container();
   object[Q("appended")]  = appended;
 
+  // *Which* file it is appended to, as a track already reports. Without it a
+  // front-end can see that a file is appended and not whose child it is, so
+  // "does this file have anything appended to it" was a guess from the order of
+  // the list -- and that question decides whether an operation would take other
+  // files with it: removing a file removes everything appended to it.
+  //
+  // Absent rather than empty for a top-level file, so the two cases cannot be
+  // confused by a reader that forgets which way round the flag goes.
+  if (file.m_appendedTo)
+    object[Q("appendedTo")] = session.idFor(file.m_appendedTo);
+
   // From the filesystem, because mkvmerge does not report it. Per-track byte
   // sizes are not available at all unless the source carries statistics tags,
   // in which case they turn up in the track properties as tag_number_of_bytes.

@@ -218,6 +218,28 @@ ASKED FOR, NOT BUILT YET
       including glyphs. maybe a storybook at this point
       but with realistic display window
 
+[x] Standing an appended file on its own. ctrl+a in the files pane, on a file that
+    is appended: the core closes it and opens it again, and the state that comes
+    back is the answer -- the front-end patches nothing.
+
+    Neither the core nor the Qt GUI can undo appending in place. It is decided when
+    a file is added, and SourceFileModel::canDropMimeData refuses both directions
+    of the change: an appended file may be dragged onto another top-level file but
+    never out to the root, and a top-level file may never be dropped onto one. The
+    reason is in file_adder.cpp -- appending binds each track to a parent track of
+    the same type -- so the two directions are not flag flips.
+
+    What it costs, and the status line says so rather than a dialog asking: the file
+    is re-read from disk, its tracks come back at the end of the order with the
+    ticks identification gives them, and the undo stack clears, because adding and
+    removing files is what clears it.
+
+    The other direction is not built and is dark, for one reason worth keeping in
+    one place: removing a file removes everything appended to it, so making a
+    top-level file appended would drop its own children. `merge.state` reports a
+    file's `appendedTo` now, which is the fact that would gate it -- asked of the
+    core rather than guessed from the order of the list.
+
 [ ] The keyspace is nearly full, and attachments are the next thing that wants a
     letter. Settle the scheme before spending another key.
 

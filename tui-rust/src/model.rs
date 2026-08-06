@@ -107,6 +107,12 @@ pub struct File {
     pub container: String,
     #[serde(default)]
     pub appended: bool,
+    /// Which file this one is appended to, when it is. The same pair a track
+    /// carries, and both are needed: the flag says how to draw the row, and the
+    /// parent says what an operation on it would reach -- removing a file removes
+    /// everything appended to it.
+    #[serde(rename = "appendedTo", default)]
+    pub appended_to: Option<String>,
     /// Absent when the file is gone from disk, so this is an Option rather than
     /// a 0 that would render as a real size.
     #[serde(default)]
@@ -331,6 +337,16 @@ impl State {
         let at = self.files.iter().position(|file| file.id == id)?;
 
         (at > 0).then_some(at + 1)
+    }
+
+    /// Whether anything is appended to this file.
+    ///
+    /// Asked of the parent ids rather than of the order of the list. The order does
+    /// group children under their parent, and reading it that way would be an
+    /// inference where the core is offering a fact -- and the fact decides whether
+    /// an operation would take other files with it.
+    pub fn has_appended(&self, file: &File) -> bool {
+        self.files.iter().any(|other| other.appended_to.as_deref() == Some(file.id.as_str()))
     }
 
     /// The file a track came from.

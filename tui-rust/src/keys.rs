@@ -132,6 +132,15 @@ pub fn default_keymap() -> Vec<Binding> {
         // nothing, and the box it opens names what it will append to rather
         // than leaving it to be inferred.
         plain(KeyCode::Char('a'), Action::Append, Some("a")),
+        // In the files pane, beside `a`: `a` appends something onto this file, and
+        // ctrl+a undoes that relationship for the file itself. Cousins, and the
+        // modifier is what keeps them apart -- the letter is the same because the
+        // word is.
+        //
+        // `ctrl+a` and not `A`: shift+a reads as append with emphasis, which is the
+        // confusion this pair exists to avoid. See todo.txt on the keyspace, which
+        // also records that attachments must not take this key now.
+        with(KeyModifiers::CONTROL, KeyCode::Char('a'), Action::Detach, Some("ctrl+a")),
         plain(KeyCode::Char('d'), Action::EditDestination, Some("d")),
         plain(KeyCode::Char('m'), Action::Mux, Some("m")),
         // Beside it, because it is the other thing that runs a process and

@@ -188,6 +188,21 @@ pub fn apply(
 
         Request::RemoveFiles { files } => client.ask(wire::RemoveFiles { files }).map(Some),
 
+        // Closed and opened again, in that order, because there is no operation
+        // for it: appending is decided when a file is added, and neither the core
+        // nor the Qt GUI can undo that decision in place.
+        //
+        // The removal first, so the path is free of the configuration before it is
+        // identified again -- adding it while it is still appended would be adding
+        // the same file twice, which the core would let happen.
+        Request::Detach { file, path } => client.ask(wire::RemoveFiles { files: vec![file] }).and_then(|_| {
+            note = Some(
+                "on its own now — re-read from disk, so its ticks are the ones identification gives".to_owned(),
+            );
+
+            client.ask(wire::AddFiles { paths: vec![path] }).map(Some)
+        }),
+
         Request::Undo => client.ask(wire::Undo {}).map(|_| None),
         Request::Redo => client.ask(wire::Redo {}).map(|_| None),
 

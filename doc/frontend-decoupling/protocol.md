@@ -63,6 +63,12 @@ took minutes would stall every other request behind it, and a front-end that
 could ask nothing meanwhile could neither draw progress nor stop it. mkvmerge is
 killed rather than asked politely, which is what the GUI does too.
 
+A file reports `appended`, and `appendedTo` when it is -- the same pair a track
+carries. Both are needed rather than one: the flag says how to draw it, and the
+parent says what an operation on it would reach, because **removing a file removes
+everything appended to it**. A front-end that knew only the flag had to guess
+parentage from the order of the list.
+
 `merge.state` is the shape every mutating call returns, so a front-end replaces
 its state rather than patching it. Patching means knowing the rules — that
 excluding a parent excludes its appended tracks, that adding a file recomputes

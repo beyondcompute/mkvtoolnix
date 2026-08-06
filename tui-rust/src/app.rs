@@ -158,6 +158,8 @@ pub enum Action {
     /// Append a file onto the one under the cursor -- concatenation, not
     /// another file beside it.
     Append,
+    /// Stand the appended file under the cursor on its own.
+    Detach,
     /// Close the file under the cursor, and its tracks with it.
     CloseFile,
     Edit,
@@ -210,6 +212,7 @@ impl Action {
             | Self::ReorderTrack(_)
             | Self::ClearCell
             | Self::Edit
+            | Self::Detach
             | Self::Encode
             | Self::Append
             | Self::CloseFile => Scope::Contextual,
@@ -241,6 +244,9 @@ impl Action {
             Self::Open => "open",
             Self::Append => "append",
             Self::CloseFile => "close",
+            // Not "detach": what it does is put the file on its own, and the word
+            // the pane already uses for the relationship is appended.
+            Self::Detach => "on its own",
             Self::Edit => "edit",
             Self::Quit => "quit",
         }
@@ -272,7 +278,7 @@ impl Action {
             // would light each on the other's availability.
             Self::Undo | Self::Redo => None,
             Self::ClearCell | Self::EditDestination | Self::Mux | Self::Encode => None,
-            Self::Open | Self::Append | Self::CloseFile => None,
+            Self::Open | Self::Append | Self::CloseFile | Self::Detach => None,
             Self::Point(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
@@ -1855,6 +1861,24 @@ impl App {
             Action::CloseFile => match self.file_under_cursor() {
                 Some(file) => Effect::Ask(Request::RemoveFiles { files: vec![file.id.clone()] }),
                 None => Effect::Nothing,
+            },
+
+            // Only on a file that is appended, which is the direction that is safe
+            // to compose out of a close and an open: an appended file has nothing
+            // appended to it -- mkvtoolnix allows one level -- so closing it takes
+            // nothing else with it.
+            //
+            // The other direction is dark for a reason worth keeping in one place:
+            // removing a file removes everything appended to it, so making a
+            // top-level file appended would drop its own children. `has_appended`
+            // is the fact that would gate it, and it is asked of the parent ids
+            // the core reports rather than of the order of the list.
+            Action::Detach => match self.file_under_cursor() {
+                Some(file) if file.appended => Effect::Ask(Request::Detach {
+                    file: file.id.clone(),
+                    path: file.file_name.clone(),
+                }),
+                _ => Effect::Nothing,
             },
 
             Action::Encode if self.encoding.running() => Effect::Ask(Request::AbortEncode),
@@ -4181,6 +4205,48 @@ mod tests {
         app.act(Action::MoveCursor(Direction::Up));
         app.set_editable_columns(all);
         assert_eq!(app.cell().map(Cell::column), Some(Default), "the column comes back with the row that can hold it");
+    }
+
+    #[test]
+    fn a_file_stands_on_its_own_only_if_it_is_appended_now() {
+        // One direction, deliberately. An appended file has nothing appended to it
+        // -- mkvtoolnix allows one level -- so closing it takes nothing else with
+        // it, and closing plus opening is a change the core can already express.
+        //
+        // The other direction is dark because removing a file removes everything
+        // appended to it, so doing this to a file with children would drop them.
+        let state: State = serde_json::from_str(
+            r#"{"global":{},"files":[
+                 {"id":"f0","fileName":"/media/Show.part1.mkv"},
+                 {"id":"f1","fileName":"/media/Show.part2.mkv","appended":true,"appendedTo":"f0"}],
+               "tracks":[{"id":"t0","type":"video","copy":true,"file":"f0"}]}"#,
+        )
+        .expect("the fixture should parse");
+
+        let mut app = App::new(state);
+        app.look_at(Focus::Files);
+        app.set_viewport(6, 6, 6, 6);
+
+        // On the top-level file: nothing, and it is the parent of the other, which
+        // is exactly the case that would lose a file.
+        assert!(app.state.has_appended(&app.state.files[0]), "the fixture's first file has a child");
+        assert!(!app.is_available(Action::Detach), "offered on a file that is not appended");
+
+        // On the appended one: the two calls, aimed at it by id and by path.
+        app.files.move_to(1, 2, 6);
+        assert!(app.is_available(Action::Detach), "not offered on an appended file");
+
+        let request = app.act(Action::Detach);
+        let Some(Request::Detach { file, path }) = request else { panic!("expected a detach, got {request:?}") };
+        assert_eq!(file, "f1");
+        assert_eq!(path, "/media/Show.part2.mkv", "the path is what re-opens it, so it has to travel");
+
+        // And not from the tracks pane, where "the file this track came from" is an
+        // inference -- the same rule `a` follows. The fixture carries a track so
+        // that pane can hold the cursor at all: an empty one refuses it.
+        app.look_at(Focus::Tracks);
+        assert_eq!(app.focus(), Focus::Tracks, "the tracks pane should have taken the cursor");
+        assert!(!app.is_available(Action::Detach), "reachable from a pane that names no file");
     }
 
     #[test]

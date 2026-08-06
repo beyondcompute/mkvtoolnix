@@ -1114,6 +1114,33 @@ scenario "each method reads the parameters it is documented to take" do |_c, _tm
   end
 end
 
+scenario "a file says what it is appended to, not only that it is" do |c, tmp_dir|
+  # The flag says how to draw the file; the parent says what an operation on it
+  # would reach. Removing a file removes everything appended to it, so a front-end
+  # deciding whether to offer that needs the parent as a fact rather than as a guess
+  # from the order of the list.
+  first  = File.join(tmp_dir, "A.eng.wav")
+  second = File.join(tmp_dir, "B.eng.wav")
+  [ first, second ].each do |path|
+    File.binwrite(path, [ "RIFF", 36 + 4_800, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 4_800 ]
+                          .pack("a4Va8VvvVVvva4V") + ("\0" * 4_800))
+  end
+
+  state  = c.result("merge.addFiles", "paths" => [ first ])
+  parent = state["files"].first["id"]
+  expect(!state["files"].first.key?("appendedTo"), "a top-level file should name no parent")
+
+  state = c.result("merge.appendFiles", "paths" => [ second ], "target" => parent)
+  child = state["files"].find { |file| file["appended"] }
+
+  expect(child, "the appended file is missing from the state")
+  expect(child["appendedTo"] == parent, "expected #{parent}, got #{child['appendedTo'].inspect}")
+
+  # And it survives being asked again, which is the form a front-end reads it in.
+  again = c.result("merge.state")["files"].find { |file| file["appended"] }
+  expect(again["appendedTo"] == parent, "the parent is not reported by merge.state")
+end
+
 scenario "what this build reads is answered rather than assumed" do |c, _tmp_dir|
   # A front-end dims what mkvmerge cannot read, and the list has to come from here:
   # it is a fact about this binary. A build without libFLAC reads no FLAC, so a copy
