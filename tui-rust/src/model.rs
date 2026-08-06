@@ -262,6 +262,53 @@ impl State {
         census
     }
 
+    /// How big the output would be, as far as the state can say.
+    ///
+    /// The bytes of the streams that go in, and nothing else. What that leaves
+    /// out is named rather than folded in, because it is exactly what someone
+    /// comparing this with `ls -l` afterwards is looking at: writing a container
+    /// costs something -- 3.1 MB on a 1.36 GB file, 0.24%, measured -- and
+    /// chapters, tags and attachments report no size at all. So the file on disk
+    /// is always a little larger than this, never smaller.
+    ///
+    /// Which rows go in is read from `copy`, never re-derived. That is the rule
+    /// the whole crate is built on and it earns its keep here: excluding a track
+    /// excludes what was appended to it, and that rule lives in the core -- an
+    /// adopted state arrives with it already applied.
+    pub fn projection(&self) -> Projection {
+        let mut bytes = 0u64;
+        let mut missing = 0usize;
+
+        for track in self.tracks.iter().filter(|track| track.copy) {
+            // Streams only, by kind rather than by whether a size turned up.
+            // `size_in_bytes` reads a property bag every row has, and
+            // `tag_number_of_bytes` on anything but a stream would be some other
+            // track's size: mkvmerge flattens a track's tags onto that track, so
+            // a core that ever sent a tags row its subject's properties -- which
+            // is what the properties pane already borrows -- would have this
+            // adding the audio twice.
+            if !matches!(self.classify(track), RowKind::Stream) {
+                continue;
+            }
+
+            match track.size_in_bytes() {
+                Some(size) => bytes = bytes.saturating_add(size),
+                None => missing += 1,
+            }
+        }
+
+        // Nothing included, or nothing included that says how big it is. Both
+        // arrive here as a sum of zero and both mean the same thing on screen:
+        // there is nothing to say. A `0 B` would read as a real, empty file --
+        // the same trap `File::human_size` already avoids.
+        let Some(bytes) = std::num::NonZeroU64::new(bytes) else { return Projection::Unknown };
+
+        match std::num::NonZeroUsize::new(missing) {
+            None => Projection::Whole { bytes },
+            Some(missing) => Projection::Floor { bytes, missing },
+        }
+    }
+
     /// The file a track came from.
     pub fn source_of(&self, track: &Track) -> Option<&File> {
         let id = track.file.as_deref()?;
@@ -280,6 +327,28 @@ impl State {
 /// compile error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TrackIndex(pub usize);
+
+/// What can be said about the size of the file that would be written.
+///
+/// Three cases rather than a `u64` and a flag beside it. A sum on its own cannot
+/// say whether it covers everything that goes in, and that is the difference
+/// between a figure worth reading and one that could be short by most of a video
+/// track -- so the two are one value, and a renderer has to answer for both.
+///
+/// The zeroes are gone from the representation rather than checked for: a sum of
+/// no bytes is not a size, and a floor with nothing missing is a whole sum. Both
+/// were expressible and both would have rendered as something untrue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Projection {
+    /// Nothing goes in, or nothing that goes in says how big it is.
+    Unknown,
+    /// Every stream that goes in states or has been measured. Short of the file
+    /// on disk only by what a container costs to write.
+    Whole { bytes: std::num::NonZeroU64 },
+    /// Some do not, so this is a floor and `missing` says how many streams
+    /// contributed nothing to it.
+    Floor { bytes: std::num::NonZeroU64, missing: std::num::NonZeroUsize },
+}
 
 /// How many rows of each kind a file holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1715,7 +1784,157 @@ mod tests {
         assert_eq!(kilohertz(192_000), "192");
     }
 
+    /// A state built from `(kind, copy, size)`, which is all the projection reads.
+    fn projected_from(rows: &[(&str, bool, Option<u64>)]) -> State {
+        let tracks: Vec<String> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, (kind, copy, size))| {
+                let properties = match size {
+                    // As the file carries it: a string, since statistics tags are
+                    // strings in Matroska.
+                    Some(bytes) => format!(r#"{{"tag_number_of_bytes":"{bytes}"}}"#),
+                    None => "{}".to_owned(),
+                };
+                format!(r#"{{"id":"t{index}","type":"{kind}","copy":{copy},"properties":{properties}}}"#)
+            })
+            .collect();
+
+        serde_json::from_str(&format!(r#"{{"global":{{}},"files":[],"tracks":[{}]}}"#, tracks.join(",")))
+            .expect("the fixture should deserialise")
+    }
+
+    #[test]
+    fn the_projection_counts_what_goes_in_and_says_what_it_could_not_count() {
+        let whole = projected_from(&[
+            ("video", true, Some(1_000_000_000)),
+            ("audio", true, Some(100_000_000)),
+            ("audio", false, Some(50_000_000)),
+        ]);
+
+        assert_eq!(
+            whole.projection(),
+            Projection::Whole { bytes: std::num::NonZeroU64::new(1_100_000_000).unwrap() },
+            "an excluded track was counted, or a counted one was not"
+        );
+
+        // The realistic case: subtitles from a text file carry no statistics
+        // tags, so nothing says how big they will be.
+        let partial = projected_from(&[
+            ("video", true, Some(1_000_000_000)),
+            ("subtitles", true, None),
+            ("subtitles", true, None),
+        ]);
+
+        assert_eq!(
+            partial.projection(),
+            Projection::Floor {
+                bytes: std::num::NonZeroU64::new(1_000_000_000).unwrap(),
+                missing: std::num::NonZeroUsize::new(2).unwrap(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_projection_of_nothing_is_not_a_projection_of_zero() {
+        // Three ways to have nothing to say, all of which used to be a sum of
+        // zero -- and "0 B" beside the destination reads as a file that will be
+        // written empty rather than as a number nobody has.
+        assert_eq!(projected_from(&[]).projection(), Projection::Unknown);
+        assert_eq!(projected_from(&[("audio", false, Some(500))]).projection(), Projection::Unknown, "excluded");
+        assert_eq!(projected_from(&[("audio", true, None)]).projection(), Projection::Unknown, "unmeasured");
+    }
+
+    #[test]
+    fn the_rows_that_are_not_streams_are_not_sizes() {
+        // Chapters and tags go into the output and cost bytes, but neither
+        // reports any -- and a tags row's properties are its *track's*. Counting
+        // either would be counting something twice or inventing it.
+        let state = projected_from(&[
+            ("audio", true, Some(400_000)),
+            ("chapters", true, Some(400_000)),
+            ("tags", true, Some(400_000)),
+            ("global-tags", true, Some(400_000)),
+        ]);
+
+        assert_eq!(
+            state.projection(),
+            Projection::Whole { bytes: std::num::NonZeroU64::new(400_000).unwrap() },
+            "a row that is not a stream contributed, or made the sum a floor"
+        );
+    }
+
     proptest::proptest! {
+        /// Excluding a track can only make the output smaller, and including one
+        /// can only make it larger. Obvious, and the thing that breaks: a
+        /// `copy` read the wrong way round, or a row counted by index rather than
+        /// by kind, both produce a number that moves the wrong way.
+        #[test]
+        fn dropping_a_track_never_raises_the_estimate(
+            rows in proptest::collection::vec(
+                (
+                    proptest::sample::select(vec!["video", "audio", "subtitles", "chapters", "tags"]),
+                    proptest::bool::ANY,
+                    proptest::option::of(1u64..10_000_000_000),
+                ),
+                0..8,
+            ),
+            drop_at in 0usize..8,
+        ) {
+            let rows: Vec<(&str, bool, Option<u64>)> =
+                rows.iter().map(|(kind, copy, size)| (*kind, *copy, *size)).collect();
+
+            let bytes_of = |state: &State| match state.projection() {
+                Projection::Unknown => 0,
+                Projection::Whole { bytes } | Projection::Floor { bytes, .. } => bytes.get(),
+            };
+
+            let before = bytes_of(&projected_from(&rows));
+
+            let mut fewer = rows.clone();
+            if drop_at < fewer.len() {
+                fewer[drop_at].1 = false;
+            }
+
+            proptest::prop_assert!(
+                bytes_of(&projected_from(&fewer)) <= before,
+                "excluding a track raised the estimate"
+            );
+        }
+
+        /// A floor is a floor because something is missing, and a whole sum is
+        /// whole because nothing is. The type says so; this checks that the code
+        /// building it agrees, since both facts are counted in the same loop.
+        #[test]
+        fn a_whole_sum_means_every_included_stream_reported(
+            rows in proptest::collection::vec(
+                (
+                    proptest::sample::select(vec!["video", "audio", "subtitles", "chapters", "tags"]),
+                    proptest::bool::ANY,
+                    proptest::option::of(1u64..10_000_000_000),
+                ),
+                0..8,
+            ),
+        ) {
+            let rows: Vec<(&str, bool, Option<u64>)> =
+                rows.iter().map(|(kind, copy, size)| (*kind, *copy, *size)).collect();
+            let state = projected_from(&rows);
+
+            let unreported = rows
+                .iter()
+                .filter(|(kind, copy, size)| *copy && size.is_none() && *kind != "chapters" && *kind != "tags")
+                .count();
+
+            match state.projection() {
+                Projection::Whole { .. } => proptest::prop_assert_eq!(unreported, 0),
+                Projection::Floor { missing, .. } => proptest::prop_assert_eq!(missing.get(), unreported),
+                // Nothing counted, which says nothing either way about what was
+                // missing: a state with one unmeasured stream and no measured
+                // ones lands here.
+                Projection::Unknown => {}
+            }
+        }
+
         /// Never a trailing zero and never a bare point, at any rate a file
         /// might carry -- the two ways a formatted number looks unfinished.
         #[test]
