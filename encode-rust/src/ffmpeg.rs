@@ -318,6 +318,36 @@ impl Job {
             self.source.to_string_lossy().into_owned(),
             "-map".to_owned(),
             format!("0:{}", self.track),
+            // No chapters. ffmpeg copies them from the first input that has any,
+            // and what comes out of here is one audio track -- a chapter list
+            // belongs to a film, not to a track taken out of one.
+            //
+            // It is not merely a spare row: the front-end adds this file beside
+            // the source it came from, so both are in the mux, and mkvmerge
+            // concatenates the two chapter sets. Measured on a two-chapter film:
+            // four chapters out, "Opening, Middle, Opening, Middle".
+            //
+            // Outside the codec branch because a pass-through carries them just
+            // the same -- `-c copy` copies the streams, and this default has
+            // nothing to do with the streams.
+            "-map_chapters".to_owned(),
+            "-1".to_owned(),
+            // Nor the file's own metadata: its title, and any tags describing the
+            // segment. This file is a track, and a track that claims to be "Blade
+            // Runner" makes the front-end offer that title for the mux.
+            //
+            // `:g` matters. Plain `-map_metadata -1` was tried and takes the
+            // stream's language and name with it -- verified against ffmpeg 8.1,
+            // which returns `und` and no name -- and those are exactly what should
+            // survive: the new track stands in for the old one.
+            //
+            // What still comes out is ffmpeg's own `ENCODER` stamp, global and
+            // per-track. That is a true statement about the file in hand rather
+            // than anything carried over, and the only way to stop it is
+            // `-fflags +bitexact`, which also strips the version from the writing
+            // application -- provenance lost to remove one honest tag.
+            "-map_metadata:g".to_owned(),
+            "-1".to_owned(),
         ];
 
         match &self.codec {
@@ -500,7 +530,7 @@ pub fn drain(reader: impl std::io::Read) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{duration_in, kind_in, stream_line};
+    use super::{duration_in, kind_in, stream_line, Job};
 
     /// The legend ffmpeg prints above its list, and two real entries.
     const LISTING: &str = "Encoders:\n V..... = Video\n A..... = Audio\n S..... = Subtitle\n ------\n A....D aac                  AAC (Advanced Audio Coding)\n V....D libx264              H.264\n A....D libopus              libopus Opus\n";
@@ -607,5 +637,65 @@ Input #0, matroska,webm, from 'a.mkv':
         // the whole list: an empty list is indistinguishable from "no ffmpeg".
         let names: Vec<String> = parsed(" A....D aac                  AAC\n").into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, vec!["aac".to_owned()]);
+    }
+
+
+    fn job(codec: Option<&str>) -> Job {
+        Job {
+            source: "/media/incoming/Film.mkv".into(),
+            layouts: Vec::new(),
+            track: 1,
+            output: "/media/incoming/Film.track1.mka".into(),
+            codec: codec.map(str::to_owned),
+            bitrate: None,
+            duration_ms: None,
+        }
+    }
+
+    /// The pair either side of a flag, so an assertion says "this value, for
+    /// this flag" rather than "this string appears somewhere".
+    fn value_of(arguments: &[String], flag: &str) -> Option<String> {
+        arguments.iter().position(|argument| argument == flag).and_then(|at| arguments.get(at + 1)).cloned()
+    }
+
+    #[test]
+    fn what_comes_out_is_a_track_and_not_a_film() {
+        // A chapter list belongs to a film. ffmpeg copies one from the first
+        // input that has any, so a re-encoded audio track arrived carrying the
+        // whole film's chapters -- and since the front-end adds this file beside
+        // the source it came from, mkvmerge saw two sets and wrote both: four
+        // chapters out of a two-chapter film.
+        //
+        // The same for the file's own title, which would otherwise be offered as
+        // the title of the mux.
+        for codec in [None, Some("libopus")] {
+            let arguments = job(codec).arguments();
+            let what = codec.unwrap_or("a pass-through");
+
+            assert_eq!(value_of(&arguments, "-map_chapters").as_deref(), Some("-1"), "{what} carries chapters");
+            assert_eq!(value_of(&arguments, "-map_metadata:g").as_deref(), Some("-1"), "{what} carries the title");
+
+            // And not the blunt version of the second one. `-map_metadata -1`
+            // takes the stream's language and name with it -- ffmpeg 8.1 returns
+            // `und` and no name -- and those are the things that should survive,
+            // because the new track stands in for the old one.
+            assert!(
+                !arguments.iter().any(|argument| argument == "-map_metadata"),
+                "{what} drops the stream's own metadata: {arguments:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pass_through_keeps_the_numbers_the_source_states() {
+        // Statistics tags describe the bytes of a track, so a re-encode has to
+        // clear them -- a 2.7 kB file claiming a gigabyte is what happened when
+        // it did not. A copy is the other way round: the bytes are the same
+        // bytes, and the source's numbers are still true of them.
+        let copied = job(None).arguments();
+        let encoded = job(Some("libopus")).arguments();
+
+        assert!(!copied.iter().any(|argument| argument == "NUMBER_OF_BYTES="), "a copy cleared what is still true");
+        assert!(encoded.iter().any(|argument| argument == "NUMBER_OF_BYTES="), "a re-encode kept a stale size");
     }
 }

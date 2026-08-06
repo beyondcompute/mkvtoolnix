@@ -383,6 +383,21 @@ UNDECIDED
 [ ] The overall look. Raised once and deflected as too much at once. If
     revisited, one question at a time.
 
+[ ] What a re-encode still brings across. Chapters and the file's title are
+    refused now (see doc/frontend-decoupling/transcoding.md for the table and the
+    experiments behind it). Two remainders, neither worth a change on its own:
+
+    ffmpeg stamps its own `ENCODER` tag on the file and on the track, so a
+    produced file shows a global-tags row it did not have to. Removing it needs
+    `-fflags +bitexact`, which also drops the version from the writing
+    application -- an honest tag traded for lost provenance.
+
+    A track's delay survives normally -- 1.000s in, 1.001s out, the residue being
+    the encoder's frame grid -- but not from a file whose *only* track starts
+    late: there the late start is the file's own and ffmpeg normalises it away.
+    `-copyts` fixes that one case and risks the ones with absolute clocks (a
+    transport stream starting at 40000s), so it is noted rather than taken.
+
 
 ELSEWHERE
 ---------

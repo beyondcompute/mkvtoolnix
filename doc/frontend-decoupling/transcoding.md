@@ -134,6 +134,38 @@ front-end changes nothing until the encoder says it worked.
 **The result is a file, and joins the Files pane as one.** It is a file; there is
 nowhere else it could honestly go, and `merge.addFiles` puts it there for free.
 
+**And it holds the track, not the film it came out of.** ffmpeg's defaults are
+built for converting a file, so the obvious command line brings across everything
+that describes the whole thing:
+
+| | |
+|---|---|
+| chapters | refused with `-map_chapters -1` |
+| the file's title and segment tags | refused with `-map_metadata:g -1` |
+| the source's statistics tags | cleared by name, per stream |
+| the track's language and name | **kept** — the new track stands in for the old |
+| attachments, other tracks | never came: only the one stream is mapped |
+| ffmpeg's own `ENCODER` tags | left; they describe the file in hand |
+
+Chapters were the one that did damage rather than clutter. The produced file goes
+into the mux *beside* the source it came from, so mkvmerge saw two chapter sets
+and wrote both: four chapters out of a two-chapter film.
+
+`:g` on the metadata one is load-bearing. Plain `-map_metadata -1` takes the
+stream's language and name with it — verified against ffmpeg 8.1, which returns
+`und` and no name — and those are the two things that must survive, because the
+whole point is a track that can replace the one it was made from.
+
+The `ENCODER` tags are ffmpeg's own statements about the file it just wrote, not
+anything carried over, and the only way to stop them is `-fflags +bitexact`, which
+also strips the version from the writing application. Provenance lost to remove an
+honest tag.
+
+A track's delay survives: an audio track starting a second after its file's video
+comes out starting a second in, give or take the encoder's frame granularity —
+1.000s in, 1.001s out on libopus. The exception is a file whose *only* track starts
+late, where that start is the file's own and ffmpeg normalises it away.
+
 **Its track lands after the original, and the original is unticked.** Both stay
 listed. That is how you compare them, and how you change your mind.
 

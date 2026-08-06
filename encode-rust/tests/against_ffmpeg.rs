@@ -249,6 +249,105 @@ fn a_pass_through_copies_the_stream() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// The same silence, in a file that is also a film: chapters, a title, and a
+/// track with a language and a name.
+///
+/// Everything an audio track can be surrounded by, because the question is what
+/// comes out attached to the track when only the track was asked for.
+fn a_source_that_is_a_film(directory: &std::path::Path) -> String {
+    let chapters = directory.join("chapters.txt");
+    std::fs::write(
+        &chapters,
+        ";FFMETADATA1\ntitle=A Film\n\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1500\ntitle=Opening\n\n\
+         [CHAPTER]\nTIMEBASE=1/1000\nSTART=1500\nEND=3000\ntitle=Middle\n",
+    )
+    .expect("writing the chapters");
+
+    let path = directory.join("film.mkv");
+    let made = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"])
+        .arg("-i")
+        .arg(&chapters)
+        // After both inputs, so it bounds the *output*. Between them it is an
+        // input option belonging to the metadata file, and the silence stays
+        // infinite -- which is a fixture that never finishes being built.
+        .args(["-t", "3", "-map_metadata", "1", "-c:a", "flac"])
+        .args(["-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "title=Surround"])
+        .arg(&path)
+        .status()
+        .expect("ffmpeg should run");
+
+    assert!(made.success(), "the fixture should be made");
+    path.to_string_lossy().into_owned()
+}
+
+/// What ffprobe says about a file, as JSON. Asked of ffmpeg's own tool rather
+/// than of mkvtoolnix, so these tests stay independent of it.
+fn probed(path: &std::path::Path, of: &str) -> Value {
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-of", "json", "-show_entries", of])
+        .arg(path)
+        .output()
+        .expect("ffprobe should run");
+
+    serde_json::from_slice(&output.stdout).expect("ffprobe should answer in JSON")
+}
+
+#[test]
+fn a_re_encoded_track_comes_out_as_a_track() {
+    let mut sidecar = Sidecar::start();
+
+    if !have_ffmpeg(&mut sidecar) {
+        return;
+    }
+
+    let directory = scratch("just-the-track");
+    let source = a_source_that_is_a_film(&directory);
+    let output = directory.join("track.mka");
+
+    // The film's chapters were riding along. Not merely a spare row: the
+    // front-end adds this file beside the source it came from, both go into the
+    // mux, and mkvmerge concatenates the two chapter sets -- four chapters out of
+    // a two-chapter film, "Opening, Middle, Opening, Middle".
+    let started = sidecar.call(
+        "encode.run",
+        json!({ "source": source, "track": 0, "codec": "libopus", "bitrate": "96k",
+                "output": output.to_string_lossy(), "durationMs": 3_000 }),
+    );
+    assert_eq!(started["result"]["started"], true, "{started}");
+
+    let finished = sidecar.wait_for("encode.finished");
+    assert_eq!(finished["params"]["status"], "ok", "{finished}");
+
+    let chapters = probed(&output, "chapter").get("chapters").cloned().unwrap_or(json!([]));
+    assert_eq!(chapters, json!([]), "the film's chapters came with the track");
+
+    // Nor the film's title. A file claiming to be "A Film" is one the front-end
+    // will offer as the title of the mux.
+    let format = probed(&output, "format_tags");
+    let title = format["format"]["tags"]["title"].as_str();
+    assert_eq!(title, None, "the film's title came with the track: {format}");
+
+    // And what should survive did. The new track stands in for the old one, so
+    // it has to be the same track in every respect but its bytes -- which is why
+    // the metadata is cleared by name and per stream rather than with
+    // `-map_metadata -1`, which takes these two with it.
+    let streams = probed(&output, "stream_tags");
+    let tags = &streams["streams"][0]["tags"];
+    assert_eq!(tags["language"].as_str(), Some("eng"), "the language was lost: {streams}");
+    assert_eq!(tags["title"].as_str(), Some("Surround"), "the track's name was lost: {streams}");
+
+    // The statistics the source stated describe the source. A re-encode that
+    // kept them has a 2.7 kB file claiming a gigabyte, and a front-end believes
+    // it, because a file stating its own size is normally the cheapest truth
+    // there is.
+    assert_eq!(tags["NUMBER_OF_BYTES"].as_str(), None, "a stale size came through: {streams}");
+    assert_eq!(tags["BPS"].as_str(), None, "a stale bitrate came through: {streams}");
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 #[test]
 fn a_failure_leaves_nothing_behind() {
     let mut sidecar = Sidecar::start();
