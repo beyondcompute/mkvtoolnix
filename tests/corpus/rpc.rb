@@ -128,8 +128,16 @@ class Client
   # Reads until a notification with this method turns up, keeping anything else
   # it passes. For the ones that arrive on their own rather than while a request
   # is in flight -- a scan finishing has no reply to ride along with.
+  # The next notification of this method, optionally the next one whose params
+  # satisfy a block.
+  #
+  # The filter is what makes it usable when several are coming: two scans send two
+  # `merge.measured` notifications in whichever order they finish, and without a
+  # way to say which one is wanted, both waits answer with the first to arrive.
   def wait_for_notification(method)
-    found = @notifications.find { |n| n["method"] == method }
+    matching = ->(message) { (message["method"] == method) && (!block_given? || yield(message["params"])) }
+
+    found = @notifications.find { |message| matching.call(message) }
     return found if found
 
     loop do
@@ -137,7 +145,7 @@ class Client
       next if message.key?("id")
 
       @notifications << message
-      return message if message["method"] == method
+      return message if matching.call(message)
     end
   end
 
@@ -202,6 +210,25 @@ def fixture(tmp_dir, name)
   File.write(target, File.read(source)
                          .gsub("${CASE_DIR}", File.join(CORPUS_DIR, "fixtures"))
                          .gsub("${TMP}", tmp_dir))
+  target
+end
+
+# A Matroska file that says nothing about its own track sizes.
+#
+# What a file from any other muxer looks like, and so the only kind measuring has
+# anything to do with: mkvmerge writes statistics tags into everything it
+# produces, and a file that states its sizes is skipped. `seconds` decides how
+# long the walk takes, which is what the scenarios below need to control.
+def bare_mkv(tmp_dir, name, seconds)
+  bytes = 192_000 * seconds
+  wav   = File.join(tmp_dir, "#{File.basename(name, '.mkv')}.wav")
+  File.binwrite(wav, [ "RIFF", 36 + bytes, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", bytes ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * bytes))
+
+  target = File.join(tmp_dir, name)
+  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "--disable-track-statistics-tags",
+         "-o", target, wav, out: File::NULL, err: File::NULL) || raise("could not build #{name}")
+
   target
 end
 
@@ -926,6 +953,106 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
   # notification goes out, so a front-end that refetches on hearing it is told
   # the truth rather than a moment of it.
   expect(after["measuring"] == [], "the scan should have left the set, got #{after['measuring'].inspect}")
+end
+
+scenario "a scan belongs to its file, not to its position" do |c, tmp_dir|
+  # Reordering while a scan is running is a thing a person will do -- the list is
+  # right there and the scan takes half a minute on a large file -- and the
+  # measurements have to come back against the files they were taken from.
+  #
+  # Two files of different lengths, so a swapped answer is visible: with equal
+  # ones every arrangement looks correct.
+  short = bare_mkv(tmp_dir, "Short.mkv", 1)
+  long  = bare_mkv(tmp_dir, "Long.mkv", 4)
+
+  state = c.result("merge.addFiles", "paths" => [ short, long ])
+  ids   = state["files"].each_with_object({}) { |file, all| all[File.basename(file["fileName"])] = file["id"] }
+
+  started = c.result("merge.measure", {})["started"]
+  expect(started.sort == ids.values.sort, "both files should be scanned, got #{started.inspect}")
+
+  # While they are running, which is the whole point of the scenario.
+  during = c.result("merge.state", {})
+  expect(!during["measuring"].empty?, "the reorder should happen during a scan")
+
+  moved = c.result("merge.moveFiles", "files" => [ ids["Long.mkv"] ], "direction" => "up")
+  expect(moved["files"].map { |file| File.basename(file["fileName"]) } == [ "Long.mkv", "Short.mkv" ],
+         "the move should have happened: #{moved['files'].map { |f| f['fileName'] }.inspect}")
+
+  # And the ids are the same ones, which is what the rest of this rests on: they
+  # are minted per object and carried across, so a file's identity does not
+  # depend on where it sits.
+  expect(moved["files"].map { |file| file["id"] }.sort == ids.values.sort,
+         "moving a file renamed something: #{moved['files'].map { |f| f['id'] }.inspect}")
+
+  sizes = {}
+  Timeout.timeout(60) do
+    ids.each do |name, id|
+      note = c.wait_for_notification("merge.measured") { |params| params["file"] == id }
+      expect(note["params"]["error"].nil?, "#{name}: #{note['params']['error']}")
+      sizes[name] = note["params"]["tracks"].values.first["bytes"].to_i
+    end
+  end
+
+  # The longer file measured larger. If a scan's answer had landed on the file
+  # that took its place, this is the pair that would be the wrong way round.
+  expect(sizes["Long.mkv"] > sizes["Short.mkv"],
+         "the measurements do not match the files: #{sizes.inspect}")
+
+  # And the state says the same, per file, after the move: the numbers reach a
+  # track through its file's id rather than through an index into a list.
+  after = c.result("merge.state", {})
+  by_file = after["tracks"].each_with_object({}) { |track, all| all[track["file"]] = track["measuredBytes"].to_i }
+  expect(by_file[ids["Long.mkv"]] == sizes["Long.mkv"] && by_file[ids["Short.mkv"]] == sizes["Short.mkv"],
+         "the state disagrees with the notifications: #{by_file.inspect} against #{sizes.inspect}")
+end
+
+scenario "closing a file stops the scan of it" do |c, tmp_dir|
+  # Left running, the walk read every byte of a file nobody had open, held the
+  # one-walk-at-a-time lock against the file opened next, and left the front-end
+  # showing a scan for a row that was no longer on screen. Nothing was *wrong*
+  # afterwards -- ids are never reused, so the answer could not land on another
+  # file -- which is exactly why it went unnoticed.
+  big = bare_mkv(tmp_dir, "Big.mkv", 240)
+
+  state = c.result("merge.addFiles", "paths" => [ big ])
+  id    = state["files"].first["id"]
+
+  expect(c.result("merge.measure", {})["started"] == [ id ], "the file should be scanned")
+  expect(c.result("merge.state", {})["measuring"] == [ id ], "and the state should say so")
+
+  c.result("merge.removeFiles", "files" => [ id ])
+
+  # Reported, and reported as what it was. An aborted walk is indistinguishable
+  # from a damaged file at the point the result comes back, and "could not be
+  # read" about a file the caller closed on purpose reads as a warning about the
+  # file. It is also the proof that the walk stopped rather than finished: a scan
+  # that ran to the end sends its numbers and no error at all.
+  note = nil
+  Timeout.timeout(120) { note = c.wait_for_notification("merge.measured") { |params| params["file"] == id } }
+  expect(note["params"]["error"] == "the file was closed",
+         "a closed file's scan reported #{note['params'].inspect}")
+
+  # And nothing is left being scanned. A front-end draws its spinners from this,
+  # so an id here that names no open file is a spinner with nothing behind it.
+  Timeout.timeout(30) do
+    sleep(0.05) until c.result("merge.state", {})["measuring"].empty?
+  end
+
+  # The session is still usable afterwards, and still measures. Both matter: the
+  # abort reaches into a walk in progress, and the lock it was holding has to
+  # come back.
+  again = c.result("merge.addFiles", "paths" => [ bare_mkv(tmp_dir, "After.mkv", 1) ])
+  expect(again["files"].size == 1, "expected the new file on its own")
+
+  fresh = c.result("merge.measure", {})["started"]
+  expect(fresh == [ again["files"].first["id"] ], "the next file should be scanned, got #{fresh.inspect}")
+
+  Timeout.timeout(60) do
+    note = c.wait_for_notification("merge.measured") { |params| params["file"] == fresh.first }
+    expect(note["params"]["error"].nil?, "the next scan failed: #{note['params']['error']}")
+    expect(note["params"]["tracks"].values.first["bytes"].to_i > 0, "the next scan measured nothing")
+  end
 end
 
 scenario "the state says how much of each file is actually there" do |c, tmp_dir|

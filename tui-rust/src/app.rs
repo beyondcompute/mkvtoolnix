@@ -1244,6 +1244,13 @@ pub struct App {
     /// answers -- only how long we have known about each, which is a fact about
     /// this screen and belongs to it.
     seen_measuring: std::collections::HashMap<String, std::time::Instant>,
+    /// Whether scans may be asked for at all -- `--no-measure`.
+    ///
+    /// Here rather than threaded through every caller, because it stopped being
+    /// a startup decision the moment files could arrive later: the flag says "do
+    /// not read my files", and a session that honoured it for one second and
+    /// then scanned the first file opened would not be honouring it.
+    measures: bool,
     /// Which of the two lower panes the cursor belongs to.
     ///
     /// The files pane spans the full width; the table and the properties sit
@@ -1331,6 +1338,9 @@ impl App {
             editable: Vec::new(),
             tags: crate::layout::TagsTreatment::Stacked,
             seen_measuring: std::collections::HashMap::new(),
+            // On unless told otherwise, which is what every test and preview
+            // wants: the flag is the exception.
+            measures: true,
             column: Side::Left,
             message: None,
             running: true,
@@ -1345,6 +1355,16 @@ impl App {
     /// Tells the application what the core reads, once, at startup.
     pub fn knows_media(&mut self, media: std::collections::HashSet<String>) {
         self.media = media;
+    }
+
+    /// Tells the application whether it may read files to size their tracks.
+    pub fn measuring(&mut self, measures: bool) {
+        self.measures = measures;
+    }
+
+    /// Whether a scan may be asked for. See `session::measure`.
+    pub fn measures(&self) -> bool {
+        self.measures
     }
 
     pub fn focus(&self) -> Focus {

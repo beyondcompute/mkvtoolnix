@@ -1575,6 +1575,93 @@ mod tests {
     }
 
     #[test]
+    fn the_file_being_read_says_so_on_its_own_row() {
+        // The spinner on the size caption says a scan is running; with three
+        // files open it does not say which, and `measuring` is a list of files --
+        // so this pane is the only one that can answer, and it did not.
+        //
+        // Straight after the name, in the lane "≠" and "▲" use: what those say is
+        // about the file's bytes, and so is this.
+        let mut state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+        let spinner = crate::ui::spinner_frame(0);
+
+        let buffer = render_view_measuring(
+            &state,
+            &layout,
+            130,
+            30,
+            0,
+            0,
+            Focus::Tracks,
+            false,
+            None,
+            vec!["f2".to_owned()],
+        );
+        let text = characters(&buffer);
+        let row = text.iter().position(|line| line.contains("commentary.eng.ac3")).expect("the file's row");
+
+        // Exactly where a mark would be, which is the point of putting it there:
+        // one lane after the name, so nothing moves as scans come and go.
+        let name_end = column_of(&text[row], "commentary.eng.ac3").expect("the name") + "commentary.eng.ac3".chars().count();
+        let after: String = text[row].chars().skip(name_end).take(2).collect();
+        assert_eq!(after, format!(" {spinner}"), "the spinner does not follow the name: {}", text[row]);
+
+        // In the accent and bold -- what the spinner in the table's header wears,
+        // because it is the same scan. Not the alert colours of the marks beside
+        // it: nothing is wrong, the file is being read.
+        let at = column_of(&text[row], spinner).expect("the spinner") as u16;
+        assert_eq!(buffer[(at, row as u16)].style().fg, Some(theme.accent), "in the accent");
+        assert!(
+            buffer[(at, row as u16)].style().add_modifier.contains(ratatui::style::Modifier::BOLD),
+            "and bold",
+        );
+
+        // And no other row spins, including for the one id a front-end cannot
+        // avoid seeing: one in `measuring` that names no open file, which is what
+        // a state fetched between a file closing and its scan stopping looks like.
+        let others = text
+            .iter()
+            .enumerate()
+            .filter(|&(index, line)| (index != row) && line.contains(".mkv"))
+            .collect::<Vec<_>>();
+        assert!(!others.is_empty(), "expected other file rows to check");
+        for (_, line) in others {
+            assert!(!line.contains(spinner), "a file that is not being read spins:\n{line}");
+        }
+
+        let unknown =
+            render_view_measuring(&state, &layout, 130, 30, 0, 0, Focus::Tracks, false, None, vec!["f9".to_owned()]);
+        for line in characters(&unknown).iter().take(6) {
+            assert!(!line.contains(spinner), "a row spun for a file that is not open:\n{line}");
+        }
+
+        // What the lane says about the bytes wins while it has something to say.
+        // Both are permanent, red and bold; a warning that blinks out for the few
+        // seconds a scan takes is worse than a spinner that waits its turn.
+        state.files[2].completeness = "short".to_owned();
+        state.files[2].declared_size = Some(4_000_000_000);
+
+        let partial = characters(&render_view_measuring(
+            &state,
+            &layout,
+            130,
+            30,
+            0,
+            0,
+            Focus::Tracks,
+            false,
+            None,
+            vec!["f2".to_owned()],
+        ));
+        let row = partial.iter().position(|line| line.contains("commentary.eng.ac3")).expect("the file's row");
+
+        assert!(partial[row].contains('\u{25b2}'), "the incomplete mark gave up its lane:\n{}", partial[row]);
+        assert!(!partial[row].contains(spinner), "two things in one lane:\n{}", partial[row]);
+    }
+
+    #[test]
     fn the_file_a_row_came_from_is_marked_in_the_files_pane() {
         // A tags row is the case this exists for. It says which track it is for,
         // and its file only as much of the name as the column holds -- so which
@@ -1874,6 +1961,36 @@ mod tests {
 
             let buffer = render_to_buffer(&sample_state(), &layout, width, height);
             prop_assert_eq!(buffer.area, ratatui::layout::Rect::new(0, 0, width, height));
+        }
+
+        /// Whatever is being scanned, the names stay where they are.
+        ///
+        /// The reason the spinner is in the gutter rather than in front of the
+        /// name, and the failure it exists to prevent: a mark that takes room on
+        /// the row shifts every name it appears beside, so a list of files
+        /// twitches sideways as scans start and finish. The lane is always there,
+        /// so nothing in it can move anything.
+        ///
+        /// Over subsets rather than one case, because the interesting inputs are
+        /// combinations -- a scan on the file the cursor points at, on two at
+        /// once, on none, and on an id that names no open file, which is what a
+        /// state fetched between a file closing and its scan stopping looks like.
+        #[test]
+        fn a_scan_never_moves_a_file_name(
+            scanning in proptest::collection::vec(proptest::sample::select(vec!["f0", "f1", "f2", "f9"]), 0..5),
+        ) {
+            let state = sample_state();
+            let layout = Layout::default();
+            let scanning = scanning.iter().map(|id| (*id).to_owned()).collect();
+
+            let still = characters(&render_to_buffer(&state, &layout, 130, 30));
+            let scanned = characters(&render_view_measuring(&state, &layout, 130, 30, 0, 0, Focus::Tracks, false, None, scanning));
+
+            for name in ["Show.S01E01.part1.mkv", "Show.S01E01.part2.mkv", "commentary.eng.ac3"] {
+                let at = |text: &[String]| text.iter().find_map(|line| column_of(line, name));
+
+                prop_assert_eq!(at(&scanned), at(&still), "{} moved", name);
+            }
         }
     }
 
@@ -2211,23 +2328,39 @@ mod tests {
         let scanning = render_view_measuring(&state, &layout, 130, 24, 0, 0, Focus::Tracks, false, None, vec!["f0".to_owned()]);
 
         let spinner = crate::ui::spinner_frame(0);
-        let find = |buffer: &ratatui::buffer::Buffer| {
+        let all = |buffer: &ratatui::buffer::Buffer| {
             (0..buffer.area.height)
                 .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
-                .find(|&(x, y)| buffer[(x, y)].symbol() == spinner)
+                .filter(|&(x, y)| buffer[(x, y)].symbol() == spinner)
+                .collect::<Vec<_>>()
+        };
+        let line = |buffer: &ratatui::buffer::Buffer, y: u16| {
+            (0..buffer.area.width).map(|column| buffer[(column, y)].symbol().to_owned()).collect::<String>()
         };
 
-        assert!(find(&idle).is_none(), "nothing spins when nothing is being scanned");
+        assert!(all(&idle).is_empty(), "nothing spins when nothing is being scanned");
 
-        let (x, y) = find(&scanning).expect("a spinner while a file is being scanned");
+        // Two, and only two: the header's, and one on the row of the file being
+        // read -- which the header cannot answer for, since it says a scan is
+        // running and not which of three files it is running on. Not one per
+        // track row, which is the same fact fifty times.
+        let spinning = all(&scanning);
+        assert_eq!(spinning.len(), 2, "expected the header's and the file's, got {spinning:?}");
+
+        let (x, y) = spinning
+            .iter()
+            .copied()
+            .find(|&(_, y)| line(&scanning, y).contains("size"))
+            .expect("one on the size caption's row, which is what the scan is filling in");
         let style = scanning[(x, y)].style();
 
         assert_eq!(style.fg, Some(theme.accent), "in the accent colour");
         assert!(style.add_modifier.contains(ratatui::style::Modifier::BOLD), "and bold");
 
-        // Beside the size caption, which is what the scan is filling in.
-        let row: String = (0..scanning.area.width).map(|column| scanning[(column, y)].symbol()).collect();
-        assert!(row.contains("size"), "on the size caption's row: {row}");
+        // The other one is the file's own, after its name. See
+        // `the_file_being_read_says_so_on_its_own_row`.
+        let (_, other) = spinning.iter().copied().find(|&(_, at)| at != y).expect("the file's own");
+        assert!(line(&scanning, other).contains("part1.mkv"), "on the scanned file's row: {}", line(&scanning, other));
     }
 
     #[test]

@@ -638,15 +638,11 @@ fn interactive(
     // Started here rather than before the application exists, because the reply
     // says which files it began on and that list is what the spinners are drawn
     // from. Not waited for: the numbers arrive later, as notifications.
-    if measure && !application.state.files.is_empty() {
-        // The reply says which files it began on; the state says which are still
-        // going, and that is what the screen is drawn from. Refetched rather
-        // than remembered, so there is one answer to "is this being scanned".
-        if client.ask(wire::Measure {}).is_ok() {
-            if let Ok(state) = client.ask(wire::WholeState {}) {
-                application.adopt(state);
-            }
-        }
+    // The flag lives on the application from here on, because files arrive later
+    // too and every one of them asks the same question.
+    application.measuring(measure);
+    if !application.state.files.is_empty() {
+        session::measure(&mut client, &mut application);
     }
     let base = Layout { tags, ..Layout::default() };
     // Detected once at startup. A terminal's background does not change while it

@@ -406,6 +406,22 @@ impl Theme {
             _ => self.row(cursor),
         }
     }
+
+    /// Something happening to this row right now: the spinner on a file being
+    /// read.
+    ///
+    /// The accent and bold, which is what the spinner in the table's header wears
+    /// -- two spinners for one scan should not look like two different things. Not
+    /// the alert pair the marks beside it use: nothing is wrong, the file is being
+    /// read.
+    ///
+    /// On a cursor band the band's own text, as every mark here does.
+    pub fn working_mark(&self, cursor: CursorState) -> Style {
+        match cursor {
+            CursorState::None => Style::default().fg(self.accent).add_modifier(Modifier::BOLD),
+            _ => self.row(cursor).add_modifier(Modifier::BOLD),
+        }
+    }
 }
 
 /// Asks the terminal what colour its background is, and works out which theme

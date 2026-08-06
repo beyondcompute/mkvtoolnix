@@ -116,3 +116,80 @@ pub enum Request {
         value: serde_json::Value,
     },
 }
+
+impl Request {
+    /// Whether this can put a file in the configuration that was not there
+    /// before -- and so whether the sizes of its tracks are still unknown.
+    ///
+    /// A method with an exhaustive match rather than a flag set by hand in the
+    /// arms that need it: the reason a file opened after startup showed no size
+    /// all session is that the one place which asked for a scan was startup, and
+    /// nothing about adding a file said it should. Now the question is asked of
+    /// the request, so a new way to bring a file in has to answer it before it
+    /// compiles.
+    ///
+    /// Not the same as "changes the configuration": a scan is a pass over the
+    /// whole file, and a tick or a reorder cannot make one necessary.
+    pub fn brings_files(&self) -> bool {
+        match self {
+            // A file this session has never seen, or a whole configuration of
+            // them.
+            Self::AddFiles { .. } | Self::AppendFiles { .. } | Self::OpenConfig { .. } => true,
+            // Closes a file and opens it again. The core keeps measurements per
+            // file id and the id is minted fresh, so what it knew about the old
+            // one does not transfer -- the same file has to be read again.
+            Self::Detach { .. } => true,
+            // The encoder's output is added with `AddFiles` by the path that
+            // runs it, so it is covered above rather than here.
+            Self::Encode { .. } | Self::AbortEncode => false,
+
+            // Not even undo. Every method that changes the list of files clears
+            // the core's undo stack (`merge.addFiles`, `appendFiles`,
+            // `removeFiles`, `moveFiles` all call `undo.clear()`), so there is no
+            // step that can put a closed file back.
+            Self::SetCopy { .. }
+            | Self::SetCopyMany { .. }
+            | Self::Undo
+            | Self::Redo
+            | Self::ProbeSource { .. }
+            | Self::RemoveFiles { .. }
+            | Self::MoveFiles { .. }
+            | Self::MoveTracks { .. }
+            | Self::SetGlobal { .. }
+            | Self::Mux
+            | Self::Abort
+            | Self::SetTrack { .. } => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_knows_whether_it_can_bring_a_file_in() {
+        // The three ways a file arrives, and the one that closes a file and
+        // opens it again -- which needs a scan for the same reason a fresh file
+        // does: the core keeps what it measured against a file id, and detaching
+        // mints a new one.
+        let path = || "/media/incoming/Show.mkv".to_owned();
+
+        assert!(Request::AddFiles { paths: vec![path()] }.brings_files());
+        assert!(Request::AppendFiles { paths: vec![path()], target: "f0".to_owned() }.brings_files());
+        assert!(Request::OpenConfig { path: path() }.brings_files());
+        assert!(Request::Detach { file: "f1".to_owned(), path: path() }.brings_files());
+
+        // And the ones that must not: a scan is a pass over the whole file, so
+        // asking for one after every edit would read gigabytes because a tick
+        // moved. Undo is in here for a reason of its own -- every method that
+        // changes the file list clears the core's undo stack, so no step on it
+        // can put a closed file back.
+        assert!(!Request::SetCopy { track: "t0".to_owned(), copy: true }.brings_files());
+        assert!(!Request::Undo.brings_files());
+        assert!(!Request::Redo.brings_files());
+        assert!(!Request::RemoveFiles { files: vec!["f0".to_owned()] }.brings_files());
+        assert!(!Request::MoveFiles { files: vec!["f0".to_owned()], up: true }.brings_files());
+        assert!(!Request::Mux.brings_files());
+    }
+}

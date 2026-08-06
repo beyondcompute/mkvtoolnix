@@ -599,9 +599,24 @@ Server::dispatch(QString const &method,
         }
 
         mtx::kax_info_c info;
-        if (!m_session.scanningWith(&info)) {
+        // Refused when shutdown is starting, and also when this file was closed
+        // while the thread waited its turn -- there is nothing to learn about a
+        // file that is no longer in the configuration.
+        if (!m_session.scanningWith(&info, id)) {
+          auto closed = m_session.abandoned(id);
           m_session.scanningWith(nullptr);
           m_session.endMeasuring(id);
+
+          // Said, because a front-end may have fetched the state between the
+          // removal and this moment and be showing a scan that is not running.
+          // Not said during shutdown, where there is nobody left to tell.
+          if (closed)
+            notify(Q("merge.measured"), QJsonObject{
+              { Q("file"),   id },
+              { Q("tracks"), QJsonObject{} },
+              { Q("error"),  Q("the file was closed") },
+            });
+
           return;
         }
         at_scope_exit_c forget([this]() { m_session.scanningWith(nullptr); });
@@ -624,12 +639,23 @@ Server::dispatch(QString const &method,
         // absorbed that too.
         try {
           if (info.open_and_process_file(path.toStdString()) != mtx::kax_info_c::result_e::succeeded)
-            failure = Q("the file could not be read");
+            // Aborted counts as not succeeded, and from in here an abort looks
+            // exactly like a damaged file. So the reason comes from the session:
+            // the walk was stopped because the file was closed, and saying "could
+            // not be read" about a file the caller closed on purpose is a lie
+            // that would be read as a warning about the file.
+            failure = m_session.abandoned(id) ? Q("the file was closed") : Q("the file could not be read");
           else {
             for (auto const &[number, statistics] : info.track_statistics())
               measured[number] = Session::Measurement{ statistics.size, statistics.bitrate(), statistics.num_blocks };
 
-            m_session.recordMeasurements(id, measured);
+            // Unless the file went while this was finishing -- a walk that beats
+            // the abort by a moment must not put the entry back that closing the
+            // file just took out. Nothing would ever read it: ids come from a
+            // counter that never goes back, so no later file can be told this
+            // one's sizes. It would simply sit there for the rest of the session.
+            if (!m_session.abandoned(id))
+              m_session.recordMeasurements(id, measured);
           }
         } catch (std::exception const &ex) {
           failure = Q("the file could not be read: %1").arg(Q(ex.what()));

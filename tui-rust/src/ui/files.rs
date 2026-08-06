@@ -44,6 +44,21 @@ const HELD: &str = "↕";
 /// quieter version of that.
 const SOURCE: &str = "▸";
 
+/// Whether a scan is running on this file.
+///
+/// Drawn in the mark lane after the name, with `≠` and `▲`: what those say is
+/// about the file's bytes, and so is this. It takes the lane only when they have
+/// nothing to say -- both are red, bold and permanent, and a warning that blinks
+/// out for the seconds a scan takes is worse than a spinner that waits.
+///
+/// One per file rather than one for the pane, unlike the spinner on the size
+/// caption in the table: `measuring` is a list of *files*, so this pane is the
+/// one place that can say which -- and with several open, "a scan is running" is
+/// a much weaker statement than "this file is being read".
+fn scanning(view: &View, file: &crate::model::File) -> bool {
+    view.measuring.iter().any(|scanning| scanning == &file.id)
+}
+
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let focused = view.focus == Focus::Files;
     let body = inner(view.layout, area);
@@ -181,6 +196,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             // numbers read as one statement rather than as two decorations.
             Span::styled(shown.clone(), marked),
             match (file.stale, &expected) {
+                // Nothing to report about the bytes, so the lane is free for the
+                // one thing that is happening to them: a scan reading the file to
+                // size its tracks. It goes here rather than in front of the name
+                // for the same reason the marks do -- this is the end of the name
+                // and the start of what is being said about the file -- and it is
+                // the row's own answer to a spinner in the header that cannot say
+                // which of three files it means.
+                (false, None) if scanning(view, file) => {
+                    Span::styled(format!(" {}", super::spinner_frame(view.elapsed_ms)), row.patch(view.theme.working_mark(cursor_state)))
+                }
                 (false, None) => Span::styled(" ".repeat(MARK_WIDTH), row),
                 (true, _) => Span::styled(
                     format!(" {CHANGED}"),

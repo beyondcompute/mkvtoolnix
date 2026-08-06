@@ -182,11 +182,29 @@ public:
   // brand-new walk after stopScanning() has aborted the active one.
   bool stoppingScans() const;
 
-  // A running scan, so shutdown can stop it. Registered by the scan thread for
-  // the duration of its walk.
-  // Returns false when shutdown won the race just before registration. Passing
-  // nullptr unregisters the scanner; its return value is not meaningful.
-  bool scanningWith(mtx::kax_info_c *scanner);
+  // A running scan, so shutdown can stop it -- and so that closing one file can
+  // stop the scan of *that* file without touching another's. Registered by the
+  // scan thread for the duration of its walk, with the file it is walking.
+  //
+  // Returns false when shutdown won the race just before registration, or when
+  // the file was closed while this thread was queued behind another's walk.
+  // Passing nullptr unregisters the scanner; its return value is not meaningful.
+  bool scanningWith(mtx::kax_info_c *scanner, QString const &fileId = {});
+
+  // Whether this file's scan was stopped because the file is no longer in the
+  // configuration. Read by the scan thread when its walk ends, so it reports
+  // "closed" rather than "could not be read": an aborted walk and a damaged file
+  // look identical from the inside.
+  bool abandoned(QString const &fileId) const;
+
+  // Stops the scans of files that are no longer in the configuration, and
+  // forgets what those scans had already found.
+  //
+  // Called by refreshIds() rather than by the methods that remove files, because
+  // that is the one place every way of losing a file goes through -- and there
+  // are several: closing a file takes everything appended to it with it, and
+  // opening a saved configuration replaces all of them.
+  void stopMeasuringGone();
 
   // A scan thread's whole life, which is longer than its walk and longer than
   // its file's time in the measuring set.
@@ -216,8 +234,13 @@ private:
   mtx::kax_info_c *m_scanner{};
   unsigned int m_scanThreads{};
   bool m_stoppingScans{};
+  QString m_scanningFile;
   QHash<QString, QHash<uint64_t, Measurement>> m_measurements;
   QSet<QString> m_measuring;
+  // Files whose scan is no longer wanted because the file is gone. A set rather
+  // than one id: several can be closed at once, and one of them can be the walk
+  // in progress while the others are still queued behind it.
+  QSet<QString> m_abandoned;
 
   // Recorded by refreshIds() the moment a file is first given an id, which is
   // the one place that knows a file is new.

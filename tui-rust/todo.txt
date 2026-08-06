@@ -98,9 +98,14 @@ next step if it is ever felt to be slow again. Do not re-derive any of that here
 [ ] No progress percentage. The core knows how far mkvinfo has got only by
     reading its output, which says nothing until the end. Same fix as above.
 
-[ ] Measuring cannot be cancelled. The thread runs to completion; nothing kills
-    the child. Harmless while it is read-only work, wrong if a scan is started
-    on a network share by accident.
+[ ] Measuring cannot be cancelled *on purpose*. Closing the file now stops it --
+    `Session::stopMeasuringGone`, from `refreshIds`, which is where a file stops
+    existing -- and shutdown always could. So the way to stop a scan you did not
+    want is to close the file, which is also the only way to say "I did not want
+    that one". A key that stops the scan and keeps the file is the missing piece,
+    and it wants a place to put the "not measured" state that is not "no answer
+    yet": the size column cannot tell them apart today, and `≥` beside the
+    destination would go on promising a number that is never coming.
 
 [ ] `--no-measure` is a flag, not a setting. Turning measuring off should persist,
     which wants the config file that lab mode needs anyway.

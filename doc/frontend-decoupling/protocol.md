@@ -141,6 +141,25 @@ Per-track byte counts for files carrying no statistics tags. Runs off the
 dispatch thread; the state reports `measuring` while it does, so a front-end
 draws its spinner from the state rather than remembering what `started` said.
 
+Safe to ask whenever files arrive, and that is what it is for: a file already
+being scanned is not started twice, and a file that states its own sizes is not
+read at all, so the call costs a round trip when there is nothing to do. `started`
+is how a front-end learns which of those applied.
+
+One walk at a time, whatever a front-end asks for -- reading four files at once
+thrashes the disk more than it gains, and the code doing the walk was written for a
+program that reads one file and exits. So a `measure` over several files is a
+queue, and `measuring` names every file in it rather than only the one in progress.
+
+**Closing a file stops the scan of it.** The notification arrives with `error:
+"the file was closed"` and no numbers, and the file leaves `measuring`. Two things
+follow for a front-end: an id in `measuring` may briefly name a file that is no
+longer in `files`, so it must be read as "this file, if it is here" rather than as
+an index into anything; and the scan's answer can never reappear against a
+different file, because ids come from a counter that never goes back. Reordering
+the list changes nothing at all: a scan belongs to the file's id, not to its
+position.
+
 ## Preferences
 
 | method | answers |

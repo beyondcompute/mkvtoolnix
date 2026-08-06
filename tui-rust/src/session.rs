@@ -44,6 +44,34 @@ pub fn refused(skipped: &[wire::Skipped], property: &str) -> Option<String> {
     })
 }
 
+/// Asks for per-track sizes, and refetches so the spinners appear.
+///
+/// One function because there are three callers and they were each doing it
+/// slightly differently: startup asked and refetched, the encode path asked and
+/// did not, and files arriving never asked at all -- so a file opened after
+/// startup showed no size for the rest of the session, which is the bug this
+/// exists to make unrepeatable.
+///
+/// The refetch is not optional. The reply says which files the core *began* on,
+/// but the screen is drawn from the state's `measuring`, so without it the
+/// spinner does not appear until something else happens to refetch -- and for a
+/// scan that finishes quietly, that is never.
+///
+/// Cheap to ask more often than necessary: the core skips a file that already
+/// states its sizes and skips one already being scanned, so this is a round trip
+/// and nothing else when there is nothing to do.
+pub fn measure(client: &mut Client, application: &mut app::App) {
+    if !application.measures() {
+        return;
+    }
+
+    if client.ask(wire::Measure {}).is_ok() {
+        if let Ok(state) = client.ask(wire::WholeState {}) {
+            application.adopt(state);
+        }
+    }
+}
+
 /// Sends one request and adopts what comes back.
 ///
 /// Hoisted out of the key loop because the language field sends its own: a
@@ -64,6 +92,11 @@ pub fn apply(
     // declined to do, and applied after the state is adopted so that
     // adopting cannot clear it.
     let mut note: Option<String> = None;
+
+    // Asked of the request before it is sent, because the reply is a whole state
+    // and a whole state does not say what arrived in it. See
+    // `Request::brings_files`.
+    let brings_files = request.brings_files();
 
     let reply = match request {
         Request::SetCopy { track, copy } => client.ask(wire::SetCopy { track, copy }).map(|_| None),
@@ -247,6 +280,17 @@ pub fn apply(
         Err(error) => application.message = Some(error.to_string()),
     }
 
+    // A file that has just arrived has no per-track sizes, and nothing else is
+    // going to ask: startup asked once, so every file opened afterwards showed an
+    // empty size column for the rest of the session.
+    //
+    // After adopting rather than before sending: what to scan is decided from the
+    // configuration, and the file is not in it until the reply says so. It also
+    // means a failed request scans nothing, which is right -- nothing arrived.
+    if brings_files {
+        measure(client, application);
+    }
+
     // After the state, so adopting cannot lose it.
     if note.is_some() {
         application.message = note;
@@ -398,9 +442,10 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
     // is what `merge.measure` does -- and it was never asked, so the new track
     // showed no size at all.
     //
-    // The answer arrives as a `merge.measured` notification, which the drain
-    // already turns into a refetch.
-    let _ = client.ask(wire::Measure {});
+    // Through the same function as everywhere else, which is also what puts the
+    // spinner on the new file's row while the scan runs: asking without
+    // refetching left the state saying nothing was being measured.
+    measure(client, application);
 
     "re-encoded — the new track is in place, the original unticked".to_owned()
 }

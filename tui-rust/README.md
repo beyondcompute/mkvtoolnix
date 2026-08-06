@@ -108,6 +108,7 @@ a slab. A terminal-defined or remappable colour cannot silently skip the test.
 | `²` after the type glyph | the row came from the second file, `³` the third, `⁺` the tenth or later |
 | `↕` before a file name | the pointer is holding this row |
 | `▸` before a file name | the row under the cursor came from this file; shown only when there is more than one |
+| `⣾` after a file name | this file is being read, to size its tracks |
 | `≠` beside a file name | the file on disk is no longer the one that was identified |
 | `▲` beside a file name | part of the file is missing: truncated, or still arriving |
 | `~` beside the destination | how big the output will be, with every track counted |
@@ -149,6 +150,16 @@ pointer is where you are on it. Both appear only when there is more than one fil
 Where the pointer meets the file cursor's own band, the band keeps the name and the
 pointer keeps its glyph.
 
+**A file being read spins after its name**, in the lane `≠` and `▲` use, because
+what those say is about the file's bytes and so is this. They win it while they
+have something to say: both are red, bold and permanent, and a warning that blinks
+out for the few seconds a scan takes is worse than a spinner that waits.
+
+There is a second spinner on the size caption in the table, and it is not a
+duplicate: that one says a scan is running, this one says *which file* is being
+read, which is the question the caption cannot answer when three files are open
+and one of them is a 40 GB remux.
+
 **Per-track sizes come from the file's statistics tags**, which mkvmerge writes
 into everything it produces. A file carrying none shows nothing rather than
 zero — the size is genuinely unknown without reading the file, and
@@ -165,10 +176,21 @@ at.
 The two marks carry the distinction that matters. `~83.5GB` means every stream
 that goes in was counted, so the only thing missing is the container. `≥83.5GB`
 means one of them reports no size, and an unmeasured video track is most of a
-file — the number is a floor, not an estimate. The scan that runs at startup is
-what turns one into the other, so `≥` on a file with no statistics tags is
-usually a number that is still arriving; with `--no-measure` it is the final
-answer.
+file — the number is a floor, not an estimate. The scan is what turns one into
+the other, so `≥` on a file with no statistics tags is usually a number that is
+still arriving; with `--no-measure` it is the final answer.
+
+**The scan runs whenever a file arrives**, not only at startup — opening,
+appending, opening a saved configuration, and detaching a file all ask for one.
+It used to run once, so a file opened a minute in had an empty size column for
+the rest of the session, and the sum beside the destination stayed a floor
+forever. Which requests can bring a file in is a question the request answers
+(`Request::brings_files`) rather than something remembered at each call site.
+
+Asking is cheap by design: the core skips a file that states its own sizes and
+one that is already being scanned, so the request costs a round trip when there
+is nothing to do. It also reads one file at a time, so several arriving at once
+is a queue rather than four passes over the disk.
 
 When splitting is on the sum is labelled `total`: mkvmerge writes
 `<base>-001.mkv` and as many more as it needs, so it is not the size of the path

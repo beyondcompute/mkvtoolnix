@@ -147,6 +147,17 @@ Session::refreshIds() {
   m_tracksById.clear();
   for (auto it = m_trackIds.begin(); it != m_trackIds.end(); ++it)
     m_tracksById[it.value()] = const_cast<Merge::Track *>(it.key());
+
+  // Here rather than in the methods that remove files, because this is where a
+  // file stops existing as far as anything outside the configuration can tell --
+  // and there are more ways for that to happen than "remove": closing a file
+  // takes everything appended to it, and opening a saved configuration replaces
+  // the lot. Every one of them ends here, so none of them can forget.
+  //
+  // Left running, the walk read gigabytes for a file nobody had open, held the
+  // scan lock against the file opened next, and kept the front-end's spinner
+  // turning for a row that was no longer on screen.
+  stopMeasuringGone();
 }
 
 QString
@@ -256,10 +267,48 @@ Session::stoppingScans()
 }
 
 bool
-Session::scanningWith(mtx::kax_info_c *scanner) {
+Session::scanningWith(mtx::kax_info_c *scanner,
+                      QString const &fileId) {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
-  m_scanner = scanner;
-  return !scanner || !m_stoppingScans;
+  m_scanner      = scanner;
+  m_scanningFile = scanner ? fileId : QString{};
+
+  // One locked step for "is this still wanted" and "here is the scanner to stop
+  // if it stops being wanted". Two steps would leave room between them for the
+  // file to be closed: the abandoning side would find no scanner to abort and
+  // this side would have already passed its check, and the walk would run to the
+  // end of a file nobody has open.
+  return !scanner || (!m_stoppingScans && !m_abandoned.contains(fileId));
+}
+
+bool
+Session::abandoned(QString const &fileId)
+  const {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+  return m_abandoned.contains(fileId);
+}
+
+void
+Session::stopMeasuringGone() {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+
+  for (auto const &id : m_measuring) {
+    if (m_filesById.contains(id))
+      continue;
+
+    // Whatever it has learned so far describes a file that is no longer here,
+    // and ids are minted from a counter that never goes back, so nothing will
+    // ever ask for it again. Dropped rather than kept, because a table that only
+    // grows is a table that eventually matters.
+    m_measurements.remove(id);
+    m_abandoned.insert(id);
+
+    // The walk in progress, if it is this file's. A queued one has not reached
+    // its check yet and will see the set above instead; there is no third case,
+    // because a thread is either before that check or is the registered scanner.
+    if (m_scanner && (m_scanningFile == id))
+      m_scanner->abort();
+  }
 }
 
 void
@@ -306,6 +355,11 @@ Session::endMeasuring(QString const &fileId) {
   {
     std::lock_guard<std::mutex> lock{m_measurementsMutex};
     m_measuring.remove(fileId);
+    // The one place a file leaves the set, so the one place to forget that it
+    // was abandoned. Ids are never reused, so this is housekeeping rather than
+    // correctness -- but the set would otherwise hold every file ever closed
+    // mid-scan for the life of the session.
+    m_abandoned.remove(fileId);
   }
 
   m_scansFinished.notify_all();
