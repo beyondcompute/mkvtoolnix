@@ -219,16 +219,12 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         None => "the whole file".to_owned(),
     };
 
-    // The file, but only when there is more than one. With a single source every
-    // row came from it, and a column repeating that is a column of noise.
-    let about = if view.state.files.len() > 1 {
-        match view.state.source_of(tags_row) {
-            Some(file) => format!("{} · {}", super::super::elide_start(file.base_name(), 12), about),
-            None => about,
-        }
-    } else {
-        about
-    };
+    // Which file it came from is a superscript beside the glyph, as it is on every
+    // row of the table above. It used to be the file's name, elided to twelve
+    // characters and pasted in front of this column -- fifteen columns to say what
+    // one says, and `Show.S01E01.part1.mkv` and `…part2.mkv` are told apart by the
+    // last digit of an elision either way.
+    let mark = view.state.file_number(tags_row).map(crate::model::file_mark).filter(|mark| !mark.is_empty());
 
     let cursor_state = CursorState::for_row(cursor, view.focus == Focus::Tracks);
     let mut style = view.theme.row(cursor_state);
@@ -274,7 +270,14 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         // one editable thing in this table the only one not saying so.
         Span::styled(format!(" {} ", fit(&tick(tags_row.copy), 1)), lane.add_modifier(Modifier::BOLD)),
         Span::styled("  ".to_owned(), style),
-        Span::styled("⌗ ", style.patch(ratatui::style::Style::default().fg(colour_for_kind(view.theme, "tags")))),
+        Span::styled("⌗", style.patch(ratatui::style::Style::default().fg(colour_for_kind(view.theme, "tags")))),
+        // In the blank after the glyph, quiet, exactly as the track rows carry it:
+        // one cell either way, so the columns after it do not move when a second
+        // file is opened.
+        Span::styled(
+            mark.unwrap_or(" ").to_owned(),
+            style.patch(view.theme.secondary_cell(cursor_state)),
+        ),
         // Grey, as in the track table: these are read from the file and cannot
         // be changed here. The tick can, and the values will be able to be, so
         // those keep their colours -- the grey is what says which is which.

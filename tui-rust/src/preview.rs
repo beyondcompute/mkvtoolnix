@@ -1516,6 +1516,29 @@ mod tests {
     }
 
     #[test]
+    fn a_tags_row_says_which_file_too() {
+        // The tags table is a second renderer, so the mark had to be added twice --
+        // and it was missing here while the table above carried it, which is how a
+        // tags row could sit under a file it did not come from and say nothing.
+        let state = sample_state();
+        let text = characters(&render_scrolled(&state, &Layout::default(), 130, 30, 0, 0));
+
+        let tags: Vec<&String> = text.iter().filter(|line| line.contains("global")).collect();
+        assert_eq!(tags.len(), 2, "expected two global-tags rows: {tags:#?}");
+
+        // Beside the glyph, in the blank after it, exactly as the rows above carry
+        // it -- and only on the row that is not from the first file.
+        let after_the_glyph = |line: &str| -> Option<char> {
+            let at = line.chars().position(|character| character == '\u{2317}')?;
+
+            line.chars().nth(at + 1)
+        };
+
+        assert_eq!(after_the_glyph(tags[0]), Some(' '), "the first file's tags row is marked: {}", tags[0]);
+        assert_eq!(after_the_glyph(tags[1]), Some('\u{b3}'), "the third file's tags row is not: {}", tags[1]);
+    }
+
+    #[test]
     fn a_row_says_which_file_it_came_from_beside_its_type() {
         // The relation, told on every row at once rather than on the row the
         // cursor happens to be on. It replaced a mark in the files pane -- a
@@ -1646,9 +1669,17 @@ mod tests {
         assert_eq!(tag_rows.len(), 2, "expected two global-tags rows, got {tag_rows:#?}");
         assert_ne!(tag_rows[0], tag_rows[1], "two global-tags rows still look identical:\n{tag_rows:#?}");
 
-        // And what separates them is the file each came from.
-        assert!(tag_rows[0].contains("part1.mkv"), "{}", tag_rows[0]);
-        assert!(tag_rows[1].contains("eng.ac3"), "{}", tag_rows[1]);
+        // And what separates them is the file each came from, said the way every
+        // other row says it: a superscript beside the glyph. It used to be the
+        // file's name elided into this row -- fifteen columns to say what one
+        // says, and two parts of one release are told apart by the last digit of
+        // that elision either way.
+        //
+        // The first file's rows carry no mark at all, which is what keeps the
+        // ordinary case of one file clean, so this pair is "unmarked" against
+        // "marked" rather than two different marks.
+        let marks: Vec<bool> = tag_rows.iter().map(|row| row.contains('\u{b3}')).collect();
+        assert_eq!(marks, vec![false, true], "the two rows are not told apart by their file:\n{tag_rows:#?}");
     }
 
     #[test]
