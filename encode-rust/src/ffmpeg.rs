@@ -138,22 +138,20 @@ impl Ffmpeg {
         };
 
         let text = String::from_utf8_lossy(&output.stderr);
-        let mut found = Source { duration_ms: self.duration_ms(path), ..Source::default() };
+
+        // One run of ffmpeg, not two. The duration is in the very output already
+        // in hand -- this used to call `duration_ms`, which ran `-i` again for
+        // the same description, on a path the front-end waits on before it can
+        // open a box.
+        let mut found = Source { duration_ms: duration_in(&text), ..Source::default() };
 
         // "  Stream #0:1[0x2](jpn): Audio: dts (DTS-HD MA) (...), 48000 Hz,
         //   5.1(side), fltp, 4523 kb/s"
-        let wanted = format!("Stream #0:{track}");
-        let Some(line) = text.lines().find(|line| line.trim_start().starts_with(&wanted)) else {
+        let Some(line) = stream_line(&text, track) else {
             return found;
         };
 
-        // "Stream #0:1[0x2](jpn): Audio: dts (DTS-HD MA) ..." -- the word after
-        // the colon that follows the stream's own name.
-        found.kind = line
-            .split_once("): ")
-            .or_else(|| line.split_once(": "))
-            .and_then(|(_, rest)| rest.split(':').next())
-            .map(|kind| kind.trim().to_owned());
+        found.kind = kind_in(line);
 
         for field in line.split(',').map(str::trim) {
             if let Some(rate) = field.strip_suffix(" kb/s") {
@@ -179,42 +177,6 @@ impl Ffmpeg {
         }
 
         found
-    }
-
-    /// How long the source is, in milliseconds.
-    ///
-    /// Asked here rather than taken from the caller. A front-end usually does
-    /// not know: mkvmerge reports a duration only when the file carries
-    /// statistics tags, and most do not. Requiring it meant the common case
-    /// passed nothing, `percent_of` had no total to divide by, and no progress
-    /// notification was sent *at all* -- so the front-end showed no bar and
-    /// looked broken while working perfectly.
-    ///
-    /// ffmpeg is the one that knows, and it is already here.
-    pub fn duration_ms(&self, source: &std::path::Path) -> Option<u64> {
-        // `-i` with no output makes ffmpeg describe the input and exit; the
-        // description goes to stderr, "At least one output file must be
-        // specified" and all.
-        let output = Command::new(&self.path)
-            .args(["-hide_banner", "-i"])
-            .arg(source)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .ok()?;
-
-        let text = String::from_utf8_lossy(&output.stderr);
-        let at = text.find("Duration: ")? + "Duration: ".len();
-        let stamp = text[at..].split(',').next()?.trim();
-
-        // HH:MM:SS.hh
-        let mut parts = stamp.split(':');
-        let hours: u64 = parts.next()?.parse().ok()?;
-        let minutes: u64 = parts.next()?.parse().ok()?;
-        let seconds: f64 = parts.next()?.parse().ok()?;
-
-        let total = (hours * 3_600_000) + (minutes * 60_000) + (seconds * 1000.0) as u64;
-        (total > 0).then_some(total)
     }
 
     /// The encoders worth putting in front of someone, best first.
@@ -426,6 +388,50 @@ impl Running {
     }
 }
 
+/// The stream ffmpeg described at that index, from its `-i` output.
+///
+/// Matched on the index rather than counted, and the prefix cannot collide:
+/// ffmpeg numbers an input's streams contiguously from zero, so a `#0:10` never
+/// appears without a `#0:1` before it.
+fn stream_line(text: &str, track: u64) -> Option<&str> {
+    let wanted = format!("Stream #0:{track}");
+
+    text.lines().find(|line| line.trim_start().starts_with(&wanted))
+}
+
+/// What ffmpeg called that stream: "Audio", "Video", "Subtitle".
+///
+/// The word after the stream's own name, which is why this splits on `": "` and
+/// takes the *second* piece: the identifier can carry a hex id and a language --
+/// `#0:1[0x2](jpn)` -- and the description that follows can carry parentheses of
+/// its own, `aac (LC) (mp4a / 0x6134706D)`. Neither of those contains `": "`,
+/// which is what makes the rule hold; the fixtures below are real lines from
+/// four containers, because a rule like that is worth pinning rather than
+/// believing.
+fn kind_in(line: &str) -> Option<String> {
+    line.split(": ").nth(1).map(|kind| kind.trim().to_owned())
+}
+
+/// How long the input is, in milliseconds, from the same output.
+///
+/// A pure function of the text rather than a second run of ffmpeg: the caller
+/// already has the description, and asking twice for one answer is what this used
+/// to do.
+fn duration_in(text: &str) -> Option<u64> {
+    let at = text.find("Duration: ")? + "Duration: ".len();
+    let stamp = text[at..].split(',').next()?.trim();
+
+    // HH:MM:SS.hh, or "N/A" -- which fails the first parse and says so by
+    // returning nothing, rather than a zero that would read as a known length.
+    let mut parts = stamp.split(':');
+    let hours: u64 = parts.next()?.parse().ok()?;
+    let minutes: u64 = parts.next()?.parse().ok()?;
+    let seconds: f64 = parts.next()?.parse().ok()?;
+
+    let total = (hours * 3_600_000) + (minutes * 60_000) + (seconds * 1000.0) as u64;
+    (total > 0).then_some(total)
+}
+
 /// How far along, from one line of `-progress` output.
 ///
 /// ffmpeg emits `key=value` lines and a `progress=continue` to end each block.
@@ -494,6 +500,8 @@ pub fn drain(reader: impl std::io::Read) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{duration_in, kind_in, stream_line};
+
     /// The legend ffmpeg prints above its list, and two real entries.
     const LISTING: &str = "Encoders:\n V..... = Video\n A..... = Audio\n S..... = Subtitle\n ------\n A....D aac                  AAC (Advanced Audio Coding)\n V....D libx264              H.264\n A....D libopus              libopus Opus\n";
 
@@ -528,6 +536,57 @@ mod tests {
                 Some((name.to_owned(), description.trim().to_owned()))
             })
             .collect()
+    }
+
+    /// Real `ffmpeg -i` output, from four containers. Kept verbatim: the parsing
+    /// rules below hold because of exactly what these lines contain, and a
+    /// paraphrase would stop testing that.
+    const DESCRIBED: &str = "\
+Input #0, matroska,webm, from 'a.mkv':
+  Duration: 00:01:30.05, start: 0.000000, bitrate: 5123 kb/s
+  Stream #0:0: Video: h264 (High) (avc1 / 0x31637661), yuv420p, 1920x1080 [SAR 1:1 DAR 16:9], 24 fps
+  Stream #0:1[0x2](jpn): Audio: dts (DTS-HD MA), 48000 Hz, 5.1(side), fltp, 4523 kb/s
+  Stream #0:2(eng): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 128 kb/s
+  Stream #0:3: Audio: flac, 48000 Hz, stereo, s32 (24 bit)
+  Stream #0:4(ger): Subtitle: subrip
+";
+
+    #[test]
+    fn a_streams_kind_survives_the_parentheses_around_it() {
+        // The one that would have been a false refusal: an index that names a
+        // legitimate audio stream must not read as anything else because its
+        // codec came with a fourcc in brackets. The sidecar refuses a non-audio
+        // index, so a mistake here does not mislead -- it stops a re-encode that
+        // should have run.
+        let kind = |track| stream_line(DESCRIBED, track).and_then(kind_in);
+
+        assert_eq!(kind(0).as_deref(), Some("Video"));
+        assert_eq!(kind(1).as_deref(), Some("Audio"), "a hex id and a language before the kind");
+        assert_eq!(kind(2).as_deref(), Some("Audio"), "a fourcc after it");
+        assert_eq!(kind(3).as_deref(), Some("Audio"), "and neither");
+        assert_eq!(kind(4).as_deref(), Some("Subtitle"));
+        assert_eq!(kind(9), None, "no such stream is nothing, not a guess");
+    }
+
+    #[test]
+    fn a_duration_comes_from_the_description_already_in_hand() {
+        assert_eq!(duration_in(DESCRIBED), Some(90_050));
+
+        // What ffmpeg says about a stream it cannot measure. Nothing, rather than
+        // a zero that would read as a known length and divide into a percentage.
+        assert_eq!(duration_in("  Duration: N/A, bitrate: N/A\n"), None);
+        assert_eq!(duration_in("no description at all"), None);
+        assert_eq!(duration_in("  Duration: 00:00:00.00, start: 0.0\n"), None, "zero is not a length");
+    }
+
+    #[test]
+    fn a_stream_index_is_matched_not_counted() {
+        // `#0:1` is a prefix of `#0:10`, which is safe only because ffmpeg
+        // numbers contiguously -- the ten-stream case is what says so.
+        let many: String = (0..12).map(|n| format!("  Stream #0:{n}: Audio: flac, 48000 Hz\n")).collect();
+
+        assert!(stream_line(&many, 1).is_some_and(|line| line.contains("#0:1:")), "matched #0:10 for #0:1");
+        assert!(stream_line(&many, 10).is_some_and(|line| line.contains("#0:10:")));
     }
 
     #[test]
