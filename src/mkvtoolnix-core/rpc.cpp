@@ -936,6 +936,19 @@ Server::dispatch(QString const &method,
 
     m_session.undo.record(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config);
 
+    // The suffix follows what is going in. Dropping the video from a film leaves
+    // an audio file, and mkvtoolnix calls that `.mka` -- Tab::onMuxThisChanged
+    // re-derives the destination for exactly this reason, and until now this
+    // side did it only when files arrived, so a configuration muxed to `.mkv`
+    // whatever was left in it.
+    //
+    // The same call `merge.addFiles` makes, so the same rule decides: nothing is
+    // touched if the destination is one the user typed, or if the settings say
+    // not to derive one at all.
+    applyDestination(*m_session.config,
+                     computeDestination(*m_session.config, m_session.config->m_destination, false,
+                                        DestinationEnv::defaults()));
+
     result[Q("applied")] = applied.size() == 1 ? applied.first() : QJsonValue{applied};
     return DispatchResult::ok(result);
   }

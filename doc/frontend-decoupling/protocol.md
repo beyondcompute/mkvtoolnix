@@ -114,6 +114,21 @@ front-end knows where the gesture ends.
 | `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
 | `merge.globalSchema` | the globals, their kinds, and their current values |
 
+**`setCopy` can change the destination.** The suffix follows what is going in --
+`.mkv` with video, `.mka` without it, `.mks` for subtitles alone, `.mk3d` for
+stereoscopy, `.webm` in WebM mode -- so dropping the video from a film renames the
+output. A front-end that keeps its own copy of the destination will find it stale;
+one that redisplays the state it gets back will not. Not done over a destination
+that was set through `merge.set`: the policy tells a chosen name from a derived one,
+and only re-derives over the derived one.
+
+That extension is not decoration. mkvmerge writes Matroska whatever the file is
+called -- a `.mka` holding video is a valid file and plays -- with one exception:
+`.webm` switches WebM compliance on by itself, and then refuses codecs that are not
+allowed in it ("Automatically enabling WebM compliance mode due to destination file
+name extension", `mkvmerge.cpp:2301`). So naming the output `.webm` is a decision,
+and naming it anything else is a label.
+
 `setCopy` takes one track or a list of them — one of the two, not both. The list
 exists so that a front-end's "keep or drop every tags row" arrives as one call
 and is therefore one thing to undo, rather than twenty-five.

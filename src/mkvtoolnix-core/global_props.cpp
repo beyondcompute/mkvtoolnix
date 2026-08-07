@@ -178,10 +178,25 @@ setGlobalProperty(Merge::MuxConfig &config,
 
   if      (key == Q("destination")) {
     config.m_destination = text;
-    // Clearing this is what tells the destination policy the value was chosen
-    // rather than computed, so it stops recomputing over it
-    // (Tab::setOutputFileNameMaybe, merge/input.cpp:1908).
-    config.m_destinationAuto.clear();
+
+    // What was last *derived* is deliberately left alone, because that is what
+    // says this one was not: the policy keeps a destination the user chose by
+    // comparing the two and finding them different
+    // (Tab::setOutputFileNameMaybe, merge/input.cpp:1922-1927).
+    //
+    // This used to clear it, with a comment claiming that is what marks the
+    // value as chosen. It is the opposite: an empty `destinationAuto` switches
+    // the guard *off*, since there is nothing to differ from. Harmless while
+    // nothing re-derived after files were added, and the moment unticking the
+    // video did, a typed destination was overwritten by the next tick.
+    //
+    // Upstream clears it in two places and neither is this one: when the
+    // destination is being emptied (Tab::clearDestination) and just before a
+    // forced re-derivation, which wants no guard.
+    if (text.isEmpty()) {
+      config.m_destinationAuto.clear();
+      config.m_destinationUniquenessSuffix.clear();
+    }
   }
   else if (key == Q("title"))                           config.m_title                          = text;
   else if (key == Q("globalTags"))                      config.m_globalTags                     = text;

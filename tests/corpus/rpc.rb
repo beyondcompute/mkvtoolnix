@@ -958,6 +958,51 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
   expect(after["measuring"] == [], "the scan should have left the set, got #{after['measuring'].inspect}")
 end
 
+scenario "the destination follows what is going into it" do |c, tmp_dir|
+  # Drop the video from a film and what is left is an audio file, which
+  # mkvtoolnix calls `.mka`. The Qt GUI re-derives the destination on every
+  # change to a track's mux flag -- Tab::onMuxThisChanged calls
+  # setOutputFileNameMaybe -- and this side did it only when files arrived, so a
+  # configuration went on saying `.mkv` whatever was left in it.
+  video = File.join(tmp_dir, "Picture.mkv")
+
+  # A film: video and audio in one file. Built with ffmpeg when it is there and
+  # skipped when it is not -- mkvmerge cannot make a video track out of nothing.
+  made = system("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                "-i", "testsrc=size=32x32:rate=5", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                "-t", "1", "-c:v", "libx264", "-c:a", "flac", "-shortest", video,
+                out: File::NULL, err: File::NULL)
+  next unless made
+
+  state = c.result("merge.addFiles", "paths" => [ video ])
+  expect(File.extname(state["global"]["destination"]) == ".mkv",
+         "a film should be written as .mkv, got #{state['global']['destination']}")
+
+  track = state["tracks"].find { |t| t["type"] == "video" }
+  expect(track, "the fixture has no video track")
+
+  c.result("merge.setCopy", "track" => track["id"], "copy" => false)
+  after = c.result("merge.state")["global"]["destination"]
+  expect(File.extname(after) == ".mka", "with the video dropped it should be .mka, got #{after}")
+
+  # And back, because a rule that only goes one way is a rule that strands you
+  # with the wrong suffix.
+  c.result("merge.setCopy", "track" => track["id"], "copy" => true)
+  back = c.result("merge.state")["global"]["destination"]
+  expect(File.extname(back) == ".mkv", "with the video back it should be .mkv, got #{back}")
+
+  # Not over a destination the user chose. The policy tells the two apart by
+  # comparing what is set against what was last derived, so setting one must
+  # leave that comparison able to work -- clearing it, which this side used to
+  # do, switches the guard off and the next tick overwrites the choice.
+  mine = File.join(tmp_dir, "I chose this.mkv")
+  c.result("merge.set", "key" => "destination", "value" => mine)
+  c.result("merge.setCopy", "track" => track["id"], "copy" => false)
+
+  expect(c.result("merge.state")["global"]["destination"] == mine,
+         "a chosen destination was overwritten: #{c.result('merge.state')['global']['destination']}")
+end
+
 scenario "an attachment is a row, with the bytes it will add" do |c, tmp_dir|
   # The files carried inside a source file -- fonts for a subtitle track, cover art
   # -- were in no list the state offered: `m_tracks` does not hold them, and

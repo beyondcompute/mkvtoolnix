@@ -262,6 +262,15 @@ counted through it. Its row shows that size, its file name in the name column, a
 its content type where a chapters row puts its count — the codec cell is given up
 so the long word "attachment" can run into it.
 
+**The destination's suffix follows what goes into it.** Untick the video and the
+output becomes `.mka`; tick it back and it is `.mkv` again. The core decides this,
+as the Qt GUI does, and a destination you typed yourself is left alone.
+
+The suffix is a label rather than a format -- mkvmerge writes Matroska whatever the
+file is called -- with one exception worth knowing: `.webm` switches WebM compliance
+on by itself and then refuses codecs that WebM does not allow. So renaming an output
+to `.webm` is a decision; every other rename is a name.
+
 **The number beside the destination is the tracks, not the file.** It is the sum
 of what goes into the output and nothing else, so the file on disk is always a
 little larger: writing a container costs something — 3.1 MB on a 1.36 GB file,
