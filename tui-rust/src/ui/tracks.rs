@@ -276,11 +276,17 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // The bar sits in the cell's own last column, on the cell's own
             // grey. It takes the padding column the value never occupies, so
             // the run costs no more than it did unruled.
-            // Only where the lane is. The bar is the seam between two cells you
-            // can act on; on a row that offers neither -- a chapters row has no
-            // flags -- it is a mark separating two blanks.
+            //
+            // Only where the lane is, on both sides. The bar is the seam between
+            // two cells you can act on -- so an audio row's `def` carries none
+            // now that forced is not offered beside it, and neither does a
+            // chapters row, which has no flags at all. Drawing it as the left
+            // cell's own right edge was tried and reverted: a mark against a cell
+            // nobody can stop on is a mark saying nothing.
             let barred = column.is_editable_for(track)
-                && shown.get(position + 1).is_some_and(|(next, _)| crate::layout::barred_after(*column, *next) && next.is_editable_for(track));
+                && shown.get(position + 1).is_some_and(|(next, _)| {
+                    crate::layout::barred_after(*column, *next) && next.is_editable_for(track)
+                });
 
             if barred {
                 let kept: String = cell.chars().take(cell.chars().count().saturating_sub(1)).collect();

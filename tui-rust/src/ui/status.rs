@@ -377,7 +377,9 @@ fn projected(view: &View) -> Option<String> {
     // and the space let the unit read as the next word along.
     let size = crate::model::human_bytes(bytes.get()).replace(' ', "");
 
-    Some(format!("  {mark}{size}{across}"))
+    // One space, not two. Two read as a gap between two things; the path and the
+    // size it is about are one statement.
+    Some(format!(" {mark}{size}{across}"))
 }
 
 /// The output path being typed, with the caret in it.

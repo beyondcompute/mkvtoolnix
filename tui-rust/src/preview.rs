@@ -2684,8 +2684,13 @@ mod tests {
 
         // And no bars either: the bar is the seam between two cells you can act
         // on, so on a row that offers neither it separates two blanks.
+        //
+        // Asked of a subtitles row, which is the one that has two flag cells to
+        // separate: forced is offered where it means something, so an audio row's
+        // `def` is the last of its group and has nothing to be barred from.
         let line = |y: u16| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>();
-        assert!(line(stream).contains('┃'), "a track's flags are barred: {}", line(stream));
+        let subtitles = row_of("Forced");
+        assert!(line(subtitles).contains('┃'), "a track's flags are barred: {}", line(subtitles));
         assert!(!line(chapters).contains('┃'), "a chapters row's are not: {}", line(chapters));
     }
 
@@ -2758,7 +2763,17 @@ mod tests {
 
             (0..buffer.area.height)
                 .map(|y| (body.x..body.x + body.width).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>())
-                .find(|row| row.contains("AC-3") && row.contains('┃'))
+                // By its codec and its name rather than by a bar. The audio row
+                // has no bar now: forced is offered where it means something, so
+                // `def` is the last cell of its group and has no seam to draw.
+                // By what does not change while a name is being typed: the codec
+                // and the detail. It used to be the bar, and the audio row has
+                // none now -- forced is offered where it means something, so
+                // `def` is the last cell of its group and has no seam to draw.
+                // The name itself is no good either: it windows around the caret,
+                // so by the second render neither the old name nor the new one is
+                // necessarily on screen.
+                .find(|row| row.contains("AC-3") && row.contains("5.1 48k"))
                 .expect("the track's row")
         };
 
@@ -2857,8 +2872,16 @@ mod tests {
 
         assert!(row("Surround").contains(" ✓ "), "copy is a tick with a blank each side:\n{text}");
         // The bar takes the cell's last column, so a flag reads " D┃".
-        assert!(row("Surround").contains(" D┃"), "a default track says so:\n{text}");
-        assert!(row("Forced").contains(" F┃"), "a forced track says so:\n{text}");
+        // The bar takes the cell's last column, so two adjacent flag cells read
+        // "┃ F┃" -- on a subtitles row, where forced is one of them. On the audio
+        // row above there is no seam to draw: `def` is the last cell of its group
+        // now, because forced is offered where it means something.
+        assert!(row("Forced").contains("┃ F┃"), "a forced track says so, barred:\n{text}");
+
+        // And the bar is a seam between two cells you can act on, so the audio
+        // row has none: forced is not offered beside its `def`.
+        assert!(row("Surround").contains(" D  "), "the audio row bars a cell nobody can stop on:\n{text}");
+        assert!(!row("Surround").contains('F'), "forced is drawn on a row that cannot set it:\n{text}");
         assert!(!row("Stereo").contains('D'), "a track that is neither says nothing:\n{text}");
     }
 

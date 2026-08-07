@@ -4553,7 +4553,10 @@ mod tests {
     fn the_arrows_walk_the_cells_before_they_leave_the_row() {
         use crate::layout::Column::*;
 
-        let mut app = app_with(1, &["video", "audio"]);
+        // Subtitles, because this is about walking every editable cell and they
+        // are the row that has every one: forced is offered where it means
+        // something, so an audio row is one cell shorter.
+        let mut app = app_with(1, &["subtitles", "audio"]);
         app.set_editable_columns(columns());
         app.set_viewport(6, 4, 4, 0);
 
@@ -4591,7 +4594,9 @@ mod tests {
         // because the window changed.
         use crate::layout::Column::*;
 
-        let mut app = app_with(1, &["video"]);
+        // Subtitles: the row with every editable cell, since forced is offered
+        // only where it means something.
+        let mut app = app_with(1, &["subtitles"]);
         app.set_editable_columns(columns());
         for _ in 0..4 {
             app.act(Action::CrossPane(Side::Right));

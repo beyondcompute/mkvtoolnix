@@ -102,6 +102,7 @@ a slab. A terminal-defined or remappable colour cannot silently skip the test.
 | `⋮` | this row can be reordered; blank means it has no position in the track order |
 | `✓` under **cp** | goes into the output file at all |
 | `D` / `F` under **def** / **frc** | flags written *into* the output for players to read |
+| a **frc** cell with no grey | forced is not offered on this row — see below |
 | `┃` | the seam between two cells the cursor can stop on |
 | `↳` | appended to the track above rather than muxed beside it |
 | grey cell | you can act on it -- the lane says which cells take a keystroke |
@@ -123,6 +124,26 @@ longest word a stream carries, and `chapters` -- which is longer than any of the
 Captions are laid out over the columns rather than by them, so a cell three
 columns wide can carry the word "def". A caption leans into slack, shortens when
 leaning is not enough, and never leaves the column it names.
+
+**Forced is offered on subtitle tracks, and on any track that already has it.**
+mkvmerge takes the flag on audio and video too. It means "play this whatever the
+preferences say", which is a subtitle idea — the foreign-language sign in an
+otherwise English film — so offering it on every row is a cursor stop on every row
+for the sake of the rare one. A flag the file already carries stays editable
+wherever it is, because a flag you can see and cannot clear is worse than one you
+can set by mistake, and because the front-end has to stay honest about a file it
+did not write.
+
+Per row, not per session: a file carrying a forced audio track does not unlock the
+flag on every other row on screen. That rule would make a cell's behaviour depend
+on a file elsewhere in the list, and closing that file would take the cell away
+again. The cost is that a *second* forced audio track cannot be set here — the Qt
+GUI is where that belongs.
+
+The bar goes with it. `┃` is the seam between two cells the cursor can stop on, so
+an audio row's `def` carries none: `D` with two blank columns after it. Drawing it
+as the left cell's own right edge was tried and reverted — a mark against a cell
+nobody can stop on is a mark saying nothing.
 
 **copy and enabled are different things.** *Copy* decides whether the track
 reaches the output at all. *Enabled* is the Matroska `FlagEnabled` element
@@ -236,6 +257,12 @@ since half a number is not a number.
 
 Kept here rather than only in code comments, so they are findable before someone
 "corrects" one.
+
+**Forced is not offered on every track.** `merge.trackSchema` says the flag applies
+to audio, video and subtitles, and mkvmerge accepts it on all three; this front-end
+offers it on subtitles and on any track that already carries it. Presentation, not a
+merge rule — nothing here changes what the core will accept, and the reasoning is
+under "Reading the table" above.
 
 **Sizes say KB, MB and GB while dividing by 1024.** mkvtoolnix says KiB, MiB and
 GiB — `format_file_size` in `src/common/strings/formatting.cpp`. This front-end

@@ -6,9 +6,9 @@
 ┌ Tracks (7 · 1 chapters · 2 tags) ────────────────────────┐
 │ cp   type     codec        def frc lang tags name        │
 │──────────────────────────────────────────────────────────│
-│⋮ ✓ ▣ video    AVC/H.264/MPE… D┃  ┃und                    ║
-│⋮ ✓ ▣²  ↳video AVC/H.264/MPE…  ┃  ┃und                    │
-│⋮ ✓ ♪ audio    AC-3           D┃  ┃ en     Surround       │
+│⋮ ✓ ▣ video    AVC/H.264/MPE… D    und                    ║
+│⋮ ✓ ▣²  ↳video AVC/H.264/MPE…      und                    │
+│⋮ ✓ ♪ audio    AC-3           D     en     Surround       │
 └───────────────────────────⌄⌄⌄⌄───────────────────────────┘
 ┌ Properties ──────────────────────────────────────────────┐
 │Type       ▣ video                                        │
@@ -17,4 +17,4 @@
 │Resolution   1920x1080                                    │
 └──────────────────────────────────────────────────────────┘
  arrows move  tab cycle  i/t/p pane  u undo  U redo
- o open  q quit     → /media/archive/Show.S01E01.mkv  ≥480MB
+ o open  q quit      → /media/archive/Show.S01E01.mkv ≥480MB

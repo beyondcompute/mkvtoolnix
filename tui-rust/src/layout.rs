@@ -330,7 +330,34 @@ impl Column {
     /// need to know that the TUI has columns. Both navigation and drawing ask
     /// this one function, keeping reachability and the editable lane aligned.
     pub fn is_editable_for(self, track: &crate::model::Track) -> bool {
-        self.is_editable() && (track.is_stream() || self == Self::Copy)
+        if !self.is_editable() {
+            return false;
+        }
+
+        if !track.is_stream() {
+            return self == Self::Copy;
+        }
+
+        // Forced display, only where it says something. mkvmerge takes it on
+        // audio and video too and this front-end does not offer it there: the
+        // flag means "play this whatever the preferences say", which is a
+        // subtitle idea -- the foreign-language sign in an otherwise English
+        // film. Offered on every row it is a column of cells nobody should
+        // touch, and a cursor stop on each of them.
+        //
+        // Unless the file already says so, and then it stays editable wherever
+        // it is set. A flag you can see and cannot clear is worse than a flag
+        // you can set by mistake, and it is also the only way the front-end
+        // stays honest about a file it did not write.
+        //
+        // Presentation, not a merge rule: the core still accepts it on any
+        // stream, `merge.trackSchema` still says so, and nothing here decides
+        // what mkvmerge would do. See the divergence note in the README.
+        if self == Self::Forced {
+            return (track.kind == "subtitles") || track.stream().is_some_and(|stream| stream.forced());
+        }
+
+        true
     }
 }
 
@@ -463,6 +490,9 @@ pub fn barred_after(before: Column, after: Column) -> bool {
     // Only where both sides carry the editable lane. The bar reads as the seam
     // between two grey cells; against a plain column it is a mark standing on
     // its own, which says nothing.
+    //
+    // A pairing between *columns*: whether either is editable on the row being
+    // drawn is asked separately, by the renderer, of both of them.
     matches!((before, after), (Column::Default, Column::Forced) | (Column::Forced, Column::Language))
 }
 
@@ -762,6 +792,50 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One track, as the core describes it.
+    fn track(kind: &str, forced: bool) -> crate::model::Track {
+        serde_json::from_str(&format!(
+            r#"{{"id":"t0","type":"{kind}","copy":true,"enabled":true,"forced":{forced},"properties":{{}}}}"#
+        ))
+        .expect("the fixture should parse")
+    }
+
+    #[test]
+    fn forced_is_offered_where_it_says_something() {
+        // mkvmerge takes the flag on audio and video too, and this front-end does
+        // not offer it there. It means "play this whatever the preferences say",
+        // which is a subtitle idea -- the foreign-language sign in an otherwise
+        // English film -- and a column of cells nobody should touch is a cursor
+        // stop on every row for the sake of the rare one.
+        assert!(Column::Forced.is_editable_for(&track("subtitles", false)), "subtitles are what it is for");
+        assert!(!Column::Forced.is_editable_for(&track("audio", false)));
+        assert!(!Column::Forced.is_editable_for(&track("video", false)));
+
+        // Unless the file already says so. A flag you can see and cannot clear is
+        // worse than one you can set by mistake, and this is also the only way the
+        // front-end stays honest about a file it did not write.
+        assert!(Column::Forced.is_editable_for(&track("audio", true)), "a set flag must be clearable");
+        assert!(Column::Forced.is_editable_for(&track("video", true)));
+
+        // Per row, deliberately, and not per session: one file carrying a forced
+        // audio track does not unlock the flag on every other track on screen.
+        // That rule would make a cell's behaviour depend on a file elsewhere in
+        // the list, and closing that file would take the cell away again.
+        assert!(!Column::Forced.is_editable_for(&track("audio", false)), "a neighbour's flag is not this row's");
+
+        // Nothing else moved. This is one column's presentation rule, not a new
+        // idea about which rows can be edited.
+        for column in [Column::Copy, Column::Language, Column::Default, Column::Name] {
+            assert!(column.is_editable_for(&track("audio", false)), "{column:?} stopped being editable");
+        }
+
+        // And a row that is not a stream still offers only its one bit, which is
+        // the rule this sits inside.
+        assert!(Column::Copy.is_editable_for(&track("chapters", false)));
+        assert!(!Column::Default.is_editable_for(&track("chapters", false)));
+        assert!(!Column::Forced.is_editable_for(&track("chapters", true)), "a chapters row has no flags to clear");
+    }
 
     fn area(width: u16, height: u16) -> Rect {
         Rect { x: 0, y: 0, width, height }
