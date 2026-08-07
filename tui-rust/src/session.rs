@@ -229,9 +229,14 @@ pub fn apply(
         // identified again -- adding it while it is still appended would be adding
         // the same file twice, which the core would let happen.
         Request::Detach { file, path } => client.ask(wire::RemoveFiles { files: vec![file] }).and_then(|_| {
-            note = Some(
-                "on its own now — re-read from disk, so its ticks are the ones identification gives".to_owned(),
-            );
+            // What happened, and the one thing it costs. "its ticks are the ones
+            // identification gives" was true and unreadable: it named the
+            // mechanism rather than the consequence, and left "which ticks?" as
+            // the question. The consequence, measured on a file with a track
+            // unticked before detaching, is that the tick comes back -- the file
+            // is added afresh, so its copy flags are whatever adding a file
+            // decides, not what you had chosen for it.
+            note = Some("un-appended — read again from disk, so its ticks are back to their defaults".to_owned());
 
             client.ask(wire::AddFiles { paths: vec![path] }).map(Some)
         }),

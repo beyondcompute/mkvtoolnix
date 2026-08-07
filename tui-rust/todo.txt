@@ -255,10 +255,19 @@ ASKED FOR, NOT BUILT YET
     reason is in file_adder.cpp -- appending binds each track to a parent track of
     the same type -- so the two directions are not flag flips.
 
-    What it costs, and the status line says so rather than a dialog asking: the file
-    is re-read from disk, its tracks come back at the end of the order with the
-    ticks identification gives them, and the undo stack clears, because adding and
-    removing files is what clears it.
+    What it costs, and the status line says so rather than a dialog asking: the
+    file is read again from disk, so its ticks are back to their defaults -- any
+    you had changed on that file are chosen again -- and the undo stack clears,
+    because adding and removing files is what clears it.
+
+    Two things that paragraph used to say and should not have. "Its tracks come
+    back at the end of the order" is not what happens: measured, they land where a
+    newly added file's tracks land, which for a file appended to a like-for-like
+    parent is roughly where they were. And the status line said "its ticks are the
+    ones identification gives", which names the mechanism and leaves "which ticks?"
+    as the question -- the answer being the ones you unticked yourself. The test
+    against the real core unticks one before detaching now, so the claim is checked
+    rather than worded.
 
     The other direction is not built and is dark, for one reason worth keeping in
     one place: removing a file removes everything appended to it, so making a

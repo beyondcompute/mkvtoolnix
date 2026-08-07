@@ -500,6 +500,25 @@ fn an_appended_file_can_be_stood_on_its_own() {
         assert_eq!(app.state.tracks.len(), 2, "expected a row per track: {:?}", app.state.tracks);
         assert_eq!(bound(&app), 1, "the appended file's track is not bound to the parent's");
 
+        // Unticked first, so that what the status line claims can be checked
+        // rather than read. The message used to say "its ticks are the ones
+        // identification gives", which is true and says nothing: this is the
+        // observable half of it.
+        let its_track = app
+            .state
+            .tracks
+            .iter()
+            .find(|track| track.file.as_deref() == Some(appended.id.as_str()))
+            .map(|track| track.id.clone())
+            .expect("the appended file's track");
+
+        send(&mut app, Request::SetCopy { track: its_track, copy: false });
+        assert!(
+            app.state.tracks.iter().any(|track| !track.copy),
+            "the fixture did not untick anything: {:?}",
+            app.state.tracks
+        );
+
         send(&mut app, Request::Detach { file: appended.id.clone(), path: appended.file_name.clone() });
 
         assert_eq!(app.state.files.len(), 2, "the file should still be here: {:?}", app.message);
@@ -515,12 +534,19 @@ fn an_appended_file_can_be_stood_on_its_own() {
         assert_eq!(app.state.tracks.len(), 2, "a track went missing: {:?}", app.state.tracks);
         assert_eq!(bound(&app), 0, "its track still follows the parent's: {:?}", app.state.tracks);
 
-        // The status line says what it cost, because re-reading a file is not free.
+        // And the cost, which is why the status line mentions one: the file is
+        // added afresh, so the tick that was taken off it is back. Anything
+        // chosen for that file is chosen again.
         assert!(
-            app.message.as_deref().is_some_and(|said| said.contains("on its own")),
-            "nothing was said about it: {:?}",
-            app.message
+            app.state.tracks.iter().all(|track| track.copy),
+            "a tick survived the re-read, so the message is wrong: {:?}",
+            app.state.tracks
         );
+
+        // The status line says both halves -- what happened, and what it cost.
+        let said = app.message.clone().unwrap_or_default();
+        assert!(said.contains("un-appended"), "it did not say what happened: {said:?}");
+        assert!(said.contains("defaults"), "it did not say what that cost: {said:?}");
     });
 }
 

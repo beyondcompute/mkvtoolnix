@@ -57,9 +57,15 @@ pub enum Request {
     /// and the state that comes back is the answer.
     ///
     /// It costs what re-reading a file costs, and the status line says so: the
-    /// file's tracks return at the end of the order with the ticks identification
-    /// gives them, and the undo stack clears, because adding and removing files is
+    /// file is identified again, so its tracks are new rows with the ticks adding
+    /// a file gives them -- any you had changed on that file are back to the
+    /// defaults -- and the undo stack clears, because adding and removing files is
     /// what clears it.
+    ///
+    /// It used to say the tracks "return at the end of the order", which is not
+    /// what happens: measured, they land where a newly added file's tracks land,
+    /// which for a file appended to a like-for-like parent is roughly where they
+    /// were.
     ///
     /// Only for a file that *is* appended. The other direction -- making a
     /// top-level file appended -- is the same two calls with the other one, and it
