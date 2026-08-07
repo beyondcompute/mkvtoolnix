@@ -168,6 +168,16 @@ different values is one call each — a column edited somewhere else and handed
 back, for instance. `continues` folds that run into one undo step, the same flag
 and the same reason as a drag: only the caller knows where the gesture ends.
 
+**Every property `setTrack` writes, `merge.state` reports** — all sixteen, on
+every track, whatever their value. Empty and false are sent rather than omitted,
+because a field that appears only once set cannot be told from one the core does
+not have. `compression` comes back as the word the schema offers and `setTrack`
+takes, not as a number.
+
+The two used to disagree: sixteen writable, five readable. Nothing noticed,
+because a property no front-end can display is a property none offers, so the
+gap was invisible from both sides.
+
 Three disciplines hold across all of these, and a front-end that assumes
 otherwise displays a configuration that does not exist:
 

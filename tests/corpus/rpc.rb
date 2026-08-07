@@ -1652,6 +1652,49 @@ scenario "closing a file can be taken back, and it comes back as itself" do |c, 
   expect(c.result("merge.state")["tracks"].find { |t| t["id"] == its_track["id"] }["copy"], "the flag did not take")
 end
 
+scenario "every property that can be written can be read back" do |c, tmp_dir|
+  # These two drifted apart without anyone noticing: merge.setTrack wrote sixteen
+  # properties and merge.state described five of them. The other eleven were
+  # stored and never reported, so a front-end could set a delay and had no way to
+  # show it -- which is why none offered any of them, and why the gap stayed
+  # invisible. Anything handing a track's properties to a person needs all of
+  # them.
+  source = bare_mkv(tmp_dir, "Props.mkv", 1)
+  state  = c.result("merge.addFiles", "paths" => [ source ])
+  track  = state["tracks"].find { |t| t["type"] == "audio" }
+
+  writable = c.result("merge.trackSchema").values.first.map { |p| p["key"] }
+  missing  = writable - track.keys
+  expect(missing.empty?, "setTrack writes #{missing.inspect}, which merge.state does not report")
+
+  # Reported whatever the value, rather than only once set: a field that appears
+  # when it is non-empty cannot be told from a field the core does not have.
+  expect(track["delay"] == "", "an unset delay should still be reported, got #{track['delay'].inspect}")
+  expect(track["commentary"] == false, "an unset flag should still be reported")
+
+  # And what comes back is what a front-end would send: the schema offers
+  # compression as one of three words, so the current value is that word.
+  choices = c.result("merge.trackSchema").values.first.find { |p| p["key"] == "compression" }["choices"]
+  expect(choices.include?(track["compression"]),
+         "compression reads #{track['compression'].inspect}, which is not one of #{choices.inspect}")
+
+  # Round trip, for a property of each kind.
+  { "delay" => "-150ms", "compression" => "zlib", "commentary" => true }.each do |key, value|
+    c.result("merge.setTrack", "tracks" => [ track["id"] ], "props" => { key => value })
+    back = c.result("merge.state")["tracks"].find { |t| t["id"] == track["id"] }
+    expect(back[key] == value, "#{key} was written as #{value.inspect} and reads as #{back[key].inspect}")
+  end
+
+  # And one that does not apply here is declined rather than written, which is
+  # the answer a front-end needs before it offers the field at all: characterSet
+  # is for subtitles and chapters.
+  reply = c.result("merge.setTrack", "tracks" => [ track["id"] ], "props" => { "characterSet" => "UTF-8" })
+  expect(reply["skipped"].first && (reply["skipped"].first["reason"] == "type-mismatch"),
+         "expected characterSet on audio to be declined, got #{reply['skipped'].inspect}")
+  expect(c.result("merge.state")["tracks"].find { |t| t["id"] == track["id"] }["characterSet"] == "",
+         "a declined property was written anyway")
+end
+
 scenario "a column of different values is one thing to take back" do |c, tmp_dir|
   # merge.setTrack writes one set of values across many tracks, so many tracks
   # with many *different* values -- a column edited somewhere else and handed

@@ -77,6 +77,34 @@ describeTrack(Session const &session,
   object[Q("forced")]   = track.m_forcedTrackFlag == 1;
   object[Q("appended")] = track.isAppended();
 
+  // The other eleven merge.setTrack can write. They were writable and not
+  // readable, which is a state nobody meant to build: a front-end could set a
+  // delay and then had no way to show it, so none offered any of these and the
+  // gap stayed invisible. Anything that hands a track's properties to a person
+  // -- a details pane, a file opened in an editor -- needs to say what they are
+  // now, and the schema (merge.trackSchema) promises all sixteen.
+  //
+  // Sent whatever their value, empty and false included. The five above do that
+  // already, and a field that appears only when set cannot be told from a field
+  // the core does not have.
+  object[Q("hearingImpaired")]  = track.m_hearingImpairedFlag;
+  object[Q("visualImpaired")]   = track.m_visualImpairedFlag;
+  object[Q("textDescriptions")] = track.m_textDescriptionsFlag;
+  object[Q("original")]         = track.m_originalFlag;
+  object[Q("commentary")]       = track.m_commentaryFlag;
+  object[Q("tags")]             = track.m_tags;
+  object[Q("delay")]            = track.m_delay;
+  object[Q("stretchBy")]        = track.m_stretchBy;
+  object[Q("characterSet")]     = track.m_characterSet;
+  object[Q("defaultDuration")]  = track.m_defaultDuration;
+
+  // Spelled as merge.setTrack takes it and merge.trackSchema lists it, rather
+  // than as the enum: a front-end offering the choices from the schema and
+  // reading the current one from here must find the same word in both.
+  object[Q("compression")] = track.m_compression == Merge::TrackCompression::None ? Q("none")
+                           : track.m_compression == Merge::TrackCompression::Zlib ? Q("zlib")
+                           :                                                        Q("default");
+
   if (track.m_appendedTo)
     object[Q("appendedTo")] = session.idFor(track.m_appendedTo);
 
