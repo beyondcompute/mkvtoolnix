@@ -449,9 +449,29 @@ UNDECIDED
     chapters silently doubles them.
 
     ORDER: describeTrack, then continues on setTrack, then a column, then one
-    track whole, then chapters and tags. Chapters was the entry that existed here
-    and it belongs last -- it is the only one needing a new core method and the
-    only one with a design question that code cannot settle.
+    track whole, then chapters and tags. All but tags are built.
+
+    TAGS is the one left, and the reason is not difficulty. mkvextract has a tags
+    mode and ebml_tags_converter_c::write_xml is in mtxcommon, so the same twenty
+    lines would do it. But `--global-tags <file>` reads XML and nothing else --
+    tags have no equivalent of the simple chapter format -- so a tags editor means
+    hand-editing Matroska tags XML. Worth doing only with a shape for it that is
+    better than that.
+
+    TWO WARTS in what is built, both about chapters:
+
+    The edited chapter file lives in the run's scratch directory, which goes when
+    the run does. Fine while a session is a session; wrong the moment somebody
+    saves a .mtxcfg, which would point at a path that no longer exists. Where it
+    *should* live is a real question -- beside the destination writes to the
+    user's disk without being asked -- and it wants answering before saving
+    .mtxcfg is built.
+
+    Undo does not take it back cleanly. Setting a global is not recorded (nor is
+    the destination -- Arrangement and Layout cover tracks and files, not
+    globals), so undo re-ticks the source's chapters row and leaves the chapter
+    file set: both sets of chapters, which is the state the pair exists to
+    prevent. Either globals join the snapshot or this pair needs its own record.
 
     NOT LOOKED AT: suspending the terminal. There is setup and teardown of raw
     mode, the alternate screen and mouse capture at the two ends of main, and

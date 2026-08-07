@@ -489,6 +489,10 @@ fn release_unambiguous_keys() {
 /// Passes anything else straight through, so the call site stays one line.
 fn externalise<B: ratatui::backend::Backend>(
     terminal: &mut ratatui::Terminal<B>,
+    // Chapters are the one target that has to be fetched before the editor opens:
+    // a chapters row reports a count, and the chapters themselves live in the
+    // file. Everything else is already in the state.
+    client: &mut Client,
     scratch: &Path,
     application: &mut app::App,
     request: mtx_tui::command::Request,
@@ -506,6 +510,60 @@ fn externalise<B: ratatui::backend::Backend>(
 
             let saved = through_editor(terminal, scratch, "track", &text, application)?;
             document::read_row(&saved, &schema, &track)
+        }
+
+        // The one target whose text has to be asked for, and the one whose result
+        // is not a set of values: an edited chapter list is a *file*, and what
+        // uses it is `--chapters`.
+        Target::Chapters(file) => {
+            let answer = match client.ask(wire::ChaptersOf { file: file.clone() }) {
+                Ok(answer) => answer,
+                Err(error) => {
+                    application.message = Some(describe(client, error));
+                    return None;
+                }
+            };
+
+            let text = document::write_chapters(&answer.chapters, answer.editions);
+            let saved = through_editor(terminal, scratch, "chapters", &text, application)?;
+
+            let clean = match document::read_chapters(&saved) {
+                Ok(clean) => clean,
+                Err(problem) => {
+                    application.message = Some(format!("chapters unchanged — {problem}"));
+                    return None;
+                }
+            };
+
+            // Every line deleted means leave them alone, as it does everywhere
+            // else here.
+            if clean.is_empty() {
+                application.message = Some("chapters unchanged".to_owned());
+                return None;
+            }
+
+            // Kept, not deleted: this path is what mkvmerge is about to be told to
+            // read, so it has to outlive the edit. Named after the file it came
+            // from, because a session may edit the chapters of several.
+            let path = scratch.join(format!("{file}.chapters.txt"));
+            if let Err(error) = std::fs::write(&path, clean) {
+                application.message = Some(format!("{}: {error}", path.display()));
+                return None;
+            }
+
+            // The row that supplied them, so it can stop supplying them.
+            let row = application
+                .state
+                .tracks
+                .iter()
+                .find(|track| track.is_chapters() && track.file.as_deref() == Some(file.as_str()))?
+                .id
+                .clone();
+
+            return Some(Request::UseChapters {
+                path: path.to_string_lossy().into_owned(),
+                instead_of: row,
+            });
         }
 
         Target::Column(key) => {
@@ -1173,7 +1231,7 @@ fn interactive(
             // terminal, and the terminal belongs to this loop. What comes back
             // is an ordinary request, or nothing if the editor was quit without
             // saving.
-            let Some(request) = externalise(&mut terminal, scratch, &mut application, request) else { continue };
+            let Some(request) = externalise(&mut terminal, &mut client, scratch, &mut application, request) else { continue };
 
             apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
         }

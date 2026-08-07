@@ -1129,6 +1129,13 @@ impl Track {
         matches!(self.kind.as_str(), "tags" | "global-tags")
     }
 
+    /// A chapters row: one bit in the table, and a list of chapters inside the
+    /// file it came from. The state reports the count; `merge.chaptersOf` reads
+    /// the chapters themselves, which is what editing one means.
+    pub fn is_chapters(&self) -> bool {
+        self.kind == "chapters"
+    }
+
     /// Whether this row has a place in the track order.
     ///
     /// Presentation, not a merge rule: it decides whether the row shows a grip

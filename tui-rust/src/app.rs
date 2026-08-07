@@ -2071,20 +2071,24 @@ impl App {
                 _ => Effect::Nothing,
             },
 
-            // Every property this row can carry -- on a row whose properties are
-            // what "edit" means there. A stream is such a row.
+            // What "edit" means on this row, which is not the same thing on every
+            // row.
             //
-            // Chapters and tags are not, and this is the one place that decision
-            // shows. The schema does have three properties for a chapters row --
-            // characterSet, delay, stretchBy -- so an earlier version offered it,
-            // and pressing `x` there opened three empty fields. Which reads as
-            // broken: on a chapters row the thing you mean by "edit" is the
-            // chapters, and those live inside the source file, reported as a
-            // count and nothing more. Until the core can read them out, offering
-            // the wrapper instead of the content is worse than not offering.
-            //
-            // An attachment has neither, and is dark for the simpler reason.
+            // On a stream: every property it can carry. On a chapters row: the
+            // chapters -- not the three properties the schema happens to list for
+            // one, which is what an earlier version offered and which opened three
+            // empty fields and read as broken. A tags row would be the same idea
+            // and is not built: its content is a path to an XML file, and mkvmerge
+            // reads only XML for tags, so there is no pleasant text to put in
+            // front of anybody. An attachment has neither content nor properties.
             Action::EditRow => match self.current_track() {
+                Some(track) if track.is_chapters() => match track.file.clone() {
+                    // Chapters carried by a file, which is the only kind there
+                    // are: the core reads them out of it.
+                    Some(file) => Effect::Ask(Request::Externalise(Target::Chapters(file))),
+                    None => Effect::Nothing,
+                },
+
                 Some(track)
                     if track.is_stream() && self.schema.iter().any(|property| property.applies_to(&track.kind)) =>
                 {
@@ -3994,7 +3998,7 @@ mod tests {
         let tracks: Vec<String> = tracks
             .iter()
             .enumerate()
-            .map(|(i, kind)| format!(r#"{{"id":"t{i}","type":"{kind}","copy":true,"enabled":true}}"#))
+            .map(|(i, kind)| format!(r#"{{"id":"t{i}","type":"{kind}","copy":true,"enabled":true,"file":"f0"}}"#))
             .collect();
 
         let json = format!(
@@ -4950,13 +4954,17 @@ mod tests {
             "a stream row was not offered"
         );
 
-        // Not a chapters row, even though the schema has three properties for one.
-        // Pressing `x` there opened characterSet, delay and stretchBy -- three
-        // empty fields -- and what somebody means by editing a chapters row is
-        // the chapters. Offering the wrapper instead of the content reads as
-        // broken, so it is dark until the core can read the content out.
+        // A chapters row goes to the chapters, not to the three properties the
+        // schema happens to list for one. An earlier version offered those, and
+        // pressing `x` opened three empty fields -- what somebody means by
+        // editing a chapters row is the chapters, and it is the file that has
+        // them.
         app.tracks.move_to(1, 3, 6);
-        assert!(!app.is_available(Action::EditRow), "a chapters row offered its wrapper instead of its chapters");
+        assert_eq!(
+            app.act(Action::EditRow),
+            Some(Request::Externalise(Target::Chapters("f0".to_owned()))),
+            "a chapters row did not reach its chapters"
+        );
 
         // An attachment has neither, and is dark for the simpler reason.
         app.tracks.move_to(2, 3, 6);

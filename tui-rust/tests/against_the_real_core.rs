@@ -509,6 +509,95 @@ fn moving_a_file_keeps_the_cursor_on_it() {
 }
 
 #[test]
+fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
+    // The whole chapters loop against the real core, with a string substitution
+    // where the editor would be.
+    //
+    // The claim worth testing is the one that was measured rather than assumed:
+    // mkvmerge takes chapters from the source *and* from --chapters, so both sets
+    // reach the output -- two in the file plus one edited came out as three. The
+    // row that supplied them has to stop being copied, and these two calls are
+    // one request for exactly that reason.
+    use mtx_tui::app::App;
+    use mtx_tui::command::Request;
+    use mtx_tui::document;
+
+    with_core!(client, scratch, {
+        let wav = generate_inputs(scratch, &["Chaptered.eng.wav"]);
+        let simple = scratch.join("in.txt");
+        std::fs::write(&simple, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Original A\nCHAPTER02=00:00:00.400\nCHAPTER02NAME=Original B\n")
+            .expect("the chapter fixture should write");
+
+        let source = scratch.join("Chaptered.mkv");
+        let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("src/mkvmerge");
+        assert!(
+            std::process::Command::new(mkvmerge)
+                .args(["-q", "--chapters"])
+                .arg(&simple)
+                .arg("-o")
+                .arg(&source)
+                .arg(&wav[0])
+                .status()
+                .expect("mkvmerge should run")
+                .success(),
+            "the fixture did not mux"
+        );
+
+        let state: State = serde_json::from_value(
+            client.call("merge.addFiles", json!({ "paths": [ source.to_string_lossy() ] })).expect("adding"),
+        )
+        .expect("the state should deserialise");
+
+        let mut app = App::new(state);
+        let mut encoder = None;
+        let mut reordering = false;
+
+        let row = app.state.tracks.iter().find(|track| track.is_chapters()).expect("a chapters row").clone();
+        let file = row.file.clone().expect("the row should name its file");
+
+        // Out of the file, into text, changed, back to a clean file. Asked before
+        // the sender borrows the client, as the event loop does: the fetch has to
+        // happen before the editor opens.
+        let answer: mtx_tui::wire::Chapters =
+            serde_json::from_value(client.call("merge.chaptersOf", json!({ "file": file })).expect("chaptersOf"))
+                .expect("the chapters should deserialise");
+        assert_eq!(answer.chapters.len(), 2, "the fixture's chapters did not come back: {:?}", answer.chapters);
+
+        let text = document::write_chapters(&answer.chapters, answer.editions);
+        let clean = document::read_chapters(&text.replace("Original A", "Renamed")).expect("should read back");
+        assert!(!clean.contains('#'), "a note reached the file mkvmerge reads:\n{clean}");
+
+        let path = scratch.join("edited.txt");
+        std::fs::write(&path, &clean).expect("the edited chapters should write");
+
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::UseChapters { path: path.to_string_lossy().into_owned(), instead_of: row.id.clone() },
+            &mut reordering,
+        );
+
+        // Both halves, and the second is the one that was measured: without it
+        // the output carries both sets.
+        let options: Vec<String> = serde_json::from_value(
+            client.call("merge.buildOptions", json!({})).expect("buildOptions")["options"].clone(),
+        )
+        .expect("the options should deserialise");
+
+        assert!(options.iter().any(|option| option == "--no-chapters"), "the file's own chapters are still copied: {options:?}");
+        assert!(
+            options.windows(2).any(|pair| pair[0] == "--chapters" && pair[1] == path.to_string_lossy()),
+            "the edited chapters were not handed over: {options:?}"
+        );
+
+        // And the row says so, so the table is not claiming otherwise.
+        let after = app.state.tracks.iter().find(|track| track.id == row.id).expect("the row should still be there");
+        assert!(!after.copy, "the chapters row still reads as copied");
+    });
+}
+
+#[test]
 fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
     // The whole round trip minus the editor: the core's schema, a real column
     // written out, text changed the way a person would change it, read back, and

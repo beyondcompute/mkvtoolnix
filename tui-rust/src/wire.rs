@@ -293,6 +293,54 @@ pub struct Vocabulary {
     pub languages: Vec<Language>,
 }
 
+/// The chapters inside a source file.
+///
+/// The one read that opens a file: a chapters row reports a count, because a
+/// count is all muxing needs. Asked when somebody wants to edit them.
+#[derive(Serialize)]
+pub struct ChaptersOf {
+    pub file: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Chapters {
+    pub chapters: Vec<Chapter>,
+    /// More than one means the flattening lost which was which, and no comment
+    /// can put that back.
+    pub editions: u32,
+}
+
+/// One chapter, as a flat list can hold it.
+///
+/// The core answers all of them -- nested, hidden and disabled included, which
+/// `mkvextract` drops -- with what each one is beside it. What to *say* about that
+/// is this side's business.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Chapter {
+    /// Spelled as the simple format spells it: `00:00:00.000`.
+    pub at: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub edition: u32,
+    /// The name of the chapter this one sits inside, when it does.
+    #[serde(rename = "nestedUnder", default)]
+    pub nested_under: Option<String>,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub disabled: bool,
+    /// The names a flat list cannot hold: one per further language.
+    #[serde(rename = "alsoCalled", default)]
+    pub also_called: Vec<Named>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Named {
+    pub language: String,
+    pub name: String,
+}
+
 /// The track properties, their kinds and what they apply to. Asked once.
 ///
 /// The core's answer rather than a table kept here, for the reason `session.rs`
@@ -519,6 +567,7 @@ methods! {
     Languages<'_>   => "prefs.languages",    Vocabulary;
     FileTypes       => "prefs.fileTypes",    SupportedTypes;
     TrackSchema     => "merge.trackSchema",  Schema;
+    ChaptersOf      => "merge.chaptersOf",   Chapters;
 
     // Answered with something this front-end does not read. `setCopy` reports the
     // *effective* value, which it then re-reads the state for anyway -- and note

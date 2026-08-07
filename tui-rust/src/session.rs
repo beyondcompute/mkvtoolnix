@@ -307,6 +307,22 @@ pub fn apply(
             }
         }
 
+        // Two calls that must not come apart. mkvmerge takes chapters from the
+        // source *and* from --chapters, and measured, both sets reach the output:
+        // two chapters in the file plus one edited came out as three. So the row
+        // that supplied them stops being copied in the same breath.
+        //
+        // The order is deliberate. Unticking first would leave a configuration
+        // with no chapters at all if the second call failed, which is worse than
+        // one with two sets: the second is visibly wrong, the first is quietly
+        // missing something.
+        Request::UseChapters { path, instead_of } => {
+            client.ask(wire::SetGlobal { key: "chapters".to_owned(), value: path }).and_then(|_| {
+                note = Some("chapters replaced — the file's own are no longer copied".to_owned());
+                client.ask(wire::SetCopy { track: instead_of, copy: false }).map(|_| None)
+            })
+        }
+
         Request::Undo => client.ask(wire::Undo {}).map(|_| None),
         Request::Redo => client.ask(wire::Redo {}).map(|_| None),
 

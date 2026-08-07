@@ -20,6 +20,9 @@
 pub enum Target {
     /// Every property this row can carry. Its id.
     Row(String),
+    /// The chapters inside a source file, by the file's id. Reached from a
+    /// chapters row, which is what somebody means by editing one.
+    Chapters(String),
     /// One property, down every row that can carry it. Its `merge.setTrack` key.
     Column(String),
 }
@@ -124,6 +127,19 @@ pub enum Request {
     SetMany {
         edits: Vec<crate::document::Edit>,
     },
+    /// Chapters, edited and written to a file, to be used instead of the ones
+    /// inside a source file.
+    ///
+    /// One request rather than two because the halves must not come apart:
+    /// mkvmerge takes chapters from the source *and* from `--chapters`, and
+    /// measured, that puts both sets in the output -- two from the file and one
+    /// from the edit came out as three. So the row that supplied them stops being
+    /// copied in the same breath.
+    UseChapters {
+        path: String,
+        /// The chapters row this replaces.
+        instead_of: String,
+    },
     /// A saved configuration, which replaces the one open rather than joining
     /// it. Confirmed before it is sent, because it discards work and the undo
     /// stack cannot take it back -- the records name objects that stop existing.
@@ -210,6 +226,7 @@ impl Request {
             // known, the other writes values back.
             Self::Externalise(_)
             | Self::SetMany { .. }
+            | Self::UseChapters { .. }
             | Self::Detach { .. }
             | Self::Reappend { .. }
             | Self::SetCopy { .. }

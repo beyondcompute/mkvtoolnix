@@ -350,6 +350,40 @@ message it used to carry — "re-read from disk, its tracks are selected again" 
 was accurate, and getting rid of the thing it described was better than wording
 it well.
 
+## Editing somewhere bigger
+
+`x` hands the row under the cursor to `$EDITOR`; `ctrl+x` hands the column the
+cursor is in. The cursor decides what, the key decides how much — a row is one
+track's sixteen properties, a column is one property down every track that has
+it. Both are what the table is worst at: eleven properties have no column, and a
+column is twenty cells to walk to.
+
+No prefix key and no mode, deliberately. A prefix that is also a command has to
+guess when you have stopped typing, and reading the key *release* is not
+available — ordinary terminal input has no key-up, and only kitty-protocol
+terminals report one.
+
+**What comes back is applied as one thing to take back.** Twenty lines changed is
+one press of `u`, which is what `continues` on `merge.setTrack` is for.
+
+**A chapters row goes to the chapters**, not to the three properties the schema
+lists for one. They are flattened: a nested or hidden chapter becomes an ordinary
+line, so nothing disappears, and a note above each says what it was. mkvextract's
+own writer drops those instead — one chapter out of three, on a file with a
+nested one and a hidden one.
+
+The notes are ours and never leave. mkvmerge's simple parser accepts nothing but
+`CHAPTERxx=` and `CHAPTERxxNAME=` lines, so the file you edit and the file it
+reads are two files.
+
+Saving chapters unticks the source's chapters row, and the status line says so.
+Both is not a choice: measured, two chapters in the file plus one edited comes out
+as three.
+
+A tags row is dark. Not for want of a method — `--global-tags` reads XML and
+nothing else, so the file would be Matroska tags XML, and that wants a better
+shape than "here, edit this".
+
 ## Deliberate divergences from the rest of mkvtoolnix
 
 Kept here rather than only in code comments, so they are findable before someone
