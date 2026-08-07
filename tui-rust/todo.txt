@@ -397,12 +397,9 @@ UNDECIDED
 [ ] Where else the pointer and the screen disagree. Surveyed after the tags
     captions turned out to be pressable-looking and not pressable. Two were
     real and are fixed -- that one, and clicks passing straight through a box to
-    the table behind it. What is left, in the order I would take them:
+    the table behind it. So were the two after them: the hints are buttons now,
+    and the scrollbars drag. What is left, in the order I would take them:
 
-    * The scrollbar looks like a control and is not. A click on it selects
-      whatever row is beside it, which is the one case here where the pointer
-      does something *other* than what the thing under it suggests. Dragging the
-      thumb is the obvious gesture and there is nothing behind it.
     * A pressed hint does not *look* pressed. The button acts, and nothing on
       screen acknowledges the press -- there is no held state, because the frame
       is drawn before the event arrives. Doing it properly means the renderer

@@ -138,19 +138,101 @@ impl Spot {
     }
 }
 
-/// Draws a frame, and reports what on it can be pressed.
-pub fn render(frame: &mut Frame, view: &View) -> Vec<Spot> {
-    let panes = view.layout.split(frame.area());
-    let mut spots = Vec::new();
+/// A scrollbar as it was drawn, and what dragging it would mean.
+///
+/// The same reason the hints report themselves: where the thumb is depends on
+/// arithmetic the renderer does, and a pointer that worked it out again would be
+/// a second copy of it. This one also carries the numbers the mapping needs --
+/// how many rows the pane shows and how long the list is -- so that dragging is
+/// answered by the bar that was actually drawn rather than by the state as it is
+/// by the time the drag arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bar {
+    pub pane: crate::app::Pane,
+    /// The track: one column wide, one cell per visible row.
+    pub area: Rect,
+    pub rows: usize,
+    pub total: usize,
+    pub offset: usize,
+}
 
-    if let Some(area) = panes.files {
-        spots.extend(files::render(frame, area, view));
+impl Bar {
+    pub fn holds(&self, x: u16, y: u16) -> bool {
+        (x == self.area.x) && (y >= self.area.y) && (y < self.area.y + self.area.height)
     }
 
-    tracks::render(frame, panes.tracks, view);
+    /// Which cells the thumb covers -- the same call that drew it.
+    pub fn thumb(&self) -> std::ops::Range<usize> {
+        thumb(self.rows, self.total, self.offset)
+    }
+
+    /// Where in the thumb a press landed, so a drag can keep it there.
+    ///
+    /// Pressing the middle of the thumb and dragging should move the list by what
+    /// the pointer moves, not snap the thumb's top under the pointer -- that jump
+    /// is the thing that makes a scrollbar feel like it is fighting you. A press
+    /// on the track has no grab: there is nothing to hold, so the thumb comes to
+    /// the pointer.
+    pub fn grab(&self, y: u16) -> u16 {
+        let row = y.saturating_sub(self.area.y) as usize;
+        let thumb = self.thumb();
+
+        match thumb.contains(&row) {
+            true => (row - thumb.start) as u16,
+            false => 0,
+        }
+    }
+
+    /// The offset that puts the thumb where the pointer is.
+    ///
+    /// The inverse of what `thumb` does with an offset. Both ends are exact
+    /// without needing to round -- dragging to the top gives the first row and to
+    /// the bottom the last, where the widget this replaced stopped one short.
+    ///
+    /// The half-step in the middle is a choice rather than a correction, and a
+    /// test cannot tell: a fifty-row list in a ten-row pane has more offsets than
+    /// cells, so a band of them share each cell and any of them draws the thumb
+    /// in the same place. This takes the middle of the band, which is what the
+    /// cell means; flooring would take its first row and look identical.
+    pub fn offset_at(&self, y: u16, grab: u16) -> usize {
+        let length = self.thumb().len();
+        let travel = self.rows.saturating_sub(length);
+        let scrolled = self.total.saturating_sub(self.rows);
+
+        if (travel == 0) || (scrolled == 0) {
+            return self.offset;
+        }
+
+        let start = (y.saturating_sub(self.area.y).saturating_sub(grab) as usize).min(travel);
+
+        ((start * scrolled) + travel / 2) / travel
+    }
+}
+
+/// What a drawn frame offers the pointer.
+#[derive(Debug, Default, Clone)]
+pub struct Drawn {
+    /// The hints, which are buttons.
+    pub hints: Vec<Spot>,
+    /// The scrollbars, which can be dragged.
+    pub bars: Vec<Bar>,
+}
+
+/// Draws a frame, and reports what on it can be pressed or dragged.
+pub fn render(frame: &mut Frame, view: &View) -> Drawn {
+    let panes = view.layout.split(frame.area());
+    let mut drawn = Drawn::default();
+
+    if let Some(area) = panes.files {
+        let (spots, bar) = files::render(frame, area, view);
+        drawn.hints.extend(spots);
+        drawn.bars.extend(bar);
+    }
+
+    drawn.bars.extend(tracks::render(frame, panes.tracks, view));
 
     if let Some(area) = panes.editor {
-        editor::render(frame, area, view);
+        drawn.bars.extend(editor::render(frame, area, view));
     }
 
     if let Some(area) = panes.log {
@@ -162,7 +244,7 @@ pub fn render(frame: &mut Frame, view: &View) -> Vec<Spot> {
         );
     }
 
-    spots.extend(status::render(frame, panes.status, view));
+    drawn.hints.extend(status::render(frame, panes.status, view));
 
     // Last, so it is over everything. It owns the keyboard while it is open,
     // and a surface that takes every key while sitting under a pane border
@@ -170,11 +252,12 @@ pub fn render(frame: &mut Frame, view: &View) -> Vec<Spot> {
     encode::render(frame, frame.area(), view);
     open::render(frame, frame.area(), view);
 
-    // Nothing behind a box is pressable, and the boxes have no hints of their
-    // own on the frame -- their keys are named inside them, in their own footer.
+    // Nothing behind a box is pressable or draggable, and the boxes have no hints
+    // of their own on the frame -- their keys are named inside them, in their own
+    // footer, and their list scrolls with the choice.
     match view.mode.covers_the_panes() {
-        true => Vec::new(),
-        false => spots,
+        true => Drawn::default(),
+        false => drawn,
     }
 }
 
@@ -676,9 +759,23 @@ pub fn list_title(what: &str, offset: usize, rows: usize, total: usize) -> Strin
 /// there is nothing more that way, and a cell of track beyond it says the
 /// opposite. What it would have bought is that the thumb never sits directly
 /// above the pane's corner, which is a smaller thing than the signal it costs.
-pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: bool, area: Rect, header_height: u16, offset: usize, rows: usize, total: usize) {
+#[allow(clippy::too_many_arguments)]
+pub fn scrollbar(
+    frame: &mut Frame,
+    layout: &Layout,
+    theme: &Theme,
+    focused: bool,
+    pane: crate::app::Pane,
+    area: Rect,
+    header_height: u16,
+    offset: usize,
+    rows: usize,
+    total: usize,
+) -> Option<Bar> {
+    // Nothing drawn, nothing to drag. A pane whose list fits has no bar, and a
+    // borderless one has nowhere to put it.
     if layout.borders == BorderStyle::None || rows == 0 || total <= rows {
-        return;
+        return None;
     }
 
     // The track is the border, so it is the border's colour -- which follows
@@ -692,8 +789,9 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: boo
 
     let thumb = thumb(rows, total, offset);
     let x = area.x + area.width - 1;
+    let first = area.y + 1 + header_height;
 
-    for (row, y) in (area.y + 1 + header_height..).take(rows).enumerate() {
+    for (row, y) in (first..).take(rows).enumerate() {
         // The double vertical. Box-drawing characters are designed to tile, so
         // they join between rows where block elements do not -- ▌ ▐ ▊ and even █
         // leave gaps in fonts that draw them short of the cell.
@@ -707,6 +805,8 @@ pub fn scrollbar(frame: &mut Frame, layout: &Layout, theme: &Theme, focused: boo
         let (symbol, style) = if thumb.contains(&row) { ("\u{2551}", thumb_style) } else { ("\u{2502}", track) };
         frame.buffer_mut().set_string(x, y, symbol, style);
     }
+
+    Some(Bar { pane, area: Rect { x, y: first, width: 1, height: rows as u16 }, rows, total, offset })
 }
 
 /// Which cells of the track the thumb covers.
@@ -823,6 +923,96 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    /// Dragging the thumb to a row and reading the thumb back gives that row.
+    ///
+    /// The two halves are separate arithmetic -- one places the thumb from the
+    /// offset, the other recovers the offset from the thumb -- and a scrollbar
+    /// that cannot round-trip is one that creeps as you drag it, or that will not
+    /// reach its own ends. Both were true of the widget this replaced.
+    #[test]
+    fn dragging_the_thumb_lands_where_it_is_dragged() {
+        use crate::app::Pane;
+
+        for (rows, total) in [(5usize, 20usize), (20, 53), (3, 4), (10, 1000), (7, 8)] {
+            let bar = Bar {
+                pane: Pane::Tracks,
+                area: Rect { x: 40, y: 2, width: 1, height: rows as u16 },
+                rows,
+                total,
+                offset: 0,
+            };
+
+            let length = bar.thumb().len();
+            let travel = rows - length;
+
+            for top in 0..=travel {
+                // Taken hold of by its top, and put down `top` rows from the
+                // start of the track.
+                let offset = bar.offset_at(bar.area.y + top as u16, 0);
+                let landed = Bar { offset, ..bar };
+
+                assert_eq!(
+                    landed.thumb().start,
+                    top,
+                    "{rows} of {total}: dragged to {top}, the thumb went to {}",
+                    landed.thumb().start
+                );
+            }
+
+            // Both ends exactly, which is the half the old widget got wrong: it
+            // stopped one short of the bottom, so the last rows of a list could
+            // not be reached by dragging.
+            assert_eq!(bar.offset_at(bar.area.y, 0), 0, "{rows} of {total}: the top is not the top");
+            assert_eq!(
+                bar.offset_at(bar.area.y + rows as u16 * 2, 0),
+                total - rows,
+                "{rows} of {total}: the bottom is not the bottom"
+            );
+        }
+    }
+
+    #[test]
+    fn a_thumb_taken_by_the_middle_does_not_jump() {
+        use crate::app::Pane;
+
+        // Press the middle of the thumb and it should stay under the pointer:
+        // the list moves by what the pointer moves. Snapping the thumb's top to
+        // the press is the thing that makes a scrollbar feel like it is arguing
+        // with you, and it is what happens when the grab is forgotten.
+        let bar = Bar {
+            pane: Pane::Tracks,
+            area: Rect { x: 40, y: 2, width: 1, height: 10 },
+            rows: 10,
+            total: 40,
+            offset: 12,
+        };
+
+        let thumb = bar.thumb();
+        assert!(thumb.len() > 1, "the fixture needs a thumb with a middle");
+
+        let middle = bar.area.y + thumb.start as u16 + 1;
+        let grab = bar.grab(middle);
+
+        assert_eq!(grab, 1, "the grab is not where it was taken hold of");
+
+        // Said of the thumb rather than of the offset. Thirty offsets share seven
+        // cells here, so the offset that comes back is the middle of the band the
+        // thumb is in rather than the one that went in -- and that is fine, and
+        // is what a scrollbar is. What must not move is the thumb.
+        let pressed = Bar { offset: bar.offset_at(middle, grab), ..bar };
+        assert_eq!(pressed.thumb(), thumb, "pressing the thumb moved it");
+
+        // And the press without the grab is the jump this avoids: the thumb's top
+        // goes to the pointer, so the whole thumb slides up under your finger.
+        let jumped = Bar { offset: bar.offset_at(middle, 0), ..bar };
+        assert_ne!(jumped.thumb(), thumb, "the fixture cannot show the jump");
+
+        // A press on the track has nothing to hold, so the thumb comes to it.
+        let below = bar.area.y + thumb.end as u16 + 1;
+        assert_eq!(bar.grab(below), 0, "a press on the track was treated as a grab");
+        assert!(bar.offset_at(below, 0) > bar.offset, "a press below the thumb did not scroll down");
+    }
 
     /// A key that would do nothing is greyed where it stands, not taken away.
     ///

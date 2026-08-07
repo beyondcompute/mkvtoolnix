@@ -632,11 +632,12 @@ fn interactive(
     application.knows_media(session::media_extensions(&mut client));
 
     let mut pointer = mouse::Pointer::default();
-    // What could be pressed on the frame now on screen, as the renderer reported
-    // it while drawing. Read by the next mouse event, which is about that frame:
-    // the hints move around as the bar wraps and as the terminal is resized, and
-    // the only moment their positions are known is when they are drawn.
-    let mut pressable: Vec<ui::Spot> = Vec::new();
+    // What the frame now on screen offers the pointer -- its buttons and its
+    // scrollbars -- as the renderer reported while drawing it. Read by the next
+    // mouse event, which is about that frame: hints move as the bar wraps and
+    // thumbs move as lists scroll, and the only moment either is known is when
+    // they are drawn.
+    let mut drawn = ui::Drawn::default();
     // One clock for everything that animates, so two spinners turn together.
     let started_at = std::time::Instant::now();
 
@@ -777,7 +778,7 @@ fn interactive(
             hints,
         };
 
-        if let Err(error) = terminal.draw(|frame| pressable = ui::render(frame, &view)) {
+        if let Err(error) = terminal.draw(|frame| drawn = ui::render(frame, &view)) {
             break Err(error.to_string());
         }
 
@@ -942,8 +943,28 @@ fn interactive(
                 //
                 // The action alone: no cursor placed, no pane focused. Pressing
                 // "o open" is pressing `o`, and `o` does not move the cursor.
+                // The scrollbars first: each is drawn in a pane's own border, so
+                // every cell of one is also a cell of that pane, and asking the
+                // pane would select the row beside it.
+                // Asked before the event is handled, because handling it is what
+                // ends the drag: the button coming up while a bar is held is the
+                // release, and it belongs to the bar rather than to the row it
+                // happens to be over.
+                let holding = pointer.on_the_bar();
+                let dragged = pointer.on_a_bar(mouse.kind, &drawn.bars, mouse.column, mouse.row);
+
+                if holding || !dragged.is_empty() {
+                    for action in dragged {
+                        if application.is_available(action) {
+                            application.act(action);
+                        }
+                    }
+
+                    continue;
+                }
+
                 if let crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) = mouse.kind {
-                    if let Some(spot) = pressable.iter().find(|spot| spot.holds(mouse.column, mouse.row)) {
+                    if let Some(spot) = drawn.hints.iter().find(|spot| spot.holds(mouse.column, mouse.row)) {
                         if application.is_available(spot.action) {
                             if let Some(request) = application.act(spot.action) {
                                 apply(&mut client, &mut encoder, &mut application, request, &mut reordering);

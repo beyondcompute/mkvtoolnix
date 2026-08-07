@@ -133,7 +133,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) {
+pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> {
     let focused = view.focus == Focus::Properties;
     let body = inner(view.layout, area);
 
@@ -157,9 +157,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     frame.render_widget(Paragraph::new(visible).block(block), area);
     // No header rows to skip past: this pane's content starts at its border.
-    super::scrollbar(frame, view.layout, view.theme, focused, area, 0, offset, rows, pane.lines.len());
+    let bar = super::scrollbar(frame, view.layout, view.theme, focused, crate::app::Pane::Properties, area, 0, offset, rows, pane.lines.len());
     super::overflow_marks(frame, view.layout, view.theme, focused, area, None, offset, rows, pane.lines.len());
     tee_headings(frame, view, area, &pane.headings, offset, rows);
+
+    bar
 }
 
 /// Joins a section heading to the frame with a ├ in the left border.

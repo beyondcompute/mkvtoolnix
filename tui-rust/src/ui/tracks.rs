@@ -666,7 +666,7 @@ fn flag(letter: char, on: bool) -> String {
 
 mod stacked;
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) {
+pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> {
     if view.layout.tags == crate::layout::TagsTreatment::Stacked {
         return stacked::render(frame, area, view);
     }
@@ -733,7 +733,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     }
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
-    super::scrollbar(frame, view.layout, view.theme, focused, area, view.layout.tracks_header.height(), offset, rows, total);
+    let bar = super::scrollbar(frame, view.layout, view.theme, focused, crate::app::Pane::Tracks, area, view.layout.tracks_header.height(), offset, rows, total);
     // The up-mark goes on the rule under the captions, not in the top border:
     // that is the line the hidden rows are hidden behind, and the border already
     // has the title on it.
@@ -751,6 +751,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             language_hints(frame, area, view, row);
         }
     }
+
+    bar
 }
 
 #[cfg(test)]

@@ -154,6 +154,16 @@ pub struct Under {
 /// where it cannot.
 #[derive(Debug, Default)]
 pub struct Pointer {
+    /// The scrollbar being dragged, and where in its thumb it was taken hold of.
+    ///
+    /// Kept because a drag is only a drag by remembering: the terminal reports a
+    /// press and then motions, and which of those motions belongs to the bar
+    /// rather than to the rows under it is this.
+    ///
+    /// The grab is what stops the thumb jumping. Press its middle and the list
+    /// should move by what the pointer moves, not snap the thumb's top under the
+    /// pointer -- that jump is what makes a scrollbar feel like it is arguing.
+    bar: Option<(Pane, u16)>,
     /// Which pane the button went down in, when it went down on a row that can
     /// move and has not been released.
     ///
@@ -168,6 +178,58 @@ impl Pointer {
     /// only sign a drag is happening at all.
     pub fn is_dragging(&self) -> bool {
         self.held.is_some()
+    }
+
+    /// What a press or a drag on a scrollbar means.
+    ///
+    /// Answered before the panes are: a bar is drawn in a pane's own border, so
+    /// every cell of it is also a cell of the pane, and asking the pane first
+    /// would make a press on the bar select whatever row it is beside -- which is
+    /// what it did.
+    ///
+    /// `bars` is what the last frame drew. The mapping from a row to an offset
+    /// belongs to the bar that was drawn rather than to the state as it is now:
+    /// they agree while nothing has changed, and when something has, the picture
+    /// under the pointer is the one being pointed at.
+    pub fn on_a_bar(&mut self, kind: MouseEventKind, bars: &[crate::ui::Bar], x: u16, y: u16) -> Vec<Action> {
+        match kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                let Some(bar) = bars.iter().find(|bar| bar.holds(x, y)) else { return Vec::new() };
+
+                self.bar = Some((bar.pane, bar.grab(y)));
+
+                // A press on the track scrolls to it, because the grab is zero
+                // there and the thumb comes to the pointer. A press on the thumb
+                // scrolls nowhere and waits for the motion, which is what holding
+                // something means.
+                vec![Action::ScrollTo(bar.pane, bar.offset_at(y, bar.grab(y)))]
+            }
+
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let Some((pane, grab)) = self.bar else { return Vec::new() };
+                let Some(bar) = bars.iter().find(|bar| bar.pane == pane) else { return Vec::new() };
+
+                // Wherever the pointer is, including off the side of the bar: a
+                // drag that wanders into the table should go on scrolling, as it
+                // does in every list ever drawn.
+                vec![Action::ScrollTo(pane, bar.offset_at(y, grab))]
+            }
+
+            // The button coming up ends it, wherever it comes up: a drag that
+            // wandered off the bar is still that drag until it is let go.
+            MouseEventKind::Up(MouseButton::Left) => {
+                self.bar = None;
+                Vec::new()
+            }
+
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether a scrollbar is being dragged, which is what makes the pointer's
+    /// other answers not apply.
+    pub fn on_the_bar(&self) -> bool {
+        self.bar.is_some()
     }
 
     fn dragging(&self) -> bool {
@@ -265,6 +327,7 @@ impl Pointer {
 
             (MouseEventKind::Up(MouseButton::Left), _) => {
                 self.held = None;
+                self.bar = None;
                 Vec::new()
             }
 
@@ -416,6 +479,62 @@ mod tests {
         let ordinary = Under { cursor: 0, movable: false, sticky_tags: false, covered: false };
         let unstuck = pointer.actions(MouseEventKind::Down(MouseButton::Left), on_header(Some(Column::Copy)), ordinary);
         assert_eq!(unstuck, vec![Action::Point(Pane::Tracks, None)]);
+    }
+
+    /// A scrollbar as the renderer would report it: down the right border of a
+    /// pane, one cell per visible row.
+    fn a_bar(pane: Pane, rows: usize, total: usize, offset: usize) -> crate::ui::Bar {
+        crate::ui::Bar {
+            pane,
+            area: Rect { x: 79, y: 3, width: 1, height: rows as u16 },
+            rows,
+            total,
+            offset,
+        }
+    }
+
+    #[test]
+    fn a_bar_is_dragged_rather_than_selecting_the_row_beside_it() {
+        // Every cell of a scrollbar is also a cell of the pane it is drawn in --
+        // it *is* the pane's border -- so a press on it used to select whatever
+        // row it was next to. The one place the pointer did something other than
+        // what it was over.
+        let mut pointer = Pointer::default();
+        let bars = vec![a_bar(Pane::Tracks, 10, 40, 0)];
+
+        let press = pointer.on_a_bar(MouseEventKind::Down(MouseButton::Left), &bars, 79, 8);
+
+        assert_eq!(press.len(), 1, "a press on the bar did nothing");
+        assert!(matches!(press[0], Action::ScrollTo(Pane::Tracks, _)), "it did something else: {press:?}");
+        assert!(pointer.on_the_bar(), "the bar was not taken hold of");
+
+        // While it is held, motion anywhere is that drag -- including off the bar
+        // and over the table, which is what every list does.
+        let over_the_table = pointer.on_a_bar(MouseEventKind::Drag(MouseButton::Left), &bars, 20, 11);
+        assert!(matches!(over_the_table.as_slice(), [Action::ScrollTo(Pane::Tracks, _)]), "{over_the_table:?}");
+
+        // And the button coming up ends it, wherever it comes up.
+        assert_eq!(pointer.on_a_bar(MouseEventKind::Up(MouseButton::Left), &bars, 20, 11), vec![]);
+        assert!(!pointer.on_the_bar(), "the bar is still held after the release");
+        assert_eq!(pointer.on_a_bar(MouseEventKind::Drag(MouseButton::Left), &bars, 20, 15), vec![], "it went on dragging");
+
+        // A press anywhere else is not the bar's business: the panes answer for
+        // it, as they did before.
+        assert_eq!(pointer.on_a_bar(MouseEventKind::Down(MouseButton::Left), &bars, 40, 8), vec![]);
+        assert!(!pointer.on_the_bar());
+    }
+
+    #[test]
+    fn each_bar_is_dragged_in_its_own_pane() {
+        // Three panes have one, and a drag that started on the tracks bar must
+        // not scroll the files pane because the pointer wandered over it.
+        let mut pointer = Pointer::default();
+        let bars = vec![a_bar(Pane::Files, 4, 20, 0), a_bar(Pane::Properties, 12, 40, 0)];
+
+        pointer.on_a_bar(MouseEventKind::Down(MouseButton::Left), &bars, 79, 4);
+
+        let dragged = pointer.on_a_bar(MouseEventKind::Drag(MouseButton::Left), &bars, 79, 9);
+        assert!(matches!(dragged.as_slice(), [Action::ScrollTo(Pane::Files, _)]), "{dragged:?}");
     }
 
     #[test]

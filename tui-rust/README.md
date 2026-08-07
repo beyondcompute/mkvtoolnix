@@ -197,6 +197,23 @@ nothing to append onto. That is the treatment global keys get, and the reason th
 two are their own scope rather than contextual ones -- a hint that vanishes and
 comes back is harder to learn than one that greys.
 
+**The scrollbars are draggable.** Every pane with one: press the thumb and the
+list follows the pointer, press the track and the thumb comes to you. Taking the
+thumb by its middle keeps it there rather than snapping its top under the pointer,
+which is the thing that makes a scrollbar feel like it is arguing. A drag that
+wanders off the bar goes on scrolling until the button comes up, as every list
+does.
+
+The bar is drawn *in* the pane's border, so every cell of it is also a cell of the
+pane -- which is why a press there used to select whatever row it was beside, the
+one place the pointer did something other than what it was over. The bars are asked
+before the panes now.
+
+Dragging moves the window and the cursor comes along only as far as it must. That
+is the opposite of everywhere else, where the cursor leads and the window catches
+up, and both directions keep the same invariant: the cursor is on screen, or the
+next keystroke teleports the list back to it.
+
 **The hints are buttons.** They read as ones, so pressing a hint does what the key
 does -- and only that: no cursor moved, no pane focused, because pressing `o open`
 is pressing `o`. A hint that would do nothing is not a target at all; it is dim, and

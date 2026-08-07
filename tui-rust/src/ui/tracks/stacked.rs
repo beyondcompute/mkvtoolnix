@@ -63,7 +63,7 @@ fn glyph_at(view: &View, width: u16) -> usize {
     index.map(|index| crate::layout::starts_of(&columns)[index] as usize).unwrap_or(TICK_FALLBACK + 2)
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) {
+pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super::Bar> {
     let focused = view.focus == Focus::Tracks;
     let body = inner(view.layout, area);
 
@@ -170,7 +170,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     frame.render_widget(Paragraph::new(lines).block(block), area);
 
     let header_height = view.layout.tracks_header.height();
-    super::super::scrollbar(frame, view.layout, view.theme, focused, area, header_height, offset, height, listed.len());
+    let bar = super::super::scrollbar(frame, view.layout, view.theme, focused, crate::app::Pane::Tracks, area, header_height, offset, height, listed.len());
 
     // Both, as the ordinary path does. Leaving these out of one arrangement made
     // a list that silently ended -- which is the failure the marks exist to
@@ -188,6 +188,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             super::language_hints(frame, area, view, row);
         }
     }
+
+    bar
 }
 
 /// The tags table's captions, including the tick that keeps or drops the lot.

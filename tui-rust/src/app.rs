@@ -142,6 +142,10 @@ pub enum Action {
     /// a flag for (`--no-track-tags`), and the common case: a subset is the
     /// unusual thing to want.
     ToggleAllTags,
+    /// Scroll a pane's window to start at this row, as dragging its scrollbar
+    /// says. Not a cursor move: the window leads, and the cursor follows only as
+    /// far as staying on screen requires.
+    ScrollTo(Pane, usize),
     /// Take back the last edit, or put it back. The core answers both -- it is
     /// the only one that knows which edits changed anything.
     Undo,
@@ -220,7 +224,8 @@ impl Action {
             // The row: what can be done to whatever the cursor is on. Every one
             // of these is dark on some rows and bright on others, which is the
             // definition of the kind.
-            Self::ToggleCopy
+            Self::ScrollTo(..)
+            | Self::ToggleCopy
             | Self::ToggleAllTags
             | Self::Reorder(_)
             | Self::ClearCell
@@ -248,7 +253,7 @@ impl Action {
             // other places.
             Self::Focus(_) => "pane",
             Self::Point(..) => "point",
-            Self::Wheel(..) => "scroll",
+            Self::Wheel(..) | Self::ScrollTo(..) => "scroll",
             Self::ToggleCopy => "copy",
             Self::ToggleAllTags => "all tags",
             Self::Undo => "undo",
@@ -295,7 +300,7 @@ impl Action {
             Self::Undo | Self::Redo => None,
             Self::ClearCell | Self::EditDestination | Self::Mux | Self::Encode => None,
             Self::Open | Self::Append | Self::CloseFile | Self::Detach => None,
-            Self::Point(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
+            Self::Point(..) | Self::ScrollTo(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
 }
@@ -1094,6 +1099,23 @@ impl Viewport {
     /// `rows` is the pane's own row count and nothing else. A stand-in for
     /// "unknown" is read here as a pane tall enough for the whole list, which is
     /// a statement about the screen -- see [`Self::place`] for what that cost.
+    /// Scrolls the window, and brings the cursor along only as far as it must.
+    ///
+    /// The mirror of `follow`, which is the one every other caller wants: there
+    /// the cursor leads and the window catches up. Dragging a scrollbar is the
+    /// other direction -- the window is what you are moving -- and the cursor
+    /// comes with it because a cursor off screen is a cursor the next keystroke
+    /// teleports to. It stays where it is whenever the new window still contains
+    /// it, so dragging past your row and back leaves the row where it was.
+    pub fn scroll_to(&mut self, offset: usize, len: usize, rows: usize) {
+        if (len == 0) || (rows == 0) {
+            return;
+        }
+
+        self.offset = offset.min(len.saturating_sub(rows));
+        self.cursor = self.cursor.clamp(self.offset, (self.offset + rows - 1).min(len - 1));
+    }
+
     pub fn follow(&mut self, len: usize, rows: usize) {
         if len == 0 {
             *self = Self::default();
@@ -1280,6 +1302,11 @@ pub struct App {
     /// answers -- only how long we have known about each, which is a fact about
     /// this screen and belongs to it.
     seen_measuring: std::collections::HashMap<String, std::time::Instant>,
+    /// How many rows the tracks pane and the files pane last showed.
+    ///
+    /// A fact about the screen rather than about the configuration, kept for the
+    /// one action that needs it away from a frame: see `set_viewport`.
+    showing: (usize, usize),
     /// Whether scans may be asked for at all -- `--no-measure`.
     ///
     /// Here rather than threaded through every caller, because it stopped being
@@ -1385,6 +1412,7 @@ impl App {
             encoded_from: std::collections::HashMap::new(),
             media: std::collections::HashSet::new(),
             opened_in: None,
+            showing: (0, 0),
         }
     }
 
@@ -1775,6 +1803,24 @@ impl App {
     /// It does not change focus. Turning the wheel over a pane is a statement
     /// about that pane's contents, not about where you are working -- and each
     /// pane keeps its own cursor, so scrolling one does not disturb the other.
+    /// Whether scrolling that pane to that row would change anything.
+    ///
+    /// Asked of the same numbers the drag will use, so a hint of a movement that
+    /// does nothing is refused rather than carried out and found to be a no-op.
+    fn scrolling(&self, pane: Pane, offset: usize) -> bool {
+        let (track_rows, file_rows) = self.showing;
+
+        match pane {
+            Pane::Files => {
+                (file_rows > 0) && (offset.min(self.state.files.len().saturating_sub(file_rows)) != self.files.offset())
+            }
+            Pane::Tracks => {
+                (track_rows > 0) && (offset.min(self.rows().len().saturating_sub(track_rows)) != self.tracks.offset())
+            }
+            Pane::Properties => offset.min(self.properties_limit()) != self.properties.scroll(),
+        }
+    }
+
     fn wheeling(&self, pane: Pane, direction: Direction) -> Option<Movement> {
         let step = |cursor: usize, len: usize| -> Option<usize> {
             let target = match direction {
@@ -1889,6 +1935,15 @@ impl App {
             Action::Wheel(pane, direction) => match self.wheeling(pane, direction) {
                 Some(_) => Effect::Local,
                 None => Effect::Nothing,
+            },
+
+            // Where the thumb was dragged to. Refused when it would leave the
+            // window where it is -- a drag that crosses no row is not a scroll --
+            // so a gesture that moves the pointer within one cell does nothing
+            // rather than reporting a move of zero.
+            Action::ScrollTo(pane, offset) => match self.scrolling(pane, offset) {
+                true => Effect::Local,
+                false => Effect::Nothing,
             },
 
             // Every tags row. If any are still going into the output the press
@@ -2206,6 +2261,22 @@ impl App {
                         }
                     }
 
+                    // The window leads and the cursor comes as far as it must, so
+                    // dragging a bar past your row and back leaves the row where
+                    // it was. The heights are the ones the last frame measured --
+                    // this arrives between frames, and clamping without them
+                    // would either refuse a legal offset or accept one that shows
+                    // blank rows under the end of the list.
+                    Action::ScrollTo(pane, offset) => {
+                        let (track_rows, file_rows) = self.showing;
+
+                        match pane {
+                            Pane::Files => self.files.scroll_to(offset, self.state.files.len(), file_rows),
+                            Pane::Tracks => self.tracks.scroll_to(offset, self.rows().len(), track_rows),
+                            Pane::Properties => self.properties.scroll_to(offset),
+                        }
+                    }
+
                     Action::CyclePane(direction) => {
                         if let Some(pane) = self.next_pane(direction) {
                             self.look_at(pane.focus());
@@ -2301,6 +2372,12 @@ impl App {
     /// whether the down arrow can scroll further is a question `effect_of` has
     /// to answer without a renderer.
     pub fn set_viewport(&mut self, track_rows: usize, file_rows: usize, properties_rows: usize, properties_lines: usize) {
+        // Kept, because one action needs a height and arrives between frames:
+        // dragging a scrollbar says where the window should start, and clamping
+        // that -- and pulling the cursor into it -- cannot be done without
+        // knowing how tall the pane is. The properties pane already remembers
+        // its own, in `Extent`.
+        self.showing = (track_rows, file_rows);
         self.properties.measured(properties_rows, properties_lines);
         self.follow_cursors(track_rows, file_rows);
     }
@@ -3891,6 +3968,55 @@ mod tests {
         assert_eq!(field.at(), field.matches().len() - 1, "a click past the end went past the end");
 
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn dragging_a_scrollbar_moves_the_window_and_takes_the_cursor_along() {
+        // The window leads, which is the opposite of everywhere else: the cursor
+        // normally moves and the window catches up. Both directions have to keep
+        // the same invariant -- the cursor is on screen -- or the next keystroke
+        // teleports the list back to wherever the cursor was left.
+        let mut app = app_with(1, &["video", "audio", "subtitles", "buttons", "chapters"]);
+        app.tags = crate::layout::TagsTreatment::Rows;
+        app.set_viewport(2, 2, 2, 0);
+
+        assert_eq!(app.tracks.cursor(), 0);
+        assert_eq!(app.tracks.offset(), 0);
+
+        // Dragged down the list. The cursor was at the top and cannot stay there.
+        app.act(Action::ScrollTo(Pane::Tracks, 3));
+
+        assert_eq!(app.tracks.offset(), 3, "the window did not move");
+        assert!(app.tracks.cursor() >= 3, "the cursor was left off the top of the screen");
+        assert!(app.tracks.cursor() < 3 + 2, "the cursor was left off the bottom");
+
+        // Dragged back to where the cursor already is: it stays put, because it
+        // is still on screen. A cursor that follows the window everywhere is a
+        // cursor you lose your place with.
+        let resting = app.tracks.cursor();
+        app.act(Action::ScrollTo(Pane::Tracks, resting.saturating_sub(1)));
+        assert_eq!(app.tracks.cursor(), resting, "the cursor moved when it did not have to");
+
+        // Past the end: the list stops with its last row at the bottom rather
+        // than scrolling into blank space.
+        app.act(Action::ScrollTo(Pane::Tracks, 99));
+        assert_eq!(app.tracks.offset(), app.rows().len() - 2, "it scrolled past the end");
+
+        // And a drag that would change nothing is refused, so a gesture that
+        // moves the pointer inside one cell does not report a scroll of zero.
+        assert_eq!(app.effect_of(Action::ScrollTo(Pane::Tracks, 99)), Effect::Nothing);
+        assert_eq!(app.effect_of(Action::ScrollTo(Pane::Tracks, 0)), Effect::Local);
+    }
+
+    #[test]
+    fn each_pane_scrolls_on_its_own_bar() {
+        let mut app = app_with(6, &["video", "audio"]);
+        app.set_viewport(2, 2, 2, 0);
+
+        app.act(Action::ScrollTo(Pane::Files, 3));
+
+        assert_eq!(app.files.offset(), 3, "the files pane did not scroll");
+        assert_eq!(app.tracks.offset(), 0, "the tracks pane scrolled with it");
     }
 
     #[test]

@@ -315,8 +315,20 @@ pub fn render_with_spots(
     layout: &Layout,
     width: u16,
     height: u16,
-) -> (ratatui::buffer::Buffer, Vec<ui::Spot>) {
+) -> (ratatui::buffer::Buffer, ui::Drawn) {
     said_with_spots(state, layout, width, height, None)
+}
+
+/// The same, scrolled, so a test can look at what a drag produced.
+pub fn render_scrolled_with_spots(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    row_cursor: usize,
+    track_offset: usize,
+) -> (ratatui::buffer::Buffer, ui::Drawn) {
+    render_view_full(state, layout, width, height, row_cursor, track_offset, Focus::Tracks, false, None, Vec::new(), &crate::app::Mode::Browsing, None)
 }
 
 /// The same, with something on the message row -- which pushes the hints down a
@@ -328,7 +340,7 @@ pub fn said_with_spots(
     width: u16,
     height: u16,
     said: Option<String>,
-) -> (ratatui::buffer::Buffer, Vec<ui::Spot>) {
+) -> (ratatui::buffer::Buffer, ui::Drawn) {
     render_view_full(state, layout, width, height, 0, 0, Focus::Tracks, false, None, Vec::new(), &crate::app::Mode::Browsing, said)
 }
 
@@ -345,7 +357,7 @@ fn render_view_full(
     measuring: Vec<String>,
     mode: &crate::app::Mode,
     said: Option<String>,
-) -> (ratatui::buffer::Buffer, Vec<ui::Spot>) {
+) -> (ratatui::buffer::Buffer, ui::Drawn) {
     // Fitted here because this is where every preview and every test reaches
     // the renderer. The live loop fits separately, since the mouse needs the
     // same widths the renderer used and gets them from the same binding.
@@ -407,10 +419,10 @@ fn render_view_full(
             .collect(),
     };
 
-    let mut spots = Vec::new();
-    terminal.draw(|frame| spots = ui::render(frame, &view)).expect("drawing cannot fail");
+    let mut drawn = ui::Drawn::default();
+    terminal.draw(|frame| drawn = ui::render(frame, &view)).expect("drawing cannot fail");
 
-    (terminal.backend().buffer().clone(), spots)
+    (terminal.backend().buffer().clone(), drawn)
 }
 
 /// Every track's details at once, unclipped.
@@ -1608,6 +1620,54 @@ mod tests {
     }
 
     #[test]
+    fn a_dragged_thumb_ends_up_under_the_pointer() {
+        // The whole gesture, against the picture: read where the renderer says
+        // the bar is, drag its thumb to a row, redraw, and find the thumb there.
+        // Everything in between -- the mapping to an offset, the window clamping,
+        // the cursor being pulled along, the thumb being placed again -- is what
+        // this passes through, and any one of them being out by a row shows here.
+        let state = sample_state();
+        let layout = Layout { tags: TagsTreatment::Rows, ..Layout::default() };
+
+        // Short, so the list really does scroll.
+        let (before, drawn) = render_with_spots(&state, &layout, 100, 14);
+        let bar = drawn.bars.iter().find(|bar| bar.pane == crate::app::Pane::Tracks).expect("a tracks scrollbar");
+
+        // The thumb is drawn where the bar says it is.
+        let thumb = bar.thumb();
+        let cell = |buffer: &ratatui::buffer::Buffer, row: usize| {
+            buffer[(bar.area.x, bar.area.y + row as u16)].symbol().to_owned()
+        };
+
+        assert_eq!(cell(&before, thumb.start), "\u{2551}", "the thumb is not where the bar says");
+        assert_eq!(cell(&before, thumb.end), "\u{2502}", "the thumb runs past what the bar says");
+
+        // Take it by the top and drag it to the bottom of the track.
+        let mut app = crate::app::App::new(state.clone());
+        app.tags = layout.tags;
+        app.set_viewport(bar.rows, 4, 4, 0);
+
+        let bottom = bar.area.y + bar.area.height - 1;
+        app.act(crate::app::Action::ScrollTo(crate::app::Pane::Tracks, bar.offset_at(bottom, 0)));
+
+        let (after, again) = render_scrolled_with_spots(&state, &layout, 100, 14, app.tracks.cursor(), app.tracks.offset());
+        let moved = again.bars.iter().find(|bar| bar.pane == crate::app::Pane::Tracks).expect("a tracks scrollbar");
+
+        assert_eq!(
+            moved.thumb().end,
+            moved.rows,
+            "dragged to the bottom, the thumb stopped at {:?} of {}",
+            moved.thumb(),
+            moved.rows
+        );
+        assert_eq!(
+            after[(moved.area.x, bottom)].symbol(),
+            "\u{2551}",
+            "the last cell of the track is not the thumb"
+        );
+    }
+
+    #[test]
     fn a_hint_can_be_pressed_where_it_is_drawn() {
         // The hints read as buttons, so they are ones. What makes this worth a
         // test is that where they land is not a fixed position: the bar wraps at
@@ -1615,12 +1675,12 @@ mod tests {
         // to a message when there is one. So the renderer says where it put them
         // and the pointer reads that, rather than the arithmetic existing twice.
         for (width, height) in [(130u16, 24u16), (100, 20), (80, 18)] {
-            let (buffer, spots) = render_with_spots(&sample_state(), &Layout::default(), width, height);
+            let (buffer, drawn) = render_with_spots(&sample_state(), &Layout::default(), width, height);
             let text = characters(&buffer);
 
-            assert!(!spots.is_empty(), "{width}: nothing on the frame can be pressed");
+            assert!(!drawn.hints.is_empty(), "{width}: nothing on the frame can be pressed");
 
-            for spot in &spots {
+            for spot in &drawn.hints {
                 let line = &text[spot.area.y as usize];
                 let under: String = line
                     .chars()
@@ -1638,7 +1698,7 @@ mod tests {
 
             // And each names one action once: two spots for one key would mean
             // one press doing a thing twice.
-            let mut actions: Vec<String> = spots.iter().map(|spot| format!("{:?}", spot.action)).collect();
+            let mut actions: Vec<String> = drawn.hints.iter().map(|spot| format!("{:?}", spot.action)).collect();
             actions.sort();
             let count = actions.len();
             actions.dedup();
@@ -1654,13 +1714,13 @@ mod tests {
         // it looks, and pressing "quit" presses whatever wrapped onto the row
         // below instead.
         let said = Some("something happened".to_owned());
-        let (buffer, spots) = said_with_spots(&sample_state(), &Layout::default(), 100, 20, said);
+        let (buffer, drawn) = said_with_spots(&sample_state(), &Layout::default(), 100, 20, said);
         let text = characters(&buffer);
 
         assert!(text.iter().any(|line| line.contains("something happened")), "the fixture said nothing");
-        assert!(!spots.is_empty(), "nothing can be pressed");
+        assert!(!drawn.hints.is_empty(), "nothing can be pressed");
 
-        for spot in &spots {
+        for spot in &drawn.hints {
             let line = &text[spot.area.y as usize];
             let under: String = line.chars().skip(spot.area.x as usize).take(spot.area.width as usize).collect();
 
@@ -1676,7 +1736,9 @@ mod tests {
         // press on nothing that acts is worse than a press that does nothing,
         // because you cannot see what you hit.
         let (_, wide) = render_with_spots(&sample_state(), &Layout::default(), 130, 24);
+        let wide = wide.hints;
         let (_, narrow) = render_with_spots(&sample_state(), &Layout::default(), 60, 20);
+        let narrow = narrow.hints;
 
         assert!(narrow.len() < wide.len(), "a narrow bar offered as many buttons as a wide one");
 
