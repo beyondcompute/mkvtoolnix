@@ -94,15 +94,22 @@ the title and the destination — and those rules are the reason this seam exist
 | method | answers |
 |---|---|
 | `merge.addFiles {paths}` | identifies and adds; returns the state |
-| `merge.appendFiles {paths, target}` | appends rather than muxing beside |
-| `merge.removeFiles {files}` | |
-| `merge.moveFiles {files, direction}` | |
+| `merge.appendFiles {paths, target, continues?}` | appends rather than muxing beside |
+| `merge.removeFiles {files, continues?}` | |
+| `merge.moveFiles {files, direction, continues?}` | |
 | `merge.moveTracks {tracks, direction, continues?}` | one position per call |
 | `merge.canDrop {tracks, target}` | a query, so a front-end can refuse before trying |
 
-`continues` folds the edit into the one before it for undo. A drag crosses one
-row at a time — that is what makes the row move under the pointer — and only the
-front-end knows where the gesture ends.
+`continues` folds the edit into the one before it for undo, and every method that
+changes the list takes it. A drag crosses one row at a time — that is what makes
+the row move under the pointer — and un-appending a file is a close and an open;
+in both cases the front-end is the only thing that knows where the gesture ends.
+
+**Adding and removing files is undoable**, and the files come back as themselves:
+an undo record owns what it removed, so the object is closed rather than
+destroyed, and it keeps its id, its flags and what a scan measured of it. While it
+waits there it is not in the configuration and not reachable by that id — closed
+is closed.
 
 ### Properties
 

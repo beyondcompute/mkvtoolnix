@@ -137,16 +137,37 @@ Session::refreshIds() {
 
   // Assigning wholesale rather than erasing entry by entry is what drops the
   // ids of objects that were removed, without ever touching their memory.
-  m_fileIds  = files;
-  m_trackIds = tracks;
-
+  //
+  // Except the ones the undo stack is holding. A closed file is not destroyed --
+  // a record owns it -- and it has to come back as itself, with the id the
+  // front-end still has in its cursor and in whatever it measured. So the id
+  // survives as long as the object does, and the object lives exactly as long as
+  // some record names it.
+  //
+  // The lookup below does *not* keep them: a file waiting to be restored is not
+  // in the configuration, and `merge.setCopy` on one of its tracks should find
+  // nothing rather than edit something nobody can see.
+  // The lookups are built from the live sets *first*, and deliberately: a file
+  // the stack is holding is closed, and `merge.setCopy` on one of its tracks must
+  // find nothing rather than edit something nobody can see.
   m_filesById.clear();
-  for (auto it = m_fileIds.begin(); it != m_fileIds.end(); ++it)
+  for (auto it = files.begin(); it != files.end(); ++it)
     m_filesById[it.value()] = const_cast<Merge::SourceFile *>(it.key());
 
   m_tracksById.clear();
-  for (auto it = m_trackIds.begin(); it != m_trackIds.end(); ++it)
+  for (auto it = tracks.begin(); it != tracks.end(); ++it)
     m_tracksById[it.value()] = const_cast<Merge::Track *>(it.key());
+
+  for (auto it = m_fileIds.begin(); it != m_fileIds.end(); ++it)
+    if (!files.contains(it.key()) && undo.holds(it.key()))
+      files[it.key()] = it.value();
+
+  for (auto it = m_trackIds.begin(); it != m_trackIds.end(); ++it)
+    if (!tracks.contains(it.key()) && undo.holds(it.key()))
+      tracks[it.key()] = it.value();
+
+  m_fileIds  = files;
+  m_trackIds = tracks;
 
   // Here rather than in the methods that remove files, because this is where a
   // file stops existing as far as anything outside the configuration can tell --

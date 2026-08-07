@@ -78,7 +78,7 @@ fn sent() -> Vec<(&'static str, Value)> {
         (wire::OpenConfig::NAME, as_json(&wire::OpenConfig { path: "job.mtxcfg".to_owned() })),
         (
             wire::MoveFiles::NAME,
-            as_json(&wire::MoveFiles { files: vec!["f0".to_owned()], direction: wire::Direction::Down }),
+            as_json(&wire::MoveFiles { files: vec!["f0".to_owned()], direction: wire::Direction::Down, continues: false }),
         ),
         (
             wire::MoveTracks::NAME,

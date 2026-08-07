@@ -126,12 +126,146 @@ Arrangement::Properties::operator==(Properties const &other)
       && (enabled == other.enabled);
 }
 
+Layout
+Layout::of(Merge::MuxConfig const &config) {
+  Layout layout;
+  layout.files = config.m_files;
+
+  // Every level, because a removal can take a file out of any of them: closing
+  // an appended file leaves its parent in place, and closing the parent takes
+  // the appended one with it.
+  for (auto const &file : config.m_files) {
+    layout.appended[file.get()] = file->m_appendedFiles;
+    layout.parts[file.get()]    = file->m_additionalParts;
+
+    for (auto const &child : file->m_appendedFiles) {
+      layout.appended[child.get()] = child->m_appendedFiles;
+      layout.parts[child.get()]    = child->m_additionalParts;
+    }
+  }
+
+  return layout;
+}
+
+void
+Layout::restore(Merge::MuxConfig &config)
+  const {
+  config.m_files = files;
+
+  for (auto it = appended.begin(); it != appended.end(); ++it)
+    it.key()->m_appendedFiles = it.value();
+
+  for (auto it = parts.begin(); it != parts.end(); ++it)
+    it.key()->m_additionalParts = it.value();
+}
+
+bool
+Layout::holds(Merge::SourceFile const *file)
+  const {
+  auto listed = [file](QList<Merge::SourceFilePtr> const &list) {
+    return std::any_of(list.begin(), list.end(), [file](auto const &held) { return held.get() == file; });
+  };
+
+  if (listed(files))
+    return true;
+
+  for (auto it = appended.begin(); it != appended.end(); ++it)
+    if (listed(it.value()))
+      return true;
+
+  for (auto it = parts.begin(); it != parts.end(); ++it)
+    if (listed(it.value()))
+      return true;
+
+  return false;
+}
+
+bool
+Layout::holdsTrack(Merge::Track const *track)
+  const {
+  auto owns = [track](Merge::SourceFilePtr const &file) {
+    auto listed = [track](QList<Merge::TrackPtr> const &list) {
+      return std::any_of(list.begin(), list.end(), [track](auto const &held) { return held.get() == track; });
+    };
+
+    return listed(file->m_tracks) || listed(file->m_attachedFiles);
+  };
+
+  auto in = [&owns](QList<Merge::SourceFilePtr> const &list) {
+    return std::any_of(list.begin(), list.end(), owns);
+  };
+
+  if (in(files))
+    return true;
+
+  for (auto it = appended.begin(); it != appended.end(); ++it)
+    if (in(it.value()))
+      return true;
+
+  for (auto it = parts.begin(); it != parts.end(); ++it)
+    if (in(it.value()))
+      return true;
+
+  return false;
+}
+
+bool
+Layout::operator==(Layout const &other)
+  const {
+  return (files == other.files) && (appended == other.appended) && (parts == other.parts);
+}
+
+Snapshot
+Snapshot::of(Merge::MuxConfig const &config) {
+  return Snapshot{Arrangement::of(config), Layout::of(config)};
+}
+
+void
+Snapshot::restore(Merge::MuxConfig &config)
+  const {
+  // The files first: the arrangement names tracks that belong to them, and a
+  // list of tracks whose files are not there yet is a half-restored
+  // configuration that something could read.
+  layout.restore(config);
+  arrangement.restore(config);
+}
+
+bool
+Snapshot::operator==(Snapshot const &other)
+  const {
+  return (arrangement == other.arrangement) && (layout == other.layout);
+}
+
+bool
+UndoStack::holds(Merge::SourceFile const *file)
+  const {
+  auto in = [file](QList<Step> const &steps) {
+    return std::any_of(steps.begin(), steps.end(), [file](auto const &step) {
+      return step.before.layout.holds(file) || step.after.layout.holds(file);
+    });
+  };
+
+  return in(m_done) || in(m_undone);
+}
+
+bool
+UndoStack::holds(Merge::Track const *track)
+  const {
+  auto in = [track](QList<Step> const &steps) {
+    return std::any_of(steps.begin(), steps.end(), [track](auto const &step) {
+      return step.before.layout.holdsTrack(track) || step.after.layout.holdsTrack(track);
+    });
+  };
+
+  return in(m_done) || in(m_undone);
+}
+
 void
 UndoStack::record(QString const &label,
-                  Arrangement const &before,
+                  Snapshot const &before,
                   Merge::MuxConfig const &config,
                   bool continues) {
-  auto after = Arrangement::of(config);
+  auto after = Snapshot::of(config);
 
   // Part of the gesture already recorded: keep where that gesture started and
   // move its end, so the whole drag is one step. Guarded by the label as well,

@@ -140,6 +140,10 @@ pub struct OpenConfig {
 pub struct MoveFiles {
     pub files: Vec<String>,
     pub direction: Direction,
+    /// Folds this step into the one before it, so a drag is one thing to undo.
+    /// The track mover has always sent it; a file move is recorded now, so it
+    /// needs it too.
+    pub continues: bool,
 }
 
 #[derive(Serialize)]

@@ -167,14 +167,16 @@ impl Request {
             // runs it, so it is covered above rather than here.
             Self::Encode { .. } | Self::AbortEncode => false,
 
-            // Not even undo. Every method that changes the list of files clears
-            // the core's undo stack (`merge.addFiles`, `appendFiles`,
-            // `removeFiles`, `moveFiles` all call `undo.clear()`), so there is no
-            // step that can put a closed file back.
+            // Undo and redo can. Closing a file is undoable now -- the core's
+            // record owns what it removed -- so a step can put a file back, and
+            // a file that is back wants its sizes again. It comes back with the
+            // id it had, so a scan that already finished is still known and the
+            // ask costs a round trip; one that was cancelled when it closed is
+            // started again.
+            Self::Undo | Self::Redo => true,
+
             Self::SetCopy { .. }
             | Self::SetCopyMany { .. }
-            | Self::Undo
-            | Self::Redo
             | Self::ProbeSource { .. }
             | Self::RemoveFiles { .. }
             | Self::MoveFiles { .. }
@@ -206,12 +208,14 @@ mod tests {
 
         // And the ones that must not: a scan is a pass over the whole file, so
         // asking for one after every edit would read gigabytes because a tick
-        // moved. Undo is in here for a reason of its own -- every method that
-        // changes the file list clears the core's undo stack, so no step on it
-        // can put a closed file back.
+        // moved.
         assert!(!Request::SetCopy { track: "t0".to_owned(), copy: true }.brings_files());
-        assert!(!Request::Undo.brings_files());
-        assert!(!Request::Redo.brings_files());
+        // Undo can put a closed file back, so it asks for a scan like any other
+        // way of bringing one in. It used to be false, on the grounds that every
+        // method changing the file list cleared the stack -- which stopped being
+        // true when closing a file became undoable.
+        assert!(Request::Undo.brings_files());
+        assert!(Request::Redo.brings_files());
         assert!(!Request::RemoveFiles { files: vec!["f0".to_owned()] }.brings_files());
         assert!(!Request::MoveFiles { files: vec!["f0".to_owned()], up: true }.brings_files());
         assert!(!Request::Mux.brings_files());

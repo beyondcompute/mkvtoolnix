@@ -67,6 +67,47 @@ struct Arrangement {
   bool operator==(Arrangement const &other) const;
 };
 
+/// Which files the configuration held, and which were appended to which.
+///
+/// Owning, deliberately: holding the shared pointers is what keeps a removed
+/// file alive at the same address, which is what lets it come back as itself.
+/// The tracks come with it -- a file owns them -- so `Arrangement` can go on
+/// naming them by pointer across a removal.
+struct Layout {
+  QList<Merge::SourceFilePtr> files;
+  QHash<Merge::SourceFile *, QList<Merge::SourceFilePtr>> appended;
+  QHash<Merge::SourceFile *, QList<Merge::SourceFilePtr>> parts;
+
+  static Layout of(Merge::MuxConfig const &config);
+  void restore(Merge::MuxConfig &config) const;
+
+  /// Whether this layout holds that file, at any level.
+  bool holds(Merge::SourceFile const *file) const;
+
+  /// Whether it holds the file that owns that track. A track is owned by its
+  /// file, so it is alive exactly when the file is -- and it has to keep its id
+  /// for the same reason the file does.
+  bool holdsTrack(Merge::Track const *track) const;
+
+  bool operator==(Layout const &other) const;
+};
+
+/// Everything an edit can change, in one value.
+///
+/// The two halves are taken together and restored together, because they are one
+/// question -- what did the configuration look like -- and a caller that captured
+/// one and forgot the other would record a step that half works. That is a bug
+/// nobody would see until an undo left a file in the list with no tracks in it.
+struct Snapshot {
+  Arrangement arrangement;
+  Layout layout;
+
+  static Snapshot of(Merge::MuxConfig const &config);
+  void restore(Merge::MuxConfig &config) const;
+
+  bool operator==(Snapshot const &other) const;
+};
+
 class UndoStack {
 public:
   /// Records an edit, given what the configuration looked like before it.
@@ -83,7 +124,7 @@ public:
   /// so, and this decides what that means. Folding two steps can leave a step
   /// that changes nothing, which is dropped: dragging a track down and back up
   /// again is not an edit.
-  void record(QString const &label, Arrangement const &before, Merge::MuxConfig const &config, bool continues = false);
+  void record(QString const &label, Snapshot const &before, Merge::MuxConfig const &config, bool continues = false);
 
   bool undo(Merge::MuxConfig &config);
   bool redo(Merge::MuxConfig &config);
@@ -95,14 +136,21 @@ public:
   QString undoLabel() const;
   QString redoLabel() const;
 
-  /// Anything that adds or removes objects. The stack cannot survive it: its
-  /// records name objects by pointer.
+  /// Whether any record holds this file -- alive because the stack owns it,
+  /// rather than because the configuration does. `Session::refreshIds` asks, so
+  /// that a file waiting to be restored keeps the id it will come back with.
+  bool holds(Merge::SourceFile const *file) const;
+  bool holds(Merge::Track const *track) const;
+
+  /// What no record can survive. Nothing calls this for adding or removing files
+  /// any more; `merge.open` and `merge.new` replace the configuration wholesale,
+  /// which is a different thing -- the objects really do go.
   void clear();
 
 private:
   struct Step {
     QString label;
-    Arrangement before, after;
+    Snapshot before, after;
   };
 
   QList<Step> m_done, m_undone;

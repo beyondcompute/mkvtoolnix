@@ -281,6 +281,13 @@ ASKED FOR, NOT BUILT YET
     file's `appendedTo`, which is the fact that gates it -- asked of the
     core rather than guessed from the order of the list.
 
+[ ] Un-appending is two undo steps, not one. It is a close and an open, and the
+    core folds a gesture into one step only when the labels match -- "closing a
+    file" then "opening a file" do not. Either the fold learns to keep the first
+    label, or the front-end gets to name a gesture; the second is protocol surface
+    for a UI concern, so it wants deciding rather than assuming. Two presses of `u`
+    is honest in the meantime, and each step is labelled truthfully.
+
 [ ] The keyspace is nearly full, and attachments are the next thing that wants a
     letter. Settle the scheme before spending another key.
 

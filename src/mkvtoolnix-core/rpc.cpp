@@ -514,7 +514,7 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.new")) {
-    // Records name objects by pointer, and this adds or removes them.
+    // The other thing no record survives: everything it names is about to go.
     m_session.undo.clear();
     m_session.reset();
     m_session.refreshIds();
@@ -522,8 +522,6 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.open")) {
-    // Records name objects by pointer, and this adds or removes them.
-    m_session.undo.clear();
     auto path = params[Q("path")].toString();
     if (path.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.open needs a path"));
@@ -538,6 +536,12 @@ Server::dispatch(QString const &method,
       return DispatchResult::error(RpcError::InvalidConfig, Q("invalid settings in %1").arg(path));
     }
 
+    // After the load succeeded, not before it. This is the one thing no record
+    // can survive -- every object it names goes -- and clearing it first meant a
+    // mistyped path cost the history of the configuration that is still open.
+    // It now also means losing the files a record is holding, which are the only
+    // copies of anything closed.
+    m_session.undo.clear();
     m_session.reset();
     m_session.config = loaded;
     m_session.refreshIds();
@@ -794,8 +798,11 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.addFiles")) {
-    // Records name objects by pointer, and this adds or removes them.
-    m_session.undo.clear();
+    // Recorded rather than clearing the stack. A record owns the files it names,
+    // so the ones this adds stay alive when an undo takes them out again -- which
+    // is what lets a redo put back the same objects, with the ids and the ticks
+    // they had, instead of reading them off the disk a second time.
+    auto before = Snapshot::of(*m_session.config);
     auto paths = stringList(params[Q("paths")]);
     if (paths.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.addFiles needs paths"));
@@ -816,13 +823,13 @@ Server::dispatch(QString const &method,
     applyDestination(*m_session.config,
                      computeDestination(*m_session.config, m_session.config->m_destination, false,
                                         DestinationEnv::defaults()));
+    m_session.undo.record(identified.size() > 1 ? Q("opening files") : Q("opening a file"), before, *m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
 
   if (method == Q("merge.appendFiles")) {
-    // Records name objects by pointer, and this adds or removes them.
-    m_session.undo.clear();
+    auto before = Snapshot::of(*m_session.config);
     // The other half of adding. mkvmerge concatenates an appended file onto the
     // one it is appended to instead of muxing them side by side, which is what
     // people reach for when a recording is split across several files.
@@ -860,13 +867,18 @@ Server::dispatch(QString const &method,
     applyDestination(*m_session.config,
                      computeDestination(*m_session.config, m_session.config->m_destination, false,
                                         DestinationEnv::defaults()));
+
+    // `continues`, as a drag does, and for the same reason: the front-end turns
+    // one gesture into two calls -- close this file, open it onto that one --
+    // and undo should take back the gesture. It says so by asking for it; the
+    // core sees two edits and cannot tell.
+    m_session.undo.record(Q("appending"), before, *m_session.config, params[Q("continues")].toBool());
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
 
   if (method == Q("merge.removeFiles")) {
-    // Records name objects by pointer, and this adds or removes them.
-    m_session.undo.clear();
+    auto before = Snapshot::of(*m_session.config);
     // `files`, as the documentation promises and as every other method here
     // names the objects it acts on -- `tracks`, `paths`, `target`. It read
     // `ids` while the front-end sent `files`, and an untyped bag makes that
@@ -888,6 +900,13 @@ Server::dispatch(QString const &method,
     }
 
     removeFiles(*m_session.config, files);
+
+    // The record owns what left, so the objects are still there -- closed, not
+    // destroyed -- and an undo puts back the file that was closed rather than a
+    // fresh reading of the same path. Its id, its ticks and what a scan learned
+    // about it all come back with it.
+    m_session.undo.record(files.size() > 1 ? Q("closing files") : Q("closing a file"), before, *m_session.config,
+                          params[Q("continues")].toBool());
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
@@ -924,7 +943,7 @@ Server::dispatch(QString const &method,
     if (!params[Q("copy")].isBool())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.setCopy needs copy to be true or false"));
 
-    auto before = Arrangement::of(*m_session.config);
+    auto before = Snapshot::of(*m_session.config);
     auto copy   = params[Q("copy")].toBool();
 
     // The applied value is returned rather than assumed: asking for true on a
@@ -956,6 +975,13 @@ Server::dispatch(QString const &method,
   if ((method == Q("merge.undo")) || (method == Q("merge.redo"))) {
     auto moved = method == Q("merge.undo") ? m_session.undo.undo(*m_session.config)
                                            : m_session.undo.redo(*m_session.config);
+
+    // Rebuilt, which it never used to need: undo changed fields and order, and
+    // the objects were the same objects throughout. It can put a closed file back
+    // now, and a file that is open again has to be reachable by the id it kept --
+    // the lookups are built from what is live, deliberately, so this is where a
+    // restored file rejoins them.
+    m_session.refreshIds();
 
     // Not an error when there is nothing to take back. "Nothing happened" is a
     // legitimate answer to a key held down, and a front-end that has to tell an
@@ -1109,7 +1135,7 @@ Server::dispatch(QString const &method,
     if (tracks.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.setTrack needs tracks"));
 
-    auto before  = Arrangement::of(*m_session.config);
+    auto before  = Snapshot::of(*m_session.config);
     auto outcome = setTrackProperties(tracks, params[Q("props")].toObject());
 
     if (!outcome.error.isEmpty())
@@ -1173,8 +1199,7 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.moveFiles")) {
-    // Records name objects by pointer, and this adds or removes them.
-    m_session.undo.clear();
+    auto before = Snapshot::of(*m_session.config);
     // `files`, and refused when empty -- see merge.removeFiles for what the
     // other spelling cost.
     auto ids = stringList(params[Q("files")]);
@@ -1194,6 +1219,11 @@ Server::dispatch(QString const &method,
     }
 
     moveFilesUpOrDown(*m_session.config, files, *up);
+
+    // A move destroys nothing, but it reorders the list a record holds, so it is
+    // recorded like any other edit -- and `continues` folds a drag into one step,
+    // as it does for tracks.
+    m_session.undo.record(Q("moving a file"), before, *m_session.config, params[Q("continues")].toBool());
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
@@ -1215,7 +1245,7 @@ Server::dispatch(QString const &method,
     if (!up)
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveTracks needs a direction of up or down"));
 
-    auto before = Arrangement::of(*m_session.config);
+    auto before = Snapshot::of(*m_session.config);
     moveTracksUpOrDown(*m_session.config, tracks, *up);
     m_session.undo.record(Q("reorder"), before, *m_session.config, params[Q("continues")].toBool());
 

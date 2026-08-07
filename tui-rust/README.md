@@ -228,6 +228,11 @@ is one — so `ui::render` reports what it drew and where, and the next event re
 that. Recomputing it would be a second copy of the layout, wrong on exactly the
 narrow terminals the first one is interesting on.
 
+**Opening and closing files is undoable**, and a closed file comes back as itself:
+the core's undo record owns what it removed, so the file keeps its id, its flags
+and its place. Un-appending is a close and an open, so it costs two presses of `u`
+for now -- each labelled truthfully.
+
 **A box takes the pointer as well as the keyboard.** Clicks belong to the box, not
 to the table behind it — as the keys always have: a box takes them before the
 keymap is consulted, which is why `q` types a `q` into a path.

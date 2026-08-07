@@ -1464,12 +1464,15 @@ scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
   state = c.result("merge.addFiles", "paths" => [ source ])
   ids   = state["tracks"].map { |t| t["id"] }
 
-  expect(state["undo"]["can"] == false, "nothing to take back yet")
+  # Opening a file is an edit like any other now -- it used to clear the stack.
+  expect(state["undo"]["can"] == true, "opening a file should be something to take back")
+  expect(state["undo"]["label"] == "opening a file", "labelled by what it was, got #{state['undo']['label'].inspect}")
 
   # An edit that changes nothing is not an edit.
   first = state["tracks"][0]["id"]
   c.result("merge.setCopy", "track" => first, "copy" => true)
-  expect(c.result("merge.state")["undo"]["can"] == false, "setting a flag to what it already was costs no undo")
+  expect(c.result("merge.state")["undo"]["label"] == "opening a file",
+         "setting a flag to what it already was costs no undo")
 
   c.result("merge.setCopy", "track" => first, "copy" => false)
   state = c.result("merge.state")
@@ -1568,22 +1571,85 @@ scenario "an edit can be taken back, and the ids survive it" do |c, tmp_dir|
   end
   expect(c.result("merge.state")["redo"]["can"] == false, "an emptied redo stack says so too")
 
-  # An edit that sets what is already set is not an edit. Checked against an
-  # empty stack, so "nothing was recorded" is observable rather than inferred
-  # from a label that an earlier step also carries.
+  # Draining the stack now takes the file with it -- opening one is an edit --
+  # and the file comes back as itself when it is put back. Same id, same tracks,
+  # same ids on the tracks.
   loop do
     break unless c.result("merge.state")["undo"]["can"]
     c.result("merge.undo")
   end
 
+  emptied = c.result("merge.state")
+  expect(emptied["files"].empty?, "undoing everything should leave nothing open, got #{emptied['files'].size}")
+
+  loop do
+    break unless c.result("merge.state")["redo"]["can"]
+    c.result("merge.redo")
+  end
+
+  restored = c.result("merge.state")
+  expect(restored["tracks"].map { |t| t["id"] } == ids,
+         "the file came back as a copy of itself: #{restored['tracks'].map { |t| t['id'] }.inspect} against #{ids.inspect}")
+
+  # An edit that sets what is already set is not an edit. Checked from a known
+  # point rather than an empty stack, since the stack is no longer empty while
+  # anything is open.
+  before = c.result("merge.state")["undo"]["label"]
   current = c.result("merge.state")["tracks"].find { |t| t["id"] == first["id"] }["name"]
   c.result("merge.setTrack", "tracks" => [ first["id"] ], "props" => { "name" => current })
-  expect(c.result("merge.state")["undo"]["can"] == false, "setting a field to what it already was costs no undo")
+  expect(c.result("merge.state")["undo"]["label"] == before,
+         "setting a field to what it already was costs no undo")
+end
 
-  # Anything that adds or removes objects ends the stack: its records name
-  # objects by pointer, and those objects are gone.
-  c.result("merge.addFiles", "paths" => [ source ])
-  expect(c.result("merge.state")["undo"]["can"] == false, "adding a file clears what could be taken back")
+scenario "closing a file can be taken back, and it comes back as itself" do |c, tmp_dir|
+  # Adding and removing files used to clear the stack, because a record holds raw
+  # pointers and removing a file destroyed the objects they named. Now the record
+  # *owns* what left: the file is closed rather than destroyed, so it keeps its
+  # address and therefore its id, and undo restores the file rather than a fresh
+  # reading of the same path.
+  #
+  # Which is the whole difference: a front-end's cursor, its selection and what a
+  # scan measured are all keyed by that id.
+  first  = bare_mkv(tmp_dir, "One.mkv", 1)
+  second = bare_mkv(tmp_dir, "Two.mkv", 1)
+
+  state = c.result("merge.addFiles", "paths" => [ first, second ])
+  files = state["files"].map { |f| f["id"] }
+  tracks = state["tracks"].map { |t| t["id"] }
+  expect(files.size == 2, "expected two files")
+
+  # A flag on the file that is about to be closed, so that what comes back can be
+  # told from what would be read off the disk.
+  doomed = state["files"][1]["id"]
+  its_track = state["tracks"].find { |t| t["file"] == doomed }
+  expect(its_track, "the second file has no track")
+  c.result("merge.setCopy", "track" => its_track["id"], "copy" => false)
+
+  c.result("merge.removeFiles", "files" => [ doomed ])
+  closed = c.result("merge.state")
+
+  expect(closed["files"].size == 1, "it should be closed")
+  expect(closed["undo"]["can"], "and that should be something to take back")
+  expect(closed["undo"]["label"] == "closing a file", "labelled by what it was, got #{closed['undo']['label'].inspect}")
+
+  # While it waits there it is closed: nothing reaches it by the id it kept.
+  refused = c.call("merge.setCopy", "track" => its_track["id"], "copy" => true)
+  expect(refused["error"], "a track of a closed file answered an edit")
+  expect(refused["error"]["code"] == -32001, "expected UnknownObject, got #{refused['error']['code']}")
+
+  back = c.result("merge.undo")
+
+  expect(back["files"].map { |f| f["id"] } == files,
+         "the file came back as a copy of itself: #{back['files'].map { |f| f['id'] }.inspect} against #{files.inspect}")
+  expect(back["tracks"].map { |t| t["id"] } == tracks, "its tracks are new objects")
+
+  restored = back["tracks"].find { |t| t["id"] == its_track["id"] }
+  expect(restored, "its track is missing")
+  expect(restored["copy"] == false, "it came back with the flags identification gives, not the ones it had")
+
+  # And it is reachable again, because it is open again.
+  c.result("merge.setCopy", "track" => its_track["id"], "copy" => true)
+  expect(c.result("merge.state")["tracks"].find { |t| t["id"] == its_track["id"] }["copy"], "the flag did not take")
 end
 
 scenario "a file rewritten while it is open is reported as stale" do |c, tmp_dir|
