@@ -399,10 +399,13 @@ UNDECIDED
     * The properties pane takes a click as "work in this pane" and nothing more.
       A row there is a property with a value, and clicking one to edit it is what
       the table already does for its cells.
-    * Inside a box, the pointer does nothing at all now. Clicking a file in the
-      open box is the gesture someone will try next; it wants the box to answer
-      the hit test rather than the panes, which is a hit test the box does not
-      have yet.
+    * The re-encode box is the one box the pointer still does nothing in. The
+      open box answers the hit test now; that one has two fields rather than a
+      list, so a click also has to say which field it puts the cursor in -- the
+      same shape, twice the surface, and nobody has asked for it yet.
+    * A click *outside* an open box does nothing. Dismissing on a click away is
+      what a GUI would do; it would also discard a typed path to a stray press,
+      so it is left until someone wants it.
 
 [ ] What a re-encode still brings across. Chapters and the file's title are
     refused now (see doc/frontend-decoupling/transcoding.md for the table and the

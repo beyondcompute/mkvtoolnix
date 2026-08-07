@@ -2708,6 +2708,28 @@ impl App {
         true
     }
 
+    /// Puts the box's cursor on the entry that was clicked.
+    ///
+    /// Selecting, not opening: enter is what opens, and the footer says so. A
+    /// single click that took a `.mtxcfg` -- which replaces the configuration --
+    /// would be a stray press away from discarding the session, and there is no
+    /// double click to distinguish with: terminal mouse reporting has no such
+    /// event, only two presses and a clock.
+    ///
+    /// Clamped rather than trusted. The caller works the entry out from the
+    /// box's geometry, and the two could disagree by a row while the list is
+    /// being retyped underneath.
+    pub fn point_in_opening(&mut self, entry: usize) -> bool {
+        let Mode::Opening(field) = &mut self.mode else { return false };
+
+        if field.matches.is_empty() {
+            return false;
+        }
+
+        field.at = entry.min(field.matches.len() - 1);
+        true
+    }
+
     pub fn step_opening(&mut self, down: bool) -> bool {
         match &mut self.mode {
             Mode::Opening(field) => {
@@ -3821,6 +3843,43 @@ mod tests {
         app.set_viewport(ROWS, 3, 10, 10);
 
         assert_eq!((app.tracks.cursor(), app.tracks.offset()), before, "the same state scrolled the list");
+    }
+
+    #[test]
+    fn a_click_in_the_open_box_chooses_without_opening() {
+        // Selecting, not opening. Enter is what opens -- the footer says so -- and
+        // a single click that took a `.mtxcfg` would be one stray press from
+        // discarding the session. There is no double click to tell them apart
+        // with: terminal mouse reporting has no such event, only two presses and a
+        // clock.
+        let directory = std::env::temp_dir().join(format!("mtx-open-choose-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        for name in ["one.mkv", "two.mkv", "three.mkv"] {
+            std::fs::write(directory.join(name), []).expect("a fixture file");
+        }
+
+        let state: State = serde_json::from_str(&format!(
+            r#"{{"global":{{}},"files":[{{"id":"f0","fileName":"{}/one.mkv"}}],"tracks":[]}}"#,
+            directory.display()
+        ))
+        .expect("the fixture should parse");
+
+        let mut app = App::new(state);
+        app.act(Action::Open);
+        assert_eq!(app.mode().opening().expect("open").at(), 0);
+
+        assert!(app.point_in_opening(2), "the click did not choose");
+        assert_eq!(app.mode().opening().expect("still open").at(), 2, "the box's cursor did not move");
+        assert!(app.mode().covers_the_panes(), "choosing closed the box");
+
+        // Clamped rather than trusted: the geometry works the entry out, and the
+        // list can be relisted underneath it by the next keystroke.
+        assert!(app.point_in_opening(99));
+        let field = app.mode().opening().expect("still open");
+        assert_eq!(field.at(), field.matches().len() - 1, "a click past the end went past the end");
+
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

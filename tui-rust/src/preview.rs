@@ -1575,6 +1575,121 @@ mod tests {
     }
 
     #[test]
+    fn a_click_in_the_open_box_lands_on_the_name_it_is_over() {
+        // The pointer did nothing in a box at all: while one is on screen the
+        // panes behind it are not what is under the pointer, so every click was
+        // refused. Refusing is right for the table; it is not right for the box,
+        // which is a list of names asking to be picked.
+        //
+        // The join this test is for: the row a name is *drawn* on has to be the
+        // row the box's hit test *reads* it from. Both come out of the same
+        // geometry -- where the box lands, how tall it is, how many entries fit --
+        // and this is what says they still agree.
+        let directory = std::env::temp_dir().join(format!("mtx-open-click-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+
+        let (state, field) = opened_over(&directory);
+        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let text = characters(&render_opening(&state, &Layout::default(), area.width, area.height, &field));
+
+        for wanted in ["A.mkv", "B.mka", "C.srt"] {
+            // The last one: `A.mkv` is also the file already open, listed in the
+            // pane the box is drawn over.
+            let y = text.iter().rposition(|line| line.contains(wanted)).unwrap_or_else(|| panic!("no row for {wanted}"));
+            let x = column_of(&text[y], wanted).expect("the name's column") as u16;
+
+            let landed = crate::ui::open::hit(area, &field, x, y as u16)
+                .unwrap_or_else(|| panic!("{wanted} is on a row the box says is outside it"));
+            let entry = landed.unwrap_or_else(|| panic!("{wanted} is on a row the box says is not an entry"));
+
+            assert_eq!(
+                field.matches()[entry].shown().trim_end_matches('/'),
+                wanted,
+                "the click landed on {:?} rather than {wanted}",
+                field.matches()[entry].shown()
+            );
+        }
+
+        // And only those rows. The typed path, the blanks, the footer and the
+        // frame are all inside the box and none of them is an entry -- said as a
+        // set rather than row by row, so a list that shifted by one would have to
+        // shift the names with it to stay passing.
+        let names: Vec<u16> = (0..area.height)
+            .filter(|y| {
+                let line = &text[*y as usize];
+                ["A.mkv", "B.mka", "C.srt", "GROUP.eng.forced.srt"].iter().any(|name| line.contains(name))
+            })
+            .filter(|y| *y > 2) // not the files pane above, which lists A.mkv too
+            .collect();
+
+        let entries: Vec<u16> =
+            (0..area.height).filter(|y| matches!(crate::ui::open::hit(area, &field, 40, *y), Some(Some(_)))).collect();
+
+        assert_eq!(entries, names, "the rows read as entries are not the rows names are drawn on");
+
+        // And outside is outside: a click beside the box is not a click on its
+        // first entry, and it is not one on the table behind it either.
+        assert_eq!(crate::ui::open::hit(area, &field, 0, 0), None, "the corner of the screen was inside the box");
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_click_in_a_scrolled_open_box_counts_from_the_window() {
+        // The case the arithmetic can get wrong in a way the short list cannot
+        // show: more entries than the box lists, so the first row on screen is not
+        // the first entry. The box's window follows its cursor, so the offset a
+        // click has to add is not a scroll position anyone stored -- it is worked
+        // out from where the cursor is, in two places that must agree.
+        let directory = std::env::temp_dir().join(format!("mtx-open-scrolled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+
+        for index in 0..30 {
+            std::fs::write(directory.join(format!("take-{index:02}.mkv")), []).expect("a fixture file");
+        }
+
+        let state: State = serde_json::from_str(&format!(
+            r#"{{"global":{{}},"files":[{{"id":"f0","fileName":"{}/take-00.mkv"}}],"tracks":[]}}"#,
+            directory.display()
+        ))
+        .expect("the fixture should parse");
+
+        let mut application = crate::app::App::new(state.clone());
+        application.act(crate::app::Action::Open);
+
+        // All the way down, which is what pushes the window past the top.
+        for _ in 0..29 {
+            application.step_opening(true);
+        }
+
+        let field = application.mode().opening().expect("still open").clone();
+        assert!(field.at() > 0, "the fixture did not move the cursor");
+
+        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let text = characters(&render_opening(&state, &Layout::default(), area.width, area.height, &field));
+
+        // The last row of the list is the entry the cursor is on, and a click
+        // there has to name *that* entry rather than the one at the same distance
+        // from the top of the list.
+        let chosen = field.matches()[field.at()].shown();
+        let y = text.iter().rposition(|line| line.contains(&chosen)).expect("the chosen row") as u16;
+
+        assert_eq!(
+            crate::ui::open::hit(area, &field, 40, y),
+            Some(Some(field.at())),
+            "a click on the chosen row named a different entry:\n{}",
+            text.join("\n")
+        );
+
+        // And the row above it is the one above it in the list, not entry zero.
+        assert_eq!(crate::ui::open::hit(area, &field, 40, y - 1), Some(Some(field.at() - 1)));
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn the_tick_that_sticks_to_the_top_is_where_a_click_finds_it() {
         // The tags captions take the pane's header once the section has scrolled
         // past them, and they bring their tick: the one that keeps or drops every

@@ -45,6 +45,56 @@ fn box_width(area: Rect) -> u16 {
     area.width.saturating_sub(8).clamp(20, 72)
 }
 
+/// How many entries the list shows, which is what both the body and the hit test
+/// count in.
+fn shown_in(field: &Opening, area: Rect) -> usize {
+    field.matches().len().min(most_in(area))
+}
+
+/// How many lines the body comes to, without building it.
+///
+/// The hit test needs the box's height and cannot ask for a `View`. Kept honest
+/// by `the_box_is_as_tall_as_what_is_in_it`, which builds the body and compares:
+/// two counts of one thing is how this box clipped its own footer once already.
+fn lines_in(field: &Opening, area: Rect) -> usize {
+    const AROUND: usize = 2;
+
+    match field.matches().is_empty() {
+        // The path, a blank, "nothing here by that name", the footer.
+        true => 4,
+        false => AROUND + shown_in(field, area) + AROUND,
+    }
+}
+
+/// The rows before the first entry, inside the frame: the typed path and the
+/// blank under it.
+const BEFORE_THE_LIST: u16 = 2;
+
+/// Which entry of the list is under a screen position, and whether the position
+/// is inside the box at all.
+///
+/// `None` outside it -- which the caller needs as its own answer, because a click
+/// beside a box is not a click on the box's first entry, and it is not a click on
+/// the table behind it either.
+pub fn hit(area: Rect, field: &Opening, x: u16, y: u16) -> Option<Option<usize>> {
+    let box_area = placed(area, lines_in(field, area) as u16 + 2);
+    let inside = x >= box_area.x && x < box_area.x + box_area.width && y >= box_area.y && y < box_area.y + box_area.height;
+
+    if !inside {
+        return None;
+    }
+
+    if field.matches().is_empty() {
+        return Some(None);
+    }
+
+    let first = box_area.y + 1 + BEFORE_THE_LIST;
+    let shown = shown_in(field, area) as u16;
+    let from = window(field.at(), field.matches().len(), most_in(area));
+
+    Some(((y >= first) && (y < first + shown)).then(|| from + (y - first) as usize))
+}
+
 fn placed(area: Rect, height: u16) -> Rect {
     let width = box_width(area);
     let height = height.min(area.height);
@@ -79,6 +129,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // and sizes the box around them. Now there is one count.
     let lines = body(field, view, box_width(area).saturating_sub(2), most_in(area));
     let box_area = placed(area, lines.len() as u16 + 2);
+    debug_assert_eq!(lines.len(), lines_in(field, area), "the hit test and the body disagree about the height");
 
     // What it will do, named. For an append that includes the file it will be
     // joined onto, because the target is the whole difference between the two

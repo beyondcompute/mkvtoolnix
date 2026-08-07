@@ -894,8 +894,40 @@ fn interactive(
             // the same column widths the renderer used, so a click cannot land
             // on a row the screen does not show there.
             Event::Mouse(mouse) => {
+                let area = terminal.get_frame().area();
+
+                // A box owns the pointer while it is on screen, as it already owns
+                // the keyboard. Its list is its own, so it answers for itself --
+                // and a click *beside* the box is neither its business nor the
+                // table's, which is why `hit` distinguishes the two.
+                if let Some(field) = application.mode().opening() {
+                    let landed = ui::open::hit(area, field, mouse.column, mouse.row);
+
+                    use crossterm::event::{MouseButton, MouseEventKind};
+
+                    match (mouse.kind, landed) {
+                        (MouseEventKind::Down(MouseButton::Left), Some(Some(entry))) => {
+                            application.point_in_opening(entry);
+                        }
+                        // Over the box, wherever in it: a wheel is about the list,
+                        // and the list is the only thing in here that moves. It
+                        // walks the choice rather than a window, because the
+                        // window follows the choice -- there is no second position
+                        // to scroll.
+                        (MouseEventKind::ScrollDown, Some(_)) => {
+                            application.step_opening(true);
+                        }
+                        (MouseEventKind::ScrollUp, Some(_)) => {
+                            application.step_opening(false);
+                        }
+                        _ => {}
+                    }
+
+                    continue;
+                }
+
                 let offsets = mouse::Offsets { tracks: application.tracks.offset(), files: application.files.offset() };
-                let landed = mouse::hit(&settings, terminal.get_frame().area(), offsets, mouse.column, mouse.row);
+                let landed = mouse::hit(&settings, area, offsets, mouse.column, mouse.row);
 
                 // Whether the row under the pointer can be picked up, and which
                 // cursor a drag counts its steps against. Both asked of the pane

@@ -157,10 +157,18 @@ the cursor would scroll the list back to show a control already on screen, and t
 tick would leave from under the pointer. A stuck header is somewhere to press, not
 somewhere to navigate to.
 
-**A box takes the pointer as well as the keyboard.** While the open-file or
-re-encode box is on screen, clicks do nothing rather than reaching the table behind
-it. The keyboard always worked this way -- a box takes the keys before the keymap
-is consulted, which is why `q` types a `q` into a path instead of quitting.
+**A box takes the pointer as well as the keyboard.** While a box is on screen,
+clicks belong to it rather than reaching the table behind it. The keyboard always
+worked this way -- a box takes the keys before the keymap is consulted, which is
+why `q` types a `q` into a path instead of quitting.
+
+In the open box that means the list can be clicked: a click chooses the name under
+the pointer and the wheel walks the list. Choosing, not opening -- enter is what
+opens, as the footer says, and a single click that took a `.mtxcfg` would be one
+stray press from discarding the session. There is no double click to tell the two
+apart with: terminal mouse reporting has no such event, only two presses and a
+clock. A click beside the box does nothing; it is neither the box's business nor
+the table's.
 
 **A file being read spins after its name**, in the lane `≠` and `▲` use, because
 what those say is about the file's bytes and so is this. They win it while they
