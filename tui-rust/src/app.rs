@@ -187,6 +187,15 @@ pub enum Action {
 pub enum Scope {
     Global,
     Contextual,
+    /// About the files pane, and drawn on it: the keys that open a file and
+    /// append one live in that pane's bottom border, where its captions name its
+    /// columns from the top border.
+    ///
+    /// A third kind rather than a flag beside the other two, because it answers
+    /// the same question they do -- where does this hint belong -- and a bar that
+    /// asked "is it global, or contextual, or also perhaps somewhere else" would
+    /// be two questions.
+    Files,
 }
 
 impl Action {
@@ -204,7 +213,6 @@ impl Action {
             | Self::Wheel(..)
             | Self::Undo
             | Self::Redo
-            | Self::Open
             | Self::EditDestination
             | Self::Mux
             | Self::Quit => Scope::Global,
@@ -219,8 +227,11 @@ impl Action {
             | Self::Edit
             | Self::Detach
             | Self::Encode
-            | Self::Append
             | Self::CloseFile => Scope::Contextual,
+
+            // The two that are about the list of files rather than about the
+            // program or the row: opening one, and appending one onto another.
+            Self::Open | Self::Append => Scope::Files,
         }
     }
 

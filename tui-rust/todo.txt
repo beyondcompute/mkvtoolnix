@@ -383,6 +383,17 @@ UNDECIDED
 [ ] The overall look. Raised once and deflected as too much at once. If
     revisited, one question at a time.
 
+[ ] Whether the other panes should carry their own keys too. The files pane does
+    now -- `o open  a append` in its bottom border -- and the argument generalises:
+    `space copy`, `enter edit` and `shift+K/J reorder` are about a track, and the
+    tracks pane has a bottom border doing nothing. That would empty the contextual
+    line and leave the bar as the program's keys and the destination, which may be
+    the better shape. Deliberately not done in the same pass: one pane, looked at
+    on a real file first. Note the tracks pane's border is busier -- the scrollbar
+    and both overflow marks -- and that `ctrl+a detach` and closing a file are file
+    keys still in the bar, so "which keys belong to a pane" wants deciding once
+    rather than per key.
+
 [ ] Where else the pointer and the screen disagree. Surveyed after the tags
     captions turned out to be pressable-looking and not pressable. Two were
     real and are fixed -- that one, and clicks passing straight through a box to
@@ -392,10 +403,11 @@ UNDECIDED
       whatever row is beside it, which is the one case here where the pointer
       does something *other* than what the thing under it suggests. Dragging the
       thumb is the obvious gesture and there is nothing behind it.
-    * The status bar's hints read as buttons -- "o open", "m mux" -- and the hit
-      test says the status bar is in no pane at all, so a click there does
-      nothing. Defensible: they are a legend. Worth revisiting only if the
-      scrollbar gets a pointer.
+    * A pressed hint does not *look* pressed. The button acts, and nothing on
+      screen acknowledges the press -- there is no held state, because the frame
+      is drawn before the event arrives. Doing it properly means the renderer
+      knowing where the pointer is and whether it is down, which is input
+      reaching the picture; worth it only if the buttons start feeling dead.
     * The properties pane takes a click as "work in this pane" and nothing more.
       A row there is a property with a value, and clicking one to edit it is what
       the table already does for its cells.

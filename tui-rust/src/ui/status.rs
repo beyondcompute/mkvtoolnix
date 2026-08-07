@@ -35,17 +35,29 @@ use super::{caret_window, display_width, elide_start, View};
 /// Contextual-first was tried and is worse for exactly that reason: the stable
 /// keys were pushed around by the unstable ones, which is the opposite of what
 /// having two kinds is for. Each group keeps the keymap's order within itself.
-pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
+/// Which hints the bar shows, in the order it shows them.
+///
+/// `elsewhere` is the hints drawn somewhere else on screen -- the files pane
+/// carries its own two in its bottom border. They leave the bar only when that
+/// pane really is drawing them: with no borders there is nowhere to put them, and
+/// a key advertised in neither place is a key nobody finds.
+pub(crate) fn arranged(hints: &[crate::ui::Hint], elsewhere: bool) -> Vec<&crate::ui::Hint> {
     use crate::app::Scope;
+
+    let here = move |hint: &&crate::ui::Hint| !(elsewhere && (hint.scope == Scope::Files));
 
     hints
         .iter()
-        .filter(|hint| hint.scope == Scope::Global)
+        .filter(|hint| (hint.scope == Scope::Global) || (hint.scope == Scope::Files))
+        .filter(here)
+        // Greyed rather than dropped when it would do nothing, like the global
+        // ones: a files key is always part of the program, and `a` dark is how
+        // "there is nothing to append onto" is said.
         .chain(hints.iter().filter(|hint| (hint.scope == Scope::Contextual) && hint.available))
         .collect()
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) {
+pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot> {
     let rows = area.height.max(1) as usize;
     let width = area.width as usize;
 
@@ -94,7 +106,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let mut row: Vec<Span> = vec![Span::raw(" ")];
     let mut used = 1usize;
 
-    let shown = arranged(&view.hints);
+    // The files pane draws its own two when it has a border to draw them in.
+    let shown = arranged(&view.hints, crate::ui::files_carry_their_hints(view.layout));
 
     // Room kept for the hint that must survive, found rather than assumed to be
     // last. It was `shown.last()`, which was quit only because the keymap
@@ -105,6 +118,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .find(|hint| hint.essential)
         .map(|hint| hint.key.chars().count() + hint.label.chars().count() + 3)
         .unwrap_or(0);
+
+    // Where each hint ended up, recorded as it is placed. The bar decides what
+    // wraps and what is dropped while it draws, so this is the only moment those
+    // positions exist -- working them out again afterwards would be a second
+    // implementation of the layout, disagreeing exactly on the narrow terminals
+    // where the first one does something interesting.
+    let mut spots: Vec<crate::ui::Spot> = Vec::new();
 
     for entry in shown.iter() {
         let (hint, label, available) = (&entry.key, entry.label, entry.available);
@@ -136,6 +156,22 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             (view.theme.dim(), view.theme.dim())
         };
 
+        // The key and its label together: pressing "open" and pressing "o" are
+        // the same intention, and a one-character target is a target you miss.
+        // Two of the three trailing columns are the gap to the next hint, so the
+        // word ends one short of the cost.
+        if let Some(action) = available.then_some(entry.action).flatten() {
+            spots.push(crate::ui::Spot {
+                area: Rect {
+                    x: area.x + used as u16,
+                    y: area.y + lines.len() as u16,
+                    width: (cost - 2) as u16,
+                    height: 1,
+                },
+                action,
+            });
+        }
+
         row.push(Span::styled(*hint, key_style));
         row.push(Span::styled(format!(" {label}  "), label_style));
         used += cost;
@@ -148,6 +184,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     if let Some(message) = message {
         lines.insert(0, message);
         lines.truncate(for_hints);
+
+        // Everything already placed moved down a row with it, and whatever that
+        // pushed past the bottom is not on screen at all. Adjusted here rather
+        // than predicted above: what the message does to the layout is decided
+        // here, and a spot is a claim about where something *is*.
+        for spot in &mut spots {
+            spot.area.y += 1;
+        }
+
+        spots.retain(|spot| spot.area.y < area.y + for_hints as u16);
     }
 
     // Padded to the bar's height first. The hints only start a second row when
@@ -178,6 +224,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     }
 
     frame.render_widget(Paragraph::new(lines), area);
+
+    spots
 }
 
 /// A bar for the mux in progress.
@@ -558,7 +606,7 @@ mod tests {
     }
 
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
-        Hint { key, label: "does", available, scope, essential: key == "q" }
+        Hint { key, label: "does", available, scope, essential: key == "q", action: None }
     }
 
     #[test]
@@ -570,7 +618,7 @@ mod tests {
             hint("q", Scope::Global, true),
         ];
 
-        let shown: Vec<&str> = arranged(&hints).iter().map(|hint| hint.key).collect();
+        let shown: Vec<&str> = arranged(&hints, false).iter().map(|hint| hint.key).collect();
 
         assert_eq!(shown, vec!["u", "q", "enter"], "the wrong ones survived, or in the wrong order");
         assert!(!shown.contains(&"space"), "an unavailable contextual hint stayed");
@@ -590,7 +638,7 @@ mod tests {
             hint("c2", Scope::Contextual, true),
         ];
 
-        let shown: Vec<&str> = arranged(&hints).iter().map(|hint| hint.key).collect();
+        let shown: Vec<&str> = arranged(&hints, false).iter().map(|hint| hint.key).collect();
         assert_eq!(shown, vec!["g1", "g2", "c1", "c2"]);
     }
 
@@ -605,6 +653,6 @@ mod tests {
             hint("q", Scope::Global, true),
         ];
 
-        assert_eq!(arranged(&hints).len(), 1, "the dead keys are still there");
+        assert_eq!(arranged(&hints, false).len(), 1, "the dead keys are still there");
     }
 }

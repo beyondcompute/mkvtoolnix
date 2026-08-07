@@ -134,7 +134,7 @@ pub fn render_file_dragged(state: &State, layout: &Layout, width: u16, height: u
         hints: Vec::new(),
     };
 
-    terminal.draw(|frame| ui::render(frame, &view)).expect("drawing cannot fail");
+    terminal.draw(|frame| { ui::render(frame, &view); }).expect("drawing cannot fail");
 
     terminal.backend().buffer().clone()
 }
@@ -176,7 +176,7 @@ pub fn render_prompt(
     row_cursor: usize,
     prompt: &crate::app::Prompt,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Name), Vec::new(), &crate::app::Mode::Entering(prompt.clone()))
+    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Name), Vec::new(), &crate::app::Mode::Entering(prompt.clone()), None).0
 }
 
 /// The same frame with a language field open, for judging where its list lands.
@@ -188,7 +188,7 @@ pub fn render_typing(
     row_cursor: usize,
     typing: &crate::app::Typing,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Language), Vec::new(), &crate::app::Mode::Choosing(typing.clone()))
+    render_view_full(state, layout, width, height, row_cursor, 0, Focus::Tracks, false, Some(crate::layout::Column::Language), Vec::new(), &crate::app::Mode::Choosing(typing.clone()), None).0
 }
 
 /// The same frame with the open field over it, for judging a box that has no
@@ -217,7 +217,9 @@ pub fn render_opening(
         None,
         Vec::new(),
         &crate::app::Mode::Opening(field.clone()),
+        None,
     )
+    .0
 }
 
 fn render_view_cell(
@@ -248,7 +250,7 @@ fn render_view_measuring(
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
 ) -> ratatui::buffer::Buffer {
-    render_view_full(state, layout, width, height, row_cursor, track_offset, focus, dragging, cell, measuring, &crate::app::Mode::Browsing)
+    render_view_full(state, layout, width, height, row_cursor, track_offset, focus, dragging, cell, measuring, &crate::app::Mode::Browsing, None).0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -297,9 +299,37 @@ pub fn render_running(
         hints: Vec::new(),
     };
 
-    terminal.draw(|frame| ui::render(frame, &view)).expect("drawing cannot fail");
+    terminal.draw(|frame| { ui::render(frame, &view); }).expect("drawing cannot fail");
 
     terminal.backend().buffer().clone()
+}
+
+/// The frame, and what could be pressed on it.
+///
+/// The positions come from the renderer rather than from a second reading of the
+/// picture: where a hint lands depends on what the bar wrapped and what it
+/// dropped for want of room, and those decisions exist only while it draws.
+#[allow(clippy::too_many_arguments)]
+pub fn render_with_spots(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+) -> (ratatui::buffer::Buffer, Vec<ui::Spot>) {
+    said_with_spots(state, layout, width, height, None)
+}
+
+/// The same, with something on the message row -- which pushes the hints down a
+/// line, and so is the case where a spot that did not move with them lands on the
+/// message instead of on its key.
+pub fn said_with_spots(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    said: Option<String>,
+) -> (ratatui::buffer::Buffer, Vec<ui::Spot>) {
+    render_view_full(state, layout, width, height, 0, 0, Focus::Tracks, false, None, Vec::new(), &crate::app::Mode::Browsing, said)
 }
 
 fn render_view_full(
@@ -314,7 +344,8 @@ fn render_view_full(
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
     mode: &crate::app::Mode,
-) -> ratatui::buffer::Buffer {
+    said: Option<String>,
+) -> (ratatui::buffer::Buffer, Vec<ui::Spot>) {
     // Fitted here because this is where every preview and every test reaches
     // the renderer. The live loop fits separately, since the mouse needs the
     // same widths the renderer used and gets them from the same binding.
@@ -352,7 +383,7 @@ fn render_view_full(
         cell,
         selected,
         source_file: cursor_track.and_then(|track| track.file.as_deref()),
-        message: None,
+        message: said,
         // Derived from the keymap rather than written out. A hardcoded list had
         // already drifted -- it still advertised alt+arrow for reordering after
         // the primary binding became J/K -- and a preview that shows keys the
@@ -371,13 +402,15 @@ fn render_view_full(
                 available: true,
                 scope: actions[0].scope(),
                 essential: actions.iter().any(|action| matches!(action, crate::app::Action::Quit)),
+                action: (actions.len() == 1).then(|| actions[0]),
             })
             .collect(),
     };
 
-    terminal.draw(|frame| ui::render(frame, &view)).expect("drawing cannot fail");
+    let mut spots = Vec::new();
+    terminal.draw(|frame| spots = ui::render(frame, &view)).expect("drawing cannot fail");
 
-    terminal.backend().buffer().clone()
+    (terminal.backend().buffer().clone(), spots)
 }
 
 /// Every track's details at once, unclipped.
@@ -1572,6 +1605,128 @@ mod tests {
             .expect("the first file's video row");
         let at = first.chars().position(|character| character == '\u{25a3}').expect("its glyph");
         assert_eq!(first.chars().nth(at + 1), Some(' '), "the first file was marked: {first}");
+    }
+
+    #[test]
+    fn a_hint_can_be_pressed_where_it_is_drawn() {
+        // The hints read as buttons, so they are ones. What makes this worth a
+        // test is that where they land is not a fixed position: the bar wraps at
+        // one width and not another, drops what will not fit, and gives the row
+        // to a message when there is one. So the renderer says where it put them
+        // and the pointer reads that, rather than the arithmetic existing twice.
+        for (width, height) in [(130u16, 24u16), (100, 20), (80, 18)] {
+            let (buffer, spots) = render_with_spots(&sample_state(), &Layout::default(), width, height);
+            let text = characters(&buffer);
+
+            assert!(!spots.is_empty(), "{width}: nothing on the frame can be pressed");
+
+            for spot in &spots {
+                let line = &text[spot.area.y as usize];
+                let under: String = line
+                    .chars()
+                    .skip(spot.area.x as usize)
+                    .take(spot.area.width as usize)
+                    .collect();
+
+                // Whatever is under a spot is a key and its word -- never blank,
+                // never the frame. An off-by-one here is a button that acts when
+                // you press the space beside it.
+                assert!(!under.trim().is_empty(), "{width}: a spot over blank space at {:?}: {line:?}", spot.area);
+                assert!(!under.contains('\u{2500}'), "{width}: a spot over the frame at {:?}: {line:?}", spot.area);
+                assert!(!under.starts_with(' ') && !under.ends_with(' '), "{width}: a spot with slack: {under:?}");
+            }
+
+            // And each names one action once: two spots for one key would mean
+            // one press doing a thing twice.
+            let mut actions: Vec<String> = spots.iter().map(|spot| format!("{:?}", spot.action)).collect();
+            actions.sort();
+            let count = actions.len();
+            actions.dedup();
+            assert_eq!(actions.len(), count, "{width}: the same key is pressable twice");
+        }
+    }
+
+    #[test]
+    fn a_message_row_carries_the_buttons_down_with_it() {
+        // A message takes the bar's first row and everything already laid out
+        // moves down one. The positions were recorded before that happened, so
+        // they have to move too -- otherwise every button is one row above where
+        // it looks, and pressing "quit" presses whatever wrapped onto the row
+        // below instead.
+        let said = Some("something happened".to_owned());
+        let (buffer, spots) = said_with_spots(&sample_state(), &Layout::default(), 100, 20, said);
+        let text = characters(&buffer);
+
+        assert!(text.iter().any(|line| line.contains("something happened")), "the fixture said nothing");
+        assert!(!spots.is_empty(), "nothing can be pressed");
+
+        for spot in &spots {
+            let line = &text[spot.area.y as usize];
+            let under: String = line.chars().skip(spot.area.x as usize).take(spot.area.width as usize).collect();
+
+            assert!(!under.contains("something"), "a button sits on the message: {under:?}");
+            assert!(!under.trim().is_empty(), "a button sits on blank space: {line:?}");
+        }
+    }
+
+    #[test]
+    fn a_hint_the_bar_did_not_draw_cannot_be_pressed() {
+        // The bar drops what will not fit rather than truncating it, and a box
+        // takes the whole frame's pointer. Neither may leave a spot behind: a
+        // press on nothing that acts is worse than a press that does nothing,
+        // because you cannot see what you hit.
+        let (_, wide) = render_with_spots(&sample_state(), &Layout::default(), 130, 24);
+        let (_, narrow) = render_with_spots(&sample_state(), &Layout::default(), 60, 20);
+
+        assert!(narrow.len() < wide.len(), "a narrow bar offered as many buttons as a wide one");
+
+        // Every spot is inside the frame it was drawn on. The bar shifts its rows
+        // down when a message arrives, and a spot that did not shift with them
+        // would sit over the message instead of over its key.
+        for spot in &narrow {
+            assert!(spot.area.y < 20, "a spot off the bottom of the frame: {:?}", spot.area);
+            assert!(spot.area.x + spot.area.width <= 60, "a spot off the side: {:?}", spot.area);
+        }
+    }
+
+    #[test]
+    fn the_keys_about_files_are_drawn_on_the_files_pane() {
+        // Its captions name its columns from the top border; these say what can
+        // be done to what is between them. Furniture in the frame rather than a
+        // row, so the pane spends no height on them -- and the bar gets the
+        // columns back, which is what it is short of: at eighty, moving these two
+        // out is what lets `q quit` back onto the first line.
+        let state = sample_state();
+        let text = characters(&render_to_buffer(&state, &Layout::default(), 100, 20));
+
+        let files = text.iter().position(|line| line.starts_with('\u{2514}')).expect("the files pane's bottom border");
+        assert!(text[files].contains("o open"), "the open key is not in the border:\n{}", text[files]);
+        assert!(text[files].contains("a append"), "the append key is not in the border:\n{}", text[files]);
+
+        // And out of the bar, which is the other half: a key advertised twice is
+        // two places to keep in step.
+        let bar = text[text.len() - 2..].join(" ");
+        assert!(!bar.contains("o open"), "the open key is in both places:\n{bar}");
+        assert!(!bar.contains("a append"), "the append key is in both places:\n{bar}");
+
+        // The pane keeps its own furniture. The marks that say the list runs on
+        // sit in the middle of this same line, and the hints are placed clear of
+        // them rather than over them.
+        assert!(text[files].starts_with("\u{2514}\u{2500}"), "the border stopped being a border:\n{}", text[files]);
+    }
+
+    #[test]
+    fn with_no_border_to_draw_them_in_the_keys_stay_in_the_bar() {
+        // The one layout with nowhere to put them. A key advertised in neither
+        // place is a key nobody finds, so the bar keeps them -- which means the
+        // pane and the bar must agree about which of them is drawing, from one
+        // answer rather than two.
+        let bare = Layout { borders: BorderStyle::None, gutter: 1, files_height: 4, ..Layout::default() };
+        let text = characters(&render_to_buffer(&sample_state(), &bare, 100, 20));
+        let bar = text[text.len() - 2..].join(" ");
+
+        assert!(bar.contains("o open"), "the open key is nowhere:\n{}", text.join("\n"));
+        assert!(bar.contains("a append"), "the append key is nowhere:\n{}", text.join("\n"));
     }
 
     #[test]

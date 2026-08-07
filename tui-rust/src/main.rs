@@ -632,6 +632,11 @@ fn interactive(
     application.knows_media(session::media_extensions(&mut client));
 
     let mut pointer = mouse::Pointer::default();
+    // What could be pressed on the frame now on screen, as the renderer reported
+    // it while drawing. Read by the next mouse event, which is about that frame:
+    // the hints move around as the bar wraps and as the terminal is resized, and
+    // the only moment their positions are known is when they are drawn.
+    let mut pressable: Vec<ui::Spot> = Vec::new();
     // One clock for everything that animates, so two spinners turn together.
     let started_at = std::time::Instant::now();
 
@@ -739,6 +744,10 @@ fn interactive(
                     available,
                     scope,
                     essential: actions.iter().any(|action| matches!(action, Action::Quit)),
+                    // Only when it names one thing. A hint covering a pair -- the
+                    // arrows, or reorder's two directions -- cannot be pressed,
+                    // because a press cannot say which of the two was meant.
+                    action: (actions.len() == 1).then(|| actions[0]),
                 }
             })
             .collect();
@@ -768,7 +777,7 @@ fn interactive(
             hints,
         };
 
-        if let Err(error) = terminal.draw(|frame| ui::render(frame, &view)) {
+        if let Err(error) = terminal.draw(|frame| pressable = ui::render(frame, &view)) {
             break Err(error.to_string());
         }
 
@@ -924,6 +933,25 @@ fn interactive(
                     }
 
                     continue;
+                }
+
+                // A hint is a button. Pressed before the panes are consulted,
+                // because a hint drawn in a pane's border -- the files pane keeps
+                // its own two there -- is over that pane and would otherwise be a
+                // click on the frame beside a name.
+                //
+                // The action alone: no cursor placed, no pane focused. Pressing
+                // "o open" is pressing `o`, and `o` does not move the cursor.
+                if let crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) = mouse.kind {
+                    if let Some(spot) = pressable.iter().find(|spot| spot.holds(mouse.column, mouse.row)) {
+                        if application.is_available(spot.action) {
+                            if let Some(request) = application.act(spot.action) {
+                                apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
+                            }
+                        }
+
+                        continue;
+                    }
                 }
 
                 let offsets = mouse::Offsets { tracks: application.tracks.offset(), files: application.files.offset() };

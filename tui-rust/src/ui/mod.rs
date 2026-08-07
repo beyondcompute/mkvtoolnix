@@ -47,6 +47,12 @@ pub struct Hint {
     /// was quit only because the keymap ended with it -- reordering the bar
     /// silently un-reserved it.
     pub essential: bool,
+    /// What pressing it does, when it names one thing.
+    ///
+    /// `None` for a hint that stands for a pair -- "arrows move", "shift+K/J
+    /// reorder". Those are legends for two keys and a click on one cannot say
+    /// which was meant, so they are read rather than pressed.
+    pub action: Option<crate::app::Action>,
 }
 
 /// Everything the renderer needs. Grouped into one struct so adding an input
@@ -113,11 +119,32 @@ pub struct View<'a> {
     pub hints: Vec<Hint>,
 }
 
-pub fn render(frame: &mut Frame, view: &View) {
+/// Where a hint was drawn, and what pressing it would do.
+///
+/// Produced by the renderer rather than worked out again afterwards. Where a
+/// hint lands depends on decisions the bar makes while drawing -- what wrapped,
+/// what was dropped for want of room -- and a hit test that recomputed them
+/// would be a second implementation of the layout, disagreeing on exactly the
+/// narrow terminals the first one is interesting on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spot {
+    pub area: Rect,
+    pub action: crate::app::Action,
+}
+
+impl Spot {
+    pub fn holds(&self, x: u16, y: u16) -> bool {
+        (x >= self.area.x) && (x < self.area.x + self.area.width) && (y >= self.area.y) && (y < self.area.y + self.area.height)
+    }
+}
+
+/// Draws a frame, and reports what on it can be pressed.
+pub fn render(frame: &mut Frame, view: &View) -> Vec<Spot> {
     let panes = view.layout.split(frame.area());
+    let mut spots = Vec::new();
 
     if let Some(area) = panes.files {
-        files::render(frame, area, view);
+        spots.extend(files::render(frame, area, view));
     }
 
     tracks::render(frame, panes.tracks, view);
@@ -135,13 +162,20 @@ pub fn render(frame: &mut Frame, view: &View) {
         );
     }
 
-    status::render(frame, panes.status, view);
+    spots.extend(status::render(frame, panes.status, view));
 
     // Last, so it is over everything. It owns the keyboard while it is open,
     // and a surface that takes every key while sitting under a pane border
     // would be lying about which of the two you are talking to.
     encode::render(frame, frame.area(), view);
     open::render(frame, frame.area(), view);
+
+    // Nothing behind a box is pressable, and the boxes have no hints of their
+    // own on the frame -- their keys are named inside them, in their own footer.
+    match view.mode.covers_the_panes() {
+        true => Vec::new(),
+        false => spots,
+    }
 }
 
 
@@ -437,6 +471,109 @@ pub fn captions_in_border(
     }
 }
 
+/// Whether the files pane is drawing the keys that belong to it.
+///
+/// One answer for the pane that draws them and the bar that then leaves them out.
+/// Two would be a key advertised twice, or -- the way it actually goes wrong --
+/// advertised nowhere on the one layout that has no borders.
+pub fn files_carry_their_hints(layout: &Layout) -> bool {
+    layout.borders != crate::layout::BorderStyle::None
+}
+
+/// The keys a pane owns, right-aligned into its bottom border.
+///
+/// Its captions name its columns from the top border; these say what can be done
+/// to what is between them. Both are furniture in the frame rather than rows,
+/// which is what makes them free: a line of hints inside the pane would cost a
+/// file.
+///
+/// Dropped rather than crammed when the border is too narrow to hold them clear
+/// of the overflow marks, which sit in the middle of the same line. The bar does
+/// the same thing at its own narrow widths -- a hint that does not fit is not
+/// shown -- and the key goes on working either way.
+pub fn hints_in_border(frame: &mut Frame, layout: &Layout, theme: &Theme, area: Rect, hints: &[Hint]) -> Vec<Spot> {
+    if !files_carry_their_hints(layout) || (area.height == 0) || (area.width < 8) {
+        return Vec::new();
+    }
+
+    let mine: Vec<&Hint> = hints.iter().filter(|hint| hint.scope == crate::app::Scope::Files).collect();
+    if mine.is_empty() {
+        return Vec::new();
+    }
+
+    // " o open  a append " -- the same shape the bar uses, with a blank each side
+    // so the run sits in the border rather than being welded to it. Two blanks
+    // *between* hints and one at each end: the bar can afford a trailing pair
+    // because it runs into open space, and this one runs into a corner.
+    let mut pieces: Vec<(String, Style, Option<crate::app::Action>)> = vec![(" ".to_owned(), Style::default(), None)];
+
+    for (index, hint) in mine.iter().enumerate() {
+        if index > 0 {
+            pieces.push(("  ".to_owned(), Style::default(), None));
+        }
+
+        // The same pair the bar uses, including the grey: a key that would do
+        // nothing here is dim rather than absent, so it can be learned from where
+        // it is rather than noticed when it appears.
+        let (key, label) = match hint.available {
+            true => (theme.heading(), theme.normal()),
+            false => (theme.dim(), theme.dim()),
+        };
+
+        // Both pieces carry it, so the whole "o open" is the target rather than
+        // the letter. A dead key is not a target at all: the mark is there to be
+        // read, and pressing it would be a press that does nothing.
+        let pressable = hint.available.then_some(hint.action).flatten();
+
+        pieces.push(((*hint.key).to_owned(), key, pressable));
+        pieces.push((format!(" {}", hint.label), label, pressable));
+    }
+
+    pieces.push((" ".to_owned(), Style::default(), None));
+
+    let width: usize = pieces.iter().map(|(text, _, _)| text.chars().count()).sum();
+    let last = area.x + area.width - 1;
+    let Some(start) = last.checked_sub(width as u16) else { return Vec::new() };
+
+    // Clear of the overflow marks, which are four characters in the centre of
+    // this same line.
+    if start <= area.x + area.width / 2 + 2 {
+        return Vec::new();
+    }
+
+    let y = area.y + area.height - 1;
+    let mut x = start;
+    let mut spots = Vec::new();
+
+    for (text, style, action) in pieces {
+        let from = x;
+
+        for character in text.chars() {
+            if x >= last {
+                return spots;
+            }
+
+            frame.buffer_mut()[(x, y)].set_symbol(&character.to_string()).set_style(style);
+            x += 1;
+        }
+
+        // The key and its label are drawn as two pieces and pressed as one word:
+        // "o" and "open" are the same intention, and a one-character target is a
+        // target you miss. So a piece that carries on where the last one ended,
+        // for the same action, widens it rather than starting another.
+        if let Some(action) = action {
+            match spots.last_mut() {
+                Some(last) if (last.action == action) && (last.area.x + last.area.width == from) => {
+                    last.area.width = x - last.area.x;
+                }
+                _ => spots.push(Spot { area: Rect { x: from, y, width: x - from, height: 1 }, action }),
+            }
+        }
+    }
+
+    spots
+}
+
 /// A horizontal rule, as a line of box-drawing characters.
 ///
 /// Not `Modifier::UNDERLINED` on the header text, which is what this replaces:
@@ -686,6 +823,64 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    /// A key that would do nothing is greyed where it stands, not taken away.
+    ///
+    /// The bar's own treatment for the keys that are always part of the program,
+    /// and the reason these two moved into the border rather than becoming
+    /// contextual: a hint that vanishes and comes back is harder to learn than
+    /// one that greys. The preview marks every hint available so a golden shows
+    /// the widest bar, so this asks the function directly.
+    #[test]
+    fn a_key_in_the_border_greys_rather_than_leaving() {
+        use crate::app::Scope;
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let theme = Theme::dark();
+        let layout = Layout::default();
+        let hints = vec![
+            Hint { key: "o", label: "open", available: true, scope: Scope::Files, essential: false, action: Some(crate::app::Action::Open) },
+            Hint { key: "a", label: "append", available: false, scope: Scope::Files, essential: false, action: Some(crate::app::Action::Append) },
+            // Not this pane's, and so not this pane's business.
+            Hint { key: "q", label: "quit", available: true, scope: Scope::Global, essential: true, action: Some(crate::app::Action::Quit) },
+        ];
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 4)).expect("the test backend cannot fail");
+        let area = Rect::new(0, 0, 60, 4);
+        let mut spots = Vec::new();
+        terminal
+            .draw(|frame| spots = hints_in_border(frame, &layout, &theme, area, &hints))
+            .expect("drawing cannot fail");
+
+        let buffer = terminal.backend().buffer().clone();
+        let bottom = area.height - 1;
+        let line: String = (0..area.width).map(|x| buffer[(x, bottom)].symbol()).collect();
+
+        assert!(line.contains("o open"), "the border did not take the keys: {line:?}");
+        assert!(line.contains("a append"), "an unavailable key was dropped: {line:?}");
+        assert!(!line.contains("q quit"), "the pane drew a key that is not its own: {line:?}");
+
+        let at = |needle: &str| line.find(needle).map(|byte| line[..byte].chars().count() as u16).expect(needle);
+
+        assert_eq!(buffer[(at("o open"), bottom)].style().fg, theme.heading().fg, "the live key is not lit");
+        assert_eq!(buffer[(at("a append"), bottom)].style().fg, theme.dim().fg, "the dead key is not dim");
+
+        // And it is pressable where it is drawn: the whole word, not the letter.
+        // A one-character target is a target you miss.
+        let open = spots.iter().find(|spot| spot.action == crate::app::Action::Open).expect("open can be pressed");
+
+        assert!(open.holds(at("o open"), bottom), "the spot is not where the words are");
+        assert!(open.holds(at("o open") + 5, bottom), "the label is not part of the target");
+        assert!(!open.holds(at("o open") - 1, bottom), "the target runs past the words");
+
+        // The dead one is not a target at all. A press that does nothing is worse
+        // than no press: it reads as the program having missed the click.
+        assert!(
+            !spots.iter().any(|spot| spot.action == crate::app::Action::Append),
+            "an unavailable hint can be pressed"
+        );
+    }
 
     /// The count is what the title is for; the tags part is a caveat on it and
     /// says so by being quieter. A test rather than a look, because `TestBackend`

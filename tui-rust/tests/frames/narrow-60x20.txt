@@ -2,7 +2,7 @@
 │▸ Show.S01E01.part1.mkv              Matroska     2.31 GB │
 │    + Show.S01E01.part2.mkv          Matroska     1.80 GB │
 │  commentary.eng.ac3                 AC-3          176 MB │
-└──────────────────────────────────────────────────────────┘
+└──────────────────────────────────────── o open  a append ┘
 ┌ Tracks (7 · 1 chapters · 2 tags) ────────────────────────┐
 │ cp   type     codec        def frc lang tags name        │
 │──────────────────────────────────────────────────────────│
@@ -17,4 +17,4 @@
 │Resolution   1920x1080                                    │
 └──────────────────────────────────────────────────────────┘
  arrows move  tab cycle  i/t/p pane  u undo  U redo
- o open  q quit      → /media/archive/Show.S01E01.mkv ≥480MB
+ d output  q quit    → /media/archive/Show.S01E01.mkv ≥480MB

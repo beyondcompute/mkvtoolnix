@@ -178,6 +178,39 @@ the cursor would scroll the list back to show a control already on screen, and t
 tick would leave from under the pointer. A stuck header is somewhere to press, not
 somewhere to navigate to.
 
+**The keys about files are drawn on the files pane**, right-aligned in its bottom
+border: its captions name its columns from the top, and these say what can be done
+to what is between them. Furniture in the frame rather than a row, so the pane
+spends no height on them -- and the bar gets the columns back, which is what it is
+short of. At eighty columns, moving these two out is what lets `q quit` back onto
+the first line.
+
+They leave the bar only when the pane is really drawing them. With `--borders none`
+there is nowhere to put them and the bar keeps them, from one answer to "who is
+drawing these" rather than two -- a key advertised in neither place is a key nobody
+finds. On a pane too narrow to hold them clear of the overflow marks, which own the
+middle of that same line, they are dropped rather than crammed; the keys go on
+working, as they do when the bar runs out of room.
+
+A files key greys where it stands rather than leaving: `a` is dark when there is
+nothing to append onto. That is the treatment global keys get, and the reason these
+two are their own scope rather than contextual ones -- a hint that vanishes and
+comes back is harder to learn than one that greys.
+
+**The hints are buttons.** They read as ones, so pressing a hint does what the key
+does -- and only that: no cursor moved, no pane focused, because pressing `o open`
+is pressing `o`. A hint that would do nothing is not a target at all; it is dim, and
+a press on it is a press on the bar. The pairs are not targets either -- "arrows
+move" and "shift+K/J reorder" stand for two keys each, and a click cannot say which
+was meant.
+
+Where they are is not something the pointer works out. The bar wraps at one width
+and not another, drops what will not fit, and gives its first row to a message when
+there is one, so the renderer reports what it drew and where -- `ui::render` hands
+back a list of pressable spots, and the next event reads it. A hit test that
+recomputed those decisions would be a second copy of the layout, disagreeing on
+exactly the narrow terminals the first one is interesting on.
+
 **A box takes the pointer as well as the keyboard.** While a box is on screen,
 clicks belong to it rather than reaching the table behind it. The keyboard always
 worked this way -- a box takes the keys before the keymap is consulted, which is

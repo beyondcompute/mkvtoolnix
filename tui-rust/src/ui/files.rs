@@ -59,7 +59,7 @@ fn scanning(view: &View, file: &crate::model::File) -> bool {
     view.measuring.iter().any(|scanning| scanning == &file.id)
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) {
+pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<super::Spot> {
     let focused = view.focus == Focus::Files;
     let body = inner(view.layout, area);
 
@@ -243,4 +243,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // No captions rule of its own -- the captions live in the border -- so an
     // up-mark has nowhere to go but the border it shares with them.
     super::overflow_marks(frame, view.layout, view.theme, focused, area, None, offset, rows, total);
+    // And the keys that are about files, in the border under them. The captions
+    // name the columns from the top; these say what can be done to what is
+    // between. Drawn after the marks, which own the middle of the same line.
+    super::hints_in_border(frame, view.layout, view.theme, area, &view.hints)
 }
