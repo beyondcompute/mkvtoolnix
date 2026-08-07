@@ -168,7 +168,9 @@ pub enum Action {
     /// another file beside it.
     Append,
     /// Stand the appended file under the cursor on its own.
-    Detach,
+    /// Change whether this file is appended to the one above it -- either way.
+    /// `Request::Detach` and `Request::Reappend` are the two halves.
+    ToggleAppended,
     /// Close the file under the cursor, and its tracks with it.
     CloseFile,
     Edit,
@@ -230,7 +232,7 @@ impl Action {
             | Self::Reorder(_)
             | Self::ClearCell
             | Self::Edit
-            | Self::Detach
+            | Self::ToggleAppended
             | Self::Encode
             | Self::CloseFile => Scope::Contextual,
 
@@ -269,7 +271,10 @@ impl Action {
             // The action is called `Detach` and the screen never says so -- see
             // "The words on screen" in the README, which is where that is allowed
             // to happen on purpose.
-            Self::Detach => "un-append",
+            // The default; the bar replaces it with "append" on a file that is
+            // not one -- one key, both directions, and the word says which. See
+            // `hint_state`.
+            Self::ToggleAppended => "un-append",
             Self::Edit => "edit",
             Self::Quit => "quit",
         }
@@ -301,7 +306,7 @@ impl Action {
             // would light each on the other's availability.
             Self::Undo | Self::Redo => None,
             Self::ClearCell | Self::EditDestination | Self::Mux | Self::Encode => None,
-            Self::Open | Self::Append | Self::CloseFile | Self::Detach => None,
+            Self::Open | Self::Append | Self::CloseFile | Self::ToggleAppended => None,
             Self::Point(..) | Self::ScrollTo(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
@@ -1991,11 +1996,27 @@ impl App {
             // top-level file appended would drop its own children. `has_appended`
             // is the fact that would gate it, and it is asked of the parent ids
             // the core reports rather than of the order of the list.
-            Action::Detach => match self.file_under_cursor() {
+            Action::ToggleAppended => match self.file_under_cursor() {
                 Some(file) if file.appended => Effect::Ask(Request::Detach {
                     file: file.id.clone(),
                     path: file.file_name.clone(),
                 }),
+
+                // The other way: onto the nearest top-level file above it. Dark
+                // on the first file, which has nothing above to join, and dark on
+                // a file with appended files of its own -- this is a close and an
+                // open, and closing a file takes everything appended to it with
+                // it. Measured: a middle file with one child leaves *both* behind
+                // when it goes.
+                Some(file) if !self.state.has_appended(file) => match self.state.file_above(file) {
+                    Some(target) => Effect::Ask(Request::Reappend {
+                        file: file.id.clone(),
+                        path: file.file_name.clone(),
+                        target,
+                    }),
+                    None => Effect::Nothing,
+                },
+
                 _ => Effect::Nothing,
             },
 
@@ -4673,12 +4694,12 @@ mod tests {
 
     #[test]
     fn a_file_stands_on_its_own_only_if_it_is_appended_now() {
-        // One direction, deliberately. An appended file has nothing appended to it
-        // -- mkvtoolnix allows one level -- so closing it takes nothing else with
-        // it, and closing plus opening is a change the core can already express.
+        // One key, both directions. An appended file is closed and opened again on
+        // its own; a top-level one is closed and opened again onto the file above.
         //
-        // The other direction is dark because removing a file removes everything
-        // appended to it, so doing this to a file with children would drop them.
+        // Dark on a file with appended files of its own, whichever way it would
+        // go: closing a file takes everything appended to it, and this is a close
+        // and an open.
         let state: State = serde_json::from_str(
             r#"{"global":{},"files":[
                  {"id":"f0","fileName":"/media/Show.part1.mkv"},
@@ -4691,16 +4712,17 @@ mod tests {
         app.look_at(Focus::Files);
         app.set_viewport(6, 6, 6, 6);
 
-        // On the top-level file: nothing, and it is the parent of the other, which
-        // is exactly the case that would lose a file.
+        // On the top-level file: nothing. It is the parent of the other, so
+        // closing it would take that one with it -- and it is the first file, so
+        // there is nothing above to join either.
         assert!(app.state.has_appended(&app.state.files[0]), "the fixture's first file has a child");
-        assert!(!app.is_available(Action::Detach), "offered on a file that is not appended");
+        assert!(!app.is_available(Action::ToggleAppended), "offered on a file whose children it would drop");
 
         // On the appended one: the two calls, aimed at it by id and by path.
         app.files.move_to(1, 2, 6);
-        assert!(app.is_available(Action::Detach), "not offered on an appended file");
+        assert!(app.is_available(Action::ToggleAppended), "not offered on an appended file");
 
-        let request = app.act(Action::Detach);
+        let request = app.act(Action::ToggleAppended);
         let Some(Request::Detach { file, path }) = request else { panic!("expected a detach, got {request:?}") };
         assert_eq!(file, "f1");
         assert_eq!(path, "/media/Show.part2.mkv", "the path is what re-opens it, so it has to travel");
@@ -4710,7 +4732,68 @@ mod tests {
         // that pane can hold the cursor at all: an empty one refuses it.
         app.look_at(Focus::Tracks);
         assert_eq!(app.focus(), Focus::Tracks, "the tracks pane should have taken the cursor");
-        assert!(!app.is_available(Action::Detach), "reachable from a pane that names no file");
+        assert!(!app.is_available(Action::ToggleAppended), "reachable from a pane that names no file");
+    }
+
+    #[test]
+    fn a_file_is_appended_onto_the_one_above_it() {
+        // The other direction of the same key: a top-level file joins the nearest
+        // top-level file above it. Above, because a list has an above and picking
+        // a target would be a second gesture for a question with one sensible
+        // answer.
+        let state: State = serde_json::from_str(
+            r#"{"global":{},"files":[
+                 {"id":"f0","fileName":"/media/one.mkv"},
+                 {"id":"f1","fileName":"/media/two.mkv","appended":true,"appendedTo":"f0"},
+                 {"id":"f2","fileName":"/media/three.mkv"}],
+               "tracks":[{"id":"t0","type":"video","copy":true,"file":"f0"}]}"#,
+        )
+        .expect("the fixture should parse");
+
+        let mut app = App::new(state);
+        app.look_at(Focus::Files);
+        app.set_viewport(6, 6, 6, 6);
+
+        // The third file, which has the second one above it -- appended, so not a
+        // target -- and the first, which is.
+        app.files.move_to(2, 3, 6);
+
+        let request = app.act(Action::ToggleAppended);
+        let Some(Request::Reappend { file, path, target }) = request else {
+            panic!("expected an append, got {request:?}")
+        };
+
+        assert_eq!(file, "f2");
+        assert_eq!(path, "/media/three.mkv", "the path is what opens it again, so it has to travel");
+        assert_eq!(target, "f0", "it should join the nearest top-level file above, not the appended one");
+
+        // Nothing above: the first file has nowhere to go.
+        app.files.move_to(0, 3, 6);
+        assert!(!app.is_available(Action::ToggleAppended), "the first file was offered somewhere to join");
+    }
+
+    #[test]
+    fn a_file_with_children_is_not_appended_anywhere() {
+        // Because this is a close and an open, and closing a file takes everything
+        // appended to it. Measured against the real core: a middle file with one
+        // child leaves both behind when it goes. An operation that silently drops
+        // two other files is not one a key should offer.
+        let state: State = serde_json::from_str(
+            r#"{"global":{},"files":[
+                 {"id":"f0","fileName":"/media/one.mkv"},
+                 {"id":"f1","fileName":"/media/two.mkv"},
+                 {"id":"f2","fileName":"/media/three.mkv","appended":true,"appendedTo":"f1"}],
+               "tracks":[{"id":"t0","type":"video","copy":true,"file":"f0"}]}"#,
+        )
+        .expect("the fixture should parse");
+
+        let mut app = App::new(state);
+        app.look_at(Focus::Files);
+        app.set_viewport(6, 6, 6, 6);
+        app.files.move_to(1, 3, 6);
+
+        assert!(app.state.has_appended(&app.state.files[1]), "the fixture's middle file has a child");
+        assert_eq!(app.effect_of(Action::ToggleAppended), Effect::Nothing, "it offered to drop the child");
     }
 
     #[test]

@@ -269,10 +269,16 @@ ASKED FOR, NOT BUILT YET
     against the real core unticks one before detaching now, so the claim is checked
     rather than worded.
 
-    The other direction is not built and is dark, for one reason worth keeping in
-    one place: removing a file removes everything appended to it, so making a
-    top-level file appended would drop its own children. `merge.state` reports a
-    file's `appendedTo` now, which is the fact that would gate it -- asked of the
+    Both directions are built now. The one that was dark -- making a top-level
+    file appended -- is the same close and open with `appendFiles` instead, onto
+    the nearest top-level file above it: a list has an above, and picking a target
+    would be a second gesture for a question with one sensible answer.
+
+    It is refused where the reason for the delay actually bites: a file with
+    appended files of its own. Closing it takes them with it -- measured, a middle
+    file with one child leaves both behind -- so the key is dark there, as it is on
+    the first file, which has nothing above to join. `merge.state` reports a
+    file's `appendedTo`, which is the fact that gates it -- asked of the
     core rather than guessed from the order of the list.
 
 [ ] The keyspace is nearly full, and attachments are the next thing that wants a

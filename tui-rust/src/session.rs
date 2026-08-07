@@ -242,6 +242,15 @@ pub fn apply(
             client.ask(wire::AddFiles { paths: vec![path] }).map(Some)
         }),
 
+        // The other direction, and the same two calls the other way round: closed,
+        // then opened again onto the file above it. See `Request::Reappend` for
+        // why the target is that file and not one you pick.
+        Request::Reappend { file, path, target } => client.ask(wire::RemoveFiles { files: vec![file] }).and_then(|_| {
+            note = Some("appended — read again from disk, its tracks are selected again".to_owned());
+
+            client.ask(wire::AppendFiles { paths: vec![path], target }).map(Some)
+        }),
+
         Request::Undo => client.ask(wire::Undo {}).map(|_| None),
         Request::Redo => client.ask(wire::Redo {}).map(|_| None),
 

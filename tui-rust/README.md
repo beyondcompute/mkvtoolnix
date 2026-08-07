@@ -107,6 +107,7 @@ a slab. A terminal-defined or remappable colour cannot silently skip the test.
 | `↳` | appended to the track above rather than muxed beside it |
 | grey cell | you can act on it -- the lane says which cells take a keystroke |
 | `²` after the type glyph | the row came from the second file, `³` the third, `⁺` the tenth or later |
+| `+` before a file name | joined onto the file above rather than muxed beside it; `ctrl+a` turns it either way |
 | `↕` before a file name | the pointer is holding this row |
 | `▸` before a file name | the row under the cursor came from this file; shown only when there is more than one |
 | `⣾` after a file name | this file is being read, to size its tracks |

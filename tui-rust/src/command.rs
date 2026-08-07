@@ -75,6 +75,24 @@ pub enum Request {
         file: String,
         path: String,
     },
+    /// Put a top-level file back into a relationship: appended onto the nearest
+    /// top-level file above it.
+    ///
+    /// The mirror of `Detach`, and the same two calls in the other order -- close
+    /// it, open it again with `appendFiles` this time. The target is the file
+    /// above rather than a file you pick, because a list has an above and picking
+    /// one would need a second gesture for something that has one sensible answer.
+    ///
+    /// Refused for a file with appended files of its own: closing it takes them
+    /// with it, and an operation that silently drops two other files is not one
+    /// this key should offer. It is dark there, as it is on the first file, which
+    /// has nothing above it to join.
+    Reappend {
+        file: String,
+        path: String,
+        /// The file it joins, named as the protocol names it.
+        target: String,
+    },
     /// A saved configuration, which replaces the one open rather than joining
     /// it. Confirmed before it is sent, because it discards work and the undo
     /// stack cannot take it back -- the records name objects that stop existing.
@@ -141,10 +159,10 @@ impl Request {
             // A file this session has never seen, or a whole configuration of
             // them.
             Self::AddFiles { .. } | Self::AppendFiles { .. } | Self::OpenConfig { .. } => true,
-            // Closes a file and opens it again. The core keeps measurements per
-            // file id and the id is minted fresh, so what it knew about the old
-            // one does not transfer -- the same file has to be read again.
-            Self::Detach { .. } => true,
+            // Both close a file and open it again. The core keeps measurements
+            // per file id and the id is minted fresh, so what it knew about the
+            // old one does not transfer -- the same file has to be read again.
+            Self::Detach { .. } | Self::Reappend { .. } => true,
             // The encoder's output is added with `AddFiles` by the path that
             // runs it, so it is covered above rather than here.
             Self::Encode { .. } | Self::AbortEncode => false,

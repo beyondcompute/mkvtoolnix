@@ -346,6 +346,17 @@ impl State {
         (at > 0).then_some(at + 1)
     }
 
+    /// The nearest top-level file above this one -- what appending it would join.
+    ///
+    /// Top-level, because a relationship here has one level: appending onto an
+    /// appended file is not something the core offers, and the parent is where a
+    /// second one would land anyway.
+    pub fn file_above(&self, file: &File) -> Option<String> {
+        let at = self.files.iter().position(|other| other.id == file.id)?;
+
+        self.files[..at].iter().rev().find(|other| !other.appended).map(|other| other.id.clone())
+    }
+
     /// Whether anything is appended to this file.
     ///
     /// Asked of the parent ids rather than of the order of the list. The order does

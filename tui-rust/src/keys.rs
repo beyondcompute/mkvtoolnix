@@ -140,7 +140,7 @@ pub fn default_keymap() -> Vec<Binding> {
         // `ctrl+a` and not `A`: shift+a reads as append with emphasis, which is the
         // confusion this pair exists to avoid. See todo.txt on the keyspace, which
         // also records that attachments must not take this key now.
-        with(KeyModifiers::CONTROL, KeyCode::Char('a'), Action::Detach, Some("ctrl+a")),
+        with(KeyModifiers::CONTROL, KeyCode::Char('a'), Action::ToggleAppended, Some("ctrl+a")),
         plain(KeyCode::Char('d'), Action::EditDestination, Some("d")),
         plain(KeyCode::Char('m'), Action::Mux, Some("m")),
         // Beside it, because it is the other thing that runs a process and

@@ -497,6 +497,16 @@ fn hint_state(
         return (label, false);
     }
 
+    // One key, both directions, so the word has to say which one it is about to
+    // do. `Action::label` is static -- it names the action -- and this names what
+    // the action would do to the file under the cursor.
+    if actions.contains(&Action::ToggleAppended) {
+        let appended = application.file_under_cursor().is_some_and(|file| file.appended);
+        let label = if appended { "un-append" } else { "append" };
+
+        return (label, application.is_available(Action::ToggleAppended));
+    }
+
     if application.cell_takes_text() && actions.contains(&Action::Edit) {
         return (if application.typing().is_some() { "choose" } else { label }, true);
     }

@@ -455,6 +455,79 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
 }
 
 #[test]
+fn a_file_can_be_appended_onto_the_one_above_it() {
+    // The other direction, which was dark for a reason rather than an oversight:
+    // this is a close and an open, and closing a file takes everything appended to
+    // it. So it is offered only where nothing would be lost -- a file with no
+    // appended files of its own -- and it joins the nearest top-level file above,
+    // which is the only target a list makes obvious.
+    use mtx_tui::app::{App, Focus};
+    use mtx_tui::command::Request;
+
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["One.eng.wav", "Two.eng.wav"]);
+        let state: State = serde_json::from_value(
+            client.call("merge.addFiles", json!({ "paths": paths.clone() })).expect("adding"),
+        )
+        .expect("the state should deserialise");
+
+        let mut app = App::new(state);
+        let mut encoder = None;
+        let mut reordering = false;
+        let mut send = |app: &mut App, request| {
+            mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
+        };
+
+        assert_eq!(app.state.files.len(), 2, "expected two files side by side");
+        assert!(app.state.files.iter().all(|file| !file.appended), "they should start unrelated");
+
+        // The second one, from the pane that names files.
+        app.act(mtx_tui::app::Action::Focus(mtx_tui::app::Pane::Files));
+        app.set_viewport(8, 8, 8, 8);
+        assert_eq!(app.focus(), Focus::Files, "the files pane should hold the cursor");
+        app.files.move_to(1, 2, 8);
+
+        let second = app.state.files[1].clone();
+        let request = app.act(mtx_tui::app::Action::ToggleAppended);
+
+        assert!(
+            matches!(&request, Some(Request::Reappend { target, .. }) if *target == app.state.files[0].id),
+            "the key aimed somewhere else: {request:?}"
+        );
+
+        send(&mut app, request.expect("a request"));
+
+        // Two files still, and the second is now joined onto the first.
+        assert_eq!(app.state.files.len(), 2, "a file went missing: {:?}", app.message);
+
+        let joined = app.state.files.iter().find(|file| file.appended).expect("an appended file");
+        assert_eq!(joined.appended_to.as_deref(), Some(app.state.files[0].id.as_str()));
+        assert_eq!(
+            joined.file_name, second.file_name,
+            "the file that joined is not the one that was chosen"
+        );
+
+        // And its track is bound to one of the parent's, which is what appending
+        // means -- the flag on the file alone would not have said so.
+        let bound = app
+            .state
+            .tracks
+            .iter()
+            .filter(|track| track.stream().is_some_and(|stream| stream.appended()))
+            .count();
+        assert_eq!(bound, 1, "its track follows nothing: {:?}", app.state.tracks);
+
+        // Back the other way with the same key, which is the pair working.
+        app.files.move_to(1, 2, 8);
+        let back = app.act(mtx_tui::app::Action::ToggleAppended);
+        assert!(matches!(back, Some(Request::Detach { .. })), "the key did not turn round: {back:?}");
+
+        send(&mut app, back.expect("a request"));
+        assert!(app.state.files.iter().all(|file| !file.appended), "it is still appended: {:?}", app.state.files);
+    });
+}
+
+#[test]
 fn an_appended_file_can_be_stood_on_its_own() {
     // The one direction that is safe to compose out of a close and an open, and it
     // is composed by the application rather than by this test -- so what is checked
