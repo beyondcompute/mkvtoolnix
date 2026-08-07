@@ -331,6 +331,17 @@ pub fn render_scrolled_with_spots(
     render_view_full(state, layout, width, height, row_cursor, track_offset, Focus::Tracks, false, None, Vec::new(), &crate::app::Mode::Browsing, None)
 }
 
+/// The same, in a mode of the caller's choosing -- for the boxes.
+pub fn render_in_mode(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    mode: &crate::app::Mode,
+) -> (ratatui::buffer::Buffer, ui::Drawn) {
+    render_view_full(state, layout, width, height, 0, 0, Focus::Tracks, false, None, Vec::new(), mode, None)
+}
+
 /// The same, with something on the message row -- which pushes the hints down a
 /// line, and so is the case where a spot that did not move with them lands on the
 /// message instead of on its key.
@@ -1617,6 +1628,48 @@ mod tests {
             .expect("the first file's video row");
         let at = first.chars().position(|character| character == '\u{25a3}').expect("its glyph");
         assert_eq!(first.chars().nth(at + 1), Some(' '), "the first file was marked: {first}");
+    }
+
+    #[test]
+    fn a_box_keeps_its_keys_on_a_short_terminal() {
+        use crate::app::{Encoder, Encoders};
+
+        let encoders = Encoders::Ready(
+            (0..6)
+                .map(|n| Encoder { name: Some(format!("enc{n}")), description: format!("encoder {n}"), common: true, lossless: false })
+                .collect(),
+        );
+
+        let mut app = crate::app::App::new(sample_state());
+        app.learn_encoders(encoders);
+        let rows = app.rows().len();
+        let at = app
+            .rows()
+            .iter()
+            .position(|row| row.track().and_then(|t| app.state.track(t)).is_some_and(|t| t.kind == "audio"))
+            .expect("an audio track");
+        app.tracks.move_to(at, rows, rows);
+        app.act(crate::app::Action::Encode);
+        app.open_encode(crate::app::Source { channels: Some(2), bitrate_bps: Some(448_000) });
+
+        // A box owns the keyboard while it is open, so the row naming its keys is
+        // the one row it cannot afford to lose. It asked for more rows than the
+        // screen had, `placed` clamped the frame, and the paragraph clipped its
+        // last line -- which is that row. Below eleven rows the re-encode box had
+        // no visible way out.
+        //
+        // The open box learned this and grew a cap that counts the terminal's
+        // rows; this one was left out of it, so the cap is in both now.
+        for height in [24u16, 14, 12, 11, 10, 9, 8] {
+            let (buffer, _) = render_in_mode(&sample_state(), &Layout::default(), 90, height, app.mode());
+            let text = characters(&buffer);
+
+            assert!(
+                text.iter().any(|line| line.contains("esc cancel")),
+                "at {height} rows the box does not say how to leave it:\n{}",
+                text.join("\n")
+            );
+        }
     }
 
     #[test]

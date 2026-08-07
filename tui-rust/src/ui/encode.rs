@@ -24,6 +24,22 @@ use super::View;
 /// asked.
 const MOST: usize = 6;
 
+/// How many fit in a terminal this tall.
+///
+/// The furniture is the frame, the blank under the list, the bitrate row, the
+/// blank under that and the keys: six rows whatever the list does. Without this
+/// the box asks for more rows than the screen has, `placed` clamps the frame, and
+/// the paragraph clips its last line -- which is the line naming the keys, in a
+/// box that owns the keyboard while it is open.
+///
+/// The open box learned this the same way and has the same function. Two boxes,
+/// one rule, and this one was left out of it.
+fn most_in(area: Rect) -> usize {
+    const FURNITURE: u16 = 6;
+
+    (area.height.saturating_sub(FURNITURE) as usize).clamp(1, MOST)
+}
+
 const WIDTH: u16 = 46;
 
 /// Centred, and clamped to what there is. A box that runs off a small terminal
@@ -43,13 +59,14 @@ fn placed(area: Rect, height: u16) -> Rect {
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     let Some(setup) = view.mode.encoding() else { return };
 
-    let listed = setup.choices().len().min(MOST);
+    let most   = most_in(area);
+    let listed = setup.choices().len().min(most);
     // Two field labels, a blank between them, the footer, and the frame.
     let box_area = placed(area, listed as u16 + 6);
 
     frame.render_widget(Clear, box_area);
     frame.render_widget(
-        Paragraph::new(body(setup, view, box_area.width.saturating_sub(2)))
+        Paragraph::new(body(setup, view, box_area.width.saturating_sub(2), most))
             .block(super::titled_block(
                 view.layout,
                 view.theme,
@@ -69,17 +86,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 ///
 /// Not a scroll offset kept somewhere: the box is opened, answered and closed,
 /// so there is no history to keep and nothing that could disagree with `at`.
-fn window(at: usize, total: usize) -> usize {
-    let listed = total.min(MOST);
+fn window(at: usize, total: usize, most: usize) -> usize {
+    let listed = total.min(most);
     at.saturating_sub(listed.saturating_sub(1)).min(total.saturating_sub(listed))
 }
 
-fn body(setup: &Encode, view: &View, width: u16) -> Vec<Line<'static>> {
+fn body(setup: &Encode, view: &View, width: u16, most: usize) -> Vec<Line<'static>> {
     let mut lines: Vec<Line> = Vec::new();
     let choices = setup.choices();
-    let from = window(setup.at(), choices.len());
+    let from = window(setup.at(), choices.len(), most);
 
-    for (offset, choice) in choices.iter().enumerate().skip(from).take(MOST) {
+    for (offset, choice) in choices.iter().enumerate().skip(from).take(most) {
         let chosen = offset == setup.at();
 
         // The label sits beside the first row rather than above the list, so
@@ -198,13 +215,18 @@ mod tests {
         // The list scrolls by being sliced rather than by keeping an offset, so
         // this is the one property that makes that safe: whatever `at` is, the
         // shown range covers it.
+        //
+        // At every cap, because the cap is the terminal's: a short screen lists
+        // fewer, and the choice still has to be one of them.
+        for most in [1usize, 2, 4, MOST] {
         for total in 1..20usize {
             for at in 0..total {
-                let from = window(at, total);
-                let listed = total.min(MOST);
+                let from = window(at, total, most);
+                let listed = total.min(most);
                 assert!(at >= from, "choice {at} of {total} is above the window at {from}");
                 assert!(at < from + listed, "choice {at} of {total} is below the window at {from}");
             }
+        }
         }
     }
 }

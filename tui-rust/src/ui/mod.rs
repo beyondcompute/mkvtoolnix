@@ -774,7 +774,11 @@ pub fn scrollbar(
 ) -> Option<Bar> {
     // Nothing drawn, nothing to drag. A pane whose list fits has no bar, and a
     // borderless one has nowhere to put it.
-    if layout.borders == BorderStyle::None || rows == 0 || total <= rows {
+    // A pane with no width has no border to draw one in, and the arithmetic
+    // below would step off the left of it. Its siblings check the same thing --
+    // `captions_in_border` and `overflow_marks` both refuse a pane too narrow to
+    // hold what they draw.
+    if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width == 0 {
         return None;
     }
 
@@ -836,8 +840,11 @@ fn thumb(rows: usize, total: usize, offset: usize) -> std::ops::Range<usize> {
     // cells it does not fill. Both ends are exact because the two ranges are
     // measured the same way -- offset 0 to the top cell, the last offset to the
     // last cell.
-    let scrolled = total - rows;
-    let travel = rows - length;
+    // Saturating, though `scrollbar` refuses a list that fits before calling
+    // this: `Bar` is public now, so the arithmetic is reachable from a value
+    // somebody else built, and a scrollbar is not worth a panic.
+    let scrolled = total.saturating_sub(rows).max(1);
+    let travel = rows.saturating_sub(length);
     let start = (offset.min(scrolled) * travel + scrolled / 2) / scrolled;
 
     start..start + length
