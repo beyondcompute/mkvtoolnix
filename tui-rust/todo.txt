@@ -371,14 +371,93 @@ UNDECIDED
     the GUI. `--tags sub` puts each bit under its own track; kept because it is
     a different answer to the same question rather than a worse one.
 
-[ ] Chapters editor. Note before starting: mkvmerge reads seven chapter formats
-    including the OGM "simple" one (CHAPTER01=/CHAPTER01NAME=,
-    common/chapters/chapters.cpp:251), so there is no parser to write -- and
-    identification reports only num_entries, so reading the existing chapters
-    out of a file needs a core method that opens it, as mkvextract does.
-    One idea is to open it in $EDITOR. Another idea, when starting a user
-    could specify the number of chapters and they system will pre-fill with example values.
-    Of course, that would require us writing a parser…
+[ ] Editing in $EDITOR. Wanted for: a column across all tracks, one track with
+    all its details, tags, chapters. Measured before scoping, and the finding
+    inverts the obvious framing -- writing back is the half that already works,
+    reading the current values out is the half that does not.
+
+    THE BLOCKER, and it sits under everything below. `merge.setTrack` writes
+    sixteen properties. `merge.state` reports five of them: name, language,
+    default, forced, enabled. Missing: compression, delay, stretchBy,
+    characterSet, defaultDuration, tags, hearingImpaired, visualImpaired,
+    textDescriptions, original, commentary. They are stored -- setting delay and
+    reading buildOptions gives `--sync 0:…` -- just never described. Nobody has
+    noticed because no front-end can see them, so none offers them, and this one
+    edits exactly those five. A file you cannot read your current values out of
+    is a form, not an editor. Fixing it is fields in describeTrack, and it is
+    worth doing on its own: the tracks pane cannot show compression or delay
+    either.
+
+    THE SECOND PREREQUISITE. A column is twenty tracks with twenty different
+    values, and setTrack takes one props map for many tracks -- so it is one call
+    per line, and each records a step. Twenty presses of `u` to take back one
+    editor session. `continues` on merge.setTrack fixes it with no new method:
+    the fold already joins steps whose labels match, and setTrack's label is
+    always "edit". Worth doing before the buttons, since it decides whether
+    applying a session is one gesture or twenty.
+
+    Both prerequisites can be done without settling anything about the format.
+
+    WHAT IS ALREADY THERE. The context a reader needs beside a value -- type,
+    codec, source file, the identification properties verbatim, measured bytes,
+    what it is appended to -- is all reported today. So the extra info is free
+    and the values are not, which is the opposite of what one would guess.
+
+    The guidance inside the file should come from merge.trackSchema, which gives
+    every property a label, a kind, choices for enums and which types it applies
+    to. Generated rather than written, so the help in the file cannot drift from
+    the rules it describes.
+
+    FORMAT, one hazard settled early: track names contain # and : freely, so
+    context lives on its own full-line comments and the value is everything after
+    the first ": " verbatim. Trailing comments would eat names.
+
+        # language -- one track per line. A line starting with # is ignored.
+        # t3  ¶ subs  SubRip/SRT  ·  Show.S01E01.part1.mkv
+        t3: en
+
+    UNVALIDATED VALUES get worse in a file. The core stores the free-text
+    properties as typed: delay = "banana" was accepted and reached mkvmerge as
+    `--sync 0:banana`. In a cell you see it immediately; in a file you edit
+    twenty tracks and find out at mux time. Either run merge.validate before
+    applying, or teach the core to check delay/stretchBy/defaultDuration.
+
+    TAGS AND CHAPTERS are a different family: mkvtoolnix holds them as a path to
+    a file, not as fields. A track's `tags` and the global `globalTags` are file
+    names; a chapters or tags row in the table is what is already inside a source
+    file, reported as a count and nothing else.
+
+    For those, parsing is free -- mkvmerge reads seven chapter formats including
+    the OGM simple one (common/chapters/chapters.cpp:251), so we write a file and
+    pass --chapters. Stringifying is written but not reachable: extract_chapters()
+    in src/extract/chapters.cpp is twenty lines of kax_analyzer_c plus
+    write_simple() or write_xml(), and every piece of it is in mtxcommon, which
+    the core already links. What is missing is a core method wrapping it.
+
+    Measured: setting the `chapters` global to an edited file and unticking the
+    source's own chapters row already composes correctly -- buildOptions gives
+    `--no-chapters … --chapters …/edited.txt`. So "ask for N chapters, pre-fill a
+    template, edit it, hand over the path" needs no core work at all. Only
+    editing chapters that are already inside a file does.
+
+    STILL UNDECIDED for that family: simple format loses everything but timestamp
+    and name -- no nesting, no per-language names, no UIDs, no ordered-chapter
+    flags, and write_simple takes a single language to extract. XML keeps all of
+    it and is miserable to hand-edit. Which one goes to $EDITOR decides what the
+    feature is. And a chapter file plus a source file's own chapters both go into
+    the output, so the interface has to make the untick obvious or editing
+    chapters silently doubles them.
+
+    ORDER: describeTrack, then continues on setTrack, then a column, then one
+    track whole, then chapters and tags. Chapters was the entry that existed here
+    and it belongs last -- it is the only one needing a new core method and the
+    only one with a design question that code cannot settle.
+
+    NOT LOOKED AT: suspending the terminal. There is setup and teardown of raw
+    mode, the alternate screen and mouse capture at the two ends of main, and
+    nothing for doing it mid-run. Leaving all three, handing the real tty to the
+    child, restoring, forcing a redraw -- and deciding what happens to core
+    notifications arriving while we are away, since a mux could be running.
 
 [x] Whether tags belong in the main table at all. Yes -- in a section of their
     own inside it. The list stays flat because what is being decided is what
