@@ -250,6 +250,63 @@ pub fn apply(
             })
         }
 
+        // Carried out by the event loop, which owns the terminal. It never
+        // reaches here in the running program; a surface without a terminal --
+        // `--once`, `--inspect` -- has no editor to hand it to and says so.
+        Request::Externalise(_) => {
+            note = Some("the editor needs a terminal".to_owned());
+            Ok(None)
+        }
+
+        // What came back from the editor. One call per track, because setTrack
+        // writes one set of values across many and these are many values -- and
+        // `continues` on all but the first is what makes the whole session one
+        // press of `u` rather than one per line.
+        Request::SetMany { edits } => {
+            let mut first = true;
+            let mut declined = Vec::new();
+            let mut done = 0;
+
+            let outcome = edits.iter().try_for_each(|edit| {
+                let mut props = serde_json::Map::new();
+                props.insert(edit.property.clone(), edit.value.clone());
+
+                client
+                    .ask(wire::SetTrackMany {
+                        tracks: vec![edit.track.clone()],
+                        props,
+                        continues: !std::mem::replace(&mut first, false),
+                    })
+                    .map(|edited| {
+                        declined.extend(edited.skipped);
+                        done += 1;
+                    })
+            });
+
+            // The count, and anything the core would not do. Said even when
+            // every line took: the screen shows the table, and "16 tracks
+            // changed" is the difference between believing it worked and
+            // checking sixteen rows.
+            match outcome {
+                Ok(()) => {
+                    note = Some(match (done, declined.first()) {
+                        (_, Some(first)) => format!("{done} changed, {} declined: {}", declined.len(), first.reason),
+                        (1, None) => "1 track changed".to_owned(),
+                        (many, None) => format!("{many} tracks changed"),
+                    });
+                    Ok(None)
+                }
+
+                // Part of the way through, and saying so. The core applied what
+                // it applied; pretending otherwise would leave the reader
+                // looking for changes that are there.
+                Err(error) => {
+                    note = Some(format!("{done} changed, then: {error}"));
+                    Ok(None)
+                }
+            }
+        }
+
         Request::Undo => client.ask(wire::Undo {}).map(|_| None),
         Request::Redo => client.ask(wire::Redo {}).map(|_| None),
 

@@ -141,6 +141,20 @@ pub fn default_keymap() -> Vec<Binding> {
         // confusion this pair exists to avoid. See todo.txt on the keyspace, which
         // also records that attachments must not take this key now.
         with(KeyModifiers::CONTROL, KeyCode::Char('a'), Action::ToggleAppended, Some("ctrl+a")),
+        // The row under the cursor, in $EDITOR: every property it can carry, not
+        // the five the table has columns for. `x` because it is free, short, and
+        // next to nothing it could be confused with -- `e` is encode.
+        //
+        // No prefix and no mode. A prefix key that is also a command has to guess
+        // when you have stopped typing, and the alternative -- reading the key
+        // *release* -- is not available: ordinary terminal input has no key-up,
+        // and only kitty-protocol terminals report one. A gesture built on it
+        // would work here and silently not somewhere else.
+        plain(KeyCode::Char('x'), Action::EditRow, Some("x")),
+        // Its column instead: one property, down every row that has it. The
+        // modifier is what separates the two, as it does for a/ctrl+a, and the
+        // pair really is one idea in two extents -- this row, or this column.
+        with(KeyModifiers::CONTROL, KeyCode::Char('x'), Action::EditColumn, Some("ctrl+x")),
         plain(KeyCode::Char('d'), Action::EditDestination, Some("d")),
         plain(KeyCode::Char('m'), Action::Mux, Some("m")),
         // Beside it, because it is the other thing that runs a process and

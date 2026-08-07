@@ -509,6 +509,80 @@ fn moving_a_file_keeps_the_cursor_on_it() {
 }
 
 #[test]
+fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
+    // The whole round trip minus the editor: the core's schema, a real column
+    // written out, text changed the way a person would change it, read back, and
+    // applied. What the editor would have done is a string substitution here,
+    // which is the only part of the loop a test cannot do for itself.
+    //
+    // The claim being tested is the one that decides whether this is usable at
+    // all: sixteen lines changed is *one* press of `u`, not sixteen.
+    use mtx_tui::app::App;
+    use mtx_tui::command::Request;
+    use mtx_tui::document;
+
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["One.eng.wav", "Two.eng.wav", "Three.eng.wav"]);
+        let state: State =
+            serde_json::from_value(client.call("merge.addFiles", json!({ "paths": paths })).expect("adding"))
+                .expect("the state should deserialise");
+
+        let schema: Vec<mtx_tui::wire::Property> =
+            serde_json::from_value(client.call("merge.trackSchema", json!({})).expect("the schema"))
+                .map(|schema: mtx_tui::wire::Schema| schema.properties)
+                .expect("the schema should deserialise");
+
+        let mut app = App::new(state);
+        let mut encoder = None;
+        let mut reordering = false;
+        let mut send = |app: &mut App, request| {
+            mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
+        };
+
+        let name = schema.iter().find(|property| property.key == "name").expect("a name property").clone();
+        let tracks: Vec<&mtx_tui::model::Track> = app.state.tracks.iter().collect();
+        assert_eq!(tracks.len(), 3, "expected a track per file: {:?}", app.state.tracks);
+
+        // Out to text, changed, back in -- through the same two functions the
+        // event loop uses.
+        let text = document::write_column(&app.state, &name, &tracks);
+        let typed = text
+            .replace(&format!("{}: ", tracks[0].id), &format!("{}: First", tracks[0].id))
+            .replace(&format!("{}: ", tracks[1].id), &format!("{}: Second", tracks[1].id));
+
+        let edits = document::read_column(&typed, &name, &tracks).expect("what was typed should read back");
+        assert_eq!(edits.len(), 2, "two lines were changed, and the third was not: {edits:?}");
+
+        let ids: Vec<String> = tracks.iter().map(|track| track.id.clone()).collect();
+        send(&mut app, Request::SetMany { edits });
+
+        let named = |app: &App, id: &str| {
+            app.state
+                .tracks
+                .iter()
+                .find(|track| track.id == id)
+                .and_then(|track| track.stream())
+                .map(|stream| stream.name().to_owned())
+                .unwrap_or_default()
+        };
+
+        assert_eq!(named(&app, &ids[0]), "First", "the first name did not take: {:?}", app.message);
+        assert_eq!(named(&app, &ids[1]), "Second", "the second name did not take");
+        assert_eq!(named(&app, &ids[2]), "", "a line nobody touched was written anyway");
+
+        // The point of the whole exercise.
+        send(&mut app, Request::Undo);
+        assert_eq!(named(&app, &ids[0]), "", "one undo did not take back the first");
+        assert_eq!(named(&app, &ids[1]), "", "one undo took back only part of the session");
+
+        // And it says what it did, because the table is three rows of a list that
+        // might be forty and "did that work" should not need scrolling.
+        send(&mut app, Request::Redo);
+        assert_eq!(named(&app, &ids[1]), "Second", "redo lost half the session");
+    });
+}
+
+#[test]
 fn the_files_a_session_starts_with_are_not_undoable() {
     // What the command line names is the configuration the session begins with,
     // not an edit to one -- there is nothing before it to go back to. `StartFrom`

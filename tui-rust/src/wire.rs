@@ -218,6 +218,20 @@ pub struct SetCopyMany {
     pub copy: bool,
 }
 
+/// The same method with `continues`, for a run of edits that is one gesture.
+///
+/// A second struct rather than an optional field, as with `SetCopy` and
+/// `SetCopyMany`: one keystroke is one step and must not carry the flag, and a
+/// struct that could omit it makes forgetting it the default.
+#[derive(Serialize)]
+pub struct SetTrackMany {
+    pub tracks: Vec<String>,
+    pub props: serde_json::Map<String, serde_json::Value>,
+    /// Folds this call into the one before it. False on the first of a run, true
+    /// on the rest.
+    pub continues: bool,
+}
+
 #[derive(Serialize)]
 pub struct SetTrack {
     pub tracks: Vec<String>,
@@ -501,6 +515,7 @@ methods! {
     Undo            => "merge.undo",         State;
     Redo            => "merge.redo",         State;
     SetTrack        => "merge.setTrack",     Edited;
+    SetTrackMany    => "merge.setTrack",     Edited;
     Languages<'_>   => "prefs.languages",    Vocabulary;
     FileTypes       => "prefs.fileTypes",    SupportedTypes;
     TrackSchema     => "merge.trackSchema",  Schema;

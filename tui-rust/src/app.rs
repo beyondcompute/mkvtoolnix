@@ -9,7 +9,7 @@
 //! `merge.setCopy` and adopts whatever comes back, because whether a track *can*
 //! be copied depends on its parent — a rule the core owns.
 
-use crate::command::Request;
+use crate::command::{Request, Target};
 use crate::model::State;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -174,6 +174,16 @@ pub enum Action {
     /// Close the file under the cursor, and its tracks with it.
     CloseFile,
     Edit,
+    /// Hand this row to `$EDITOR` -- every property it can carry, at once.
+    ///
+    /// What the table is worst at: sixteen fields is more than a line can hold,
+    /// so eleven of them have no column and the five that do are walked to one
+    /// cell at a time.
+    EditRow,
+    /// Hand this column to `$EDITOR` -- one property, down every row that has
+    /// it. The other thing the table is worst at, and the one a text editor is
+    /// unarguably better at: twenty names, changed in one pass.
+    EditColumn,
     Quit,
 }
 
@@ -234,6 +244,8 @@ impl Action {
             | Self::Edit
             | Self::ToggleAppended
             | Self::Encode
+            | Self::EditRow
+            | Self::EditColumn
             | Self::CloseFile => Scope::Contextual,
 
             // The two that are about the list of files rather than about the
@@ -276,6 +288,10 @@ impl Action {
             // `hint_state`.
             Self::ToggleAppended => "un-append",
             Self::Edit => "edit",
+            // What it does, not where it goes. "editor" would name the tool; a
+            // person pressing this wants to edit the row, and the tool is how.
+            Self::EditRow => "edit row",
+            Self::EditColumn => "edit column",
             Self::Quit => "quit",
         }
     }
@@ -307,6 +323,7 @@ impl Action {
             Self::Undo | Self::Redo => None,
             Self::ClearCell | Self::EditDestination | Self::Mux | Self::Encode => None,
             Self::Open | Self::Append | Self::CloseFile | Self::ToggleAppended => None,
+            Self::EditRow | Self::EditColumn => None,
             Self::Point(..) | Self::ScrollTo(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
@@ -1340,6 +1357,13 @@ pub struct App {
     /// Empty when it could not be asked, which the dialog reads as "say nothing
     /// about any of them" -- see `paths::matching`.
     media: std::collections::HashSet<String>,
+    /// What a track may carry, from `merge.trackSchema`, asked once at startup.
+    ///
+    /// The core's answer rather than a table here: which properties apply to
+    /// which kind of row is a rule the core owns, and a copy of it is wrong the
+    /// first time one changes. Empty when the core could not be asked, and then
+    /// the editor keys are dark.
+    schema: Vec<crate::wire::Property>,
     /// Where the open field last pointed, so a second `o` starts where the first
     /// one left off.
     ///
@@ -1418,9 +1442,50 @@ impl App {
             pending_encode: None,
             encoded_from: std::collections::HashMap::new(),
             media: std::collections::HashSet::new(),
+            schema: Vec::new(),
             opened_in: None,
             showing: (0, 0),
         }
+    }
+
+    /// Tells the application what a track may carry, once, at startup.
+    ///
+    /// Empty when the core cannot be asked. Then both editor keys are dark,
+    /// which is the honest answer: without the schema there is no way to know
+    /// which lines a file should offer, and guessing would produce a file whose
+    /// lines the core declines one by one.
+    pub fn learn_schema(&mut self, schema: Vec<crate::wire::Property>) {
+        self.schema = schema;
+    }
+
+    /// What a track may carry, for whoever builds the file the editor sees.
+    pub fn schema(&self) -> &[crate::wire::Property] {
+        &self.schema
+    }
+
+    /// The rows a column applies to, for the same reason. Public where
+    /// `rows_for` is not: the event loop builds the document, and it needs the
+    /// same list the availability check used.
+    pub fn rows_for_column(&self, key: &str) -> Vec<&crate::model::Track> {
+        self.rows_for(key)
+    }
+
+    /// The property of the column the cursor is in, when it has one.
+    fn column_property(&self) -> Option<String> {
+        let key = self.cell?.column().property()?;
+
+        // Only if the core says it exists. The column names it; the schema is
+        // what says it can be written.
+        self.schema.iter().find(|property| property.key == key).map(|property| property.key.clone())
+    }
+
+    /// The rows a column applies to, in the order the table shows them.
+    fn rows_for(&self, key: &str) -> Vec<&crate::model::Track> {
+        let Some(property) = self.schema.iter().find(|property| property.key == key) else {
+            return Vec::new();
+        };
+
+        self.state.tracks.iter().filter(|track| property.applies_to(&track.kind)).collect()
     }
 
     /// Tells the application what the core reads, once, at startup.
@@ -2003,6 +2068,32 @@ impl App {
                     None => Effect::Nothing,
                 },
 
+                _ => Effect::Nothing,
+            },
+
+            // Every property this row can carry. Dark where the schema has
+            // nothing for it -- an attachment, a tags row -- because a file with
+            // no lines in it is a worse answer than a key that does not offer.
+            //
+            // A chapters row is not one of those: characterSet, delay and
+            // stretchBy apply to it, so `x` there edits those three. What it
+            // cannot yet edit is the chapters *themselves*, which live in a file
+            // the core has no method to read. See todo.txt.
+            Action::EditRow => match self.current_track() {
+                Some(track) if self.schema.iter().any(|property| property.applies_to(&track.kind)) => {
+                    Effect::Ask(Request::Externalise(Target::Row(track.id.clone())))
+                }
+                _ => Effect::Nothing,
+            },
+
+            // One property, down every row that can carry it. Aimed by the cell
+            // the cursor is in, so there is nothing to pick and nothing to get
+            // wrong -- and dark on the copy column, which is a tick rather than
+            // a value and a different call besides.
+            Action::EditColumn => match self.column_property() {
+                Some(property) if !self.rows_for(&property).is_empty() => {
+                    Effect::Ask(Request::Externalise(Target::Column(property)))
+                }
                 _ => Effect::Nothing,
             },
 
@@ -4825,6 +4916,77 @@ mod tests {
         // Nothing above: the first file has nowhere to go.
         app.files.move_to(0, 3, 6);
         assert!(!app.is_available(Action::ToggleAppended), "the first file was offered somewhere to join");
+    }
+
+    /// A schema shaped like the core's, small enough to read.
+    fn a_schema() -> Vec<crate::wire::Property> {
+        serde_json::from_str(
+            r#"[{"key":"name","label":"Track name","kind":"string","appliesTo":["audio","video","subtitles"]},
+                {"key":"language","label":"Language","kind":"language","appliesTo":["audio","video","subtitles"]},
+                {"key":"characterSet","label":"Character set","kind":"string","appliesTo":["subtitles","chapters"]}]"#,
+        )
+        .expect("the fixture schema should parse")
+    }
+
+    #[test]
+    fn a_row_goes_to_the_editor_only_where_there_is_something_to_edit() {
+        use crate::command::Target;
+
+        let mut app = app_with(1, &["audio", "chapters", "attachment"]);
+        app.learn_schema(a_schema());
+        app.set_editable_columns(vec![crate::layout::Column::Name]);
+
+        // A stream: everything the schema says it can carry.
+        assert_eq!(
+            app.act(Action::EditRow),
+            Some(Request::Externalise(Target::Row("t0".to_owned()))),
+            "a stream row was not offered"
+        );
+
+        // Chapters carry characterSet, delay and stretchBy, so the key is live
+        // there too -- and edits those, not the chapter list, which lives in a
+        // file the core cannot yet read.
+        app.tracks.move_to(1, 3, 6);
+        assert!(app.is_available(Action::EditRow), "a chapters row has properties and was not offered");
+
+        // An attachment carries none of them. A file with no lines in it is a
+        // worse answer than a key that does not offer.
+        app.tracks.move_to(2, 3, 6);
+        assert!(!app.is_available(Action::EditRow), "an attachment was offered properties it cannot have");
+    }
+
+    #[test]
+    fn without_a_schema_neither_editor_key_is_offered() {
+        // The schema decides what a file may contain and what it may say. An
+        // older core that cannot be asked leaves the keys dark rather than
+        // producing a file whose lines nothing would accept -- the same answer
+        // `knows_media` gives when it cannot be asked.
+        let mut app = app_with(1, &["audio"]);
+        app.set_editable_columns(vec![crate::layout::Column::Name]);
+
+        assert!(!app.is_available(Action::EditRow), "a row was offered without a schema");
+        assert!(!app.is_available(Action::EditColumn), "a column was offered without a schema");
+    }
+
+    #[test]
+    fn a_column_goes_to_the_editor_by_the_cell_the_cursor_is_in() {
+        use crate::command::Target;
+
+        let mut app = app_with(1, &["audio", "subtitles"]);
+        app.learn_schema(a_schema());
+        app.set_editable_columns(vec![crate::layout::Column::Copy, crate::layout::Column::Name]);
+
+        // Aimed by the cursor, so there is nothing to pick. Starting on `copy`
+        // and stepping right onto `name`.
+        assert!(!app.is_available(Action::EditColumn), "copy is a tick and a different call, not a column of values");
+
+        app.act(Action::CrossPane(Side::Right));
+        assert_eq!(app.cell().map(Cell::column), Some(crate::layout::Column::Name), "the fixture did not reach name");
+        assert_eq!(
+            app.act(Action::EditColumn),
+            Some(Request::Externalise(Target::Column("name".to_owned()))),
+            "the name column was not offered"
+        );
     }
 
     #[test]

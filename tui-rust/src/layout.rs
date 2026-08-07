@@ -324,6 +324,23 @@ impl Column {
         matches!(self, Self::Copy | Self::Language | Self::Default | Self::Forced | Self::Enabled | Self::Name)
     }
 
+    /// Which `merge.setTrack` property this column shows, when it shows one.
+    ///
+    /// `Copy` shows none: keeping or dropping a row is `merge.setCopy`, a
+    /// different call with different rules -- excluding a parent excludes what is
+    /// appended to it -- and it is a tick rather than a value. So the column is
+    /// editable in the table and is not a column a text editor is offered.
+    pub fn property(self) -> Option<&'static str> {
+        match self {
+            Self::Language => Some("language"),
+            Self::Name => Some("name"),
+            Self::Default => Some("default"),
+            Self::Forced => Some("forced"),
+            Self::Enabled => Some("enabled"),
+            _ => None,
+        }
+    }
+
     /// Whether this kind of row can be edited in this column.
     ///
     /// The column owns this presentation rule so the protocol model does not

@@ -10,6 +10,20 @@
 ///
 /// `must_use` because dropping one silently means the user acted and nothing
 /// happened.
+/// Which slice of the configuration goes to the editor.
+///
+/// The cursor decides what; the key decides how much. A row is everything about
+/// one track, a column is one property of every track that has it -- which is
+/// the pair a table is worst at, one being too many fields for a line and the
+/// other twenty cells to walk to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    /// Every property this row can carry. Its id.
+    Row(String),
+    /// One property, down every row that can carry it. Its `merge.setTrack` key.
+    Column(String),
+}
+
 #[must_use]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
@@ -98,6 +112,18 @@ pub enum Request {
         /// The file it joins, named as the protocol names it.
         target: String,
     },
+    /// Hand part of the configuration to `$EDITOR`.
+    ///
+    /// The one request the session cannot carry out, because it needs the
+    /// terminal and the terminal belongs to the event loop. Intercepted there,
+    /// which turns it into a `SetMany` if anything was changed and into nothing
+    /// if the editor was quit without saving.
+    Externalise(Target),
+    /// The result of an editor session: a value per track, applied as one thing
+    /// to take back.
+    SetMany {
+        edits: Vec<crate::document::Edit>,
+    },
     /// A saved configuration, which replaces the one open rather than joining
     /// it. Confirmed before it is sent, because it discards work and the undo
     /// stack cannot take it back -- the records name objects that stop existing.
@@ -180,7 +206,11 @@ impl Request {
             // opened it again, which mints a new id, and the core keeps what it
             // measured against the old one. The file moves now, so it arrives
             // knowing its own sizes.
-            Self::Detach { .. }
+            // Neither reads a file: one opens an editor on what is already
+            // known, the other writes values back.
+            Self::Externalise(_)
+            | Self::SetMany { .. }
+            | Self::Detach { .. }
             | Self::Reappend { .. }
             | Self::SetCopy { .. }
             | Self::SetCopyMany { .. }

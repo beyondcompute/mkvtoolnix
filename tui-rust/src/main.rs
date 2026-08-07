@@ -245,7 +245,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         return Ok(Some(frame));
     }
 
-    let outcome = interactive(client, encoder, encoders, state, mode, !options.no_measure, treatment);
+    let outcome = interactive(client, encoder, encoders, state, mode, !options.no_measure, treatment, &scratch);
     let _ = std::fs::remove_dir_all(&scratch);
     outcome.map(|()| None)
 }
@@ -478,6 +478,96 @@ fn release_unambiguous_keys() {
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::PopKeyboardEnhancementFlags);
 }
 
+/// Runs `$EDITOR` on whatever the request names, and turns what comes back into
+/// an ordinary request.
+///
+/// Here rather than in `session::apply` because of what it needs: the terminal,
+/// which this loop owns, and the `Terminal` handle, which has to be cleared
+/// afterwards because the child drew over everything. Every other request is a
+/// message and a reply.
+///
+/// Passes anything else straight through, so the call site stays one line.
+fn externalise<B: ratatui::backend::Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    scratch: &Path,
+    application: &mut app::App,
+    request: mtx_tui::command::Request,
+) -> Option<mtx_tui::command::Request> {
+    use mtx_tui::command::{Request, Target};
+    use mtx_tui::document;
+
+    let Request::Externalise(target) = request else { return Some(request) };
+
+    let edits = match &target {
+        Target::Row(id) => {
+            let track = application.state.tracks.iter().find(|track| track.id == *id)?.clone();
+            let schema = application.schema().to_vec();
+            let text = document::write_row(&application.state, &schema, &track);
+
+            let saved = through_editor(terminal, scratch, "track", &text, application)?;
+            document::read_row(&saved, &schema, &track)
+        }
+
+        Target::Column(key) => {
+            let property = application.schema().iter().find(|property| property.key == *key)?.clone();
+
+            // Cloned, because the editor runs for as long as somebody takes to
+            // think and the borrow cannot last that long.
+            let tracks: Vec<mtx_tui::model::Track> =
+                application.rows_for_column(key).into_iter().cloned().collect();
+            let text = document::write_column(&application.state, &property, &tracks.iter().collect::<Vec<_>>());
+
+            let saved = through_editor(terminal, scratch, &property.key, &text, application)?;
+            document::read_column(&saved, &property, &tracks.iter().collect::<Vec<_>>())
+        }
+    };
+
+    match edits {
+        Err(problem) => {
+            // Named, and nothing applied -- the discipline setTrack already has.
+            // The file is gone by now, which is the rough edge: the message has
+            // to carry enough to retype.
+            application.message = Some(format!("nothing changed — {problem}"));
+            None
+        }
+
+        Ok(edits) if edits.is_empty() => {
+            application.message = Some("nothing changed".to_owned());
+            None
+        }
+
+        Ok(edits) => Some(Request::SetMany { edits }),
+    }
+}
+
+/// The part that touches the terminal: hand it over, take it back, redraw.
+///
+/// `None` when the editor was quit without saving or could not be run. The first
+/// is silent -- somebody who typed `:cq` knows what they did, and a banner saying
+/// so is the program explaining itself back -- and the second says why.
+fn through_editor<B: ratatui::backend::Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    scratch: &Path,
+    name: &str,
+    text: &str,
+    application: &mut app::App,
+) -> Option<String> {
+    let saved = mtx_tui::editor::open(scratch, name, text);
+
+    // Whatever happened, the child owned the screen. Redrawn from nothing rather
+    // than from the diff ratatui remembers, which describes a screen that is no
+    // longer there.
+    terminal.clear().ok();
+
+    match saved {
+        Ok(saved) => saved,
+        Err(error) => {
+            application.message = Some(error);
+            None
+        }
+    }
+}
+
 /// What one status-bar hint truthfully means in the keyboard mode that will
 /// receive the next event.
 fn hint_state(
@@ -601,6 +691,9 @@ fn interactive(
     mode: theme::Mode,
     measure: bool,
     tags: layout::TagsTreatment,
+    // Where a file handed to $EDITOR is written. The run's own directory, so it
+    // goes when the run does.
+    scratch: &Path,
 ) -> Result<(), String> {
     use crossterm::event::{self, Event};
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
@@ -663,6 +756,11 @@ fn interactive(
     // Asked once, here rather than per keystroke: it is a fact about the build, and
     // the open box would otherwise spend a round trip to dim a file name.
     application.knows_media(session::media_extensions(&mut client));
+
+    // What a track may carry, asked once for the same reason. Empty when the
+    // core will not say, and then both editor keys are dark rather than offering
+    // a file whose lines nothing would accept.
+    application.learn_schema(client.ask(wire::TrackSchema {}).map(|schema| schema.properties).unwrap_or_default());
 
     let mut pointer = mouse::Pointer::default();
     // What the frame now on screen offers the pointer -- its buttons and its
@@ -1070,6 +1168,12 @@ fn interactive(
             }
 
             let Some(request) = application.act(action) else { continue };
+
+            // The one request the session cannot carry out: it wants the
+            // terminal, and the terminal belongs to this loop. What comes back
+            // is an ordinary request, or nothing if the editor was quit without
+            // saving.
+            let Some(request) = externalise(&mut terminal, scratch, &mut application, request) else { continue };
 
             apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
         }
