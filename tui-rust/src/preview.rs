@@ -45,7 +45,11 @@ pub fn render_state(state: &State, layout: &Layout, width: u16, height: u16, cur
 
 /// Draws one frame and returns it as lines of text, trailing blanks trimmed.
 pub fn render_to_text(state: &State, layout: &Layout, width: u16, height: u16) -> String {
-    let buffer = render_to_buffer(state, layout, width, height);
+    render_buffer_to_text(&render_to_buffer(state, layout, width, height))
+}
+
+/// A drawn frame as lines of text, trailing blanks trimmed.
+fn render_buffer_to_text(buffer: &ratatui::buffer::Buffer) -> String {
     let mut rows: Vec<String> = Vec::new();
 
     for y in 0..buffer.area.height {
@@ -329,6 +333,17 @@ pub fn render_scrolled_with_spots(
     track_offset: usize,
 ) -> (ratatui::buffer::Buffer, ui::Drawn) {
     render_view_full(state, layout, width, height, row_cursor, track_offset, Focus::Tracks, false, None, Vec::new(), &crate::app::Mode::Browsing, None)
+}
+
+/// A frame with a box open, as text -- for the goldens.
+///
+/// The boxes had no recorded picture, and that is why the re-encode one could
+/// clip its own footer for a whole release without anybody seeing it: every other
+/// surface is in `tests/frames` and shows up as a diff.
+pub fn render_mode_to_text(state: &State, layout: &Layout, width: u16, height: u16, mode: &crate::app::Mode) -> String {
+    let (buffer, _) = render_in_mode(state, layout, width, height, mode);
+
+    render_buffer_to_text(&buffer)
 }
 
 /// The same, in a mode of the caller's choosing -- for the boxes.

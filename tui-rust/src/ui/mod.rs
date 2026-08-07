@@ -614,7 +614,7 @@ pub fn hints_in_border(frame: &mut Frame, layout: &Layout, theme: &Theme, area: 
 
     pieces.push((" ".to_owned(), Style::default(), None));
 
-    let width: usize = pieces.iter().map(|(text, _, _)| text.chars().count()).sum();
+    let width: usize = pieces.iter().map(|(text, _, _)| display_width(text)).sum();
     let last = area.x + area.width - 1;
     let Some(start) = last.checked_sub(width as u16) else { return Vec::new() };
 
@@ -631,14 +631,18 @@ pub fn hints_in_border(frame: &mut Frame, layout: &Layout, theme: &Theme, area: 
     for (text, style, action) in pieces {
         let from = x;
 
-        for character in text.chars() {
-            if x >= last {
-                return spots;
-            }
-
-            frame.buffer_mut()[(x, y)].set_symbol(&character.to_string()).set_style(style);
-            x += 1;
+        // `set_stringn` rather than a cell at a time: it measures in cells and
+        // clips to the room left, where writing one symbol per character puts a
+        // wide grapheme in one cell and leaves the next holding whatever was
+        // under it. Nothing here is wide today; the arithmetic beside it is in
+        // cells, and these two must be in the same unit.
+        let room = last.saturating_sub(x) as usize;
+        if room == 0 {
+            return spots;
         }
+
+        frame.buffer_mut().set_stringn(x, y, &text, room, style);
+        x += display_width(&text).min(room) as u16;
 
         // The key and its label are drawn as two pieces and pressed as one word:
         // "o" and "open" are the same intention, and a one-character target is a

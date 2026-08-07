@@ -41,6 +41,17 @@ use super::{caret_window, display_width, elide_start, View};
 /// carries its own two in its bottom border. They leave the bar only when that
 /// pane really is drawing them: with no borders there is nowhere to put them, and
 /// a key advertised in neither place is a key nobody finds.
+/// What one hint takes on the bar: the key, a space, the label, and two more
+/// before the next one.
+///
+/// Cells, not characters. Every key and label is ASCII today, so the two agree --
+/// but this file measures the destination, the estimate and the progress bar in
+/// cells, and one place counting characters instead is the shape of every width
+/// bug this program has had.
+pub(crate) fn cost_of(hint: &crate::ui::Hint) -> usize {
+    display_width(hint.key) + display_width(hint.label) + 3
+}
+
 pub(crate) fn arranged(hints: &[crate::ui::Hint], elsewhere: bool) -> Vec<&crate::ui::Hint> {
     use crate::app::Scope;
 
@@ -113,11 +124,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     // last. It was `shown.last()`, which was quit only because the keymap
     // happened to end with it -- putting the global keys first silently stopped
     // reserving anything, and quit fell off a narrow terminal.
-    let quit_cost = shown
-        .iter()
-        .find(|hint| hint.essential)
-        .map(|hint| hint.key.chars().count() + hint.label.chars().count() + 3)
-        .unwrap_or(0);
+    let quit_cost = shown.iter().find(|hint| hint.essential).map(|hint| cost_of(hint)).unwrap_or(0);
 
     // Where each hint ended up, recorded as it is placed. The bar decides what
     // wraps and what is dropped while it draws, so this is the only moment those
@@ -128,7 +135,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
 
     for entry in shown.iter() {
         let (hint, label, available) = (&entry.key, entry.label, entry.available);
-        let cost = hint.chars().count() + label.chars().count() + 3;
+        let cost = cost_of(entry);
 
         if used + cost > width && lines.len() + 1 < for_hints {
             lines.push(Line::from(std::mem::replace(&mut row, vec![Span::raw(" ")])));
@@ -503,6 +510,24 @@ mod tests {
         }
 
         None
+    }
+
+    #[test]
+    fn a_hint_is_measured_in_cells_not_characters() {
+        // Every key and label is ASCII today, so the two agree and nothing on
+        // screen is wrong. They stop agreeing the moment one is not: a label of
+        // four CJK characters is eight cells wide, and a bar that budgeted four
+        // would run its last hint under the destination.
+        //
+        // The rest of this file measures in cells -- the path, the estimate, the
+        // progress bar -- and one place counting characters instead is the shape
+        // of every width bug this program has had.
+        let wide = Hint { key: "x", label: "日本語音声", available: true, scope: Scope::Global, essential: false, action: None };
+        let plain = Hint { key: "x", label: "abcde", available: true, scope: Scope::Global, essential: false, action: None };
+
+        assert_eq!(cost_of(&plain), 9, "an ASCII hint is its characters plus the spacing");
+        assert_eq!(cost_of(&wide), 14, "five wide characters are ten cells, not five");
+        assert_eq!(wide.label.chars().count(), 5, "and counting characters would have said nine");
     }
 
     #[test]
