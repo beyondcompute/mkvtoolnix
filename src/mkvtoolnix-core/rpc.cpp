@@ -22,6 +22,7 @@
 #include "common/kax_info.h"
 #include "common/qt.h"
 #include "common/version.h"
+#include "mkvtoolnix-core/chapters.h"
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/drop_rules.h"
@@ -1034,6 +1035,66 @@ Server::dispatch(QString const &method,
     m_session.undo.record(Q("appending"), before, *m_session.config, params[Q("continues")].toBool());
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
+  }
+
+  if (method == Q("merge.chaptersOf")) {
+    // Identification says how many chapters a file has, which is all the merge
+    // side ever needed: mkvmerge either copies them or does not. Editing them
+    // needs the chapters themselves, and the only way to have them is to open
+    // the file -- so this does what mkvextract does, with the same writer.
+    auto id = params[Q("file")].toString();
+    if (id.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.chaptersOf needs a file"));
+
+    auto file = m_session.file(id);
+    if (!file)
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));
+
+    QString error;
+    auto chapters = readChapters(file->m_fileName, error);
+
+    if (!chapters)
+      return DispatchResult::error(RpcError::IdentifyFailed, error);
+
+    // Every chapter, flattened but not filtered, with what each one is beside
+    // it. A flat list cannot hold nesting, a second edition, a hidden chapter or
+    // a second name -- so these say which of those a chapter has, and a
+    // front-end can present all of them as editable and record what saving would
+    // cost. mkvextract's own writer drops them instead: measured on a nested
+    // file, one chapter out of three.
+    //
+    // Facts, not sentences. What to *say* about a nested chapter belongs to
+    // whoever is saying it.
+    QJsonArray listed;
+    for (auto const &chapter : chapters->chapters) {
+      QJsonObject object;
+      object[Q("at")]      = chapter.at;
+      object[Q("name")]    = chapter.name;
+      object[Q("edition")] = static_cast<int>(chapter.edition);
+
+      // Left out when they say nothing, which keeps the common chapter -- one
+      // name, top level, visible -- a three-field object rather than a form with
+      // most of it empty.
+      if (!chapter.nestedUnder.isEmpty())
+        object[Q("nestedUnder")] = chapter.nestedUnder;
+      if (chapter.hidden)
+        object[Q("hidden")] = true;
+      if (chapter.disabled)
+        object[Q("disabled")] = true;
+
+      if (!chapter.alsoCalled.isEmpty()) {
+        QJsonArray names;
+        for (auto const &named : chapter.alsoCalled)
+          names << QJsonObject{ { Q("language"), named.language }, { Q("name"), named.name } };
+        object[Q("alsoCalled")] = names;
+      }
+
+      listed << object;
+    }
+
+    result[Q("chapters")] = listed;
+    result[Q("editions")] = static_cast<int>(chapters->editions);
+    return DispatchResult::ok(result);
   }
 
   if (method == Q("merge.unappendFiles")) {

@@ -96,6 +96,7 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.addFiles {paths}` | identifies and adds; returns the state |
 | `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
+| `merge.chaptersOf {file}` | the chapters inside a source file, flattened |
 | `merge.removeFiles {files, continues?}` | |
 | `merge.moveFiles {files, direction, continues?}` | |
 | `merge.moveTracks {tracks, direction, continues?}` | one position per call |
@@ -133,6 +134,33 @@ Appending changes what is selected and un-appending does not. An appended track
 takes the `copy` of the track it joins — mkvmerge concatenates the two, so a track
 that disagreed with the one it continues would be half in the output — and a track
 with no counterpart in the target is appended to the last one and excluded.
+
+**`merge.chaptersOf` is the one read that opens a file.** Everything else answers
+from the configuration; a chapters row reports a count and nothing more, because
+a count is all muxing needs — mkvmerge either copies them or does not. Editing
+them needs the chapters, so this does what `mkvextract chapters` does, on the file
+a `file` id names.
+
+Each answers `{at, name, edition}`, plus `nestedUnder`, `hidden`, `disabled` and
+`alsoCalled` where they say something. `at` is spelled as the simple chapter
+format spells it — `00:00:00.000` — so what a front-end writes into a file is what
+mkvmerge's own writer would have written, including the truncation to
+milliseconds.
+
+**Flattened, not filtered**, and that is the difference from `mkvextract`.
+`write_simple` skips a hidden or disabled chapter and never descends into a nested
+one: on a file with a nested chapter and a hidden one it answers one of three, and
+says nothing about the other two. Right for extracting, wrong for offering to
+edit. This answers all of them in timestamp order and says what each one is, so a
+flat list can hold every chapter and a front-end can say what flattening cost —
+the nesting, the second edition, the names in other languages.
+
+Writing them back needs nothing new: mkvmerge reads seven chapter formats, so an
+edited file is handed over through the `chapters` global as `--chapters <path>`.
+Note that its own simple *parser* accepts nothing but `CHAPTERxx=` and
+`CHAPTERxxNAME=` lines — a file with a comment in it is not even recognised as
+simple — so anything a front-end writes for a person to read has to come back out
+before the path is handed over.
 
 ### Properties
 

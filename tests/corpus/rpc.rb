@@ -1652,6 +1652,78 @@ scenario "closing a file can be taken back, and it comes back as itself" do |c, 
   expect(c.result("merge.state")["tracks"].find { |t| t["id"] == its_track["id"] }["copy"], "the flag did not take")
 end
 
+scenario "a file's chapters can be read out, flattened but not filtered" do |c, tmp_dir|
+  # Identification reports how many chapters a file has and nothing else, so
+  # editing them needed a way to have them. This is that: what mkvextract does,
+  # with one deliberate difference.
+  #
+  # mtx::chapters::write_simple -- mkvextract's own writer -- skips a chapter that
+  # is hidden or disabled and never descends into a nested one. On the file below
+  # it answers one chapter out of three, with nothing said about the other two.
+  # That is right for extracting and wrong for offering to edit: a flat format
+  # cannot hold the structure, but it can hold every chapter, and a front-end can
+  # say what flattening cost.
+  xml = File.join(tmp_dir, "rich.xml")
+  File.write(xml, <<~XML)
+    <?xml version="1.0"?>
+    <Chapters><EditionEntry>
+      <ChapterAtom><ChapterTimeStart>00:00:00.000</ChapterTimeStart>
+        <ChapterDisplay><ChapterString>Part one</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
+        <ChapterDisplay><ChapterString>Teil eins</ChapterString><ChapterLanguage>ger</ChapterLanguage></ChapterDisplay>
+        <ChapterAtom><ChapterTimeStart>00:00:00.100</ChapterTimeStart>
+          <ChapterDisplay><ChapterString>A scene inside it</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
+        </ChapterAtom>
+      </ChapterAtom>
+      <ChapterAtom><ChapterTimeStart>00:00:00.500</ChapterTimeStart>
+        <ChapterFlagHidden>1</ChapterFlagHidden>
+        <ChapterDisplay><ChapterString>Hidden</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
+      </ChapterAtom>
+    </EditionEntry></Chapters>
+  XML
+
+  rich  = bare_mkv(tmp_dir, "Rich.mkv", 1, [ "--chapters", xml ])
+  plain = bare_mkv(tmp_dir, "Plain.mkv", 1)
+
+  state = c.result("merge.addFiles", "paths" => [ rich, plain ])
+  ids   = state["files"].to_h { |f| [ File.basename(f["fileName"]), f["id"] ] }
+
+  answer   = c.result("merge.chaptersOf", "file" => ids["Rich.mkv"])
+  chapters = answer["chapters"]
+
+  expect(chapters.size == 3, "expected all three chapters, got #{chapters.size}: #{chapters.inspect}")
+  expect(answer["editions"] == 1, "expected one edition, got #{answer['editions'].inspect}")
+
+  # In timestamp order, because a flat list is read as a sequence and a nested
+  # chapter starts between its parent and the next one.
+  expect(chapters.map { |ch| ch["at"] } == [ "00:00:00.000", "00:00:00.100", "00:00:00.500" ],
+         "not in timestamp order: #{chapters.map { |ch| ch['at'] }.inspect}")
+
+  # And each says what it is, so a front-end can write that beside the line
+  # rather than guessing or saying nothing.
+  expect(chapters[1]["nestedUnder"] == "Part one",
+         "the nested chapter does not name its parent: #{chapters[1].inspect}")
+  expect(chapters[2]["hidden"] == true, "the hidden chapter does not say so: #{chapters[2].inspect}")
+  expect(chapters[0]["alsoCalled"] == [ { "language" => "de", "name" => "Teil eins" } ],
+         "the second name is missing: #{chapters[0].inspect}")
+
+  # Nothing said where there is nothing to say: the common chapter is three
+  # fields rather than a form with most of it empty.
+  expect(!chapters[1].key?("hidden"), "a visible chapter should not carry the flag: #{chapters[1].inspect}")
+  expect(!chapters[0].key?("nestedUnder"), "a top-level chapter should name no parent")
+
+  # The timestamp is spelled as the simple format spells it, so what a front-end
+  # writes is what mkvmerge's own writer would have written.
+  expect(chapters[0]["at"] =~ /\A\d{2}:\d{2}:\d{2}\.\d{3}\z/, "unexpected timestamp: #{chapters[0]['at'].inspect}")
+
+  # A file with none is an answer rather than a failure -- and it is where
+  # writing a new set of chapters starts.
+  none = c.result("merge.chaptersOf", "file" => ids["Plain.mkv"])
+  expect(none["chapters"] == [], "a file with no chapters should answer with none: #{none.inspect}")
+
+  reply = c.call("merge.chaptersOf", "file" => "f999")
+  expect(reply["error"] && (reply["error"]["code"] == -32001), "expected UnknownObject, got #{reply['error'].inspect}")
+end
+
 scenario "every property that can be written can be read back" do |c, tmp_dir|
   # These two drifted apart without anyone noticing: merge.setTrack wrote sixteen
   # properties and merge.state described five of them. The other eleven were
