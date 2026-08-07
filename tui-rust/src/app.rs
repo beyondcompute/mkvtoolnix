@@ -2071,16 +2071,23 @@ impl App {
                 _ => Effect::Nothing,
             },
 
-            // Every property this row can carry. Dark where the schema has
-            // nothing for it -- an attachment, a tags row -- because a file with
-            // no lines in it is a worse answer than a key that does not offer.
+            // Every property this row can carry -- on a row whose properties are
+            // what "edit" means there. A stream is such a row.
             //
-            // A chapters row is not one of those: characterSet, delay and
-            // stretchBy apply to it, so `x` there edits those three. What it
-            // cannot yet edit is the chapters *themselves*, which live in a file
-            // the core has no method to read. See todo.txt.
+            // Chapters and tags are not, and this is the one place that decision
+            // shows. The schema does have three properties for a chapters row --
+            // characterSet, delay, stretchBy -- so an earlier version offered it,
+            // and pressing `x` there opened three empty fields. Which reads as
+            // broken: on a chapters row the thing you mean by "edit" is the
+            // chapters, and those live inside the source file, reported as a
+            // count and nothing more. Until the core can read them out, offering
+            // the wrapper instead of the content is worse than not offering.
+            //
+            // An attachment has neither, and is dark for the simpler reason.
             Action::EditRow => match self.current_track() {
-                Some(track) if self.schema.iter().any(|property| property.applies_to(&track.kind)) => {
+                Some(track)
+                    if track.is_stream() && self.schema.iter().any(|property| property.applies_to(&track.kind)) =>
+                {
                     Effect::Ask(Request::Externalise(Target::Row(track.id.clone())))
                 }
                 _ => Effect::Nothing,
@@ -4943,14 +4950,15 @@ mod tests {
             "a stream row was not offered"
         );
 
-        // Chapters carry characterSet, delay and stretchBy, so the key is live
-        // there too -- and edits those, not the chapter list, which lives in a
-        // file the core cannot yet read.
+        // Not a chapters row, even though the schema has three properties for one.
+        // Pressing `x` there opened characterSet, delay and stretchBy -- three
+        // empty fields -- and what somebody means by editing a chapters row is
+        // the chapters. Offering the wrapper instead of the content reads as
+        // broken, so it is dark until the core can read the content out.
         app.tracks.move_to(1, 3, 6);
-        assert!(app.is_available(Action::EditRow), "a chapters row has properties and was not offered");
+        assert!(!app.is_available(Action::EditRow), "a chapters row offered its wrapper instead of its chapters");
 
-        // An attachment carries none of them. A file with no lines in it is a
-        // worse answer than a key that does not offer.
+        // An attachment has neither, and is dark for the simpler reason.
         app.tracks.move_to(2, 3, 6);
         assert!(!app.is_available(Action::EditRow), "an attachment was offered properties it cannot have");
     }
