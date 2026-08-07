@@ -145,7 +145,8 @@ that describes the whole thing:
 | the source's statistics tags | cleared by name, per stream |
 | the track's language and name | **kept** — the new track stands in for the old |
 | attachments, other tracks | never came: only the one stream is mapped |
-| ffmpeg's own `ENCODER` tags | left; they describe the file in hand |
+| ffmpeg's file-level `ENCODER` stamp | refused with `-fflags +bitexact` |
+| ffmpeg's `ENCODER` on the track | **kept** — it says what made the track |
 
 Chapters were the one that did damage rather than clutter. The produced file goes
 into the mux *beside* the source it came from, so mkvmerge saw two chapter sets
@@ -156,10 +157,25 @@ stream's language and name with it — verified against ffmpeg 8.1, which return
 `und` and no name — and those are the two things that must survive, because the
 whole point is a track that can replace the one it was made from.
 
-The `ENCODER` tags are ffmpeg's own statements about the file it just wrote, not
-anything carried over, and the only way to stop them is `-fflags +bitexact`, which
-also strips the version from the writing application. Provenance lost to remove an
-honest tag.
+The `ENCODER` stamps are ffmpeg's own statements rather than anything carried over,
+and they were left alone at first for that reason. Counting the rows changed the
+answer: the produced file arrived with three — the track, a tags row and a
+global-tags row — where a file mkvmerge writes has one row per track and no tags
+rows at all, because it folds its statistics into a track's properties. The
+file-level one is also a claim about the eventual *film*: "written by Lavf62",
+which mkvmerge carries into the mux.
+
+Only that one goes. There is no way to clear it by name — the muxer writes it after
+all metadata handling, and `-metadata:g encoder=` does nothing — so it takes
+`-fflags +bitexact`, whose other effect is a bare "Lavf" as the writing
+application. That costs no provenance in practice, because the tag on the *track*
+says `Lavc62.28.102 libopus` and is kept.
+
+One tags row remains on the produced track and cannot be removed: the matroska
+muxer writes the new track's `DURATION` whatever it is told, `-metadata:s:0
+DURATION=` included — it fills its own value back in. It is true of the track in
+hand, which is the line this draws: what came from somewhere else goes, what this
+file has to say stays.
 
 A track's delay survives: an audio track starting a second after its file's video
 comes out starting a second in, give or take the encoder's frame granularity —

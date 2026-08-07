@@ -341,13 +341,31 @@ impl Job {
             // which returns `und` and no name -- and those are exactly what should
             // survive: the new track stands in for the old one.
             //
-            // What still comes out is ffmpeg's own `ENCODER` stamp, global and
-            // per-track. That is a true statement about the file in hand rather
-            // than anything carried over, and the only way to stop it is
-            // `-fflags +bitexact`, which also strips the version from the writing
-            // application -- provenance lost to remove one honest tag.
             "-map_metadata:g".to_owned(),
             "-1".to_owned(),
+            // And not ffmpeg's own `ENCODER` stamp either, which it writes on the
+            // file and on the track after all metadata handling -- so clearing it
+            // by name does nothing and this flag is the only way to stop it.
+            //
+            // Left alone at first, on the grounds that it is true about the file
+            // in hand rather than carried over. Then the rows were counted: the
+            // produced file arrived with three, the track and two tag rows, where
+            // a file mkvmerge writes has one row per track and no tags rows at
+            // all -- it folds its statistics into a track's properties. The
+            // file-level one is also a claim about the eventual *film*, "written
+            // by Lavf62", which mkvmerge carries into the mux.
+            //
+            // Only the file-level stamp goes. The one on the track says which
+            // encoder made it, which is worth keeping and is the reason this
+            // costs no provenance: the writing application becomes a bare "Lavf",
+            // and "Lavc62.28.102 libopus" is still written beside the track.
+            //
+            // The track keeps one tag row regardless -- the muxer writes its
+            // DURATION and no flag stops it, `-metadata:s:0 DURATION=` included
+            // (tried; the muxer fills its own value back in). It is a true
+            // statement about the new track, so it stays.
+            "-fflags".to_owned(),
+            "+bitexact".to_owned(),
         ];
 
         match &self.codec {

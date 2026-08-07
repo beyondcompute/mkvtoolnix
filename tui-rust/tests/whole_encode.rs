@@ -34,17 +34,34 @@ fn scratch(name: &str) -> std::path::PathBuf {
 }
 
 /// A file with two audio tracks, so that "the right one was replaced" is a
-/// question with a wrong answer available.
+/// question with a wrong answer available -- and with chapters, so that "only
+/// the track came back" is one too.
+///
+/// The chapters are what ffmpeg's defaults hand to anything reading the file:
+/// a re-encode of one audio track used to produce a file carrying the whole
+/// list, which then went into the mux beside the original that still had it.
 fn a_file(at: &std::path::Path) -> Option<std::path::PathBuf> {
     let path = at.join("source.mka");
+
+    let chapters = at.join("chapters.txt");
+    std::fs::write(
+        &chapters,
+        ";FFMETADATA1\n\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Opening\n\n\
+         [CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=Middle\n",
+    )
+    .ok()?;
 
     let made = std::process::Command::new("ffmpeg")
         .args([
             "-y", "-hide_banner", "-loglevel", "error",
             "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
             "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+        ])
+        .arg("-i").arg(&chapters)
+        .args([
             "-t", "2",
             "-map", "0:a", "-map", "1:a",
+            "-map_metadata", "2",
             "-c:a", "flac",
             "-metadata:s:a:0", "language=eng",
             "-metadata:s:a:1", "language=jpn",
@@ -187,6 +204,8 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     harness.onto_audio(0);
 
     let before = harness.app.state.tracks.len();
+    let chapters_before = harness.app.state.tracks.iter().filter(|track| track.kind == "chapters").count();
+    assert_eq!(chapters_before, 1, "the fixture should be a film with chapters");
 
     harness.act(Action::Encode);
     assert!(harness.app.encoding().is_some(), "the box did not open: {:?}", harness.app.message);
@@ -228,6 +247,40 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
         harness.position(&original) + 1,
         "the new track is not beside the one it replaces"
     );
+
+    // And what came back is a track, not the film. ffmpeg copies chapters from
+    // the input by default, so the produced file arrived with the whole list --
+    // and since it joins the configuration *beside* the source, which still has
+    // it, mkvmerge concatenates the two and writes both: four chapters out of a
+    // two-chapter film.
+    //
+    // Counted in the configuration rather than in the file, because that is
+    // where it does the damage and where a person would see it.
+    let chapters_after = harness.app.state.tracks.iter().filter(|track| track.kind == "chapters").count();
+    assert_eq!(chapters_after, chapters_before, "the encode brought the film's chapters back with the track");
+
+    // One row, and it is the track. A second row from the produced file is
+    // something that came with it that should not have.
+    // Two rows, and what the second one is matters. The produced file used to
+    // arrive with three: the track, a tags row and a *global*-tags row holding
+    // ffmpeg's file-level `ENCODER` stamp -- a claim about the eventual film,
+    // which mkvmerge would have carried into the mux.
+    //
+    // What is left is the track and one tags row, which the matroska muxer
+    // writes whatever it is told: the new track's DURATION, with the encoder
+    // that made it. Both are true of the file in hand, which is the line -- what
+    // came from somewhere else goes, what this file has to say stays.
+    let kinds: Vec<&str> = harness.app.state.tracks.iter().map(|track| track.kind.as_str()).collect();
+
+    assert_eq!(harness.app.state.tracks.len(), before + 2, "the encode brought more than a track: {kinds:?}");
+    assert_eq!(
+        kinds.iter().filter(|kind| **kind == "global-tags").count(),
+        1,
+        "the produced file brought a global-tags row of its own: {kinds:?}"
+    );
+
+    let streams = kinds.iter().filter(|kind| **kind == "audio").count();
+    assert_eq!(streams, 3, "the encode added something other than one audio track: {kinds:?}");
 
     // Two undos put the ticks back where they were.
     //

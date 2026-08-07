@@ -387,10 +387,12 @@ UNDECIDED
     refused now (see doc/frontend-decoupling/transcoding.md for the table and the
     experiments behind it). Two remainders, neither worth a change on its own:
 
-    ffmpeg stamps its own `ENCODER` tag on the file and on the track, so a
-    produced file shows a global-tags row it did not have to. Removing it needs
-    `-fflags +bitexact`, which also drops the version from the writing
-    application -- an honest tag traded for lost provenance.
+    The produced file keeps one tags row: the matroska muxer writes the new
+    track's DURATION whatever it is told (`-metadata:s:0 DURATION=` included --
+    it fills its own value back in), and the encoder that made it rides along in
+    the same tag. Both are true of the file in hand. The file-level ENCODER stamp
+    is gone, which needed `-fflags +bitexact`; the writing application is a bare
+    "Lavf" as a result.
 
     A track's delay survives normally -- 1.000s in, 1.001s out, the residue being
     the encoder's frame grid -- but not from a file whose *only* track starts
