@@ -319,8 +319,26 @@ fn language_key(client: &mut Client, encoder: &mut Option<Client>, application: 
         // "down, fi, down, ja" a sentence rather than four keystrokes and two
         // confirmations.
         KeyCode::Up | KeyCode::Down if typing && key.modifiers.contains(KeyModifiers::SHIFT) => false,
-        KeyCode::Up | KeyCode::Down if typing => {
-            application.step_match(key.code == KeyCode::Down);
+
+        // Up walks into the list, which is drawn above the cell with the best
+        // match nearest it. Up used to walk *back* through the list and so did
+        // nothing at all, because the list opens on its first entry and there is
+        // nothing before it.
+        KeyCode::Up if typing => {
+            application.step_match(true);
+            true
+        }
+
+        // Down comes back towards the cell, and steps out of it at the bottom:
+        // the entry next to the cell is the last thing to step to, so the thing
+        // after it is the next track's language. That is what makes
+        // "down, fi, down, ja" a sentence rather than four keystrokes and two
+        // confirmations -- and leaving the cell is what stores the choice.
+        KeyCode::Down if typing => {
+            if let Some(request) = application.down_in_matches() {
+                apply(client, encoder, application, request, reordering);
+            }
+
             true
         }
 

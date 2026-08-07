@@ -2557,14 +2557,46 @@ impl App {
         accepted
     }
 
-    pub fn step_match(&mut self, down: bool) -> bool {
+    /// Walks the match list. `deeper` is away from the cell -- up the screen,
+    /// since the list is drawn above what it is answering.
+    pub fn step_match(&mut self, deeper: bool) -> bool {
         match &mut self.mode {
             Mode::Choosing(field) => {
-                field.step(down);
+                field.step(deeper);
                 true
             }
             _ => false,
         }
+    }
+
+    /// Whether the highlighted match is the one next to the cell.
+    fn at_the_nearest_match(&self) -> bool {
+        self.typing().is_none_or(|field| field.at() == 0)
+    }
+
+    /// What down does while the language list is open.
+    ///
+    /// The list is drawn above the cell with the best match against it, so down
+    /// comes back towards the cell -- and steps out of it at the bottom, because
+    /// the entry beside the cell is the last thing there is to step to and the
+    /// next thing down is the next track's language.
+    ///
+    /// Leaving stores what was chosen, which is what makes "down, fi, down, ja" a
+    /// sentence rather than four keystrokes and two confirmations.
+    ///
+    /// Here rather than in the key handler so that it can be tested: the handler
+    /// is in the binary because opening the field needs the core, and everything
+    /// that does not need the core should not be in there with it.
+    pub fn down_in_matches(&mut self) -> Option<Request> {
+        if !self.at_the_nearest_match() {
+            self.step_match(false);
+            return None;
+        }
+
+        let stored = self.commit_typing();
+        self.act(Action::MoveCursor(Direction::Down));
+
+        stored
     }
 
     /// Abandons the field, changing nothing.
@@ -3933,6 +3965,48 @@ mod tests {
         app.set_viewport(ROWS, 3, 10, 10);
 
         assert_eq!((app.tracks.cursor(), app.tracks.offset()), before, "the same state scrolled the list");
+    }
+
+    #[test]
+    fn down_walks_back_to_the_cell_and_then_out_of_it() {
+        // The list is drawn above the cell, so up goes into it and down comes
+        // back. At the bottom -- the match against the cell -- there is nothing
+        // nearer to step to, so down leaves for the next track's language, storing
+        // what was chosen on the way out.
+        //
+        // Up used to do nothing at all: it walked *back* through a list that opens
+        // on its first entry.
+        let mut app = app_with(1, &["audio", "audio"]);
+        app.set_editable_columns(vec![crate::layout::Column::Language]);
+        app.set_viewport(6, 4, 4, 0);
+
+        let matches: Vec<crate::model::Language> = ["fin", "fij", "fil"]
+            .iter()
+            .map(|tag| crate::model::Language { tag: (*tag).to_owned(), name: (*tag).to_owned(), common: false })
+            .collect();
+
+        assert!(app.type_into_cell("fi".to_owned(), matches), "the field did not open");
+        assert_eq!(app.typing().map(|field| field.at()), Some(0), "it opens on the match beside the cell");
+
+        // Up, into the list.
+        app.step_match(true);
+        app.step_match(true);
+        assert_eq!(app.typing().map(|field| field.at()), Some(2));
+
+        // Down, back towards it, twice -- and the cell is still open both times.
+        let at_the_start = app.tracks.cursor();
+        assert_eq!(app.down_in_matches(), None, "stepping back is not a commit");
+        assert_eq!(app.down_in_matches(), None);
+        assert_eq!(app.typing().map(|field| field.at()), Some(0), "it should be back at the nearest match");
+        assert_eq!(app.tracks.cursor(), at_the_start, "walking the list moved the table");
+
+        // And once more: out of the cell, onto the next track, with the choice
+        // stored on the way.
+        let leaving = app.down_in_matches();
+
+        assert!(matches!(leaving, Some(Request::SetTrack { .. })), "leaving did not store the choice: {leaving:?}");
+        assert!(app.typing().is_none(), "the field is still open");
+        assert_eq!(app.tracks.cursor(), at_the_start + 1, "it did not move to the next track");
     }
 
     #[test]

@@ -933,6 +933,43 @@ mod tests {
     }
 
     #[test]
+    fn the_match_list_stands_above_the_cell_with_the_best_one_against_it() {
+        // Above, and reading upwards: the answer nearest the question. Up walks
+        // into the list from the cell and down comes back out of it, so the entry
+        // the arrows reach first is the one they should reach first.
+        let state = sample_state();
+        let matches: Vec<crate::model::Language> = ["fin Finnish", "fij Fijian", "fil Filipino", "fra French"]
+            .iter()
+            .map(|entry| {
+                let (tag, name) = entry.split_once(' ').expect("a tag and a name");
+                crate::model::Language { tag: tag.to_owned(), name: name.to_owned(), common: false }
+            })
+            .collect();
+
+        let mut typing = crate::app::Typing::default();
+        assert!(typing.accept("fi".to_owned(), matches));
+
+        let layout = Layout::default();
+        let cursor = row_of(&state, 2, &layout);
+        let text = characters(&render_typing(&state, &layout, 110, 22, cursor, &typing));
+
+        let at = |needle: &str| text.iter().position(|line| line.contains(needle)).unwrap_or_else(|| panic!("no {needle}"));
+
+        // The cell being typed into, and the list over it.
+        let cell = at("fi\u{258f}");
+        let (first, last) = (at("Finnish"), at("French"));
+
+        assert!(first < cell, "the list is not above the cell: {first} against {cell}");
+        assert_eq!(first, cell - 1, "the best match is not the one against the cell");
+        assert!(last < first, "the list does not read upwards: French at {last}, Finnish at {first}");
+
+        // Contiguous, and in order away from the cell.
+        assert_eq!(at("Fijian"), first - 1);
+        assert_eq!(at("Filipino"), first - 2);
+        assert_eq!(last, first - 3);
+    }
+
+    #[test]
     fn every_tags_arrangement_draws_the_chosen_language_match() {
         let state = sample_state();
         let matches: Vec<crate::model::Language> = (0..10)
@@ -3082,24 +3119,31 @@ mod tests {
     }
 
     #[test]
-    fn the_match_list_is_drawn_wherever_the_cursor_is() {
-        // It was pinned below the row, so on the last row of the table it had
-        // nowhere to go and simply was not drawn.
+    fn the_match_list_is_drawn_above_the_cell_it_answers() {
+        // Above by preference, whatever is under the row. The arrows are why:
+        // up walks into the list, down leaves the cell for the next track's
+        // language, and a list that appeared below on some rows would swap those
+        // two exactly where the eye had stopped expecting it.
         //
-        // Asserted against the geometry rather than a frame: whether the last
-        // row of a *list* is also the last row of its *pane* depends on how many
+        // It used to be pinned below, which left it undrawn on the last row of
+        // the table; then it took the roomier side, which is this.
+        //
+        // Asserted against the geometry rather than a frame: whether the last row
+        // of a *list* is also the last row of its *pane* depends on how many
         // tracks the fixture has, so a frame test proves it only by accident.
         use crate::ui::tracks::hint_placement;
 
-        // Room under it: below, all of it.
-        assert_eq!(hint_placement(10, 3, 6), (6, true));
+        // Room both ways: above anyway.
+        assert_eq!(hint_placement(10, 8, 6), (6, false));
+        assert_eq!(hint_placement(10, 3, 6), (3, false), "as much of it as fits above");
 
-        // The bug: nothing under it at all.
-        assert_eq!(hint_placement(0, 8, 6), (6, false), "with no room below, the list goes above");
+        // Nothing under it at all, which is what pinning it below could not
+        // survive.
+        assert_eq!(hint_placement(0, 8, 6), (6, false));
 
-        // Tight on both sides: the roomier one, cut to fit.
-        assert_eq!(hint_placement(1, 4, 6), (4, false));
-        assert_eq!(hint_placement(4, 1, 6), (4, true));
+        // Nothing over it -- a bare header, on the first row -- so below is the
+        // only place left.
+        assert_eq!(hint_placement(4, 0, 6), (4, true));
 
         // Nowhere at all, rather than drawing over the frame.
         assert_eq!(hint_placement(0, 0, 6).0, 0);

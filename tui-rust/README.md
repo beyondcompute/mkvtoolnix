@@ -197,6 +197,12 @@ now.
 Dragging moves the window; the cursor follows only as far as it must to stay on
 screen. Everywhere else the cursor leads and the window catches up.
 
+**The language list opens above the cell**, with the best match against it and the
+rest reading upwards. Up walks into the list; down comes back, and at the bottom
+steps out of the cell onto the next track's language — storing what was chosen on
+the way, so "down, fi, down, ja" is a sentence. It only opens below on a row with
+nothing over it, which needs a bare header and the first track.
+
 **The hints are buttons.** Pressing one does what the key does and nothing else —
 no cursor moved, no pane focused, because pressing `o open` is pressing `o`. A dim
 hint is not a target. Nor are the pairs: "arrows move" stands for two keys, and a

@@ -504,7 +504,16 @@ fn place(shown: &[(Column, u16)], short: &[bool], text: &impl Fn(usize, &[bool])
 /// vanishes there is one you cannot trust to be there. When neither side fits
 /// the whole list, the roomier one wins and the rest is cut.
 pub(crate) fn hint_placement(below: usize, above: usize, wanted: usize) -> (usize, bool) {
-    let downwards = below >= wanted || below >= above;
+    // Above by preference, and below only when there is nothing above -- which is
+    // the header's doing on every row but one: the captions sit between the
+    // border and the first track, so even the top row has a line over it unless
+    // the header is bare.
+    //
+    // It used to take the roomier side. Above is where the arrows want it: up
+    // walks into the list and down leaves the cell for the next track's language,
+    // so "down, fi, down, ja" is a sentence. A list that sometimes appears under
+    // the cell would reverse that on the rows where it did.
+    let downwards = above == 0;
 
     (wanted.min(if downwards { below } else { above }), downwards)
 }
@@ -555,7 +564,10 @@ pub(super) fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u1
     let from = match_window(field.at(), field.matches().len(), rows);
     for (index, entry) in field.matches().iter().enumerate().skip(from).take(rows) {
         let offset = index - from;
-        let y = if downwards { row + 1 + offset as u16 } else { row - (rows - offset) as u16 };
+        // The best match is next to the cell either way, and the rest read away
+        // from it: downwards that is the ordinary order, upwards it is reversed.
+        // What the eye wants is the answer nearest the thing being answered.
+        let y = if downwards { row + 1 + offset as u16 } else { row - 1 - offset as u16 };
         let chosen = index == field.at();
 
         // What enter would take wears the colour of the cell being typed into,
