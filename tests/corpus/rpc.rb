@@ -1652,6 +1652,46 @@ scenario "closing a file can be taken back, and it comes back as itself" do |c, 
   expect(c.result("merge.state")["tracks"].find { |t| t["id"] == its_track["id"] }["copy"], "the flag did not take")
 end
 
+scenario "a column of different values is one thing to take back" do |c, tmp_dir|
+  # merge.setTrack writes one set of values across many tracks, so many tracks
+  # with many *different* values -- a column edited somewhere else and handed
+  # back -- is one call each. Undoing those one at a time is not undoing what the
+  # caller did, and `continues` is how the caller says where the gesture ended.
+  source = bare_mkv(tmp_dir, "Three.mkv", 1, [ "--language", "0:und" ])
+
+  state = c.result("merge.addFiles", "paths" => [ source, bare_mkv(tmp_dir, "Four.mkv", 1) ])
+  tracks = state["tracks"].select { |t| t["type"] == "audio" }.map { |t| t["id"] }
+  expect(tracks.size == 2, "expected two audio tracks, got #{tracks.size}")
+
+  was = c.result("merge.state")["undo"]["label"]
+
+  # The shape a front-end sends: the first names the gesture, the rest join it.
+  c.result("merge.setTrack", "tracks" => [ tracks[0] ], "props" => { "name" => "First" })
+  c.result("merge.setTrack", "tracks" => [ tracks[1] ], "props" => { "name" => "Second" }, "continues" => true)
+
+  named = c.result("merge.state")
+  expect(named["tracks"].find { |t| t["id"] == tracks[0] }["name"] == "First", "the first name did not take")
+  expect(named["tracks"].find { |t| t["id"] == tracks[1] }["name"] == "Second", "the second name did not take")
+
+  # One press, and both are gone.
+  after = c.result("merge.undo")
+  expect(after["tracks"].find { |t| t["id"] == tracks[0] }["name"] == "", "the first name survived one undo")
+  expect(after["tracks"].find { |t| t["id"] == tracks[1] }["name"] == "", "the second name survived one undo")
+  expect(after["undo"]["label"] == was.to_s, "more than one step was recorded: #{after['undo'].inspect}")
+
+  # And redo puts the whole gesture back, not half of it.
+  again = c.result("merge.redo")
+  expect(again["tracks"].find { |t| t["id"] == tracks[0] }["name"] == "First", "redo lost the first")
+  expect(again["tracks"].find { |t| t["id"] == tracks[1] }["name"] == "Second", "redo lost the second")
+
+  # Without it they stay separate, which is what every keystroke wants.
+  c.result("merge.setTrack", "tracks" => [ tracks[0] ], "props" => { "name" => "A" })
+  c.result("merge.setTrack", "tracks" => [ tracks[1] ], "props" => { "name" => "B" })
+  c.result("merge.undo")
+  back = c.result("merge.state")
+  expect(back["tracks"].find { |t| t["id"] == tracks[0] }["name"] == "A", "one undo took back two separate edits")
+end
+
 scenario "un-appending moves the file rather than reading it again" do |c, tmp_dir|
   # There is no un-append in the Qt GUI: appending is decided when a file is added
   # and its drag-and-drop refuses to change it. So a front-end that wanted one had

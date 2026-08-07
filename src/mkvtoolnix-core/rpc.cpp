@@ -1317,7 +1317,14 @@ Server::dispatch(QString const &method,
     // After the refusal, so a request that changed nothing leaves no step. The
     // stack drops a no-op edit of its own accord, but a refused request never
     // reaches it at all.
-    m_session.undo.record(Q("edit"), before, *m_session.config);
+    //
+    // `continues` for the same reason a drag has it, and for a case the others
+    // cannot cover: one call sets one value across many tracks, so twenty tracks
+    // with twenty *different* values is twenty calls, and undoing them one at a
+    // time is not undoing what the caller did. Which run of calls is one gesture
+    // is the caller's to know -- editing a whole column somewhere else and
+    // handing back the result is one, twenty keystrokes are twenty.
+    m_session.undo.record(Q("edit"), before, *m_session.config, params[Q("continues")].toBool());
 
     // Reported per track, and as what was applied rather than what was asked.
     QJsonArray applied, skipped;

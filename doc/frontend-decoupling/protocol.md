@@ -139,7 +139,7 @@ with no counterpart in the target is appended to the last one and excluded.
 | method | answers |
 |---|---|
 | `merge.setCopy {track?, tracks?, copy}` | `applied` — the *effective* value |
-| `merge.setTrack {tracks, props}` | `{applied, skipped, state}` |
+| `merge.setTrack {tracks, props, continues?}` | `{applied, skipped, state}` |
 | `merge.set {key, value}` | one global; answers with the stored value |
 | `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
 | `merge.globalSchema` | the globals, their kinds, and their current values |
@@ -162,6 +162,11 @@ and naming it anything else is a label.
 `setCopy` takes one track or a list of them — one of the two, not both. The list
 exists so that a front-end's "keep or drop every tags row" arrives as one call
 and is therefore one thing to undo, rather than twenty-five.
+
+`setTrack` sets *one* set of values across many tracks, so many tracks with many
+different values is one call each — a column edited somewhere else and handed
+back, for instance. `continues` folds that run into one undo step, the same flag
+and the same reason as a drag: only the caller knows where the gesture ends.
 
 Three disciplines hold across all of these, and a front-end that assumes
 otherwise displays a configuration that does not exist:
