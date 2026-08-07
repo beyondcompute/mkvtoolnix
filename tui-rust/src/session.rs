@@ -229,20 +229,17 @@ pub fn apply(
         // identified again -- adding it while it is still appended would be adding
         // the same file twice, which the core would let happen.
         Request::Detach { file, path } => client.ask(wire::RemoveFiles { files: vec![file] }).and_then(|_| {
-            // What happened, and the one thing it costs. "its ticks are the ones
-            // identification gives" was true and unreadable: it named the
-            // mechanism rather than the consequence, and left "which ticks?" as
-            // the question. The consequence, measured on a file with a track
-            // unticked before detaching, is that the tick comes back -- the file
-            // is added afresh, so its copy flags are whatever adding a file
-            // decides, not what you had chosen for it.
+            // What happened, and what it cost, in words somebody would say. The
+            // cost is real and was measured: a track unticked before detaching
+            // comes back included, because the file is opened again and gets
+            // whatever a newly opened file gets.
             //
-            // "ticks" rather than "checkboxes", which is the more familiar word
-            // and names something this program does not draw: the column is `cp`
-            // and what is in it is `✓`. The docs, the hints and the table all say
-            // tick, and one line calling it something else is one line teaching a
-            // second name for the same thing.
-            note = Some("un-appended — read again from disk, ticks reset to defaults".to_owned());
+            // "selected" rather than "ticked", which is unfamiliar outside
+            // British English, and rather than "copied", which is what the column
+            // is called but not what a person says about the thing they just did.
+            // Nothing on screen calls anything else a selection -- the open box
+            // marks, the cursor is a cursor -- so the word was free.
+            note = Some("un-appended, re-read from disk, its tracks are selected again".to_owned());
 
             client.ask(wire::AddFiles { paths: vec![path] }).map(Some)
         }),
@@ -434,7 +431,7 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
     // price, so two is as far back as this can go.
     for (track, copy) in [(&made, false), (&job.track, false), (&made, true)] {
         if let Err(error) = client.ask(wire::SetCopy { track: track.clone(), copy }) {
-            return format!("re-encoded and added, but the ticks are wrong: {error}");
+            return format!("re-encoded and added, but the track selection did not stick: {error}");
         }
     }
 
@@ -458,7 +455,7 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
     // refetching left the state saying nothing was being measured.
     measure(client, application);
 
-    "re-encoded — the new track is in place, the original unticked".to_owned()
+    "re-encoded — the new track is in place, the original is unselected".to_owned()
 }
 
 /// The encoder's own notifications.

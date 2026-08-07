@@ -172,7 +172,7 @@ Where the pointer meets the file cursor's own band, the band keeps the name and 
 pointer keeps its glyph.
 
 **The tags captions stick to the top** once their section scrolls past them, and
-the tick they carry -- keep or drop every tags row -- can be pressed there. It does
+the mark they carry -- keep or drop every tags row -- can be pressed there. It does
 not move the cursor to the row it stands for: that row is off the top, so placing
 the cursor would scroll the list back to show a control already on screen, and the
 tick would leave from under the pointer. A stuck header is somewhere to press, not
@@ -262,8 +262,8 @@ counted through it. Its row shows that size, its file name in the name column, a
 its content type where a chapters row puts its count — the codec cell is given up
 so the long word "attachment" can run into it.
 
-**The destination's suffix follows what goes into it.** Untick the video and the
-output becomes `.mka`; tick it back and it is `.mkv` again. The core decides this,
+**The destination's suffix follows what goes into it.** Take the video out and the
+output becomes `.mka`; put it back and it is `.mkv` again. The core decides this,
 as the Qt GUI does, and a destination you typed yourself is left alone.
 
 The suffix is a label rather than a format -- mkvmerge writes Matroska whatever the

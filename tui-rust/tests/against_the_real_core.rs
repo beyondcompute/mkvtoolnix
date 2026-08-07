@@ -546,7 +546,7 @@ fn an_appended_file_can_be_stood_on_its_own() {
         // The status line says both halves -- what happened, and what it cost.
         let said = app.message.clone().unwrap_or_default();
         assert!(said.contains("un-appended"), "it did not say what happened: {said:?}");
-        assert!(said.contains("defaults"), "it did not say what that cost: {said:?}");
+        assert!(said.contains("selected again"), "it did not say what that cost: {said:?}");
     });
 }
 
