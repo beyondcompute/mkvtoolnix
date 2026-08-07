@@ -5,6 +5,7 @@
 #include "common/sequenced_file_names.h"
 #include "common/sorting.h"
 #include "mkvtoolnix-core/file_adder.h"
+#include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/settings.h"
 
@@ -187,6 +188,107 @@ addFilesAndTracks(Merge::MuxConfig &config,
   // that skips it produces a configuration the GUI would not.
   if (config.m_firstInputFileName.isEmpty())
     config.m_firstInputFileName = config.determineFirstInputFileName(files);
+}
+
+namespace {
+
+// The shared pointer that owns this file, wherever it is listed. Holding it
+// across the removal below is the whole trick: the configuration lets go, the
+// object stays, and it stays *at the same address* -- which is what keeps its id,
+// since session.h keys those by address.
+Merge::SourceFilePtr
+ownerOf(Merge::MuxConfig const &config,
+        Merge::SourceFile const *file) {
+  auto find = [file](QList<Merge::SourceFilePtr> const &list) -> Merge::SourceFilePtr {
+    for (auto const &held : list)
+      if (held.get() == file)
+        return held;
+
+    return {};
+  };
+
+  if (auto held = find(config.m_files); held)
+    return held;
+
+  for (auto const &parent : config.m_files) {
+    if (auto held = find(parent->m_appendedFiles); held)
+      return held;
+
+    if (auto held = find(parent->m_additionalParts); held)
+      return held;
+  }
+
+  return {};
+}
+
+// What removal leaves behind. It takes a file out of its parent's list and its
+// tracks out of theirs, but never clears the links pointing back the other way --
+// it did not have to, because the object was about to be destroyed. Reusing the
+// object means somebody has to, and this is the one place that does.
+//
+// A field missed here is a pointer from a live file to a relationship that no
+// longer exists, which is the failure mode this whole design is trying to avoid.
+// The round-trip scenario in tests/corpus/rpc.rb is what catches one: it compares
+// a file that has been appended and un-appended against one freshly added.
+void
+detachLinks(Merge::SourceFile &file) {
+  file.m_appended   = false;
+  file.m_appendedTo = nullptr;
+
+  for (auto const &track : file.m_tracks) {
+    track->m_appendedTo = nullptr;
+
+    // Empty already, because removeTracks() orphans a removed track's children
+    // before it goes. Cleared anyway rather than asserted: a stale entry here is
+    // a pointer into a track that may since have been destroyed.
+    track->m_appendedTracks.clear();
+  }
+}
+
+// Out of the configuration without letting it die. Empty when the file is not in
+// the configuration at all, which a caller that resolved it through the session
+// cannot produce.
+Merge::SourceFilePtr
+takeOut(Merge::MuxConfig &config,
+        Merge::SourceFile *file) {
+  auto held = ownerOf(config, file);
+
+  if (!held)
+    return {};
+
+  removeFiles(config, { file });
+  detachLinks(*held);
+
+  return held;
+}
+
+}
+
+void
+unappendFiles(Merge::MuxConfig &config,
+              QList<Merge::SourceFile *> const &files) {
+  // One at a time, and added back as it comes out. Taking them all out first
+  // would put them back in the order they were named rather than the order they
+  // were in, and addFilesAndTracks() sorts by type anyway.
+  for (auto const &file : files)
+    if (auto held = takeOut(config, file); held)
+      addFilesAndTracks(config, { held });
+}
+
+void
+appendOpenFiles(Merge::MuxConfig &config,
+                Merge::SourceFile *appendTo,
+                QList<Merge::SourceFile *> const &files) {
+  if (!appendTo)
+    return;
+
+  QVector<Merge::SourceFilePtr> moved;
+
+  for (auto const &file : files)
+    if (auto held = takeOut(config, file); held)
+      moved << held;
+
+  appendFilesTo(config, appendTo, moved);
 }
 
 }

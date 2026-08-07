@@ -245,8 +245,8 @@ ASKED FOR, NOT BUILT YET
       but with realistic display window
 
 [x] Standing an appended file on its own. ctrl+a in the files pane, on a file that
-    is appended: the core closes it and opens it again, and the state that comes
-    back is the answer -- the front-end patches nothing.
+    is appended: the core moves it, and the state that comes back is the answer --
+    the front-end patches nothing.
 
     Neither the core nor the Qt GUI can undo appending in place. It is decided when
     a file is added, and SourceFileModel::canDropMimeData refuses both directions
@@ -255,38 +255,25 @@ ASKED FOR, NOT BUILT YET
     reason is in file_adder.cpp -- appending binds each track to a parent track of
     the same type -- so the two directions are not flag flips.
 
-    What it costs, and the status line says so rather than a dialog asking: the
-    file is read again from disk, ticks reset to defaults -- any you had changed
-    on that file are chosen again -- and the undo stack clears, because adding and
-    removing files is what clears it.
+    It was a close and an open for a while, since the core had no operation for
+    it, and the status line had to say what that cost: the file read again, the
+    selections you had set back to their defaults, two presses of `u` to take back
+    one gesture. `merge.unappendFiles` moves the object instead and none of that
+    is true any more -- which is why the message is one word now.
 
-    Two things that paragraph used to say and should not have. "Its tracks come
-    back at the end of the order" is not what happens: measured, they land where a
-    newly added file's tracks land, which for a file appended to a like-for-like
-    parent is roughly where they were. And the status line said "its ticks are the
-    ones identification gives", which names the mechanism and leaves "which ticks?"
-    as the question -- the answer being the ones you unticked yourself. The test
-    against the real core unticks one before detaching now, so the claim is checked
-    rather than worded.
+    Both directions are built. The one that was dark -- making a top-level file
+    appended -- is `merge.appendFiles {files}`, onto the nearest top-level file
+    above it: a list has an above, and picking a target would be a second gesture
+    for a question with one sensible answer.
 
-    Both directions are built now. The one that was dark -- making a top-level
-    file appended -- is the same close and open with `appendFiles` instead, onto
-    the nearest top-level file above it: a list has an above, and picking a target
-    would be a second gesture for a question with one sensible answer.
+    Refused for a file with appended files of its own, by the core now rather than
+    only by the key being dark: only one level of appending exists, so its children
+    would have nowhere to go. `merge.state` reports a file's `appendedTo`, which is
+    the fact that gates the key -- asked of the core rather than guessed from the
+    order of the list.
 
-    It is refused where the reason for the delay actually bites: a file with
-    appended files of its own. Closing it takes them with it -- measured, a middle
-    file with one child leaves both behind -- so the key is dark there, as it is on
-    the first file, which has nothing above to join. `merge.state` reports a
-    file's `appendedTo`, which is the fact that gates it -- asked of the
-    core rather than guessed from the order of the list.
-
-[ ] Un-appending is two undo steps, not one. It is a close and an open, and the
-    core folds a gesture into one step only when the labels match -- "closing a
-    file" then "opening a file" do not. Either the fold learns to keep the first
-    label, or the front-end gets to name a gesture; the second is protocol surface
-    for a UI concern, so it wants deciding rather than assuming. Two presses of `u`
-    is honest in the meantime, and each step is labelled truthfully.
+    Appending still changes selections, and says so: an appended track takes the
+    selection of the track it joins, because mkvmerge concatenates the two.
 
 [ ] The keyspace is nearly full, and attachments are the next thing that wants a
     letter. Settle the scheme before spending another key.

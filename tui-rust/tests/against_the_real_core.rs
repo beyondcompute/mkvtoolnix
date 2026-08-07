@@ -509,6 +509,43 @@ fn moving_a_file_keeps_the_cursor_on_it() {
 }
 
 #[test]
+fn the_files_a_session_starts_with_are_not_undoable() {
+    // What the command line names is the configuration the session begins with,
+    // not an edit to one -- there is nothing before it to go back to. `StartFrom`
+    // is how that is said, and it goes out as `merge.new`, which clears the stack.
+    //
+    // Sent as an ordinary open instead, it lands on the stack and the first `u` of
+    // a fresh session closes the file that was asked for. That is what this
+    // catches: the request exists to be a different request.
+    use mtx_tui::app::App;
+    use mtx_tui::command::Request;
+
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["Start.eng.wav", "Also.eng.wav"]);
+
+        let mut app = App::new(State::default());
+        let mut encoder = None;
+        let mut reordering = false;
+        let mut send = |app: &mut App, request| {
+            mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
+        };
+
+        send(&mut app, Request::StartFrom { paths: paths.clone() });
+
+        assert_eq!(app.state.files.len(), 2, "the files should be open: {:?}", app.message);
+        assert!(!app.state.undo.can, "the starting point is undoable: {:?}", app.state.undo);
+
+        // And it is the whole opening, not a bare list of files: the destination is
+        // derived, which is the part a second way of adding files would leave out.
+        assert!(!app.state.global.destination.is_empty(), "the destination was not derived");
+
+        // A file opened afterwards is an edit like any other.
+        send(&mut app, Request::AddFiles { paths: generate_inputs(scratch, &["Later.eng.wav"]) });
+        assert!(app.state.undo.can, "opening a file later should be undoable");
+    });
+}
+
+#[test]
 fn a_file_can_be_appended_onto_the_one_above_it() {
     // The other direction, which was dark for a reason rather than an oversight:
     // this is a close and an open, and closing a file takes everything appended to
@@ -583,13 +620,15 @@ fn a_file_can_be_appended_onto_the_one_above_it() {
 
 #[test]
 fn an_appended_file_can_be_stood_on_its_own() {
-    // The one direction that is safe to compose out of a close and an open, and it
-    // is composed by the application rather than by this test -- so what is checked
-    // is what the front-end really sends, twice, in order.
+    // Sent by the application rather than by this test, so what is checked is what
+    // the front-end really sends.
     //
-    // Neither the core nor the Qt GUI can undo appending in place: it is decided
-    // when a file is added, and the GUI's own drag-and-drop refuses both directions
-    // of the change. This is what a person would otherwise do by hand.
+    // The Qt GUI cannot do this at all -- appending is decided when a file is added
+    // and its drag-and-drop refuses to change it -- so the core grew an operation
+    // with no model to mirror. It used to be composed here instead, out of a close
+    // and an open, and this test measured what that cost: the file came back as a
+    // different object with its selections reset. It comes back as itself now, and
+    // that is what these assertions are for.
     use mtx_tui::app::App;
     use mtx_tui::command::Request;
 
@@ -627,10 +666,9 @@ fn an_appended_file_can_be_stood_on_its_own() {
         assert_eq!(app.state.tracks.len(), 2, "expected a row per track: {:?}", app.state.tracks);
         assert_eq!(bound(&app), 1, "the appended file's track is not bound to the parent's");
 
-        // Unticked first, so that what the status line claims can be checked
-        // rather than read. The message used to say "its ticks are the ones
-        // identification gives", which is true and says nothing: this is the
-        // observable half of it.
+        // Unselected first, so that "the same file afterwards" is something this
+        // can observe rather than assume. A selection is the cheapest fact that
+        // only survives if the object does.
         let its_track = app
             .state
             .tracks
@@ -639,14 +677,14 @@ fn an_appended_file_can_be_stood_on_its_own() {
             .map(|track| track.id.clone())
             .expect("the appended file's track");
 
-        send(&mut app, Request::SetCopy { track: its_track, copy: false });
+        send(&mut app, Request::SetCopy { track: its_track.clone(), copy: false });
         assert!(
             app.state.tracks.iter().any(|track| !track.copy),
-            "the fixture did not untick anything: {:?}",
+            "the fixture did not unselect anything: {:?}",
             app.state.tracks
         );
 
-        send(&mut app, Request::Detach { file: appended.id.clone(), path: appended.file_name.clone() });
+        send(&mut app, Request::Detach { file: appended.id.clone() });
 
         assert_eq!(app.state.files.len(), 2, "the file should still be here: {:?}", app.message);
         assert!(app.state.files.iter().all(|file| !file.appended), "it is still appended: {:?}", app.state.files);
@@ -661,19 +699,36 @@ fn an_appended_file_can_be_stood_on_its_own() {
         assert_eq!(app.state.tracks.len(), 2, "a track went missing: {:?}", app.state.tracks);
         assert_eq!(bound(&app), 0, "its track still follows the parent's: {:?}", app.state.tracks);
 
-        // And the cost, which is why the status line mentions one: the file is
-        // added afresh, so the tick that was taken off it is back. Anything
-        // chosen for that file is chosen again.
+        // The same file, not a second reading of the same path. Both halves are
+        // worth asserting: the id is what a front-end's cursor and any scan in
+        // flight are holding, and the selection is what the reader chose. When
+        // this was a close and an open it failed on both, and the status line had
+        // to warn about it.
         assert!(
-            app.state.tracks.iter().all(|track| track.copy),
-            "a tick survived the re-read, so the message is wrong: {:?}",
+            app.state.files.iter().any(|file| file.id == appended.id),
+            "it came back under a new id: {:?}",
+            app.state.files
+        );
+        assert!(
+            app.state.tracks.iter().any(|track| track.id == its_track && !track.copy),
+            "the unselected track was reset, so the file was read again: {:?}",
             app.state.tracks
         );
 
-        // The status line says both halves -- what happened, and what it cost.
+        // Which leaves the status line nothing to apologise for.
         let said = app.message.clone().unwrap_or_default();
         assert!(said.contains("un-appended"), "it did not say what happened: {said:?}");
-        assert!(said.contains("selected again"), "it did not say what that cost: {said:?}");
+        assert!(!said.contains("again"), "it still warns about a cost it no longer has: {said:?}");
+
+        // And one press of `u` takes it back, where the close and the open were two
+        // steps and the second `u` came as a surprise.
+        assert_eq!(app.state.undo.label, "un-appending", "the step is not named after the gesture");
+        send(&mut app, Request::Undo);
+        assert!(
+            app.state.files.iter().any(|file| file.appended_to.as_deref() == Some(parent.as_str())),
+            "one undo did not put it back: {:?}",
+            app.state.files
+        );
     });
 }
 

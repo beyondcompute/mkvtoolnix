@@ -291,9 +291,14 @@ the other, so `≥` on a file with no statistics tags is usually a number that i
 still arriving; with `--no-measure` it is the final answer.
 
 **The scan runs whenever a file arrives**, not only at startup: opening,
-appending, opening a saved configuration and un-appending all ask for one. Which
-requests can bring a file in is answered by the request (`Request::brings_files`),
-not remembered at each call site.
+appending and opening a saved configuration all ask for one. Which requests can
+bring a file in is answered by the request (`Request::brings_files`), not
+remembered at each call site.
+
+Un-appending used to be on that list, because it closed the file and opened it
+again. It moves the file now, so its sizes come with it — and the core learned to
+scan appended files at the same time, which it never had: they were reachable only
+through the accident of being re-added.
 
 Asking costs nothing when there is nothing to do — the core skips a file that
 states its own sizes, and one already being scanned. It reads one file at a time,
@@ -333,7 +338,17 @@ word — if the bar ever has room, the hint should say destination.
 
 A message says what happened, then what it cost, in one line:
 
-> un-appended, re-read from disk, its tracks are selected again
+> appended — its tracks take the selections of the ones they join
+
+And says only the first half when there is no cost. Un-appending answers with
+
+> un-appended
+
+because it costs nothing: the file moves rather than being read again, so it
+keeps its selections, its place in the table and what a scan measured. The
+message it used to carry — "re-read from disk, its tracks are selected again" —
+was accurate, and getting rid of the thing it described was better than wording
+it well.
 
 ## Deliberate divergences from the rest of mkvtoolnix
 

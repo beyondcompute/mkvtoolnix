@@ -35,6 +35,16 @@ pub enum Request {
     AddFiles {
         paths: Vec<String>,
     },
+    /// The files this session was started with, from the command line.
+    ///
+    /// Its own request rather than an `AddFiles` at startup, because it means
+    /// something different: this *is* the configuration, not an edit to one, and
+    /// nothing preceded it to go back to. Sent as `merge.new`, which clears the
+    /// undo stack -- so the first `u` of a session no longer closes the file you
+    /// asked for.
+    StartFrom {
+        paths: Vec<String>,
+    },
     /// A file concatenated onto another: part two of a film, one track
     /// continuing into another. mkvmerge means something different by this than
     /// by adding, so it is a different request and a different key.
@@ -50,46 +60,41 @@ pub enum Request {
     /// Stand an appended file on its own: no longer part of the file above it, but
     /// a file of its own with its own tracks.
     ///
-    /// Two calls rather than one, because the core has no operation for it -- and
-    /// the Qt GUI has none either: appending is decided when a file is added, and
-    /// its drag-and-drop refuses both directions of the change. So this closes the
-    /// file and opens it again, which is what a person would otherwise do by hand,
-    /// and the state that comes back is the answer.
+    /// One call, and the file moves rather than going away and coming back. It
+    /// used to be two -- close it, open the same path again -- because the core
+    /// had no operation for it, and the Qt GUI still has none: appending is
+    /// decided when a file is added and its drag-and-drop refuses to change it.
+    /// That cost everything a re-read costs. The file was identified a second
+    /// time, so what came back was a different object: new ids, the selections a
+    /// newly added file gets rather than the ones you had set, and nothing left of
+    /// what a scan had measured. It also took two presses of `u`, because two
+    /// calls are two undo steps.
     ///
-    /// It costs what re-reading a file costs, and the status line says so: the
-    /// file is identified again, so its tracks are new rows with the ticks adding
-    /// a file gives them -- any you had changed on that file are back to the
-    /// defaults -- and the undo stack clears, because adding and removing files is
-    /// what clears it.
+    /// `merge.unappendFiles` moves the file the core already has, so none of that
+    /// happens and the status line has nothing to warn about.
     ///
-    /// It used to say the tracks "return at the end of the order", which is not
-    /// what happens: measured, they land where a newly added file's tracks land,
-    /// which for a file appended to a like-for-like parent is roughly where they
-    /// were.
-    ///
-    /// Only for a file that *is* appended. The other direction -- making a
-    /// top-level file appended -- is the same two calls with the other one, and it
-    /// is not here: removing a file removes everything appended to it, so doing it
-    /// to a file with children of its own would drop them.
+    /// Only for a file that *is* appended; the core refuses it otherwise.
     Detach {
         file: String,
-        path: String,
     },
     /// Put a top-level file back into a relationship: appended onto the nearest
     /// top-level file above it.
     ///
-    /// The mirror of `Detach`, and the same two calls in the other order -- close
-    /// it, open it again with `appendFiles` this time. The target is the file
-    /// above rather than a file you pick, because a list has an above and picking
-    /// one would need a second gesture for something that has one sensible answer.
+    /// The mirror of `Detach`, and the same single call with `files` instead of
+    /// `paths`. The target is the file above rather than a file you pick, because
+    /// a list has an above and picking one would need a second gesture for
+    /// something that has one sensible answer.
     ///
-    /// Refused for a file with appended files of its own: closing it takes them
-    /// with it, and an operation that silently drops two other files is not one
-    /// this key should offer. It is dark there, as it is on the first file, which
-    /// has nothing above it to join.
+    /// Refused for a file with appended files of its own -- by the core, and by
+    /// the key, which is dark there. Only one level of appending exists, so its
+    /// children would have nowhere to go.
+    ///
+    /// This one does change selections, and says so: an appended track takes the
+    /// selection of the track it joins, because mkvmerge concatenates the two and
+    /// a track that disagreed with the one it continues would be half in the
+    /// output.
     Reappend {
         file: String,
-        path: String,
         /// The file it joins, named as the protocol names it.
         target: String,
     },
@@ -158,11 +163,7 @@ impl Request {
         match self {
             // A file this session has never seen, or a whole configuration of
             // them.
-            Self::AddFiles { .. } | Self::AppendFiles { .. } | Self::OpenConfig { .. } => true,
-            // Both close a file and open it again. The core keeps measurements
-            // per file id and the id is minted fresh, so what it knew about the
-            // old one does not transfer -- the same file has to be read again.
-            Self::Detach { .. } | Self::Reappend { .. } => true,
+            Self::AddFiles { .. } | Self::AppendFiles { .. } | Self::OpenConfig { .. } | Self::StartFrom { .. } => true,
             // The encoder's output is added with `AddFiles` by the path that
             // runs it, so it is covered above rather than here.
             Self::Encode { .. } | Self::AbortEncode => false,
@@ -175,7 +176,13 @@ impl Request {
             // started again.
             Self::Undo | Self::Redo => true,
 
-            Self::SetCopy { .. }
+            // Neither brings a file in. Both used to -- they closed a file and
+            // opened it again, which mints a new id, and the core keeps what it
+            // measured against the old one. The file moves now, so it arrives
+            // knowing its own sizes.
+            Self::Detach { .. }
+            | Self::Reappend { .. }
+            | Self::SetCopy { .. }
             | Self::SetCopyMany { .. }
             | Self::ProbeSource { .. }
             | Self::RemoveFiles { .. }
@@ -195,16 +202,20 @@ mod tests {
 
     #[test]
     fn a_request_knows_whether_it_can_bring_a_file_in() {
-        // The three ways a file arrives, and the one that closes a file and
-        // opens it again -- which needs a scan for the same reason a fresh file
-        // does: the core keeps what it measured against a file id, and detaching
-        // mints a new one.
+        // The four ways a file this session has not read arrives.
         let path = || "/media/incoming/Show.mkv".to_owned();
 
         assert!(Request::AddFiles { paths: vec![path()] }.brings_files());
         assert!(Request::AppendFiles { paths: vec![path()], target: "f0".to_owned() }.brings_files());
         assert!(Request::OpenConfig { path: path() }.brings_files());
-        assert!(Request::Detach { file: "f1".to_owned(), path: path() }.brings_files());
+        assert!(Request::StartFrom { paths: vec![path()] }.brings_files());
+
+        // And the two that move a file the core already has. They asked for a
+        // scan while they were a close and an open, because that minted a new id
+        // and the core keeps what it measured against the old one. Moving the
+        // file keeps the id, so the sizes come with it.
+        assert!(!Request::Detach { file: "f1".to_owned() }.brings_files());
+        assert!(!Request::Reappend { file: "f1".to_owned(), target: "f0".to_owned() }.brings_files());
 
         // And the ones that must not: a scan is a pass over the whole file, so
         // asking for one after every edit would read gigabytes because a tick

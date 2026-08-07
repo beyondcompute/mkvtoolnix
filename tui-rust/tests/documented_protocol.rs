@@ -17,7 +17,7 @@ use serde_json::Value;
 
 /// What a document promises each method takes: every name, and the required ones.
 ///
-/// Read from the tables -- `` `merge.appendFiles {paths, target}` `` -- where a
+/// Read from the tables -- `` `merge.appendFiles {paths?, files?, target}` `` -- where a
 /// trailing `?` marks one that may be left out.
 fn promised(markdown: &str) -> BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> {
     let mut promised: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> = BTreeMap::new();
@@ -70,10 +70,16 @@ fn sent() -> Vec<(&'static str, Value)> {
         (wire::Shutdown::NAME, as_json(&wire::Shutdown {})),
         (wire::WholeState::NAME, as_json(&wire::WholeState {})),
         (wire::AddFiles::NAME, as_json(&wire::AddFiles { paths: vec!["a.mkv".to_owned()] })),
+        (wire::NewConfig::NAME, as_json(&wire::NewConfig { paths: vec!["a.mkv".to_owned()] })),
         (
             wire::AppendFiles::NAME,
             as_json(&wire::AppendFiles { paths: vec!["b.mkv".to_owned()], target: "f0".to_owned() }),
         ),
+        (
+            wire::AppendOpenFiles::NAME,
+            as_json(&wire::AppendOpenFiles { files: vec!["f1".to_owned()], target: "f0".to_owned() }),
+        ),
+        (wire::UnappendFiles::NAME, as_json(&wire::UnappendFiles { files: vec!["f1".to_owned()] })),
         (wire::RemoveFiles::NAME, as_json(&wire::RemoveFiles { files: vec!["f0".to_owned()] })),
         (wire::OpenConfig::NAME, as_json(&wire::OpenConfig { path: "job.mtxcfg".to_owned() })),
         (

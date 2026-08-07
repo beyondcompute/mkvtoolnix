@@ -23,9 +23,11 @@
    step with the schema -- and would be, silently and wrongly, the first time
    someone added a property and did not think about undo.
 
-   Anything that adds or removes objects is out of scope and clears the stack.
-   An undo record holds raw pointers; a record naming an object that has been
-   destroyed is the one way this becomes unsafe, so it is not allowed to exist.
+   Adding and removing files is in scope too, and the trick is the same one from
+   the other end: a record *owns* what a removal took out (see Layout), so the
+   object is closed rather than destroyed and its address -- therefore its id --
+   survives. What no record can survive is a configuration replaced wholesale,
+   merge.open and merge.new, where the objects really do go; those clear it.
 */
 
 #pragma once
@@ -77,6 +79,19 @@ struct Layout {
   QList<Merge::SourceFilePtr> files;
   QHash<Merge::SourceFile *, QList<Merge::SourceFilePtr>> appended;
   QHash<Merge::SourceFile *, QList<Merge::SourceFilePtr>> parts;
+
+  /// Which file each one says it is appended to, which is not the same fact as
+  /// the lists above: those are what a parent holds, these are what a child
+  /// claims, and `merge.state` reports the claim.
+  ///
+  /// Recorded because a file can now be moved between levels rather than only
+  /// removed. While removal was always the end of an object, restoring the lists
+  /// was enough -- nothing was left over to disagree with them. It is not enough
+  /// now: un-appending clears the claim, and an undo that put the file back in
+  /// its parent's list without restoring it left a file that was appended to
+  /// nothing.
+  QHash<Merge::SourceFile *, Merge::SourceFile *> appendedTo;
+  QHash<Merge::SourceFile *, bool> isAppended;
 
   static Layout of(Merge::MuxConfig const &config);
   void restore(Merge::MuxConfig &config) const;

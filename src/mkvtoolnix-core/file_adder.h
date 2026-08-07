@@ -42,6 +42,37 @@ void appendTracksTo(Merge::MuxConfig &config, Merge::SourceFile *appendToFile, Q
 // serialiser cannot represent.
 void appendFilesTo(Merge::MuxConfig &config, Merge::SourceFile *appendTo, QVector<Merge::SourceFilePtr> const &files);
 
+// Moves files that are *already open* between levels, keeping the objects.
+//
+// The pair below has no counterpart in the Qt GUI, which cannot change an append
+// relationship at all: appending is decided when a file is added, and its drag and
+// drop refuses both directions. So there is no model to mirror here, and these are
+// composed of the two that do mirror one -- removeFiles() and the adders above --
+// rather than editing the lists by hand. That is deliberate: it keeps the rules
+// about where a file and its tracks belong in the mirrored code, where a change
+// upstream can be followed.
+//
+// Keeping the object is the point. A front-end that wanted this could close the
+// file and open it again -- and did -- but that reads it off the disk a second
+// time, and what comes back is a different object: new ids, the selections a newly
+// added file gets, and nothing left of what a scan measured. Moving it changes
+// where it sits and nothing else.
+//
+// Neither checks whether the move is allowed; both assume a caller that has. See
+// the dispatch in rpc.cpp for the refusals -- a file that is not appended has
+// nothing to un-append from, and a file with files appended to it cannot itself be
+// appended, because only one level of appending exists.
+
+// An appended file becomes a file of its own, with its tracks back in the top-level
+// track list. Its selections are untouched.
+void unappendFiles(Merge::MuxConfig &config, QList<Merge::SourceFile *> const &files);
+
+// The other direction. Note this one *does* change selections: appendTracksTo()
+// gives each moved track the m_muxThis of the track it joins, because mkvmerge
+// concatenates the two and an appended track that disagreed with its parent about
+// being in the output would be a track that is half there.
+void appendOpenFiles(Merge::MuxConfig &config, Merge::SourceFile *appendTo, QList<Merge::SourceFile *> const &files);
+
 // Adds identified files to the configuration the way the GUI would.
 //
 // Honours Settings::m_mergeSortFilesTracksByTypeWhenAdding, which is on by

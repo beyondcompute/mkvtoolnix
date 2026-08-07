@@ -110,12 +110,48 @@ pub struct AddFiles {
     pub paths: Vec<String>,
 }
 
+/// The configuration a session starts from.
+///
+/// `merge.new` discards what is open and clears the undo stack; giving it paths
+/// says "start over from these". That is what the files named on the command line
+/// are -- a starting point rather than an edit -- and sending them through
+/// `AddFiles` instead put them on the stack, so the first `u` of a session closed
+/// the file you had asked for.
+#[derive(Serialize)]
+pub struct NewConfig {
+    pub paths: Vec<String>,
+}
+
 #[derive(Serialize)]
 pub struct AppendFiles {
     pub paths: Vec<String>,
     /// The file they are concatenated onto. `target`, as the core reads it and as
     /// `merge.canDrop` names the same idea -- this is the field the bug was in.
     pub target: String,
+}
+
+/// Files already open, moved onto another one.
+///
+/// The same method as [`AppendFiles`], taking `files` instead of `paths` -- one of
+/// the two, not both, the shape `merge.setCopy` uses for `track` and `tracks`. Two
+/// structs rather than one with optional fields, for the same reason `SetCopy` and
+/// `SetCopyMany` are two: a struct that could carry both would be a request the
+/// core refuses.
+#[derive(Serialize)]
+pub struct AppendOpenFiles {
+    pub files: Vec<String>,
+    pub target: String,
+}
+
+/// An appended file, back out on its own.
+///
+/// The file moves rather than being closed and opened again, so it is the same
+/// file afterwards: same id, same selections, and what a scan measured is still
+/// known. It used to be `removeFiles` then `addFiles`, which cost all three and
+/// took two presses of `u` to take back.
+#[derive(Serialize)]
+pub struct UnappendFiles {
+    pub files: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -407,7 +443,10 @@ methods! {
     Shutdown        => "core.shutdown",      Acknowledged;
     WholeState      => "merge.state",        State;
     AddFiles        => "merge.addFiles",     State;
+    NewConfig       => "merge.new",          State;
     AppendFiles     => "merge.appendFiles",  State;
+    AppendOpenFiles => "merge.appendFiles",  State;
+    UnappendFiles   => "merge.unappendFiles", State;
     RemoveFiles     => "merge.removeFiles",  State;
     OpenConfig      => "merge.open",         State;
     MoveFiles       => "merge.moveFiles",    State;

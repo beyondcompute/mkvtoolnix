@@ -1652,6 +1652,219 @@ scenario "closing a file can be taken back, and it comes back as itself" do |c, 
   expect(c.result("merge.state")["tracks"].find { |t| t["id"] == its_track["id"] }["copy"], "the flag did not take")
 end
 
+scenario "un-appending moves the file rather than reading it again" do |c, tmp_dir|
+  # There is no un-append in the Qt GUI: appending is decided when a file is added
+  # and its drag-and-drop refuses to change it. So a front-end that wanted one had
+  # to close the file and open the same path again -- and that is a different
+  # object afterwards. New ids, the properties a newly added file gets rather than
+  # the ones that were set, nothing left of what a scan measured, and two undo
+  # steps to take back what was one gesture.
+  #
+  # This moves the object the core already has. Everything above survives, and the
+  # assertions below are those four things in order.
+  parent = bare_mkv(tmp_dir, "Parent.mkv", 1)
+  child  = bare_mkv(tmp_dir, "Child.mkv", 1)
+
+  state = c.result("merge.addFiles", "paths" => [ parent ])
+  first = state["files"].first["id"]
+
+  state = c.result("merge.appendFiles", "paths" => [ child ], "target" => first)
+  appended = state["files"].find { |f| f["appended"] }
+  expect(appended, "the fixture did not append anything")
+
+  its_track = state["tracks"].find { |t| t["file"] == appended["id"] }
+  expect(its_track, "the appended file has no track")
+
+  # Unselected, and measured: two facts that live on the object and would not
+  # survive it being read off the disk a second time.
+  c.result("merge.setCopy", "track" => its_track["id"], "copy" => false)
+
+  # Named in `started`, and asserted rather than waited for: measuring walked only
+  # the top-level files, so an appended one was never scanned and its sizes stayed
+  # blank for the rest of the session. That was hidden while un-appending closed
+  # the file and opened it again, since opening asks for a scan. Waiting on the
+  # notification alone would report the same defect as a hang.
+  started = c.result("merge.measure", {})["started"]
+  expect(started.include?(appended["id"]), "an appended file was not scanned: #{started.inspect}")
+  Timeout.timeout(60) { c.wait_for_notification("merge.measured") { |p| p["file"] == appended["id"] } }
+
+  measured = c.result("merge.state")["tracks"].find { |t| t["id"] == its_track["id"] }["measuredBytes"]
+  expect(measured.to_i > 0, "the fixture was not measured, so this proves nothing")
+
+  after = c.result("merge.unappendFiles", "files" => [ appended["id"] ])
+
+  moved = after["files"].find { |f| f["id"] == appended["id"] }
+  expect(moved, "it came back under a new id: #{after['files'].map { |f| f['id'] }.inspect}")
+  expect(!moved["appended"], "it is still appended")
+  expect(!moved.key?("appendedTo"), "it still names a parent: #{moved['appendedTo'].inspect}")
+
+  track = after["tracks"].find { |t| t["id"] == its_track["id"] }
+  expect(track, "its track came back as a new object")
+  expect(track["copy"] == false, "the selection was reset, so the file was read again")
+  expect(track["measuredBytes"] == measured, "what the scan measured did not come with it")
+
+  # It is no longer bound to a track of the parent's, which is what un-appending
+  # means -- and the half that the flag on the file would not have told us.
+  expect(!track.key?("appendedTo"), "its track still follows one of the parent's")
+
+  # One gesture, one step. Two calls were two steps: the core folds a gesture only
+  # when the labels match, and "closing a file" then "opening a file" do not.
+  expect(after["undo"]["label"] == "un-appending",
+         "labelled by what it was, got #{after['undo']['label'].inspect}")
+
+  back = c.result("merge.undo")
+  again = back["files"].find { |f| f["id"] == appended["id"] }
+  expect(again["appended"], "one undo did not put it back")
+  expect(again["appendedTo"] == first, "it came back appended to nothing: #{again['appendedTo'].inspect}")
+  expect(back["tracks"].find { |t| t["id"] == its_track["id"] }, "its track did not come back")
+end
+
+scenario "appending and un-appending leave the configuration where it started" do |c, tmp_dir|
+  # The round trip, against the plain add path -- which mirrors what the GUI's
+  # models do and is therefore the thing worth agreeing with.
+  #
+  # It guards one specific hazard. Moving a file is composed of removeFiles() and
+  # the adders, and removal never had to clear the links pointing back at a parent:
+  # the object was always about to be destroyed. Reusing it means somebody must,
+  # and a field missed there is a live file pointing at a relationship that no
+  # longer exists. That is invisible in the state until something dereferences it,
+  # so it is caught here instead: a file that has been appended and un-appended
+  # must look exactly like one that was only ever added.
+  first  = bare_mkv(tmp_dir, "First.mkv", 1)
+  second = bare_mkv(tmp_dir, "Second.mkv", 1)
+
+  # What "only ever added" looks like. Ids are minted from a counter that never
+  # goes back, so they are the one thing that legitimately differs; everything
+  # else is compared.
+  shape = lambda do |state|
+    { "files"  => state["files"].map { |f| [ File.basename(f["fileName"]), f["appended"] == true,
+                                             f.key?("appendedTo") ] },
+      "tracks" => state["tracks"].map { |t| [ t["type"], t["copy"], t.key?("appendedTo") ] },
+      "destination" => File.basename(state["global"]["destination"].to_s) }
+  end
+
+  plain = shape.call(c.result("merge.addFiles", "paths" => [ first, second ]))
+
+  c.result("merge.new", {})
+  state = c.result("merge.addFiles", "paths" => [ first, second ])
+  ids   = state["files"].map { |f| f["id"] }
+
+  c.result("merge.appendFiles", "files" => [ ids[1] ], "target" => ids[0])
+  round = shape.call(c.result("merge.unappendFiles", "files" => [ ids[1] ]))
+
+  expect(round == plain, "a file that went there and back is not the file that stayed:\n  #{round.inspect}\n  #{plain.inspect}")
+
+  # And the objects are the same ones throughout, which is the other half: the
+  # comparison above would also pass if both files had been read again.
+  expect(c.result("merge.state")["files"].map { |f| f["id"] } == ids,
+         "the round trip minted new ids")
+end
+
+scenario "the moves that cannot work are refused rather than half done" do |c, tmp_dir|
+  one   = bare_mkv(tmp_dir, "One.mkv", 1)
+  two   = bare_mkv(tmp_dir, "Two.mkv", 1)
+  three = bare_mkv(tmp_dir, "Three.mkv", 1)
+
+  state = c.result("merge.addFiles", "paths" => [ one, two, three ])
+  ids   = state["files"].map { |f| f["id"] }
+
+  c.result("merge.appendFiles", "files" => [ ids[1] ], "target" => ids[0])
+
+  refusals = [
+    # Nothing to un-append from. A no-op answering ok is how a front-end's
+    # bookkeeping stays wrong for a whole session without a word.
+    [ "merge.unappendFiles", { "files" => [ ids[2] ] }, -32602 ],
+    [ "merge.unappendFiles", { "files" => [ "f999" ] }, -32001 ],
+    [ "merge.unappendFiles", {}, -32602 ],
+
+    # Only one level of appending exists, so a file that became appended would have
+    # nowhere to put the files appended to it. Closing it and opening it again used
+    # to drop them silently, which is what this refusal replaces.
+    [ "merge.appendFiles", { "files" => [ ids[0] ], "target" => ids[2] }, -32602 ],
+    [ "merge.appendFiles", { "files" => [ ids[2] ], "target" => ids[2] }, -32602 ],
+    [ "merge.appendFiles", { "files" => [ "f999" ], "target" => ids[0] }, -32001 ],
+
+    # Paths or files, not both: one reads a file off the disk and the other moves
+    # one that is open, and a caller sending both has not decided which it wanted.
+    [ "merge.appendFiles", { "paths" => [ three ], "files" => [ ids[2] ], "target" => ids[0] }, -32602 ],
+    [ "merge.appendFiles", { "target" => ids[0] }, -32602 ],
+  ]
+
+  before = c.result("merge.state")
+
+  refusals.each do |method, params, code|
+    reply = c.call(method, params)
+    expect(reply["error"], "#{method} #{params.inspect} was allowed")
+    expect(reply["error"]["code"] == code,
+           "#{method} #{params.inspect}: expected #{code}, got #{reply['error']['code']} #{reply['error']['message'].inspect}")
+  end
+
+  # Refused, and nothing moved on the way to refusing. Checked once at the end
+  # rather than after each: a refusal that had already edited something would
+  # leave the next one testing a configuration nobody described.
+  expect(c.result("merge.state")["files"] == before["files"], "a refusal moved something anyway")
+end
+
+scenario "the files a session starts with are not undoable" do |c, tmp_dir|
+  # A session's opening configuration is not an edit to it -- nothing preceded it
+  # to go back to -- and merge.new is where a front-end says so. Sent through
+  # merge.addFiles instead, the files named on a command line land on the stack,
+  # and the first undo of a fresh session closes the file that was asked for.
+  first  = bare_mkv(tmp_dir, "Start.mkv", 1)
+  second = bare_mkv(tmp_dir, "Also.mkv", 1)
+
+  # Against a session with a history, rather than the fresh one a front-end
+  # actually calls this on. An empty stack is empty whatever merge.new does with
+  # it, so starting from nothing would let a merge.new that never cleared the
+  # stack pass -- and that is the case where the records name objects that no
+  # longer exist.
+  c.result("merge.addFiles", "paths" => [ bare_mkv(tmp_dir, "Earlier.mkv", 1) ])
+  expect(c.result("merge.state")["undo"]["can"], "the fixture did not leave a history to discard")
+
+  state = c.result("merge.new", "paths" => [ first, second ])
+
+  expect(state["files"].size == 2, "the files should be open: #{state['files'].inspect}")
+  expect(!state["undo"]["can"], "the starting point should not be undoable: #{state['undo'].inspect}")
+  expect(!state["redo"]["can"], "and there is nothing to redo either")
+
+  # Added the way merge.addFiles adds them, not some second path through the code:
+  # the title and the destination are derived, which is the part a separate
+  # implementation would quietly leave out.
+  expect(state["global"]["destination"].to_s != "", "the destination was not derived")
+
+  # And an edit after it is undoable, back to the starting point and no further.
+  c.result("merge.setCopy", "track" => state["tracks"].first["id"], "copy" => false)
+  expect(c.result("merge.state")["undo"]["can"], "an edit after the start should be undoable")
+
+  c.result("merge.undo")
+  expect(!c.result("merge.state")["undo"]["can"], "undo went past the starting point")
+  expect(c.result("merge.state")["files"].size == 2, "and it should still be where it started")
+
+  # Files opened later are edits like any other.
+  c.result("merge.addFiles", "paths" => [ bare_mkv(tmp_dir, "Later.mkv", 1) ])
+  expect(c.result("merge.state")["undo"]["label"] == "opening a file", "opening a file later is an edit")
+end
+
+scenario "starting over from files keeps what it cannot carry out" do |c, tmp_dir|
+  # merge.new discards the configuration and the undo stack with it, so the
+  # identification happens first: a mistyped path should cost nothing, the same
+  # way merge.open loads into a temporary and only adopts it on success.
+  open_file = bare_mkv(tmp_dir, "Open.mkv", 1)
+  c.result("merge.addFiles", "paths" => [ open_file ])
+  before = c.result("merge.state")
+
+  reply = c.call("merge.new", "paths" => [ File.join(tmp_dir, "no-such-file.mkv") ])
+  expect(reply["error"], "merge.new accepted a path that does not exist")
+  expect(reply["error"]["code"] == -32002, "expected IdentifyFailed, got #{reply['error']['code']}")
+
+  after = c.result("merge.state")
+  expect(after["files"] == before["files"], "a merge.new that could not be carried out discarded the configuration")
+  expect(after["undo"]["can"] == before["undo"]["can"], "and it should not have touched the stack either")
+
+  # Without paths it still means what it always meant.
+  expect(c.result("merge.new", {})["files"].empty?, "merge.new should discard what is open")
+end
+
 scenario "a file rewritten while it is open is reported as stale" do |c, tmp_dir|
   # Everything the state says about a file -- the track list, the sizes, the
   # durations, the tag counts -- is from the identification done when it was

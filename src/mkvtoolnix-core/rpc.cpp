@@ -324,6 +324,45 @@ stringList(QJsonValue const &value) {
   return list;
 }
 
+// Every path, or none of them. All-or-nothing so that a caller which is about to
+// discard the open configuration -- merge.new -- can find out that a path is bad
+// while it still has something to go back to.
+std::optional<QVector<Merge::SourceFilePtr>>
+identifyAll(QStringList const &paths,
+            QString &error) {
+  QVector<Merge::SourceFilePtr> identified;
+
+  for (auto const &path : paths) {
+    QString reason;
+    auto file = identifyFile(path, reason);
+
+    if (!file) {
+      error = Q("%1: %2").arg(path).arg(reason);
+      return {};
+    }
+
+    identified << file;
+  }
+
+  return identified;
+}
+
+// Files into a configuration, the way the GUI's add does: the tracks, then the
+// title, then the destination -- in that order, because the destination can be
+// derived from the title (merge/input.cpp:1603).
+//
+// One copy, called by merge.addFiles and by merge.new, so the files a session
+// starts with cannot be added differently from the ones opened later. The two
+// differ only at the edges: one records an undo step, the other clears the stack.
+// Written out twice, they would drift the first time this sequence gained a step.
+void
+openFiles(Merge::MuxConfig &config,
+          QVector<Merge::SourceFilePtr> const &identified) {
+  addFilesAndTracks(config, identified);
+  applyTitleFromFiles(config, identified);
+  applyDestination(config, computeDestination(config, config.m_destination, false, DestinationEnv::defaults()));
+}
+
 // Reads one framed message. Returns false at end of stream.
 bool
 readMessage(std::string &body) {
@@ -514,9 +553,32 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.new")) {
+    // Optionally with files: "start over from these". A session's opening
+    // configuration is not an edit to it -- nothing preceded it to go back to --
+    // and this is where a front-end says so. Without it, the files named on a
+    // command line arrive through merge.addFiles like any other, and the first
+    // undo of a fresh session closes the file you asked for.
+    //
+    // The same thing merge.open means, by the same mechanism: a starting point
+    // is whatever the stack was cleared over.
+    auto paths = stringList(params[Q("paths")]);
+
+    QString error;
+    auto identified = identifyAll(paths, error);
+
+    // Before the reset, so a mistyped path costs nothing. The configuration that
+    // is open outlives a merge.new that could not be carried out, exactly as it
+    // outlives a merge.open of a file that will not load.
+    if (!identified)
+      return DispatchResult::error(RpcError::IdentifyFailed, error);
+
     // The other thing no record survives: everything it names is about to go.
     m_session.undo.clear();
     m_session.reset();
+
+    if (!identified->isEmpty())
+      openFiles(*m_session.config, *identified);
+
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
@@ -571,7 +633,25 @@ Server::dispatch(QString const &method,
     // half a minute for eight gigabytes -- and a reply that took that long
     // would stall every other request behind it, since the dispatch loop reads
     // one message at a time.
-    auto files = m_session.config->m_files;
+    // Every level. An appended file is as unmeasured as any other and its tracks
+    // are rows in the same table, but this walked only m_files, so appending a
+    // file left it with no sizes for the rest of the session. It was hidden by an
+    // accident: un-appending used to close the file and open it again, and the
+    // opening asked for a scan. Moving the file instead took the accident away.
+    QList<Merge::SourceFilePtr> files;
+    std::function<void(Merge::SourceFilePtr const &)> collect = [&files, &collect](Merge::SourceFilePtr const &file) {
+      if (!file)
+        return;
+
+      files << file;
+
+      for (auto const &appended : file->m_appendedFiles)
+        collect(appended);
+    };
+
+    for (auto const &file : m_session.config->m_files)
+      collect(file);
+
     QJsonArray started;
 
     for (auto const &file : files) {
@@ -807,23 +887,14 @@ Server::dispatch(QString const &method,
     if (paths.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.addFiles needs paths"));
 
-    QVector<Merge::SourceFilePtr> identified;
-    for (auto const &path : paths) {
-      QString error;
-      auto file = identifyFile(path, error);
+    QString error;
+    auto identified = identifyAll(paths, error);
 
-      if (!file)
-        return DispatchResult::error(RpcError::IdentifyFailed, Q("%1: %2").arg(path).arg(error));
+    if (!identified)
+      return DispatchResult::error(RpcError::IdentifyFailed, error);
 
-      identified << file;
-    }
-
-    addFilesAndTracks(*m_session.config, identified);
-    applyTitleFromFiles(*m_session.config, identified);
-    applyDestination(*m_session.config,
-                     computeDestination(*m_session.config, m_session.config->m_destination, false,
-                                        DestinationEnv::defaults()));
-    m_session.undo.record(identified.size() > 1 ? Q("opening files") : Q("opening a file"), before, *m_session.config);
+    openFiles(*m_session.config, *identified);
+    m_session.undo.record(identified->size() > 1 ? Q("opening files") : Q("opening a file"), before, *m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
@@ -847,32 +918,134 @@ Server::dispatch(QString const &method,
     if (!target)
       return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(targetId));
 
+    // Paths to read, or files already open to move -- one of the two, the same
+    // shape merge.setCopy uses for `track` and `tracks`. A request carrying both
+    // is refused rather than half honoured: they mean different things about the
+    // files that come out the other end (fresh objects, or the same ones), and a
+    // caller that sent both has not decided which it wanted.
+    auto wantsPaths = params.contains(Q("paths"));
+    auto wantsOpen  = params.contains(Q("files"));
+
+    if (wantsPaths && wantsOpen)
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles takes paths or files, not both"));
+
+    if (!wantsPaths && !wantsOpen)
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles needs paths or files"));
+
+    if (wantsOpen) {
+      QList<Merge::SourceFile *> files;
+
+      for (auto const &id : stringList(params[Q("files")])) {
+        auto file = m_session.file(id);
+        if (!file)
+          return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));
+
+        // Only one level of appending exists, so a file with files appended to it
+        // has nowhere to put them if it becomes appended itself. Refused here
+        // rather than silently dropping them -- which is what closing it and
+        // opening it again used to do, since removing a file removes everything
+        // appended to it.
+        if (!file->m_appendedFiles.isEmpty())
+          return DispatchResult::error(RpcError::InvalidParams,
+                                       Q("%1 has files appended to it and cannot itself be appended").arg(id));
+
+        if (file == target)
+          return DispatchResult::error(RpcError::InvalidParams, Q("%1 cannot be appended to itself").arg(id));
+
+        // The target would go with it, and the append would have nothing left to
+        // attach to.
+        if (target->m_appendedTo == file)
+          return DispatchResult::error(RpcError::InvalidParams,
+                                       Q("%1 cannot be appended to a file appended to it").arg(id));
+
+        files << file;
+      }
+
+      if (files.isEmpty())
+        return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles needs files"));
+
+      appendOpenFiles(*m_session.config, target, files);
+
+      // The suffix follows what is going in, as it does after every other change
+      // to what is selected -- and this is one: an appended track takes the
+      // selection of the track it joins, so appending the only video onto a file
+      // whose video is excluded leaves an audio file, which mkvtoolnix calls
+      // `.mka`.
+      applyDestination(*m_session.config,
+                       computeDestination(*m_session.config, m_session.config->m_destination, false,
+                                          DestinationEnv::defaults()));
+
+      // One call, so one step, and no `continues` for a front-end to remember.
+      // This used to be a close and an open, which was two steps unless the
+      // caller folded them, and cost the files their ids on the way through.
+      m_session.undo.record(Q("appending"), before, *m_session.config);
+      m_session.refreshIds();
+      return DispatchResult::ok(stateObject(m_session));
+    }
+
     auto paths = stringList(params[Q("paths")]);
     if (paths.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles needs paths"));
 
-    QVector<Merge::SourceFilePtr> identified;
-    for (auto const &path : paths) {
-      QString error;
-      auto file = identifyFile(path, error);
+    QString error;
+    auto identified = identifyAll(paths, error);
 
-      if (!file)
-        return DispatchResult::error(RpcError::IdentifyFailed, Q("%1: %2").arg(path).arg(error));
+    if (!identified)
+      return DispatchResult::error(RpcError::IdentifyFailed, error);
 
-      identified << file;
-    }
-
-    appendFilesTo(*m_session.config, target, identified);
-    applyTitleFromFiles(*m_session.config, identified);
+    appendFilesTo(*m_session.config, target, *identified);
+    applyTitleFromFiles(*m_session.config, *identified);
     applyDestination(*m_session.config,
                      computeDestination(*m_session.config, m_session.config->m_destination, false,
                                         DestinationEnv::defaults()));
 
-    // `continues`, as a drag does, and for the same reason: the front-end turns
-    // one gesture into two calls -- close this file, open it onto that one --
-    // and undo should take back the gesture. It says so by asking for it; the
-    // core sees two edits and cannot tell.
+    // `continues` still, for a front-end that appends several files as one
+    // gesture. It is no longer what makes un-appending one step -- that has its
+    // own method now -- but a drag that drops four files is still one thing to
+    // take back.
     m_session.undo.record(Q("appending"), before, *m_session.config, params[Q("continues")].toBool());
+    m_session.refreshIds();
+    return DispatchResult::ok(stateObject(m_session));
+  }
+
+  if (method == Q("merge.unappendFiles")) {
+    auto before = Snapshot::of(*m_session.config);
+
+    // The one operation the Qt GUI has no counterpart for, and the reason it is
+    // here: without it a front-end has to close the file and open it again, which
+    // reads it off the disk a second time and gives back a different object --
+    // new ids, the selections a newly added file gets, nothing left of what a
+    // scan measured. This moves it, so none of that is lost.
+    auto ids = stringList(params[Q("files")]);
+    if (ids.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.unappendFiles needs files"));
+
+    QList<Merge::SourceFile *> files;
+
+    for (auto const &id : ids) {
+      auto file = m_session.file(id);
+      if (!file)
+        return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));
+
+      // Nothing to un-append from. A no-op that answered ok would let a
+      // front-end's bookkeeping be wrong for a whole session without a word.
+      if (!file->isAppended())
+        return DispatchResult::error(RpcError::InvalidParams, Q("%1 is not appended to anything").arg(id));
+
+      files << file;
+    }
+
+    unappendFiles(*m_session.config, files);
+
+    // Nothing this does changes a selection, so this normally decides nothing.
+    // Asked anyway, because the alternative is a reader working out whether it
+    // could have -- and the answer would change the day appending stops copying
+    // the parent's selection.
+    applyDestination(*m_session.config,
+                     computeDestination(*m_session.config, m_session.config->m_destination, false,
+                                        DestinationEnv::defaults()));
+
+    m_session.undo.record(files.size() > 1 ? Q("un-appending files") : Q("un-appending"), before, *m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }

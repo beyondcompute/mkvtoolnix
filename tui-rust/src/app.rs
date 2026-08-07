@@ -1986,34 +1986,20 @@ impl App {
                 None => Effect::Nothing,
             },
 
-            // Only on a file that is appended, which is the direction that is safe
-            // to compose out of a close and an open: an appended file has nothing
-            // appended to it -- mkvtoolnix allows one level -- so closing it takes
-            // nothing else with it.
-            //
-            // The other direction is dark for a reason worth keeping in one place:
-            // removing a file removes everything appended to it, so making a
-            // top-level file appended would drop its own children. `has_appended`
-            // is the fact that would gate it, and it is asked of the parent ids
-            // the core reports rather than of the order of the list.
+            // On an appended file, out on its own again.
             Action::ToggleAppended => match self.file_under_cursor() {
-                Some(file) if file.appended => Effect::Ask(Request::Detach {
-                    file: file.id.clone(),
-                    path: file.file_name.clone(),
-                }),
+                Some(file) if file.appended => Effect::Ask(Request::Detach { file: file.id.clone() }),
 
                 // The other way: onto the nearest top-level file above it. Dark
                 // on the first file, which has nothing above to join, and dark on
-                // a file with appended files of its own -- this is a close and an
-                // open, and closing a file takes everything appended to it with
-                // it. Measured: a middle file with one child leaves *both* behind
-                // when it goes.
+                // a file with appended files of its own -- only one level of
+                // appending exists, so its children would have nowhere to go. The
+                // core refuses that too; the key being dark is this front-end not
+                // offering what it knows would be refused. `has_appended` is the
+                // fact that gates it, asked of the parent ids the core reports
+                // rather than guessed from the order of the list.
                 Some(file) if !self.state.has_appended(file) => match self.state.file_above(file) {
-                    Some(target) => Effect::Ask(Request::Reappend {
-                        file: file.id.clone(),
-                        path: file.file_name.clone(),
-                        target,
-                    }),
+                    Some(target) => Effect::Ask(Request::Reappend { file: file.id.clone(), target }),
                     None => Effect::Nothing,
                 },
 
@@ -4756,14 +4742,15 @@ mod tests {
         assert!(app.state.has_appended(&app.state.files[0]), "the fixture's first file has a child");
         assert!(!app.is_available(Action::ToggleAppended), "offered on a file whose children it would drop");
 
-        // On the appended one: the two calls, aimed at it by id and by path.
+        // On the appended one: the file named by id, and nothing else. The path
+        // used to travel with it, because the file was closed and that path was
+        // what opened it again; the file moves now, so the core already has it.
         app.files.move_to(1, 2, 6);
         assert!(app.is_available(Action::ToggleAppended), "not offered on an appended file");
 
         let request = app.act(Action::ToggleAppended);
-        let Some(Request::Detach { file, path }) = request else { panic!("expected a detach, got {request:?}") };
+        let Some(Request::Detach { file }) = request else { panic!("expected a detach, got {request:?}") };
         assert_eq!(file, "f1");
-        assert_eq!(path, "/media/Show.part2.mkv", "the path is what re-opens it, so it has to travel");
 
         // And not from the tracks pane, where "the file this track came from" is an
         // inference -- the same rule `a` follows. The fixture carries a track so
@@ -4828,12 +4815,11 @@ mod tests {
         app.files.move_to(2, 3, 6);
 
         let request = app.act(Action::ToggleAppended);
-        let Some(Request::Reappend { file, path, target }) = request else {
+        let Some(Request::Reappend { file, target }) = request else {
             panic!("expected an append, got {request:?}")
         };
 
         assert_eq!(file, "f2");
-        assert_eq!(path, "/media/three.mkv", "the path is what opens it again, so it has to travel");
         assert_eq!(target, "f0", "it should join the nearest top-level file above, not the appended one");
 
         // Nothing above: the first file has nowhere to go.
@@ -4843,10 +4829,10 @@ mod tests {
 
     #[test]
     fn a_file_with_children_is_not_appended_anywhere() {
-        // Because this is a close and an open, and closing a file takes everything
-        // appended to it. Measured against the real core: a middle file with one
-        // child leaves both behind when it goes. An operation that silently drops
-        // two other files is not one a key should offer.
+        // Only one level of appending exists, so a file that became appended
+        // would have nowhere to put the files appended to it. The core refuses
+        // it; the key does not offer it, which is the same answer arriving
+        // before the round trip rather than after.
         let state: State = serde_json::from_str(
             r#"{"global":{},"files":[
                  {"id":"f0","fileName":"/media/one.mkv"},

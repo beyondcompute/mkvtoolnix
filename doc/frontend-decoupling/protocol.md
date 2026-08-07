@@ -48,7 +48,7 @@ by the protocol number, so a partial implementation can say what it supports:
 
 | method | answers |
 |---|---|
-| `merge.new` | discards it and starts over |
+| `merge.new {paths?}` | discards it and starts over, optionally from these files |
 | `merge.open {path}` | loads a `.mtxcfg` |
 | `merge.save {path}` | writes one |
 | `merge.state` | the whole state, display-shaped |
@@ -94,7 +94,8 @@ the title and the destination — and those rules are the reason this seam exist
 | method | answers |
 |---|---|
 | `merge.addFiles {paths}` | identifies and adds; returns the state |
-| `merge.appendFiles {paths, target, continues?}` | appends rather than muxing beside |
+| `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
+| `merge.unappendFiles {files}` | an appended file becomes one of its own |
 | `merge.removeFiles {files, continues?}` | |
 | `merge.moveFiles {files, direction, continues?}` | |
 | `merge.moveTracks {tracks, direction, continues?}` | one position per call |
@@ -102,14 +103,36 @@ the title and the destination — and those rules are the reason this seam exist
 
 `continues` folds the edit into the one before it for undo, and every method that
 changes the list takes it. A drag crosses one row at a time — that is what makes
-the row move under the pointer — and un-appending a file is a close and an open;
-in both cases the front-end is the only thing that knows where the gesture ends.
+the row move under the pointer — and the front-end is the only thing that knows
+where the gesture ends. It used to carry un-appending too, when that was a close
+and an open; an operation of its own is a better answer than a flag saying "these
+two were one thing".
 
 **Adding and removing files is undoable**, and the files come back as themselves:
 an undo record owns what it removed, so the object is closed rather than
 destroyed, and it keeps its id, its flags and what a scan measured of it. While it
 waits there it is not in the configuration and not reachable by that id — closed
 is closed.
+
+**A file can move between the two levels**, which the Qt GUI cannot do at all:
+there, appending is decided when a file is added and its drag-and-drop refuses to
+change it. `merge.unappendFiles` moves one out to the top level and
+`merge.appendFiles {files}` moves one in, and both move *the object* — same id,
+same properties, same measured sizes, one undo step. A front-end can compose the
+same effect out of a close and an open, and one did; what that costs is a second
+reading of the file, fresh ids, the properties a newly added file gets, and two
+steps to take back.
+
+`appendFiles` takes `paths` or `files`, not both: one reads files off the disk,
+the other moves ones already open, and a caller sending both has not decided
+which it wanted. Refused, with the request: a file that is not appended has
+nothing to un-append from; a file with files appended to it cannot itself be
+appended, since only one level exists and its children would have nowhere to go.
+
+Appending changes what is selected and un-appending does not. An appended track
+takes the `copy` of the track it joins — mkvmerge concatenates the two, so a track
+that disagreed with the one it continues would be half in the output — and a track
+with no counterpart in the target is appended to the last one and excluded.
 
 ### Properties
 
@@ -164,9 +187,16 @@ otherwise displays a configuration that does not exist:
 core's answer: it knows which edits changed anything, and an edit that changed
 nothing is not on the stack.
 
-Covers the order and every property `setTrack` can set. Anything that adds or
-removes objects clears the stack — its records name objects by pointer, and a
-record naming a destroyed object is the one way this becomes unsafe.
+Covers the order, every property `setTrack` can set, and which files are open and
+where. What clears it is a configuration replaced wholesale — `merge.open` and
+`merge.new` — because its records name objects by pointer and those objects
+really do go.
+
+**The files a session starts with are not undoable.** `merge.new {paths}` is how
+a front-end says so: it clears the stack and then adds them, so a starting point
+is whatever the stack was cleared over. Files named on a command line are that,
+not an edit to something — sent through `merge.addFiles` instead, they land on the
+stack and the first undo of a session closes the file that was asked for.
 
 ### Measuring
 

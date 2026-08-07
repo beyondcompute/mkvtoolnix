@@ -211,7 +211,12 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
             .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()).to_string_lossy().into_owned())
             .collect();
 
-        client.ask(wire::AddFiles { paths }).map_err(|e| describe(&client, e))?
+        // `merge.new`, not `merge.addFiles`: these files are the configuration the
+        // session starts from rather than an edit to one, and saying so is what
+        // keeps them off the undo stack. Sent through it even though nothing is
+        // open yet -- what makes them a starting point is being named here, not
+        // the configuration happening to be empty.
+        client.ask(wire::NewConfig { paths }).map_err(|e| describe(&client, e))?
     };
 
     let treatment = options.tags;

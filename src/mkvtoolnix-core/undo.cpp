@@ -131,17 +131,21 @@ Layout::of(Merge::MuxConfig const &config) {
   Layout layout;
   layout.files = config.m_files;
 
+  auto note = [&layout](Merge::SourceFilePtr const &file) {
+    layout.appended[file.get()]   = file->m_appendedFiles;
+    layout.parts[file.get()]      = file->m_additionalParts;
+    layout.appendedTo[file.get()] = file->m_appendedTo;
+    layout.isAppended[file.get()] = file->m_appended;
+  };
+
   // Every level, because a removal can take a file out of any of them: closing
   // an appended file leaves its parent in place, and closing the parent takes
   // the appended one with it.
   for (auto const &file : config.m_files) {
-    layout.appended[file.get()] = file->m_appendedFiles;
-    layout.parts[file.get()]    = file->m_additionalParts;
+    note(file);
 
-    for (auto const &child : file->m_appendedFiles) {
-      layout.appended[child.get()] = child->m_appendedFiles;
-      layout.parts[child.get()]    = child->m_additionalParts;
-    }
+    for (auto const &child : file->m_appendedFiles)
+      note(child);
   }
 
   return layout;
@@ -157,6 +161,12 @@ Layout::restore(Merge::MuxConfig &config)
 
   for (auto it = parts.begin(); it != parts.end(); ++it)
     it.key()->m_additionalParts = it.value();
+
+  for (auto it = appendedTo.begin(); it != appendedTo.end(); ++it)
+    it.key()->m_appendedTo = it.value();
+
+  for (auto it = isAppended.begin(); it != isAppended.end(); ++it)
+    it.key()->m_appended = it.value();
 }
 
 bool
@@ -212,7 +222,11 @@ Layout::holdsTrack(Merge::Track const *track)
 bool
 Layout::operator==(Layout const &other)
   const {
-  return (files == other.files) && (appended == other.appended) && (parts == other.parts);
+  return (files == other.files)
+      && (appended == other.appended)
+      && (parts == other.parts)
+      && (appendedTo == other.appendedTo)
+      && (isAppended == other.isAppended);
 }
 
 Snapshot

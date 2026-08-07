@@ -202,6 +202,12 @@ pub fn apply(
         // where the new tracks went.
         Request::AddFiles { paths } => client.ask(wire::AddFiles { paths }).map(Some),
 
+        // The configuration the session starts from, rather than an edit to one.
+        // `merge.new` clears the undo stack, which is the whole point: the files
+        // named on the command line are where history begins, so `u` on a fresh
+        // session has nothing to take back.
+        Request::StartFrom { paths } => client.ask(wire::NewConfig { paths }).map(Some),
+
         // Concatenated onto another file, which is a different thing entirely:
         // one track continuing into another rather than a second beside it.
         // mkvmerge distinguishes them, so this does too, and the two have
@@ -221,35 +227,28 @@ pub fn apply(
 
         Request::RemoveFiles { files } => client.ask(wire::RemoveFiles { files }).map(Some),
 
-        // Closed and opened again, in that order, because there is no operation
-        // for it: appending is decided when a file is added, and neither the core
-        // nor the Qt GUI can undo that decision in place.
+        // One call, and the file moves rather than being closed and read again.
+        // Nothing is lost, so the message says what happened and stops -- the
+        // shape every message here takes is what happened and then what it cost,
+        // and this one costs nothing.
+        Request::Detach { file } => client.ask(wire::UnappendFiles { files: vec![file] }).map(|state| {
+            note = Some("un-appended".to_owned());
+            Some(state)
+        }),
+
+        // The other direction, and the same method the other way round. See
+        // `Request::Reappend` for why the target is the file above and not one you
+        // pick.
         //
-        // The removal first, so the path is free of the configuration before it is
-        // identified again -- adding it while it is still appended would be adding
-        // the same file twice, which the core would let happen.
-        Request::Detach { file, path } => client.ask(wire::RemoveFiles { files: vec![file] }).and_then(|_| {
-            // What happened, and what it cost, in that order and in words
-            // somebody would say -- the shape every message here takes, written
-            // down under "The words on screen" in the README along with which
-            // words to use.
-            //
-            // The cost is real and was measured: a track unselected before this
-            // comes back selected, because the file is opened again and gets
-            // whatever a newly opened file gets.
-            note = Some("un-appended, re-read from disk, its tracks are selected again".to_owned());
-
-            client.ask(wire::AddFiles { paths: vec![path] }).map(Some)
-        }),
-
-        // The other direction, and the same two calls the other way round: closed,
-        // then opened again onto the file above it. See `Request::Reappend` for
-        // why the target is that file and not one you pick.
-        Request::Reappend { file, path, target } => client.ask(wire::RemoveFiles { files: vec![file] }).and_then(|_| {
-            note = Some("appended — read again from disk, its tracks are selected again".to_owned());
-
-            client.ask(wire::AppendFiles { paths: vec![path], target }).map(Some)
-        }),
+        // This one does cost something, and it is not the file being re-read: an
+        // appended track takes the selection of the track it joins, because
+        // mkvmerge concatenates the two.
+        Request::Reappend { file, target } => {
+            client.ask(wire::AppendOpenFiles { files: vec![file], target }).map(|state| {
+                note = Some("appended — its tracks take the selections of the ones they join".to_owned());
+                Some(state)
+            })
+        }
 
         Request::Undo => client.ask(wire::Undo {}).map(|_| None),
         Request::Redo => client.ask(wire::Redo {}).map(|_| None),
