@@ -256,9 +256,9 @@ ASKED FOR, NOT BUILT YET
     the same type -- so the two directions are not flag flips.
 
     What it costs, and the status line says so rather than a dialog asking: the
-    file is read again from disk, so its ticks are back to their defaults -- any
-    you had changed on that file are chosen again -- and the undo stack clears,
-    because adding and removing files is what clears it.
+    file is read again from disk, ticks reset to defaults -- any you had changed
+    on that file are chosen again -- and the undo stack clears, because adding and
+    removing files is what clears it.
 
     Two things that paragraph used to say and should not have. "Its tracks come
     back at the end of the order" is not what happens: measured, they land where a

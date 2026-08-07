@@ -236,7 +236,13 @@ pub fn apply(
             // unticked before detaching, is that the tick comes back -- the file
             // is added afresh, so its copy flags are whatever adding a file
             // decides, not what you had chosen for it.
-            note = Some("un-appended — read again from disk, so its ticks are back to their defaults".to_owned());
+            //
+            // "ticks" rather than "checkboxes", which is the more familiar word
+            // and names something this program does not draw: the column is `cp`
+            // and what is in it is `✓`. The docs, the hints and the table all say
+            // tick, and one line calling it something else is one line teaching a
+            // second name for the same thing.
+            note = Some("un-appended — read again from disk, ticks reset to defaults".to_owned());
 
             client.ask(wire::AddFiles { paths: vec![path] }).map(Some)
         }),
