@@ -453,8 +453,12 @@ job status is written on status transitions, not only on a clean close -- but it
 means the check cannot observe anything that happens during `aboutToClose`,
 including `Model::saveJobs()` and therefore `jobQueue/order`.
 
-**There is still no front-end.** The whole premise — that this seam is a good
-one to build against — remains untested by the only thing that could test it.
+**The premise has since been tested by the thing that can test it.** There is a
+front-end -- `tui-rust/` -- and it drives this seam for everything it does, with
+`tests/against_the_real_core.rs` and `tests/whole_encode.rs` running the real core,
+the real sidecar and real ffmpeg. What that exercise found is in `learnings.md`,
+and the short version is that the seam held: what it cost was a handful of untyped
+mistakes at the wire, not a boundary in the wrong place.
 
 ## 9. Negative cases
 

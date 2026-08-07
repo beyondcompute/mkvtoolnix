@@ -1,7 +1,9 @@
 # Re-encoding a track
 
-Nothing here is built. This records the shape and the hazards, so that if it is
-built it is not designed twice, and if it is not, the reasons are findable.
+Built: `encode-rust` is the sidecar, `e` is the key, and
+`encode-rust/tests/against_ffmpeg.rs` drives it against a real ffmpeg. This is the
+reasoning it came out of, and the hazards that are still hazards -- the first
+section is one of those rather than a solved problem.
 
 ## The one number that means two things
 

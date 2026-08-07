@@ -5,8 +5,9 @@ true of MKVToolNix) and [learnings.md](learnings.md) (the transferable lessons).
 
 A file carries per-track byte counts only if whoever muxed it wrote statistics tags.
 mkvmerge writes them into everything it produces; ffmpeg and most web encoders do not.
-For the rest, the number has to be arrived at by reading the file, and `merge.measure`
-does that by running `mkvinfo --track-info` in a detached thread.
+For the rest, the number has to be arrived at by reading the file. `merge.measure` does
+that on a detached thread, walking the file in this process -- section 3 is how it got
+there from a subprocess, and what that move needed.
 
 The question this document answers is how expensive that has to be. Measurements are
 from an M-series Mac, 24 GB RAM, files on an internal SSD.

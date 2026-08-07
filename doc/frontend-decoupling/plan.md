@@ -4,6 +4,11 @@ Companion document: [README.md](README.md) — goal, considerations and the full
 findings this plan is built on. See also [testing.md](testing.md) and
 [learnings.md](learnings.md).
 
+**Every phase is done.** This is kept for why the phases were ordered as they were,
+which is the part that would be lost. Where it sketches methods -- `merge.patch`,
+`prefs.get`, `merge.canMove` -- it is superseded: [protocol.md](protocol.md) is the
+surface that exists, and a test fails if that file and the dispatch table disagree.
+
 Status, by phase:
 
 | Phase | State |
@@ -14,12 +19,16 @@ Status, by phase:
 | 3 — structure operations | **done** — add, remove, move and drop-legality, all differentially checked |
 | 4 — job queue | **done** — running a mux (`#GUI#` protocol, exit-code mapping, seam D), plus queueing, ordering and persistence. Verified end to end: the core queues a job and the real GUI runs it (`rake tests:interop`). Not done: concurrency, and a design for two processes sharing one queue directory |
 | 5 — lift policy out of `Tab` | **done for the rules that operate on a configuration** — destination, title, copy-this-track, the pre-mux checks, overwrite detection and attachment admission. What remains in `Tab` is selection handling and widget wiring, which a front-end supplies itself |
-| 6 — front-end | **walking skeleton done** — `tools/mtx-tui` drives a complete workflow through the command-line contract (`rake tests:frontend`), which is what found the missing `state`, `add` and `set` commands. A real TUI, and the RPC layer under it, are still to come |
+| 6 — front-end | **done** — `tui-rust/` is a terminal front-end over the RPC layer: files and tracks from `merge.state`, editing, reordering, undo, measuring, a real mux, and a second sidecar for re-encoding. `tests/against_the_real_core.rs` drives it against the real core |
 
 The RPC layer of phase 1 was postponed on purpose: the corpus is what makes every later
-step verifiable, and its goldens survive a protocol change, so it was built first. Nothing
-has yet tested whether this seam is pleasant to build a front-end against — that remains
-the largest unvalidated assumption.
+step verifiable, and its goldens survive a protocol change, so it was built first.
+
+The largest unvalidated assumption -- whether this seam is pleasant to build a
+front-end against -- has since been tested by building one. It held. What it cost was
+not the boundary but the wire: every defect the front-end suffered at the seam came
+from an untyped JSON object, and the write-up is `learnings.md` §10, which is the
+longest section in that file for a reason.
 
 Line references are against `release-98.0` + local commits.
 

@@ -8,20 +8,21 @@ Companion documents:
 - [plan.md](plan.md) — the phased implementation plan, and the upstream policy it rests on
 - [testing.md](testing.md) — what each test mechanism can and cannot establish, and where
   green runs have already misled
-- [learnings.md](learnings.md) — the transferable lessons, including several that correct
-  a belief stated confidently earlier in this document. Lesson 10 is the one that cost the
-  most: a typed language buys nothing at a seam that is not typed, and every process
-  boundary here was one
+- [learnings.md](learnings.md) — the transferable lessons, several of which correct a
+  belief stated confidently earlier in this document. Lesson 10 cost the most: a typed
+  language buys nothing at a seam that is not typed, and every process boundary here was
+  one
 - [measuring-track-sizes.md](measuring-track-sizes.md) — what `merge.measure` costs, the
   profile that made it 6× cheaper, and the sampled estimator that was measured and declined
 - [protocol.md](protocol.md) — the RPC surface **as built**, checked against the dispatch
   table by a test. `plan.md`'s sketch of it predates the implementation and is superseded
 - [encode-protocol.md](encode-protocol.md) — `mtx-encode`'s surface: the second
   sidecar's methods, and what it deliberately does not do
-- [transcoding.md](transcoding.md) — re-encoding a track through ffmpeg: the shape, the
-  hazards, and why it is not built
-- [interrupting-a-mux.md](interrupting-a-mux.md) — what a stopped mux should leave behind,
-  and why "stop" is not "pause". A choice, not yet made
+- [transcoding.md](transcoding.md) — re-encoding a track through ffmpeg: why it is a
+  second sidecar, what the produced file must not carry over, and the one hazard that
+  is still one
+- [interrupting-a-mux.md](interrupting-a-mux.md) — what a stopped mux leaves behind, and
+  why "stop" is not "pause"
 
 Status: **the merge tool works headlessly, end to end.** `mkvtoolnix-core` identifies
 files, applies the defaults engine, builds and edits a configuration, produces a mkvmerge
@@ -31,18 +32,18 @@ real GUI will pick up and run (finding 20).
 The tree operations are validated against the real Qt item models by a differential check
 (51 scenarios); behaviour is pinned by an 84-case corpus, and the RPC seam by 52 more.
 
-**A front-end now exists.** `tui-rust/` is a terminal front-end driving the
-protocol — files and tracks rendered from `merge.state`, reordering, copy
-toggling, per-track measurement, in-place editing of a language, undo, and a
-real mux. It holds no merge logic: which properties apply to which track type is
-answered by `merge.setTrack`'s `skipped` rather than decided here, state is
-replaced from what a mutating call returns rather than patched, and applied
-values are displayed rather than requested ones. See `tui-rust/README.md`,
-including the divergences it takes deliberately.
+**A front-end now exists.** `tui-rust/` drives the protocol for everything it does:
+files and tracks from `merge.state`, editing, reordering, undo, measuring, a real
+mux, and a second sidecar for re-encoding a track. It holds no merge logic — which
+properties apply to which track type comes back in `merge.setTrack`'s `skipped`,
+state is replaced rather than patched, and applied values are displayed rather than
+requested ones. Its own README has the details, including what it diverges on
+deliberately.
 
 **Not done:** concurrency and a design for two processes sharing one queue
-directory; editing anything but a language and the flags; multi-select; and
-re-encoding, which is sketched in `transcoding.md` and deliberately not started.
+directory; a chapters editor; attachments as something you can add rather than only
+keep or drop; and saving a `.mtxcfg`, which waits on the core telling the truth
+about whether the write succeeded.
 
 Line references are against `release-98.0` + local commits.
 

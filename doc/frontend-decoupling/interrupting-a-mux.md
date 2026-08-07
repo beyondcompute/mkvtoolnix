@@ -1,28 +1,26 @@
-# What a stopped mux should leave behind
+# What a stopped mux leaves behind
 
-Nothing here is decided. It is written down because the current behaviour is
-defensible only by accident, and the fix is a choice rather than a bug.
+Built, and this is the reasoning it came out of. `mux_runner.cpp` is the code.
 
-## Where it stands
+## What it used to do
 
-`merge.run` starts mkvmerge writing **directly to the destination**. Stopping
+`merge.run` started mkvmerge writing **directly to the destination**. Stopping
 sends SIGINT, which mkvmerge handles by sanitising what it has written
 (`output_control.cpp:255`): the cues are rendered, the duration is filled in
 from the largest timestamp seen, the EBML head is updated.
 
-So a stopped mux leaves, at the path the user chose for their finished file:
+So a stopped mux left, at the path chosen for the finished file:
 
 * nothing at all, if it had not opened the output yet — the good case;
 * otherwise a short file **that plays**, and therefore looks finished.
 
-Running again overwrites it. That is the whole of the current design, and the
-objection to it is right: a file that is not the output, wearing the output's
-name, waiting to be mistaken for it. "Stop" does not mean "pause", so there is
-nothing that partial file is *for*.
+Running again overwrote it. The objection is the one that decided this: a file
+that is not the output, wearing the output's name, waiting to be mistaken for it.
+"Stop" does not mean "pause", so there is nothing that partial file is *for*.
 
-## The shape of the fix
+## What it does now
 
-**Mux into a working directory beside the destination, and move on success.**
+**Muxes into a working directory beside the destination, and moves on success.**
 The destination is then never a lie: it either does not exist or is complete.
 
 ```
@@ -38,12 +36,18 @@ directory can hold whatever it produces, and everything in it moves together.
 Beside the destination, not in `/tmp`, so the move is a rename within one
 filesystem: atomic, instant, and no second copy of a fifty-gigabyte file.
 
-The substitution belongs in the runner, at the moment of running. The
-configuration keeps the real destination — `merge.buildOptions` has to keep
-showing what the user asked for, and a `.mtxcfg` saved from a session must open
+The substitution is made in the runner, at the moment of running, and nowhere
+else. The configuration keeps the real destination — `merge.buildOptions` has to
+go on showing what was asked for, and a `.mtxcfg` saved from a session must open
 in the Qt GUI pointing at the right place.
 
-## What happens on stop
+Moving into place is a transaction rather than a rename. Splitting produces
+several files and they must all arrive or none: an existing destination is moved
+aside as `.mkvtoolnix-core-backup-<transaction>-<name>` first, the new files are
+moved in, and the backups are removed only when every one of them has landed. A
+failure part-way puts the backups back.
+
+## On stop
 
 **Discarded.** The working directory goes with the run. Nothing is left at the
 destination and nothing is left beside it.

@@ -126,24 +126,19 @@ columns wide can carry the word "def". A caption leans into slack, shortens when
 leaning is not enough, and never leaves the column it names.
 
 **Forced is offered on subtitle tracks, and on any track that already has it.**
-mkvmerge takes the flag on audio and video too. It means "play this whatever the
-preferences say", which is a subtitle idea — the foreign-language sign in an
-otherwise English film — so offering it on every row is a cursor stop on every row
-for the sake of the rare one. A flag the file already carries stays editable
-wherever it is, because a flag you can see and cannot clear is worse than one you
-can set by mistake, and because the front-end has to stay honest about a file it
-did not write.
+mkvmerge takes the flag on audio and video too, but it means "play this whatever
+the preferences say" — a subtitle idea, the foreign-language sign in an otherwise
+English film. Offering it everywhere is a cursor stop on every row for the sake of
+the rare one. A flag the file already carries stays editable wherever it is: one
+you can see and cannot clear is worse than one you can set by mistake.
 
-Per row, not per session: a file carrying a forced audio track does not unlock the
-flag on every other row on screen. That rule would make a cell's behaviour depend
-on a file elsewhere in the list, and closing that file would take the cell away
-again. The cost is that a *second* forced audio track cannot be set here — the Qt
-GUI is where that belongs.
+Per row, not per session. One file with a forced audio track does not unlock the
+flag on the rest — that would make a cell depend on a file elsewhere in the list,
+and closing that file would take the cell away again. The cost: a *second* forced
+audio track has to be set in the Qt GUI.
 
-The bar goes with it. `┃` is the seam between two cells the cursor can stop on, so
-an audio row's `def` carries none: `D` with two blank columns after it. Drawing it
-as the left cell's own right edge was tried and reverted — a mark against a cell
-nobody can stop on is a mark saying nothing.
+`┃` is the seam between two cells you can stop on, so an audio row's `def` has
+none.
 
 **copy and enabled are different things.** *Copy* decides whether the track
 reaches the output at all. *Enabled* is the Matroska `FlagEnabled` element
@@ -172,74 +167,56 @@ Where the pointer meets the file cursor's own band, the band keeps the name and 
 pointer keeps its glyph.
 
 **The tags captions stick to the top** once their section scrolls past them, and
-the mark they carry -- keep or drop every tags row -- can be pressed there. It does
-not move the cursor to the row it stands for: that row is off the top, so placing
-the cursor would scroll the list back to show a control already on screen, and the
-tick would leave from under the pointer. A stuck header is somewhere to press, not
-somewhere to navigate to.
+the mark they carry — keep or drop every tags row — can be pressed there. Pressing
+it does not move the cursor to the row it stands for: that row is off the top, so
+the list would scroll back and the mark would leave from under the pointer.
 
 **The keys about files are drawn on the files pane**, right-aligned in its bottom
-border: its captions name its columns from the top, and these say what can be done
-to what is between them. Furniture in the frame rather than a row, so the pane
-spends no height on them -- and the bar gets the columns back, which is what it is
-short of. At eighty columns, moving these two out is what lets `q quit` back onto
-the first line.
+border. Captions above, keys below, and neither costs the pane a row. The status
+bar gets those columns back: at eighty, moving these two out is what lets `q quit`
+back onto the first line.
 
-They leave the bar only when the pane is really drawing them. With `--borders none`
-there is nowhere to put them and the bar keeps them, from one answer to "who is
-drawing these" rather than two -- a key advertised in neither place is a key nobody
-finds. On a pane too narrow to hold them clear of the overflow marks, which own the
-middle of that same line, they are dropped rather than crammed; the keys go on
-working, as they do when the bar runs out of room.
+The bar keeps them when the pane cannot draw them — with `--borders none` there is
+no border to draw in. One answer decides which of the two is drawing, because a key
+advertised in neither place is a key nobody finds. On a pane too narrow to fit them
+beside the overflow marks they are dropped, as the bar drops hints it has no room
+for; the keys still work.
 
-A files key greys where it stands rather than leaving: `a` is dark when there is
-nothing to append onto. That is the treatment global keys get, and the reason these
-two are their own scope rather than contextual ones -- a hint that vanishes and
-comes back is harder to learn than one that greys.
+`a` greys where it stands when there is nothing to append onto, rather than
+leaving. A hint that comes and goes is harder to learn than one that dims.
 
-**The scrollbars are draggable.** Every pane with one: press the thumb and the
-list follows the pointer, press the track and the thumb comes to you. Taking the
-thumb by its middle keeps it there rather than snapping its top under the pointer,
-which is the thing that makes a scrollbar feel like it is arguing. A drag that
-wanders off the bar goes on scrolling until the button comes up, as every list
-does.
+**The scrollbars are draggable**, in every pane that has one. Press the thumb and
+the list follows the pointer; press the track and the thumb comes to you. Taking
+the thumb by its middle keeps it there instead of snapping it under the pointer. A
+drag that wanders off the bar goes on scrolling until the button comes up.
 
-The bar is drawn *in* the pane's border, so every cell of it is also a cell of the
-pane -- which is why a press there used to select whatever row it was beside, the
-one place the pointer did something other than what it was over. The bars are asked
-before the panes now.
+A bar is drawn *in* the pane's border, so its cells are the pane's cells too — which
+is why pressing one used to select the row beside it. Bars are asked before panes
+now.
 
-Dragging moves the window and the cursor comes along only as far as it must. That
-is the opposite of everywhere else, where the cursor leads and the window catches
-up, and both directions keep the same invariant: the cursor is on screen, or the
-next keystroke teleports the list back to it.
+Dragging moves the window; the cursor follows only as far as it must to stay on
+screen. Everywhere else the cursor leads and the window catches up.
 
-**The hints are buttons.** They read as ones, so pressing a hint does what the key
-does -- and only that: no cursor moved, no pane focused, because pressing `o open`
-is pressing `o`. A hint that would do nothing is not a target at all; it is dim, and
-a press on it is a press on the bar. The pairs are not targets either -- "arrows
-move" and "shift+K/J reorder" stand for two keys each, and a click cannot say which
-was meant.
+**The hints are buttons.** Pressing one does what the key does and nothing else —
+no cursor moved, no pane focused, because pressing `o open` is pressing `o`. A dim
+hint is not a target. Nor are the pairs: "arrows move" stands for two keys, and a
+click cannot say which.
 
-Where they are is not something the pointer works out. The bar wraps at one width
-and not another, drops what will not fit, and gives its first row to a message when
-there is one, so the renderer reports what it drew and where -- `ui::render` hands
-back a list of pressable spots, and the next event reads it. A hit test that
-recomputed those decisions would be a second copy of the layout, disagreeing on
-exactly the narrow terminals the first one is interesting on.
+The pointer does not work out where they are. The bar wraps at one width and not
+another, drops what will not fit, and gives its first row to a message when there
+is one — so `ui::render` reports what it drew and where, and the next event reads
+that. Recomputing it would be a second copy of the layout, wrong on exactly the
+narrow terminals the first one is interesting on.
 
-**A box takes the pointer as well as the keyboard.** While a box is on screen,
-clicks belong to it rather than reaching the table behind it. The keyboard always
-worked this way -- a box takes the keys before the keymap is consulted, which is
-why `q` types a `q` into a path instead of quitting.
+**A box takes the pointer as well as the keyboard.** Clicks belong to the box, not
+to the table behind it — as the keys always have: a box takes them before the
+keymap is consulted, which is why `q` types a `q` into a path.
 
-In the open box that means the list can be clicked: a click chooses the name under
-the pointer and the wheel walks the list. Choosing, not opening -- enter is what
-opens, as the footer says, and a single click that took a `.mtxcfg` would be one
-stray press from discarding the session. There is no double click to tell the two
-apart with: terminal mouse reporting has no such event, only two presses and a
-clock. A click beside the box does nothing; it is neither the box's business nor
-the table's.
+In the open box, a click chooses the name under the pointer and the wheel walks the
+list. Choosing, not opening: enter opens, and a single click that took a `.mtxcfg`
+would be one stray press from discarding the session. There is no double click to
+tell them apart — terminal mouse reporting has no such event, only two presses and
+a clock. A click beside the box does nothing.
 
 **A file being read spins after its name**, in the lane `≠` and `▲` use, because
 what those say is about the file's bytes and so is this. They win it while they
@@ -256,11 +233,9 @@ into everything it produces. A file carrying none shows nothing rather than
 zero — the size is genuinely unknown without reading the file, and
 `mkvinfo --track-info` is what would read it, at the cost of a pass over it.
 
-An attachment is the exception: identification reports its size, because an
-attached file's length is a fact about the file rather than something to be
-counted through it. Its row shows that size, its file name in the name column, and
-its content type where a chapters row puts its count — the codec cell is given up
-so the long word "attachment" can run into it.
+An attachment is the exception — identification reports its size. Its row shows
+that size, its file name in the name column, and its content type where a chapters
+row puts its count.
 
 **The destination's suffix follows what goes into it.** Take the video out and the
 output becomes `.mka`; put it back and it is `.mkv` again. The core decides this,
@@ -278,11 +253,10 @@ little larger: writing a container costs something — 3.1 MB on a 1.36 GB file,
 named here rather than hidden in a fudge factor, because it is exactly what
 someone comparing the estimate with `ls -l` is looking at.
 
-Attachments are in the sum, and were the one real hole in it: a file with two
-audio tracks and a 3 MB attachment projected 1.54 MB and muxed to 4.54 MB. Their
-bytes are copied in whole, which makes them a surer number than a stream's — and
-the danger was not the error but the mark, since a row skipped by kind is not a
-row whose size is unknown, so the sum still wore `~`.
+Attachments are in the sum, and were the one real hole in it: two audio tracks and
+a 3 MB attachment projected 1.54 MB and muxed to 4.54 MB. Worse than the error was
+the mark — a row skipped by kind is not a row whose size is unknown, so the sum
+still wore `~`.
 
 The two marks carry the distinction that matters. `~83.5GB` means every stream
 that goes in was counted, so the only thing missing is the container. `≥83.5GB`
@@ -291,17 +265,14 @@ file — the number is a floor, not an estimate. The scan is what turns one into
 the other, so `≥` on a file with no statistics tags is usually a number that is
 still arriving; with `--no-measure` it is the final answer.
 
-**The scan runs whenever a file arrives**, not only at startup — opening,
-appending, opening a saved configuration, and detaching a file all ask for one.
-It used to run once, so a file opened a minute in had an empty size column for
-the rest of the session, and the sum beside the destination stayed a floor
-forever. Which requests can bring a file in is a question the request answers
-(`Request::brings_files`) rather than something remembered at each call site.
+**The scan runs whenever a file arrives**, not only at startup: opening,
+appending, opening a saved configuration and un-appending all ask for one. Which
+requests can bring a file in is answered by the request (`Request::brings_files`),
+not remembered at each call site.
 
-Asking is cheap by design: the core skips a file that states its own sizes and
-one that is already being scanned, so the request costs a round trip when there
-is nothing to do. It also reads one file at a time, so several arriving at once
-is a queue rather than four passes over the disk.
+Asking costs nothing when there is nothing to do — the core skips a file that
+states its own sizes, and one already being scanned. It reads one file at a time,
+so several arriving at once is a queue rather than four passes over the disk.
 
 When splitting is on the sum is labelled `total`: mkvmerge writes
 `<base>-001.mkv` and as many more as it needs, so it is not the size of the path
@@ -330,18 +301,14 @@ and they do not have to match.** An action called `Detach` whose hint says
 | **destination** | output, target | except the key hint, which says `output` because the bar is short of columns |
 | **open** | add, import | the key is `o`; the core calls it `addFiles` and the screen does not |
 
-Two of those are worth the whole table. "Selection" was free because nothing else
-on screen claims it: the open box **marks**, the cursor is a **cursor**. And the
-`output`/`destination` split is a real inconsistency, kept because eight columns in
-the hint bar are worth more than the word — if the bar ever has room, the hint
-should say destination.
+"Selection" was free because nothing else on screen claims it: the open box
+**marks**, the cursor is a **cursor**. The `output`/`destination` split is a real
+inconsistency, kept because eight columns in the hint bar are worth more than the
+word — if the bar ever has room, the hint should say destination.
 
-Messages say what happened and, when it cost something, what it cost — in that
-order, in one line. "un-appended, re-read from disk, its tracks are selected again"
-is the shape: the act, the mechanism only where it explains the cost, and the cost
-in words nobody has to decode. Two earlier goes at that line named the mechanism
-alone ("its ticks are the ones identification gives") and then the cost in a
-register nobody speaks ("copy choices reset to defaults").
+A message says what happened, then what it cost, in one line:
+
+> un-appended, re-read from disk, its tracks are selected again
 
 ## Deliberate divergences from the rest of mkvtoolnix
 
