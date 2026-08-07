@@ -250,16 +250,25 @@ stateObject(Session const &session) {
   auto const &config = *session.config;
   QJsonObject root, global;
 
-  global[Q("destination")] = config.m_destination;
+  // Every global merge.set can write, from the same table merge.globalSchema
+  // publishes -- so a key added there is reported without anyone remembering to
+  // come here.
+  //
+  // Four of them were listed by hand, and the other ten were writable and not
+  // readable. That is the same defect the tracks had, and it hid the same way:
+  // a value no front-end can display is one none offers, so nobody misses it.
+  // It surfaced when editing a file's chapters set the `chapters` global and
+  // there was no way to see that it had.
+  for (auto const &property : globalProperties())
+    global[property.key] = globalValue(config, property);
 
-  // Whether it is already there. A filesystem fact, reported like the source
-  // files' sizes and completeness are, so a front-end can ask before it
-  // overwrites without stat-ing a path it was given rather than resolved.
+  // The two that are not settings. Whether the destination is already there is a
+  // filesystem fact, reported like the source files' sizes are so a front-end can
+  // ask before it overwrites; whether splitting is on is derived from which of
+  // the split settings hold values.
   global[Q("destinationExists")] = !config.m_destination.isEmpty() && QFileInfo::exists(config.m_destination);
-  global[Q("title")]       = config.m_title;
-  global[Q("webm")]        = config.m_webmMode;
-  global[Q("splitting")]   = config.isSplittingEnabled();
-  root[Q("global")]        = global;
+  global[Q("splitting")]         = config.isSplittingEnabled();
+  root[Q("global")]              = global;
 
   QJsonArray files;
   for (auto const &file : config.m_files) {
@@ -1215,7 +1224,11 @@ Server::dispatch(QString const &method,
     for (auto const &track : tracks)
       applied.append(setMuxThis(*track, copy));
 
-    m_session.undo.record(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config);
+    // `continues` because a tick can be half of a gesture: replacing a file's
+    // chapters sets the `chapters` global and unticks the row that supplied
+    // them, and undoing one without the other puts both sets in the output.
+    m_session.undo.record(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config,
+                          params[Q("continues")].toBool());
 
     // The suffix follows what is going in. Dropping the video from a film leaves
     // an audio file, and mkvtoolnix calls that `.mka` -- Tab::onMuxThisChanged
@@ -1288,13 +1301,25 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.set")) {
-    auto key = params[Q("key")].toString();
+    auto key    = params[Q("key")].toString();
+    auto before = Snapshot::of(*m_session.config);
 
     QString error;
     auto applied = setGlobalProperty(*m_session.config, key, params[Q("value")], error);
 
     if (!applied)
       return DispatchResult::error(RpcError::InvalidParams, error);
+
+    // Recorded, which it was not: globals were outside undo entirely. It showed
+    // the first time two calls had to happen together -- editing a file's
+    // chapters sets `chapters` and stops copying the ones the source carries,
+    // and only the second was recorded, so undo put the source's chapters back
+    // and left the chapter file in place. Both sets, which is what the pair
+    // exists to prevent.
+    //
+    // `continues` for the same reason every other method has it: the front-end
+    // is the only thing that knows the two calls were one gesture.
+    m_session.undo.record(Q("edit"), before, *m_session.config, params[Q("continues")].toBool());
 
     result[Q("key")]   = key;
     // The stored value, which is not always the one sent: a language is

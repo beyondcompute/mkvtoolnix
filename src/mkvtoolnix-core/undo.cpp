@@ -1,6 +1,7 @@
 #include "common/common_pch.h"
 
 #include "common/qt.h"
+#include "mkvtoolnix-core/global_props.h"
 #include "mkvtoolnix-core/undo.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 
@@ -229,9 +230,39 @@ Layout::operator==(Layout const &other)
       && (isAppended == other.isAppended);
 }
 
+Globals
+Globals::of(Merge::MuxConfig const &config) {
+  Globals globals;
+
+  for (auto const &property : globalProperties())
+    globals.values[property.key] = globalValue(config, property);
+
+  return globals;
+}
+
+void
+Globals::restore(Merge::MuxConfig &config)
+  const {
+  for (auto it = values.begin(); it != values.end(); ++it) {
+    // Through the same setter merge.set uses, so restoring a value goes through
+    // whatever normalising storing it did -- a language is round-tripped, a
+    // destination is cleaned up. A restore that wrote the members directly would
+    // be a second way of storing a global, and the two would disagree the first
+    // time one of them learned something.
+    QString ignored;
+    setGlobalProperty(config, it.key(), it.value(), ignored);
+  }
+}
+
+bool
+Globals::operator==(Globals const &other)
+  const {
+  return values == other.values;
+}
+
 Snapshot
 Snapshot::of(Merge::MuxConfig const &config) {
-  return Snapshot{Arrangement::of(config), Layout::of(config)};
+  return Snapshot{Arrangement::of(config), Layout::of(config), Globals::of(config)};
 }
 
 void
@@ -242,12 +273,13 @@ Snapshot::restore(Merge::MuxConfig &config)
   // configuration that something could read.
   layout.restore(config);
   arrangement.restore(config);
+  globals.restore(config);
 }
 
 bool
 Snapshot::operator==(Snapshot const &other)
   const {
-  return (arrangement == other.arrangement) && (layout == other.layout);
+  return (arrangement == other.arrangement) && (layout == other.layout) && (globals == other.globals);
 }
 
 bool
@@ -282,9 +314,22 @@ UndoStack::record(QString const &label,
   auto after = Snapshot::of(config);
 
   // Part of the gesture already recorded: keep where that gesture started and
-  // move its end, so the whole drag is one step. Guarded by the label as well,
-  // so a continuation cannot fold itself into an unrelated edit.
-  if (continues && !m_done.isEmpty() && (m_done.back().label == label)) {
+  // move its end, so the whole drag is one step.
+  //
+  // The label of the *first* call wins, and the label is no longer part of the
+  // condition. It was -- a continuation only folded into a step with the same
+  // label -- and that quietly refused to fold the cases that need it most: a
+  // gesture made of two different calls. Un-appending a file was a close and an
+  // open and so cost two presses of `u`; replacing a file's chapters is a global
+  // and a tick, and undoing half of it leaves both sets of chapters in the
+  // output. Neither has one label to share.
+  //
+  // What the guard was protecting against was a front-end setting `continues` on
+  // something unrelated. It never protected much: two edits of the same kind fold
+  // whether or not they were one gesture, which is the same mistake. The flag is
+  // the front-end's statement that this call continues the last one, and it is
+  // the only thing that can know.
+  if (continues && !m_done.isEmpty()) {
     m_done.back().after = after;
 
     // Back where it started. Dragging a track down and up again is not an edit,

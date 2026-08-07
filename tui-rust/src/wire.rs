@@ -208,6 +208,18 @@ pub struct SetCopy {
     pub copy: bool,
 }
 
+/// One track's copy flag, as half of a gesture.
+///
+/// A third struct rather than an optional field, for the reason the other two are
+/// separate: a keystroke must not carry `continues`, and a struct that can omit it
+/// makes forgetting it the default.
+#[derive(Serialize)]
+pub struct SetCopyContinuing {
+    pub track: String,
+    pub copy: bool,
+    pub continues: bool,
+}
+
 /// Several tracks' copy flags, in one call.
 ///
 /// One call rather than one per track, because keeping or dropping every tags row
@@ -575,6 +587,7 @@ methods! {
     // for several, so a reader needs both shapes.
     SetCopy         => "merge.setCopy",      Acknowledged;
     SetCopyMany     => "merge.setCopy",      Acknowledged;
+    SetCopyContinuing => "merge.setCopy",    Acknowledged;
     SetGlobal       => "merge.set",          Acknowledged;
     Run             => "merge.run",          Acknowledged;
     Abort           => "merge.abort",        Acknowledged;

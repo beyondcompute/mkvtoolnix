@@ -467,11 +467,10 @@ UNDECIDED
     user's disk without being asked -- and it wants answering before saving
     .mtxcfg is built.
 
-    Undo does not take it back cleanly. Setting a global is not recorded (nor is
-    the destination -- Arrangement and Layout cover tracks and files, not
-    globals), so undo re-ticks the source's chapters row and leaves the chapter
-    file set: both sets of chapters, which is the state the pair exists to
-    prevent. Either globals join the snapshot or this pair needs its own record.
+    Undo did not take it back cleanly, and now does: globals joined the snapshot,
+    built from the same table merge.globalSchema publishes so a key added there
+    cannot be missed. merge.set records a step like everything else, which also
+    makes typing a destination undoable -- it never was.
 
     NOT LOOKED AT: suspending the terminal. There is setup and teardown of raw
     mode, the alternate screen and mouse capture at the two ends of main, and

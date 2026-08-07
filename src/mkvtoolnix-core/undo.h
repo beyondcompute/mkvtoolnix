@@ -35,6 +35,7 @@
 #include "common/common_pch.h"
 
 #include <QHash>
+#include <QJsonValue>
 #include <QList>
 #include <QString>
 
@@ -107,6 +108,28 @@ struct Layout {
   bool operator==(Layout const &other) const;
 };
 
+/// Everything `merge.set` can write, by key.
+///
+/// Built from `globalProperties()` rather than from a list here, which is what
+/// keeps it from drifting: a key added to that table is snapshotted and restored
+/// without anyone remembering to come here. The same argument as
+/// `Arrangement::Properties`, one layer up.
+///
+/// These were outside undo entirely, and it showed the moment two calls had to
+/// happen together. Editing a file's chapters sets the `chapters` global *and*
+/// stops copying the chapters the source carries -- because mkvmerge would
+/// otherwise put both sets in the output. Only the second was recorded, so undo
+/// put the source's chapters back and left the chapter file in place: both sets,
+/// which is the state the pair exists to prevent.
+struct Globals {
+  QHash<QString, QJsonValue> values;
+
+  static Globals of(Merge::MuxConfig const &config);
+  void restore(Merge::MuxConfig &config) const;
+
+  bool operator==(Globals const &other) const;
+};
+
 /// Everything an edit can change, in one value.
 ///
 /// The two halves are taken together and restored together, because they are one
@@ -116,6 +139,7 @@ struct Layout {
 struct Snapshot {
   Arrangement arrangement;
   Layout layout;
+  Globals globals;
 
   static Snapshot of(Merge::MuxConfig const &config);
   void restore(Merge::MuxConfig &config) const;

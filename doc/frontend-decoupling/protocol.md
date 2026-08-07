@@ -103,7 +103,10 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.canDrop {tracks, target}` | a query, so a front-end can refuse before trying |
 
 `continues` folds the edit into the one before it for undo, and every method that
-changes the list takes it. A drag crosses one row at a time — that is what makes
+changes anything takes it. **The first call's label wins**, and the labels do not
+have to match — a gesture made of two different calls is the case that needs
+folding most: replacing a file's chapters is a `merge.set` and a `merge.setCopy`,
+and undoing half of it puts both sets of chapters in the output. A drag crosses one row at a time — that is what makes
 the row move under the pointer — and the front-end is the only thing that knows
 where the gesture ends. It used to carry un-appending too, when that was a close
 and an open; an operation of its own is a better answer than a flag saying "these
@@ -166,9 +169,9 @@ before the path is handed over.
 
 | method | answers |
 |---|---|
-| `merge.setCopy {track?, tracks?, copy}` | `applied` — the *effective* value |
+| `merge.setCopy {track?, tracks?, copy, continues?}` | `applied` — the *effective* value |
 | `merge.setTrack {tracks, props, continues?}` | `{applied, skipped, state}` |
-| `merge.set {key, value}` | one global; answers with the stored value |
+| `merge.set {key, value, continues?}` | one global; answers with the stored value |
 | `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
 | `merge.globalSchema` | the globals, their kinds, and their current values |
 
@@ -230,8 +233,10 @@ otherwise displays a configuration that does not exist:
 core's answer: it knows which edits changed anything, and an edit that changed
 nothing is not on the stack.
 
-Covers the order, every property `setTrack` can set, and which files are open and
-where. What clears it is a configuration replaced wholesale — `merge.open` and
+Covers the order, every property `setTrack` can set, which files are open and
+where, and every global `merge.set` can write — the last built from the same
+table `merge.globalSchema` publishes, so a key added there is snapshotted without
+anyone remembering to. What clears it is a configuration replaced wholesale — `merge.open` and
 `merge.new` — because its records name objects by pointer and those objects
 really do go.
 

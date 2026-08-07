@@ -319,7 +319,12 @@ pub fn apply(
         Request::UseChapters { path, instead_of } => {
             client.ask(wire::SetGlobal { key: "chapters".to_owned(), value: path }).and_then(|_| {
                 note = Some("chapters replaced — the file's own are no longer copied".to_owned());
-                client.ask(wire::SetCopy { track: instead_of, copy: false }).map(|_| None)
+
+                // `continues`, so the pair is one press of `u`. The labels differ
+                // -- a global is an "edit" and a tick is a "copy" -- and the fold
+                // keeps the first, which is why it no longer insists they match:
+                // undoing half of this puts both sets of chapters in the output.
+                client.ask(wire::SetCopyContinuing { track: instead_of, copy: false, continues: true }).map(|_| None)
             })
         }
 

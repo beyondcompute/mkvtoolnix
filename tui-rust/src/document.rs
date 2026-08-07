@@ -298,6 +298,35 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
     Ok(out)
 }
 
+/// The chapters to hand over, or `None` when nothing about them changed.
+///
+/// Takes what was handed to the editor as well as what came back, and compares
+/// the *clean* forms of the two: the notes are not part of what is saved, so
+/// reflowing or deleting one is not a change. Only the chapters are.
+///
+/// This decision lives here rather than at the call site because the call site is
+/// the one place a test cannot reach -- and it is the decision that was missing.
+/// Opening the editor and quitting with `:wq` replaced a file's chapters with a
+/// copy of themselves: the row unticked, the status line announcing it, and
+/// nothing in the output different. `read_column` had the rule from the start;
+/// this did not.
+///
+/// `None` also for a file with every line deleted, which means leave them alone.
+pub fn chapters_changed(handed_over: &str, saved: &str) -> Result<Option<String>, Problem> {
+    let clean = read_chapters(saved)?;
+
+    if clean.is_empty() {
+        return Ok(None);
+    }
+
+    // The original read through the same parser rather than trusted: what was
+    // handed over is text this module wrote, and comparing a rendering with a
+    // parse is how two things that mean the same come to look different.
+    let was = read_chapters(handed_over).unwrap_or_default();
+
+    Ok((clean != was).then_some(clean))
+}
+
 /// `HH:MM:SS.mmm`, loosely: hours and fractions may be any length, which is what
 /// mkvmerge's own expression allows.
 fn looks_like_a_time(value: &str) -> bool {
@@ -582,6 +611,35 @@ mod tests {
         assert_eq!(clean.lines().count(), 6, "expected three pairs:\n{clean}");
         assert!(!clean.contains(COMMENT), "a note reached the file mkvmerge reads:\n{clean}");
         assert!(clean.starts_with("CHAPTER01=00:00:00.000"), "not a simple file:\n{clean}");
+    }
+
+    #[test]
+    fn saving_without_changing_anything_changes_nothing() {
+        // The comparison the caller makes to decide nothing happened, and the
+        // reason it compares the *clean* forms rather than the text: the notes
+        // are not part of what is saved, so reflowing one is not a change.
+        //
+        // Without this, opening the editor and quitting with :wq replaced a
+        // file's chapters with a copy of themselves -- the row unticked, the
+        // status line announcing it, and nothing in the output different.
+        let text = write_chapters(&a_rich_set(), 1);
+
+        assert_eq!(chapters_changed(&text, &text), Ok(None), "saving it untouched read as a change");
+
+        // A note edited, or one deleted: still not a change. The notes are not
+        // part of what is saved.
+        let fiddled = text.replace("# was hidden\n", "").replace("was inside", "WAS INSIDE");
+        assert_eq!(chapters_changed(&text, &fiddled), Ok(None), "editing a note read as a change");
+
+        // Every line deleted means leave them alone.
+        assert_eq!(chapters_changed(&text, "# nothing left"), Ok(None), "an emptied file read as a change");
+
+        // A chapter renamed: a change, and what comes back is the clean file.
+        let renamed = chapters_changed(&text, &text.replace("Part one", "Part 1"))
+            .expect("should read")
+            .expect("renaming a chapter should be a change");
+        assert!(renamed.contains("CHAPTER01NAME=Part 1"), "the new name is not in what would be saved:\n{renamed}");
+        assert!(!renamed.contains(COMMENT), "a note reached the file mkvmerge reads:\n{renamed}");
     }
 
     #[test]

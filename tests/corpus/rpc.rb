@@ -1767,6 +1767,57 @@ scenario "every property that can be written can be read back" do |c, tmp_dir|
          "a declined property was written anyway")
 end
 
+scenario "a global is undoable, and folds with the tick that goes with it" do |c, tmp_dir|
+  # Globals were outside undo entirely. It went unnoticed while every one of them
+  # was a thing you typed on its own -- and stopped being harmless the moment two
+  # calls had to happen together.
+  #
+  # Replacing a file's chapters is the case: it sets the `chapters` global *and*
+  # stops copying the chapters the source carries, because mkvmerge puts both sets
+  # in the output otherwise. With only the tick recorded, undo put the source's
+  # chapters back and left the chapter file set -- both sets, which is exactly what
+  # the pair prevents.
+  source = bare_mkv(tmp_dir, "Src.mkv", 1, [ "--chapters", File.join(tmp_dir, "in.txt").tap do |path|
+    File.write(path, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Original\n")
+  end ])
+
+  edited = File.join(tmp_dir, "edited.txt")
+  File.write(edited, "CHAPTER01=00:00:00.200\nCHAPTER01NAME=Edited\n")
+
+  state = c.result("merge.addFiles", "paths" => [ source ])
+  row   = state["tracks"].find { |t| t["type"] == "chapters" }
+  expect(row, "the fixture has no chapters row")
+
+  was = c.result("merge.state")["undo"]["label"]
+
+  # On its own first: a global is an edit like any other now.
+  c.result("merge.set", "key" => "title", "value" => "A title")
+  expect(c.result("merge.state")["global"]["title"] == "A title", "the title did not take")
+  c.result("merge.undo")
+  expect(c.result("merge.state")["global"]["title"] == "", "undo did not take the title back")
+
+  # And the pair, which is two different calls and so has no label in common --
+  # the fold keeps the first one's.
+  c.result("merge.set", "key" => "chapters", "value" => edited)
+  c.result("merge.setCopy", "track" => row["id"], "copy" => false, "continues" => true)
+
+  replaced = c.result("merge.state")
+  expect(replaced["global"]["chapters"] == edited, "the chapter file was not set")
+  expect(replaced["tracks"].find { |t| t["id"] == row["id"] }["copy"] == false, "the row still supplies its chapters")
+
+  # One press, and *both* halves go. Half of it is the state that puts two sets of
+  # chapters in the output.
+  back = c.result("merge.undo")
+  expect(back["global"]["chapters"] == "", "undo left the chapter file set: #{back['global']['chapters'].inspect}")
+  expect(back["tracks"].find { |t| t["id"] == row["id"] }["copy"] == true, "undo left the row unticked")
+  expect(back["undo"]["label"] == was.to_s, "more than one step was recorded: #{back['undo'].inspect}")
+
+  # And redo puts the whole gesture back rather than half of it.
+  again = c.result("merge.redo")
+  expect(again["global"]["chapters"] == edited, "redo lost the chapter file")
+  expect(again["tracks"].find { |t| t["id"] == row["id"] }["copy"] == false, "redo lost the tick")
+end
+
 scenario "a column of different values is one thing to take back" do |c, tmp_dir|
   # merge.setTrack writes one set of values across many tracks, so many tracks
   # with many *different* values -- a column edited somewhere else and handed

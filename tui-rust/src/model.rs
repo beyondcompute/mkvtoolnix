@@ -95,6 +95,14 @@ pub struct Global {
     pub webm: bool,
     #[serde(default)]
     pub splitting: bool,
+    /// A chapter file the output takes its chapters from, instead of the ones a
+    /// source file carries. Empty when there is none.
+    ///
+    /// Reported by the core with every other global. It was one of ten that could
+    /// be written and not read, which is how editing a file's chapters could set
+    /// this and leave nothing on screen to say so.
+    #[serde(default)]
+    pub chapters: String,
 }
 
 #[allow(dead_code)]
@@ -182,6 +190,18 @@ impl State {
             // the file separates nothing. What separates them is the track they
             // are about.
             self.describe_track(owner)
+        } else if track.is_chapters() && !self.global.chapters.is_empty() {
+            // Superseded. mkvmerge takes chapters from one place, so a chapter
+            // file replaces what every source carries -- and the row is unticked
+            // to stop the two being written together.
+            //
+            // Said here because the alternative is what happened: the row went
+            // quiet, the count stayed, and there was nothing on screen saying
+            // where the chapters had gone. A configuration whose chapters come
+            // from somewhere the table does not mention is a configuration
+            // nobody can check.
+            let name = self.global.chapters.rsplit('/').next().unwrap_or(&self.global.chapters);
+            format!("→ {name}")
         } else if track.entries().is_some() {
             // What the row is: a count. The codec column carried it because the
             // table has one column per fact and mkvtoolnix does the same, but a
@@ -1493,6 +1513,33 @@ mod tests {
         assert_eq!(state.files[0].base_name(), "a.mkv");
         assert_eq!(state.files[0].human_size(), "1.00 MB");
         assert_eq!(state.tracks[0].detail(), "5.1");
+    }
+
+    #[test]
+    fn a_chapters_row_says_when_a_file_has_replaced_it() {
+        // The defect this fixes: editing a file's chapters set a global, unticked
+        // the row, and left nothing on screen saying where the chapters had gone.
+        // The row went quiet and kept its count, which reads as "the chapters
+        // vanished".
+        let state: State = serde_json::from_str(
+            r#"{"global":{},"files":[{"id":"f0","fileName":"/media/Show.mkv"}],
+                "tracks":[{"id":"c0","type":"chapters","file":"f0","entries":12,"copy":true}]}"#,
+        )
+        .expect("the fixture should parse");
+
+        assert_eq!(state.detail_of(&state.tracks[0]), "12 entries", "an untouched row should show its count");
+
+        let replaced: State = serde_json::from_str(
+            r#"{"global":{"chapters":"/tmp/mtx/f0.chapters.txt"},"files":[{"id":"f0","fileName":"/media/Show.mkv"}],
+                "tracks":[{"id":"c0","type":"chapters","file":"f0","entries":12,"copy":false}]}"#,
+        )
+        .expect("the fixture should parse");
+
+        assert_eq!(
+            replaced.detail_of(&replaced.tracks[0]),
+            "→ f0.chapters.txt",
+            "a replaced row should say what replaced it"
+        );
     }
 
     #[test]

@@ -527,20 +527,20 @@ fn externalise<B: ratatui::backend::Backend>(
             let text = document::write_chapters(&answer.chapters, answer.editions);
             let saved = through_editor(terminal, scratch, "chapters", &text, application)?;
 
-            let clean = match document::read_chapters(&saved) {
-                Ok(clean) => clean,
+            // Unchanged is not a change, and an emptied file means leave them
+            // alone: both are `None`, and both are decided in `document` where a
+            // test can reach the decision.
+            let clean = match document::chapters_changed(&text, &saved) {
+                Ok(Some(clean)) => clean,
+                Ok(None) => {
+                    application.message = Some("chapters unchanged".to_owned());
+                    return None;
+                }
                 Err(problem) => {
                     application.message = Some(format!("chapters unchanged — {problem}"));
                     return None;
                 }
             };
-
-            // Every line deleted means leave them alone, as it does everywhere
-            // else here.
-            if clean.is_empty() {
-                application.message = Some("chapters unchanged".to_owned());
-                return None;
-            }
 
             // Kept, not deleted: this path is what mkvmerge is about to be told to
             // read, so it has to outlive the edit. Named after the file it came

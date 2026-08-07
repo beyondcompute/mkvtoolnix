@@ -98,6 +98,10 @@ fn sent() -> Vec<(&'static str, Value)> {
         (wire::Redo::NAME, as_json(&wire::Redo {})),
         (wire::SetCopy::NAME, as_json(&wire::SetCopy { track: "t0".to_owned(), copy: true })),
         (wire::SetCopyMany::NAME, as_json(&wire::SetCopyMany { tracks: vec!["t0".to_owned()], copy: false })),
+        (
+            wire::SetCopyContinuing::NAME,
+            as_json(&wire::SetCopyContinuing { track: "t0".to_owned(), copy: false, continues: true }),
+        ),
         (wire::SetTrack::NAME, as_json(&wire::SetTrack { tracks: vec!["t0".to_owned()], props })),
         (wire::SetGlobal::NAME, as_json(&wire::SetGlobal { key: "destination".to_owned(), value: "o.mkv".to_owned() })),
         (wire::Run::NAME, as_json(&wire::Run {})),
