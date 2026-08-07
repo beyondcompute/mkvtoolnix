@@ -455,6 +455,60 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
 }
 
 #[test]
+fn moving_a_file_keeps_the_cursor_on_it() {
+    // A file moves by band position and carries whatever is appended to it, so
+    // one step can cross two rows. The cursor stayed on the row *number*, which
+    // is then some other file -- so the next press of the key, or the next motion
+    // of a drag, reordered that one instead. The track list had always followed
+    // its row by id; the files pane never did.
+    use mtx_tui::app::{App, Direction, Pane};
+    use mtx_tui::command::Request;
+
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["A.eng.wav", "B.eng.wav", "C.eng.wav"]);
+        let state: State = serde_json::from_value(
+            client.call("merge.addFiles", json!({ "paths": [paths[0].clone(), paths[2].clone()] })).expect("adding"),
+        )
+        .expect("the state should deserialise");
+
+        let mut app = App::new(state);
+        let mut encoder = None;
+        let mut reordering = false;
+
+        // The first file gets a child, which is what makes one step cross two
+        // rows.
+        let parent = app.state.files[0].id.clone();
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::AppendFiles { paths: vec![paths[1].clone()], target: parent },
+            &mut reordering,
+        );
+
+        app.act(mtx_tui::app::Action::Focus(Pane::Files));
+        app.set_viewport(8, 8, 8, 8);
+        assert_eq!(app.state.files.len(), 3, "expected two files and a child");
+
+        // The last row, which is the second *band* member.
+        app.files.move_to(2, 3, 8);
+        let carried = app.state.files[2].id.clone();
+
+        let request = app.act(mtx_tui::app::Action::Reorder(Direction::Up)).expect("a move");
+        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, request, &mut reordering);
+
+        // It went above the parent *and* its child -- two rows -- and the cursor
+        // went with it.
+        assert_eq!(app.state.files[0].id, carried, "the file did not move: {:?}", app.state.files);
+        assert_eq!(
+            app.state.files.get(app.files.cursor()).map(|file| file.id.clone()),
+            Some(carried),
+            "the cursor let go of the file it moved"
+        );
+    });
+}
+
+#[test]
 fn a_file_can_be_appended_onto_the_one_above_it() {
     // The other direction, which was dark for a reason rather than an oversight:
     // this is a close and an open, and closing a file takes everything appended to

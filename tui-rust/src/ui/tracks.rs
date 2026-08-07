@@ -159,7 +159,15 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
         // happened to the dim this replaces: it was set, then overwritten by
         // every cell, and nothing noticed because `secondary` and `read_only`
         // are the same grey on both themes.
-        let mut row = view.theme.row(cursor_state);
+        // In the hand gets a band of its own. A dragged row is also the cursor
+        // row -- the cursor goes with what it carries -- so the cursor's band
+        // cannot be what says it is being dragged, and what said it before was
+        // two glyphs at the ends of a row that looked like every other one.
+        let held = cursor && dragging;
+        let mut row = match held {
+            true => view.theme.held_row(),
+            false => view.theme.row(cursor_state),
+        };
         if selected {
             row = row.add_modifier(Modifier::BOLD);
         }
@@ -257,6 +265,14 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                 cell_style = cell_style.add_modifier(Modifier::DIM);
             }
 
+            // The hand wins the whole row. Everything above says which cells can
+            // be acted on and which value is which, and none of that is the
+            // question while a row is being carried -- one solid band is, and a
+            // band with the editable lanes still cut out of it is not solid.
+            if held {
+                cell_style = view.theme.held_row();
+            }
+
             // A name being typed, in the cell it belongs to. The prompt owns
             // every key while it is open -- the arrows included, because free
             // text needs a caret -- so this is an explicit mode, entered with
@@ -320,6 +336,9 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     .filter(|mark| !mark.is_empty());
 
                 match mark {
+                    // On a held row the band wins here too, as it does in the
+                    // cells: one solid row, not a solid row with a mark cut out.
+                    Some(mark) if held => spans.push(Span::styled(mark, row)),
                     Some(mark) => spans.push(Span::styled(mark, row.patch(view.theme.secondary_cell(cursor_state)))),
                     None => {
                         for _ in 0..crate::layout::gap_between(*column, *next) {

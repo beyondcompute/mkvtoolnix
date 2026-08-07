@@ -147,6 +147,10 @@ pub struct Theme {
     /// is a shade just off the terminal's own, which the greyscale ramp has and
     /// the sixteen colours do not.
     cursor_idle: Color,
+    /// The band under a row being dragged. Lighter than either cursor band, so
+    /// that a row in the hand reads as lifted off the page rather than as
+    /// selected on it.
+    held: Color,
     /// The lane, where the row is already wearing a band.
     ///
     /// One step further from the page than the band itself, so the editable
@@ -216,6 +220,10 @@ impl Theme {
             accent: Color::Indexed(45),
             destination: Color::Indexed(34),
             cursor_idle: Color::Indexed(238),
+            // Past both cursor bands, and off the grey ramp: a row in the hand is
+            // not a row you are on, and on the dark theme the greys between 238
+            // and the page are too close to tell apart.
+            held: Color::Indexed(24),
             cursor_idle_lane: Color::Indexed(241),
             // Kept dark enough that the explicit white cursor text clears 4.5:1
             // on the band and on its lighter editable lane.
@@ -269,6 +277,9 @@ impl Theme {
             // passing test, dark enough to read on white.
             destination: Color::Indexed(22),
             cursor_idle: Color::Indexed(251),
+            // A step past the focused cursor rather than short of it: on white,
+            // "lifted" has to be *more* than the band the row already wears.
+            held: Color::Indexed(153),
             cursor_idle_lane: Color::Indexed(248),
             cursor_focused: Color::Indexed(247),
             cursor_focused_lane: Color::Indexed(244),
@@ -310,6 +321,17 @@ impl Theme {
             CursorState::Idle => Style::default().fg(self.cursor_text).bg(self.cursor_idle),
             CursorState::Focused => Style::default().fg(self.cursor_text).bg(self.cursor_focused),
         }
+    }
+
+    /// A row in the hand: picked up by the pointer and being carried.
+    ///
+    /// A band of its own rather than the cursor's, and lighter than it, because a
+    /// dragged row *is* the cursor row -- the cursor goes with what it carries --
+    /// so the two bands would otherwise be the same band and say nothing extra.
+    /// Lifting is what the drag has to show, and the two glyphs it had were a
+    /// mark in a lane nobody was looking at.
+    pub fn held_row(&self) -> Style {
+        Style::default().fg(self.cursor_text).bg(self.held).add_modifier(Modifier::BOLD)
     }
 
     /// A value that cannot be changed, in or out of a cursor row.

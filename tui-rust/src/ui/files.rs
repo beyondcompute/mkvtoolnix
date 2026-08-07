@@ -157,8 +157,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Vec<super::Spot>, 
         let held = view.dragging && focused && index == view.file_cursor;
 
         let cursor_state = CursorState::for_row(index == view.file_cursor && focused, focused);
-        let mut row = view.theme.row(cursor_state);
-        if file.appended {
+        let mut row = match held {
+            // In the hand: a band of its own across the whole row, because a
+            // dragged row is also the cursor row -- the cursor goes with what it
+            // carries -- so the cursor's own band says nothing about the drag. It
+            // had two glyphs at the ends of a row that otherwise looked like every
+            // other one.
+            true => view.theme.held_row(),
+            false => view.theme.row(cursor_state),
+        };
+        if file.appended && !held {
             row = row.add_modifier(Modifier::DIM);
         }
 

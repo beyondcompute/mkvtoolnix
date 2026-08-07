@@ -186,6 +186,19 @@ for; the keys still work.
 `a` greys where it stands when there is nothing to append onto, rather than
 leaving. A hint that comes and goes is harder to learn than one that dims.
 
+**A row being dragged wears a band of its own.** It is also the cursor row — the
+cursor goes with what it carries — so the cursor's band cannot be what says it is
+in your hand. It used to be said by two `↕` glyphs at the ends of an otherwise
+ordinary row, which is a mark in a lane nobody looks at while their hand is moving.
+
+**And the cursor holds onto the file it moves.** A file moves among its own
+siblings and carries whatever is appended to it, so one step can cross two rows.
+The track list had always followed its row by id; the files pane followed the row
+*number*, so after one step the cursor was on some other file and the next motion
+of the drag reordered that one. A drag is also counted in band places rather than
+rows now — a hand resting between two rows was asking for a place the file can
+never sit on, and the file went back and forth over the gap.
+
 **The scrollbars are draggable**, in every pane that has one. Press the thumb and
 the list follows the pointer; press the track and the thumb comes to you. Taking
 the thumb by its middle keeps it there instead of snapping it under the pointer. A

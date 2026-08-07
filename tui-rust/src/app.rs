@@ -2424,6 +2424,14 @@ impl App {
         // index would leave the cursor on whatever slid into that slot.
         let was_on = self.current_track().map(|track| track.id.clone());
 
+        // The same for the files pane, which did not have it. A file moves by
+        // *band* position and carries whatever is appended to it, so one step can
+        // cross two rows -- and the cursor stayed on the row number, which is now
+        // some other file. Dragging then reordered that one instead: press on the
+        // third file, move up, and the next motion event picks up a different
+        // file entirely.
+        let file_was_on = self.state.files.get(self.files.cursor()).map(|file| file.id.clone());
+
         self.state = state;
         self.note_scans();
 
@@ -2439,6 +2447,12 @@ impl App {
                     let len = self.rows().len();
                     self.tracks.place(row, len);
                 }
+            }
+        }
+
+        if let Some(id) = file_was_on {
+            if let Some(at) = self.state.files.iter().position(|file| file.id == id) {
+                self.files.place(at, self.state.files.len());
             }
         }
 
@@ -2987,6 +3001,30 @@ impl App {
         };
 
         room.then(|| file.id.clone())
+    }
+
+    /// Which position in the dragged file's band a screen row stands for.
+    ///
+    /// A file moves within its own band -- top-level files among top-level files
+    /// -- and it carries whatever is appended to it, so one step can cross two
+    /// rows or five. Counting a drag in rows therefore overshoots: the file lands
+    /// past the pointer, and a hand resting between two rows sends it back and
+    /// forth over the gap. Counted in band positions, the arithmetic is in the
+    /// same units as the movement and a drag settles where it is pointing.
+    ///
+    /// A row that is not in the band -- an appended file belonging to one of its
+    /// members -- counts as its parent, which is the position it sits under.
+    pub fn band_position(&self, row: usize) -> Option<usize> {
+        let file = self.state.files.get(self.files.cursor())?;
+        let members = self
+            .state
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, other)| other.appended_to == file.appended_to)
+            .map(|(at, _)| at);
+
+        Some(members.take_while(|at| *at <= row).count().saturating_sub(1))
     }
 
     /// The file the cursor is on, when it is on one.
@@ -4733,6 +4771,37 @@ mod tests {
         app.look_at(Focus::Tracks);
         assert_eq!(app.focus(), Focus::Tracks, "the tracks pane should have taken the cursor");
         assert!(!app.is_available(Action::ToggleAppended), "reachable from a pane that names no file");
+    }
+
+    #[test]
+    fn a_drag_in_the_files_pane_counts_in_bands_not_rows() {
+        // A file moves among its own siblings and carries what is appended to it,
+        // so a step can cross two rows. Counted in rows, a drag overshoots -- and
+        // a hand resting between two rows sends the file back and forth over the
+        // gap, because the pointer's row is one the file can never sit on.
+        let state: State = serde_json::from_str(
+            r#"{"global":{},"files":[
+                 {"id":"f0","fileName":"/m/A.mkv"},
+                 {"id":"f1","fileName":"/m/B.mkv","appended":true,"appendedTo":"f0"},
+                 {"id":"f2","fileName":"/m/C.mkv"}],
+               "tracks":[]}"#,
+        )
+        .expect("the fixture should parse");
+
+        let mut app = App::new(state);
+        app.look_at(Focus::Files);
+        app.set_viewport(6, 6, 6, 6);
+
+        // Dragging the last file, whose band is the two top-level ones.
+        app.files.move_to(2, 3, 6);
+
+        assert_eq!(app.band_position(0), Some(0), "the first file is the first of its band");
+        assert_eq!(app.band_position(1), Some(0), "an appended row counts as the parent it sits under");
+        assert_eq!(app.band_position(2), Some(1), "and the file after it is the second");
+
+        // Which is the point: pointing at the row between them asks for the place
+        // the file above holds, not for a place of its own.
+        assert_eq!(app.band_position(1), app.band_position(0));
     }
 
     #[test]

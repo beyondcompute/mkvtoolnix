@@ -1015,21 +1015,26 @@ fn interactive(
                 // and columns and deliberately nothing about tracks or files.
                 let over = landed.and_then(|landed| landed.row.map(|row| (landed.pane, row)));
 
-                let (cursor, movable) = match over {
+                // Positions in the units a step of that list moves: rows for the
+                // table, band places for the files pane. See `App::band_position`.
+                let (cursor, target, movable) = match over {
                     // A hit names a displayed row. Stacked and sub-tag layouts
                     // deliberately do not use state.tracks numbering, so map it
                     // through the same arrangement as the renderer and cursor.
                     Some((app::Pane::Tracks, row)) => (
                         application.tracks.cursor(),
+                        Some(row),
                         application.track_at_row(row).is_some_and(model::Track::has_a_place_in_the_order),
                     ),
                     // Every file can be dragged; whether a particular *step* would
                     // only reorder it is asked of each step, in `effect_of`, the
                     // same way the core is asked about a track.
-                    Some((app::Pane::Files, row)) => {
-                        (application.files.cursor(), row < application.state.files.len())
-                    }
-                    _ => (0, false),
+                    Some((app::Pane::Files, row)) => (
+                        application.band_position(application.files.cursor()).unwrap_or(0),
+                        application.band_position(row),
+                        row < application.state.files.len(),
+                    ),
+                    _ => (0, None, false),
                 };
 
                 // Whether the header is a control at this moment, which the
@@ -1040,7 +1045,7 @@ fn interactive(
 
                 let covered = application.mode().covers_the_panes();
 
-                pointer.actions(mouse.kind, landed, mouse::Under { cursor, movable, sticky_tags, covered })
+                pointer.actions(mouse.kind, landed, mouse::Under { cursor, target, movable, sticky_tags, covered })
             }
 
             _ => Vec::new(),

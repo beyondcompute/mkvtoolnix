@@ -933,6 +933,48 @@ mod tests {
     }
 
     #[test]
+    fn a_row_in_the_hand_wears_a_band_of_its_own() {
+        // A dragged row *is* the cursor row -- the cursor goes with what it
+        // carries -- so the cursor's band cannot be the thing that says it is
+        // being dragged. What said it before was two glyphs at the ends of a row
+        // that otherwise looked like every other row, which is a mark in a lane
+        // nobody is looking at while their hand is moving.
+        let state = sample_state();
+        let layout = Layout::default();
+        let theme = Theme::dark();
+
+        let ground = |buffer: &ratatui::buffer::Buffer, y: u16| {
+            (1..40).map(|x| buffer[(x, y)].style().bg).collect::<Vec<_>>()
+        };
+
+        // The files pane, dragging its second row.
+        let dragged = render_file_dragged(&state, &layout, 100, 12, 1);
+        let text = characters(&dragged);
+        let row = text.iter().position(|line| line.contains("part2.mkv")).expect("the dragged row") as u16;
+
+        // Asked of the theme rather than named: what matters is that the whole
+        // row is one ground, that it is the held one, and that the held one is
+        // not the cursor's.
+        let held = theme.held_row().bg;
+        let cursor = theme.row(CursorState::Focused).bg;
+
+        assert_ne!(held, cursor, "the two bands are the same colour, so one of them says nothing");
+        assert_ne!(held, Some(ratatui::style::Color::Reset), "the held band is the page");
+
+        let bands = ground(&dragged, row);
+        assert!(bands.iter().all(|bg| *bg == held), "the row is not one band: {bands:?}");
+
+        // And the table, where every cell had its own treatment -- the editable
+        // lanes cut holes in the band until they were told to give way.
+        let dragged = render_view(&state, &layout, 100, 20, 4, 0, Focus::Tracks, true);
+        let text = characters(&dragged);
+        let row = text.iter().position(|line| line.starts_with("\u{2502}\u{2195}")).expect("the held row") as u16;
+
+        let bands = ground(&dragged, row);
+        assert!(bands.iter().all(|bg| *bg == held), "the table's held row is not one band: {bands:?}");
+    }
+
+    #[test]
     fn an_appended_file_keeps_its_mark_however_narrow_the_pane() {
         // The `+` is the whole of what tells a file joined onto the one above
         // from a file muxed beside it. It was part of the label being elided, and
