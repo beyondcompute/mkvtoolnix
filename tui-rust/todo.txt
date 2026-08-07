@@ -383,6 +383,27 @@ UNDECIDED
 [ ] The overall look. Raised once and deflected as too much at once. If
     revisited, one question at a time.
 
+[ ] Where else the pointer and the screen disagree. Surveyed after the tags
+    captions turned out to be pressable-looking and not pressable. Two were
+    real and are fixed -- that one, and clicks passing straight through a box to
+    the table behind it. What is left, in the order I would take them:
+
+    * The scrollbar looks like a control and is not. A click on it selects
+      whatever row is beside it, which is the one case here where the pointer
+      does something *other* than what the thing under it suggests. Dragging the
+      thumb is the obvious gesture and there is nothing behind it.
+    * The status bar's hints read as buttons -- "o open", "m mux" -- and the hit
+      test says the status bar is in no pane at all, so a click there does
+      nothing. Defensible: they are a legend. Worth revisiting only if the
+      scrollbar gets a pointer.
+    * The properties pane takes a click as "work in this pane" and nothing more.
+      A row there is a property with a value, and clicking one to edit it is what
+      the table already does for its cells.
+    * Inside a box, the pointer does nothing at all now. Clicking a file in the
+      open box is the gesture someone will try next; it wants the box to answer
+      the hit test rather than the panes, which is a hit test the box does not
+      have yet.
+
 [ ] What a re-encode still brings across. Chapters and the file's title are
     refused now (see doc/frontend-decoupling/transcoding.md for the table and the
     experiments behind it). Two remainders, neither worth a change on its own:

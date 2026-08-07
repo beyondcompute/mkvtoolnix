@@ -318,6 +318,20 @@ pub enum Mode {
     Opening(Opening),
 }
 
+impl Mode {
+    /// Whether something is drawn *over* the panes, rather than inside a row.
+    ///
+    /// The box modes cover the table with their own list and their own keys. A
+    /// cell being edited in place is not one of them: the panes are still what
+    /// is on screen, and the cursor is still in them.
+    pub fn covers_the_panes(&self) -> bool {
+        match self {
+            Self::Encoding(_) | Self::Opening(_) => true,
+            Self::Browsing | Self::Choosing(_) | Self::Entering(_) | Self::Confirming(_) => false,
+        }
+    }
+}
+
 /// What opening a path is meant to do.
 ///
 /// Two acts, and mkvmerge means different things by them. Adding puts a file
@@ -1173,6 +1187,17 @@ pub enum Row {
     Tags(crate::model::TrackIndex),
     /// The tags section's captions, which carry the keep-or-drop-all tick.
     TagsCaptions,
+}
+
+/// Whether the tags captions have scrolled off the top, so the pane's header is
+/// standing in for them.
+///
+/// One answer for the renderer and the hit test. The renderer decides what to
+/// draw in the header from it; the pointer decides whether a click on the header
+/// is a click on that row's control. Two copies of "has it scrolled past" is a
+/// control that looks pressable and is not, which is what it was.
+pub fn tags_captions_stuck(rows: &[Row], offset: usize) -> bool {
+    rows.iter().position(|row| *row == Row::TagsCaptions).is_some_and(|at| offset > at)
 }
 
 impl Row {
@@ -3796,6 +3821,31 @@ mod tests {
         app.set_viewport(ROWS, 3, 10, 10);
 
         assert_eq!((app.tracks.cursor(), app.tracks.offset()), before, "the same state scrolled the list");
+    }
+
+    #[test]
+    fn pressing_the_stuck_captions_does_not_scroll_the_list_to_them() {
+        // The point of the sticky header: the control stays put. Toggling every
+        // tags row from it must not move the cursor to the row it stands for --
+        // that row is off the top, so the list would scroll up to show a control
+        // already on screen, and the tick would leave from under the pointer.
+        let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
+
+        // Scrolled past them, with the cursor down among the tags rows.
+        let last = app.rows().len() - 1;
+        app.tracks.move_to(last, app.rows().len(), 3);
+        app.set_viewport(3, 3, 3, 3);
+
+        let offset = app.tracks.offset();
+        let cursor = app.tracks.cursor();
+        assert!(tags_captions_stuck(&app.rows(), offset), "the fixture does not stick the captions");
+
+        // What a click on the tick in the header produces, from `mouse::actions`.
+        let effect = app.effect_of(Action::ToggleAllTags);
+        assert!(matches!(effect, Effect::Ask(Request::SetCopyMany { .. })), "the tick did nothing: {effect:?}");
+
+        assert_eq!(app.tracks.offset(), offset, "asking moved the list");
+        assert_eq!(app.tracks.cursor(), cursor, "asking moved the cursor");
     }
 
     #[test]

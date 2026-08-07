@@ -79,8 +79,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .iter()
         .filter(|track| track.is_tags_row())
         .collect();
-    let streams = listed.len() - tags.len() - usize::from(!tags.is_empty());
-
     let height = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
     let offset = view.track_offset.min(listed.len().saturating_sub(height));
 
@@ -90,8 +88,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // The pane's header is whichever table's captions belong at the top. Once
     // the tags captions have scrolled past, they take the header's place rather
     // than leaving the tracks captions standing over rows they do not describe.
-    let captions_index = streams;
-    let scrolled_past = offset > captions_index;
+    //
+    // Asked of the same function the hit test asks, so what looks pressable in
+    // the header is what a click on the header presses.
+    let scrolled_past = crate::app::tags_captions_stuck(&listed, offset);
 
     let header = if scrolled_past {
         // The tags table's captions are one span: its columns are its own, and

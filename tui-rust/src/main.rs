@@ -923,7 +923,15 @@ fn interactive(
                     _ => (0, false),
                 };
 
-                pointer.actions(mouse.kind, landed, cursor, movable)
+                // Whether the header is a control at this moment, which the
+                // pointer cannot know: it is a fact about how far this pane has
+                // scrolled and what its arrangement puts at the top.
+                let sticky_tags =
+                    app::tags_captions_stuck(&application.rows(), application.tracks.offset());
+
+                let covered = application.mode().covers_the_panes();
+
+                pointer.actions(mouse.kind, landed, mouse::Under { cursor, movable, sticky_tags, covered })
             }
 
             _ => Vec::new(),

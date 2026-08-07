@@ -33,6 +33,16 @@ pub struct Hit {
     /// click on a pane's border, its header, or the blank below a short list --
     /// all of which still name a pane, which is why this is not simply no hit.
     pub row: Option<usize>,
+    /// Whether it landed on the line of the header that carries the captions.
+    ///
+    /// Its own fact rather than "row is None", which is equally true of the
+    /// border and of the blank below a short list. The header can hold a control
+    /// -- the tags captions stand in for it once they have scrolled past, tick
+    /// and all -- and only the caller knows whether it is doing so today.
+    ///
+    /// The caption line, not the whole header: `Rule` draws a second line under
+    /// it, and a click on a rule is a click on furniture.
+    pub header: bool,
     /// Which column of the track table. `None` outside it, and for a pointer
     /// resting in the gap between two columns.
     pub column: Option<Column>,
@@ -49,13 +59,15 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
     // it, so a click in it says only "work in this pane now".
     if let Some(editor) = panes.editor {
         if contains(editor, x, y) {
-            return Some(Hit { pane: Pane::Properties, row: None, column: None });
+            return Some(Hit { pane: Pane::Properties, row: None, header: false, column: None });
         }
     }
 
     if let Some(files) = panes.files {
         if contains(files, x, y) {
-            return Some(Hit { pane: Pane::Files, row: row_in(inner(layout, files), y, 0, offsets.files), column: None });
+            let body = inner(layout, files);
+
+            return Some(Hit { pane: Pane::Files, row: row_in(body, y, 0, offsets.files), header: false, column: None });
         }
     }
 
@@ -66,6 +78,7 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
         return Some(Hit {
             pane: Pane::Tracks,
             row: row_in(body, y, header, offsets.tracks),
+            header: (header > 0) && (y == body.y),
             column: column_in(layout, body, x),
         });
     }
@@ -104,6 +117,33 @@ fn column_in(layout: &Layout, body: Rect, x: u16) -> Option<Column> {
     None
 }
 
+
+/// What the caller knows about what the pointer is over.
+///
+/// `Pointer` works in rows and columns and deliberately knows nothing about
+/// tracks, files or tags, so the questions it cannot answer arrive together --
+/// as a struct rather than as three positional arguments, two of which are
+/// booleans that would sit side by side.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Under {
+    /// Where the cursor of the pane under the pointer is. A drag counts its
+    /// steps from here.
+    pub cursor: usize,
+    /// Whether the row under the pointer can be picked up and moved.
+    pub movable: bool,
+    /// Whether the tracks pane's header is standing in for the tags captions,
+    /// whose tick keeps or drops every tags row at once.
+    pub sticky_tags: bool,
+    /// Whether a box is drawn over the panes.
+    ///
+    /// The keyboard has always known: a box takes the keys before the keymap is
+    /// consulted, so `q` types a q into a path rather than quitting. The pointer
+    /// did not, and clicked straight through -- ticking a track hidden behind the
+    /// open-file box, or picking one up and dragging it, with the box on screen
+    /// the whole time. Worse than a control that does nothing, which is where
+    /// this pass started: a click that does something you cannot see.
+    pub covered: bool,
+}
 
 /// The pointer's state between events.
 ///
@@ -144,11 +184,18 @@ impl Pointer {
     /// is what a drag is measured from.
     /// What a mouse event means, as actions the keyboard could also have produced.
     ///
-    /// `cursor` is the cursor of the pane the pointer is *over*, and `movable`
-    /// whether the row it is over can be picked up -- both worked out by the
-    /// caller, which knows about tracks and files where this deliberately knows
-    /// about rows and columns.
-    pub fn actions(&mut self, kind: MouseEventKind, landed: Option<Hit>, cursor: usize, movable: bool) -> Vec<Action> {
+    /// `under` carries what the caller knows and this deliberately does not:
+    /// where the pane's cursor is, whether the row can be picked up, and whether
+    /// the header is currently standing in for the tags captions.
+    pub fn actions(&mut self, kind: MouseEventKind, landed: Option<Hit>, under: Under) -> Vec<Action> {
+        let Under { cursor, movable, sticky_tags, covered } = under;
+
+        // Nothing under the pointer belongs to the panes while a box is over
+        // them. Refused here rather than in the event loop, so it is a rule with
+        // a test rather than a line in a match nobody can reach.
+        if covered {
+            return Vec::new();
+        }
         let on_track = |landed: &Hit, column| landed.pane == Pane::Tracks && landed.row.is_some() && landed.column == Some(column);
 
         match (kind, landed) {
@@ -179,6 +226,22 @@ impl Pointer {
                 // takes, rather than a second way of saying it.
                 if on_track(&landed, Column::Copy) {
                     actions.push(Action::ToggleCopy);
+                }
+
+                // The tags captions, in the header, where they go once the
+                // section has scrolled past them. The tick there is the same
+                // control as the one on the row -- keep or drop every tags row --
+                // so pressing it does the same thing.
+                //
+                // `ToggleAllTags` rather than the cursor and then `ToggleCopy`,
+                // which is how the row itself is clicked. That row is off the top
+                // of the list in this state: putting the cursor on it would
+                // scroll the list back to show a control that is already on
+                // screen, and the tick would jump out from under the pointer. A
+                // stuck header is not somewhere to navigate to; it is somewhere
+                // to press.
+                if (landed.pane == Pane::Tracks) && landed.header && sticky_tags && (landed.column == Some(Column::Copy)) {
+                    actions.push(Action::ToggleAllTags);
                 }
 
                 actions
@@ -298,7 +361,12 @@ mod tests {
     }
 
     fn on(pane: Pane, row: Option<usize>, column: Option<Column>) -> Option<Hit> {
-        Some(Hit { pane, row, column })
+        Some(Hit { pane, row, header: false, column })
+    }
+
+    /// On the pane's header line, where the tags captions go once they stick.
+    fn on_header(column: Option<Column>) -> Option<Hit> {
+        Some(Hit { pane: Pane::Tracks, row: None, header: true, column })
     }
 
     #[test]
@@ -309,8 +377,7 @@ mod tests {
         let actions = pointer.actions(
             MouseEventKind::Down(MouseButton::Left),
             on(Pane::Tracks, Some(4), Some(Column::Copy)),
-            0,
-            true,
+            Under { cursor: 0, movable: true, sticky_tags: false, covered: false },
         );
 
         assert_eq!(actions, vec![Action::Point(Pane::Tracks, Some(4)), Action::ToggleCopy]);
@@ -319,10 +386,61 @@ mod tests {
         let actions = pointer.actions(
             MouseEventKind::Down(MouseButton::Left),
             on(Pane::Tracks, Some(4), Some(Column::Name)),
-            0,
-            true,
+            Under { cursor: 0, movable: true, sticky_tags: false, covered: false },
         );
         assert_eq!(actions, vec![Action::Point(Pane::Tracks, Some(4))]);
+    }
+
+    #[test]
+    fn the_tick_in_a_stuck_header_can_be_pressed() {
+        // Once the tags section scrolls past its captions, they take the pane's
+        // header -- tick and all. The tick was drawn there and did nothing: the
+        // header is not a row, so the hit test named no row and the click meant
+        // only "work in this pane".
+        let mut pointer = Pointer::default();
+        let stuck = Under { cursor: 0, movable: false, sticky_tags: true, covered: false };
+
+        let actions = pointer.actions(MouseEventKind::Down(MouseButton::Left), on_header(Some(Column::Copy)), stuck);
+
+        // No cursor placed on the row it stands for. That row is off the top of
+        // the list: putting the cursor there would scroll the list back to show a
+        // control that is already on screen, and the tick would jump out from
+        // under the pointer.
+        assert_eq!(actions, vec![Action::Point(Pane::Tracks, None), Action::ToggleAllTags]);
+
+        // Only that lane, and only while it is standing in for them. The rest of
+        // the header is captions, and an ordinary header is captions throughout.
+        let elsewhere = pointer.actions(MouseEventKind::Down(MouseButton::Left), on_header(Some(Column::Name)), stuck);
+        assert_eq!(elsewhere, vec![Action::Point(Pane::Tracks, None)]);
+
+        let ordinary = Under { cursor: 0, movable: false, sticky_tags: false, covered: false };
+        let unstuck = pointer.actions(MouseEventKind::Down(MouseButton::Left), on_header(Some(Column::Copy)), ordinary);
+        assert_eq!(unstuck, vec![Action::Point(Pane::Tracks, None)]);
+    }
+
+    #[test]
+    fn a_box_over_the_panes_takes_the_pointer_with_it() {
+        // The keyboard has always known a box is modal -- it takes the keys
+        // before the keymap is consulted, which is why `q` types a q into a path
+        // instead of quitting. The pointer did not: a click landed on the table
+        // *behind* the open-file box and ticked a track nobody could see, or
+        // picked one up and dragged it.
+        let mut pointer = Pointer::default();
+        let covered = Under { cursor: 0, movable: true, sticky_tags: true, covered: true };
+
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Drag(MouseButton::Left),
+            MouseEventKind::ScrollDown,
+            MouseEventKind::ScrollUp,
+        ] {
+            assert_eq!(pointer.actions(kind, on(Pane::Tracks, Some(3), Some(Column::Copy)), covered), vec![], "{kind:?}");
+            assert_eq!(pointer.actions(kind, on_header(Some(Column::Copy)), covered), vec![], "{kind:?} on the header");
+        }
+
+        // Including the wheel, which would otherwise scroll a list under a box
+        // that is not showing it.
+        assert!(!pointer.is_dragging(), "a press through a box picked something up");
     }
 
     #[test]
@@ -330,34 +448,34 @@ mod tests {
         let mut pointer = Pointer::default();
 
         // Nothing is dragged until the button goes down on a grip.
-        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), 2, true), vec![]);
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), Under { cursor: 2, movable: true, sticky_tags: false, covered: false }), vec![]);
 
-        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Grip)), 0, true);
+        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Grip)), Under { cursor: 0, movable: true, sticky_tags: false, covered: false });
 
-        let down = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), 2, true);
+        let down = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(5), None), Under { cursor: 2, movable: true, sticky_tags: false, covered: false });
         assert_eq!(down, vec![Action::Reorder(Direction::Down); 3]);
 
-        let up = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(1), None), 4, true);
+        let up = pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(1), None), Under { cursor: 4, movable: true, sticky_tags: false, covered: false });
         assert_eq!(up, vec![Action::Reorder(Direction::Up); 3]);
 
         // Dragged off the table: the track waits where it is rather than being
         // carried to whichever end the pointer is nearest.
-        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Files, Some(0), None), 4, true), vec![]);
-        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), None, 4, true), vec![]);
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Files, Some(0), None), Under { cursor: 4, movable: true, sticky_tags: false, covered: false }), vec![]);
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), None, Under { cursor: 4, movable: true, sticky_tags: false, covered: false }), vec![]);
 
         // And the button coming up ends it, so a later motion moves nothing.
-        pointer.actions(MouseEventKind::Up(MouseButton::Left), None, 4, true);
-        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(9), None), 4, true), vec![]);
+        pointer.actions(MouseEventKind::Up(MouseButton::Left), None, Under { cursor: 4, movable: true, sticky_tags: false, covered: false });
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(9), None), Under { cursor: 4, movable: true, sticky_tags: false, covered: false }), vec![]);
     }
 
     #[test]
     fn any_cell_of_a_row_picks_the_row_up() {
         // The grip marks which rows can move; it is not the only handle on them.
         let mut pointer = Pointer::default();
-        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Name)), 0, true);
+        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Name)), Under { cursor: 0, movable: true, sticky_tags: false, covered: false });
 
         assert_eq!(
-            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(4), None), 2, true),
+            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(4), None), Under { cursor: 2, movable: true, sticky_tags: false, covered: false }),
             vec![Action::Reorder(Direction::Down); 2]
         );
     }
@@ -368,10 +486,10 @@ mod tests {
         // the core refuses every step. A drag there would report progress and
         // produce none.
         let mut pointer = Pointer::default();
-        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Name)), 0, false);
+        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Tracks, Some(2), Some(Column::Name)), Under { cursor: 0, movable: false, sticky_tags: false, covered: false });
 
         assert!(!pointer.is_dragging());
-        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), 2, false), vec![]);
+        assert_eq!(pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), Under { cursor: 2, movable: false, sticky_tags: false, covered: false }), vec![]);
     }
 
     #[test]
@@ -382,24 +500,24 @@ mod tests {
         // other cursor happens to be on would be the wrong thing done confidently.
         let mut pointer = Pointer::default();
 
-        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Files, Some(1), None), 1, true);
+        pointer.actions(MouseEventKind::Down(MouseButton::Left), on(Pane::Files, Some(1), None), Under { cursor: 1, movable: true, sticky_tags: false, covered: false });
         assert!(pointer.is_dragging(), "a file row should be pickable");
 
         // Two rows down, two steps: one action per position, because one position
         // is what the core offers and each step is a question it may answer no to.
         assert_eq!(
-            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Files, Some(3), None), 1, true),
+            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Files, Some(3), None), Under { cursor: 1, movable: true, sticky_tags: false, covered: false }),
             vec![Action::Reorder(Direction::Down); 2]
         );
 
         // Into the other list: nothing.
         assert_eq!(
-            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(9), None), 1, true),
+            pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(9), None), Under { cursor: 1, movable: true, sticky_tags: false, covered: false }),
             vec![],
             "a drag that left its pane moved something in the other one"
         );
 
-        pointer.actions(MouseEventKind::Up(MouseButton::Left), None, 0, false);
+        pointer.actions(MouseEventKind::Up(MouseButton::Left), None, Under { cursor: 0, movable: false, sticky_tags: false, covered: false });
         assert!(!pointer.is_dragging(), "the button came up and the row is still held");
     }
 
@@ -411,9 +529,9 @@ mod tests {
         let mut pointer = Pointer::default();
 
         for start in [on(Pane::Tracks, None, Some(Column::Name)), on(Pane::Files, Some(0), None), on(Pane::Properties, None, None)] {
-            pointer.actions(MouseEventKind::Down(MouseButton::Left), start, 0, true);
+            pointer.actions(MouseEventKind::Down(MouseButton::Left), start, Under { cursor: 0, movable: true, sticky_tags: false, covered: false });
             assert_eq!(
-                pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), 2, true),
+                pointer.actions(MouseEventKind::Drag(MouseButton::Left), on(Pane::Tracks, Some(7), None), Under { cursor: 2, movable: true, sticky_tags: false, covered: false }),
                 vec![],
                 "a press on {start:?} should hold nothing"
             );
@@ -425,16 +543,16 @@ mod tests {
         let mut pointer = Pointer::default();
 
         assert_eq!(
-            pointer.actions(MouseEventKind::ScrollDown, on(Pane::Files, Some(0), None), 0, true),
+            pointer.actions(MouseEventKind::ScrollDown, on(Pane::Files, Some(0), None), Under { cursor: 0, movable: true, sticky_tags: false, covered: false }),
             vec![Action::Wheel(Pane::Files, Direction::Down)]
         );
         assert_eq!(
-            pointer.actions(MouseEventKind::ScrollUp, on(Pane::Properties, None, None), 0, true),
+            pointer.actions(MouseEventKind::ScrollUp, on(Pane::Properties, None, None), Under { cursor: 0, movable: true, sticky_tags: false, covered: false }),
             vec![Action::Wheel(Pane::Properties, Direction::Up)]
         );
         // Over nothing at all -- the status bar -- it is not a scroll of the
         // pane that happens to be nearest.
-        assert_eq!(pointer.actions(MouseEventKind::ScrollUp, None, 0, true), vec![]);
+        assert_eq!(pointer.actions(MouseEventKind::ScrollUp, None, Under { cursor: 0, movable: true, sticky_tags: false, covered: false }), vec![]);
     }
 
     #[test]

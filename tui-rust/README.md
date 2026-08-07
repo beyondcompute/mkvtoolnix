@@ -150,6 +150,18 @@ pointer is where you are on it. Both appear only when there is more than one fil
 Where the pointer meets the file cursor's own band, the band keeps the name and the
 pointer keeps its glyph.
 
+**The tags captions stick to the top** once their section scrolls past them, and
+the tick they carry -- keep or drop every tags row -- can be pressed there. It does
+not move the cursor to the row it stands for: that row is off the top, so placing
+the cursor would scroll the list back to show a control already on screen, and the
+tick would leave from under the pointer. A stuck header is somewhere to press, not
+somewhere to navigate to.
+
+**A box takes the pointer as well as the keyboard.** While the open-file or
+re-encode box is on screen, clicks do nothing rather than reaching the table behind
+it. The keyboard always worked this way -- a box takes the keys before the keymap
+is consulted, which is why `q` types a `q` into a path instead of quitting.
+
 **A file being read spins after its name**, in the lane `≠` and `▲` use, because
 what those say is about the file's bytes and so is this. They win it while they
 have something to say: both are red, bold and permanent, and a warning that blinks

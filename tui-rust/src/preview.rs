@@ -1575,6 +1575,48 @@ mod tests {
     }
 
     #[test]
+    fn the_tick_that_sticks_to_the_top_is_where_a_click_finds_it() {
+        // The tags captions take the pane's header once the section has scrolled
+        // past them, and they bring their tick: the one that keeps or drops every
+        // tags row. It was drawn there and did nothing, because the header is not
+        // a row and the hit test had nothing else to say about it.
+        //
+        // This is the join between the two: the column the tick is *drawn* in has
+        // to be the column a click there is *read* as. Both derive from the copy
+        // column, and this is what says they still agree.
+        let state = sample_state();
+        let layout = Layout { tags: TagsTreatment::Stacked, ..Layout::default() };
+
+        let rows = crate::app::rows_of(&state, layout.tags);
+        let captions = rows.iter().position(|row| *row == crate::app::Row::TagsCaptions).expect("a captions row");
+
+        // Scrolled one past them, which is the least that sticks them.
+        let offset = captions + 1;
+        assert!(crate::app::tags_captions_stuck(&rows, offset), "the fixture does not stick the captions");
+
+        // Short enough that the tags section really does scroll: the renderer
+        // clamps the offset to what the pane cannot show, so a tall pane shows
+        // everything and nothing ever sticks.
+        let area = ratatui::layout::Rect::new(0, 0, 130, 12);
+        let buffer = render_scrolled(&state, &layout, area.width, area.height, offset, offset);
+        let text = characters(&buffer);
+
+        // The header's caption line: the first line inside the pane's frame.
+        let body = crate::ui::inner(&layout, layout.split(area).tracks);
+        let line = &text[body.y as usize];
+
+        assert!(line.contains("for track"), "the header is not the tags captions: {line}");
+
+        let tick = line.chars().position(|character| character == '\u{2713}').expect("a tick in the header");
+        let landed = crate::mouse::hit(&layout, area, crate::mouse::Offsets::default(), tick as u16, body.y)
+            .expect("the pointer is in a pane");
+
+        assert!(landed.header, "a click on the caption line was not read as the header");
+        assert_eq!(landed.row, None, "the header named a row of the list");
+        assert_eq!(landed.column, Some(crate::layout::Column::Copy), "the tick is not in the copy column: {line}");
+    }
+
+    #[test]
     fn an_attachment_row_says_what_it_is_and_counts_towards_the_output() {
         // The first version of this row was a nameless three megabytes: the core
         // had never sent attachments at all, so nothing that draws a row had ever
