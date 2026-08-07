@@ -229,16 +229,14 @@ pub fn apply(
         // identified again -- adding it while it is still appended would be adding
         // the same file twice, which the core would let happen.
         Request::Detach { file, path } => client.ask(wire::RemoveFiles { files: vec![file] }).and_then(|_| {
-            // What happened, and what it cost, in words somebody would say. The
-            // cost is real and was measured: a track unticked before detaching
-            // comes back included, because the file is opened again and gets
-            // whatever a newly opened file gets.
+            // What happened, and what it cost, in that order and in words
+            // somebody would say -- the shape every message here takes, written
+            // down under "The words on screen" in the README along with which
+            // words to use.
             //
-            // "selected" rather than "ticked", which is unfamiliar outside
-            // British English, and rather than "copied", which is what the column
-            // is called but not what a person says about the thing they just did.
-            // Nothing on screen calls anything else a selection -- the open box
-            // marks, the cursor is a cursor -- so the word was free.
+            // The cost is real and was measured: a track unselected before this
+            // comes back selected, because the file is opened again and gets
+            // whatever a newly opened file gets.
             note = Some("un-appended, re-read from disk, its tracks are selected again".to_owned());
 
             client.ask(wire::AddFiles { paths: vec![path] }).map(Some)

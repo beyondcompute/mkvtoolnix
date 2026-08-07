@@ -312,6 +312,37 @@ first — the bar asks for room for the whole path before laying them out — th
 path elides from the front, and the estimate is dropped whole rather than cut,
 since half a number is not a number.
 
+## The words on screen
+
+Settled after saying the same thing three different ways in three messages. The
+rule underneath: **the screen's words are the reader's, the code's names are ours,
+and they do not have to match.** An action called `Detach` whose hint says
+`un-append` is not an inconsistency to fix.
+
+| on screen | not | why |
+|---|---|---|
+| **selected** / **unselected** | ticked, checked | "tick" is unfamiliar outside British English, and there is no box to check |
+| | copied | `cp` is the column's name and "copy" the key's label — both fine as labels, neither is what a person says about the thing they just did |
+| **un-append** | detach, un-parent | the word for undoing what the key beside it does; `Action::Detach` keeps the code name |
+| **row** | line, entry | a line of the track table, which may be a stream, chapters, tags or an attachment |
+| **track** | stream | a row that plays: video, audio, subtitles, buttons |
+| **file** | source, input | what the files pane lists; the thing being written is the destination |
+| **destination** | output, target | except the key hint, which says `output` because the bar is short of columns |
+| **open** | add, import | the key is `o`; the core calls it `addFiles` and the screen does not |
+
+Two of those are worth the whole table. "Selection" was free because nothing else
+on screen claims it: the open box **marks**, the cursor is a **cursor**. And the
+`output`/`destination` split is a real inconsistency, kept because eight columns in
+the hint bar are worth more than the word — if the bar ever has room, the hint
+should say destination.
+
+Messages say what happened and, when it cost something, what it cost — in that
+order, in one line. "un-appended, re-read from disk, its tracks are selected again"
+is the shape: the act, the mechanism only where it explains the cost, and the cost
+in words nobody has to decode. Two earlier goes at that line named the mechanism
+alone ("its ticks are the ones identification gives") and then the cost in a
+register nobody speaks ("copy choices reset to defaults").
+
 ## Deliberate divergences from the rest of mkvtoolnix
 
 Kept here rather than only in code comments, so they are findable before someone

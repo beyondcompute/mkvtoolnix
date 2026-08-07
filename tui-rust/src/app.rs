@@ -265,12 +265,10 @@ impl Action {
             Self::Open => "open",
             Self::Append => "append",
             Self::CloseFile => "close",
-            // Not "detach": what it does is put the file on its own, and the word
-            // the pane already uses for the relationship is appended.
-            // "un-append", because that is the word for undoing the thing the
-            // key beside it does. "on its own" said what the file would *be*
-            // afterwards, which reads as a state rather than as an act, and left
-            // the reader to work out which act produced it.
+            // "un-append": the word for undoing the thing the key beside it does.
+            // The action is called `Detach` and the screen never says so -- see
+            // "The words on screen" in the README, which is where that is allowed
+            // to happen on purpose.
             Self::Detach => "un-append",
             Self::Edit => "edit",
             Self::Quit => "quit",
