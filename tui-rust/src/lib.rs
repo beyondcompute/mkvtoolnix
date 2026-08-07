@@ -9,6 +9,7 @@
 pub mod app;
 pub mod command;
 pub mod core;
+pub mod document;
 pub mod encoder;
 pub mod keys;
 pub mod layout;

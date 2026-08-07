@@ -279,6 +279,53 @@ pub struct Vocabulary {
     pub languages: Vec<Language>,
 }
 
+/// The track properties, their kinds and what they apply to. Asked once.
+///
+/// The core's answer rather than a table kept here, for the reason `session.rs`
+/// already gives about `skipped`: deciding for ourselves which properties apply
+/// to which kind of track means keeping a second copy of rules the core owns,
+/// and the copy is wrong the first time one of them changes.
+///
+/// What reads it is the file handed to `$EDITOR`: which lines a track gets, what
+/// a value may be, and the guidance in the comments all come from here, so the
+/// help inside the file cannot drift from the rules it describes.
+#[derive(Serialize)]
+pub struct TrackSchema {}
+
+#[derive(Debug, Deserialize)]
+pub struct Schema {
+    pub properties: Vec<Property>,
+}
+
+/// One property a track can carry.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Property {
+    pub key: String,
+    /// What the Qt GUI calls it, for a heading a person reads.
+    pub label: String,
+    /// `string`, `bool`, `enum`, `language`, `unsigned`.
+    pub kind: String,
+    /// The kinds of track it applies to: `audio`, `video`, `subtitles`,
+    /// `chapters`. A property offered on a row it does not apply to is a line
+    /// the core would decline.
+    #[serde(rename = "appliesTo", default)]
+    pub applies_to: Vec<String>,
+    /// The permitted values, when `kind` is `enum`.
+    #[serde(default)]
+    pub choices: Vec<String>,
+    /// Whether an appended track refuses it: an appended track takes its
+    /// identity from the one it follows.
+    #[serde(rename = "skipWhenAppended", default)]
+    pub skip_when_appended: bool,
+}
+
+impl Property {
+    /// Whether this property applies to a row of that kind.
+    pub fn applies_to(&self, kind: &str) -> bool {
+        self.applies_to.iter().any(|named| named == kind)
+    }
+}
+
 /// What this build of mkvmerge can read, asked once.
 ///
 /// The core's answer rather than a list kept here: which extensions are media is
@@ -456,6 +503,7 @@ methods! {
     SetTrack        => "merge.setTrack",     Edited;
     Languages<'_>   => "prefs.languages",    Vocabulary;
     FileTypes       => "prefs.fileTypes",    SupportedTypes;
+    TrackSchema     => "merge.trackSchema",  Schema;
 
     // Answered with something this front-end does not read. `setCopy` reports the
     // *effective* value, which it then re-reads the state for anyway -- and note

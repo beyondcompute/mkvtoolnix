@@ -105,6 +105,7 @@ fn sent() -> Vec<(&'static str, Value)> {
         (wire::Measure::NAME, as_json(&wire::Measure {})),
         (<wire::Languages as Method>::NAME, as_json(&wire::Languages { query: "ger", limit: 40 })),
         (wire::FileTypes::NAME, as_json(&wire::FileTypes {})),
+        (wire::TrackSchema::NAME, as_json(&wire::TrackSchema {})),
         (wire::Probe::NAME, as_json(&wire::Probe {})),
         (wire::Encoders::NAME, as_json(&wire::Encoders {})),
         (wire::Source::NAME, as_json(&wire::Source { source: "a.mkv".to_owned(), track: 1 })),

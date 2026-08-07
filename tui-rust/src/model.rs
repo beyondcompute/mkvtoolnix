@@ -488,6 +488,9 @@ pub struct Track {
     /// format it to fit; see `detail()`. Every kind of row has one, empty for
     /// most of them.
     pub properties: serde_json::Map<String, serde_json::Value>,
+    /// The eleven `merge.setTrack` writes that are not a stream's five. See
+    /// [`Settings`] for why they are here and not behind `stream()`.
+    pub settings: Settings,
     what: What,
 }
 
@@ -594,6 +597,58 @@ struct Wire {
     measured_bitrate: Option<u64>,
     #[serde(default)]
     properties: serde_json::Map<String, serde_json::Value>,
+
+    // The eleven the core reports beside the five above. Flat here because the
+    // wire is flat; sorted into `Settings` below.
+    #[serde(rename = "hearingImpaired", default)]
+    hearing_impaired: bool,
+    #[serde(rename = "visualImpaired", default)]
+    visual_impaired: bool,
+    #[serde(rename = "textDescriptions", default)]
+    text_descriptions: bool,
+    #[serde(default)]
+    original: bool,
+    #[serde(default)]
+    commentary: bool,
+    #[serde(default)]
+    compression: String,
+    #[serde(default)]
+    tags: String,
+    #[serde(default)]
+    delay: String,
+    #[serde(rename = "stretchBy", default)]
+    stretch_by: String,
+    #[serde(rename = "characterSet", default)]
+    character_set: String,
+    #[serde(rename = "defaultDuration", default)]
+    default_duration: String,
+}
+
+/// The track properties that are not a stream's.
+///
+/// On `Track` rather than on `StreamFields`, which is where the five older ones
+/// live, because three of these belong to rows that are not streams:
+/// `characterSet` applies to chapters as well as subtitles, and `delay` and
+/// `stretchBy` to chapters too. Put behind `stream()` they would be unreachable
+/// exactly where mkvmerge accepts them.
+///
+/// Which of them apply to a given row is `merge.trackSchema`'s answer, not one
+/// kept here -- see `Column::is_editable_for` for the same rule about columns.
+#[derive(Debug, Clone, Default)]
+pub struct Settings {
+    pub hearing_impaired: bool,
+    pub visual_impaired: bool,
+    pub text_descriptions: bool,
+    pub original: bool,
+    pub commentary: bool,
+    /// One of the words `merge.trackSchema` offers: `default`, `none`, `zlib`.
+    pub compression: String,
+    /// A path to a tags file, not the tags themselves.
+    pub tags: String,
+    pub delay: String,
+    pub stretch_by: String,
+    pub character_set: String,
+    pub default_duration: String,
 }
 
 impl<'de> Deserialize<'de> for Track {
@@ -622,7 +677,21 @@ impl<'de> Deserialize<'de> for Track {
             _ => What::Other,
         };
 
-        Ok(Track { id: wire.id, kind: wire.kind, copy: wire.copy, file: wire.file, properties: wire.properties, what })
+        let settings = Settings {
+            hearing_impaired: wire.hearing_impaired,
+            visual_impaired: wire.visual_impaired,
+            text_descriptions: wire.text_descriptions,
+            original: wire.original,
+            commentary: wire.commentary,
+            compression: wire.compression,
+            tags: wire.tags,
+            delay: wire.delay,
+            stretch_by: wire.stretch_by,
+            character_set: wire.character_set,
+            default_duration: wire.default_duration,
+        };
+
+        Ok(Track { id: wire.id, kind: wire.kind, copy: wire.copy, file: wire.file, properties: wire.properties, settings, what })
     }
 }
 
