@@ -1,6 +1,6 @@
 ┌ Files (3) ──────────┌  re-encode en · AC-3  ─────────────────────┐container ───── size ┐
 │▸ Show.S01E01.part1.m│ codec  › copy — no re-encoding             │Matroska     2.31 GB │
-│    + Show.S01E01.par│          copy the stream                   │Matroska     1.80 GB │
+│   + Show.S01E01.part│          copy the stream                   │Matroska     1.80 GB │
 │  commentary.eng.ac3 │          libopus       Opus                │AC-3          176 MB │
 └─────────────────────│          libvorbis     Vorbis              │─── o open  a append ┘
 ┌ Tracks (7 · 1 chapte│                                            │ies ─────────────────┐

@@ -933,6 +933,34 @@ mod tests {
     }
 
     #[test]
+    fn an_appended_file_keeps_its_mark_however_narrow_the_pane() {
+        // The `+` is the whole of what tells a file joined onto the one above
+        // from a file muxed beside it. It was part of the label being elided, and
+        // elision keeps the tail -- so a long name at a narrow width ate the mark
+        // and left two very different things looking identical.
+        let state: State = serde_json::from_str(
+            r#"{
+              "global": {"destination":"/x/out.mkv"},
+              "files": [
+                {"id":"f0","fileName":"/m/Show.mkv","container":"Matroska","appended":false,"size":100,"properties":{}},
+                {"id":"f1","fileName":"/m/Show.S01E01.2160p.WEB-DL.DDP5.1.Atmos.HDR.HEVC-GROUP.part2.mkv",
+                 "container":"Matroska","appended":true,"appendedTo":"f0","size":100,"properties":{}}
+              ],
+              "tracks": []
+            }"#,
+        )
+        .expect("the fixture should deserialise");
+
+        for width in [110u16, 100, 90, 80, 70, 60, 55] {
+            let text = characters(&render_to_buffer(&state, &Layout::default(), width, 12));
+            let row = text.iter().find(|line| line.contains("part2.mkv")).unwrap_or_else(|| panic!("{width}: no row"));
+
+            assert!(row.contains('+'), "at {width} the appended file lost its mark: {row}");
+            assert!(row.contains("part2.mkv"), "at {width} it lost the end of the name: {row}");
+        }
+    }
+
+    #[test]
     fn the_match_list_stands_above_the_cell_with_the_best_one_against_it() {
         // Above, and reading upwards: the answer nearest the question. Up walks
         // into the list from the cell and down comes back out of it, so the entry

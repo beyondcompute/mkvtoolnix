@@ -129,10 +129,23 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Vec<super::Spot>, 
     for (index, file) in view.state.files.iter().enumerate().skip(offset).take(rows) {
         // "+" marks a file joined onto the one above rather than muxed beside
         // it. Two very different things that otherwise look identical in a list.
-        let prefix = if file.appended { "  + " } else { "" };
-        let label = format!("{prefix}{}", file.base_name());
+        let prefix = if file.appended { " + " } else { "" };
 
-        let shown = elide_start(&label, name_width);
+        // The mark is not part of the name and does not take part in the elision.
+        // It used to: the label was built first and cut from the front, which
+        // keeps the tail of a long name and eats the `+` -- so on a narrow
+        // terminal the one thing that says this file is joined onto the one above
+        // quietly went missing, and two very different things looked identical
+        // again.
+        //
+        // Unless there is no room for both, where the old behaviour is the only
+        // one available and a truncated name is worth more than a mark with
+        // nothing after it.
+        let room = name_width.saturating_sub(display_width(prefix));
+        let shown = match room {
+            0 => elide_start(&format!("{prefix}{}", file.base_name()), name_width),
+            room => format!("{prefix}{}", elide_start(file.base_name(), room)),
+        };
 
         // The size is right-aligned: sizes are compared against each other, and
         // a ragged left edge makes that harder than it needs to be.
