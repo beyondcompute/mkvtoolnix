@@ -2,7 +2,7 @@
 │▸ Show.S01E01.part1.mkv                                                      Matroska     2.31 GB │
 │   + Show.S01E01.part2.mkv                                                   Matroska     1.80 GB │
 │  commentary.eng.ac3                                                         AC-3          176 MB │
-└──────────────────────────┌  re-encode en · AC-3  ─────────────────────┐──────── o open  a append ┘
+└──────────────────────────┌  re-encode en · AC-3  ─────────────────────┐──────────────────────────┘
 ┌ Tracks (7 · 1 chapters · │ codec  › copy — no re-encoding             │operties ─────────────────┐
 │ cp   type     codec      │          copy the stream                   │e       ▣ video           │
 │──────────────────────────│          libopus       Opus                │ec        AVC/H.264/MPEG- │
@@ -16,5 +16,5 @@
 │  ✓ § chapters                          12 entries                 ││                             │
 │  ✓   type   for track         qty values                          ││                             │
 └───────────────────────────────⌄⌄⌄⌄────────────────────────────────┘└─────────────────────────────┘
- arrows move  tab cycle  f/t/p pane  u undo  U redo  d output  m mux  q quit  shift+K/J reorder
- space copy  enter change  ctrl+a un-append  x row           → /media/archive/Show.S01E01.mkv ≥480MB
+ arrows move  tab, f/t/p pane  u undo  U redo  o open  a append  m mux  q quit  shift+K/J reorder
+ space copy  enter change  x row  e encode          d output → /media/archive/Show.S01E01.mkv ≥480MB

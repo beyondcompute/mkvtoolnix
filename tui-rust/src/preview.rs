@@ -1927,29 +1927,22 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_about_files_are_drawn_on_the_files_pane() {
-        // Its captions name its columns from the top border; these say what can
-        // be done to what is between them. Furniture in the frame rather than a
-        // row, so the pane spends no height on them -- and the bar gets the
-        // columns back, which is what it is short of: at eighty, moving these two
-        // out is what lets `q quit` back onto the first line.
+    fn the_keys_about_files_stay_in_the_bar_with_every_other_key() {
+        // They were in the files pane's bottom border for a while: free furniture,
+        // and two columns back for the bar. Taken out again, because the eye does
+        // not go to a border for keys -- the bar is where every other one is, and a
+        // reader who has not been told looks there and concludes the program cannot
+        // open a file. One list, in one place, is the only thing the bar is for.
         let state = sample_state();
         let text = characters(&render_to_buffer(&state, &Layout::default(), 100, 20));
 
-        let files = text.iter().position(|line| line.starts_with('\u{2514}')).expect("the files pane's bottom border");
-        assert!(text[files].contains("o open"), "the open key is not in the border:\n{}", text[files]);
-        assert!(text[files].contains("a append"), "the append key is not in the border:\n{}", text[files]);
-
-        // And out of the bar, which is the other half: a key advertised twice is
-        // two places to keep in step.
         let bar = text[text.len() - 2..].join(" ");
-        assert!(!bar.contains("o open"), "the open key is in both places:\n{bar}");
-        assert!(!bar.contains("a append"), "the append key is in both places:\n{bar}");
+        assert!(bar.contains("o open"), "the open key is not in the bar:\n{bar}");
+        assert!(bar.contains("a append"), "the append key is not in the bar:\n{bar}");
 
-        // The pane keeps its own furniture. The marks that say the list runs on
-        // sit in the middle of this same line, and the hints are placed clear of
-        // them rather than over them.
-        assert!(text[files].starts_with("\u{2514}\u{2500}"), "the border stopped being a border:\n{}", text[files]);
+        let files = text.iter().position(|line| line.starts_with('\u{2514}')).expect("the files pane's bottom border");
+        assert!(!text[files].contains("o open"), "the open key is in both places:\n{}", text[files]);
+        assert!(!text[files].contains("a append"), "the append key is in both places:\n{}", text[files]);
     }
 
     #[test]

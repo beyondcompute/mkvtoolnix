@@ -52,15 +52,25 @@ pub(crate) fn cost_of(hint: &crate::ui::Hint) -> usize {
     display_width(hint.key) + display_width(hint.label) + 3
 }
 
-pub(crate) fn arranged(hints: &[crate::ui::Hint], elsewhere: bool) -> Vec<&crate::ui::Hint> {
+/// The same hint drawn beside the destination rather than in the flow.
+///
+/// One space narrower at each end: a hint in the flow carries the gap to the next
+/// one, and this one's neighbour is the `→` the output block brings its own space
+/// for. Three spaces between "output" and the arrow read as two separate things.
+pub(crate) fn cost_beside_the_path(hint: &crate::ui::Hint) -> usize {
+    display_width(hint.key) + display_width(hint.label) + 1
+}
+
+pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     use crate::app::Scope;
 
-    let here = move |hint: &&crate::ui::Hint| !(elsewhere && (hint.scope == Scope::Files));
-
+    // Every key, here, including the two about files. They were drawn in the files
+    // pane's bottom border for a while and are not any more: a border is not where
+    // anyone looks for a key, and a reader who has not been told looks at the bar
+    // and concludes the program cannot open a file. One list, in one place.
     hints
         .iter()
         .filter(|hint| (hint.scope == Scope::Global) || (hint.scope == Scope::Files))
-        .filter(here)
         // Greyed rather than dropped when it would do nothing, like the global
         // ones: a files key is always part of the program, and `a` dark is how
         // "there is nothing to append onto" is said.
@@ -111,20 +121,48 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     // left could not hold a recognisable tail of it.
     let editing = view.mode.entering_what(crate::app::Editing::Destination);
     let estimate = projected(view);
-    let output_cost = if editing.is_some() { width } else { wanted_room(view, estimate.as_deref()) };
+    let output_cost = if editing.is_some() {
+        width
+    } else {
+        wanted_room(view, estimate.as_deref())
+    };
 
     let for_hints = rows;
     let mut row: Vec<Span> = vec![Span::raw(" ")];
     let mut used = 1usize;
 
     // The files pane draws its own two when it has a border to draw them in.
-    let shown = arranged(&view.hints, crate::ui::files_carry_their_hints(view.layout));
+    let all = arranged(&view.hints);
+
+    // The key that changes the destination travels with the destination, at the
+    // right of the last row, rather than taking its turn in the flow.
+    //
+    // A hint and the thing it acts on being ten columns apart is a hint you have
+    // to hunt for -- and this one had the further oddity of sitting among the
+    // program's keys while naming something the bar was already showing. Beside
+    // the path it reads as a label on it.
+    //
+    // Only when the path is there to travel with. On a terminal too narrow for
+    // even a tail of it the hint goes back into the flow, because a key with no
+    // hint anywhere is worse than a hint in a surprising place.
+    let travelling = (!view.state.global.destination.is_empty() && editing.is_none())
+        .then(|| all.iter().position(|hint| hint.action == Some(crate::app::Action::EditDestination)))
+        .flatten();
+
+    let beside_the_path = travelling.map(|at| all[at]);
+    let shown: Vec<&crate::ui::Hint> =
+        all.iter().enumerate().filter(|(at, _)| Some(*at) != travelling).map(|(_, hint)| *hint).collect();
 
     // Room kept for the hint that must survive, found rather than assumed to be
     // last. It was `shown.last()`, which was quit only because the keymap
     // happened to end with it -- putting the global keys first silently stopped
     // reserving anything, and quit fell off a narrow terminal.
     let quit_cost = shown.iter().find(|hint| hint.essential).map(|hint| cost_of(hint)).unwrap_or(0);
+
+    // Asked for with the path's room rather than after it, so the hints yield to
+    // the pair instead of to the path alone and then finding the hint has nowhere
+    // to go.
+    let output_cost = output_cost + beside_the_path.map(cost_beside_the_path).unwrap_or(0);
 
     // Where each hint ended up, recorded as it is placed. The bar decides what
     // wraps and what is dropped while it draws, so this is the only moment those
@@ -214,17 +252,51 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
 
     // Onto the end of that row, or alone on it when it is being edited -- then
     // it wants the width, and the hints have said what they can.
+    // Read before the borrow below: the row the output lands on is the last one,
+    // and the spot placed there needs to say so.
+    let last_row = lines.len().saturating_sub(1);
+
     if let Some(last) = lines.last_mut() {
         let used: usize = last.spans.iter().map(|span| display_width(&span.content)).sum();
 
         if let Some(prompt) = editing {
             *last = destination_prompt(view, prompt, area.width);
         } else {
-            let output = output_block(view, estimate, width.saturating_sub(used));
+            // The hint's room comes off the top, so the path is fitted to what is
+            // left rather than the two competing for the same columns.
+            let travelling = beside_the_path.map(cost_beside_the_path).unwrap_or(0);
+            let output = output_block(view, estimate, width.saturating_sub(used + travelling));
             let cost: usize = output.iter().map(|span| display_width(&span.content)).sum();
 
             if cost > 0 {
-                last.spans.push(Span::raw(" ".repeat(width - used - cost)));
+                let together = cost + travelling;
+                last.spans.push(Span::raw(" ".repeat(width.saturating_sub(used + together))));
+
+                if let Some(hint) = beside_the_path {
+                    // Where it ended up, recorded as it is placed -- the same rule
+                    // the hints in the flow follow, and for the same reason:
+                    // working the position out again elsewhere would be a second
+                    // implementation of this layout.
+                    spots.push(crate::ui::Spot {
+                        area: Rect {
+                            x: area.x + (width - together) as u16,
+                            y: area.y + last_row as u16,
+                            width: cost_beside_the_path(hint) as u16,
+                            height: 1,
+                        },
+                        action: hint.action.expect("the destination hint names one action"),
+                    });
+
+                    let (key_style, label_style) = if hint.available {
+                        (view.theme.heading(), view.theme.normal())
+                    } else {
+                        (view.theme.dim(), view.theme.dim())
+                    };
+
+                    last.spans.push(Span::styled(hint.key, key_style));
+                    last.spans.push(Span::styled(format!(" {}", hint.label), label_style));
+                }
+
                 last.spans.extend(output);
             }
         }
@@ -483,6 +555,19 @@ mod tests {
         .expect("the fixture should deserialise")
     }
 
+    /// Both rows of the bar, for a claim about something that may be on either.
+    ///
+    /// Which row a hint lands on is the layout's business and changes when
+    /// anything about the bar does -- so a test that means "this is somewhere on
+    /// the bar" has to ask the bar rather than its last line. Two assertions here
+    /// were reading the last line and passing by luck.
+    fn whole_bar(state: &crate::model::State, width: u16) -> String {
+        let text = crate::preview::render_to_text(state, &crate::layout::Layout::default(), width, 14);
+        let rows: Vec<&str> = text.lines().collect();
+
+        rows[rows.len().saturating_sub(2)..].join("\n")
+    }
+
     /// The bar as it is drawn, which is where the estimate has to be read.
     fn bar(state: &crate::model::State, width: u16) -> String {
         let text = crate::preview::render_to_text(state, &crate::layout::Layout::default(), width, 14);
@@ -609,7 +694,13 @@ mod tests {
         assert!(bar.ends_with("~954MB"), "the estimate was cut short:\n{bar}");
         assert!(bar.contains('\u{2026}'), "nothing was elided, so this is no longer the case being tested:\n{bar}");
         assert!(bar.contains(".mkv"), "the end of the name, which is what tells two outputs apart:\n{bar}");
-        assert!(bar.contains("q quit"), "the one hint that has to survive did not:\n{bar}");
+        // On the bar, not necessarily on its last row: which row a hint lands on
+        // moves whenever the bar's layout does.
+        let whole = whole_bar(
+            &bound_for("/media/archive/a-release-name-that-runs-well-past-the-fold.mkv", false, &[(true, Some(1_000_000_000))]),
+            70,
+        );
+        assert!(whole.contains("q quit"), "the one hint that has to survive did not:\n{whole}");
     }
 
     #[test]
@@ -635,6 +726,37 @@ mod tests {
     }
 
     #[test]
+    fn the_destination_key_sits_beside_the_destination() {
+        // The key that changes it travels with it, at the right of the last row,
+        // rather than taking its turn ten columns away among the program's keys --
+        // where it named something the bar was already showing and you had to hunt
+        // for the connection.
+        for width in [80, 100, 130] {
+            let bar = bar(&bound_for("/media/archive/Show.S01E01.mkv", false, &[(true, Some(500_000_000))]), width);
+
+            let at = bar.find("d output").unwrap_or_else(|| panic!("no destination hint at {width} columns:\n{bar}"));
+            let arrow = bar.find('→').unwrap_or_else(|| panic!("no destination at {width} columns:\n{bar}"));
+
+            assert!(at < arrow, "the hint is not before the path at {width} columns:\n{bar}");
+            assert_eq!(
+                &bar[at..arrow],
+                "d output ",
+                "something came between the hint and the path at {width} columns:\n{bar}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_destination_key_goes_back_into_the_flow_when_there_is_no_path() {
+        // Nothing to travel with. A key named nowhere is worse than a key named in
+        // a surprising place, so it rejoins the program's keys.
+        let bar = whole_bar(&bound_for("", false, &[(true, Some(500_000_000))]), 100);
+
+        assert!(bar.contains("d output"), "the key lost its hint entirely:\n{bar}");
+        assert!(!bar.contains('→'), "this fixture is supposed to have no destination:\n{bar}");
+    }
+
+    #[test]
     fn a_contextual_hint_leaves_and_a_global_one_greys() {
         let hints = vec![
             hint("space", Scope::Contextual, false),
@@ -643,7 +765,7 @@ mod tests {
             hint("q", Scope::Global, true),
         ];
 
-        let shown: Vec<&str> = arranged(&hints, false).iter().map(|hint| hint.key).collect();
+        let shown: Vec<&str> = arranged(&hints).iter().map(|hint| hint.key).collect();
 
         assert_eq!(shown, vec!["u", "q", "enter"], "the wrong ones survived, or in the wrong order");
         assert!(!shown.contains(&"space"), "an unavailable contextual hint stayed");
@@ -663,7 +785,7 @@ mod tests {
             hint("c2", Scope::Contextual, true),
         ];
 
-        let shown: Vec<&str> = arranged(&hints, false).iter().map(|hint| hint.key).collect();
+        let shown: Vec<&str> = arranged(&hints).iter().map(|hint| hint.key).collect();
         assert_eq!(shown, vec!["g1", "g2", "c1", "c2"]);
     }
 
@@ -678,6 +800,6 @@ mod tests {
             hint("q", Scope::Global, true),
         ];
 
-        assert_eq!(arranged(&hints, false).len(), 1, "the dead keys are still there");
+        assert_eq!(arranged(&hints).len(), 1, "the dead keys are still there");
     }
 }

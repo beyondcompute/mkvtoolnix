@@ -1284,20 +1284,33 @@ mod tests {
     }
 
     #[test]
-    fn the_grouped_pane_hint_is_live_when_properties_is_the_only_destination() {
+    fn the_pane_hint_answers_for_tab_and_names_the_letters() {
+        // One entry for every way of changing pane -- `tab, f/t/p pane` -- and its
+        // availability is tab's, not the group's. The letters are named in the
+        // text and carry no hint of their own.
+        //
+        // Which is a compromise, and this is where it is recorded: with the empty
+        // files pane below, `f` would do nothing while the entry is lit. The
+        // alternative is worse. A shared hint is dimmed when any bare letter it
+        // names is shadowed by a cell taking text, so grouping the letters in would
+        // put the entry out while tab still worked -- the mirror of the defect that
+        // split `u/U` apart, and one that misleads in a mode people are in far more
+        // often than they are looking at an empty pane.
         let application = app::App::new(
             serde_json::from_str(r#"{"files":[],"tracks":[{"id":"t0","type":"video"}]}"#).expect("a state"),
         );
         let keymap = keys::default_keymap();
         let (hint, actions) = keys::hints(&keymap)
             .into_iter()
-            .find(|(hint, _)| *hint == "f/t/p")
+            .find(|(hint, _)| *hint == "tab, f/t/p")
             .expect("the pane hint");
 
-        assert!(!application.is_available(app::Action::Focus(app::Pane::Files)));
-        assert!(!application.is_available(app::Action::Focus(app::Pane::Tracks)));
+        assert!(!application.is_available(app::Action::Focus(app::Pane::Files)), "there are no files to go to");
         assert!(application.is_available(app::Action::Focus(app::Pane::Properties)));
-        assert_eq!(hint_state(&application, &keymap, hint, &actions), ("pane", true));
+
+        let lit = application.is_available(app::Action::CyclePane(app::Direction::Down))
+            || application.is_available(app::Action::CyclePane(app::Direction::Up));
+        assert_eq!(hint_state(&application, &keymap, hint, &actions), ("pane", lit), "the entry answers for tab");
     }
 
     #[test]

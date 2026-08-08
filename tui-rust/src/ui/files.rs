@@ -264,8 +264,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Vec<super::Spot>, 
     // No captions rule of its own -- the captions live in the border -- so an
     // up-mark has nowhere to go but the border it shares with them.
     super::overflow_marks(frame, view.layout, view.theme, focused, area, None, offset, rows, total);
-    // And the keys that are about files, in the border under them. The captions
-    // name the columns from the top; these say what can be done to what is
-    // between. Drawn after the marks, which own the middle of the same line.
-    (super::hints_in_border(frame, view.layout, view.theme, area, &view.hints), bar)
+    // No keys in this border. `o open  a append` lived here for a while -- free
+    // furniture, and two columns back for the bar -- and were taken out again: the
+    // eye does not go to a border for keys, and one list in one place is what the
+    // bar is for. See ui::status::arranged.
+    (Vec::new(), bar)
 }

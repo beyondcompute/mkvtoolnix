@@ -260,7 +260,7 @@ impl Action {
         match self {
             Self::MoveCursor(_) => "move",
             Self::Reorder(_) => "reorder",
-            Self::CyclePane(_) => "cycle",
+            Self::CyclePane(_) => "pane",
             Self::CrossPane(_) => "details",
             // One label for all three, because they share one hint: naming the
             // first of them would say "files" over a key that also goes to two
@@ -4366,12 +4366,16 @@ mod tests {
         // missing: a bar that offers "i" at the moment "i" types an i teaches
         // that the key is broken.
         assert!(keys::shadowed_by_typing(&keymap, "q"), "q is a letter there");
-        assert!(keys::shadowed_by_typing(&keymap, "f/t/p"), "and so are the pane keys");
+        assert!(keys::shadowed_by_typing(&keymap, "x"), "and so is the row editor");
         assert!(keys::shadowed_by_typing(&keymap, "u"), "and undo");
 
         // These are not: no letter is involved, or it is a capital.
         assert!(!keys::shadowed_by_typing(&keymap, "arrows"));
-        assert!(!keys::shadowed_by_typing(&keymap, "tab"));
+        // The pane entry survives, because the key it answers for is tab. The
+        // three letters it also names do not work there, which is the compromise
+        // recorded beside the binding -- one entry for one idea, answering for the
+        // key that always works.
+        assert!(!keys::shadowed_by_typing(&keymap, "tab, f/t/p"));
         assert!(!keys::shadowed_by_typing(&keymap, "shift+K/J"), "reordering must survive a field");
         assert!(!keys::shadowed_by_typing(&keymap, "U"), "and so must the capital ones");
         // A modifier takes the key back out of the text, which is the entire

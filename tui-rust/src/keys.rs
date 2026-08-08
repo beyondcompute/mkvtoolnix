@@ -43,7 +43,17 @@ pub fn default_keymap() -> Vec<Binding> {
     vec![
         plain(KeyCode::Up, Action::MoveCursor(Direction::Up), Some("arrows")),
         plain(KeyCode::Down, Action::MoveCursor(Direction::Down), None),
-        plain(KeyCode::Tab, Action::CyclePane(Direction::Down), Some("tab")),
+        // One entry for every way of changing pane: tab cycles, f/t/p jump. Two
+        // entries said the same thing twice in a bar that is short of columns.
+        //
+        // The text lives on *this* binding rather than being shared with the three
+        // letters, and that is what keeps it honest. A shared hint is dimmed when
+        // any bare letter it names is shadowed by a cell taking text -- so it would
+        // go dark while tab still cycled, which is the mirror of the defect that
+        // split `u/U` in two: a hint standing for two answers gives neither. Here
+        // the entry answers for tab, which is the key that works everywhere, and
+        // the letters ride along in the text.
+        plain(KeyCode::Tab, Action::CyclePane(Direction::Down), Some("tab, f/t/p")),
         plain(KeyCode::BackTab, Action::CyclePane(Direction::Up), None),
 
         // Reorder, on unmodified punctuation.
@@ -94,9 +104,14 @@ pub fn default_keymap() -> Vec<Binding> {
         // `o` for the output and `h` for help are deliberately not bound yet:
         // there is no output pane and no help screen, and a key that answers
         // nothing is worse than no key.
-        plain(KeyCode::Char('f'), Action::Focus(Pane::Files), Some("f/t/p")),
-        plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), Some("f/t/p")),
-        plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), Some("f/t/p")),
+        //
+        // No hint of their own: `tab, f/t/p pane` above names them. Unhinted is
+        // not undocumented -- the same arrangement Left/Right and BackTab have,
+        // where a visible hint spells the key out even though the binding carries
+        // nothing.
+        plain(KeyCode::Char('f'), Action::Focus(Pane::Files), None),
+        plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), None),
+        plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), None),
 
         // No binding for keeping or dropping every tags row at once, though the
         // action exists: `space` on the tags captions row does it, because the
@@ -229,7 +244,7 @@ pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
 /// Bindings with the same displayed hint form one group, and each action also
 /// contributes the counterpart its type supplies: `Reorder(Up)` knows its
 /// opposite is `Reorder(Down)`. Thus both a directional pair and a label
-/// such as `f/t/p` are available when any key they visibly name is available.
+/// such as `shift+K/J` are available when any key they visibly name is available.
 ///
 /// The earlier shape, `(hint, Action)` with the directions as separate variants,
 /// is what let "reorder" grey out on the first track: up was impossible, down
@@ -427,13 +442,31 @@ mod tests {
     }
 
     #[test]
-    fn the_pane_hint_covers_every_key_it_names() {
-        let hints = hints(&default_keymap());
-        let panes: Vec<_> = hints.iter().filter(|(hint, _)| *hint == "f/t/p").collect();
+    fn one_hint_stands_for_every_way_of_changing_pane() {
+        // Both directions of tab, and nothing else: the three letters ride along in
+        // the *text* rather than in the group.
+        //
+        // That is deliberate and it is what keeps the entry honest. A hint is
+        // dimmed when any bare letter it names is shadowed by a cell taking text,
+        // so grouping f/t/p in would dim it while tab still cycled -- the mirror of
+        // the defect that split `u/U` apart. Availability answers for tab, which
+        // works everywhere.
+        let keymap = default_keymap();
+        let hints = hints(&keymap);
+        let panes: Vec<_> = hints.iter().filter(|(hint, _)| *hint == "tab, f/t/p").collect();
 
         assert_eq!(panes.len(), 1, "one grouped hint, not one copy per binding");
+        assert!(panes[0].1.contains(&Action::CyclePane(Direction::Down)), "the hint omitted tab");
+        assert!(panes[0].1.contains(&Action::CyclePane(Direction::Up)), "the hint omitted shift+tab");
+        assert!(!shadowed_by_typing(&keymap, "tab, f/t/p"), "it must survive a cell taking text, because tab does");
+
+        // The letters are bound, and hinted by that text rather than by a group of
+        // their own. Unhinted is not unbound.
         for pane in [Pane::Files, Pane::Tracks, Pane::Properties] {
-            assert!(panes[0].1.contains(&Action::Focus(pane)), "the hint omitted {pane:?}");
+            assert!(
+                keymap.iter().any(|binding| binding.action == Action::Focus(pane) && binding.hint.is_none()),
+                "{pane:?} should be bound and carry no hint of its own"
+            );
         }
     }
 }

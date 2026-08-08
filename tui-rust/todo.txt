@@ -493,16 +493,23 @@ UNDECIDED
 [ ] The overall look. Raised once and deflected as too much at once. If
     revisited, one question at a time.
 
-[ ] Whether the other panes should carry their own keys too. The files pane does
-    now -- `o open  a append` in its bottom border -- and the argument generalises:
-    `space copy`, `enter edit` and `shift+K/J reorder` are about a track, and the
-    tracks pane has a bottom border doing nothing. That would empty the contextual
-    line and leave the bar as the program's keys and the destination, which may be
-    the better shape. Deliberately not done in the same pass: one pane, looked at
-    on a real file first. Note the tracks pane's border is busier -- the scrollbar
-    and both overflow marks -- and that `ctrl+a detach` and closing a file are file
-    keys still in the bar, so "which keys belong to a pane" wants deciding once
-    rather than per key.
+[x] Whether a pane should carry its own keys. Tried on the files pane -- `o open
+    a append` right-aligned into its bottom border -- and taken back out. Free
+    furniture, two columns back for the bar, and worse.
+
+    Two reasons. A border is not where anyone looks for a key: the bar is where
+    every other one is, so a reader who has not been told looks there and
+    concludes the program cannot open a file. And it split one list in two, which
+    costs the bar the only thing it is for -- being the answer to "what can I
+    press".
+
+    So it does not generalise to the tracks pane either, and the version of the
+    question that remains is a different one: whether the *contextual* line should
+    be somewhere other than the bar. That is about a line, not about borders, and
+    the answer is not "put them in the frame".
+
+    The keys about files, incidentally, were never all in one place under that
+    scheme: `ctrl+a` and closing a file stayed in the bar. Which was the tell.
 
 [ ] Where else the pointer and the screen disagree. Surveyed after the tags
     captions turned out to be pressable-looking and not pressable. Two were
