@@ -407,6 +407,29 @@ impl Mode {
         }
     }
 
+    /// Whether this surface takes every key, so nothing underneath it fires.
+    ///
+    /// The bar reads this to know whether to draw the program's keys lit. It used
+    /// to be a `matches!` in `main.rs` listing three of the four surfaces that do:
+    /// `Opening` was missing, so while the open box had the keyboard the bar went
+    /// on advertising `o open  a append  q quit` and recording them as clickable.
+    /// The keys were swallowed, so it was a lie rather than a crash.
+    ///
+    /// Exhaustive, and here rather than there, because two lists answering one
+    /// question is what let them disagree.
+    pub fn owns_the_keyboard(&self) -> bool {
+        match self {
+            Self::Confirming(_) | Self::Opening(_) | Self::Encoding(_) | Self::Entering(_) => true,
+
+            // The language cell shares the keyboard on purpose: the arrows go on
+            // walking rows and cells while it is open, which is what makes
+            // "down, fi, down, ja" one sentence rather than four keystrokes and two
+            // confirmations. It is the exception the whole `Intent` type exists to
+            // make safe, so it is named here rather than left to a catch-all.
+            Self::Browsing | Self::Choosing(_) => false,
+        }
+    }
+
     /// What this surface is about. See `Anchor`.
     pub fn anchor(&self) -> Anchor {
         match self {

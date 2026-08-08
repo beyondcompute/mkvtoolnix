@@ -605,14 +605,18 @@ fn hint_state(
     hint: &'static str,
     actions: &[app::Action],
 ) -> (&'static str, bool) {
-    use app::{Action, Direction, Mode};
+    use app::{Action, Direction};
 
     let label = actions[0].label();
 
-    // These surfaces own every key and draw their own instructions. Leaving
-    // the ordinary commands lit underneath them advertises keys the event loop
+    // A surface that owns every key draws its own instructions. Leaving the
+    // ordinary commands lit underneath it advertises keys the event loop
     // deliberately never sends to the keymap.
-    if matches!(application.mode(), Mode::Entering(_) | Mode::Confirming(_) | Mode::Encoding(_)) {
+    //
+    // Asked of `Mode` rather than listed here. Listed here it named three of the
+    // four, and the missing one -- the open box -- left `o open  a append  q quit`
+    // lit and recorded as clickable over a box that swallows them.
+    if application.mode().owns_the_keyboard() {
         return (label, false);
     }
 
@@ -1333,9 +1337,76 @@ mod tests {
         assert_eq!(hint_state(&application, &keymap, enter, edit), ("choose", true));
 
         application.stop_typing();
-        application.act(Action::EditDestination);
-        for (hint, actions) in &hints {
-            assert!(!hint_state(&application, &keymap, hint, actions).1, "{hint} bypasses the prompt");
+
+        // Every surface that owns the keyboard, not only the one that used to be
+        // checked here. The list this reads named three of the four, and the missing
+        // one -- the open box -- left `o open  a append  q quit` lit and recorded as
+        // clickable over a box that swallows them.
+        //
+        // Driven by `Mode::owns_the_keyboard`, so a surface added later is covered
+        // by having answered the question rather than by being remembered.
+        let fresh = || {
+            let mut application = app::App::new(
+                serde_json::from_str(
+                    r#"{"files":[{"id":"f0","fileName":"/tmp/a.mka"}],
+                        "tracks":[{"id":"t0","type":"audio","language":"und","file":"f0","copy":true}],
+                        "global":{"destination":"/tmp/out.mkv","destinationExists":true}}"#,
+                )
+                .expect("a state"),
+            );
+            application.set_editable_columns(vec![layout::Column::Language]);
+            application.learn_encoders(app::Encoders::Ready(vec![app::Encoder {
+                name: Some("libopus".to_owned()),
+                description: "Opus".to_owned(),
+                common: true,
+                lossless: false,
+            }]));
+            application
+        };
+
+        // The re-encode box is not opened by its key alone: `e` asks the core to
+        // probe the source first, and the box opens when that answers. So it is
+        // opened the way the reply opens it. Found by the assertion below, which is
+        // why the assertion is there.
+        // Named, because clippy is right that the tuple-of-function-pointer array
+        // is a mouthful, and the name says what the list is for.
+        type Opener = fn(&mut app::App);
+
+        let openers: [(&str, Opener); 4] = [
+            ("the destination prompt", |application| {
+                application.act(Action::EditDestination);
+            }),
+            ("the open box", |application| {
+                application.act(Action::Open);
+            }),
+            ("the re-encode box", |application| {
+                application.open_encode(app::Source { channels: Some(6), bitrate_bps: Some(448_000) });
+            }),
+            ("the overwrite question", |application| {
+                application.act(Action::Mux);
+            }),
+        ];
+
+        for (surface, open) in openers {
+            let mut application = fresh();
+            open(&mut application);
+
+            // Asserted, because a surface that failed to open would make every
+            // claim below pass for the wrong reason.
+            assert!(application.mode().owns_the_keyboard(), "{surface} did not open, so this proves nothing");
+
+            for (hint, actions) in &hints {
+                assert!(!hint_state(&application, &keymap, hint, actions).1, "{hint} is lit over {surface}");
+            }
         }
+
+        // And the converse, or "every hint is dark" would be satisfiable by a bar
+        // that is always dark. The language cell shares the keyboard on purpose.
+        let application = fresh();
+        assert!(!application.mode().owns_the_keyboard(), "browsing is not a surface");
+        assert!(
+            hints.iter().any(|(hint, actions)| hint_state(&application, &keymap, hint, actions).1),
+            "nothing is lit while merely browsing"
+        );
     }
 }
