@@ -7,4 +7,4 @@
 │ cp   type     codec │ bitrate  —                                 │   ▣ video           ║
 │─────────────────────│                                            │     AVC/H.264/MPEG- │
 └─────────────────────│ arrows choose  enter start  esc cancel     │────⌄⌄⌄⌄─────────────┘
- arrows move  tab, f/t└────────────────────────────────────────────┘Show.S01E01.mkv ≥480MB
+ m mux  arrows move  u└────────────────────────────────────────────┘Show.S01E01.mkv ≥480MB

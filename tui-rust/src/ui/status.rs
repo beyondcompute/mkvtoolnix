@@ -64,13 +64,23 @@ pub(crate) fn cost_beside_the_path(hint: &crate::ui::Hint) -> usize {
 pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     use crate::app::Scope;
 
-    // Every key, here, including the two about files. They were drawn in the files
-    // pane's bottom border for a while and are not any more: a border is not where
-    // anyone looks for a key, and a reader who has not been told looks at the bar
-    // and concludes the program cannot open a file. One list, in one place.
+    // The key that writes the file leads.
+    //
+    // It is what the program is for, and it was sitting in the middle of the
+    // navigation keys -- which are the least interesting thing on the bar and were
+    // getting the position the eye lands on first. Ordered here rather than by
+    // moving the binding, so keys.rs stays grouped by the argument for each key
+    // rather than by where it ends up on screen.
+    let leads = move |hint: &&crate::ui::Hint| hint.action != Some(crate::app::Action::Mux);
+
+    // Every other key after it, the two about files included. They were drawn in
+    // the files pane's bottom border for a while and are not any more: a border is
+    // not where anyone looks for a key, and a reader who has not been told looks at
+    // the bar and concludes the program cannot open a file. One list, in one place.
     hints
         .iter()
-        .filter(|hint| (hint.scope == Scope::Global) || (hint.scope == Scope::Files))
+        .filter(|hint| (hint.scope == Scope::Global) && !leads(hint))
+        .chain(hints.iter().filter(|hint| ((hint.scope == Scope::Global) || (hint.scope == Scope::Files)) && leads(hint)))
         // Greyed rather than dropped when it would do nothing, like the global
         // ones: a files key is always part of the program, and `a` dark is how
         // "there is nothing to append onto" is said.
@@ -104,7 +114,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     } else if view.encoding.running() {
         Some(encoding_row(view, area.width, view.encoding.percent(), view.elapsed_ms))
     } else {
-        view.message.as_ref().map(|message| Line::from(Span::styled(format!(" {message}"), view.theme.notice())))
+        // A space each side, because `notice()` carries a background: one space of
+        // colour before the words and none after made the band look shunted left,
+        // as though the text had come loose from it.
+        view.message.as_ref().map(|message| Line::from(Span::styled(format!(" {message} "), view.theme.notice())))
     };
 
     // The output shares the last row rather than owning it. Owning it cost the
@@ -192,7 +205,15 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
             continue;
         }
 
-        let (key_style, label_style) = if available {
+        // The one key that writes a file wears the accent, so it is not merely
+        // first but visibly different: first position in a row of entries that all
+        // look alike is a weak signal, and this is the irreversible one.
+        let (key_style, label_style) = if available && (entry.action == Some(crate::app::Action::Mux)) {
+            (
+                ratatui::style::Style::default().fg(view.theme.accent).add_modifier(ratatui::style::Modifier::BOLD),
+                ratatui::style::Style::default().fg(view.theme.accent),
+            )
+        } else if available {
             (view.theme.heading(), view.theme.normal())
         } else {
             // Dimmed, not hidden: the key still exists, it just would not do
@@ -723,6 +744,46 @@ mod tests {
 
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
         Hint { key, label: "does", available, scope, essential: key == "q", action: None }
+    }
+
+    #[test]
+    fn a_message_is_padded_on_both_sides_of_its_band() {
+        // `notice()` carries a background, so the spaces are coloured: one before
+        // the words and none after read as the text having come loose from its own
+        // band. Checked on the buffer rather than on the text, because what makes
+        // this visible is where the background stops.
+        let state = bound_for("/media/out.mkv", false, &[(true, Some(1))]);
+        let said = "nothing changed";
+        let (buffer, _) = crate::preview::said_with_spots(
+            &state,
+            &crate::layout::Layout::default(),
+            60,
+            14,
+            Some(said.to_owned()),
+        );
+
+        // The row and column the words start at, found by matching them cell by
+        // cell: a row of this frame is full of box-drawing glyphs, so a byte offset
+        // into the joined text is not a column.
+        let letters: Vec<char> = said.chars().collect();
+        let at = (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .find(|(x, y)| {
+                letters.iter().enumerate().all(|(offset, letter)| {
+                    (x + offset as u16) < buffer.area.width
+                        && buffer[(x + offset as u16, *y)].symbol() == letter.to_string()
+                })
+            });
+
+        let (x, y) = at.unwrap_or_else(|| panic!("the message is not on the frame"));
+        assert!(x > 0, "the message starts at the left edge, so there is no space before it");
+
+        let ground = buffer[(x, y)].style().bg;
+        let before = &buffer[(x - 1, y)];
+        let after = &buffer[(x + letters.len() as u16, y)];
+
+        assert_eq!((before.symbol(), before.style().bg), (" ", ground), "no space before the words, on the band");
+        assert_eq!((after.symbol(), after.style().bg), (" ", ground), "no space after the words, on the band");
     }
 
     #[test]

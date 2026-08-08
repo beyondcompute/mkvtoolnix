@@ -10,5 +10,5 @@
 ┌ Properties ──────────────────────────────────────────────────────────────────┐
 │Type       ▣ video                                                            ║
 └─────────────────────────────────────⌄⌄⌄⌄─────────────────────────────────────┘
- arrows move  tab, f/t/p pane  u undo  U redo  o open  a append  m mux  q quit
+ m mux  arrows move  tab, f/t/p pane  u undo  U redo  o open  a append  q quit
  shift+K/J reorder              d output → /media/archive/Show.S01E01.mkv ≥480MB
