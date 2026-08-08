@@ -149,7 +149,7 @@ impl Harness {
     }
 
     fn key(&mut self, code: KeyCode) {
-        if let Some(request) = self.app.key_in_encode(code) {
+        if let Some(request) = self.app.key_in_encode(code, crossterm::event::KeyModifiers::NONE) {
             mtx_tui::session::apply(&mut self.core, &mut self.encoder, &mut self.app, request, &mut self.reordering);
         }
     }

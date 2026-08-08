@@ -999,7 +999,7 @@ fn interactive(
                 }
 
                 if application.encoding().is_some() {
-                    if let Some(request) = application.key_in_encode(key.code) {
+                    if let Some(request) = application.key_in_encode(key.code, key.modifiers) {
                         apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
                     }
 

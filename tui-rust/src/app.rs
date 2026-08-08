@@ -3433,10 +3433,23 @@ impl App {
     /// `main`.
     ///
     /// One entry, one clear, and a box that can be driven from a test.
-    pub fn key_in_encode(&mut self, key: crossterm::event::KeyCode) -> Option<Request> {
-        use crossterm::event::KeyCode;
+    pub fn key_in_encode(&mut self, key: crossterm::event::KeyCode, modifiers: crossterm::event::KeyModifiers) -> Option<Request> {
+        use crossterm::event::{KeyCode, KeyModifiers};
 
         self.mode.encoding()?;
+
+        // Modifiers reach the box, and until they did a control combination
+        // arrived as its bare letter -- so ctrl+a widened the encoder list. The
+        // same defect the path field had when ctrl+u typed a `u` into the path:
+        // taking `key.code` alone throws away the half of the keystroke that says
+        // it was not the letter.
+        //
+        // Nothing in here means anything with ctrl held, so the answer is the whole
+        // of it: do nothing, rather than the bare key's job.
+        if modifiers.contains(KeyModifiers::CONTROL) {
+            return None;
+        }
+
         self.message = None;
 
         match key {
@@ -4026,12 +4039,12 @@ mod encoding {
 
     #[test]
     fn the_bitrate_field_steps_through_the_ladder() {
-        use crossterm::event::KeyCode;
+        use crossterm::event::{KeyCode, KeyModifiers};
 
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
-        app.key_in_encode(KeyCode::Down);
-        app.key_in_encode(KeyCode::Enter);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE);
 
         assert_eq!(app.encoding().expect("the box").field(), Setting::Bitrate);
         // The default is already the top rung here: 64k a channel is 384k, and
@@ -4039,15 +4052,15 @@ mod encoding {
         // so the movement to check is downwards.
         let was = app.encoding().unwrap().bitrate();
 
-        app.key_in_encode(KeyCode::Up);
+        app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
         assert!(app.encoding().unwrap().bitrate() < was, "up did not go down the ladder");
 
-        app.key_in_encode(KeyCode::Down);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(app.encoding().unwrap().bitrate(), was, "and down came back");
 
         // The ends hold.
         for _ in 0..20 {
-            app.key_in_encode(KeyCode::Up);
+            app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
         }
         assert_eq!(app.encoding().unwrap().bitrate(), 192, "the bottom rung is 32k a channel");
     }
@@ -4080,6 +4093,28 @@ mod encoding {
     }
 
     #[test]
+    fn a_control_combination_in_the_box_is_not_the_bare_letter() {
+        // The box was handed `key.code` and nothing else, so the half of the
+        // keystroke saying "ctrl was held" never arrived: ctrl+a widened the
+        // encoder list, exactly as ctrl+u once typed a `u` into the path field.
+        // Found by auditing for the shape rather than by hitting it.
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut app = at_audio(ffmpeg());
+        app.open_encode(five_one());
+
+        let narrow = app.encoding().expect("the box is open").choices().len();
+        assert!(app.encoding().is_some_and(|setup| setup.has_more()), "this fixture has nothing held back to widen to");
+
+        app.key_in_encode(KeyCode::Char('a'), KeyModifiers::CONTROL);
+        assert_eq!(app.encoding().map(|setup| setup.choices().len()), Some(narrow), "ctrl+a was taken as `a`");
+
+        // And the bare key still does its job, or the fix would be to break it.
+        app.key_in_encode(KeyCode::Char('a'), KeyModifiers::NONE);
+        assert!(app.encoding().is_some_and(|setup| setup.choices().len() > narrow), "`a` stopped widening the list");
+    }
+
+    #[test]
     fn a_keystroke_in_the_box_clears_what_the_last_one_said() {
         // The bug: `act` clears the message on every key, and the box did not
         // go through `act`. So an error from a refused encode stayed on the
@@ -4087,13 +4122,13 @@ mod encoding {
         // it also hid the bar for the encode that ran next. One missing line,
         // two symptoms, and no test could reach it while the box's keys lived
         // in `main`.
-        use crossterm::event::KeyCode;
+        use crossterm::event::{KeyCode, KeyModifiers};
 
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
         app.message = Some("the encoder refused: no such codec".to_owned());
 
-        app.key_in_encode(KeyCode::Down);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(app.message, None, "the stale error survived a keystroke");
     }
 
@@ -4156,22 +4191,22 @@ mod encoding {
         // Choosing a codec answers the first of two. Starting the job on that
         // answer left the bitrate reachable only by knowing to press tab, which
         // is a field nobody would find.
-        use crossterm::event::KeyCode;
+        use crossterm::event::{KeyCode, KeyModifiers};
 
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
-        app.key_in_encode(KeyCode::Down);
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
 
-        assert_eq!(app.key_in_encode(KeyCode::Enter), None, "the first enter does not start the job");
+        assert_eq!(app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE), None, "the first enter does not start the job");
         assert_eq!(app.encoding().expect("still open").field(), Setting::Bitrate, "it moves to the bitrate");
 
-        assert!(app.key_in_encode(KeyCode::Enter).is_some(), "the second enter starts it");
+        assert!(app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE).is_some(), "the second enter starts it");
 
         // The pass-through has no second question, so its first enter is the
         // one that starts.
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
-        assert!(app.key_in_encode(KeyCode::Enter).is_some(), "copy has nothing more to ask");
+        assert!(app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE).is_some(), "copy has nothing more to ask");
     }
 
     #[test]
