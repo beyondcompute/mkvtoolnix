@@ -184,6 +184,12 @@ pub enum Action {
     /// it. The other thing the table is worst at, and the one a text editor is
     /// unarguably better at: twenty names, changed in one pass.
     EditColumn,
+    /// Hand this attachment to whatever the desktop opens it with.
+    ///
+    /// A view rather than an edit, and the only key here that reaches outside the
+    /// program without offering to bring anything back. The file written for it is
+    /// read-only for exactly that reason.
+    View,
     Quit,
 }
 
@@ -246,6 +252,7 @@ impl Action {
             | Self::Encode
             | Self::EditRow
             | Self::EditColumn
+            | Self::View
             | Self::CloseFile => Scope::Contextual,
 
             // The two that are about the list of files rather than about the
@@ -298,6 +305,7 @@ impl Action {
             // how they get it.
             Self::EditRow => "row",
             Self::EditColumn => "column",
+            Self::View => "view",
             Self::Quit => "quit",
         }
     }
@@ -329,7 +337,7 @@ impl Action {
             Self::Undo | Self::Redo => None,
             Self::ClearCell | Self::EditDestination | Self::Mux | Self::Encode => None,
             Self::Open | Self::Append | Self::CloseFile | Self::ToggleAppended => None,
-            Self::EditRow | Self::EditColumn => None,
+            Self::EditRow | Self::EditColumn | Self::View => None,
             Self::Point(..) | Self::ScrollTo(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
         }
     }
@@ -1487,6 +1495,15 @@ pub struct App {
     /// first time one changes. Empty when the core could not be asked, and then
     /// the editor keys are dark.
     schema: Vec<crate::wire::Property>,
+    /// Whether there is a desktop on this machine to open a file on, learned once
+    /// at startup.
+    ///
+    /// Held here rather than asked where it is needed, so that `effect_of` stays a
+    /// pure function of the state: what the environment says is a fact about the
+    /// session, and a key's availability is decided in one place from what the
+    /// application knows. False by default, which is the honest answer before
+    /// anybody has said -- and makes the key dark rather than lit and useless.
+    desktop: bool,
     /// Where the open field last pointed, so a second `o` starts where the first
     /// one left off.
     ///
@@ -1566,6 +1583,9 @@ impl App {
             encoded_from: std::collections::HashMap::new(),
             media: std::collections::HashSet::new(),
             schema: Vec::new(),
+            // Nobody has said yet, and "no" is the answer that makes the key dark
+            // rather than lit and silent.
+            desktop: false,
             opened_in: None,
             showing: (0, 0),
         }
@@ -1579,6 +1599,12 @@ impl App {
     /// lines the core declines one by one.
     pub fn learn_schema(&mut self, schema: Vec<crate::wire::Property>) {
         self.schema = schema;
+    }
+
+    /// Tells the application whether there is a desktop to hand a file to, once,
+    /// at startup. See `viewer::desktop`.
+    pub fn learn_desktop(&mut self, desktop: bool) {
+        self.desktop = desktop;
     }
 
     /// What a track may carry, for whoever builds the file the editor sees.
@@ -2248,6 +2274,21 @@ impl App {
                 Some(property) if !self.rows_for(&property).is_empty() => {
                     Effect::Ask(Request::Externalise(Target::Column(property)))
                 }
+                _ => Effect::Nothing,
+            },
+
+            // Only on an attachment, and only where there is a desktop to hand it
+            // to. Dark over SSH rather than lit and silent: the launcher would
+            // open the file on the machine running this, report success, and show
+            // the person watching nothing at all.
+            //
+            // Whether the *kind* of file can be opened is not asked here. The core
+            // decides that from the bytes, and it is the only thing that has them
+            // -- guessing from the declared type would be believing the one thing
+            // about an attachment that cannot be believed.
+            Action::View if !self.desktop => Effect::Nothing,
+            Action::View => match self.current_track() {
+                Some(track) if track.is_attachment() => Effect::Ask(Request::View { track: track.id.clone() }),
                 _ => Effect::Nothing,
             },
 
@@ -5460,6 +5501,47 @@ mod tests {
         // An attachment has neither, and is dark for the simpler reason.
         app.tracks.move_to(2, 3, 6);
         assert!(!app.is_available(Action::EditRow), "an attachment was offered properties it cannot have");
+    }
+
+    #[test]
+    fn only_an_attachment_is_offered_to_the_desktop() {
+        let mut app = app_with(1, &["audio", "chapters", "attachment"]);
+        app.learn_desktop(true);
+
+        // A stream is not an attachment. `v` on one is dark rather than sending a
+        // request the core would refuse -- and the core does refuse it, by name,
+        // so this is the bar telling the truth rather than the only defence.
+        assert!(!app.is_available(Action::View), "a stream was offered to the desktop");
+
+        app.tracks.move_to(1, 3, 6);
+        assert!(!app.is_available(Action::View), "a chapters row was offered to the desktop");
+
+        app.tracks.move_to(2, 3, 6);
+        assert_eq!(
+            app.act(Action::View),
+            Some(Request::View { track: "t2".to_owned() }),
+            "an attachment was not offered"
+        );
+    }
+
+    #[test]
+    fn with_no_desktop_the_view_key_is_dark_rather_than_silent() {
+        // The launcher opens the file on the machine running this program, which
+        // over SSH is a screen nobody is watching: it would succeed, report
+        // success, and show nothing. Dark says so; lit would be a key that appears
+        // broken.
+        //
+        // False is also the default, so a surface that never asks -- `--once`,
+        // `--inspect` -- does not advertise it either.
+        let mut app = app_with(1, &["attachment"]);
+
+        assert!(!app.is_available(Action::View), "the key was lit before anybody said there was a desktop");
+
+        app.learn_desktop(true);
+        assert!(app.is_available(Action::View), "learning about the desktop did not light it");
+
+        app.learn_desktop(false);
+        assert!(!app.is_available(Action::View), "it stayed lit with nowhere to open anything");
     }
 
     #[test]

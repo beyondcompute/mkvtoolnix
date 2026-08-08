@@ -10,6 +10,25 @@
 
 use std::path::{Path, PathBuf};
 
+/// Where an attachment is written to be looked at.
+///
+/// Deliberately *not* the run's scratch directory, which is removed on exit. The
+/// desktop launcher returns as soon as the request is accepted, so quitting can
+/// delete the file before the application has opened it -- and worse, some
+/// handlers keep the path and read it again later: Font Book when the font is
+/// actually installed, Preview on save. Those do not race our exit, they lose the
+/// file whenever it happens, which in a normal session is long afterwards.
+///
+/// So these outlive the run and the operating system reaps them, which is what
+/// every mail client does with "open attachment" and for this reason. Not per
+/// process, either: a name with a pid in it would leave a fresh directory behind
+/// every run, where one shared directory accumulates files and nothing else.
+///
+/// Named so a person who finds it knows what it is and that binning it is safe.
+pub fn viewing() -> PathBuf {
+    std::env::temp_dir().join("mkvtoolnix-tui-viewed-attachments")
+}
+
 /// One candidate under the cursor's directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {

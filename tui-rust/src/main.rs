@@ -411,7 +411,45 @@ fn release_unambiguous_keys() {
 /// which this loop owns, and the `Terminal` handle, which has to be cleared
 /// afterwards because the child drew over everything. Every other request is a
 /// message and a reply.
+/// Writes an attachment out and asks the desktop to open it.
 ///
+/// Here rather than in the session for one reason: it spawns. Everything a test
+/// can reach must not start an application on the machine running the test, and
+/// this loop is the one place no test reaches. The round trip itself is ordinary
+/// and lives in `session::view`.
+///
+/// Answers nothing either way -- there is no follow-up request, because looking at
+/// a file changes no configuration. What it leaves behind is a message, and both
+/// outcomes need one: the launcher accepts a request before the application has
+/// opened anything, so a silent success and a silent refusal look identical from
+/// the outside, and a key that appears to do nothing is worse than one that says
+/// it cannot.
+///
+/// Passes anything else straight through, so the call site stays one line.
+fn hand_to_the_desktop(
+    client: &mut Client,
+    application: &mut app::App,
+    request: mtx_tui::command::Request,
+) -> Option<mtx_tui::command::Request> {
+    let mtx_tui::command::Request::View { track } = request else { return Some(request) };
+
+    let into = mtx_tui::paths::viewing();
+
+    application.message = Some(match mtx_tui::session::view(client, track, &into) {
+        // What it turned out to be, not what the file called it: the name and the
+        // type in the container are the two things about an attachment that cannot
+        // be believed, so repeating either would be passing a stranger's claim on
+        // as though we had checked it.
+        Ok(viewable) => match mtx_tui::viewer::show(std::path::Path::new(&viewable.path)) {
+            Ok(()) => format!("opened {} \u{2014} {}", crate::model::human_bytes(viewable.bytes), viewable.kind),
+            Err(error) => error,
+        },
+        Err(error) => error,
+    });
+
+    None
+}
+
 /// Passes anything else straight through, so the call site stays one line.
 fn externalise<B: ratatui::backend::Backend>(
     terminal: &mut ratatui::Terminal<B>,
@@ -752,6 +790,12 @@ fn interactive(
     // core will not say, and then both editor keys are dark rather than offering
     // a file whose lines nothing would accept.
     application.learn_schema(client.ask(wire::TrackSchema {}).map(|schema| schema.properties).unwrap_or_default());
+
+    // Asked once, like the schema and the encoder list: it is a fact about the
+    // session, not about the row under the cursor, and asking per keystroke would
+    // read three environment variables to answer a question whose answer cannot
+    // change while the program runs.
+    application.learn_desktop(mtx_tui::viewer::desktop());
 
     let mut pointer = mouse::Pointer::default();
     // What the frame now on screen offers the pointer -- its buttons and its
@@ -1165,6 +1209,12 @@ fn interactive(
             // is an ordinary request, or nothing if the editor was quit without
             // saving.
             let Some(request) = externalise(&mut terminal, &mut client, scratch, &mut application, request) else { continue };
+
+            // The other request the session cannot carry out. It wants no terminal
+            // -- the desktop launcher returns at once -- but it does start a
+            // process, and a test of the session must not open an application on
+            // whoever is running it. So it is done here, where no test reaches.
+            let Some(request) = hand_to_the_desktop(&mut client, &mut application, request) else { continue };
 
             apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
         }

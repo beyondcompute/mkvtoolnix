@@ -122,6 +122,16 @@ pub enum Request {
     /// which turns it into a `SetMany` if anything was changed and into nothing
     /// if the editor was quit without saving.
     Externalise(Target),
+    /// Write an attachment out and hand it to the desktop.
+    ///
+    /// Intercepted in the event loop like `Externalise`, and for the neighbouring
+    /// reason: this one does not need the terminal, but it does spawn a process,
+    /// and a test of the session must not launch an application on whoever is
+    /// running it. The core is asked there and `viewer::show` called with what it
+    /// answers.
+    View {
+        track: String,
+    },
     /// The result of an editor session: a value per track, applied as one thing
     /// to take back.
     SetMany {
@@ -229,7 +239,11 @@ impl Request {
             // knowing its own sizes.
             // Neither reads a file: one opens an editor on what is already
             // known, the other writes values back.
+            // And this one reads a file without changing the configuration at all:
+            // it copies an attachment out to be looked at, which puts nothing in
+            // and takes nothing out.
             Self::Externalise(_)
+            | Self::View { .. }
             | Self::SetMany { .. }
             | Self::UseChapters { .. }
             | Self::Detach { .. }

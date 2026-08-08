@@ -175,6 +175,15 @@ pub fn default_keymap() -> Vec<Binding> {
         // modifier is what separates the two, as it does for a/ctrl+a, and the
         // pair really is one idea in two extents -- this row, or this column.
         with(KeyModifiers::CONTROL, KeyCode::Char('x'), Action::EditColumn, Some("ctrl+x")),
+        // The third handover, and the only one that is one-way: an attachment
+        // written out and given to whatever the desktop opens it with. Not beside
+        // `x` because it is not an edit -- nothing comes back, which is why the
+        // file it writes is read-only.
+        //
+        // Dark on every row but an attachment, and dark on all of them where there
+        // is no desktop to hand a file to: over SSH the launcher would open it on
+        // the machine running this and report success.
+        plain(KeyCode::Char('v'), Action::View, Some("v")),
         plain(KeyCode::Char('d'), Action::EditDestination, Some("d")),
         plain(KeyCode::Char('m'), Action::Mux, Some("m")),
         // Beside it, because it is the other thing that runs a process and

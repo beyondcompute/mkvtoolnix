@@ -264,6 +264,15 @@ pub fn apply(
             Ok(None)
         }
 
+        // Also carried out by the event loop, though for a different reason: this
+        // one wants no terminal at all, it wants to start a process, and a test of
+        // the session must not open an application on whoever is running it. See
+        // `session::view`, which is the half that can be called from anywhere.
+        Request::View { .. } => {
+            note = Some("viewing needs a desktop".to_owned());
+            Ok(None)
+        }
+
         // What came back from the editor. One call per track, because setTrack
         // writes one set of values across many and these are many values -- and
         // `continues` on all but the first is what makes the whole session one
@@ -409,6 +418,21 @@ pub fn apply(
     if note.is_some() {
         application.message = note;
     }
+}
+
+/// Writes an attachment out to be looked at, and says where it went.
+///
+/// The reply carries what the bytes turned out to be, which is not what the file
+/// declared and is the only thing worth telling anybody: `path`'s extension comes
+/// from `kind`, and the core chose both.
+///
+/// Here rather than in `apply` because the spawn that follows must not happen in
+/// a test -- the request is intercepted in the event loop, which is the one place
+/// no test reaches. This half is the round trip, and it is ordinary.
+pub fn view(client: &mut Client, track: String, into: &std::path::Path) -> Result<wire::Viewable, String> {
+    let into = into.to_str().ok_or_else(|| "the viewing directory is not valid UTF-8".to_owned())?;
+
+    client.ask(wire::ViewAttachment { track, into }).map_err(|error| error.to_string())
 }
 
 /// What the core says still matches. `None` when it could not be asked, which

@@ -1149,6 +1149,13 @@ impl Track {
         matches!(self.kind.as_str(), "tags" | "global-tags")
     }
 
+    /// An attachment row: a file carried inside a file. The state reports its
+    /// name, declared type and size; `merge.viewAttachment` reads its bytes,
+    /// which is what looking at one means.
+    pub fn is_attachment(&self) -> bool {
+        self.kind == "attachment"
+    }
+
     /// A chapters row: one bit in the table, and a list of chapters inside the
     /// file it came from. The state reports the count; `merge.chaptersOf` reads
     /// the chapters themselves, which is what editing one means.

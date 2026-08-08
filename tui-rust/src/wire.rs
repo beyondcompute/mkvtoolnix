@@ -314,6 +314,27 @@ pub struct ChaptersOf {
     pub file: String,
 }
 
+/// The other read that opens a file. An attachment's bytes are only in there.
+#[derive(Serialize)]
+pub struct ViewAttachment<'a> {
+    pub track: String,
+    /// Where to put it. Ours to choose, and deliberately not the run's scratch
+    /// directory -- see `paths::viewing`.
+    pub into: &'a str,
+}
+
+/// What the core wrote, and what it turned out to be.
+///
+/// `kind` is sniffed from the bytes, never the type the file declared, and the
+/// extension of `path` is derived from it. Neither the name nor the type in the
+/// container is used for anything. See `doc/frontend-decoupling/protocol.md`.
+#[derive(Debug, Deserialize)]
+pub struct Viewable {
+    pub path: String,
+    pub kind: String,
+    pub bytes: u64,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Chapters {
     pub chapters: Vec<Chapter>,
@@ -580,6 +601,7 @@ methods! {
     FileTypes       => "prefs.fileTypes",    SupportedTypes;
     TrackSchema     => "merge.trackSchema",  Schema;
     ChaptersOf      => "merge.chaptersOf",   Chapters;
+    ViewAttachment<'_> => "merge.viewAttachment", Viewable;
 
     // Answered with something this front-end does not read. `setCopy` reports the
     // *effective* value, which it then re-reads the state for anyway -- and note

@@ -298,6 +298,86 @@ fn notifications_arrive_interleaved_with_a_reply_in_flight() {
 }
 
 #[test]
+fn viewing_an_attachment_writes_a_file_this_side_can_open() {
+    with_core!(client, scratch, {
+        // The app↔core half of the View key: an attachment row's id goes out, a
+        // path comes back, and the path is what `viewer::show` is handed. Both
+        // ends have to agree about the request's shape and the reply's, which is
+        // what this file is for -- the corpus scenario proves the core's
+        // behaviour, and this proves we are asking for it correctly.
+        let wav = generate_inputs(scratch, &["Silence.wav"]);
+        let note = scratch.join("read me.txt");
+        std::fs::write(&note, "a licence, as a font's attachment usually is\n").expect("a fixture");
+
+        let source = scratch.join("Attached.mkv");
+        let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("src/mkvmerge");
+        let built = std::process::Command::new(mkvmerge)
+            .args(["-q", "-o"])
+            .arg(&source)
+            .arg("--attach-file")
+            .arg(&note)
+            .arg(&wav[0])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        assert!(built, "could not build the fixture (rake apps:mkvmerge)");
+
+        let state = client
+            .call("merge.addFiles", json!({ "paths": [ source.to_str().unwrap() ] }))
+            .expect("adding should work");
+        let state: State = serde_json::from_value(state).expect("the state should parse");
+
+        let attachment = state
+            .tracks
+            .iter()
+            .find(|track| track.is_attachment())
+            .expect("the fixture should have an attachment row");
+
+        // The predicate the key is gated on, answered by a real row rather than by
+        // a fixture written here: `is_attachment` reads the kind the core sends,
+        // and a test using its own string would not notice the core renaming it.
+        assert!(!attachment.is_stream(), "an attachment is not a stream");
+
+        let into = scratch.join("viewed");
+
+        // Sent as the struct the program sends, not as hand-written JSON: that is
+        // what makes this an app-against-core test rather than a test of my typing.
+        // Written by hand first, and renaming the request's field then went
+        // unnoticed here -- only the app-against-docs test objected.
+        let viewable = client
+            .ask(mtx_tui::wire::ViewAttachment {
+                track: attachment.id.clone(),
+                into: into.to_str().unwrap(),
+            })
+            .expect("viewing should work");
+
+        // Text, and named `.txt` -- the core sniffed it. The extension is the
+        // whole allowlist, so this is the assertion that the two sides agree about
+        // what came back rather than that the bytes were copied.
+        assert_eq!(viewable.kind, "text/plain", "unexpected kind: {}", viewable.kind);
+        assert!(viewable.path.ends_with(".txt"), "unexpected path: {}", viewable.path);
+        assert!(viewable.bytes > 0, "no bytes reported");
+
+        let written = Path::new(&viewable.path);
+        assert!(written.is_file(), "the path in the reply is not a file: {}", viewable.path);
+        assert!(written.starts_with(&into), "written outside the directory asked for: {}", viewable.path);
+
+        // Read-only, which is what makes the one-way trip visible rather than
+        // something a user has to know. Checked here as well as in the corpus
+        // because it is the reason this side never offers to read the file back.
+        let readonly = written.metadata().expect("the written file should stat").permissions().readonly();
+        assert!(readonly, "the file handed to the desktop is writable");
+
+        // A stream is refused, by name. The key is dark on one anyway, so this is
+        // the second of the two answers rather than the only one -- and refusing
+        // is not the same as failing, which is what the message has to convey.
+        let refused = client.call("merge.viewAttachment", json!({ "track": "t0", "into": into.to_str().unwrap() }));
+        let message = refused.expect_err("a stream should be refused").to_string();
+        assert!(message.contains("not an attachment"), "unexpected refusal: {message}");
+    });
+}
+
+#[test]
 fn a_measurement_reaches_the_table() {
     with_core!(client, scratch, {
         // A Matroska file with no statistics tags, which is what a file from

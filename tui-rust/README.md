@@ -539,3 +539,30 @@ and thirty subtitle tracks; below that, space is already one press per row.
 **Multi-select.** `App::selected` returns one track today. `merge.setTrack` takes
 a list precisely so that the core does the per-track type filtering, so this is a
 front-end change only.
+
+**`v` hands an attachment to the desktop**, which is the third handover and the
+only one-way one. `x` and `ctrl+x` open a text editor and read the result back;
+this writes the attachment out and calls `open` / `xdg-open` / `start`, and nothing
+comes back — which is why the file the core writes is read-only. Someone who marks
+up an attached PDF and saves it would otherwise lose the work into a temporary file,
+with no error at any point.
+
+It needs no terminal handover at all: the launcher returns as soon as the desktop
+has accepted the request. That also means it needs a desktop to hand the file to,
+and **that is not a platform question** — a Mac reached over SSH is as useless as a
+headless Linux box, because the file opens where the program is running rather than
+where the person is. So the key is dark when `SSH_CONNECTION` is set, or when
+neither `DISPLAY` nor `WAYLAND_DISPLAY` is on a platform that needs one. Dark
+rather than lit and silent: `open` would succeed and show nothing.
+
+The file goes to `paths::viewing()`, deliberately **not** the run's scratch
+directory, which is deleted on exit. Some handlers keep the path and read it again
+later — Font Book when the font is actually installed, Preview on save — so those
+lose the file whenever the program exits, not only if you quit quickly. It outlives
+the run and the operating system reaps it, which is what every mail client does with
+"open attachment".
+
+Nothing the container says about the attachment is used. See
+`src/mkvtoolnix-core/attachments.h`: the name is ours and the extension is derived
+from sniffing the bytes, because every desktop picks the handler by extension, so
+writing it ourselves is what makes the allowlist real.
