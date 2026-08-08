@@ -1353,6 +1353,7 @@ Server::dispatch(QString const &method,
                          : property.kind == GlobalKind::Language ? Q("language")
                          : property.kind == GlobalKind::Unsigned ? Q("unsigned")
                          : property.kind == GlobalKind::Enum     ? Q("enum")
+                         : property.kind == GlobalKind::Path     ? Q("path")
                          :                                         Q("string");
 
       if (!property.choices.isEmpty()) {
@@ -1457,6 +1458,7 @@ Server::dispatch(QString const &method,
       object[Q("kind")]  = property.kind == PropKind::Bool     ? Q("bool")
                          : property.kind == PropKind::Language ? Q("language")
                          : property.kind == PropKind::Enum     ? Q("enum")
+                         : property.kind == PropKind::Path     ? Q("path")
                          :                                       Q("string");
 
       QJsonArray appliesTo;

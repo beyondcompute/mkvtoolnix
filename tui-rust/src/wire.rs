@@ -398,7 +398,7 @@ pub struct Property {
     pub key: String,
     /// What the Qt GUI calls it, for a heading a person reads.
     pub label: String,
-    /// `string`, `bool`, `enum`, `language`, `unsigned`.
+    /// `string`, `bool`, `enum`, `language`, `unsigned`, `path`.
     pub kind: String,
     /// The kinds of track it applies to: `audio`, `video`, `subtitles`,
     /// `chapters`. A property offered on a row it does not apply to is a line
@@ -418,6 +418,15 @@ impl Property {
     /// Whether this property applies to a row of that kind.
     pub fn applies_to(&self, kind: &str) -> bool {
         self.applies_to.iter().any(|named| named == kind)
+    }
+
+    /// Whether this is a path to a file that has to exist.
+    ///
+    /// Its own kind in the core's table rather than a list of keys here, which
+    /// would be a second copy of that table and wrong the first time a property is
+    /// added to it.
+    pub fn is_a_path(&self) -> bool {
+        self.kind == "path"
     }
 }
 

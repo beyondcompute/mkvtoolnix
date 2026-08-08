@@ -131,10 +131,27 @@ pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
     out.push_str(&format!("{COMMENT} Lines starting with {COMMENT} are ignored.\n"));
     out.push_str(&format!("{COMMENT} Delete a line to leave that property as it is.\n"));
 
+    // A path is not offered, and the file says so rather than quietly leaving it
+    // out. Every other line here is a *value*, which a text editor is good at; a
+    // path is a reference to a file that has to exist, with nothing to complete
+    // against in a buffer and no complaint until mux time -- the core stores free
+    // text as typed, so a mistyped tags file reaches mkvmerge and fails there.
+    //
+    // Which properties those are comes from the core's own table (`kind: "path"`),
+    // not from a list of keys here. Today it is a track's tags file; the global
+    // schema has two more.
+    let paths: Vec<&Property> =
+        schema.iter().filter(|property| property.applies_to(&track.kind) && property.is_a_path()).collect();
+
+    if !paths.is_empty() {
+        let named: Vec<&str> = paths.iter().map(|property| property.label.as_str()).collect();
+        out.push_str(&format!("{COMMENT} Not here: {}. A path wants a file chooser.\n", named.join(", ")));
+    }
+
     // Only what applies to this kind of row. A file offering `defaultDuration`
     // on an audio track is a file whose lines the core would decline one by one,
     // and reading the refusals afterwards is a poor substitute for not asking.
-    for property in schema.iter().filter(|property| property.applies_to(&track.kind)) {
+    for property in schema.iter().filter(|property| property.applies_to(&track.kind) && !property.is_a_path()) {
         out.push('\n');
         out.push_str(&format!("{COMMENT} {} — {}\n", property.label, allowed(property)));
         out.push_str(&format!("{}: {}\n", property.key, current(track, &property.key)));
@@ -190,6 +207,18 @@ pub fn read_row(text: &str, schema: &[Property], track: &Track) -> Result<Vec<Ed
 
         if !property.applies_to(&track.kind) {
             return Err(Problem { line: number, says: format!("{key} does not apply to a {} track", track.kind) });
+        }
+
+        // Refused, because it was not offered. Accepting a line the document does
+        // not write would be the worse half of both answers: a path typed here gets
+        // no completion and no check, and the first complaint would come from
+        // mkvmerge at mux time. Said as a refusal with the reason rather than
+        // ignored, so a line someone deliberately added does not vanish in silence.
+        if property.is_a_path() {
+            return Err(Problem {
+                line: number,
+                says: format!("{key} is a path, and this file does not set paths"),
+            });
         }
 
         if seen.contains(&key) {
@@ -514,7 +543,8 @@ mod tests {
                 {"key":"compression","label":"Compression","kind":"enum","choices":["default","none","zlib"],
                  "appliesTo":["audio","video","subtitles"]},
                 {"key":"default","label":"Default track","kind":"bool","appliesTo":["audio","video","subtitles"]},
-                {"key":"characterSet","label":"Character set","kind":"string","appliesTo":["subtitles","chapters"]}]"#,
+                {"key":"characterSet","label":"Character set","kind":"string","appliesTo":["subtitles","chapters"]},
+                {"key":"tags","label":"Tags file","kind":"path","appliesTo":["audio","video","subtitles"]}]"#,
         )
         .expect("the fixture schema should parse")
     }
@@ -532,6 +562,37 @@ mod tests {
 
     fn property(key: &str) -> Property {
         schema().into_iter().find(|property| property.key == key).expect("no such fixture property")
+    }
+
+    #[test]
+    fn a_path_is_not_offered_in_a_document_and_not_taken_from_one() {
+        // Every other line here is a value, which a text editor is good at. A path
+        // is a reference to a file that must exist: there is nothing to complete
+        // against in a buffer, the core stores free text as typed, and the first
+        // complaint about a mistyped one comes from mkvmerge at mux time.
+        //
+        // Which properties are paths comes from the core's table -- `kind: "path"`,
+        // which is `tags` on a track and two more among the globals -- so this side
+        // does not keep a list of keys that would be wrong the first time one is
+        // added.
+        let state = state();
+        let track = state.tracks.first().expect("a track");
+        let written = write_row(&state, &schema(), track);
+
+        assert!(!written.contains("\ntags:"), "the tags path was offered as a line:\n{written}");
+        assert!(written.contains("name:"), "the fixture writes nothing at all, so this proves nothing");
+
+        // Said, not silently dropped. A document claiming to hold every property
+        // and quietly holding one fewer is worse than one that names the gap.
+        assert!(written.contains("Not here: Tags file"), "nothing says why it is missing:\n{written}");
+
+        // And refused on the way back, because it was not offered. Ignoring it
+        // would be the worse half of both answers -- the line looks accepted and
+        // nothing happens.
+        let refused = read_row("tags: /tmp/whatever.xml\n", &schema(), track)
+            .expect_err("a path should be refused");
+
+        assert!(refused.says.contains("does not set paths"), "unexpected refusal: {}", refused.says);
     }
 
     #[test]

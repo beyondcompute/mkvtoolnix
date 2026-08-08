@@ -26,7 +26,7 @@ std::vector<GlobalProperty> const &properties() {
   static std::vector<GlobalProperty> const s_properties{
     { Q("destination"),           Q("Destination file"),      Q("general"),   GlobalKind::String,   {} },
     { Q("title"),                 Q("Title"),                 Q("general"),   GlobalKind::String,   {} },
-    { Q("globalTags"),            Q("Global tags"),           Q("general"),   GlobalKind::String,   {} },
+    { Q("globalTags"),            Q("Global tags"),           Q("general"),   GlobalKind::Path,     {} },
     { Q("segmentInfo"),           Q("Segment info"),          Q("general"),   GlobalKind::String,   {} },
 
     { Q("split-mode"),            Q("Split mode"),            Q("splitting"), GlobalKind::Enum,     splitModes },
@@ -42,7 +42,7 @@ std::vector<GlobalProperty> const &properties() {
     { Q("previous-segment-uid"),  Q("Previous segment UID"),  Q("linking"),   GlobalKind::String,   {} },
     { Q("next-segment-uid"),      Q("Next segment UID"),      Q("linking"),   GlobalKind::String,   {} },
 
-    { Q("chapters"),              Q("Chapter file"),          Q("chapters"),  GlobalKind::String,   {} },
+    { Q("chapters"),              Q("Chapter file"),          Q("chapters"),  GlobalKind::Path,     {} },
     { Q("chapter-language"),      Q("Chapter language"),      Q("chapters"),  GlobalKind::Language, {} },
     { Q("chapter-charset"),       Q("Chapter character set"), Q("chapters"),  GlobalKind::String,   {} },
     { Q("chapter-delay"),         Q("Chapter delay"),         Q("chapters"),  GlobalKind::String,   {} },

@@ -45,7 +45,7 @@ std::vector<TrackProperty> const &properties() {
     { Q("commentary"),       Q("Commentary"),        PropKind::Bool,     audioVideoSubs, true,  {} },
     { Q("compression"),      Q("Compression"),       PropKind::Enum,     audioVideoSubs, true,
       QStringList{ Q("default"), Q("none"), Q("zlib") } },
-    { Q("tags"),             Q("Tags file"),         PropKind::String,   audioVideoSubs, true,  {} },
+    { Q("tags"),             Q("Tags file"),         PropKind::Path,     audioVideoSubs, true,  {} },
     { Q("characterSet"),     Q("Character set"),     PropKind::String,   subsChapters,   false, {} },
     { Q("delay"),            Q("Delay"),             PropKind::String,   timingTypes,    false, {} },
     { Q("stretchBy"),        Q("Stretch by"),        PropKind::String,   timingTypes,    false, {} },

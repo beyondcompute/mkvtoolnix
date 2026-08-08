@@ -214,6 +214,16 @@ later — Font Book when the font is actually installed, Preview on save.
 | `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
 | `merge.globalSchema` | the globals, their kinds, and their current values |
 
+**A property's `kind` is `string`, `bool`, `enum`, `language`, `unsigned` or
+`path`**, and `path` is the one worth reading twice: it means a reference to a file
+that has to exist, not a value. A front-end can put a value in a cell or in a text
+document; a path wants a chooser, because there is nothing to complete against in a
+buffer and nothing refuses a mistyped one until mkvmerge does at mux time. Three
+properties carry it — a track's `tags`, and `globalTags` and `chapters` among the
+globals. Named in the core's table rather than left for each front-end to recognise
+by key, which would be a second copy of the table, wrong the first time one is
+added.
+
 **`setCopy` can change the destination.** The suffix follows what is going in --
 `.mkv` with video, `.mka` without it, `.mks` for subtitles alone, `.mk3d` for
 stereoscopy, `.webm` in WebM mode -- so dropping the video from a film renames the

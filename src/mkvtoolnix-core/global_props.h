@@ -31,6 +31,8 @@ enum class GlobalKind {
   Language,
   Unsigned,
   Enum,
+  /// A path to a file that must already exist. See `PropKind::Path`.
+  Path,
 };
 
 struct GlobalProperty {

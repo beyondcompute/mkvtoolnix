@@ -533,6 +533,23 @@ scenario "the track schema describes what applies where" do |c|
          "text descriptions are subtitles-only, got #{by_key['textDescriptions']['appliesTo'].inspect}")
   expect(by_key["defaultDuration"]["appliesTo"] == [ "video" ],
          "default duration is video-only, got #{by_key['defaultDuration']['appliesTo'].inspect}")
+
+  # A path is not a value, and a front-end has to be able to tell: a value goes in
+  # a cell or a text document, a path wants a chooser. There is nothing to complete
+  # against in a text buffer, the core stores free text as typed, and nothing
+  # refuses a mistyped one until mkvmerge does at mux time.
+  #
+  # Declared here rather than recognised by key on the far side, which would be a
+  # second copy of this table and wrong the first time a property is added to it.
+  expect(by_key["tags"]["kind"] == "path",
+         "a track's tags file is a path, got #{by_key['tags']['kind'].inspect}")
+  expect(by_key["name"]["kind"] == "string",
+         "a track name is a value, got #{by_key['name']['kind'].inspect}")
+
+  globals = c.result("merge.globalSchema").values.first.to_h { |p| [ p["key"], p ] }
+  [ "globalTags", "chapters" ].each do |key|
+    expect(globals[key]["kind"] == "path", "#{key} is a path, got #{globals[key]['kind'].inspect}")
+  end
 end
 
 scenario "setTrack reports what it applied, not what was asked" do |c, tmp_dir|

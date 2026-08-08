@@ -44,6 +44,17 @@ enum class PropKind {
   String,
   Language,
   Enum,
+  /// A path to a file that must already exist.
+  ///
+  /// Its own kind rather than a string, because what a front-end can safely offer
+  /// depends on it: a value can be typed into a cell or a text document, and a path
+  /// wants a chooser -- there is nothing to complete against in a text buffer, and a
+  /// path that does not exist is not refused until mux time.
+  ///
+  /// The core owns the distinction because the core owns the property table. A
+  /// front-end deciding for itself which keys are paths would be a second copy of
+  /// this list, wrong the first time one is added.
+  Path,
 };
 
 struct TrackProperty {
