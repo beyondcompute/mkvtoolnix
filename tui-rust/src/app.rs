@@ -2624,15 +2624,28 @@ impl App {
             // chapters -- not the three properties the schema happens to list for
             // one, which is what an earlier version offered and which opened three
             // empty fields and read as broken. A tags row would be the same idea
-            // and is not built: its content is a path to an XML file, and mkvmerge
-            // reads only XML for tags, so there is no pleasant text to put in
-            // front of anybody. An attachment has neither content nor properties.
-            // Only in the track table. Both keys are about a row or a column *of
-            // it*: the files pane has neither, and the properties pane is a view
-            // of the row the table's cursor is on rather than a place with its own.
-            // Left ungated they answered from wherever the cursor happened to be,
-            // which is a key doing something to a table you are not looking at.
-            Action::EditRow | Action::EditColumn if self.focus() != Focus::Tracks => Effect::Nothing,
+            // An attachment has neither content nor properties, so `x` is dark on
+            // one -- see the arms below.
+            //
+            // All three are about a row or a column *of the track table*: the files
+            // pane has neither, and the properties pane is a view of the row the
+            // table's cursor is on rather than a place with its own. Left ungated
+            // they answered from wherever the cursor happened to be, which is a key
+            // doing something to a table you are not looking at.
+            //
+            // `Encode` joined them late, and was the tell that this belongs to a
+            // group rather than to two keys: it reads the same cursor, so `e` stayed
+            // lit in the files pane and would have run ffmpeg on whichever track the
+            // table was on. `Mux` is deliberately not here -- it is about the
+            // configuration, not about a row.
+            // Before the gate below, and this is not a detail: stopping a running
+            // encode is about the *job*, not about a row, so it has to work from
+            // wherever you are. Gating it first made `e` unable to stop what it had
+            // started the moment you stepped into another pane -- and "I cannot stop
+            // it" is the same class of thing as "I cannot get out".
+            Action::Encode if self.encoding.running() => Effect::Ask(Request::AbortEncode),
+
+            Action::EditRow | Action::EditColumn | Action::Encode if self.focus() != Focus::Tracks => Effect::Nothing,
 
             Action::EditRow => match self.current_track() {
                 Some(track) if track.is_chapters() => match track.file.clone() {
@@ -2689,8 +2702,6 @@ impl App {
                 Some(track) if track.is_attachment() => Effect::Ask(Request::View { track: track.id.clone() }),
                 _ => Effect::Nothing,
             },
-
-            Action::Encode if self.encoding.running() => Effect::Ask(Request::AbortEncode),
 
             // Lit on any audio row, including when there is no encoder -- because
             // then the key has something to say. A dark key and a missing
@@ -4619,6 +4630,38 @@ mod encoding {
         // And the bare key still does its job, or the fix would be to break it.
         app.key_in_encode(KeyCode::Char('a'), KeyModifiers::NONE);
         assert!(app.encoding().is_some_and(|setup| setup.choices().len() > narrow), "`a` stopped widening the list");
+    }
+
+    #[test]
+    fn encoding_is_about_a_row_and_stopping_is_about_the_job() {
+        // `e` reads the cursor in the track table, so left ungated it stayed lit in
+        // the files pane and would have run ffmpeg on whichever track the table
+        // happened to be on -- the same defect `x` and `ctrl+x` were gated for, and
+        // the tell that the three are a group.
+        let mut app = at_audio(ffmpeg());
+        app.set_viewport(10, 10, 10, 10);
+
+        assert!(app.is_available(Action::Encode), "the fixture should offer it in the table");
+
+        app.look_at(Focus::Files);
+        assert!(!app.is_available(Action::Encode), "e was offered from the files pane");
+        app.look_at(Focus::Properties);
+        assert!(!app.is_available(Action::Encode), "e was offered from the properties pane");
+
+        // But stopping one is about the *job*, not about a row, so it works from
+        // wherever you are -- and the gate above sits before the arm that answers
+        // for it, which is what made this worth a test. "I cannot stop it" is the
+        // same class of thing as "I cannot get out".
+        app.encoding = Encoding::Running { percent: Some(20), pace: crate::pace::Pace::began_ms_ago(1_000) };
+
+        for pane in [Focus::Tracks, Focus::Files, Focus::Properties] {
+            app.look_at(pane);
+            assert_eq!(
+                app.effect_of(Action::Encode),
+                Effect::Ask(Request::AbortEncode),
+                "a running encode could not be stopped from {pane:?}"
+            );
+        }
     }
 
     #[test]
