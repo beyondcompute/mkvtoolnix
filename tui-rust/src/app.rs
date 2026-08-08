@@ -2265,7 +2265,83 @@ impl App {
     }
 
     /// What `action` would do. Pure.
+    /// What this key means *here*, when that is not what it usually means.
+    ///
+    /// One verb, one key: where the object differs by pane or by row kind, the key
+    /// delegates rather than the keymap branching. `ctrl+u` means "get rid of what
+    /// is here", and in a pane of files what is here is a file; `space` toggles the
+    /// tick under the cursor, and on the tags captions row that tick *is* the
+    /// keep-or-drop-all one.
+    ///
+    /// Its own method because two callers need the answer and only one of them used
+    /// to get it. `effect_of` delegated inside its own guards, so the bar -- which
+    /// asks `Action::label` -- said "ctrl+u clear" over a key that closes a file,
+    /// and "space copy" over one that keeps or drops every tags row. The key did
+    /// the right thing and the bar described a different key.
+    ///
+    /// Exhaustive, so a new action has to say whether it means something else
+    /// anywhere. `None` is the answer for almost all of them, and saying it is the
+    /// point: a delegation added later cannot forget to bring its label.
+    pub fn delegation_of(&self, action: Action) -> Option<Action> {
+        match action {
+            Action::ClearCell if self.focus == Focus::Files => Some(Action::CloseFile),
+
+            Action::ToggleCopy
+                if self.focus == Focus::Tracks
+                    && self.rows().get(self.tracks.cursor()) == Some(&Row::TagsCaptions) =>
+            {
+                Some(Action::ToggleAllTags)
+            }
+
+            // Named rather than swept up by `_`, so that adding an action is a
+            // question about this too. The two above appear again unguarded,
+            // because a guard does not count towards exhaustiveness.
+            Action::ClearCell
+            | Action::ToggleCopy
+            | Action::MoveCursor(_)
+            | Action::Reorder(_)
+            | Action::CyclePane(_)
+            | Action::CrossPane(_)
+            | Action::Focus(_)
+            | Action::Point(..)
+            | Action::Wheel(..)
+            | Action::ScrollTo(..)
+            | Action::ToggleAllTags
+            | Action::Undo
+            | Action::Redo
+            | Action::Edit
+            | Action::EditDestination
+            | Action::EditRow
+            | Action::EditColumn
+            | Action::View
+            | Action::Mux
+            | Action::Encode
+            | Action::Open
+            | Action::Append
+            | Action::ToggleAppended
+            | Action::CloseFile
+            | Action::Quit => None,
+        }
+    }
+
+    /// What the bar should call this key here, and whether it would do anything.
+    ///
+    /// The label follows the delegation: a key that means something else here is
+    /// described by what it would actually do.
+    pub fn reads_as(&self, action: Action) -> (&'static str, bool) {
+        let doing = self.delegation_of(action).unwrap_or(action);
+
+        (doing.label(), self.is_available(action))
+    }
+
     pub fn effect_of(&self, action: Action) -> Effect {
+        // Where this key means something else, ask about that instead. One place,
+        // because the bar has to ask the same question to label the key -- see
+        // `delegation_of`.
+        if let Some(instead) = self.delegation_of(action) {
+            return self.effect_of(instead);
+        }
+
         match action {
             Action::Quit => Effect::Stop,
 
@@ -2521,10 +2597,6 @@ impl App {
             // way the cell says it. Offered only when there is something to
             // clear, so the hint dims on a cell that is already empty rather
             // than spending a round trip to set what is already set.
-            // In the files pane the thing to get rid of is the file. Delegated
-            // rather than branched in the keymap, so one key stays one action
-            // and the hint stays honest about whether it would do anything.
-            Action::ClearCell if self.focus == Focus::Files => self.effect_of(Action::CloseFile),
 
             Action::ClearCell => {
                 let Some(cell) = self.cell else { return Effect::Nothing };
@@ -2570,16 +2642,6 @@ impl App {
             Action::Redo if self.state.redo.can => Effect::Ask(Request::Redo),
             Action::Undo | Action::Redo => Effect::Nothing,
 
-            // On the captions row, the tick under the cursor *is* the
-            // keep-or-drop-all one, so the key that toggles a tick toggles that.
-            // Anything else would put a control on screen that the obvious
-            // gesture does not work on.
-            Action::ToggleCopy
-                if self.focus == Focus::Tracks
-                    && self.rows().get(self.tracks.cursor()) == Some(&Row::TagsCaptions) =>
-            {
-                self.effect_of(Action::ToggleAllTags)
-            }
 
             Action::ToggleCopy => match (self.focus, self.current_track()) {
                 (Focus::Tracks, Some(track)) => Effect::Ask(Request::SetCopy {

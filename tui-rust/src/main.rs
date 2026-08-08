@@ -635,6 +635,17 @@ fn hint_state(
         return (label, application.is_available(Action::ToggleAppended));
     }
 
+    // A key that means something else here is described by what it would do. This
+    // used to be the one case above and nothing else, so `ctrl+u` was labelled
+    // "clear" in a pane where it closes a file and `space` was labelled "copy" on
+    // the row where it keeps or drops every tags row. `App::delegation_of` is where
+    // the answer lives, and `effect_of` reads the same one.
+    if let Some(&action) = actions.first().filter(|_| actions.len() == 1) {
+        if application.delegation_of(action).is_some() {
+            return application.reads_as(action);
+        }
+    }
+
     if application.cell_takes_text() && actions.contains(&Action::Edit) {
         return (if application.typing().is_some() { "choose" } else { label }, true);
     }
@@ -1297,6 +1308,64 @@ mod tests {
         let lit = application.is_available(app::Action::CyclePane(app::Direction::Down))
             || application.is_available(app::Action::CyclePane(app::Direction::Up));
         assert_eq!(hint_state(&application, &keymap, hint, &actions), ("pane", lit), "the entry answers for tab");
+    }
+
+    #[test]
+    fn a_key_that_means_something_else_here_is_labelled_by_what_it_would_do() {
+        use app::Action;
+
+        // `ctrl+u` means "get rid of what is here", and in a pane of files what is
+        // here is a file. `space` toggles the tick under the cursor, and on the tags
+        // captions row that tick is the keep-or-drop-all one. Both delegate, both
+        // have for a long time, and the bar described the key they delegate *from*:
+        // "ctrl+u clear" over a key that closes a file, "space copy" over one that
+        // drops every tags row.
+        let mut application = app::App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/tmp/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","copy":true},
+                              {"id":"t1","type":"tags","file":"f0","for":"t0","copy":true}]}"#,
+            )
+            .expect("a state"),
+        );
+        application.set_viewport(10, 10, 10, 10);
+        let keymap = keys::default_keymap();
+        let hints = keys::hints(&keymap);
+        let named = |wanted| hints.iter().find(|(hint, _)| *hint == wanted).expect("a named hint");
+
+        // In the files pane, where the thing to get rid of is the file.
+        application.act(Action::Focus(app::Pane::Files));
+        assert_eq!(
+            application.delegation_of(Action::ClearCell),
+            Some(Action::CloseFile),
+            "the fixture does not delegate, so this proves nothing"
+        );
+
+        let (clear, clearing) = named("ctrl+u");
+        assert_eq!(hint_state(&application, &keymap, clear, clearing).0, "close", "ctrl+u is labelled for the wrong pane");
+
+        // And back in the table, where it clears a cell and says so.
+        application.act(Action::Focus(app::Pane::Tracks));
+        assert_eq!(application.delegation_of(Action::ClearCell), None, "it should not delegate in the table");
+        assert_eq!(hint_state(&application, &keymap, clear, clearing).0, "clear");
+
+        // The tags captions row, where the tick under the cursor is the
+        // keep-or-drop-all one.
+        let captions = application
+            .rows()
+            .iter()
+            .position(|row| matches!(row, app::Row::TagsCaptions))
+            .expect("the fixture should have a captions row");
+        application.tracks.move_to(captions, 10, 10);
+
+        assert_eq!(
+            application.delegation_of(Action::ToggleCopy),
+            Some(Action::ToggleAllTags),
+            "the cursor is not on the captions row, so this proves nothing"
+        );
+
+        let (space, copying) = named("space");
+        assert_eq!(hint_state(&application, &keymap, space, copying).0, "all tags", "space is labelled for one row");
     }
 
     #[test]
