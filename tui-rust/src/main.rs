@@ -314,120 +314,46 @@ fn prompt_key(client: &mut Client, encoder: &mut Option<Client>, application: &m
 /// would leave the box matching nothing is refused rather than shown and
 /// rejected on the way out -- which is the whole of "you cannot type foo", and
 /// needs no rule here about which letter may follow which.
+/// What the key means and what that does to the state are both decided in
+/// `app.rs`, which is pure and tested. What is left here is the one part that
+/// cannot be: asking the core for the list.
+///
+/// That is the reason for the split rather than a nicety. This function is in the
+/// binary, where no test reaches it -- and the nine-armed match it used to hold
+/// ended in a catch-all that stored the highlighted match for every key it did not
+/// recognise, so `U` set a language *and* redid the last change.
 fn language_key(client: &mut Client, encoder: &mut Option<Client>, application: &mut app::App, key: crossterm::event::KeyEvent, reordering: &mut bool) -> bool {
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use app::{Intent, Next};
 
-    let typing = application.typing().is_some();
+    let intent = Intent::of(key, application.typing().is_some());
 
-    match key.code {
-        // Leaving the cell stores what was chosen. That is what makes
-        // "down, fi, down, ja" a sentence rather than four keystrokes and two
-        // confirmations.
-        KeyCode::Up | KeyCode::Down if typing && key.modifiers.contains(KeyModifiers::SHIFT) => false,
-
-        // Up walks into the list, which is drawn above the cell with the best
-        // match nearest it. Up used to walk *back* through the list and so did
-        // nothing at all, because the list opens on its first entry and there is
-        // nothing before it.
-        KeyCode::Up if typing => {
-            application.step_match(true);
-            true
-        }
-
-        // Down comes back towards the cell, and steps out of it at the bottom:
-        // the entry next to the cell is the last thing to step to, so the thing
-        // after it is the next track's language. That is what makes
-        // "down, fi, down, ja" a sentence rather than four keystrokes and two
-        // confirmations -- and leaving the cell is what stores the choice.
-        KeyCode::Down if typing => {
-            if let Some(request) = application.down_in_matches() {
-                apply(client, encoder, application, request, reordering);
-            }
-
-            true
-        }
-
-        KeyCode::Esc if typing => {
-            application.stop_typing();
-            true
-        }
-
-        // Kill-to-start, so it empties what was typed rather than the cell. On
-        // a cell with no field open the same key clears the value itself; here
-        // there is something more immediate to clear.
-        KeyCode::Char('u') if typing && key.modifiers.contains(KeyModifiers::CONTROL) => {
-            application.stop_typing();
-            true
-        }
-
-        // Opening the field. It needs the core for its list, so it cannot be
-        // decided by App::effect_of, which is a pure function of the state --
-        // which is why enter used to fall through to the keymap and land on a
-        // placeholder saying editing had not arrived.
-        KeyCode::Enter if !typing => {
-            match languages(client, "") {
-                Some(matches) => application.type_into_cell(String::new(), matches),
-                None => false,
-            };
-            true
-        }
-
-        KeyCode::Enter if typing => {
-            if let Some(request) = application.commit_typing() {
-                apply(client, encoder, application, request, reordering);
-            }
-            true
-        }
-
-        KeyCode::Backspace if typing => {
-            let shorter: String = {
-                let mut query = application.typing().map(|field| field.query().to_owned()).unwrap_or_default();
-                query.pop();
-                query
-            };
-
-            // Emptied: the field closes rather than sitting there matching
-            // everything, so the next keystroke is a command again.
-            if shorter.is_empty() {
-                application.stop_typing();
-            } else if let Some(matches) = languages(client, &shorter) {
-                application.type_into_cell(shorter, matches);
-            }
-
-            true
-        }
-
-        // Lower case only. Matching is case-insensitive, so nothing is lost by
-        // letting the capitals through -- and shift+K/J reorders a track, which
-        // a field that ate every letter would have quietly taken away.
-        KeyCode::Char(character)
-            if !key.modifiers.contains(KeyModifiers::CONTROL) && !character.is_uppercase() =>
-        {
-            let mut query = application.typing().map(|field| field.query().to_owned()).unwrap_or_default();
-            query.push(character);
-
+    let (store, spent) = match application.follow(intent) {
+        Next::Ask(query) => {
+            // The core, because a field's list is not part of the state -- which
+            // is why enter used to fall through to the keymap and land on a
+            // placeholder saying editing had not arrived.
             match languages(client, &query) {
+                // Nothing is named that: refused, and the field keeps what it had.
+                // Silently, because a banner per keystroke is worse than a key
+                // that plainly does not go in.
                 Some(matches) if !matches.is_empty() => {
                     application.type_into_cell(query, matches);
                 }
-                // Nothing is named that. Refused, and the field keeps what it
-                // had -- silently, because a banner per keystroke is worse than
-                // a key that plainly does not go in.
                 _ => {}
             }
 
-            true
+            (None, true)
         }
 
-        // Anything else -- the arrows that walk rows and cells, tab, the
-        // function keys -- belongs to the keymap, and takes the value with it.
-        _ => {
-            if let Some(request) = application.commit_typing() {
-                apply(client, encoder, application, request, reordering);
-            }
-            false
-        }
+        Next::Spent(store) => (store, true),
+        Next::PassedOn(store) => (store, false),
+    };
+
+    if let Some(request) = store {
+        apply(client, encoder, application, request, reordering);
     }
+
+    spent
 }
 
 

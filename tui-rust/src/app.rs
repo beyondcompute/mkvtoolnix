@@ -1062,6 +1062,122 @@ impl Typing {
     }
 }
 
+/// What one keystroke means to the language cell.
+///
+/// Every key is one of these, and the match that decides which is exhaustive over
+/// `KeyCode` -- there is no catch-all arm, so a key nobody thought about is a
+/// compile error rather than a guess.
+///
+/// That is the whole reason the type exists. The handler used to end in `_ =>`
+/// storing the highlighted match, which read "any key I do not recognise means
+/// leave the cell". It does not: `U` on an untouched list wrote `en` to the track
+/// *and* redid the last change -- one keystroke, two edits, neither asked for. A
+/// catch-all cannot tell "a step out of the cell" from "a key with nothing to do
+/// with this cell", and it had guessed the destructive one.
+///
+/// Deciding here rather than in the handler for the same reason `down_in_matches`
+/// is here: the handler lives in the binary because *opening* the field needs the
+/// core, and nothing that does not need the core should be in there with it --
+/// where no test reaches it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    /// Show the whole list, nothing typed yet.
+    Open,
+    /// Narrow the search by one character, opening the field if it is closed.
+    Narrow(char),
+    /// One character back, and the field closes when nothing is left.
+    Widen,
+    /// Further into the list -- up the screen, since it is drawn above the cell
+    /// it answers.
+    Deeper,
+    /// Back towards the cell, and out of it at the bottom entry.
+    Back,
+    /// Store the highlighted match. The key is spent doing it.
+    Store,
+    /// A step out of the cell: store the match, and the key still moves the
+    /// cursor. This is what makes "down, fi, right, ja" a sentence rather than
+    /// four keystrokes and two confirmations.
+    Leave,
+    /// Close the field, storing nothing. The key is spent doing it.
+    Drop,
+    /// Nothing to do with this cell. The field closes without storing and the key
+    /// goes on to do its own job.
+    Unrelated,
+}
+
+impl Intent {
+    /// `open` is whether a field is already up: it changes what several keys
+    /// mean, and nothing else does.
+    pub fn of(key: crossterm::event::KeyEvent, open: bool) -> Intent {
+        use crossterm::event::KeyCode::*;
+        use crossterm::event::KeyModifiers;
+
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+
+        match key.code {
+            // Kill-to-start, so it empties what was typed rather than the cell.
+            // On a cell with no field open the same key clears the value itself;
+            // here there is something more immediate to clear.
+            Char('u') if open && control => Intent::Drop,
+
+            // A character narrows the search, and opens the field if it is shut.
+            // Lower case only: matching is case-insensitive, so nothing is lost
+            // by letting the capitals through to shift+K/J.
+            Char(letter) if !control && !letter.is_uppercase() => Intent::Narrow(letter),
+
+            Enter if !open => Intent::Open,
+
+            // Nothing open: no value to store and no list to walk, so no other
+            // key is about this cell. Guarded, which means the arms below still
+            // have to name every remaining key -- this shortens the statement, it
+            // does not weaken it.
+            _ if !open => Intent::Unrelated,
+
+            Enter => Intent::Store,
+            Esc => Intent::Drop,
+            Backspace => Intent::Widen,
+
+            // Reordering takes the track out from under the field. What was typed
+            // was about the row, not the position, so the field goes: a list left
+            // open over a track that has just jumped is pointing at another one.
+            Up | Down if shift => Intent::Unrelated,
+
+            Up => Intent::Deeper,
+            Down => Intent::Back,
+
+            // Walking to another cell, another row, or another pane: all of them
+            // leave, and leaving is what stores the choice.
+            Left | Right | Home | End | PageUp | PageDown | Tab | BackTab => Intent::Leave,
+
+            // Named one by one rather than swept up by `_`, so that this list is
+            // the claim being made: none of these is a step out of the cell, and
+            // none of them may store anything. The capitals and the ctrl
+            // combinations arrive as `Char` and land here.
+            Char(_) | F(_) | Delete | Insert | Null | CapsLock | ScrollLock | NumLock | PrintScreen | Pause
+            | Menu | KeypadBegin | Media(_) | Modifier(_) => Intent::Unrelated,
+        }
+    }
+}
+
+/// What is left of a keystroke once the state has done everything it can with it.
+///
+/// The point of the type is that "what to store" and "whether the key is used up"
+/// are answered together, by the same match, for every intent -- so an intent that
+/// stores nothing cannot be written as one that stores something. Both answers used
+/// to be spread across nine arms in the binary, which is where they disagreed.
+#[derive(Debug, PartialEq)]
+pub enum Next {
+    /// The core has to say what matches this before the field can change -- the
+    /// one thing the state cannot work out for itself. The key is spent either
+    /// way. Empty means the whole list.
+    Ask(String),
+    /// Done here, and the key is used up. Any request is what to send the core.
+    Spent(Option<Request>),
+    /// Done here, and the key still goes on to do its own job.
+    PassedOn(Option<Request>),
+}
+
 /// A list's cursor and the window shown of it, kept consistent by construction.
 ///
 /// The two were separate `usize`s with properties asserting they agreed --
@@ -2748,9 +2864,68 @@ impl App {
         stored
     }
 
+    /// Carries out an intent as far as it can be carried out here.
+    ///
+    /// Everything except asking the core what still matches, which is why the
+    /// `Ask` arms hand a query back rather than doing it: this is a pure function
+    /// of the state, and the list of languages is not in the state.
+    pub fn follow(&mut self, intent: Intent) -> Next {
+        match intent {
+            Intent::Open => Next::Ask(String::new()),
+
+            Intent::Narrow(letter) => {
+                let mut query = self.typing().map(|field| field.query().to_owned()).unwrap_or_default();
+                query.push(letter);
+                Next::Ask(query)
+            }
+
+            Intent::Widen => {
+                let mut query = self.typing().map(|field| field.query().to_owned()).unwrap_or_default();
+                query.pop();
+
+                // Emptied: the field closes rather than sitting there matching
+                // everything, so the next keystroke is a command again.
+                if query.is_empty() {
+                    self.stop_typing();
+                    Next::Spent(None)
+                } else {
+                    Next::Ask(query)
+                }
+            }
+
+            Intent::Deeper => {
+                self.step_match(true);
+                Next::Spent(None)
+            }
+
+            Intent::Back => Next::Spent(self.down_in_matches()),
+            Intent::Store => Next::Spent(self.commit_typing()),
+            Intent::Leave => Next::PassedOn(self.commit_typing()),
+
+            Intent::Drop => {
+                self.stop_typing();
+                Next::Spent(None)
+            }
+
+            // Nothing is stored, and that is the whole of the defect these two
+            // types exist to make unsayable: this key was never about the cell, so
+            // the field goes and the key gets on with its own job.
+            Intent::Unrelated => {
+                self.stop_typing();
+                Next::PassedOn(None)
+            }
+        }
+    }
+
     /// Abandons the field, changing nothing.
+    ///
+    /// Only a field: it is called on keys that were never about the cell, and one
+    /// of those arriving while a question is on screen must not answer it by
+    /// dismissing it.
     pub fn stop_typing(&mut self) {
-        self.mode = Mode::Browsing;
+        if matches!(self.mode, Mode::Choosing(_)) {
+            self.mode = Mode::Browsing;
+        }
     }
 
     /// Ends the field and reports what to store, if anything.
@@ -3347,7 +3522,7 @@ impl App {
 #[cfg(test)]
 mod opening {
     use super::*;
-    use crossterm::event::KeyCode;
+    use crossterm::event::{KeyCode, KeyModifiers};
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("mtx-open-{name}-{}", std::process::id()));
@@ -3358,12 +3533,12 @@ mod opening {
 
     fn typed(app: &mut App, text: &str) {
         for character in text.chars() {
-            app.key_in_opening(KeyCode::Char(character), crossterm::event::KeyModifiers::NONE);
+            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
         }
     }
 
     fn control(app: &mut App, key: char) {
-        app.key_in_opening(KeyCode::Char(key), crossterm::event::KeyModifiers::CONTROL);
+        app.key_in_opening(KeyCode::Char(key), KeyModifiers::CONTROL);
     }
 
     #[test]
@@ -3384,13 +3559,13 @@ mod opening {
 
         // Space marks and steps, so a run of files is one press each.
         for _ in 0..2 {
-            app.key_in_opening(KeyCode::Char(' '), crossterm::event::KeyModifiers::NONE);
+            app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
         }
         assert_eq!(app.opening().expect("the field").marked(), 2);
 
         // Order is the order they were marked in, because appending is ordered --
         // part two before part three is the whole point of appending.
-        let request = app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
+        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
         let Some(Request::AddFiles { paths }) = request else { panic!("expected an add, got {request:?}") };
         assert_eq!(paths.len(), 2, "enter took something other than the marks");
         assert!(paths[0].ends_with("Show.part1.mkv"), "the first marked is not first: {paths:?}");
@@ -3414,19 +3589,19 @@ mod opening {
         app.act(Action::Open);
 
         typed(&mut app, &format!("{}/one/A", directory.display()));
-        app.key_in_opening(KeyCode::Char(' '), crossterm::event::KeyModifiers::NONE);
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
         assert_eq!(app.opening().expect("the field").marked(), 1);
 
         // Walk to the other directory: the mark is still there.
         typed(&mut app, "");
         for _ in 0..2 {
-            app.key_in_opening(KeyCode::Char('u'), crossterm::event::KeyModifiers::CONTROL);
+            app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
         }
         typed(&mut app, "two/B");
         assert_eq!(app.opening().expect("the field").marked(), 1, "retyping lost the mark");
 
-        app.key_in_opening(KeyCode::Char(' '), crossterm::event::KeyModifiers::NONE);
-        let request = app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
         let Some(Request::AddFiles { paths }) = request else { panic!("expected an add, got {request:?}") };
         assert_eq!(paths.len(), 2, "two directories, two files");
         assert!(paths[0].ends_with("one/A.mkv") && paths[1].ends_with("two/B.mkv"), "{paths:?}");
@@ -3435,12 +3610,12 @@ mod opening {
         // press after eight marks is a box you stop marking in.
         app.act(Action::Open);
         typed(&mut app, &format!("{}/one/A", directory.display()));
-        app.key_in_opening(KeyCode::Char(' '), crossterm::event::KeyModifiers::NONE);
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
 
-        app.key_in_opening(KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
         assert_eq!(app.opening().expect("still open").marked(), 0, "esc should clear the marks first");
 
-        app.key_in_opening(KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.opening().is_none(), "a second esc should close it");
 
         let _ = std::fs::remove_dir_all(&directory);
@@ -3508,7 +3683,7 @@ mod opening {
 
         // Cancelled, not committed: changing your mind is still where you were
         // looking.
-        app.key_in_opening(KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.opening().is_none(), "esc should close it");
 
         app.act(Action::Open);
@@ -3521,7 +3696,7 @@ mod opening {
         // And a name typed after the directory is not carried over -- the next
         // open lists the directory, not the inside of a half-typed file.
         typed(&mut app, "A.mk");
-        app.key_in_opening(KeyCode::Esc, crossterm::event::KeyModifiers::NONE);
+        app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
         app.act(Action::Open);
         assert_eq!(app.opening().expect("the field").query(), format!("{}/", directory.display()));
 
@@ -3579,7 +3754,7 @@ mod opening {
         app.act(Action::Open);
         typed(&mut app, &format!("{}/part2", at.display()));
 
-        let beside = app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
+        let beside = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
             matches!(&beside, Some(Request::AddFiles { paths }) if paths[0].ends_with("part2.mkv")),
             "opening did not add: {beside:?}"
@@ -3590,7 +3765,7 @@ mod opening {
         app.act(Action::Append);
         typed(&mut app, &format!("{}/part2", at.display()));
 
-        let appended = app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE);
+        let appended = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
             matches!(&appended, Some(Request::AppendFiles { target, .. }) if *target == onto),
             "appending did not name its target: {appended:?}"
@@ -3610,7 +3785,7 @@ mod opening {
         app.act(Action::Open);
         typed(&mut app, &format!("{}/sea", at.display()));
 
-        assert_eq!(app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE), None, "a directory was opened as a file");
+        assert_eq!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None, "a directory was opened as a file");
 
         let field = app.opening().expect("the field is still open");
         assert!(field.query().ends_with('/'), "the field did not descend: {}", field.query());
@@ -3629,7 +3804,7 @@ mod opening {
         app.act(Action::Open);
         typed(&mut app, &format!("{}/job", at.display()));
 
-        assert_eq!(app.key_in_opening(KeyCode::Enter, crossterm::event::KeyModifiers::NONE), None, "it replaced without asking");
+        assert_eq!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None, "it replaced without asking");
         let question = app.mode().confirming().expect("a confirmation").question().to_owned();
         assert!(question.contains("job.mtxcfg"), "the question does not name it: {question}");
 
@@ -4651,6 +4826,162 @@ mod tests {
         prompt.backspace();
         assert_eq!(prompt.value(), "", "backspace removes the visible character whole");
         assert_eq!(prompt.caret(), 0);
+    }
+
+    /// A track on English, cursor on its language cell, and a field open on a
+    /// German match -- so anything stored is a change and shows up as a request.
+    fn choosing_german() -> App {
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","language":"en"},
+                              {"id":"t1","type":"audio","file":"f0","codec":"AC-3","language":"en"}]}"#,
+            )
+            .expect("a state"),
+        );
+
+        app.set_viewport(10, 10, 10, 10);
+        app.set_editable_columns(vec![crate::layout::Column::Copy, crate::layout::Column::Language]);
+        app.act(Action::CrossPane(Side::Right));
+        assert!(app.cell_takes_text(), "the fixture is not on a language cell");
+
+        let german = vec![crate::model::Language { tag: "de".to_owned(), name: "German".to_owned(), common: false }];
+        assert!(app.type_into_cell("de".to_owned(), german), "the field did not open");
+
+        app
+    }
+
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn pressed(key: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn a_key_that_is_not_about_the_cell_stores_nothing() {
+        // The defect this pair of types exists for. The handler ended in `_ =>`
+        // committing, which read "any key I do not recognise means the cursor is
+        // leaving the cell". It does not. `U` is redo: on an untouched list it
+        // wrote the highlighted language to the track *and* redid the last change
+        // -- one keystroke, two edits, and the one the user asked for was second.
+        //
+        // Capitals arrive as `Char`, so no amount of care in the arms above the
+        // catch-all would have caught them; only naming every key does.
+        for key in ['U', 'K', 'J', 'Q', 'M', 'X'] {
+            let mut app = choosing_german();
+
+            assert_eq!(Intent::of(pressed(key), true), Intent::Unrelated, "{key} was read as being about the cell");
+            assert_eq!(app.follow(Intent::of(pressed(key), true)), Next::PassedOn(None), "{key} stored a language");
+            assert!(app.typing().is_none(), "{key} left the list open over a row it is not about");
+        }
+
+        // And the keys that are not letters at all.
+        for code in [KeyCode::Delete, KeyCode::Insert, KeyCode::F(2), KeyCode::Null] {
+            let mut app = choosing_german();
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+
+            assert_eq!(app.follow(Intent::of(key, true)), Next::PassedOn(None), "{code:?} stored a language");
+        }
+    }
+
+    #[test]
+    fn a_step_out_of_the_cell_stores_what_was_chosen() {
+        // The other half of the same claim, and the reason the catch-all was there:
+        // leaving really does store, which is what makes "down, fi, right, ja" a
+        // sentence rather than four keystrokes and two confirmations. Both answers
+        // have to come from the same place or they drift, which is what happened.
+        for code in [KeyCode::Left, KeyCode::Right, KeyCode::Home, KeyCode::End, KeyCode::PageUp, KeyCode::PageDown, KeyCode::Tab, KeyCode::BackTab] {
+            let mut app = choosing_german();
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+
+            let stored = app.follow(Intent::of(key, true));
+
+            assert!(
+                matches!(stored, Next::PassedOn(Some(Request::SetTrack { .. }))),
+                "{code:?} did not store the choice on the way out: {stored:?}"
+            );
+            assert!(app.typing().is_none(), "{code:?} left the field open behind it");
+        }
+    }
+
+    #[test]
+    fn reordering_takes_the_field_with_the_track() {
+        // shift+up moves the row out from under the list. What was typed was about
+        // the row, not the position -- and a list left open over a track that has
+        // just jumped is answering for a different one.
+        let mut app = choosing_german();
+        let key = KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT);
+
+        assert_eq!(app.follow(Intent::of(key, true)), Next::PassedOn(None), "reordering stored a language");
+        assert!(app.typing().is_none(), "the list is still open over a moved row");
+    }
+
+    #[test]
+    fn with_no_field_open_only_the_two_keys_that_open_one_mean_anything() {
+        // The same key means different things depending on whether the list is up,
+        // and that is the only thing `open` changes. Esc closes a field; with none
+        // open it is the keymap's. Down walks the list; with none open it walks the
+        // table.
+        assert_eq!(Intent::of(pressed('d'), false), Intent::Narrow('d'), "a letter opens the field on itself");
+        assert_eq!(
+            Intent::of(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), false),
+            Intent::Open,
+            "enter opens it on the whole list"
+        );
+
+        for code in [KeyCode::Esc, KeyCode::Down, KeyCode::Up, KeyCode::Backspace, KeyCode::Left] {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            assert_eq!(Intent::of(key, false), Intent::Unrelated, "{code:?} belongs to the keymap when no field is open");
+        }
+
+        // ctrl+u empties the field while one is open, and clears the cell to `und`
+        // when none is -- two different keys as far as this is concerned.
+        let kill = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!(Intent::of(kill, true), Intent::Drop);
+        assert_eq!(Intent::of(kill, false), Intent::Unrelated);
+    }
+
+    #[test]
+    fn closing_the_field_closes_only_the_field() {
+        // `Intent::Unrelated` closes it, and `Unrelated` is now every key nobody
+        // has thought about -- so this is called on keys that have nothing to do
+        // with any of this. One of them arriving while a question is on screen must
+        // not answer the question by dismissing it. Nothing routes such a key here
+        // today; the guard is what keeps that true after the next mode is added.
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","copy":true}],
+                    "global":{"destination":"/x/out.mkv","destinationExists":true}}"#,
+            )
+            .expect("a state"),
+        );
+
+        app.act(Action::Mux);
+        assert!(app.mode().confirming().is_some(), "the fixture has no question up");
+
+        app.stop_typing();
+        assert!(app.mode().confirming().is_some(), "a stray key dismissed the question about overwriting a file");
+    }
+
+    #[test]
+    fn backspacing_the_last_character_closes_the_field() {
+        // Rather than sitting there matching everything, so the next keystroke is a
+        // command again. The rule is here rather than in the handler because the
+        // handler cannot be tested.
+        let german = || vec![crate::model::Language { tag: "de".to_owned(), name: "German".to_owned(), common: false }];
+
+        let mut app = choosing_german();
+        app.type_into_cell("d".to_owned(), german());
+
+        assert_eq!(app.follow(Intent::Widen), Next::Spent(None), "emptying the field is not an edit");
+        assert!(app.typing().is_none(), "an empty field stayed open, matching every language there is");
+
+        let mut app = choosing_german();
+        app.type_into_cell("deu".to_owned(), german());
+
+        assert_eq!(app.follow(Intent::Widen), Next::Ask("de".to_owned()), "one character back, and ask again");
+        assert!(app.typing().is_some(), "the field closed with something still in it");
     }
 
     #[test]

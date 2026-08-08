@@ -217,6 +217,16 @@ steps out of the cell onto the next track's language — storing what was chosen
 the way, so "down, fi, down, ja" is a sentence. It only opens below on a row with
 nothing over it, which needs a bare header and the first track.
 
+**Leaving the cell stores the choice; a key that is not about the cell does not.**
+Those are two different things and were one: the handler ended in "anything else
+means leaving", so `U` — redo — stored the highlighted language *and* redid the last
+change, one keystroke for two edits. `app::Intent` now names what each key means to
+the field, in a match that is exhaustive over `KeyCode` with no catch-all, so a key
+nobody has thought about is a compile error rather than a guess at the destructive
+reading. `App::follow` turns an intent into "what to store" and "is the key used
+up", together, in one place — and both types live in `app.rs` because the handler is
+in the binary where no test reaches it, which is how the catch-all lasted.
+
 **The hints are buttons.** Pressing one does what the key does and nothing else —
 no cursor moved, no pane focused, because pressing `o open` is pressing `o`. A dim
 hint is not a target. Nor are the pairs: "arrows move" stands for two keys, and a

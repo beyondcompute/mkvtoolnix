@@ -205,15 +205,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
             continue;
         }
 
-        // The one key that writes a file wears the accent, so it is not merely
-        // first but visibly different: first position in a row of entries that all
-        // look alike is a weak signal, and this is the irreversible one.
-        let (key_style, label_style) = if available && (entry.action == Some(crate::app::Action::Mux)) {
-            (
-                ratatui::style::Style::default().fg(view.theme.accent).add_modifier(ratatui::style::Modifier::BOLD),
-                ratatui::style::Style::default().fg(view.theme.accent),
-            )
-        } else if available {
+        // The mux key is first and otherwise looks like every other one. Colouring
+        // it was tried and dropped: the accent is the progress bar's and the caret's,
+        // so a third use of it made the bar read as having something happening on it,
+        // and one coloured entry among fifteen grey ones looked like a fault rather
+        // than an emphasis. Position is the emphasis.
+        let (key_style, label_style) = if available {
             (view.theme.heading(), view.theme.normal())
         } else {
             // Dimmed, not hidden: the key still exists, it just would not do
