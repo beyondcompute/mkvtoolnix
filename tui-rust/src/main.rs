@@ -597,6 +597,41 @@ fn through_editor<B: ratatui::backend::Backend>(
     }
 }
 
+/// The bar's hints, built from the keymap and what the application can do now.
+///
+/// Its own function so it can be tested. Every field here is derived from the
+/// actions a hint names, and one of them was not: `rank` was read off `Hint.action`,
+/// which is `None` for a hint that names a pair -- and every pair on this bar is
+/// navigation, the cheapest thing on it. They ranked as though they were about the
+/// row, so the bar dropped `x edit track` and kept `arrows move`.
+fn bar_hints(application: &app::App, keymap: &[keys::Binding]) -> Vec<ui::Hint> {
+    keys::hints(keymap)
+        .into_iter()
+        .map(|(hint, actions)| {
+            let (label, available) = hint_state(application, keymap, hint, &actions);
+
+            // A hint's scope is its actions'. They agree by construction -- a hint
+            // groups an action with its counterpart, and a direction does not
+            // change what a key is about. Rank is read the same way and for the
+            // same reason.
+            let scope = actions.first().map(|action| action.scope()).unwrap_or(app::Scope::Global);
+            let rank = actions.first().map(|action| action.rank()).unwrap_or(app::Rank::Working);
+
+            ui::Hint {
+                key: hint,
+                label,
+                available,
+                scope,
+                rank,
+                // Only when it names one thing. A hint covering a pair -- the
+                // arrows, or reorder's two directions -- cannot be pressed, because
+                // a press cannot say which of the two was meant.
+                action: (actions.len() == 1).then(|| actions[0]),
+            }
+        })
+        .collect()
+}
+
 /// What one status-bar hint truthfully means in the keyboard mode that will
 /// receive the next event.
 fn hint_state(
@@ -625,24 +660,19 @@ fn hint_state(
         return (label, false);
     }
 
-    // One key, both directions, so the word has to say which one it is about to
-    // do. `Action::label` is static -- it names the action -- and this names what
-    // the action would do to the file under the cursor.
-    if actions.contains(&Action::ToggleAppended) {
-        let appended = application.file_under_cursor().is_some_and(|file| file.appended);
-        let label = if appended { "un-append" } else { "append" };
-
-        return (label, application.is_available(Action::ToggleAppended));
-    }
-
-    // A key that means something else here is described by what it would do. This
-    // used to be the one case above and nothing else, so `ctrl+u` was labelled
-    // "clear" in a pane where it closes a file and `space` was labelled "copy" on
-    // the row where it keeps or drops every tags row. `App::delegation_of` is where
-    // the answer lives, and `effect_of` reads the same one.
+    // A key whose word depends on what is under the cursor is described by what it
+    // would do here -- `App::reads_as`, which reads the delegation and the row.
+    //
+    // This was one hand-written case, for `ToggleAppended`, and everything else got
+    // the static name. So `ctrl+u` was labelled "clear" in a pane where it closes a
+    // file, `space` was labelled "copy" on the row where it drops every tags row,
+    // and `x` was labelled "row" on a chapters row, where what it opens is the
+    // chapters. One question, asked once.
     if let Some(&action) = actions.first().filter(|_| actions.len() == 1) {
-        if application.delegation_of(action).is_some() {
-            return application.reads_as(action);
+        let (label, available) = application.reads_as(action);
+
+        if label != action.label() {
+            return (label, available);
         }
     }
 
@@ -911,27 +941,7 @@ fn interactive(
         // A hint is live when *any* action it labels is: "reorder" should not
         // grey out at the top of the list, where up is impossible but down is
         // not.
-        let hints: Vec<ui::Hint> = keys::hints(&keymap)
-            .into_iter()
-            .map(|(hint, actions)| {
-                let (label, available) = hint_state(&application, &keymap, hint, &actions);
-                // A hint's scope is its actions'. They agree by construction --
-                // a hint groups an action with its counterpart, and a direction
-                // does not change what a key is about.
-                let scope = actions.first().map(|action| action.scope()).unwrap_or(app::Scope::Global);
-
-                ui::Hint {
-                    key: hint,
-                    label,
-                    available,
-                    scope,
-                    // Only when it names one thing. A hint covering a pair -- the
-                    // arrows, or reorder's two directions -- cannot be pressed,
-                    // because a press cannot say which of the two was meant.
-                    action: (actions.len() == 1).then(|| actions[0]),
-                }
-            })
-            .collect();
+        let hints = bar_hints(&application, &keymap);
 
         let view = ui::View {
             state: &application.state,
@@ -1311,6 +1321,43 @@ mod tests {
     }
 
     #[test]
+    fn a_hint_that_names_a_pair_still_carries_its_rank() {
+        // `Hint.action` is `None` for a hint naming two keys -- the arrows, tab,
+        // `< >` -- because a click cannot say which was meant. Rank was being read
+        // off that field, so all three fell back to the default and ranked as
+        // though they were about the row under the cursor. Every pair on this bar
+        // is navigation, which is the cheapest thing on it, so the effect was the
+        // exact inversion: the bar dropped `x edit track` and kept `arrows move`.
+        //
+        // Found by measuring a realistic bar rather than a golden, and caught by
+        // nothing -- the goldens would have shifted, which is the sort of diff that
+        // gets re-recorded rather than read.
+        let application = app::App::new(preview::sample_state());
+        let keymap = keys::default_keymap();
+        let hints = bar_hints(&application, &keymap);
+
+        // Every hint, pair or not, carries the rank of the action it names. Stated
+        // over the whole keymap rather than for the three pairs, because "the pairs
+        // are navigation" is not true either -- `< >` names a pair *and* acts on
+        // the row, so it is `Working` and the default happened to be right for it.
+        // A default that is right by luck for one of three is the thing to remove.
+        for (key, actions) in keys::hints(&keymap) {
+            let hint = hints.iter().find(|hint| hint.key == key).expect("every hint is built");
+
+            assert_eq!(hint.rank, actions[0].rank(), "{key} does not carry the rank of {:?}", actions[0]);
+        }
+
+        let named = |wanted| hints.iter().find(|hint| hint.key == wanted).expect("a named hint");
+
+        // And not vacuous: the two that were wrong are the two the bar can afford
+        // to drop, and they name no single action to have read it from.
+        for pair in ["arrows", "tab, f/t/p"] {
+            assert!(named(pair).action.is_none(), "{pair} names one action, so it is not the case this is about");
+            assert_eq!(named(pair).rank, app::Rank::Spellable, "{pair} outranks the keys that act on a row");
+        }
+    }
+
+    #[test]
     fn a_key_that_means_something_else_here_is_labelled_by_what_it_would_do() {
         use app::Action;
 
@@ -1366,6 +1413,32 @@ mod tests {
 
         let (space, copying) = named("space");
         assert_eq!(hint_state(&application, &keymap, space, copying).0, "all tags", "space is labelled for one row");
+
+        // And `x`, whose object is different on every kind of row: a track's
+        // properties on one, a file's chapters on another. It was labelled "row",
+        // which named a cell of a table and said neither -- nor that pressing it
+        // opens an editor at all.
+        let mut application = app::App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/tmp/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","name":"x","language":"en"},
+                              {"id":"t1","type":"chapters","file":"f0"}]}"#,
+            )
+            .expect("a state"),
+        );
+        application.set_viewport(10, 10, 10, 10);
+        application.set_editable_columns(vec![layout::Column::Name]);
+        application.learn_schema(vec![]);
+
+        let (edit, editing) = named("x");
+        assert_eq!(hint_state(&application, &keymap, edit, editing).0, "edit track", "x is not labelled for a track");
+
+        application.tracks.move_to(1, 10, 10);
+        assert_eq!(
+            hint_state(&application, &keymap, edit, editing).0,
+            "edit chapters",
+            "x opens the chapters on a chapters row and should say so"
+        );
     }
 
     #[test]

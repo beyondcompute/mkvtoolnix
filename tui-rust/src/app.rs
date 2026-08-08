@@ -363,11 +363,12 @@ impl Action {
             // of which one is the real edit. This one changes the cell under the
             // cursor, in place, and that is the narrower word.
             Self::Edit => "change",
-            // What they do, not where they go. "editor" would name the tool; a
-            // person pressing these wants the row or the column, and the tool is
-            // how they get it.
-            Self::EditRow => "row",
-            Self::EditColumn => "column",
+            // A verb, because "row" and "column" were not one. `x row` named a
+            // cell of a table and said nothing about what pressing it does -- and
+            // on a chapters row it does not edit a row at all. The word for the
+            // object is settled per row by `App::names`; this is the default.
+            Self::EditRow => "edit track",
+            Self::EditColumn => "edit column",
             Self::View => "view",
             Self::Quit => "quit",
         }
@@ -2454,7 +2455,39 @@ impl App {
     pub fn reads_as(&self, action: Action) -> (&'static str, bool) {
         let doing = self.delegation_of(action).unwrap_or(action);
 
-        (doing.label(), self.is_available(action))
+        (self.names(doing), self.is_available(action))
+    }
+
+    /// What the bar calls an action here, where the row decides the word.
+    ///
+    /// `Action::label` is static: it names the action, which is right for almost
+    /// all of them. These three are about whatever is under the cursor, and a
+    /// static word would be wrong on half the rows -- `x` opens a track's
+    /// properties on one row and a file's chapters on another, and "row" said
+    /// neither.
+    ///
+    /// The fall-through to `label` is a default rather than a guess, which is why
+    /// this one is not exhaustive: an action added later gets its own static name,
+    /// which is correct if unspecific. Contrast `delegation_of`, where the
+    /// fall-through would be a decision and so has to be written out.
+    fn names(&self, action: Action) -> &'static str {
+        match action {
+            // One key, both directions, so the word says which one it is about to
+            // do to the file under the cursor.
+            Action::ToggleAppended => match self.file_under_cursor().is_some_and(|file| file.appended) {
+                true => "un-append",
+                false => "append",
+            },
+
+            // What `x` hands to the editor depends on the row it is on. Tags will
+            // join these when they are editable.
+            Action::EditRow => match self.current_track() {
+                Some(track) if track.is_chapters() => "edit chapters",
+                _ => "edit track",
+            },
+
+            _ => action.label(),
+        }
     }
 
     pub fn effect_of(&self, action: Action) -> Effect {

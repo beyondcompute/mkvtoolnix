@@ -38,6 +38,14 @@ pub struct Hint {
     /// Whether pressing it right now would do anything.
     pub available: bool,
     pub scope: crate::app::Scope,
+    /// How hard it fights for its columns when the bar is full.
+    ///
+    /// Carried rather than read off `action`, which is `None` for a hint that
+    /// stands for a pair -- and every one of those is navigation, so defaulting
+    /// them left the three cheapest entries on the bar ranking as though they were
+    /// about the row. Taken from the actions the hint names, like `scope` and
+    /// `label` are.
+    pub rank: crate::app::Rank,
     /// What pressing it does, when it names one thing.
     ///
     /// `None` for a hint that stands for a pair -- "arrows move", "< >

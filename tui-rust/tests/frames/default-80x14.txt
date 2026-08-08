@@ -10,5 +10,5 @@
 ┌ Properties ──────────────────────────────────────────────────────────────────┐
 │Type       ▣ video                                                            ║
 └─────────────────────────────────────⌄⌄⌄⌄─────────────────────────────────────┘
- m mux  arrows move  tab, f/t/p pane  u undo  U redo  o open  a append  q quit
- < > reorder  space copy        d output → /media/archive/Show.S01E01.mkv ≥480MB
+ m mux  u undo  U redo  o open  a append  q quit  < > reorder  space copy
+ enter change                   d output → /media/archive/Show.S01E01.mkv ≥480MB

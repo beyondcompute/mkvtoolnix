@@ -115,15 +115,14 @@ fn surviving(shown: &[&crate::ui::Hint], width: usize, rows: usize, output_cost:
     // The old code said this of quit alone, through a flag; it is a rank now, and
     // mux joins it.
     let mut expendable: Vec<usize> = (0..shown.len())
-        .filter(|at| shown[*at].action.map_or(crate::app::Rank::Working, crate::app::Action::rank) != crate::app::Rank::Vital)
+        .filter(|at| shown[*at].rank != crate::app::Rank::Vital)
         .collect();
 
     // Worst rank first, and within a rank the one furthest along the bar -- so an
     // earlier hint of equal standing outlives a later one, and the contents do not
     // change when an unrelated binding moves.
     expendable.sort_by_key(|at| {
-        let rank = shown[*at].action.map_or(crate::app::Rank::Working, crate::app::Action::rank);
-        (std::cmp::Reverse(rank), std::cmp::Reverse(*at))
+        (std::cmp::Reverse(shown[*at].rank), std::cmp::Reverse(*at))
     });
 
     for at in expendable {
@@ -702,8 +701,8 @@ mod tests {
         // The rest of this file measures in cells -- the path, the estimate, the
         // progress bar -- and one place counting characters instead is the shape
         // of every width bug this program has had.
-        let wide = Hint { key: "x", label: "日本語音声", available: true, scope: Scope::Global, action: None };
-        let plain = Hint { key: "x", label: "abcde", available: true, scope: Scope::Global, action: None };
+        let wide = Hint { key: "x", label: "日本語音声", available: true, scope: Scope::Global, rank: crate::app::Rank::Working, action: None };
+        let plain = Hint { key: "x", label: "abcde", available: true, scope: Scope::Global, rank: crate::app::Rank::Working, action: None };
 
         assert_eq!(cost_of(&plain), 9, "an ASCII hint is its characters plus the spacing");
         assert_eq!(cost_of(&wide), 14, "five wide characters are ten cells, not five");
@@ -817,7 +816,7 @@ mod tests {
     }
 
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
-        Hint { key, label: "does", available, scope, action: None }
+        Hint { key, label: "does", available, scope, rank: crate::app::Rank::Working, action: None }
     }
 
     #[test]
@@ -908,6 +907,7 @@ mod tests {
             label: "does",
             available: true,
             scope: Scope::Global,
+            rank: action.rank(),
             action: Some(action),
         };
 
@@ -948,8 +948,8 @@ mod tests {
         // goes -- being told where the file lands matters less than being able to
         // produce it or leave.
         let hints = [
-            Hint { key: "m", label: "mux", available: true, scope: Scope::Global, action: Some(Action::Mux) },
-            Hint { key: "q", label: "quit", available: true, scope: Scope::Global, action: Some(Action::Quit) },
+            Hint { key: "m", label: "mux", available: true, scope: Scope::Global, rank: Action::Mux.rank(), action: Some(Action::Mux) },
+            Hint { key: "q", label: "quit", available: true, scope: Scope::Global, rank: Action::Quit.rank(), action: Some(Action::Quit) },
         ];
         let shown: Vec<&Hint> = hints.iter().collect();
 

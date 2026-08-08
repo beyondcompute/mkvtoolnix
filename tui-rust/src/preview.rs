@@ -439,6 +439,7 @@ fn render_view_full(
                 label: actions[0].label(),
                 available: true,
                 scope: actions[0].scope(),
+                rank: actions[0].rank(),
                 action: (actions.len() == 1).then(|| actions[0]),
             })
             .collect(),
