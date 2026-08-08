@@ -275,34 +275,25 @@ ASKED FOR, NOT BUILT YET
     Appending still changes selections, and says so: an appended track takes the
     selection of the track it joins, because mkvmerge concatenates the two.
 
-[ ] The keyspace is nearly full, and attachments are the next thing that wants a
-    letter. Settle the scheme before spending another key.
+[x] The keyspace is nearly full -- and the premise was wrong. Fourteen lower-case
+    letters are free: b c g h i j k l n r s w y z, plus most punctuation and the
+    capitals. What is full is the *bar*, which at a hundred columns drops four
+    hints costing fifty-seven columns.
 
-    Taken: f/t/p panes, u/U undo, o open, a append, d destination, m mux, e
-    encode, q quit, space copy, enter edit, shift+K/J reorder, ctrl+u clear,
-    ctrl+q quit, x row and ctrl+x column. Free and worth keeping free: h/j/k/l, in
-    case motions ever want them. Free and spoken for by name: s for save, which
-    the .mtxcfg item needs. `i` came free when the files pane took `f` -- the pane
-    is called Files and the screen says "file", so `i` for "input" was a key named
-    after a word nothing on screen uses.
+    Settled: the scheme is the eight rules at the top of src/keys.rs, each enforced
+    by a test or an exhaustive match rather than by this file. Where the next few
+    verbs go is written there too, so it is not decided twice.
 
-    Attachments are the case that shows the problem. The mnemonic letter is `a`,
-    which is append; `A` is one shift away from append and reads as the same word.
-    Either would be the confusion this entry exists to avoid.
+    The proposal in this entry survives as R8 and was right: verbs that need an
+    argument the cursor cannot name belong to the surface that collects it, and the
+    open box already names its act in its own title. Attach is `ctrl+a` inside the
+    box, which costs no global key.
 
-    The scheme worth trying instead: **verbs that act on a file belong to the open
-    box, not to the keymap.** The box already names the act in its own title --
-    " open ", " append to Show.part1.mkv " -- because the act is chosen before it
-    opens. A third act, " attach ", costs no global key if it is reached from
-    inside the box, where `ctrl+a` collides with nothing. The box owns the
-    keyboard while it is open, which is what makes its keys cheap.
-
-    That also settles the two collisions already written down: `o` never has to
-    mean the output pane, because the pane it would name is reachable as a cursor
-    stop, and `d` already edits the destination.
-
-    Not built. The note is the point: the next key spent without a scheme is the
-    one that makes the scheme impossible.
+    Two things this entry got wrong, both corrected in keys.rs. `ctrl+r` for
+    reloading is not free to take: R4 says a control key varies its own letter's
+    verb, and there is no `r` verb for it to vary -- reload is plain `r`. And
+    h/j/k/l were promised free while `shift+K/J` was spending two of them; reorder
+    has moved to `<`/`>` and now they really are.
 
 [ ] `i` reads better if the files pane is titled "Input" -- mkvtoolnix's own
     word for it. It currently says "Files", so the mnemonic does not match the
@@ -654,22 +645,21 @@ ELSEWHERE
     Still to do: the job queue. jobs.add exists and nothing in the TUI uses it,
     so a mux is run now or not at all.
 
-[ ] The keyboard policy needs rethinking, now that a cell can take text.
+[x] The keyboard policy, now that a cell can take text. Answered by R4 in
+    src/keys.rs, and not by any of the three alternatives listed here.
 
-    Plain letters are commands everywhere except the language cell, where they
-    are letters. That is workable -- the shadowed hints dim, and ctrl+q is bound
-    so that quitting always works -- but it is a rule with an exception rather
-    than a rule, and every field added later widens the exception.
+    None of them was needed. The rule is that a modifier is how a command is
+    reached where a letter is a letter -- which is what ctrl+q already was -- and
+    the exception does not widen with each new field, because a new field is a
+    *surface* that owns the keyboard (R8) rather than another cell that shadows
+    letters. Modifiers for every command, a leader key and an explicit edit mode
+    were all rejected: the first two spend keystrokes on every press to fix a
+    problem that occurs on one cell, and the third costs the thing in-place editing
+    was for.
 
-    The alternatives, none of them decided:
-
-    * Modifiers for the commands. f/t/p become ctrl+f and so on, and letters are
-      always letters. Cheapest to reason about, most keystrokes to type.
-    * A leader key, as vim and emacs do it. One prefix, then the letter.
-    * Explicit edit mode: enter opens the field, esc leaves it, letters are
-      commands until then. Costs the thing in-place editing was for -- "down,
-      fi, down, ja" becomes "down, enter, fi, esc, down, enter, ja, esc".
-
-    Not all at once. What is settled: q is dangerous unmodified and ctrl+q now
-    exists beside it.
+    What did need fixing was narrower than the policy. The language cell shadowed
+    every non-capital character, including punctuation it could never search on --
+    so moving reorder to `<`/`>` would have silently killed reordering there. It
+    now takes only what a language search can use: letters, digits, and the
+    punctuation that appears in a name like "Greek (ancient, -1453)".
 

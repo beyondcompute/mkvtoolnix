@@ -9,6 +9,85 @@
 //! terminal speaks the newer key protocols. Rather than guess, `--keys` prints
 //! what actually arrives, so a binding can be chosen against evidence from the
 //! terminal it will run in.
+//!
+//! # The scheme
+//!
+//! Every binding below carries a good argument for itself. For a long time there
+//! was no argument anywhere for the *scheme* those arguments are instances of, so
+//! each new verb was decided from scratch and the answers did not have to agree --
+//! four different meanings for `ctrl`, two for a capital, and a taxonomy of
+//! handovers that was noticed rather than chosen. These are the rules, and each one
+//! is enforced somewhere rather than hoped for. A rule with no test is a rule that
+//! will be broken; that is how this list came to be needed.
+//!
+//! **R1. A verb's object is named by the cursor when the verb begins, captured
+//! then, and never read again.** A surface that asks what is selected as it commits
+//! asks a different question from the one it opened to ask, because the cursor
+//! moves while it is open -- a click is an `Action` dispatched straight to the
+//! table, and no surface's keys see it. *Enforced:* `app::Mode::anchor`, exhaustive,
+//! and one test over every surface. Learned twice as a bug, in the language overlay
+//! and the name prompt.
+//!
+//! **R2. A key is the first letter of the word the screen uses, or the departure is
+//! written down.** Non-letter keys -- space, enter, the arrows, tab, `<`, `>` -- are
+//! gestures and need no mnemonic. *Enforced:* `a_hinted_letter_is_the_first_letter_of_what_the_bar_calls_it`,
+//! against a `DEPARTURES` list that must carry a reason. Three departures exist.
+//! *Forbids* `i` for a pane labelled Files, and a second-choice letter taken because
+//! the first was gone.
+//!
+//! **R3. Case is inversion. A modifier is not inversion, and a pair is not an
+//! inversion.** `u` and `U`. Up and down are a pair -- neither undoes the other --
+//! and `Action::counterpart` is where pairs live. *Enforced:* `Action::inverse`,
+//! exhaustive, plus `an_inverse_is_the_capital_of_its_own_letter`. *Forbids* `E` for
+//! "encode everything" beside `e`.
+//!
+//! **R4. `ctrl`+letter is the same letter's verb, varied -- never a different
+//! verb.** `a` appends onto a file, `ctrl+a` un-appends one. `x` is this row,
+//! `ctrl+x` this column. `q` quits, `ctrl+q` quits from a cell where `q` is a
+//! letter. One written exception, `ctrl+u`: readline's kill-to-start, which no shell
+//! user reads as undo-with-a-modifier. *Enforced:* `Action::varies_from`, exhaustive,
+//! plus `a_control_binding_is_a_variation_of_its_own_letter`. *Forbids* `ctrl+r` for
+//! reload -- there is no `r` verb for it to vary -- and forbids `ctrl+i` and
+//! `ctrl+m` outright, which the terminal cannot send.
+//!
+//! **R5. Handover is two questions, and one of the four answers is impossible.**
+//! Who reads the file -- a child we wait for, or something we cannot wait for --
+//! times what comes back: values, a file the mux reads, or nothing. The reader
+//! decides permissions and terminal handling; what comes back decides lifetime.
+//! Desktop-and-comes-back does not exist, because there is no exit to wait on, and
+//! that is *why* `v` writes read-only. *Decides* that editing tags is `x` on a tags
+//! row -- a child, a file kept for the mux, the same cell as chapters -- and needs
+//! no new key. Not yet enforced; it wants doing with the tags editor, where one new
+//! cell is what proves a taxonomy predicts anything.
+//!
+//! **R6. One verb, one key. Where the object differs by pane or row kind the key
+//! delegates, and the hint says what it would do.** *Enforced:* `App::delegation_of`,
+//! exhaustive, read by both `effect_of` and the bar. Two hints lied for months
+//! because only the first of those could see the delegation.
+//!
+//! **R7. The bar is a budget with a rank, not a list with an order.** Where a hint
+//! is drawn and whether it survives are different questions; position in this file
+//! must never answer the second. *Enforced:* `Action::rank`, exhaustive, and
+//! `rank_decides_what_survives_rather_than_position`. *Forbids* what adding `v view`
+//! did: pushing `e encode` off a hundred-column bar because `v` sits earlier here.
+//!
+//! **R8. A verb earns a key here only when the cursor already names its object.**
+//! Anything needing a path, free text or a choice from a list belongs to a surface
+//! that owns the keyboard and names the act in its own title -- the open box does
+//! already. Two corollaries that do real work: a verb that only undoes an automatic
+//! act is not a verb (stopping a scan is closing the file), and anything set once
+//! per session is a flag or a settings screen. Validation is refusal at the
+//! keystroke, as `Typing::accept` does it, never a `check` verb. Not enforceable in
+//! code, and saying so is better than inventing machinery for it -- what R2's
+//! departures list enforces is that a verb with no legal letter cannot quietly take
+//! an illegal one.
+//!
+//! Where the next few go, so they are not decided twice: **attach** is `ctrl+a`
+//! *inside* the open box (R2 says the letter is taken, R8 says it needs a path, R4
+//! says a control key is how a box switches act); **save** is `s`, opening the same
+//! box when there is no path yet; **reload** is `r`; **jobs** is `j`, free since
+//! reorder moved; **tags** is `x` on a tags row; **viewing a subtitle** is `v`, with
+//! the reader chosen by the object rather than the key.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 

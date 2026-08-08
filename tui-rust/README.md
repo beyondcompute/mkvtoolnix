@@ -437,14 +437,14 @@ known and accepted: the audience is better served by a unit read without pausing
 than by one defensible in a standards document. The cost is that the same file
 reads as "2.3 GB" here and "2.3 GiB" in the GUI.
 
-**Both lists reorder, with the same keys and the same drag.** shift+K and shift+J
-move whatever the cursor is on, and the pointer picks a row up in either pane. A
+**Both lists reorder, with the same keys and the same drag.** `<` and `>` move
+whatever the cursor is on, and the pointer picks a row up in either pane. A
 file moves only within its own band, though: the core's mover carries an appended
 file off the end of its parent's list and re-parents it onto the neighbour, and a
 reorder should not change a relationship by accident. When that gesture is wanted it
 should be its own -- a drop onto a parent, not one step too many.
 
-**Reordering is shift+K and shift+J, not ctrl+arrow.** The Qt GUI uses
+**Reordering is `<` and `>`, not ctrl+arrow.** The Qt GUI uses
 ctrl+arrow. Measured with `--keys` on Terminal.app: ctrl+arrow never arrives —
 macOS takes it — shift+arrow arrives with the modifier stripped, and alt+arrow
 decomposes into the literal bytes of its own escape sequence, so a single press
@@ -454,6 +454,10 @@ arrow key can work there.
 That last point rules out a whole family of bindings: `[`, `]`, `O`, `A`–`D`,
 `;`, `~` and digits can all arrive as phantom keypresses from a mangled
 sequence, so binding any of them means a stray alt+arrow silently triggering it.
+The angle brackets are safe, which is why reorder is there — it was `shift+K/J` for
+a while, and moved because a capital is where an *inverse* belongs (`u`/`U`) and
+reorder is a pair, not a verb and its undoing. See the eight rules at the top of
+`src/keys.rs`, each of which is a test rather than an intention.
 
 ## What is here
 
