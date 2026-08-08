@@ -10,5 +10,5 @@
 ┌ Properties ──────────────────────────────────────────────────────────────────┐
 │Type       ▣ video                                                            ║
 └─────────────────────────────────────⌄⌄⌄⌄─────────────────────────────────────┘
- arrows move  tab cycle  i/t/p pane  u undo  U redo  d output  m mux  q quit
+ arrows move  tab cycle  f/t/p pane  u undo  U redo  d output  m mux  q quit
  shift+K/J reorder  space copy           → /media/archive/Show.S01E01.mkv ≥480MB

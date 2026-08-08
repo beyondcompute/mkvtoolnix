@@ -278,10 +278,13 @@ ASKED FOR, NOT BUILT YET
 [ ] The keyspace is nearly full, and attachments are the next thing that wants a
     letter. Settle the scheme before spending another key.
 
-    Taken: i/t/p panes, u/U undo, o open, a append, d destination, m mux, e
+    Taken: f/t/p panes, u/U undo, o open, a append, d destination, m mux, e
     encode, q quit, space copy, enter edit, shift+K/J reorder, ctrl+u clear,
-    ctrl+q quit. Free and worth keeping free: h/j/k/l, in case motions ever want
-    them. Free and spoken for by name: s for save, which the .mtxcfg item needs.
+    ctrl+q quit, x row and ctrl+x column. Free and worth keeping free: h/j/k/l, in
+    case motions ever want them. Free and spoken for by name: s for save, which
+    the .mtxcfg item needs. `i` came free when the files pane took `f` -- the pane
+    is called Files and the screen says "file", so `i` for "input" was a key named
+    after a word nothing on screen uses.
 
     Attachments are the case that shows the problem. The mnemonic letter is `a`,
     which is append; `A` is one shift away from append and reads as the same word.
@@ -653,7 +656,7 @@ ELSEWHERE
 
     The alternatives, none of them decided:
 
-    * Modifiers for the commands. i/t/p become ctrl+i and so on, and letters are
+    * Modifiers for the commands. f/t/p become ctrl+f and so on, and letters are
       always letters. Cheapest to reason about, most keystrokes to type.
     * A leader key, as vim and emacs do it. One prefix, then the letter.
     * Explicit edit mode: enter opens the field, esc leaves it, letters are

@@ -1291,7 +1291,7 @@ mod tests {
         let keymap = keys::default_keymap();
         let (hint, actions) = keys::hints(&keymap)
             .into_iter()
-            .find(|(hint, _)| *hint == "i/t/p")
+            .find(|(hint, _)| *hint == "f/t/p")
             .expect("the pane hint");
 
         assert!(!application.is_available(app::Action::Focus(app::Pane::Files)));

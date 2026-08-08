@@ -16,5 +16,5 @@
 │  ✓ § chapters                          12 entries                 ││                             │
 │  ✓   type   for track         qty values                          ││                             │
 └───────────────────────────────⌄⌄⌄⌄────────────────────────────────┘└─────────────────────────────┘
- arrows move  tab cycle  i/t/p pane  u undo  U redo  d output  m mux  q quit  shift+K/J reorder
+ arrows move  tab cycle  f/t/p pane  u undo  U redo  d output  m mux  q quit  shift+K/J reorder
  space copy  enter change  ctrl+a un-append  x row           → /media/archive/Show.S01E01.mkv ≥480MB

@@ -16,5 +16,5 @@
 │Source file  Show.S01E01.part1.mkv                        │
 │Resolution   1920x1080                                    │
 └──────────────────────────────────────────────────────────┘
- arrows move  tab cycle  i/t/p pane  u undo  U redo
+ arrows move  tab cycle  f/t/p pane  u undo  U redo
  d output  q quit    → /media/archive/Show.S01E01.mkv ≥480MB

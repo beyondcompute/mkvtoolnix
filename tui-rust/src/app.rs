@@ -4366,7 +4366,7 @@ mod tests {
         // missing: a bar that offers "i" at the moment "i" types an i teaches
         // that the key is broken.
         assert!(keys::shadowed_by_typing(&keymap, "q"), "q is a letter there");
-        assert!(keys::shadowed_by_typing(&keymap, "i/t/p"), "and so are the pane keys");
+        assert!(keys::shadowed_by_typing(&keymap, "f/t/p"), "and so are the pane keys");
         assert!(keys::shadowed_by_typing(&keymap, "u"), "and undo");
 
         // These are not: no letter is involved, or it is a capital.

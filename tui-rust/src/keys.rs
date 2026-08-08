@@ -33,7 +33,7 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 /// The default keymap.
 ///
 /// Arrows move and cross between panes at an edge; shift+K and shift+J reorder;
-/// i, t and p jump straight to a pane.
+/// f, t and p jump straight to a pane.
 ///
 /// No binding depends on a modifier surviving *on an arrow key*: measurement with
 /// --keys on Terminal.app showed shift stripped, ctrl taken by the system, and
@@ -86,12 +86,17 @@ pub fn default_keymap() -> Vec<Binding> {
 
         // Jump straight to a pane. Stepping there with arrows already works, so
         // these are for going directly, and a letter cannot be intercepted.
-        // One letter per pane, named after the pane. `o` for the output and `h`
-        // for help are deliberately not bound yet: there is no output pane and no
-        // help screen, and a key that answers nothing is worse than no key.
-        plain(KeyCode::Char('i'), Action::Focus(Pane::Files), Some("i/t/p")),
-        plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), Some("i/t/p")),
-        plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), Some("i/t/p")),
+        // One letter per pane, named after the pane -- `f` for files, and not `i`
+        // for input: the pane is called Files, the screen says "file", and the
+        // terminology table in the README says that is the word. A key named after
+        // a word nothing on screen uses is a key you have to be told about.
+        //
+        // `o` for the output and `h` for help are deliberately not bound yet:
+        // there is no output pane and no help screen, and a key that answers
+        // nothing is worse than no key.
+        plain(KeyCode::Char('f'), Action::Focus(Pane::Files), Some("f/t/p")),
+        plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), Some("f/t/p")),
+        plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), Some("f/t/p")),
 
         // No binding for keeping or dropping every tags row at once, though the
         // action exists: `space` on the tags captions row does it, because the
@@ -224,7 +229,7 @@ pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
 /// Bindings with the same displayed hint form one group, and each action also
 /// contributes the counterpart its type supplies: `Reorder(Up)` knows its
 /// opposite is `Reorder(Down)`. Thus both a directional pair and a label
-/// such as `i/t/p` are available when any key they visibly name is available.
+/// such as `f/t/p` are available when any key they visibly name is available.
 ///
 /// The earlier shape, `(hint, Action)` with the directions as separate variants,
 /// is what let "reorder" grey out on the first track: up was impossible, down
@@ -424,7 +429,7 @@ mod tests {
     #[test]
     fn the_pane_hint_covers_every_key_it_names() {
         let hints = hints(&default_keymap());
-        let panes: Vec<_> = hints.iter().filter(|(hint, _)| *hint == "i/t/p").collect();
+        let panes: Vec<_> = hints.iter().filter(|(hint, _)| *hint == "f/t/p").collect();
 
         assert_eq!(panes.len(), 1, "one grouped hint, not one copy per binding");
         for pane in [Pane::Files, Pane::Tracks, Pane::Properties] {
