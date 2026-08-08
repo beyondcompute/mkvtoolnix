@@ -1,0 +1,330 @@
+#include "common/common_pch.h"
+
+#include <matroska/KaxAttached.h>
+#include <matroska/KaxAttachments.h>
+#include <matroska/KaxSemantic.h>
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
+#include "common/ebml.h"
+#include "common/kax_analyzer.h"
+#include "common/mm_io_x.h"
+#include "common/qt.h"
+#include "mkvtoolnix-core/attachments.h"
+
+namespace mtx::gui::Core {
+
+namespace {
+
+bool
+starts(unsigned char const *data,
+       std::size_t size,
+       std::initializer_list<unsigned char> const &magic) {
+  if (size < magic.size())
+    return false;
+
+  return std::equal(magic.begin(), magic.end(), data);
+}
+
+// Whether every byte is part of a well-formed UTF-8 sequence, and none of them
+// is a control byte a text file has no business carrying.
+//
+// Hand-written rather than handed to Qt: `QStringDecoder` is Qt 6 only and this
+// source builds against both, and a validator that exists on one of the two is
+// the kind of thing that compiles here and refuses every attachment somewhere
+// else. Twenty lines is cheaper than that.
+//
+// Overlong forms and surrogates are rejected along with the obviously malformed,
+// because "it decodes to something" is not the question -- the question is
+// whether this is a text file, and a text file does not contain those.
+bool
+utf8Text(unsigned char const *data,
+         std::size_t size) {
+  for (std::size_t at = 0; at < size; ) {
+    auto byte = data[at];
+
+    if (byte < 0x80) {
+      // NUL is the one byte no text file has, and it is the cheapest tell that
+      // something binary has been declared as text. The other C0 controls go
+      // too, minus the three that appear in real text.
+      if ((byte == 0x00) || ((byte < 0x20) && (byte != '\t') && (byte != '\n') && (byte != '\r')))
+        return false;
+
+      ++at;
+      continue;
+    }
+
+    auto length     = 0u;
+    auto codepoint  = 0u;
+
+    if ((byte & 0xe0) == 0xc0) {
+      length    = 2;
+      codepoint = byte & 0x1f;
+    } else if ((byte & 0xf0) == 0xe0) {
+      length    = 3;
+      codepoint = byte & 0x0f;
+    } else if ((byte & 0xf8) == 0xf0) {
+      length    = 4;
+      codepoint = byte & 0x07;
+    } else
+      return false;
+
+    if ((at + length) > size)
+      return false;
+
+    for (auto further = 1u; further < length; ++further) {
+      auto next = data[at + further];
+      if ((next & 0xc0) != 0x80)
+        return false;
+
+      codepoint = (codepoint << 6) | (next & 0x3f);
+    }
+
+    // Overlong, a surrogate half, or past the last code point there is.
+    if (   ((length == 2) && (codepoint < 0x80))
+        || ((length == 3) && (codepoint < 0x800))
+        || ((length == 4) && (codepoint < 0x10000))
+        || ((codepoint >= 0xd800) && (codepoint <= 0xdfff))
+        || (codepoint > 0x10ffff))
+      return false;
+
+    at += length;
+  }
+
+  return true;
+}
+
+// The attachment matching a uid, or the one at an ordinal when the uid is zero.
+//
+// The ordinal counts the same attachments identification counted: mkvmerge
+// reports every KaxAttached it finds, in document order, from one. Counted here
+// rather than trusting the list index so that the two cannot disagree if one of
+// them ever starts skipping something.
+libmatroska::KaxAttached *
+attachmentIn(libmatroska::KaxAttachments &attachments,
+             uint64_t uid,
+             uint64_t ordinal) {
+  uint64_t counted = 0;
+
+  for (auto const &element : attachments) {
+    auto attached = dynamic_cast<libmatroska::KaxAttached *>(element);
+    if (!attached)
+      continue;
+
+    ++counted;
+
+    if (uid != 0) {
+      if (find_child_value<libmatroska::KaxFileUID>(*attached) == uid)
+        return attached;
+
+      continue;
+    }
+
+    if (counted == ordinal)
+      return attached;
+  }
+
+  return nullptr;
+}
+
+}
+
+QString
+kindOf(unsigned char const *data,
+       std::size_t size) {
+  if (!data || (size == 0))
+    return {};
+
+  // Fonts, which are what an MKV attachment nearly always is.
+  if (starts(data, size, {0x00, 0x01, 0x00, 0x00}))
+    return Q("font/ttf");
+  if (starts(data, size, {'t', 'r', 'u', 'e'}))
+    return Q("font/ttf");
+  if (starts(data, size, {'t', 't', 'c', 'f'}))
+    return Q("font/collection");
+  if (starts(data, size, {'O', 'T', 'T', 'O'}))
+    return Q("font/otf");
+  if (starts(data, size, {'w', 'O', 'F', 'F'}))
+    return Q("font/woff");
+  if (starts(data, size, {'w', 'O', 'F', '2'}))
+    return Q("font/woff2");
+
+  // Stills. No BMP: two bytes is not a signature, and nothing attaches one.
+  if (starts(data, size, {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}))
+    return Q("image/png");
+  if (starts(data, size, {0xff, 0xd8, 0xff}))
+    return Q("image/jpeg");
+  if (starts(data, size, {'G', 'I', 'F', '8', '7', 'a'}) || starts(data, size, {'G', 'I', 'F', '8', '9', 'a'}))
+    return Q("image/gif");
+  if ((size >= 12) && starts(data, size, {'R', 'I', 'F', 'F'}) && std::equal(data + 8, data + 12, "WEBP"))
+    return Q("image/webp");
+
+  if (starts(data, size, {'%', 'P', 'D', 'F', '-'}))
+    return Q("application/pdf");
+
+  // Last, because it is the one decided rather than recognised: anything that
+  // got this far and reads as text is text.
+  if (utf8Text(data, size))
+    return Q("text/plain");
+
+  return {};
+}
+
+QString
+extensionFor(QString const &kind) {
+  static QHash<QString, QString> const s_extensions{
+    { Q("font/ttf"),        Q(".ttf")   },
+    { Q("font/collection"), Q(".ttc")   },
+    { Q("font/otf"),        Q(".otf")   },
+    { Q("font/woff"),       Q(".woff")  },
+    { Q("font/woff2"),      Q(".woff2") },
+    { Q("image/png"),       Q(".png")   },
+    { Q("image/jpeg"),      Q(".jpg")   },
+    { Q("image/gif"),       Q(".gif")   },
+    { Q("image/webp"),      Q(".webp")  },
+    { Q("application/pdf"), Q(".pdf")   },
+    { Q("text/plain"),      Q(".txt")   },
+  };
+
+  return s_extensions.value(kind, {});
+}
+
+QString
+safeStem(QString const &name) {
+  QString stem;
+
+  for (auto const &character : name) {
+    if (stem.size() >= 40)
+      break;
+
+    // An allowlist of characters, not a list of ones to strip: a strip list is a
+    // list of the separators someone has thought of, and there is always one
+    // more. No dot either, so the extension we append is the only one there is.
+    if (character.isDigit() || ((character >= QChar{'a'}) && (character <= QChar{'z'}))
+        || ((character >= QChar{'A'}) && (character <= QChar{'Z'})) || (character == QChar{'_'})
+        || (character == QChar{'-'}))
+      stem += character;
+  }
+
+  return stem;
+}
+
+std::optional<Viewable>
+extractAttachment(QString const &fileName,
+                  uint64_t uid,
+                  uint64_t ordinal,
+                  QString const &into,
+                  QString &error) {
+  try {
+    auto analyzer = std::make_shared<kax_analyzer_c>(to_utf8(fileName));
+
+    // The same settings readChapters uses, and the fast parse mode for the same
+    // reason: attachments are a level-1 element reached through the segment's
+    // meta seek, so there is nothing in the clusters to want -- and walking them
+    // would turn a keystroke into a pass over gigabytes.
+    auto ok = analyzer->set_parse_mode(kax_analyzer_c::parse_mode_fast)
+                .set_open_mode(libebml::MODE_READ)
+                .set_throw_on_error(true)
+                .process();
+
+    if (!ok) {
+      error = Q("%1 could not be read").arg(fileName);
+      return {};
+    }
+
+    auto element = analyzer->read_all(EBML_INFO(libmatroska::KaxAttachments));
+    auto holder  = dynamic_cast<libmatroska::KaxAttachments *>(element.get());
+
+    if (!holder) {
+      error = Q("%1 has no attachments").arg(fileName);
+      return {};
+    }
+
+    auto attached = attachmentIn(*holder, uid, ordinal);
+    if (!attached) {
+      error = Q("that attachment is not in %1").arg(fileName);
+      return {};
+    }
+
+    auto data = find_child<libmatroska::KaxFileData>(attached);
+    if (!data || (data->GetSize() == 0)) {
+      error = Q("that attachment holds no data");
+      return {};
+    }
+
+    auto kind   = kindOf(data->GetBuffer(), data->GetSize());
+    auto suffix = extensionFor(kind);
+
+    // Refused rather than failed, and worded so a front-end can tell the two
+    // apart. The declared type is deliberately left out of the message:
+    // repeating it would present the file's own claim about itself as though we
+    // had checked it.
+    if (kind.isEmpty() || suffix.isEmpty()) {
+      error = Q("not a kind of file this offers to open");
+      return {};
+    }
+
+    if (!QDir{}.mkpath(into)) {
+      error = Q("could not make the directory %1").arg(into);
+      return {};
+    }
+
+    auto declared = find_child_value<libmatroska::KaxFileName>(attached);
+    auto stem     = safeStem(QFileInfo{Q(declared)}.completeBaseName());
+
+    // The ordinal is in the name whether or not the stem survived, so two
+    // attachments with the same name cannot land on one path -- and neither can
+    // two whose names both filter away to nothing.
+    auto leaf = stem.isEmpty() ? Q("attachment-%1").arg(ordinal) : Q("attachment-%1-%2").arg(ordinal).arg(stem);
+    auto path = QDir{into}.filePath(leaf + suffix);
+
+    // Removed first, because what is written is read-only: viewing the same
+    // attachment twice would otherwise fail to open it the second time.
+    QFile::remove(path);
+
+    QFile out{path};
+    if (!out.open(QIODevice::WriteOnly)) {
+      error = Q("could not write %1").arg(path);
+      return {};
+    }
+
+    auto wanted  = static_cast<qint64>(data->GetSize());
+    auto written = out.write(reinterpret_cast<char const *>(data->GetBuffer()), wanted);
+    out.close();
+
+    if (written != wanted) {
+      QFile::remove(path);
+      error = Q("only %1 of %2 bytes could be written").arg(written).arg(wanted);
+      return {};
+    }
+
+    // After the writing rather than before, or the write would need the
+    // permission this takes away.
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+
+    return Viewable{path, kind, data->GetSize()};
+
+  } catch (mtx::mm_io::exception const &ex) {
+    error = Q("%1 could not be opened: %2").arg(fileName).arg(Q(ex.what()));
+    return {};
+
+  } catch (mtx::kax_analyzer_x const &ex) {
+    error = Q("%1 is not a Matroska file this can read: %2").arg(fileName).arg(Q(ex.what()));
+    return {};
+
+  // Nothing may escape: this runs on the dispatch thread, and an exception
+  // leaving it takes the session with it. A damaged file is exactly the input
+  // that reaches here, so the catch-all is the point rather than a formality.
+  } catch (std::exception const &ex) {
+    error = Q("%1 could not be read: %2").arg(fileName).arg(Q(ex.what()));
+    return {};
+
+  } catch (...) {
+    error = Q("%1 could not be read").arg(fileName);
+    return {};
+  }
+}
+
+}

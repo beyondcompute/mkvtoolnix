@@ -97,6 +97,7 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
 | `merge.chaptersOf {file}` | the chapters inside a source file, flattened |
+| `merge.viewAttachment {track, into}` | writes one attachment out; `{path, kind, bytes}` |
 | `merge.removeFiles {files, continues?}` | |
 | `merge.moveFiles {files, direction, continues?}` | |
 | `merge.moveTracks {tracks, direction, continues?}` | one position per call |
@@ -164,6 +165,44 @@ Note that its own simple *parser* accepts nothing but `CHAPTERxx=` and
 `CHAPTERxxNAME=` lines — a file with a comment in it is not even recognised as
 simple — so anything a front-end writes for a person to read has to come back out
 before the path is handed over.
+
+**`merge.viewAttachment` is the other one**, and for the same reason: an
+attachment's bytes are only in the file. It writes one into the directory `into`
+names and answers with the path, so a front-end can hand that to the desktop —
+`open`, `xdg-open`, `start`. `track` is an attachment row's id; a stream is
+refused by name rather than by failure, so a caller can tell the two apart.
+
+**Nothing the file says about the attachment is used.** Its name and its declared
+MIME type are both written by whoever built it, and that is not the person
+running the front-end. So:
+
+- The name we write is ours. Only a run of `[A-Za-z0-9_-]` is taken from theirs,
+  at most forty characters, and the ordinal is always in it — no separator, no
+  dot, nothing that can compose into a traversal or a second extension, and two
+  attachments with the same name cannot land on one path. `../../../escaped` is a
+  legal attachment name and we would be *writing* to it.
+- The declared type is not consulted at all. The bytes are sniffed, and `kind` is
+  what they turned out to be — a shell script that calls itself `font/ttf` comes
+  back as `text/plain`.
+
+**The extension is the allowlist.** Every desktop picks the handler by extension,
+so writing the extension ourselves is what makes the restriction real: it stops
+being a filter something might slip past and becomes a construction, since only a
+recognised kind has an extension to write. Fonts, PNG/JPEG/GIF/WebP, PDF and
+plain text; anything else is refused, and refused is not a claim that it is
+dangerous — only that we have nothing to say about it. A script written as `.txt`
+is a script the desktop displays instead of running.
+
+**Written read-only**, because nothing reads this copy back. Someone who marks up
+an attached PDF and saves would otherwise be writing into a temporary file that is
+going to be reaped, with no error anywhere and the work simply gone. That is also
+the line between the two handovers: an editor round-trip is writable, and a view
+is not.
+
+Where `into` should point is the front-end's business, but note the one thing it
+must not be: a directory the front-end deletes on exit. `open` returns as soon as
+the desktop accepts the request, and some handlers keep the path and read it again
+later — Font Book when the font is actually installed, Preview on save.
 
 ### Properties
 

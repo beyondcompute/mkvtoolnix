@@ -2153,6 +2153,90 @@ scenario "a file that already states its sizes is not read again" do |c, tmp_dir
 
 end
 
+scenario "an attachment is written out under a name of our own making" do |c, tmp_dir|
+  # Looking at an attachment means reading its bytes out, and everything the file
+  # says about them is written by whoever built it -- which is not the person
+  # running this. So neither the name nor the declared type is used.
+  #
+  # One attachment carries both attacks at once, and it is a real file rather
+  # than a hypothetical: mkvmerge stores `--attachment-name` verbatim, so the
+  # name is a traversal, and it is declared `font/ttf` while being a shell script.
+  mkvmerge = File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge")
+
+  script = File.join(tmp_dir, "evil.sh")
+  font   = File.join(tmp_dir, "Real.ttf")
+  blob   = File.join(tmp_dir, "blob.bin")
+
+  File.write(script, "#!/bin/sh\necho pwned\n")
+  File.binwrite(font, "\x00\x01\x00\x00and then some font".b)
+  File.binwrite(blob, ([ 0 ] + (1..63).to_a).pack("C*"))
+
+  wav = File.join(tmp_dir, "Silence.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 19_200, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 19_200 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 19_200))
+
+  source = File.join(tmp_dir, "Attached.mkv")
+  system(mkvmerge, "-q", "-o", source,
+         "--attachment-name", "../../../escaped", "--attachment-mime-type", "font/ttf", "--attach-file", script,
+         "--attach-file", font,
+         "--attachment-mime-type", "application/octet-stream", "--attach-file", blob,
+         wav, out: File::NULL, err: File::NULL) || raise("could not build the fixture")
+
+  into  = File.join(tmp_dir, "viewed")
+  state = c.result("merge.addFiles", "paths" => [ source ])
+
+  attachments = state["tracks"].select { |t| t["type"] == "attachment" }
+  expect(attachments.size == 3, "expected three attachments, got #{attachments.size}")
+
+  by_name = attachments.each_with_object({}) { |t, h| h[t["name"]] = t["id"] }
+
+  # The traversal and the lie, together. `escaped` survives only as a stem --
+  # every separator and dot is gone, so it cannot compose into a path or a second
+  # extension -- and the extension is `.txt` because the bytes are text, whatever
+  # the file claimed. A shell script named as text is a shell script the desktop
+  # will show rather than run, which is the whole point of choosing the extension
+  # ourselves.
+  viewed = c.result("merge.viewAttachment", "track" => by_name["../../../escaped"], "into" => into)
+
+  expect(viewed["kind"] == "text/plain", "the declared font/ttf was believed: #{viewed['kind']}")
+  expect(File.dirname(viewed["path"]) == into, "it was written outside the directory asked for: #{viewed['path']}")
+  expect(File.basename(viewed["path"]) == "attachment-1-escaped.txt",
+         "unexpected name: #{File.basename(viewed['path'])}")
+  expect(File.exist?(viewed["path"]), "nothing was written")
+
+  # Read-only, because nothing reads this copy back. Someone who marks up an
+  # attached PDF and saves would otherwise lose the work with no error anywhere.
+  expect((File.stat(viewed["path"]).mode & 0o777) == 0o444,
+         "not read-only: #{(File.stat(viewed['path']).mode & 0o777).to_s(8)}")
+
+  # And nothing landed above the directory, which is what the name was asking for.
+  escaped = Dir.glob(File.join(tmp_dir, "**", "*escaped*")).reject { |p| p.start_with?(into) }
+  expect(escaped.empty?, "the name escaped the directory: #{escaped.inspect}")
+
+  # A real font is recognised as one and keeps a font's extension, or the
+  # allowlist would have made the feature useless rather than safe.
+  real = c.result("merge.viewAttachment", "track" => by_name["Real.ttf"], "into" => into)
+  expect(real["kind"] == "font/ttf", "a TrueType font was not recognised: #{real['kind']}")
+  expect(File.extname(real["path"]) == ".ttf", "unexpected extension: #{real['path']}")
+
+  # Twice over is allowed. The written file is read-only, so a second view has to
+  # replace it rather than failing to open it.
+  again = c.result("merge.viewAttachment", "track" => by_name["Real.ttf"], "into" => into)
+  expect(again["path"] == real["path"], "a second view wrote somewhere else: #{again['path']}")
+
+  # Bytes we cannot name are refused. Not because they are dangerous -- we have
+  # nothing to say about them, and handing the desktop something we cannot
+  # describe is how the extension stops being ours.
+  refused = c.call("merge.viewAttachment", "track" => by_name["blob.bin"], "into" => into)["error"]
+  expect(refused["message"].include?("offers to open"), "unexpected refusal: #{refused['message']}")
+  expect(Dir.glob(File.join(into, "*blob*")).empty?, "a refused attachment was written anyway")
+
+  # A stream is not an attachment, and saying so is not the same as failing.
+  stream = state["tracks"].find { |t| t["type"] == "audio" }
+  wrong  = c.call("merge.viewAttachment", "track" => stream["id"], "into" => into)["error"]
+  expect(wrong["message"].include?("not an attachment"), "unexpected error: #{wrong['message']}")
+end
+
 scenario "new discards the open configuration" do |c, tmp_dir|
   before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
   expect(!before["files"].empty?, "expected files after open")

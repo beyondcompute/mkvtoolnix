@@ -22,6 +22,7 @@
 #include "common/kax_info.h"
 #include "common/qt.h"
 #include "common/version.h"
+#include "mkvtoolnix-core/attachments.h"
 #include "mkvtoolnix-core/chapters.h"
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/file_extent.h"
@@ -1127,6 +1128,52 @@ Server::dispatch(QString const &method,
 
     result[Q("chapters")] = listed;
     result[Q("editions")] = static_cast<int>(chapters->editions);
+    return DispatchResult::ok(result);
+  }
+
+  if (method == Q("merge.viewAttachment")) {
+    // An attachment's bytes are only in the file, so looking at one means
+    // reading it out -- the same shape as merge.chaptersOf. What comes back is a
+    // path a front-end can hand to the desktop.
+    //
+    // The name and the extension are ours, not the file's, and the type is
+    // sniffed rather than believed. See mkvtoolnix-core/attachments.h: on every
+    // desktop the handler is chosen by the extension, so writing the extension
+    // ourselves is the only thing that makes the allowlist mean anything.
+    auto id = params[Q("track")].toString();
+    if (id.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.viewAttachment needs a track"));
+
+    auto into = params[Q("into")].toString();
+    if (into.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.viewAttachment needs a directory to write into"));
+
+    auto track = m_session.track(id);
+    if (!track)
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
+
+    if (!track->isAttachment())
+      return DispatchResult::error(RpcError::InvalidParams, Q("%1 is not an attachment").arg(id));
+
+    auto file = track->m_file;
+    if (!file)
+      return DispatchResult::error(RpcError::UnknownObject, Q("%1 belongs to no file").arg(id));
+
+    // The UID first, because it does not depend on iteration order; the ordinal
+    // is what identification counted, for the files that carry no UID -- see
+    // tests/test-0420matroska_attachment_no_fileuid.rb.
+    auto uid     = track->m_properties.value(Q("uid")).toULongLong();
+    auto ordinal = static_cast<uint64_t>(std::max<int64_t>(track->m_id, 0));
+
+    QString error;
+    auto viewable = extractAttachment(file->m_fileName, uid, ordinal, into, error);
+
+    if (!viewable)
+      return DispatchResult::error(RpcError::IdentifyFailed, error);
+
+    result[Q("path")]  = viewable->path;
+    result[Q("kind")]  = viewable->kind;
+    result[Q("bytes")] = static_cast<double>(viewable->bytes);
     return DispatchResult::ok(result);
   }
 
