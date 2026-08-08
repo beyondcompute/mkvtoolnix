@@ -439,7 +439,6 @@ fn render_view_full(
                 label: actions[0].label(),
                 available: true,
                 scope: actions[0].scope(),
-                essential: actions.iter().any(|action| matches!(action, crate::app::Action::Quit)),
                 action: (actions.len() == 1).then(|| actions[0]),
             })
             .collect(),

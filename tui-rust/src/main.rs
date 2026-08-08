@@ -914,7 +914,6 @@ fn interactive(
                     label,
                     available,
                     scope,
-                    essential: actions.iter().any(|action| matches!(action, Action::Quit)),
                     // Only when it names one thing. A hint covering a pair -- the
                     // arrows, or reorder's two directions -- cannot be pressed,
                     // because a press cannot say which of the two was meant.

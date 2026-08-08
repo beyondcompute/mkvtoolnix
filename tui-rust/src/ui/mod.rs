@@ -38,15 +38,6 @@ pub struct Hint {
     /// Whether pressing it right now would do anything.
     pub available: bool,
     pub scope: crate::app::Scope,
-    /// Never dropped, however little room there is.
-    ///
-    /// Quitting, and only quitting. "I cannot get out" is the one thing a
-    /// terminal program must never be, so its room is reserved before the
-    /// others are laid out. Said here rather than assumed from position: the
-    /// bar used to reserve room for whichever hint happened to be last, which
-    /// was quit only because the keymap ended with it -- reordering the bar
-    /// silently un-reserved it.
-    pub essential: bool,
     /// What pressing it does, when it names one thing.
     ///
     /// `None` for a hint that stands for a pair -- "arrows move", "shift+K/J

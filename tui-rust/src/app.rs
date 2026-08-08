@@ -193,6 +193,34 @@ pub enum Action {
     Quit,
 }
 
+/// How hard a hint fights to stay on the bar when there is not room for all of
+/// them.
+///
+/// The bar is a budget, and something has to go. Before this, what went was
+/// whatever came last -- so *position in `keys.rs`* decided which key a reader
+/// could still see. Adding `v view` pushed `e encode` off a hundred-column bar,
+/// not because view matters more than encode but because `v` sits earlier in the
+/// file. Display order and survival order are different questions and this is the
+/// second one.
+///
+/// Ranked by what a reader loses. Nothing is worse than being unable to get out or
+/// unable to write the file; navigation is what every terminal program shares and
+/// the arrows are the one control nothing can shadow, so it is the cheapest thing
+/// to stop spelling out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rank {
+    /// The way out, and the thing the program is for.
+    Vital,
+    /// What the session is: the file being written, the files going in, taking a
+    /// step back.
+    Standing,
+    /// What can be done to the row under the cursor.
+    Working,
+    /// True but not worth a column: what every reader already knows, or what a
+    /// reader who has got this far has already found.
+    Spellable,
+}
+
 /// Whether a hint is about the program or about what is under the cursor.
 ///
 /// Two kinds, and they earn different treatment in the bar. A global key is
@@ -209,15 +237,6 @@ pub enum Action {
 pub enum Scope {
     Global,
     Contextual,
-    /// About the files pane, and drawn on it: the keys that open a file and
-    /// append one live in that pane's bottom border, where its captions name its
-    /// columns from the top border.
-    ///
-    /// A third kind rather than a flag beside the other two, because it answers
-    /// the same question they do -- where does this hint belong -- and a bar that
-    /// asked "is it global, or contextual, or also perhaps somewhere else" would
-    /// be two questions.
-    Files,
 }
 
 impl Action {
@@ -255,9 +274,53 @@ impl Action {
             | Self::View
             | Self::CloseFile => Scope::Contextual,
 
-            // The two that are about the list of files rather than about the
-            // program or the row: opening one, and appending one onto another.
-            Self::Open | Self::Append => Scope::Files,
+            // Opening a file and appending one are the program's, not the row's.
+            // They had a `Scope` of their own while their hints were drawn in the
+            // files pane's border; that border is gone, the bar filtered them
+            // identically to `Global` afterwards, and what the variant really held
+            // was a rank -- which is now `Rank`.
+            Self::Open | Self::Append => Scope::Global,
+        }
+    }
+
+    /// How hard this hint fights for its columns. See `Rank`.
+    pub fn rank(self) -> Rank {
+        match self {
+            // Getting out, and writing the file. `Quit` was the old `essential`
+            // flag and `Mux` joins it: a bar that cannot say how to produce the
+            // output is a bar that has dropped the point of the program.
+            Self::Quit | Self::Mux => Rank::Vital,
+
+            // What the session is rather than what the cursor is on. The
+            // destination is what you check before pressing the key that writes it;
+            // the two file keys are how a session starts at all; undo is what makes
+            // everything else safe to try.
+            Self::EditDestination | Self::Open | Self::Append | Self::Undo | Self::Redo => Rank::Standing,
+
+            // The row under the cursor. These are the reason the table is on
+            // screen, and they are already dropped when they would do nothing --
+            // so one that is *shown* is one that would work here.
+            Self::ToggleCopy
+            | Self::ToggleAllTags
+            | Self::Edit
+            | Self::ClearCell
+            | Self::Reorder(_)
+            | Self::ToggleAppended
+            | Self::CloseFile
+            | Self::Encode
+            | Self::EditRow
+            | Self::EditColumn
+            | Self::View => Rank::Working,
+
+            // Every terminal program moves with the arrows and changes pane with
+            // tab. A reader who does not know that is not helped by four columns,
+            // and the arrows are the one control no cell can shadow -- so this is
+            // the cheapest thing to stop spelling out when the row is full.
+            Self::MoveCursor(_) | Self::CyclePane(_) | Self::CrossPane(_) | Self::Focus(_) => Rank::Spellable,
+
+            // Never on the bar: there is no key to name. A pointer gesture is
+            // discovered by pointing.
+            Self::Point(..) | Self::Wheel(..) | Self::ScrollTo(..) => Rank::Spellable,
         }
     }
 

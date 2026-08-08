@@ -81,12 +81,91 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     hints
         .iter()
         .filter(|hint| (hint.scope == Scope::Global) && writes_the_file(hint))
-        .chain(hints.iter().filter(|hint| ((hint.scope == Scope::Global) || (hint.scope == Scope::Files)) && !writes_the_file(hint)))
+        .chain(hints.iter().filter(|hint| (hint.scope == Scope::Global) && !writes_the_file(hint)))
         // Greyed rather than dropped when it would do nothing, like the global
         // ones: a files key is always part of the program, and `a` dark is how
         // "there is nothing to append onto" is said.
         .chain(hints.iter().filter(|hint| (hint.scope == Scope::Contextual) && hint.available))
         .collect()
+}
+
+/// Which hints there is room for, chosen by rank rather than by position.
+///
+/// Answered as a mask over `shown` rather than as a filtered list, so the caller
+/// keeps display order: the two are different questions, and letting one decide
+/// the other is what made a new binding's place in `keys.rs` able to kill an older
+/// key. See `app::Rank`.
+///
+/// Everything is kept, and then the lowest-ranked is dropped until the rest lay
+/// out -- rather than a budget in cells, which the first version of this was.
+///
+/// A budget cannot answer the question. The bar wraps, so what fits is not
+/// `width * rows`: a hint that overruns its row moves to the next one and leaves
+/// the tail of the row it came from empty. Counting cells said a set fitted, the
+/// drawing then wrapped it, and the last row ran into the destination's room and
+/// pushed *quit* off a 44-column terminal. So this asks the same question the
+/// drawing asks, with the same wrap, and the two cannot disagree.
+fn surviving(shown: &[&crate::ui::Hint], width: usize, rows: usize, output_cost: usize) -> Vec<bool> {
+    let mut kept = vec![true; shown.len()];
+
+    // `Vital` is never dropped, so it is never a candidate. At forty-four columns
+    // the destination alone fills the single row, and something has to give: it is
+    // the destination, which shortens and then goes, because "I cannot get out" and
+    // "I cannot write the file" are worse than not being told where the file goes.
+    // The old code said this of quit alone, through a flag; it is a rank now, and
+    // mux joins it.
+    let mut expendable: Vec<usize> = (0..shown.len())
+        .filter(|at| shown[*at].action.map_or(crate::app::Rank::Working, crate::app::Action::rank) != crate::app::Rank::Vital)
+        .collect();
+
+    // Worst rank first, and within a rank the one furthest along the bar -- so an
+    // earlier hint of equal standing outlives a later one, and the contents do not
+    // change when an unrelated binding moves.
+    expendable.sort_by_key(|at| {
+        let rank = shown[*at].action.map_or(crate::app::Rank::Working, crate::app::Action::rank);
+        (std::cmp::Reverse(rank), std::cmp::Reverse(*at))
+    });
+
+    for at in expendable {
+        if fits(shown, &kept, width, rows, output_cost) {
+            break;
+        }
+
+        kept[at] = false;
+    }
+
+    kept
+}
+
+/// Whether the kept hints lay out inside the rows, leaving the destination its
+/// room on the last one.
+///
+/// The same walk `render` does, and it has to stay the same: this decides what is
+/// drawn, and a second, disagreeing notion of "fits" would show a bar that is
+/// missing a hint there was room for -- or worse, keep one there was not.
+fn fits(shown: &[&crate::ui::Hint], kept: &[bool], width: usize, rows: usize, output_cost: usize) -> bool {
+    let mut used = 1usize;
+    let mut row = 0usize;
+
+    for hint in shown.iter().enumerate().filter(|(at, _)| kept[*at]).map(|(_, hint)| hint) {
+        let cost = cost_of(hint);
+
+        if used + cost > width {
+            // Out of rows and out of room on this one.
+            if row + 1 >= rows {
+                return false;
+            }
+
+            row += 1;
+            used = 1;
+        }
+
+        used += cost;
+    }
+
+    // The destination shares the last row. If the hints stopped before it, that row
+    // is the output's alone and there is nothing to share with.
+    (row + 1 < rows) || (used + output_cost <= width)
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot> {
@@ -167,16 +246,21 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     let shown: Vec<&crate::ui::Hint> =
         all.iter().enumerate().filter(|(at, _)| Some(*at) != travelling).map(|(_, hint)| *hint).collect();
 
-    // Room kept for the hint that must survive, found rather than assumed to be
-    // last. It was `shown.last()`, which was quit only because the keymap
-    // happened to end with it -- putting the global keys first silently stopped
-    // reserving anything, and quit fell off a narrow terminal.
-    let quit_cost = shown.iter().find(|hint| hint.essential).map(|hint| cost_of(hint)).unwrap_or(0);
-
     // Asked for with the path's room rather than after it, so the hints yield to
     // the pair instead of to the path alone and then finding the hint has nowhere
     // to go.
     let output_cost = output_cost + beside_the_path.map(cost_beside_the_path).unwrap_or(0);
+
+    // Which hints survive is decided *before* any of them is placed, and by rank
+    // rather than by position -- then they are drawn in display order, skipping the
+    // ones that did not make it.
+    //
+    // Two questions, and they used to be one. The loop below dropped whatever it
+    // reached once the budget ran out, so a hint's place in `keys.rs` decided
+    // whether a reader could see it: adding `v view` pushed `e encode` off a
+    // hundred-column bar, and reserving room for quit by hand (`quit_cost`, gone
+    // now) was the one patch over that. Rank says it once, for every hint.
+    let kept = surviving(&shown, width, for_hints, output_cost);
 
     // Where each hint ended up, recorded as it is placed. The bar decides what
     // wraps and what is dropped while it draws, so this is the only moment those
@@ -185,25 +269,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     // where the first one does something interesting.
     let mut spots: Vec<crate::ui::Spot> = Vec::new();
 
-    for entry in shown.iter() {
+    for (at, entry) in shown.iter().enumerate() {
+        if !kept[at] {
+            continue;
+        }
+
         let (hint, label, available) = (&entry.key, entry.label, entry.available);
         let cost = cost_of(entry);
 
         if used + cost > width && lines.len() + 1 < for_hints {
             lines.push(Line::from(std::mem::replace(&mut row, vec![Span::raw(" ")])));
             used = 1;
-        }
-
-        // Asked after the wrap, not before it. Before, a hint that started the
-        // last row was tested against the row it was leaving, so the first hint
-        // of the last row was let in without answering to the reservation -- and
-        // it is exactly the hint that then takes the output's room.
-        let last_row = lines.len() + 1 >= for_hints;
-
-        // Out of rows: drop what does not fit rather than truncating a hint
-        // mid-word, and keep the room quit and the output were promised.
-        if !entry.essential && last_row && used + cost + quit_cost + output_cost > width {
-            continue;
         }
 
         // The mux key is first and otherwise looks like every other one. Colouring
@@ -626,8 +702,8 @@ mod tests {
         // The rest of this file measures in cells -- the path, the estimate, the
         // progress bar -- and one place counting characters instead is the shape
         // of every width bug this program has had.
-        let wide = Hint { key: "x", label: "日本語音声", available: true, scope: Scope::Global, essential: false, action: None };
-        let plain = Hint { key: "x", label: "abcde", available: true, scope: Scope::Global, essential: false, action: None };
+        let wide = Hint { key: "x", label: "日本語音声", available: true, scope: Scope::Global, action: None };
+        let plain = Hint { key: "x", label: "abcde", available: true, scope: Scope::Global, action: None };
 
         assert_eq!(cost_of(&plain), 9, "an ASCII hint is its characters plus the spacing");
         assert_eq!(cost_of(&wide), 14, "five wide characters are ten cells, not five");
@@ -741,7 +817,7 @@ mod tests {
     }
 
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
-        Hint { key, label: "does", available, scope, essential: key == "q", action: None }
+        Hint { key, label: "does", available, scope, action: None }
     }
 
     #[test]
@@ -813,6 +889,74 @@ mod tests {
 
         assert!(bar.contains("d output"), "the key lost its hint entirely:\n{bar}");
         assert!(!bar.contains('→'), "this fixture is supposed to have no destination:\n{bar}");
+    }
+
+    #[test]
+    fn rank_decides_what_survives_rather_than_position() {
+        use crate::app::{Action, Direction};
+
+        // The defect this replaces: the bar dropped whatever it reached once the
+        // room ran out, so a hint's place in `keys.rs` decided whether a reader
+        // could see it. Adding `v view` pushed `e encode` off a hundred-column bar
+        // -- not because view matters more than encode, but because `v` sits
+        // earlier in the file.
+        //
+        // Built from actions with known ranks rather than from the keymap, so what
+        // is asserted is the rule and not today's bindings.
+        let ranked = |key: &'static str, action: Action| Hint {
+            key,
+            label: "does",
+            available: true,
+            scope: Scope::Global,
+            action: Some(action),
+        };
+
+        // Two ranks that are both droppable, and the lower one first. `Vital` is
+        // no use here: it is protected separately, so a test that only compared it
+        // with navigation would pass whether rank was consulted or not -- the first
+        // version of this did, and sabotaging the rank out of the sort left it
+        // green.
+        let hints = [ranked("arrows", Action::MoveCursor(Direction::Up)), ranked("u", Action::Undo)];
+        let shown: Vec<&Hint> = hints.iter().collect();
+
+        // Room for one of the two. Undo is `Standing` and comes second; the arrows
+        // are `Spellable` and come first. Rank keeps undo; position would have kept
+        // the arrows.
+        assert_eq!(surviving(&shown, 20, 1, 0), vec![false, true], "position decided instead of rank");
+
+        // And with room for both, neither goes -- or the assertion above would also
+        // hold for a bar that never keeps more than one hint.
+        assert_eq!(surviving(&shown, 200, 1, 0), vec![true, true], "a wide bar dropped something");
+
+        // Within one rank, position does decide, and that is a statement rather
+        // than an accident: equal rank means the bar has been told they matter
+        // equally, so the earlier one survives and the contents do not shuffle when
+        // an unrelated binding moves.
+        let equals = [ranked("arrows", Action::MoveCursor(Direction::Up)), ranked("tab", Action::CyclePane(Direction::Down))];
+        let equals: Vec<&Hint> = equals.iter().collect();
+
+        assert_eq!(surviving(&equals, 20, 1, 0), vec![true, false], "the earlier of two equals did not survive");
+    }
+
+    #[test]
+    fn what_the_bar_gives_up_last_is_the_way_out_and_the_way_to_mux() {
+        use crate::app::Action;
+
+        // Both are `Rank::Vital` and neither is ever dropped: "I cannot get out"
+        // and "I cannot write the file" are the two things the bar must not fail to
+        // say. What yields instead is the destination, which shortens and then
+        // goes -- being told where the file lands matters less than being able to
+        // produce it or leave.
+        let hints = [
+            Hint { key: "m", label: "mux", available: true, scope: Scope::Global, action: Some(Action::Mux) },
+            Hint { key: "q", label: "quit", available: true, scope: Scope::Global, action: Some(Action::Quit) },
+        ];
+        let shown: Vec<&Hint> = hints.iter().collect();
+
+        // One row, and a destination asking for more than the whole of it.
+        let kept = surviving(&shown, 44, 1, 60);
+
+        assert_eq!(kept, vec![true, true], "the bar gave up the way out to make room for a path");
     }
 
     #[test]
