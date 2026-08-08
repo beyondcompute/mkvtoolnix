@@ -51,7 +51,7 @@ std::vector<TrackProperty> const &properties() {
     { Q("delay"),            Q("Delay"),             PropKind::String,   timingTypes,    false, {},
       Q("milliseconds, may be negative or fractional (e.g. -200)") },
     { Q("stretchBy"),        Q("Stretch by"),        PropKind::String,   timingTypes,    false, {},
-      Q("a factor, or o/p to fix a linear drift (e.g. 1.0303 or 25/24)") },
+      Q("a factor or a ratio (e.g. 1.0303 or 25/24)") },
     { Q("defaultDuration"),  Q("Default duration"),  PropKind::String,   videoOnly,      true,  {},
       Q("a number with a unit: s, ms, us, ns, fps, p or i (e.g. 25p)") },
   };

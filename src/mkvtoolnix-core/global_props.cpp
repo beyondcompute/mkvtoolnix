@@ -48,7 +48,7 @@ std::vector<GlobalProperty> const &properties() {
     { Q("chapter-delay"),         Q("Chapter delay"),         Q("chapters"),  GlobalKind::String,   {},
       Q("milliseconds, may be negative or fractional (e.g. -200)") },
     { Q("chapter-stretch-by"),    Q("Chapter stretch by"),    Q("chapters"),  GlobalKind::String,   {},
-      Q("a factor, or o/p to fix a linear drift (e.g. 1.0303 or 25/24)") },
+      Q("a factor or a ratio (e.g. 1.0303 or 25/24)") },
     { Q("chapter-title-number"),  Q("DVD title number"),      Q("chapters"),  GlobalKind::Unsigned, {} },
     { Q("chapter-cue-name-format"), Q("Cue name format"),     Q("chapters"),  GlobalKind::String,   {} },
     { Q("chapter-generation-mode"), Q("Generate chapters"),   Q("chapters"),  GlobalKind::Enum,     chapterGenerationModes },

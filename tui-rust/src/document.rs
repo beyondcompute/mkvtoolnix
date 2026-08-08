@@ -133,23 +133,23 @@ pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
     out.push_str(&format!("{COMMENT} Lines starting with {COMMENT} are ignored.\n"));
     out.push_str(&format!("{COMMENT} Delete a line to leave that property as it is.\n"));
 
-    // A path is not offered, and the file says so rather than quietly leaving it
-    // out. Every other line here is a *value*, which a text editor is good at; a
-    // path is a reference to a file that has to exist, with nothing to complete
-    // against in a buffer and no complaint until mux time -- the core stores free
-    // text as typed, so a mistyped tags file reaches mkvmerge and fails there.
+    // A path is not offered. Every other line here is a *value*, which a text
+    // editor is good at; a path is a reference to a file that has to exist, with
+    // nothing to complete against in a buffer and no complaint until mux time --
+    // the core stores free text as typed, so a mistyped tags file reaches mkvmerge
+    // and fails there.
+    //
+    // Left out silently, and that was a decision taken twice. The file did say
+    // "Not here: Tags file", on the reasoning that a document claiming to hold
+    // every property should name the gap -- but these files are already dense with
+    // comments, three headers and one per property, and a line about something
+    // absent is the least useful of them. Reading back still refuses a path line
+    // with the reason, which is where somebody who wants one finds out.
     //
     // Which properties those are comes from the core's own table (`kind: "path"`),
     // not from a list of keys here. Today it is a track's tags file; the global
     // schema has two more.
-    let paths: Vec<&Property> =
-        schema.iter().filter(|property| property.applies_to(&track.kind) && property.is_a_path()).collect();
-
-    if !paths.is_empty() {
-        let named: Vec<&str> = paths.iter().map(|property| property.label.as_str()).collect();
-        out.push_str(&format!("{COMMENT} Not here: {}. A path wants a file chooser.\n", named.join(", ")));
-    }
-
+    //
     // Only what applies to this kind of row. A file offering `defaultDuration`
     // on an audio track is a file whose lines the core would decline one by one,
     // and reading the refusals afterwards is a poor substitute for not asking.
@@ -622,10 +622,6 @@ mod tests {
 
         assert!(!written.contains("\ntags:"), "the tags path was offered as a line:\n{written}");
         assert!(written.contains("name:"), "the fixture writes nothing at all, so this proves nothing");
-
-        // Said, not silently dropped. A document claiming to hold every property
-        // and quietly holding one fewer is worse than one that names the gap.
-        assert!(written.contains("Not here: Tags file"), "nothing says why it is missing:\n{written}");
 
         // And refused on the way back, because it was not offered. Ignoring it
         // would be the worse half of both answers -- the line looks accepted and

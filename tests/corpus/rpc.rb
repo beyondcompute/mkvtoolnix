@@ -551,7 +551,7 @@ scenario "the track schema describes what applies where" do |c|
   # "text" over a field that wants `-200` or `25/24` has spent a line teaching
   # nothing. The words come from doc/man/mkvmerge.xml, so they cannot drift from the
   # option that has to accept them.
-  [ [ "delay", "millisecond" ], [ "stretchBy", "drift" ], [ "defaultDuration", "unit" ],
+  [ [ "delay", "millisecond" ], [ "stretchBy", "ratio" ], [ "defaultDuration", "unit" ],
     [ "characterSet", "character set" ] ].each do |key, said|
     expect(by_key[key]["hint"].to_s.include?(said),
            "#{key} should describe its syntax, got #{by_key[key]['hint'].inspect}")
@@ -570,7 +570,7 @@ scenario "the track schema describes what applies where" do |c|
   # The chapter timing globals take the same --chapter-sync syntax as a track's
   # delay and stretch, so they carry the same wording.
   expect(globals["chapter-delay"]["hint"].to_s.include?("millisecond"), "chapter delay should describe its syntax")
-  expect(globals["chapter-stretch-by"]["hint"].to_s.include?("drift"), "chapter stretch should describe its syntax")
+  expect(globals["chapter-stretch-by"]["hint"].to_s.include?("ratio"), "chapter stretch should describe its syntax")
 end
 
 scenario "setTrack reports what it applied, not what was asked" do |c, tmp_dir|

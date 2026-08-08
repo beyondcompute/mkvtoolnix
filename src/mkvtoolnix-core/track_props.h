@@ -72,9 +72,12 @@ struct TrackProperty {
   /// a delay, a stretch factor and a default duration each have a syntax mkvmerge
   /// defines and nothing else does, and "text" is not a description of any of them.
   ///
-  /// Here rather than in a front-end because the syntax is mkvmerge's. Every word
-  /// of these is from doc/man/mkvmerge.xml, cited at each one, so the guidance a
-  /// front-end prints cannot drift from what the option accepts.
+  /// Here rather than in a front-end because the syntax is mkvmerge's. Taken from
+  /// doc/man/mkvmerge.xml so the guidance cannot drift from what the option accepts
+  /// -- but in the reader's words, not the option's. `--sync` calls the stretch
+  /// `o/p`, and the first version of these hints said so: two letters that mean
+  /// nothing to anyone who has not read the man page, in the one place meant to save
+  /// them reading it.
   QString    hint;
 
   bool appliesToType(Merge::TrackType type) const { return appliesTo.contains(type); }
