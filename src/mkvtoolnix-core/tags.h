@@ -27,17 +27,16 @@
    KaxTrackUID. Identification reports both, so the mapping is a lookup among the
    file's own tracks rather than a second read of the file.
 
-   ## Read-only, like an attachment
+   ## Written to be edited
 
-   Nothing reads this copy back. It is the one-way half of the handover -- see
-   `attachments.h`, which says the same thing at more length -- so it is written 0444
-   and someone who edits it in the viewer is told by the viewer rather than losing
-   the work silently.
+   There were two of these for a while: one read-only, for looking at a row through
+   whatever the desktop opens XML with, and one writable for editing. The first is
+   gone. Once a row can be *edited* in a terminal editor, a second key that only
+   shows it is a second key for strictly less -- and the read-only argument
+   ("nothing reads this copy back") stopped being true the moment something did.
 
-   Whether tags should be *editable* is undecided and this does not decide it. XML is
-   miserable to hand-edit and there is no simple format to fall back on, unlike
-   chapters; being able to look at what a file holds is what tells anybody whether
-   that is worth solving. See the tags entry in tui-rust/todo.txt.
+   So this writes a plain file, and what uses it afterwards is `--global-tags` or a
+   track's `tags` property, both of which are paths mkvmerge reads.
 */
 
 #pragma once
@@ -64,6 +63,7 @@ struct Tagged {
 /// `trackUid` is the track the row is about; nothing means the file's own tags, the
 /// ones no track claims. `leaf` names the file without its extension, so a front-end
 /// chooses something recognisable and this chooses nothing.
+
 ///
 /// Answers nothing and sets `error` when the file cannot be read or holds no tags
 /// for that row. "None" is an error here and not an empty document, unlike

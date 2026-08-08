@@ -435,31 +435,6 @@ fn hand_to_the_desktop(
 
     let into = mtx_tui::paths::viewing();
 
-    // Which call depends on what the row is, because what is being written differs:
-    // an attachment is bytes the core copies out, a tags row is XML it has to build.
-    // The core refuses the wrong one by name, so this cannot ask for the impossible
-    // without being told -- but asking correctly is better than being corrected.
-    let tags = application
-        .state
-        .tracks
-        .iter()
-        .find(|candidate| candidate.id == track)
-        .is_some_and(crate::model::Track::is_tags_row);
-
-    if tags {
-        application.message = Some(match mtx_tui::session::view_tags(client, track, &into) {
-            Ok(tagged) => match mtx_tui::viewer::show(std::path::Path::new(&tagged.path)) {
-                // Named, because "opened" alone over a tags row would not say that
-                // what opened is XML rather than the tags themselves.
-                Ok(()) => "opened the tags as XML".to_owned(),
-                Err(error) => error,
-            },
-            Err(error) => error,
-        });
-
-        return None;
-    }
-
     application.message = Some(match mtx_tui::session::view(client, track, &into) {
         // What it turned out to be, not what the file called it: the name and the
         // type in the container are the two things about an attachment that cannot
@@ -499,6 +474,67 @@ fn externalise<B: ratatui::backend::Backend>(
 
             let saved = through_editor(terminal, scratch, "track", &text, application)?;
             document::read_row(&saved, &schema, &track)
+        }
+
+        // Tags, which is the chapters case again with one difference: the core
+        // writes the file, because the document is XML and there is nothing this
+        // side could usefully build it from. So the round trip is the file's own
+        // text rather than something rendered from a structured answer.
+        //
+        // No parsing on the way back either. mkvmerge reads the XML and complains
+        // about it far better than a second parser here would, and a front-end that
+        // half-understood the format would be the one thing worse than not
+        // understanding it.
+        Target::Tags(row) => {
+            let written = match mtx_tui::session::edit_tags(client, row.clone(), scratch) {
+                Ok(written) => written.path,
+                Err(error) => {
+                    application.message = Some(error);
+                    return None;
+                }
+            };
+
+            let text = match std::fs::read_to_string(&written) {
+                Ok(text) => text,
+                Err(error) => {
+                    application.message = Some(format!("{written}: {error}"));
+                    return None;
+                }
+            };
+
+            let saved = through_editor(terminal, scratch, "tags", &text, application)?;
+
+            if saved == text {
+                application.message = Some("nothing changed".to_owned());
+                return None;
+            }
+
+            // Kept, not deleted: this path is what mkvmerge is about to be told to
+            // read, so it has to outlive the edit. Named after the row, because a
+            // file has several sets of tags and a session may edit more than one.
+            let path = scratch.join(format!("{row}.tags.xml"));
+            if let Err(error) = std::fs::write(&path, saved) {
+                application.message = Some(format!("{}: {error}", path.display()));
+                return None;
+            }
+
+            // Which call sets it: the file's own tags are a global, a track's are
+            // that track's property -- and the track is not the row, since a tags
+            // row carries the id of the track it is *about*.
+            let on = application
+                .state
+                .tracks
+                .iter()
+                .find(|track| track.id == *row)
+                .filter(|track| track.kind == "tags")
+                .and_then(|track| application.state.tagged_track(track))
+                .map(|track| track.id.clone());
+
+            return Some(Request::UseTags {
+                path: path.to_string_lossy().into_owned(),
+                instead_of: row.clone(),
+                on,
+            });
         }
 
         // The one target whose text has to be asked for, and the one whose result

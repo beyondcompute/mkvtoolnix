@@ -25,6 +25,12 @@ pub enum Target {
     Chapters(String),
     /// One property, down every row that can carry it. Its `merge.setTrack` key.
     Column(String),
+    /// The tags of one row, as XML, by the row's id.
+    ///
+    /// The row rather than the file, unlike `Chapters`: a file has one set of
+    /// chapters and several sets of tags -- its own, and one per track -- and the
+    /// table has a row for each. Which row is the whole question.
+    Tags(String),
 }
 
 #[must_use]
@@ -150,6 +156,27 @@ pub enum Request {
         /// The chapters row this replaces.
         instead_of: String,
     },
+    /// Tags, edited and written to a file, to be used instead of the ones inside a
+    /// source file.
+    ///
+    /// One request rather than two for the reason `UseChapters` is one: tags compose
+    /// the same way. A source's tags are copied while its row is ticked and the
+    /// edited file adds more, so setting the one without unticking the other puts
+    /// both sets in the output.
+    UseTags {
+        path: String,
+        /// The tags row this replaces, which is the row that stops being copied.
+        instead_of: String,
+        /// The stream whose `tags` property to set, or nothing for the file's own
+        /// tags -- which are a global.
+        ///
+        /// Two calls behind one word, and the front-end picks because the row says
+        /// which it is: a `global-tags` row is `globalTags`, and a `tags` row is the
+        /// `tags` of the track it describes. That track is not the row -- a tags row
+        /// carries the track id it is *about* -- which is what `State::tagged_track`
+        /// is for.
+        on: Option<String>,
+    },
     /// A saved configuration, which replaces the one open rather than joining
     /// it. Confirmed before it is sent, because it discards work and the undo
     /// stack cannot take it back -- the records name objects that stop existing.
@@ -245,6 +272,7 @@ impl Request {
             Self::Externalise(_)
             | Self::View { .. }
             | Self::SetMany { .. }
+            | Self::UseTags { .. }
             | Self::UseChapters { .. }
             | Self::Detach { .. }
             | Self::Reappend { .. }

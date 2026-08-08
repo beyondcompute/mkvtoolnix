@@ -355,6 +355,32 @@ pub fn apply(
             })
         }
 
+        // The same shape as `UseChapters`, and for the same reason: a source's tags
+        // are copied while its row is ticked, and the edited file adds more, so the
+        // pair must not come apart. `continues` folds them into one press of `u`.
+        //
+        // Which call sets the path depends on the row, and the row is what the
+        // front-end knows: the file's own tags are the `globalTags` global, a
+        // track's are that track's `tags` property -- both of them paths, which is
+        // why setting one is all that is sent rather than the XML.
+        Request::UseTags { path, instead_of, on } => {
+            let set = match on {
+                None => client.ask(wire::SetGlobal { key: "globalTags".to_owned(), value: path }).map(|_| ()),
+                Some(track) => {
+                    let mut props = serde_json::Map::new();
+                    props.insert("tags".to_owned(), serde_json::Value::String(path));
+
+                    client.ask(wire::SetTrack { tracks: vec![track], props }).map(|_| ())
+                }
+            };
+
+            set.and_then(|()| {
+                note = Some("tags replaced — the file's own are no longer copied".to_owned());
+
+                client.ask(wire::SetCopyContinuing { track: instead_of, copy: false, continues: true }).map(|_| None)
+            })
+        }
+
         Request::Undo => client.ask(wire::Undo {}).map(|_| None),
         Request::Redo => client.ask(wire::Redo {}).map(|_| None),
 
@@ -435,16 +461,15 @@ pub fn view(client: &mut Client, track: String, into: &std::path::Path) -> Resul
     client.ask(wire::ViewAttachment { track, into }).map_err(|error| error.to_string())
 }
 
-/// Writes one tags row out as XML to be looked at, and says where it went.
+/// The same XML, writable, to be edited and handed back.
 ///
-/// The other half of the same key. A tags row reports a count and what is in it is
-/// only in the file -- and it is XML, which is why this is a view and not an edit:
-/// nothing reads the file back, and whether tags should be *editable* is still
-/// undecided. Looking at one is how that gets decided.
-pub fn view_tags(client: &mut Client, track: String, into: &std::path::Path) -> Result<wire::Tagged, String> {
-    let into = into.to_str().ok_or_else(|| "the viewing directory is not valid UTF-8".to_owned())?;
+/// `view_tags`'s twin, and the difference is only what the file is for: that one is
+/// read-only because nothing reads it back, and this one is about to be changed and
+/// given to mkvmerge as `--global-tags` or a track's `tags`.
+pub fn edit_tags(client: &mut Client, track: String, into: &std::path::Path) -> Result<wire::Tagged, String> {
+    let into = into.to_str().ok_or_else(|| "the editing directory is not valid UTF-8".to_owned())?;
 
-    client.ask(wire::ViewTags { track, into }).map_err(|error| error.to_string())
+    client.ask(wire::EditTags { track, into }).map_err(|error| error.to_string())
 }
 
 /// What the core says still matches. `None` when it could not be asked, which

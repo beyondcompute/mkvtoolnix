@@ -678,6 +678,114 @@ fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
 }
 
 #[test]
+fn edited_tags_replace_a_row_rather_than_joining_it() {
+    use mtx_tui::app::App;
+    use mtx_tui::command::Request;
+
+    with_core!(client, scratch, {
+        // The tags half of the same round trip, and the same composition hazard:
+        // a source's tags are copied while its row is ticked, and `--global-tags`
+        // adds more. The application's own `UseTags` is what must not come apart.
+        let wav = generate_inputs(scratch, &["Silence.wav"]);
+        let authored = scratch.join("authored.xml");
+        std::fs::write(
+            &authored,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Tags><Tag><Targets/>\
+             <Simple><Name>TITLE</Name><String>The Original</String></Simple></Tag></Tags>\n",
+        )
+        .expect("a fixture");
+
+        let source = scratch.join("Tagged.mkv");
+        let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("src/mkvmerge");
+        assert!(
+            std::process::Command::new(mkvmerge)
+                .args(["-q", "-o"])
+                .arg(&source)
+                .arg("--global-tags")
+                .arg(&authored)
+                .arg(&wav[0])
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false),
+            "the fixture did not mux"
+        );
+
+        let state: State = serde_json::from_value(
+            client.call("merge.addFiles", json!({ "paths": [ source.to_string_lossy() ] })).expect("adding"),
+        )
+        .expect("the state should deserialise");
+
+        let mut app = App::new(state);
+        let mut encoder = None;
+        let mut reordering = false;
+
+        let row = app
+            .state
+            .tracks
+            .iter()
+            .find(|track| track.kind == "global-tags")
+            .expect("a global tags row")
+            .clone();
+
+        // The core writes the XML, because there is nothing this side could build it
+        // from -- which is the difference from chapters, where the front-end renders
+        // a structured answer.
+        let written = mtx_tui::session::edit_tags(&mut client, row.id.clone(), scratch).expect("editTags");
+        let text = std::fs::read_to_string(&written.path).expect("the XML should read");
+
+        assert!(text.contains("The Original"), "the row's own tag did not come out:\n{text}");
+
+        // What the editor would have done.
+        let path = scratch.join("edited.xml");
+        std::fs::write(&path, text.replace("The Original", "The Edited One")).expect("the edit should write");
+
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::UseTags {
+                path: path.to_string_lossy().into_owned(),
+                instead_of: row.id.clone(),
+                // The file's own tags are a global; a track's would name the stream.
+                on: None,
+            },
+            &mut reordering,
+        );
+
+        let options: Vec<String> = serde_json::from_value(
+            client.call("merge.buildOptions", json!({})).expect("buildOptions")["options"].clone(),
+        )
+        .expect("the options should deserialise");
+
+        assert!(
+            options.iter().any(|option| option == "--no-global-tags"),
+            "the file's own tags are still copied: {options:?}"
+        );
+        assert!(
+            options.windows(2).any(|pair| pair[0] == "--global-tags" && pair[1] == path.to_string_lossy()),
+            "the edited tags were not handed over: {options:?}"
+        );
+
+        // And the row says so, so the table is not claiming otherwise.
+        let after = app.state.tracks.iter().find(|track| track.id == row.id).expect("the row should still be there");
+        assert!(!after.copy, "the tags row still reads as copied");
+
+        // One press of `u` takes back the pair, which is what `continues` is for.
+        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
+
+        let options: Vec<String> = serde_json::from_value(
+            client.call("merge.buildOptions", json!({})).expect("buildOptions")["options"].clone(),
+        )
+        .expect("the options should deserialise");
+
+        assert!(
+            !options.iter().any(|option| (option == "--global-tags") || (option == "--no-global-tags")),
+            "one undo did not take back the pair: {options:?}"
+        );
+    });
+}
+
+#[test]
 fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
     // The whole round trip minus the editor: the core's schema, a real column
     // written out, text changed the way a person would change it, read back, and

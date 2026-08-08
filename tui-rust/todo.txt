@@ -664,24 +664,21 @@ ELSEWHERE
     punctuation that appears in a name like "Greek (ancient, -1453)".
 
 
-[ ] Tags editing, now that the XML can be looked at.
+[x] Tags editing. Built: `x` on a tags row, the row's XML, handed back as
+    `--global-tags` or the track's `tags`. Raw XML, deliberately -- it turned out
+    legible enough to be worth having before anything cleverer.
 
-    `v` on a tags row writes that row's tags out and hands them to the desktop --
-    per row, filtered, read-only. What it shows is the argument for and against
-    editing them, and the against is stronger than "XML is unpleasant":
+    [ ] What is left is the flattening. A track's tags row is not one thing: on a
+        file mkvmerge produced it holds the tag somebody authored *and* the
+        statistics tags mkvmerge writes itself -- BPS, DURATION, NUMBER_OF_FRAMES,
+        _STATISTICS_WRITING_APP -- eight of the ten Simples in a typical row being
+        bookkeeping mkvmerge recomputes anyway. So most of the document should not
+        be edited, which is a better argument for a friendlier shape than "XML is
+        unpleasant" ever was.
 
-    A track's tags row is not one thing. On a file mkvmerge produced, the row holds
-    the tag somebody authored *and* the statistics tags mkvmerge writes itself --
-    BPS, DURATION, NUMBER_OF_FRAMES, NUMBER_OF_BYTES, _STATISTICS_WRITING_APP and
-    the rest. Eight of the ten Simples in a typical row are bookkeeping that
-    mkvmerge will recompute anyway, so an editor over that document is mostly a
-    form for editing values nobody should touch.
-
-    Which suggests the shape, if it is built: not "edit this XML" but "edit the
-    tags that are not statistics". `mtx::tags::remove_track_statistics` already
-    exists and does exactly that split, and it is what --disable-track-statistics-
-    tags is built on. Worth deciding before writing a line of editor.
-
-    Still unresolved either way: `--global-tags` and `--tags` read XML and nothing
-    else, so writing back means writing XML, and there is no simple format to fall
-    back on the way chapters have one.
+        `mtx::tags::remove_track_statistics` already does that split and is what
+        --disable-track-statistics-tags is built on. A flattened form would be
+        name/value lines for the tags that are *not* statistics, with the rest
+        carried through untouched -- the same shape chapters took, and the same
+        hazard: what a flat form cannot hold (nesting, per-language names, targets
+        other than the track) has to be said rather than dropped.

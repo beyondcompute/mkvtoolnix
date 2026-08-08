@@ -544,8 +544,23 @@ and thirty subtitle tracks; below that, space is already one press per row.
 a list precisely so that the core does the per-track type filtering, so this is a
 front-end change only.
 
-**`v` hands an attachment to the desktop**, which is the third handover and the
-only one-way one. `x` and `ctrl+x` open a text editor and read the result back;
+**`x` on a tags row edits them as XML.** The core writes that row's tags out --
+filtered to the row, since `mkvextract` puts every tag in one document -- and what
+comes back is handed over as `--global-tags`, or as that track's `tags` property.
+Nothing here parses it: mkvmerge reads that XML and complains about it better than a
+second parser would.
+
+The XML is not lovely, and a cleverer flattening would be nicer than editing it
+raw. It is legible enough to be worth having now, and the one thing to know before
+editing a *track's* tags is that most of what you see is not yours: mkvmerge writes
+statistics tags -- BPS, DURATION, NUMBER_OF_FRAMES -- into the same row, and
+recomputes them anyway.
+
+Tags compose the way chapters do, which is the part that has to be right. A source's
+tags are copied while its row is ticked and the edited file adds more, so editing one
+sets the path *and* unticks the row, folded with `continues` into one press of `u`.
+
+**`v` hands an attachment to the desktop**, which is the one-way handover. `x` and `ctrl+x` open a text editor and read the result back;
 this writes the attachment out and calls `open` / `xdg-open` / `start`, and nothing
 comes back — which is why the file the core writes is read-only. Someone who marks
 up an attached PDF and saves it would otherwise lose the work into a temporary file,

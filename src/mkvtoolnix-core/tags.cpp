@@ -111,8 +111,8 @@ writeTagsXml(QString const &fileName,
 
     auto path = QDir{into}.filePath(leaf + Q(".xml"));
 
-    // Removed first, because what is written is read-only: looking at the same row
-    // twice would otherwise fail to open it the second time.
+    // Removed first, so editing the same row twice starts from the file rather than
+    // from whatever was left in the buffer last time.
     QFile::remove(path);
 
     {
@@ -121,8 +121,6 @@ writeTagsXml(QString const &fileName,
       auto out = mm_write_buffer_io_c::open(to_utf8(path), 128 * 1024);
       mtx::xml::ebml_tags_converter_c::write_xml(*tags, *out);
     }
-
-    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
 
     return Tagged{path};
 

@@ -1178,18 +1178,18 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.viewTags")) {
+  if (method == Q("merge.editTags")) {
     // A tags row reports a count, so seeing what is in it means reading the file --
     // the same shape as merge.chaptersOf and merge.viewAttachment. What comes back
     // is a path a front-end can hand to a viewer, written read-only because nothing
     // reads it back.
     auto id = params[Q("track")].toString();
     if (id.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.viewTags needs a track"));
+      return DispatchResult::error(RpcError::InvalidParams, Q("%1 needs a track").arg(method));
 
     auto into = params[Q("into")].toString();
     if (into.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.viewTags needs a directory to write into"));
+      return DispatchResult::error(RpcError::InvalidParams, Q("%1 needs a directory to write into").arg(method));
 
     auto row = m_session.track(id);
     if (!row)

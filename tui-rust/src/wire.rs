@@ -323,10 +323,13 @@ pub struct ViewAttachment<'a> {
     pub into: &'a str,
 }
 
-/// The other read that opens a file: a tags row reports a count, and what is in it
-/// is only in the file.
+/// One tags row's XML, written to be edited and handed back.
+///
+/// A tags row reports a count, because a count is all muxing needs; what the tags
+/// say is only in the file. What comes back from the editor is given to mkvmerge as
+/// `--global-tags` or as a track's `tags`, both of which are paths.
 #[derive(Serialize)]
-pub struct ViewTags<'a> {
+pub struct EditTags<'a> {
     pub track: String,
     pub into: &'a str,
 }
@@ -633,7 +636,7 @@ methods! {
     TrackSchema     => "merge.trackSchema",  Schema;
     ChaptersOf      => "merge.chaptersOf",   Chapters;
     ViewAttachment<'_> => "merge.viewAttachment", Viewable;
-    ViewTags<'_>    => "merge.viewTags",     Tagged;
+    EditTags<'_>    => "merge.editTags",     Tagged;
 
     // Answered with something this front-end does not read. `setCopy` reports the
     // *effective* value, which it then re-reads the state for anyway -- and note

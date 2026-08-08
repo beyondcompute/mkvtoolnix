@@ -2319,7 +2319,7 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   expect(global && track, "the fixture should have both kinds of tags row")
 
   # The file's own tags: the ones no track claims.
-  written = c.result("merge.viewTags", "track" => global["id"], "into" => into)
+  written = c.result("merge.editTags", "track" => global["id"], "into" => into)
   xml     = File.read(written["path"])
 
   expect(xml.include?("A Whole Episode"), "the global row lost its own tag:\n#{xml}")
@@ -2328,7 +2328,7 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
 
   # And the track's, which is the half that needs the UID lookup: the row is named
   # by a track id, and a tag targets that track's KaxTrackUID.
-  written = c.result("merge.viewTags", "track" => track["id"], "into" => into)
+  written = c.result("merge.editTags", "track" => track["id"], "into" => into)
   xml     = File.read(written["path"])
 
   expect(xml.include?("Only This Track"), "the track row lost its own tag:\n#{xml}")
@@ -2338,10 +2338,10 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   expect(Dir.glob(File.join(into, "*.xml")).size == 2,
          "expected one file per row, got #{Dir.glob(File.join(into, '*.xml')).inspect}")
 
-  # Read-only, like a viewed attachment and for the same reason: nothing reads it
-  # back, so someone who edits it is told by the viewer rather than losing the work.
-  expect((File.stat(written["path"]).mode & 0o777) == 0o444,
-         "not read-only: #{(File.stat(written['path']).mode & 0o777).to_s(8)}")
+  # Writable, because the whole point is that it is edited and handed back. It was
+  # written read-only while there was a separate viewing call; that call is gone.
+  expect((File.stat(written["path"]).mode & 0o200) != 0,
+         "the file to edit is read-only: #{(File.stat(written['path']).mode & 0o777).to_s(8)}")
 
   # And it parses as the tags XML mkvmerge itself reads, which is what makes it worth
   # looking at: a document that could not go back in is a screenshot.
@@ -2351,8 +2351,83 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
 
   # A row that is not tags is refused by name rather than by failure.
   stream = state["tracks"].find { |t| t["type"] == "audio" }
-  wrong  = c.call("merge.viewTags", "track" => stream["id"], "into" => into)["error"]
+  wrong  = c.call("merge.editTags", "track" => stream["id"], "into" => into)["error"]
   expect(wrong["message"].include?("not a tags row"), "unexpected error: #{wrong['message']}")
+end
+
+scenario "edited tags replace the file's own rather than joining them" do |c, tmp_dir|
+  # The composition that has to be right, and the one chapters got wrong first: a
+  # source's tags are copied while its row is ticked, and `--global-tags` adds more.
+  # Setting the edited file without unticking the row puts both sets in the output.
+  mkvmerge = File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge")
+
+  authored = File.join(tmp_dir, "authored.xml")
+  File.write(authored, <<~XML)
+    <?xml version="1.0" encoding="UTF-8"?>
+    <Tags><Tag><Targets/>
+      <Simple><Name>TITLE</Name><String>The Original</String></Simple>
+    </Tag></Tags>
+  XML
+
+  wav = File.join(tmp_dir, "Silence.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 19_200, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 19_200 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 19_200))
+
+  source = File.join(tmp_dir, "Tagged.mkv")
+  system(mkvmerge, "-q", "-o", source, "--global-tags", authored, wav, out: File::NULL, err: File::NULL) ||
+    raise("could not build the fixture")
+
+  state  = c.result("merge.addFiles", "paths" => [ source ])
+  global = state["tracks"].find { |t| t["type"] == "global-tags" }
+  expect(global, "the fixture should have a global tags row")
+
+  # What a front-end hands to $EDITOR: writable, because it is about to change.
+  into    = File.join(tmp_dir, "editing")
+  writing = c.result("merge.editTags", "track" => global["id"], "into" => into)
+
+  expect((File.stat(writing["path"]).mode & 0o200) != 0,
+         "the file to edit is read-only: #{(File.stat(writing['path']).mode & 0o777).to_s(8)}")
+
+  # Edited, as a person would.
+  edited = File.read(writing["path"]).sub("The Original", "The Edited One")
+  File.write(writing["path"], edited)
+
+  # The destination first, deliberately: it is a separate undo step, and setting it
+  # after the pair below would mean the single `merge.undo` at the end took *it* back
+  # instead. Which is what the first version of this scenario did, and the failure
+  # said so -- the options still had both tags flags after undoing.
+  out = File.join(tmp_dir, "Out.mkv")
+  c.result("merge.set", "key" => "destination", "value" => out)
+
+  # And handed back, which is two calls that must not come apart: set the path, and
+  # stop copying the row it came from.
+  c.result("merge.set", "key" => "globalTags", "value" => writing["path"])
+  c.result("merge.setCopy", "track" => global["id"], "copy" => false, "continues" => true)
+
+  # The command line says both halves happened.
+  options = c.result("merge.buildOptions")["options"]
+  expect(options.include?("--global-tags"), "the edited file is not passed: #{options.inspect}")
+  expect(options.include?("--no-global-tags"), "the source's own tags are still copied: #{options.inspect}")
+
+  # Muxed, and read back: the edit is there **once** and the original is gone. This
+  # is the assertion the whole request exists for -- the halves coming apart would
+  # leave both in.
+  c.result("merge.run")
+
+  outcome = nil
+  Timeout.timeout(60) { outcome = c.wait_for_notification("merge.finished")["params"] }
+  expect(outcome["status"] == "ok", "the mux failed: #{outcome.inspect}")
+
+  written = `#{File.join(CORPUS_DIR, "..", "..", "src", "mkvextract")} tags #{out} 2>/dev/null`
+  expect(written.include?("The Edited One"), "the edit did not reach the output:\n#{written}")
+  expect(!written.include?("The Original"), "the file's own tags were copied as well:\n#{written}")
+  expect(written.scan("The Edited One").size == 1, "the edit landed twice:\n#{written}")
+
+  # And it is one thing to take back, because the second call folded into the first.
+  c.result("merge.undo")
+  options = c.result("merge.buildOptions")["options"]
+  expect(!options.include?("--global-tags"), "one undo did not take back the pair: #{options.inspect}")
+  expect(!options.include?("--no-global-tags"), "one undo left the row unticked: #{options.inspect}")
 end
 
 scenario "new discards the open configuration" do |c, tmp_dir|

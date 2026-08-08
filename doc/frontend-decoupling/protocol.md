@@ -98,7 +98,7 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
 | `merge.chaptersOf {file}` | the chapters inside a source file, flattened |
 | `merge.viewAttachment {track, into}` | writes one attachment out; `{path, kind, bytes}` |
-| `merge.viewTags {track, into}` | writes one tags row out as XML; `{path}` |
+| `merge.editTags {track, into}` | writes one tags row out as XML, to be edited and handed back; `{path}` |
 | `merge.removeFiles {files, continues?}` | |
 | `merge.moveFiles {files, direction, continues?}` | |
 | `merge.moveTracks {tracks, direction, continues?}` | one position per call |
@@ -205,7 +205,7 @@ must not be: a directory the front-end deletes on exit. `open` returns as soon a
 the desktop accepts the request, and some handlers keep the path and read it again
 later — Font Book when the font is actually installed, Preview on save.
 
-**`merge.viewTags` is the third read that opens a file**, and the one that filters.
+**`merge.editTags` is the third read that opens a file**, and the one that filters.
 A tags row reports a count because a count is all muxing needs; what the tags *say*
 is only in the file. It writes the XML `mkvextract tags` writes, through the same
 converter, into the directory `into` names.
@@ -222,14 +222,28 @@ The UID is not the row's id. A tags row is identified by the *track id* it belon
 to, and a tag targets that track's `KaxTrackUID`; identification reports both, so
 the core resolves it among the file's own tracks rather than reading the file twice.
 
-Written read-only, for the reason `merge.viewAttachment` is: nothing reads it back.
-Whether tags should be *editable* is undecided — XML is miserable to hand-edit and
-tags have no equivalent of the simple chapter format — and being able to look at
-what a file holds is what tells anybody whether that is worth solving.
+There was a read-only twin of this for an hour, for looking at a row without being
+able to change it. It is gone: once a row can be edited, a call that only shows it is
+strictly less, and the argument for read-only — nothing reads that copy back —
+stopped being true the moment something did.
 
 No count in the reply, deliberately. The row already carries one, and it counts
 `<Simple>` elements where this would have counted `<Tag>`: two numbers for one row,
 both true and disagreeing.
+
+**Writing back needs nothing new.** The edited file is handed over as
+`--global-tags` for the file's own tags, or as a track's `tags` property for one
+track's — both already settable, and both *paths* (`kind: "path"`), so a front-end
+sets the path rather than sending XML back. Nothing here parses the edit: mkvmerge
+reads that XML and complains about it far better than a second parser would, and a
+front-end that half-understood the format would be worse than one that does not
+understand it at all.
+
+**Tags compose the way chapters do**, which is the part to get right. A source
+file's tags are copied when its row is ticked, and `--global-tags` adds more, so an
+edited file and a ticked source row put both sets in the output. Editing one means
+setting the path *and* unticking the row it came from — one gesture, two calls,
+folded with `continues` so it is one thing to take back.
 
 ### Properties
 
