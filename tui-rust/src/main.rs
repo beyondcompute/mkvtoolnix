@@ -1219,10 +1219,10 @@ fn interactive(
             apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
         }
 
-        // After them, and for all of them: the language field belongs to the cell
-        // it was opened on, and an action can move the cursor off that cell without
-        // ever passing through the field's own keys. See `settle_the_field`.
-        if let Some(request) = application.settle_the_field() {
+        // After them, and for all of them: a surface belongs to the rows it was
+        // opened for, and an action can move the cursor off them without ever
+        // passing through that surface's own keys. See `settle_the_surface`.
+        if let Some(request) = application.settle_the_surface() {
             apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
         }
 

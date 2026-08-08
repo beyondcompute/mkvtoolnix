@@ -372,6 +372,28 @@ pub enum Mode {
     Opening(Opening),
 }
 
+/// What a surface is about, named when it opened.
+///
+/// The rule this type exists to enforce: **a verb's object is named by the cursor
+/// when the verb begins, captured then, and never read again at the end.** A
+/// surface that asks "what is selected" as it commits asks a different question
+/// from the one it was opened to ask -- the cursor moves while a surface is open,
+/// because a click is an `Action` dispatched straight to the table and no
+/// surface's keys ever see it.
+///
+/// Written down as a type because it was learned twice as a bug: the language
+/// overlay wrote a language to whatever row you had clicked, and the name prompt
+/// did the same with a name. Both are fixed; `anchor` is exhaustive so a third
+/// surface has to answer the question before it compiles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Anchor {
+    /// Nothing row-shaped: a global, or a question that carries its own request.
+    /// Such a surface cannot drift, and that is a property rather than luck.
+    Configuration,
+    /// The rows it was opened for.
+    Rows(Vec<String>),
+}
+
 impl Mode {
     /// Whether something is drawn *over* the panes, rather than inside a row.
     ///
@@ -382,6 +404,30 @@ impl Mode {
         match self {
             Self::Encoding(_) | Self::Opening(_) => true,
             Self::Browsing | Self::Choosing(_) | Self::Entering(_) | Self::Confirming(_) => false,
+        }
+    }
+
+    /// What this surface is about. See `Anchor`.
+    pub fn anchor(&self) -> Anchor {
+        match self {
+            Self::Browsing => Anchor::Configuration,
+
+            Self::Choosing(field) => Anchor::Rows(field.tracks().to_vec()),
+
+            // A destination is a global and carries no rows, which is exactly why
+            // that half of this surface was safe while the name half was not.
+            Self::Entering(prompt) => match prompt.tracks.is_empty() {
+                true => Anchor::Configuration,
+                false => Anchor::Rows(prompt.tracks.clone()),
+            },
+
+            Self::Encoding(setup) => Anchor::Rows(vec![setup.track().to_owned()]),
+
+            // Both carry what they will do rather than where they are: `Opening`
+            // holds an `Opens`, and `Confirming` holds a whole `Request`. A
+            // `Request` names ids, so a surface holding one cannot drift -- which is
+            // the general form of the rule and the shape a new surface should copy.
+            Self::Opening(_) | Self::Confirming(_) => Anchor::Configuration,
         }
     }
 }
@@ -746,6 +792,11 @@ pub struct Encode {
 }
 
 impl Encode {
+    /// The row this box is about, captured when it opened. See `Anchor`.
+    pub fn track(&self) -> &str {
+        &self.track
+    }
+
     pub fn subject(&self) -> &str {
         &self.subject
     }
@@ -954,6 +1005,15 @@ pub struct Prompt {
     /// In graphemes, not bytes or scalar values: the caret steps over what the
     /// user sees as one character, including a base plus combining marks.
     caret: usize,
+    /// The tracks this prompt is about, and what they showed when it opened.
+    ///
+    /// The same two fields `Typing` carries, for the same reason and after the
+    /// same bug: committing used to ask what was selected *at the moment it
+    /// committed*, which is a different question once anything has moved the
+    /// cursor -- and a click moves it without any surface's keys seeing it. Empty
+    /// for a destination, which is a global and has no row.
+    tracks: Vec<String>,
+    was: String,
 }
 
 impl Prompt {
@@ -1051,6 +1111,11 @@ impl Typing {
     /// The entry `enter` would take, or that leaving the cell would commit.
     pub fn chosen(&self) -> Option<&crate::model::Language> {
         self.matches.get(self.at)
+    }
+
+    /// The rows this field is about. See `Anchor`.
+    pub fn tracks(&self) -> &[String] {
+        &self.tracks
     }
 
     /// Accepts a keystroke, given what the core says still matches.
@@ -2769,7 +2834,16 @@ impl App {
         };
 
         let caret = name.graphemes(true).count();
-        self.mode = Mode::Entering(Prompt { what: Editing::Name, label: "name".to_owned(), value: name, caret });
+        let tracks = self.selected();
+
+        self.mode = Mode::Entering(Prompt {
+            what: Editing::Name,
+            label: "name".to_owned(),
+            was: name.clone(),
+            value: name,
+            caret,
+            tracks,
+        });
     }
 
     /// Opens it on the output path.
@@ -2781,7 +2855,17 @@ impl App {
         let value = self.state.global.destination.clone();
         let caret = value.graphemes(true).count();
 
-        self.mode = Mode::Entering(Prompt { what: Editing::Destination, label: "output".to_owned(), value, caret });
+        // No rows: the destination is a global, which is why this surface was safe
+        // when the name prompt was not. `was` is what it holds, so the
+        // unchanged-value check reads off the prompt like every other one.
+        self.mode = Mode::Entering(Prompt {
+            what: Editing::Destination,
+            label: "output".to_owned(),
+            was: value.clone(),
+            value,
+            caret,
+            tracks: Vec::new(),
+        });
     }
 
     /// Answers the question, and reports what was agreed to.
@@ -2805,7 +2889,7 @@ impl App {
             // An empty destination is not a destination. Refusing here rather
             // than sending it keeps the core from having to have an opinion
             // about a front-end's blank field.
-            if value.is_empty() || value == self.state.global.destination {
+            if value.is_empty() || value == prompt.was {
                 return None;
             }
 
@@ -2819,16 +2903,17 @@ impl App {
         // correct.
         let value = prompt.value.trim().to_owned();
 
-        if self.current_track().and_then(|track| track.stream()).is_some_and(|stream| stream.name() == value) {
+        // Both read off the prompt rather than off the cursor: they are what it was
+        // opened to ask, and the cursor may have moved since.
+        if (value == prompt.was) || prompt.tracks.is_empty() {
             return None;
         }
 
-        let tracks = self.selected();
-        if tracks.is_empty() {
-            return None;
-        }
-
-        Some(Request::SetTrack { tracks, property: "name".to_owned(), value: serde_json::Value::String(value) })
+        Some(Request::SetTrack {
+            tracks: prompt.tracks,
+            property: "name".to_owned(),
+            value: serde_json::Value::String(value),
+        })
     }
 
     /// The language field, while one is open.
@@ -3000,29 +3085,55 @@ impl App {
         Some(Request::SetTrack { tracks: field.tracks, property: "language".to_owned(), value: serde_json::Value::String(tag) })
     }
 
-    /// Ends the field when the cursor is no longer on the cell it belongs to.
+    /// Ends whichever surface is open once the cursor has left the rows it is
+    /// about, storing what it holds on the way out.
     ///
-    /// The keyboard cannot get into that state: every key goes through
-    /// `Intent::of`, and the ones that walk out of the cell are `Leave`, which
-    /// stores on the way. The pointer never goes near any of it -- a click is an
-    /// `Action`, dispatched straight to the table -- so the list stayed open over a
-    /// row it was not about, and there was no key left that would close it if the
-    /// cursor had landed somewhere a language cannot go.
+    /// The keyboard cannot reach that state: every key in the language cell goes
+    /// through `Intent::of`, and the ones that walk out are `Leave`, which stores
+    /// first. The pointer never goes near any of it -- a click is an `Action`
+    /// dispatched straight to the table -- so a surface sat open over a row it was
+    /// not about, and there was no key left to close it if the cursor had landed
+    /// somewhere its cell cannot exist.
     ///
-    /// Asked once a turn, after the actions have been carried out, so it answers
-    /// for every way the cursor can move rather than for the ones anybody thought
-    /// of. Storing, not discarding: leaving the cell is what stores the choice, and
-    /// which device did the leaving is not a difference the user made.
-    pub fn settle_the_field(&mut self) -> Option<Request> {
-        let anchored = self.typing()?.tracks.clone();
+    /// Asked once a turn after the actions have run, so it answers for every way
+    /// the cursor can move rather than for the ones somebody thought of: a click, a
+    /// drag, a wheel, a hint button, an arrangement changing underneath. Storing
+    /// rather than discarding, because leaving is what stores the choice and which
+    /// device did the leaving is not a difference the user made.
+    ///
+    /// Driven by `Mode::anchor`, so a surface added later is covered by having
+    /// answered what it is about -- rather than by somebody remembering this.
+    pub fn settle_the_surface(&mut self) -> Option<Request> {
+        let Anchor::Rows(anchored) = self.mode.anchor() else { return None };
 
-        // Still the same cell and the same rows: nothing has moved, and walking
-        // the list of matches must not end the field it is walking.
-        if self.cell_takes_text() && (self.selected() == anchored) {
+        // Nothing has moved. Checked as a comparison and not as a "has the cursor
+        // moved" flag, because walking a list of matches must not end the surface
+        // that is walking it.
+        let moved = self.selected() != anchored;
+
+        // A language field also goes when its *cell* does: `cell_takes_text` gates
+        // the whole handler, so a cursor on a cell where no language can go leaves
+        // the list with no key able to reach it.
+        let stranded = matches!(self.mode, Mode::Choosing(_)) && !self.cell_takes_text();
+
+        if !moved && !stranded {
             return None;
         }
 
-        self.commit_typing()
+        match &self.mode {
+            Mode::Choosing(_) => self.commit_typing(),
+            Mode::Entering(_) => self.commit_prompt(),
+
+            // Both cover the panes, so a click cannot reach the table underneath
+            // and the cursor cannot move while they are open. Named rather than
+            // swept up, so that a box which stops covering the panes has to come
+            // back here and say what it wants.
+            Mode::Encoding(_) | Mode::Opening(_) => None,
+
+            // Neither has rows, so `anchor` answered `Configuration` and the
+            // `let else` above already returned.
+            Mode::Browsing | Mode::Confirming(_) => None,
+        }
     }
 
     /// What the sidecar answered, once, at startup.
@@ -4970,6 +5081,115 @@ mod tests {
     }
 
     #[test]
+    fn every_surface_stores_on_the_row_it_was_opened_for() {
+        // R1: a verb's object is named by the cursor when the verb *begins*,
+        // captured then, and never read again at the end. The cursor can move
+        // while a surface is open -- a click is an `Action` dispatched straight to
+        // the table, and no surface's keys ever see it -- so anything that asks
+        // "what is selected" at commit time asks a different question from the one
+        // it was opened to ask.
+        //
+        // One test over every surface rather than one per surface, because this is
+        // one rule. It was found as a bug in the language overlay, fixed there, and
+        // the name prompt had it too: that is what a rule with no test costs.
+        // One editable column per case, so a single step lands on the cell that
+        // case is about and the test says nothing about how cells are walked.
+        let with = |column: crate::layout::Column| {
+            let mut app = App::new(
+                serde_json::from_str(
+                    r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                        "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","language":"en","name":"first"},
+                                  {"id":"t1","type":"audio","file":"f0","codec":"AC-3","language":"en","name":"second"}]}"#,
+                )
+                .expect("a state"),
+            );
+            app.set_viewport(10, 10, 10, 10);
+            // `set_editable_columns` places the cell itself, so there is nothing
+            // to walk: one editable column means the cursor is already on it.
+            app.set_editable_columns(vec![column]);
+            app
+        };
+
+        // The rows a request must name, whichever surface produced it.
+        let names_the_first = |request: &Option<Request>, surface: &str| match request {
+            Some(Request::SetTrack { tracks, .. }) | Some(Request::SetCopyMany { tracks, .. }) => {
+                assert_eq!(tracks.as_slice(), ["t0".to_owned()], "{surface} stored on the row the cursor ended on");
+            }
+            other => panic!("{surface} produced nothing to check: {other:?}"),
+        };
+
+        // The name prompt. Open it on the first row, click the second, commit.
+        let mut app = with(crate::layout::Column::Name);
+        app.act(Action::Edit);
+        assert!(app.prompt().is_some(), "the name prompt did not open");
+
+        if let Some(prompt) = app.prompt_mut() {
+            prompt.insert('!');
+        }
+
+        app.act(Action::Point(Pane::Tracks, Some(1)));
+        assert_eq!(app.tracks.cursor(), 1, "the click did not move the cursor, so this proves nothing");
+
+        names_the_first(&app.commit_prompt(), "the name prompt");
+
+        // And again through the settling the event loop does every turn, which is
+        // the only route the pointer ever takes.
+        let mut app = with(crate::layout::Column::Name);
+        app.act(Action::Edit);
+        if let Some(prompt) = app.prompt_mut() {
+            prompt.insert('!');
+        }
+        app.act(Action::Point(Pane::Tracks, Some(1)));
+
+        names_the_first(&app.settle_the_surface(), "the name prompt, settled");
+        assert!(app.prompt().is_none(), "the prompt stayed open over a row it is not about");
+
+        // The language overlay, which had this bug and was fixed. Here so the
+        // fix cannot be undone quietly, and so the two live in one place.
+        let mut app = with(crate::layout::Column::Language);
+        assert!(app.cell_takes_text(), "the fixture is not on a language cell");
+        app.type_into_cell("de".to_owned(), vec![crate::model::Language {
+            tag: "de".to_owned(),
+            name: "German".to_owned(),
+            common: false,
+        }]);
+
+        app.act(Action::Point(Pane::Tracks, Some(1)));
+        names_the_first(&app.settle_the_surface(), "the language overlay");
+
+        // The encode box, which captures its track when it opens. What this catches
+        // is `commit_encode` re-reading the cursor; what it does *not* prove is
+        // `Mode::anchor`'s `Encoding` arm, which is unobservable while the box
+        // covers the panes -- a click cannot reach the table underneath, so its
+        // track has nothing to drift with. The arm is there so that a box which
+        // stops being modal has to come back and decide, not because a test watches
+        // it. Said plainly because a test that cannot fail is worse than none, and
+        // the first version of this case was one.
+        //
+        // `Opening` and `Confirming` are not here at all: they hold an `Opens` and a
+        // whole `Request`, and a `Request` names ids. That is the general form of
+        // the rule and the shape a new surface should copy.
+        let mut app = with(crate::layout::Column::Copy);
+        app.learn_encoders(Encoders::Ready(vec![Encoder {
+            name: Some("libopus".to_owned()),
+            description: "Opus".to_owned(),
+            common: true,
+            lossless: false,
+        }]));
+        app.open_encode(Source { channels: Some(6), bitrate_bps: Some(448_000) });
+        assert!(app.encoding().is_some(), "the encode box did not open");
+
+        app.act(Action::Point(Pane::Tracks, Some(1)));
+
+        match app.commit_encode() {
+            Some(Request::Encode { track, .. }) => {
+                assert_eq!(track, "t0", "the encode box ran on the row the cursor ended on");
+            }
+            other => panic!("the encode box produced nothing to check: {other:?}"),
+        }
+    }
+
+    #[test]
     fn a_click_elsewhere_stores_the_choice_on_the_row_it_was_made_for() {
         // A click is an `Action` dispatched straight to the table -- nothing in the
         // pointer's path knows the field exists. So the list stayed open over a row
@@ -4981,7 +5201,7 @@ mod tests {
         app.act(Action::Point(Pane::Tracks, Some(1)));
         assert_eq!(app.tracks.cursor(), 1, "the click did not move the cursor, so this tests nothing");
 
-        let stored = app.settle_the_field().expect("leaving the cell should store the choice");
+        let stored = app.settle_the_surface().expect("leaving the cell should store the choice");
 
         assert_eq!(
             stored,
@@ -5006,7 +5226,7 @@ mod tests {
         app.act(Action::Point(Pane::Files, Some(0)));
         assert!(!app.cell_takes_text(), "the fixture is still on a language cell, so this tests nothing");
 
-        let stored = app.settle_the_field();
+        let stored = app.settle_the_surface();
 
         assert!(matches!(stored, Some(Request::SetTrack { .. })), "the choice was dropped: {stored:?}");
         assert!(app.typing().is_none(), "the list survived with no key able to reach it");
@@ -5014,17 +5234,17 @@ mod tests {
 
     #[test]
     fn walking_the_matches_does_not_end_the_field() {
-        // `settle_the_field` runs every turn of the loop, so it has to be able to
+        // `settle_the_surface` runs every turn of the loop, so it has to be able to
         // tell "the cursor left" from "the list is being read". Getting this wrong
         // closes the field on the keystroke that opens it.
         let mut app = choosing_german();
 
         app.step_match(true);
-        assert_eq!(app.settle_the_field(), None, "reading the list ended it");
+        assert_eq!(app.settle_the_surface(), None, "reading the list ended it");
         assert!(app.typing().is_some(), "the field closed while it was being used");
 
         // And an ordinary redraw with nothing happening at all.
-        assert_eq!(app.settle_the_field(), None);
+        assert_eq!(app.settle_the_surface(), None);
         assert!(app.typing().is_some());
     }
 
