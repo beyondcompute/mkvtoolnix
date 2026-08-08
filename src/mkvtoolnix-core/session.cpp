@@ -264,6 +264,13 @@ Session::recordMeasurements(QString const &fileId,
 }
 
 bool
+Session::measured(QString const &fileId)
+  const {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+  return m_measurements.contains(fileId);
+}
+
+bool
 Session::beginMeasuring(QString const &fileId) {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
 

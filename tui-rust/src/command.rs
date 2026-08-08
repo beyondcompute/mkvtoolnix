@@ -210,12 +210,17 @@ impl Request {
             // runs it, so it is covered above rather than here.
             Self::Encode { .. } | Self::AbortEncode => false,
 
-            // Undo and redo can. Closing a file is undoable now -- the core's
-            // record owns what it removed -- so a step can put a file back, and
-            // a file that is back wants its sizes again. It comes back with the
-            // id it had, so a scan that already finished is still known and the
-            // ask costs a round trip; one that was cancelled when it closed is
-            // started again.
+            // Undo and redo can. Closing a file is undoable -- the core's record
+            // owns what it removed -- so a step can put a file back, and a file
+            // that is back wants its sizes again.
+            //
+            // Which is true of about one undo step in twenty, and this cannot tell
+            // which: a request says what it is, not what the core will find. So
+            // this asks after every step, and what stops that being a rescan of
+            // every file is on the other side -- `merge.measure` skips a file it
+            // has already measured. It did not, and this comment used to claim it
+            // did: taking back a language change re-read every source file in the
+            // configuration, half a minute per eight gigabytes.
             Self::Undo | Self::Redo => true,
 
             // Neither brings a file in. Both used to -- they closed a file and

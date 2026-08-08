@@ -710,6 +710,21 @@ Server::dispatch(QString const &method,
 
       auto id   = m_session.idFor(file.get());
       auto path = file->m_fileName;
+
+      // Already measured: the numbers are kept against an id that is never
+      // reused, so this is the same file and the same answer. Nothing here
+      // checked, and the check above cannot stand in for it -- it reads the
+      // track properties, and a finished scan is recorded beside them rather
+      // than in them. So every call re-read every file that carries no
+      // statistics tags, from the top.
+      //
+      // The front-end asks after anything that could bring a file in, undo
+      // included, and an undo step is usually nothing of the kind: taking back a
+      // language re-read every source file in the configuration. Half a minute
+      // per eight gigabytes, for a number already in hand.
+      if (m_session.measured(id))
+        continue;
+
       // Already being scanned: say nothing and start nothing. Two calls in a
       // row used to walk every file twice.
       if (!m_session.beginMeasuring(id))

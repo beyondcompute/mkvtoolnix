@@ -149,6 +149,16 @@ public:
   void recordMeasurements(QString const &fileId, QHash<uint64_t, Measurement> const &measured);
   std::optional<Measurement> measurementFor(QString const &fileId, uint64_t trackNumber) const;
 
+  // Whether this file's numbers are already known, so a second `merge.measure`
+  // does not read it again.
+  //
+  // Safe to key on the id alone because ids come from a counter that never goes
+  // back: the same id is the same file, for the life of the session. Without this
+  // every call re-read every file from the top -- the answer is kept here rather
+  // than written into the track properties, which is what `merge.measure` looks
+  // at to decide, so a finished scan left no trace where the decision was made.
+  bool measured(QString const &fileId) const;
+
   // Which files a scan is running on, right now.
   //
   // Kept here rather than by the front-end, which is where it used to live:

@@ -956,6 +956,26 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
   # notification goes out, so a front-end that refetches on hearing it is told
   # the truth rather than a moment of it.
   expect(after["measuring"] == [], "the scan should have left the set, got #{after['measuring'].inspect}")
+
+  # Asking again reads nothing. The answer is already here, and a scan is a pass
+  # over every byte of the file.
+  #
+  # The check that skips a file reads the track properties, where a scan's answer
+  # is not written -- it is kept beside them -- so nothing stopped a second call
+  # walking the file again from the top.
+  again = c.result("merge.measure", {})
+  expect(again["started"] == [], "a measured file was read again, got #{again['started'].inspect}")
+
+  # Which is what made it expensive rather than merely wasteful: the front-end
+  # asks after anything that might bring a file in, and undo might. Undoing a
+  # language change -- which brings nothing, and cannot be told apart from a step
+  # that does without asking the core -- re-read every source file in the
+  # configuration.
+  c.result("merge.setTrack", "tracks" => [ after["tracks"].first["id"] ], "props" => { "language" => "de" })
+  c.result("merge.undo", {})
+
+  after_undo = c.result("merge.measure", {})
+  expect(after_undo["started"] == [], "undoing a language change rescanned the file: #{after_undo['started'].inspect}")
 end
 
 scenario "the destination follows what is going into it" do |c, tmp_dir|
