@@ -46,10 +46,14 @@ std::vector<TrackProperty> const &properties() {
     { Q("compression"),      Q("Compression"),       PropKind::Enum,     audioVideoSubs, true,
       QStringList{ Q("default"), Q("none"), Q("zlib") } },
     { Q("tags"),             Q("Tags file"),         PropKind::Path,     audioVideoSubs, true,  {} },
-    { Q("characterSet"),     Q("Character set"),     PropKind::String,   subsChapters,   false, {} },
-    { Q("delay"),            Q("Delay"),             PropKind::String,   timingTypes,    false, {} },
-    { Q("stretchBy"),        Q("Stretch by"),        PropKind::String,   timingTypes,    false, {} },
-    { Q("defaultDuration"),  Q("Default duration"),  PropKind::String,   videoOnly,      true,  {} },
+    { Q("characterSet"),     Q("Character set"),     PropKind::String,   subsChapters,   false, {},
+      Q("a character set name (e.g. UTF-8 or ISO-8859-15)") },
+    { Q("delay"),            Q("Delay"),             PropKind::String,   timingTypes,    false, {},
+      Q("milliseconds, may be negative or fractional (e.g. -200)") },
+    { Q("stretchBy"),        Q("Stretch by"),        PropKind::String,   timingTypes,    false, {},
+      Q("a factor, or o/p to fix a linear drift (e.g. 1.0303 or 25/24)") },
+    { Q("defaultDuration"),  Q("Default duration"),  PropKind::String,   videoOnly,      true,  {},
+      Q("a number with a unit: s, ms, us, ns, fps, p or i (e.g. 25p)") },
   };
 
   return s_properties;

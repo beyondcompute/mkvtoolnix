@@ -65,6 +65,18 @@ struct TrackProperty {
   bool       skipWhenAppended;
   QStringList choices;      // Enum only
 
+  /// What a valid value looks like, for a person typing one.
+  ///
+  /// Empty where the kind says it all -- a bool is yes or no, an enum publishes its
+  /// choices. Filled where `string` is the kind and the kind is therefore useless:
+  /// a delay, a stretch factor and a default duration each have a syntax mkvmerge
+  /// defines and nothing else does, and "text" is not a description of any of them.
+  ///
+  /// Here rather than in a front-end because the syntax is mkvmerge's. Every word
+  /// of these is from doc/man/mkvmerge.xml, cited at each one, so the guidance a
+  /// front-end prints cannot drift from what the option accepts.
+  QString    hint;
+
   bool appliesToType(Merge::TrackType type) const { return appliesTo.contains(type); }
 };
 

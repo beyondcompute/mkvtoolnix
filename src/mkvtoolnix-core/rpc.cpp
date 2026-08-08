@@ -1356,6 +1356,9 @@ Server::dispatch(QString const &method,
                          : property.kind == GlobalKind::Path     ? Q("path")
                          :                                         Q("string");
 
+      if (!property.hint.isEmpty())
+        object[Q("hint")] = property.hint;
+
       if (!property.choices.isEmpty()) {
         QJsonArray choices;
         for (auto const &choice : property.choices)
@@ -1467,6 +1470,13 @@ Server::dispatch(QString const &method,
       object[Q("appliesTo")] = appliesTo;
 
       object[Q("skipWhenAppended")] = property.skipWhenAppended;
+
+      // Left out when empty, which is most of them: a bool or an enum needs no
+      // description of its values, and a front-end that got `"hint": ""` would have
+      // to decide whether an empty hint means "no guidance" or "guidance is
+      // nothing". Absent says the first without being asked.
+      if (!property.hint.isEmpty())
+        object[Q("hint")] = property.hint;
 
       if (!property.choices.isEmpty()) {
         QJsonArray choices;

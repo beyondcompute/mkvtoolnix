@@ -408,6 +408,13 @@ pub struct Property {
     /// The permitted values, when `kind` is `enum`.
     #[serde(default)]
     pub choices: Vec<String>,
+    /// What a valid value looks like, where the kind cannot say.
+    ///
+    /// Absent for most: a bool is yes or no and an enum publishes its choices. Sent
+    /// for the `string` properties that have a syntax of mkvmerge's own -- a delay,
+    /// a stretch factor, a default duration -- where "text" describes none of them.
+    #[serde(default)]
+    pub hint: String,
     /// Whether an appended track refuses it: an appended track takes its
     /// identity from the one it follows.
     #[serde(rename = "skipWhenAppended", default)]

@@ -546,10 +546,31 @@ scenario "the track schema describes what applies where" do |c|
   expect(by_key["name"]["kind"] == "string",
          "a track name is a value, got #{by_key['name']['kind'].inspect}")
 
+  # A `string` property with a syntax says what the syntax is. Three of them have
+  # one that mkvmerge defines and the kind cannot express -- a front-end printing
+  # "text" over a field that wants `-200` or `25/24` has spent a line teaching
+  # nothing. The words come from doc/man/mkvmerge.xml, so they cannot drift from the
+  # option that has to accept them.
+  [ [ "delay", "millisecond" ], [ "stretchBy", "drift" ], [ "defaultDuration", "unit" ],
+    [ "characterSet", "character set" ] ].each do |key, said|
+    expect(by_key[key]["hint"].to_s.include?(said),
+           "#{key} should describe its syntax, got #{by_key[key]['hint'].inspect}")
+  end
+
+  # And a property the kind already describes sends none, so a front-end can tell
+  # "no guidance" from "guidance is the empty string".
+  expect(!by_key["default"].key?("hint"), "a bool needs no hint, got #{by_key['default']['hint'].inspect}")
+  expect(!by_key["name"].key?("hint"), "a plain string needs no hint")
+
   globals = c.result("merge.globalSchema").values.first.to_h { |p| [ p["key"], p ] }
   [ "globalTags", "chapters" ].each do |key|
     expect(globals[key]["kind"] == "path", "#{key} is a path, got #{globals[key]['kind'].inspect}")
   end
+
+  # The chapter timing globals take the same --chapter-sync syntax as a track's
+  # delay and stretch, so they carry the same wording.
+  expect(globals["chapter-delay"]["hint"].to_s.include?("millisecond"), "chapter delay should describe its syntax")
+  expect(globals["chapter-stretch-by"]["hint"].to_s.include?("drift"), "chapter stretch should describe its syntax")
 end
 
 scenario "setTrack reports what it applied, not what was asked" do |c, tmp_dir|

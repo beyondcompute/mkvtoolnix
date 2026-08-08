@@ -224,6 +224,15 @@ globals. Named in the core's table rather than left for each front-end to recogn
 by key, which would be a second copy of the table, wrong the first time one is
 added.
 
+**A `string` property with a syntax carries a `hint`**, absent where the kind says
+it all. `delay`, `stretchBy` and `defaultDuration` are all strings, and each takes a
+form mkvmerge defines: milliseconds, a factor or `o/p`, a number with one of seven
+unit suffixes. A front-end printing "text" over those has spent a line teaching
+nothing. The words come from `doc/man/mkvmerge.xml` and live in the core because the
+syntax is mkvmerge's — a copy on the far side would drift from the option that has
+to accept it. Absent rather than empty, so "no guidance" is not something a reader
+has to distinguish from "guidance is the empty string".
+
 **`setCopy` can change the destination.** The suffix follows what is going in --
 `.mkv` with video, `.mka` without it, `.mks` for subtitles alone, `.mk3d` for
 stereoscopy, `.webm` in WebM mode -- so dropping the video from a film renames the

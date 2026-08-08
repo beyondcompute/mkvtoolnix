@@ -98,6 +98,8 @@ pub fn the_copy_column() -> Property {
             .collect(),
         choices: Vec::new(),
         skip_when_appended: false,
+        // A tick needs no description of its values.
+        hint: String::new(),
     }
 }
 
@@ -505,6 +507,17 @@ fn typed(value: &str, property: &Property) -> Result<serde_json::Value, String> 
 
 /// The one-line note above a value, saying what it may be.
 fn allowed(property: &Property) -> String {
+    // The core's own words first, where it has any. `delay`, `stretchBy` and
+    // `defaultDuration` are all `kind: "string"`, and each has a syntax mkvmerge
+    // defines -- so the generic phrasing below described none of them: "text; leave
+    // it empty for none" over a field that wants `-200`, or `25/24`, or `25p`.
+    //
+    // Not written here, because the syntax is mkvmerge's and a copy of it on this
+    // side would drift from the option that has to accept it.
+    if !property.hint.is_empty() {
+        return property.hint.clone();
+    }
+
     match property.kind.as_str() {
         "bool" => "yes or no".to_owned(),
         "enum" => property.choices.join(" | "),
@@ -544,7 +557,9 @@ mod tests {
                  "appliesTo":["audio","video","subtitles"]},
                 {"key":"default","label":"Default track","kind":"bool","appliesTo":["audio","video","subtitles"]},
                 {"key":"characterSet","label":"Character set","kind":"string","appliesTo":["subtitles","chapters"]},
-                {"key":"tags","label":"Tags file","kind":"path","appliesTo":["audio","video","subtitles"]}]"#,
+                {"key":"tags","label":"Tags file","kind":"path","appliesTo":["audio","video","subtitles"]},
+                {"key":"delay","label":"Delay","kind":"string","appliesTo":["audio","video","subtitles"],
+                 "hint":"milliseconds, may be negative or fractional (e.g. -200)"}]"#,
         )
         .expect("the fixture schema should parse")
     }
@@ -562,6 +577,32 @@ mod tests {
 
     fn property(key: &str) -> Property {
         schema().into_iter().find(|property| property.key == key).expect("no such fixture property")
+    }
+
+    #[test]
+    fn a_property_with_a_syntax_says_what_it_is_rather_than_that_it_is_text() {
+        // `delay`, `stretchBy` and `defaultDuration` are all `kind: "string"`, and
+        // each has a syntax mkvmerge defines. The generic phrasing described none of
+        // them: "text; leave it empty for none" over a field that wants `-200`, or
+        // `25/24`, or `25p` -- which is a hint that costs a line and teaches nothing.
+        //
+        // The words are the core's, from `doc/man/mkvmerge.xml`, because the syntax
+        // is mkvmerge's: a copy on this side would drift from the option that has to
+        // accept it.
+        let state = state();
+        let track = state.tracks.first().expect("a track");
+        let written = write_row(&state, &schema(), track);
+
+        assert!(
+            written.contains("# Delay — milliseconds, may be negative or fractional (e.g. -200)"),
+            "the core's own wording did not reach the file:\n{written}"
+        );
+        assert!(!written.contains("# Delay — text"), "delay is still described as text:\n{written}");
+
+        // And a property with nothing to add still gets the generic phrasing, or the
+        // hint would have to be filled in for all sixteen to say the obvious.
+        assert!(written.contains("# Track name — text; leave it empty for none"), "a plain string lost its wording");
+        assert!(written.contains("# Language — a language tag"), "a kind that speaks for itself was overridden");
     }
 
     #[test]

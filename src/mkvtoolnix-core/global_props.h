@@ -36,11 +36,14 @@ enum class GlobalKind {
 };
 
 struct GlobalProperty {
+  // `hint` is last, and means what `TrackProperty::hint` means: what a valid value
+  // looks like, where the kind cannot say.
   QString     key;
   QString     label;
   QString     group;        // the Output tab section this belongs to
   GlobalKind  kind;
   QStringList choices;      // Enum only, in value order
+  QString     hint;
 };
 
 std::vector<GlobalProperty> const &globalProperties();
