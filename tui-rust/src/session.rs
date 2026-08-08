@@ -57,9 +57,15 @@ pub fn refused(skipped: &[wire::Skipped], property: &str) -> Option<String> {
 /// spinner does not appear until something else happens to refetch -- and for a
 /// scan that finishes quietly, that is never.
 ///
-/// Cheap to ask more often than necessary: the core skips a file that already
-/// states its sizes and skips one already being scanned, so this is a round trip
-/// and nothing else when there is nothing to do.
+/// Cheap to ask more often than necessary, and the reason is one specific guard
+/// in the core: `merge.measure` skips a file it has already measured. Named
+/// exactly, because this comment used to reason from the two guards beside it --
+/// "states its sizes" and "already being scanned" -- and neither of them covers a
+/// scan that finished, so the conclusion did not follow from its own premises. It
+/// re-read every file on every call, which made undo of anything a full rescan.
+///
+/// Held by *"a measured file was read again"* in `tests/corpus/rpc.rb`, which is
+/// the difference between this claim and the last one.
 pub fn measure(client: &mut Client, application: &mut app::App) {
     if !application.measures() {
         return;

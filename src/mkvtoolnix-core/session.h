@@ -153,10 +153,16 @@ public:
   // does not read it again.
   //
   // Safe to key on the id alone because ids come from a counter that never goes
-  // back: the same id is the same file, for the life of the session. Without this
-  // every call re-read every file from the top -- the answer is kept here rather
-  // than written into the track properties, which is what `merge.measure` looks
-  // at to decide, so a finished scan left no trace where the decision was made.
+  // back: `refreshIds` mints `f%1` from `m_nextFile++`, and `reset` deliberately
+  // leaves the counters alone so an id cannot come to mean a second object even
+  // across `merge.new`. Cited rather than asserted, so the next reader checks it
+  // in one hop instead of trusting this sentence -- which is how the claim this
+  // replaces survived being false.
+  //
+  // Without it every call re-read every file from the top: the answer is kept
+  // here rather than written into the track properties, which is what
+  // `merge.measure` looks at to decide, so a finished scan left no trace where
+  // the decision was made.
   bool measured(QString const &fileId) const;
 
   // Which files a scan is running on, right now.

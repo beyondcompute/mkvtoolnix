@@ -722,6 +722,15 @@ Server::dispatch(QString const &method,
       // included, and an undo step is usually nothing of the kind: taking back a
       // language re-read every source file in the configuration. Half a minute
       // per eight gigabytes, for a number already in hand.
+      //
+      // It follows that a file rewritten on disk keeps the numbers taken before
+      // the rewrite, where every call used to correct them by accident. That is
+      // right, and not merely tolerable: nothing here acts on staleness -- it is
+      // reported and left alone, because reloading shifts track ids and takes the
+      // copy flags with it, which is a decision rather than a consequence. So the
+      // track list, the codecs and the properties are all from before the rewrite
+      // too, and re-measuring alone would put the new file's sizes against the old
+      // file's tracks. Stale together beats half corrected.
       if (m_session.measured(id))
         continue;
 
