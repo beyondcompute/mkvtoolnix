@@ -1016,6 +1016,15 @@ pub struct Typing {
     query: String,
     matches: Vec<crate::model::Language>,
     at: usize,
+    /// The tracks this field was opened for, and the language they showed then.
+    ///
+    /// Held rather than read again at the end. `commit_typing` used to ask what
+    /// was selected *at the moment it committed*, which is a different question
+    /// whenever anything has moved the cursor in between -- and a click does,
+    /// without the field's own keys ever seeing it. Choosing German on one row and
+    /// clicking another wrote German to the row you clicked.
+    tracks: Vec<String>,
+    was: String,
 }
 
 impl Typing {
@@ -2803,9 +2812,22 @@ impl App {
     pub fn type_into_cell(&mut self, query: String, matches: Vec<crate::model::Language>) -> bool {
         // Whatever was open closes: one mode, so a language field cannot be
         // open beside a prompt.
+        //
+        // A fresh field notes what it is about -- the tracks under the cursor and
+        // the language they show now -- because that is the question being asked,
+        // and it is asked here and answered later. Reading it again at the end
+        // reads it after whatever happened in between.
         let mut field = match std::mem::take(&mut self.mode) {
             Mode::Choosing(field) => field,
-            _ => Typing::default(),
+            _ => Typing {
+                tracks: self.selected(),
+                was: self
+                    .current_track()
+                    .and_then(|track| track.stream())
+                    .map(|stream| stream.language().to_owned())
+                    .unwrap_or_default(),
+                ..Typing::default()
+            },
         };
 
         let accepted = field.accept(query, matches);
@@ -2928,16 +2950,38 @@ impl App {
         let Mode::Choosing(field) = std::mem::take(&mut self.mode) else { return None };
         let tag = field.chosen()?.tag.clone();
 
-        if self.current_track().and_then(|track| track.stream()).is_some_and(|stream| stream.language() == tag) {
+        // Both read off the field rather than off the cursor: they are what the
+        // question was about, and the cursor may have moved since it was asked.
+        if (field.was == tag) || field.tracks.is_empty() {
             return None;
         }
 
-        let tracks = self.selected();
-        if tracks.is_empty() {
+        Some(Request::SetTrack { tracks: field.tracks, property: "language".to_owned(), value: serde_json::Value::String(tag) })
+    }
+
+    /// Ends the field when the cursor is no longer on the cell it belongs to.
+    ///
+    /// The keyboard cannot get into that state: every key goes through
+    /// `Intent::of`, and the ones that walk out of the cell are `Leave`, which
+    /// stores on the way. The pointer never goes near any of it -- a click is an
+    /// `Action`, dispatched straight to the table -- so the list stayed open over a
+    /// row it was not about, and there was no key left that would close it if the
+    /// cursor had landed somewhere a language cannot go.
+    ///
+    /// Asked once a turn, after the actions have been carried out, so it answers
+    /// for every way the cursor can move rather than for the ones anybody thought
+    /// of. Storing, not discarding: leaving the cell is what stores the choice, and
+    /// which device did the leaving is not a difference the user made.
+    pub fn settle_the_field(&mut self) -> Option<Request> {
+        let anchored = self.typing()?.tracks.clone();
+
+        // Still the same cell and the same rows: nothing has moved, and walking
+        // the list of matches must not end the field it is walking.
+        if self.cell_takes_text() && (self.selected() == anchored) {
             return None;
         }
 
-        Some(Request::SetTrack { tracks, property: "language".to_owned(), value: serde_json::Value::String(tag) })
+        self.commit_typing()
     }
 
     /// What the sidecar answered, once, at startup.
@@ -4882,6 +4926,65 @@ mod tests {
 
     fn pressed(key: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn a_click_elsewhere_stores_the_choice_on_the_row_it_was_made_for() {
+        // A click is an `Action` dispatched straight to the table -- nothing in the
+        // pointer's path knows the field exists. So the list stayed open over a row
+        // it was not about, and committing asked what was selected *then*: choose
+        // German on the first track, click the third, and German went to the third.
+        let mut app = choosing_german();
+        assert_eq!(app.tracks.cursor(), 0, "the fixture should start on the first track");
+
+        app.act(Action::Point(Pane::Tracks, Some(1)));
+        assert_eq!(app.tracks.cursor(), 1, "the click did not move the cursor, so this tests nothing");
+
+        let stored = app.settle_the_field().expect("leaving the cell should store the choice");
+
+        assert_eq!(
+            stored,
+            Request::SetTrack {
+                tracks: vec!["t0".to_owned()],
+                property: "language".to_owned(),
+                value: serde_json::Value::String("de".to_owned()),
+            },
+            "the language went to the row the cursor ended on, not the one it was chosen for"
+        );
+        assert!(app.typing().is_none(), "the list is still open over a row it is not about");
+    }
+
+    #[test]
+    fn a_click_where_a_language_cannot_go_does_not_strand_the_list() {
+        // The other half, and the worse one to be left in: the cursor lands
+        // somewhere `cell_takes_text` is false, so `language_key` is never called
+        // again -- no key reaches the field, and esc is not in the keymap. The list
+        // could not be closed at all.
+        let mut app = choosing_german();
+
+        app.act(Action::Point(Pane::Files, Some(0)));
+        assert!(!app.cell_takes_text(), "the fixture is still on a language cell, so this tests nothing");
+
+        let stored = app.settle_the_field();
+
+        assert!(matches!(stored, Some(Request::SetTrack { .. })), "the choice was dropped: {stored:?}");
+        assert!(app.typing().is_none(), "the list survived with no key able to reach it");
+    }
+
+    #[test]
+    fn walking_the_matches_does_not_end_the_field() {
+        // `settle_the_field` runs every turn of the loop, so it has to be able to
+        // tell "the cursor left" from "the list is being read". Getting this wrong
+        // closes the field on the keystroke that opens it.
+        let mut app = choosing_german();
+
+        app.step_match(true);
+        assert_eq!(app.settle_the_field(), None, "reading the list ended it");
+        assert!(app.typing().is_some(), "the field closed while it was being used");
+
+        // And an ordinary redraw with nothing happening at all.
+        assert_eq!(app.settle_the_field(), None);
+        assert!(app.typing().is_some());
     }
 
     #[test]

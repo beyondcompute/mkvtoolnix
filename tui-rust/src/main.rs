@@ -1169,6 +1169,13 @@ fn interactive(
             apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
         }
 
+        // After them, and for all of them: the language field belongs to the cell
+        // it was opened on, and an action can move the cursor off that cell without
+        // ever passing through the field's own keys. See `settle_the_field`.
+        if let Some(request) = application.settle_the_field() {
+            apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
+        }
+
         if !application.running {
             break Ok(());
         }

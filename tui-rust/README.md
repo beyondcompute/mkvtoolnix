@@ -227,6 +227,16 @@ reading. `App::follow` turns an intent into "what to store" and "is the key used
 up", together, in one place — and both types live in `app.rs` because the handler is
 in the binary where no test reaches it, which is how the catch-all lasted.
 
+**The field is anchored to the cell it was opened on.** It records which tracks it
+is about; committing writes there, not wherever the cursor has since ended up. That
+is not belt-and-braces: `Intent` covers the keyboard, and the pointer does not go
+near it — a click is an `Action` dispatched straight to the table. So choosing a
+language on one row and clicking another wrote it to the row you clicked, and a
+click onto a cell where no language can go stranded the list with no key able to
+reach it. `settle_the_field` runs once a turn, after the actions, and ends the field
+as soon as the cursor is off its cell — storing, because leaving stores, and which
+device did the leaving is not a difference the user made.
+
 **The hints are buttons.** Pressing one does what the key does and nothing else —
 no cursor moved, no pane focused, because pressing `o open` is pressing `o`. A dim
 hint is not a target. Nor are the pairs: "arrows move" stands for two keys, and a
