@@ -533,11 +533,11 @@ fn externalise<B: ratatui::backend::Backend>(
             let clean = match document::chapters_changed(&text, &saved) {
                 Ok(Some(clean)) => clean,
                 Ok(None) => {
-                    application.message = Some("chapters unchanged".to_owned());
+                    application.message = Some("nothing changed".to_owned());
                     return None;
                 }
                 Err(problem) => {
-                    application.message = Some(format!("chapters unchanged — {problem}"));
+                    application.message = Some(format!("nothing changed — {problem}"));
                     return None;
                 }
             };
@@ -567,7 +567,14 @@ fn externalise<B: ratatui::backend::Backend>(
         }
 
         Target::Column(key) => {
-            let property = application.schema().iter().find(|property| property.key == *key)?.clone();
+            // `copy` is the one column with no schema entry, because it is not a
+            // setTrack property. See `document::the_copy_column`.
+            let synthetic = document::the_copy_column();
+            let property = if *key == synthetic.key {
+                synthetic
+            } else {
+                application.schema().iter().find(|property| property.key == *key)?.clone()
+            };
 
             // Cloned, because the editor runs for as long as somebody takes to
             // think and the borrow cannot last that long.
@@ -1315,7 +1322,7 @@ mod tests {
 
         let (enter, edit) = named("enter");
         assert!(!application.is_available(Action::Edit), "App itself does not query the language vocabulary");
-        assert_eq!(hint_state(&application, &keymap, enter, edit), ("edit", true), "the event loop does");
+        assert_eq!(hint_state(&application, &keymap, enter, edit), ("change", true), "the event loop does");
 
         application.type_into_cell(
             String::new(),

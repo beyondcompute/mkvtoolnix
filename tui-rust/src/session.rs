@@ -268,15 +268,27 @@ pub fn apply(
             let mut done = 0;
 
             let outcome = edits.iter().try_for_each(|edit| {
+                let continues = !std::mem::replace(&mut first, false);
+
+                // `copy` is not a setTrack property -- keeping a row is
+                // merge.setCopy, a different call with rules of its own. It is
+                // still a column, and the one every kind of row has. See
+                // `document::the_copy_column`.
+                if edit.property == "copy" {
+                    return client
+                        .ask(wire::SetCopyContinuing {
+                            track: edit.track.clone(),
+                            copy: edit.value.as_bool().unwrap_or(false),
+                            continues,
+                        })
+                        .map(|_| done += 1);
+                }
+
                 let mut props = serde_json::Map::new();
                 props.insert(edit.property.clone(), edit.value.clone());
 
                 client
-                    .ask(wire::SetTrackMany {
-                        tracks: vec![edit.track.clone()],
-                        props,
-                        continues: !std::mem::replace(&mut first, false),
-                    })
+                    .ask(wire::SetTrackMany { tracks: vec![edit.track.clone()], props, continues })
                     .map(|edited| {
                         declined.extend(edited.skipped);
                         done += 1;

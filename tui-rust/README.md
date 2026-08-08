@@ -353,7 +353,13 @@ it well.
 ## Editing somewhere bigger
 
 `x` hands the row under the cursor to `$EDITOR`; `ctrl+x` hands the column the
-cursor is in. The cursor decides what, the key decides how much — a row is one
+cursor is in. Both only in the track table: a row and a column are *of it*, and
+the files pane has neither.
+
+`enter` says **change** rather than "edit", because three keys now do something a
+person would call editing and a bar reading "enter edit  x row  ctrl+x column"
+invites the question of which one is the real one. `enter` changes the cell under
+the cursor, in place; that is the narrower word. The cursor decides what, the key decides how much — a row is one
 track's sixteen properties, a column is one property down every track that has
 it. Both are what the table is worst at: eleven properties have no column, and a
 column is twenty cells to walk to.
@@ -365,6 +371,15 @@ terminals report one.
 
 **What comes back is applied as one thing to take back.** Twenty lines changed is
 one press of `u`, which is what `continues` on `merge.setTrack` is for.
+
+A column's file opens with its name in a box, because every line in one reads
+`t3: yes` and five of the sixteen properties render identically. A row and the
+chapters get no box: their lines are already named — `language:`, `CHAPTER01=`.
+
+**The `cp` column is editable too**, even though keeping a row is `merge.setCopy`
+rather than a `setTrack` property and so is not in the schema. It is the one
+property every kind of row has, and dropping every tags row is one pass down a
+file instead of a dozen keystrokes.
 
 **A chapters row goes to the chapters**, not to the three properties the schema
 lists for one. They are flattened: a nested or hidden chapter becomes an ordinary

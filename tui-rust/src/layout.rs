@@ -324,14 +324,17 @@ impl Column {
         matches!(self, Self::Copy | Self::Language | Self::Default | Self::Forced | Self::Enabled | Self::Name)
     }
 
-    /// Which `merge.setTrack` property this column shows, when it shows one.
+    /// Which property this column shows, when it shows one.
     ///
-    /// `Copy` shows none: keeping or dropping a row is `merge.setCopy`, a
-    /// different call with different rules -- excluding a parent excludes what is
-    /// appended to it -- and it is a tick rather than a value. So the column is
-    /// editable in the table and is not a column a text editor is offered.
+    /// `copy` is not a `merge.setTrack` property -- keeping or dropping a row is
+    /// `merge.setCopy`, a different call with rules of its own -- but it is a
+    /// column, and the most useful one to edit in bulk: dropping every tags row is
+    /// one pass down a file rather than a dozen keystrokes. See
+    /// `document::the_copy_column` for how it is described without lying about
+    /// the schema.
     pub fn property(self) -> Option<&'static str> {
         match self {
+            Self::Copy => Some("copy"),
             Self::Language => Some("language"),
             Self::Name => Some("name"),
             Self::Default => Some("default"),

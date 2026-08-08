@@ -55,6 +55,52 @@ impl std::fmt::Display for Problem {
 /// `:` is the value, verbatim.
 const COMMENT: char = '#';
 
+/// A heading nobody can miss. For a column, and only for a column.
+///
+/// A column needs it: every line is `t3: yes`, five of the sixteen properties
+/// render exactly alike, and there is nothing else on screen saying which one you
+/// are looking at. A row does not -- its lines are named, `language:` and
+/// `commentary:` -- and neither do chapters, whose lines say `CHAPTER01=`. A box
+/// round those is shouting something already obvious.
+///
+/// Sized to what it holds rather than fixed, so a long label is not framed by a
+/// box narrower than itself.
+fn banner(title: &str) -> String {
+    let title = title.to_uppercase();
+    let rule: String = std::iter::repeat_n(COMMENT, (title.chars().count() + 4).max(34)).collect();
+
+    format!("{rule}\n{COMMENT} {title}\n{rule}\n\n")
+}
+
+/// The one column that is not a `merge.setTrack` property.
+///
+/// Whether a row goes into the output at all is `merge.setCopy`: a different call,
+/// with rules of its own -- excluding a parent excludes what is appended to it,
+/// and the answer comes back as the *effective* value rather than the one asked
+/// for. So it is not in `merge.trackSchema` and cannot be.
+///
+/// It is still the most useful column to edit in bulk, which is why it is here
+/// rather than left out: dropping every tags row, or keeping four subtitle tracks
+/// out of nine, is one pass down a file and a dozen keystrokes otherwise. And it
+/// is the one property *every* kind of row has -- a chapters row, a tags row and
+/// an attachment have nothing else.
+///
+/// Synthesised rather than faked into the schema: the schema is the core's answer
+/// about what setTrack writes, and adding a row to it here would make it a lie.
+pub fn the_copy_column() -> Property {
+    Property {
+        key: "copy".to_owned(),
+        label: "Keep in the output".to_owned(),
+        kind: "bool".to_owned(),
+        applies_to: ["video", "audio", "subtitles", "buttons", "chapters", "tags", "global-tags", "attachment"]
+            .iter()
+            .map(|kind| (*kind).to_owned())
+            .collect(),
+        choices: Vec::new(),
+        skip_when_appended: false,
+    }
+}
+
 /// One property of every row that has it.
 ///
 /// The rows come from the caller in the order the table shows them, so the file
@@ -63,12 +109,13 @@ const COMMENT: char = '#';
 pub fn write_column(state: &State, property: &Property, tracks: &[&Track]) -> String {
     let mut out = String::new();
 
-    out.push_str(&format!("{COMMENT} {} — one track per line.\n", property.label.to_lowercase()));
-    out.push_str(&format!("{COMMENT} {}\n", allowed(property)));
-    out.push_str(&format!("{COMMENT}\n{COMMENT} Lines starting with {COMMENT} are ignored.\n"));
-    out.push_str(&format!("{COMMENT} Delete a line to leave that track as it is.\n{COMMENT}\n"));
+    out.push_str(&banner(&property.label));
+    out.push_str(&format!("{COMMENT} One track per line. {}.\n", allowed(property)));
+    out.push_str(&format!("{COMMENT} Lines starting with {COMMENT} are ignored.\n"));
+    out.push_str(&format!("{COMMENT} Delete a line to leave that track as it is.\n"));
 
     for track in tracks {
+        out.push('\n');
         out.push_str(&format!("{COMMENT} {}\n", context(state, track)));
         out.push_str(&format!("{}: {}\n", track.id, current(track, &property.key)));
     }
@@ -81,14 +128,15 @@ pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
     let mut out = String::new();
 
     out.push_str(&format!("{COMMENT} {}\n", context(state, track)));
-    out.push_str(&format!("{COMMENT}\n{COMMENT} Lines starting with {COMMENT} are ignored.\n"));
-    out.push_str(&format!("{COMMENT} Delete a line to leave that property as it is.\n{COMMENT}\n"));
+    out.push_str(&format!("{COMMENT} Lines starting with {COMMENT} are ignored.\n"));
+    out.push_str(&format!("{COMMENT} Delete a line to leave that property as it is.\n"));
 
     // Only what applies to this kind of row. A file offering `defaultDuration`
     // on an audio track is a file whose lines the core would decline one by one,
     // and reading the refusals afterwards is a poor substitute for not asking.
     for property in schema.iter().filter(|property| property.applies_to(&track.kind)) {
-        out.push_str(&format!("{COMMENT} {}: {}\n", property.label, allowed(property)));
+        out.push('\n');
+        out.push_str(&format!("{COMMENT} {} — {}\n", property.label, allowed(property)));
         out.push_str(&format!("{}: {}\n", property.key, current(track, &property.key)));
     }
 
@@ -177,10 +225,10 @@ pub fn read_row(text: &str, schema: &[Property], track: &Track) -> Result<Vec<Ed
 pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> String {
     let mut out = String::new();
 
-    out.push_str(&format!("{COMMENT} {}\n", match chapters.len() {
-        0 => "No chapters yet. Add them below.".to_owned(),
-        1 => "1 chapter.".to_owned(),
-        many => format!("{many} chapters."),
+    out.push_str(&format!("{COMMENT} Chapters — {}\n", match chapters.len() {
+        0 => "none yet, add them below.".to_owned(),
+        1 => "1 of them.".to_owned(),
+        many => format!("{many} of them."),
     }));
     out.push_str(&format!("{COMMENT} A flat list: one time, one name, in order.\n"));
 
@@ -376,6 +424,9 @@ pub fn current(track: &Track, key: &str) -> String {
     let settings = &track.settings;
 
     match key {
+        // Not a setTrack property; see `the_copy_column`. Read from the row rather
+        // than from `settings`, which holds what setTrack writes.
+        "copy" => yes_no(track.copy),
         "name" => stream.map(|stream| stream.name().to_owned()).unwrap_or_default(),
         "language" => stream.map(|stream| stream.language().to_owned()).unwrap_or_default(),
         "default" => yes_no(stream.is_some_and(|stream| stream.default())),
@@ -462,6 +513,7 @@ mod tests {
                 {"key":"commentary","label":"Commentary","kind":"bool","appliesTo":["audio","video","subtitles"]},
                 {"key":"compression","label":"Compression","kind":"enum","choices":["default","none","zlib"],
                  "appliesTo":["audio","video","subtitles"]},
+                {"key":"default","label":"Default track","kind":"bool","appliesTo":["audio","video","subtitles"]},
                 {"key":"characterSet","label":"Character set","kind":"string","appliesTo":["subtitles","chapters"]}]"#,
         )
         .expect("the fixture schema should parse")
@@ -567,6 +619,58 @@ mod tests {
         // And refused on the way back in, rather than sent to be refused.
         let problem = read_row("characterSet: UTF-8\n", &schema, &state.tracks[0]).expect_err("accepted");
         assert!(problem.says.contains("does not apply"), "{:?}", problem.says);
+    }
+
+    #[test]
+    fn a_document_says_what_it_is_at_the_top() {
+        // Because it did not, and that was the complaint: in an editor full of
+        // `t3: yes` lines there was nothing saying *which* property you were
+        // looking at, and five of the sixteen render exactly alike.
+        let state = state();
+        let tracks: Vec<&Track> = state.tracks.iter().collect();
+
+        let text = write_column(&state, &property("default"), &tracks);
+        assert!(text.contains("# DEFAULT TRACK"), "a column does not name itself:\n{text}");
+        assert!(text.starts_with("####"), "the heading is not the first thing:\n{text}");
+
+        // A column only. A row's lines are named -- `language:`, `commentary:` --
+        // and chapters say `CHAPTER01=`, so a box round either is shouting
+        // something already obvious.
+        assert!(!write_row(&state, &schema(), &state.tracks[0]).contains("####"), "a row was given a banner");
+        assert!(!write_chapters(&[], 1).contains("####"), "the chapters were given a banner");
+        assert!(write_chapters(&[], 1).contains("Chapters"), "the chapters do not say what they are");
+
+        // Wide enough for what it holds, rather than a fixed box a long label
+        // hangs out of.
+        let long = write_column(&state, &the_copy_column(), &tracks);
+        let rule = long.lines().next().unwrap_or_default();
+        assert!(rule.chars().count() >= "# KEEP IN THE OUTPUT".len(), "the heading is wider than its rule:\n{long}");
+    }
+
+    #[test]
+    fn the_copy_column_is_offered_even_though_it_is_not_a_schema_property() {
+        // Keeping a row is merge.setCopy, not merge.setTrack, so it is not in the
+        // schema and cannot be. It is still the most useful column to edit in
+        // bulk, and the only property every kind of row has.
+        let copy = the_copy_column();
+
+        for kind in ["video", "audio", "subtitles", "chapters", "tags", "global-tags", "attachment"] {
+            assert!(copy.applies_to(kind), "copy should apply to a {kind} row");
+        }
+
+        let state = state();
+        let tracks: Vec<&Track> = state.tracks.iter().collect();
+        let text = write_column(&state, &copy, &tracks);
+
+        assert!(text.contains("t0: yes"), "a kept row should read as yes:\n{text}");
+        assert_eq!(read_column(&text, &copy, &tracks), Ok(vec![]), "an untouched copy column reported edits");
+
+        let dropped = read_column(&text.replace("t0: yes", "t0: no"), &copy, &tracks).expect("should read");
+        assert_eq!(
+            dropped,
+            vec![Edit { track: "t0".into(), property: "copy".into(), value: false.into() }],
+            "unticking a row did not read back"
+        );
     }
 
     #[test]

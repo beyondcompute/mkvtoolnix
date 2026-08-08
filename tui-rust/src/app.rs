@@ -287,11 +287,17 @@ impl Action {
             // not one -- one key, both directions, and the word says which. See
             // `hint_state`.
             Self::ToggleAppended => "un-append",
-            Self::Edit => "edit",
-            // What it does, not where it goes. "editor" would name the tool; a
-            // person pressing this wants to edit the row, and the tool is how.
-            Self::EditRow => "edit row",
-            Self::EditColumn => "edit column",
+            // "change", not "edit". Three keys now do something a person would
+            // call editing -- this one, `x` and `ctrl+x` -- and a bar reading
+            // "enter edit  x edit row  ctrl+x edit column" invites the question
+            // of which one is the real edit. This one changes the cell under the
+            // cursor, in place, and that is the narrower word.
+            Self::Edit => "change",
+            // What they do, not where they go. "editor" would name the tool; a
+            // person pressing these wants the row or the column, and the tool is
+            // how they get it.
+            Self::EditRow => "row",
+            Self::EditColumn => "column",
             Self::Quit => "quit",
         }
     }
@@ -1474,15 +1480,28 @@ impl App {
     fn column_property(&self) -> Option<String> {
         let key = self.cell?.column().property()?;
 
-        // Only if the core says it exists. The column names it; the schema is
-        // what says it can be written.
+        // `copy` is not in the schema and cannot be -- it is `merge.setCopy`, a
+        // different call with rules of its own. It is still a column, and the most
+        // useful one to edit in bulk. See `document::the_copy_column`.
+        if key == "copy" {
+            return Some(key.to_owned());
+        }
+
+        // Everything else only if the core says it exists. The column names it;
+        // the schema is what says it can be written.
         self.schema.iter().find(|property| property.key == key).map(|property| property.key.clone())
     }
 
     /// The rows a column applies to, in the order the table shows them.
     fn rows_for(&self, key: &str) -> Vec<&crate::model::Track> {
-        let Some(property) = self.schema.iter().find(|property| property.key == key) else {
-            return Vec::new();
+        let synthetic = crate::document::the_copy_column();
+        let property = if key == synthetic.key {
+            &synthetic
+        } else {
+            match self.schema.iter().find(|property| property.key == key) {
+                Some(property) => property,
+                None => return Vec::new(),
+            }
         };
 
         self.state.tracks.iter().filter(|track| property.applies_to(&track.kind)).collect()
@@ -2081,6 +2100,13 @@ impl App {
             // and is not built: its content is a path to an XML file, and mkvmerge
             // reads only XML for tags, so there is no pleasant text to put in
             // front of anybody. An attachment has neither content nor properties.
+            // Only in the track table. Both keys are about a row or a column *of
+            // it*: the files pane has neither, and the properties pane is a view
+            // of the row the table's cursor is on rather than a place with its own.
+            // Left ungated they answered from wherever the cursor happened to be,
+            // which is a key doing something to a table you are not looking at.
+            Action::EditRow | Action::EditColumn if self.focus() != Focus::Tracks => Effect::Nothing,
+
             Action::EditRow => match self.current_track() {
                 Some(track) if track.is_chapters() => match track.file.clone() {
                     // Chapters carried by a file, which is the only kind there
@@ -4972,6 +4998,31 @@ mod tests {
     }
 
     #[test]
+    fn neither_editor_key_reaches_out_of_the_track_table() {
+        // Both are about a row or a column *of the table*. The files pane has
+        // neither; the properties pane shows the row the table's cursor is on
+        // rather than having one of its own. Ungated they answered from wherever
+        // the cursor was, which is a key acting on a table you are not looking at.
+        let mut app = app_with(1, &["audio"]);
+        app.learn_schema(a_schema());
+        app.set_editable_columns(vec![crate::layout::Column::Name]);
+        app.set_viewport(6, 6, 6, 6);
+
+        assert!(app.is_available(Action::EditRow), "the fixture should offer them in the table");
+        assert!(app.is_available(Action::EditColumn));
+
+        app.look_at(Focus::Files);
+        assert_eq!(app.focus(), Focus::Files, "the files pane should have taken the cursor");
+        assert!(!app.is_available(Action::EditRow), "a row was offered from the files pane");
+        assert!(!app.is_available(Action::EditColumn), "a column was offered from the files pane");
+
+        app.look_at(Focus::Properties);
+        assert_eq!(app.focus(), Focus::Properties, "the properties pane should have taken the cursor");
+        assert!(!app.is_available(Action::EditRow), "a row was offered from the properties pane");
+        assert!(!app.is_available(Action::EditColumn), "a column was offered from the properties pane");
+    }
+
+    #[test]
     fn without_a_schema_neither_editor_key_is_offered() {
         // The schema decides what a file may contain and what it may say. An
         // older core that cannot be asked leaves the keys dark rather than
@@ -4992,9 +5043,15 @@ mod tests {
         app.learn_schema(a_schema());
         app.set_editable_columns(vec![crate::layout::Column::Copy, crate::layout::Column::Name]);
 
-        // Aimed by the cursor, so there is nothing to pick. Starting on `copy`
-        // and stepping right onto `name`.
-        assert!(!app.is_available(Action::EditColumn), "copy is a tick and a different call, not a column of values");
+        // Aimed by the cursor, so there is nothing to pick. `copy` is a column
+        // like any other here even though it is not a setTrack property: it is
+        // the one every kind of row has, and dropping every tags row is what a
+        // pass down a file is for.
+        assert_eq!(
+            app.act(Action::EditColumn),
+            Some(Request::Externalise(Target::Column("copy".to_owned()))),
+            "the copy column was not offered"
+        );
 
         app.act(Action::CrossPane(Side::Right));
         assert_eq!(app.cell().map(Cell::column), Some(crate::layout::Column::Name), "the fixture did not reach name");
