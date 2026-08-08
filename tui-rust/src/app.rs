@@ -1064,21 +1064,14 @@ impl Typing {
 
 /// What one keystroke means to the language cell.
 ///
-/// Every key is one of these, and the match that decides which is exhaustive over
-/// `KeyCode` -- there is no catch-all arm, so a key nobody thought about is a
-/// compile error rather than a guess.
+/// Every key is one of these, and the match deciding which is exhaustive over
+/// `KeyCode` -- no catch-all, so a key nobody thought about is a compile error
+/// rather than a guess. The handler used to guess: `_ =>` stored the highlighted
+/// match, reading "anything I do not recognise means leaving the cell", so `U`
+/// set a language *and* redid the last change.
 ///
-/// That is the whole reason the type exists. The handler used to end in `_ =>`
-/// storing the highlighted match, which read "any key I do not recognise means
-/// leave the cell". It does not: `U` on an untouched list wrote `en` to the track
-/// *and* redid the last change -- one keystroke, two edits, neither asked for. A
-/// catch-all cannot tell "a step out of the cell" from "a key with nothing to do
-/// with this cell", and it had guessed the destructive one.
-///
-/// Deciding here rather than in the handler for the same reason `down_in_matches`
-/// is here: the handler lives in the binary because *opening* the field needs the
-/// core, and nothing that does not need the core should be in there with it --
-/// where no test reaches it.
+/// Here rather than in the handler for the reason `down_in_matches` is: the
+/// handler is in the binary, where no test reaches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intent {
     /// Show the whole list, nothing typed yet.
@@ -1162,10 +1155,9 @@ impl Intent {
 
 /// What is left of a keystroke once the state has done everything it can with it.
 ///
-/// The point of the type is that "what to store" and "whether the key is used up"
-/// are answered together, by the same match, for every intent -- so an intent that
-/// stores nothing cannot be written as one that stores something. Both answers used
-/// to be spread across nine arms in the binary, which is where they disagreed.
+/// "What to store" and "is the key used up" are answered together, by one match,
+/// for every intent. They used to be spread over nine arms in the binary, which is
+/// where they disagreed.
 #[derive(Debug, PartialEq)]
 pub enum Next {
     /// The core has to say what matches this before the field can change -- the

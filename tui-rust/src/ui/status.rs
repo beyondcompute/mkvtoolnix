@@ -54,11 +54,12 @@ pub(crate) fn cost_of(hint: &crate::ui::Hint) -> usize {
 
 /// The same hint drawn beside the destination rather than in the flow.
 ///
-/// One space narrower at each end: a hint in the flow carries the gap to the next
-/// one, and this one's neighbour is the `→` the output block brings its own space
-/// for. Three spaces between "output" and the arrow read as two separate things.
+/// Two cells narrower, and said as a difference from `cost_of` rather than
+/// measured again: a hint in the flow carries the gap to the next one, and this
+/// one's neighbour is the `→` the output block brings its own space for. Three
+/// spaces between "output" and the arrow read as two separate things.
 pub(crate) fn cost_beside_the_path(hint: &crate::ui::Hint) -> usize {
-    display_width(hint.key) + display_width(hint.label) + 1
+    cost_of(hint) - 2
 }
 
 pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
@@ -71,7 +72,7 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     // getting the position the eye lands on first. Ordered here rather than by
     // moving the binding, so keys.rs stays grouped by the argument for each key
     // rather than by where it ends up on screen.
-    let leads = move |hint: &&crate::ui::Hint| hint.action != Some(crate::app::Action::Mux);
+    let writes_the_file = |hint: &&crate::ui::Hint| hint.action == Some(crate::app::Action::Mux);
 
     // Every other key after it, the two about files included. They were drawn in
     // the files pane's bottom border for a while and are not any more: a border is
@@ -79,8 +80,8 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     // the bar and concludes the program cannot open a file. One list, in one place.
     hints
         .iter()
-        .filter(|hint| (hint.scope == Scope::Global) && !leads(hint))
-        .chain(hints.iter().filter(|hint| ((hint.scope == Scope::Global) || (hint.scope == Scope::Files)) && leads(hint)))
+        .filter(|hint| (hint.scope == Scope::Global) && writes_the_file(hint))
+        .chain(hints.iter().filter(|hint| ((hint.scope == Scope::Global) || (hint.scope == Scope::Files)) && !writes_the_file(hint)))
         // Greyed rather than dropped when it would do nothing, like the global
         // ones: a files key is always part of the program, and `a` dark is how
         // "there is nothing to append onto" is said.
