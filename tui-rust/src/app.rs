@@ -373,6 +373,105 @@ impl Action {
         }
     }
 
+    /// The action that takes this one back, if one does.
+    ///
+    /// Not `counterpart`, which is about *direction*: up and down are a pair and
+    /// neither undoes the other. An inverse undoes. The two are separate questions
+    /// and `counterpart` answers `None` for undo and redo on purpose, so that each
+    /// is lit by its own availability.
+    ///
+    /// What it is for: **case is inversion.** An action with an inverse binds it to
+    /// the capital of the same letter and to nothing else -- `u` and `U` -- so a
+    /// reader who knows one knows the other. A modifier is not inversion, and a
+    /// capital whose lower case is an unrelated verb is a coincidence waiting to
+    /// mislead. Both are checked in `keys.rs`.
+    pub fn inverse(self) -> Option<Action> {
+        match self {
+            Self::Undo => Some(Self::Redo),
+            Self::Redo => Some(Self::Undo),
+
+            // Named one by one, so that an action with an inverse cannot be added
+            // without binding it where the rule says. `ToggleAppended` and
+            // `ToggleCopy` are their own inverses -- a toggle is not a pair of
+            // verbs, and giving one a capital would be two keys for one idea.
+            Self::MoveCursor(_)
+            | Self::Reorder(_)
+            | Self::CyclePane(_)
+            | Self::CrossPane(_)
+            | Self::Focus(_)
+            | Self::Point(..)
+            | Self::Wheel(..)
+            | Self::ScrollTo(..)
+            | Self::ToggleCopy
+            | Self::ToggleAllTags
+            | Self::ToggleAppended
+            | Self::ClearCell
+            | Self::Edit
+            | Self::EditDestination
+            | Self::EditRow
+            | Self::EditColumn
+            | Self::View
+            | Self::Mux
+            | Self::Encode
+            | Self::Open
+            | Self::Append
+            | Self::CloseFile
+            | Self::Quit => None,
+        }
+    }
+
+    /// The action this one is a variation of, when a modifier is what separates
+    /// them.
+    ///
+    /// **`ctrl`+letter is the same letter's verb, varied -- never a different
+    /// verb.** `a` appends onto a file and `ctrl+a` un-appends one; `x` edits this
+    /// row and `ctrl+x` this column; `q` quits and `ctrl+q` quits from a cell where
+    /// `q` is a letter. That is the whole legitimate family, and `keys.rs` refuses a
+    /// control binding that does not name one.
+    ///
+    /// The rule was written the other way round first -- "ctrl is only for escaping
+    /// a text cell" -- which would have made `ctrl+a` and `ctrl+x` wrong and wanted
+    /// them rebound. They are not wrong; the description was. Three of the four
+    /// existing control keys are variations, and the fourth says why it is not.
+    pub fn varies_from(self) -> Option<Action> {
+        match self {
+            Self::ToggleAppended => Some(Self::Append),
+            Self::EditColumn => Some(Self::EditRow),
+
+            // Itself: the same verb, reached where the plain letter is a letter.
+            // "I cannot get out" is the one thing a terminal program must never be.
+            Self::Quit => Some(Self::Quit),
+
+            // `ClearCell` is the written exception and the only one. `ctrl+u` is
+            // readline's kill-to-start, which every shell has and nobody expects to
+            // be a variation of undo. Named in `keys.rs`'s departures with that
+            // reason, rather than bent into this shape.
+            Self::ClearCell => None,
+
+            Self::MoveCursor(_)
+            | Self::Reorder(_)
+            | Self::CyclePane(_)
+            | Self::CrossPane(_)
+            | Self::Focus(_)
+            | Self::Point(..)
+            | Self::Wheel(..)
+            | Self::ScrollTo(..)
+            | Self::ToggleCopy
+            | Self::ToggleAllTags
+            | Self::Undo
+            | Self::Redo
+            | Self::Edit
+            | Self::EditDestination
+            | Self::EditRow
+            | Self::View
+            | Self::Mux
+            | Self::Encode
+            | Self::Open
+            | Self::Append
+            | Self::CloseFile => None,
+        }
+    }
+
     /// The same action in the other direction, if it has one.
     ///
     /// This is what a hint uses to cover its pair without needing to know which
@@ -1266,6 +1365,16 @@ pub enum Intent {
     Unrelated,
 }
 
+/// Whether this character could narrow a language search.
+///
+/// Everything a tag or an English name is made of. The core matches against both
+/// (`languages.cpp`), and it trims the query, so a character outside this set can
+/// only ever leave the box matching what it already matched -- there is nothing for
+/// the field to gain by taking it, and a key to lose.
+pub fn takes_a_language_character(letter: char) -> bool {
+    letter.is_alphanumeric() || " -(),.'".contains(letter)
+}
+
 impl Intent {
     /// `open` is whether a field is already up: it changes what several keys
     /// mean, and nothing else does.
@@ -1283,9 +1392,23 @@ impl Intent {
             Char('u') if open && control => Intent::Drop,
 
             // A character narrows the search, and opens the field if it is shut.
-            // Lower case only: matching is case-insensitive, so nothing is lost
-            // by letting the capitals through to shift+K/J.
-            Char(letter) if !control && !letter.is_uppercase() => Intent::Narrow(letter),
+            //
+            // Lower case only: matching is case-insensitive, so nothing is lost by
+            // letting the capitals through -- `U` is redo.
+            //
+            // And only characters a language search could use. Everything a tag or
+            // an English name contains: letters, digits, the space in "Old English",
+            // and the punctuation in "Greek (ancient, -1453)". Nothing else can
+            // narrow anything, so the field has no claim on it.
+            //
+            // Found by moving reorder to `<` and `>`. `'<'.is_uppercase()` is false,
+            // so the field swallowed it and reordering stopped working on a language
+            // cell -- which is the very property the old `shift+K/J` binding was
+            // chosen for, and which the test asserting it is why this is not a
+            // silent regression. Better stated this way round regardless: which
+            // characters the field wants is a fact about language names, not about
+            // which keys happen to be bound elsewhere.
+            Char(letter) if !control && !letter.is_uppercase() && takes_a_language_character(letter) => Intent::Narrow(letter),
 
             Enter if !open => Intent::Open,
 
@@ -4922,7 +5045,7 @@ mod tests {
         // recorded beside the binding -- one entry for one idea, answering for the
         // key that always works.
         assert!(!keys::shadowed_by_typing(&keymap, "tab, f/t/p"));
-        assert!(!keys::shadowed_by_typing(&keymap, "shift+K/J"), "reordering must survive a field");
+        assert!(!keys::shadowed_by_typing(&keymap, "< >"), "reordering must survive a field");
         assert!(!keys::shadowed_by_typing(&keymap, "U"), "and so must the capital ones");
         // A modifier takes the key back out of the text, which is the entire
         // reason these two are bound with one. Reading the character off the
@@ -5394,6 +5517,43 @@ mod tests {
         // And an ordinary redraw with nothing happening at all.
         assert_eq!(app.settle_the_surface(), None);
         assert!(app.typing().is_some());
+    }
+
+    #[test]
+    fn the_language_cell_only_takes_characters_a_language_search_can_use() {
+        // The cell shadows letters on purpose, and that bargain is why the keys
+        // that must work everywhere avoid them. But it was shadowing *every*
+        // non-capital, so moving reorder to `<` and `>` handed those to the search
+        // box -- and reordering stopped working on a language cell, which is the
+        // property `shift+K/J` had been chosen for.
+        //
+        // The line is drawn by what a search can use rather than by what happens to
+        // be bound: letters and digits, the space in "Old English", the punctuation
+        // in "Greek (ancient, -1453)".
+        for letter in ['d', 'e', '2', ' ', '-', '(', ')', ','] {
+            assert_eq!(
+                Intent::of(pressed(letter), false),
+                Intent::Narrow(letter),
+                "{letter:?} appears in a language and should narrow the search"
+            );
+        }
+
+        for letter in ['<', '>', '/', '=', '*', '#'] {
+            assert_eq!(
+                Intent::of(pressed(letter), false),
+                Intent::Unrelated,
+                "{letter:?} cannot narrow a language search, so the cell has no claim on it"
+            );
+        }
+
+        // Which is what keeps reorder alive there, and the hint honest about it.
+        let keymap = crate::keys::default_keymap();
+        assert_eq!(
+            crate::keys::action_for(&keymap, pressed('<')),
+            Some(Action::Reorder(Direction::Up)),
+            "the reorder key is not bound where this claims"
+        );
+        assert!(!crate::keys::shadowed_by_typing(&keymap, "< >"), "reordering was shadowed by the language cell");
     }
 
     #[test]

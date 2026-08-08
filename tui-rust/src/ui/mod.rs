@@ -40,7 +40,7 @@ pub struct Hint {
     pub scope: crate::app::Scope,
     /// What pressing it does, when it names one thing.
     ///
-    /// `None` for a hint that stands for a pair -- "arrows move", "shift+K/J
+    /// `None` for a hint that stands for a pair -- "arrows move", "< >
     /// reorder". Those are legends for two keys and a click on one cannot say
     /// which was meant, so they are read rather than pressed.
     pub action: Option<crate::app::Action>,

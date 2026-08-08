@@ -32,8 +32,8 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 
 /// The default keymap.
 ///
-/// Arrows move and cross between panes at an edge; shift+K and shift+J reorder;
-/// f, t and p jump straight to a pane.
+/// Arrows move and cross between panes at an edge; `<` and `>` reorder; f, t and p
+/// jump straight to a pane.
 ///
 /// No binding depends on a modifier surviving *on an arrow key*: measurement with
 /// --keys on Terminal.app showed shift stripped, ctrl taken by the system, and
@@ -80,19 +80,22 @@ pub fn default_keymap() -> Vec<Binding> {
         // The alt+arrow alias that used to sit here is gone: it could not fire,
         // and the same press produced characters that could.
         //
-        // Angle brackets need shift, but shift on punctuation is delivered
-        // normally; it is only shift+arrow that gets stripped. This is a default
-        // rather than a decision -- the table is data, and the keymap becomes
-        // configurable with the layout config.
-        // Reorder: shift+K up, shift+J down.
+        // Angle brackets need shift, and shift on a character is carried by the
+        // character -- `action_for` ignores the flag for every `Char`, which is what
+        // makes one binding enough on terminals that report it and terminals that
+        // do not. This is a default rather than a decision: the table is data, and
+        // the keymap becomes configurable with the layout config.
         //
-        // J and K are safe from the phantom-keypress problem that rules out
-        // brackets and A-D: those are final bytes of arrow escape sequences,
-        // which a mangled alt+arrow emits as literal characters. J and K are not.
-        // Once each: the matcher ignores the SHIFT flag on a capital, so both
-        // kinds of terminal land here.
-        with(KeyModifiers::SHIFT, KeyCode::Char('K'), Action::Reorder(Direction::Up), Some("shift+K/J")),
-        with(KeyModifiers::SHIFT, KeyCode::Char('J'), Action::Reorder(Direction::Down), None),
+        // These were `shift+K` and `shift+J` for a while, and the paragraphs above
+        // are the argument that was written for `<`/`>` before that. Three things
+        // brought it back. A capital is where an *inverse* belongs -- `u`/`U` -- and
+        // reorder up and down are a pair rather than a verb and its undoing, so the
+        // case was saying the wrong thing about them. `K` is not the first letter of
+        // "reorder", so it could not be justified as a mnemonic either. And J and K
+        // are the two letters `h/j/k/l` motions would want, which the keymap had
+        // promised to keep free while spending them.
+        plain(KeyCode::Char('<'), Action::Reorder(Direction::Up), Some("< >")),
+        plain(KeyCode::Char('>'), Action::Reorder(Direction::Down), None),
 
         // Jump straight to a pane. Stepping there with arrows already works, so
         // these are for going directly, and a letter cannot be intercepted.
@@ -231,15 +234,22 @@ pub fn default_keymap() -> Vec<Binding> {
 /// silently do what alt+up does, which is the opposite of useful while deciding
 /// whether this terminal tells them apart.
 pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
-    // A capital carries its shift in the character, and terminals differ on
-    // whether they set the flag as well -- Terminal.app does. Comparing the flag
+    // A character carries its shift in the character itself, and terminals differ
+    // on whether they set the flag as well -- Terminal.app does. Comparing the flag
     // too is counting the same thing twice, and left a binding dead on half the
     // terminals in the world.
     //
     // K and J were bound twice to work around it, with a comment explaining why;
     // U was added later, bound once, and simply did not work. A trap that has to
     // be remembered at every binding is a trap in the matcher.
-    let ignore_shift = matches!(event.code, KeyCode::Char(character) if character.is_uppercase());
+    //
+    // Every character, not just the capitals, which is what this said until the
+    // reorder keys moved to `<` and `>`. Those need shift on most layouts, exactly
+    // as a capital does, and `'<'.is_uppercase()` is false -- so the narrower rule
+    // would have left them dead on the terminals that report the flag, which is the
+    // very defect it was written to fix. There is nothing to lose by widening it:
+    // shift+a and A are the same event, so no binding can want to tell them apart.
+    let ignore_shift = matches!(event.code, KeyCode::Char(_));
     let without_shift = |modifiers: KeyModifiers| if ignore_shift { modifiers.difference(KeyModifiers::SHIFT) } else { modifiers };
 
     keymap
@@ -253,7 +263,7 @@ pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
 /// Bindings with the same displayed hint form one group, and each action also
 /// contributes the counterpart its type supplies: `Reorder(Up)` knows its
 /// opposite is `Reorder(Down)`. Thus both a directional pair and a label
-/// such as `shift+K/J` are available when any key they visibly name is available.
+/// such as `< >` are available when any key they visibly name is available.
 ///
 /// The earlier shape, `(hint, Action)` with the directions as separate variants,
 /// is what let "reorder" grey out on the first track: up was impossible, down
@@ -297,13 +307,189 @@ pub fn shadowed_by_typing(keymap: &[Binding], hint: &str) -> bool {
         .filter(|binding| binding.hint == Some(hint))
         .any(|binding| {
             binding.modifiers.is_empty()
-                && matches!(binding.code, KeyCode::Char(character) if !character.is_uppercase())
+                && matches!(binding.code, KeyCode::Char(character)
+                    if !character.is_uppercase() && crate::app::takes_a_language_character(character))
         })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bindings that do not follow a rule, each with the reason it does not.
+    ///
+    /// The list is the point. A key may depart -- three do -- but the departure has
+    /// to be written down beside the key, so the next person to want a letter reads
+    /// what was already decided instead of deciding it again. An empty list would be
+    /// a stricter rule than this program can keep; an unwritten departure is how the
+    /// keymap got here.
+    const DEPARTURES: &[(&str, &str)] = &[
+        (
+            "U",
+            "the inverse of `u`, so case names it rather than the word: R3 says an \
+             inverse is the capital of its letter, and \"redo\" has no `U` in it",
+        ),
+        (
+            "x",
+            "no word to be the first letter of. `e` is encode and `r` reads as \
+             reload; `x` was taken because it is free, short and confusable with \
+             nothing -- see the binding",
+        ),
+        (
+            "d",
+            "labelled \"output\" because `o` is spent on the more frequent act, and \
+             `destination` costs four columns on the row that carries the path",
+        ),
+        (
+            "ctrl+u",
+            "readline's kill-to-start, which is not a variation of undo. Every shell \
+             binds it and nobody reads it as `u` with a modifier",
+        ),
+    ];
+
+    fn departure(key: &str) -> bool {
+        DEPARTURES.iter().any(|(named, reason)| (*named == key) && !reason.is_empty())
+    }
+
+    /// What a bare character is bound to, if anything.
+    fn bare(keymap: &[Binding], character: char) -> Option<Action> {
+        keymap
+            .iter()
+            .find(|binding| (binding.code == KeyCode::Char(character)) && binding.modifiers.is_empty())
+            .map(|binding| binding.action)
+    }
+
+    #[test]
+    fn a_control_binding_is_a_variation_of_its_own_letter() {
+        // R4. `a` appends and `ctrl+a` un-appends; `x` is this row and `ctrl+x` this
+        // column; `q` quits and `ctrl+q` quits where `q` is a letter. A control key
+        // that means an unrelated verb is a second keyspace nobody can predict, so
+        // it has to name the plain letter it varies -- or say why it does not.
+        let keymap = default_keymap();
+
+        for binding in &keymap {
+            if !binding.modifiers.contains(KeyModifiers::CONTROL) {
+                continue;
+            }
+
+            let KeyCode::Char(character) = binding.code else { continue };
+            let named = format!("ctrl+{character}");
+
+            if departure(&named) {
+                continue;
+            }
+
+            let varies = binding.action.varies_from().unwrap_or_else(|| {
+                panic!("{named} varies from nothing and is not in DEPARTURES: {:?}", binding.action)
+            });
+
+            assert_eq!(
+                bare(&keymap, character),
+                Some(varies),
+                "{named} varies from {varies:?}, which is not what bare `{character}` is bound to"
+            );
+        }
+    }
+
+    #[test]
+    fn an_inverse_is_the_capital_of_its_own_letter() {
+        // R3. Case is inversion, and nothing else is: a modifier does not invert,
+        // and a capital whose lower case is an unrelated verb is a coincidence
+        // waiting to mislead.
+        let keymap = default_keymap();
+
+        for binding in &keymap {
+            let Some(inverse) = binding.action.inverse() else { continue };
+            let KeyCode::Char(character) = binding.code else {
+                panic!("{:?} has an inverse but is not bound to a character", binding.action);
+            };
+
+            assert!(
+                !binding.modifiers.contains(KeyModifiers::CONTROL),
+                "{:?} is reached through a modifier, and a modifier is not inversion",
+                binding.action
+            );
+
+            // The inverse is bound to the same letter in the other case, and to
+            // nothing else.
+            let other = if character.is_uppercase() {
+                character.to_ascii_lowercase()
+            } else {
+                character.to_ascii_uppercase()
+            };
+
+            let bound: Vec<KeyCode> = keymap
+                .iter()
+                .filter(|candidate| candidate.action == inverse)
+                .map(|candidate| candidate.code)
+                .collect();
+
+            assert_eq!(
+                bound,
+                vec![KeyCode::Char(other)],
+                "{inverse:?} is the inverse of {:?}, so it belongs on `{other}` and nowhere else",
+                binding.action
+            );
+        }
+    }
+
+    #[test]
+    fn a_hinted_letter_is_the_first_letter_of_what_the_bar_calls_it() {
+        // R2. A key named after a word nothing on screen uses is a key you have to
+        // be told about. Checked on the hinted bindings, because the hint and its
+        // label are what a reader sees -- `f`/`t`/`p` carry no hint of their own and
+        // are named after the panes they jump to, which the bar says in the text of
+        // tab's entry.
+        let keymap = default_keymap();
+
+        for binding in &keymap {
+            let Some(hint) = binding.hint else { continue };
+            let KeyCode::Char(character) = binding.code else { continue };
+
+            if binding.modifiers.contains(KeyModifiers::CONTROL) || !character.is_alphabetic() {
+                continue;
+            }
+
+            if departure(hint) {
+                continue;
+            }
+
+            let label = binding.action.label();
+            assert_eq!(
+                character.to_ascii_lowercase(),
+                label.chars().next().expect("a label is not empty").to_ascii_lowercase(),
+                "`{character}` is labelled {label:?}, which does not start with it, and is not in DEPARTURES"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_is_bound_to_a_control_key_the_terminal_cannot_send() {
+        // ctrl+i and ctrl+m do not exist as far as a terminal is concerned. Ctrl
+        // with a letter sends the letter minus 0x40, so `I` (0x49) becomes 0x09 --
+        // which is Tab -- and `M` (0x4D) becomes 0x0D, which is Enter. crossterm
+        // reads those two bytes as `Tab` and `Enter` with no modifier
+        // (event/sys/unix/parse.rs: the `b'\r'` and `b'\t'` arms sit above the
+        // `\x01..=\x1A` one and win), so a binding on either compiles, reads
+        // correctly in the table above, and can never fire.
+        //
+        // Only the kitty keyboard protocol can tell them apart. This asks for it
+        // (`request_unambiguous_keys`) and must not depend on it, because most
+        // terminals do not answer.
+        //
+        // ctrl+j and ctrl+h are fine, and for a reason worth knowing: raw mode is
+        // what saves ctrl+j, since crossterm maps `\n` to Enter only when raw mode
+        // is off.
+        let keymap = default_keymap();
+
+        for character in ['i', 'm'] {
+            let bound = keymap
+                .iter()
+                .any(|binding| (binding.code == KeyCode::Char(character)) && binding.modifiers.contains(KeyModifiers::CONTROL));
+
+            assert!(!bound, "ctrl+{character} arrives as Tab or Enter, so the binding would never fire");
+        }
+    }
 
     #[test]
     fn a_capital_works_whether_or_not_the_terminal_reports_the_shift() {
@@ -318,8 +504,12 @@ mod tests {
 
         for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
             assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('U'), modifiers)), Some(Action::Redo), "redo, {modifiers:?}");
+            // The same argument for a character that is not a letter: `<` needs
+            // shift as surely as a capital does, and `'<'.is_uppercase()` is false --
+            // so a rule that only ignored the flag for capitals would leave the
+            // reorder keys dead on the terminals that report it.
             assert_eq!(
-                action_for(&keymap, KeyEvent::new(KeyCode::Char('K'), modifiers)),
+                action_for(&keymap, KeyEvent::new(KeyCode::Char('<'), modifiers)),
                 Some(Action::Reorder(Direction::Up)),
                 "reorder, {modifiers:?}"
             );
@@ -367,19 +557,19 @@ mod tests {
 
     #[test]
     fn reordering_works_whether_or_not_shift_is_reported() {
-        // A capital arrives as Char('J'); whether the SHIFT flag comes with it
-        // varies by terminal, and the matcher is exact. Both forms are bound, or
-        // the key would be dead on half of them.
+        // `<` and `>` need shift on most layouts, and whether the flag arrives with
+        // them varies by terminal. One binding each, because the matcher ignores the
+        // flag for every character -- the shift is already in the character.
         let keymap = default_keymap();
 
         for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
             assert_eq!(
-                action_for(&keymap, KeyEvent::new(KeyCode::Char('K'), modifiers)),
+                action_for(&keymap, KeyEvent::new(KeyCode::Char('<'), modifiers)),
                 Some(Action::Reorder(Direction::Up)),
-                "shift+K should reorder upwards with modifiers {modifiers:?}"
+                "`<` should reorder upwards with modifiers {modifiers:?}"
             );
             assert_eq!(
-                action_for(&keymap, KeyEvent::new(KeyCode::Char('J'), modifiers)),
+                action_for(&keymap, KeyEvent::new(KeyCode::Char('>'), modifiers)),
                 Some(Action::Reorder(Direction::Down))
             );
         }
@@ -387,10 +577,13 @@ mod tests {
 
     #[test]
     fn lowercase_j_and_k_do_nothing() {
-        // Only the shifted pair reorders. Plain j and k are not navigation here.
+        // Reorder moved to `<`/`>`, which frees all four of `h j k l` -- the letters
+        // motions would want, and which `todo.txt` had promised to keep free while
+        // `shift+K/J` was spending two of them. Nothing is bound to any of them, and
+        // this is the promise being kept rather than merely restated.
         let keymap = default_keymap();
 
-        for character in ['j', 'k'] {
+        for character in ['h', 'j', 'k', 'l', 'J', 'K'] {
             assert_eq!(
                 action_for(&keymap, KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE)),
                 None
@@ -438,12 +631,12 @@ mod tests {
 
     #[test]
     fn a_hint_covers_both_directions_it_names() {
-        // "shift+K/J" and "↑↓" each label two opposite actions. If a hint only
+        // "< >" and "↑↓" each label two opposite actions. If a hint only
         // knew about the first, it would grey out at the top of a list where
         // going up is impossible but going down is not.
         let hints = hints(&default_keymap());
 
-        let reorder = hints.iter().find(|(hint, _)| hint.contains('K')).expect("a reorder hint");
+        let reorder = hints.iter().find(|(hint, _)| hint.contains('<')).expect("a reorder hint");
         assert!(reorder.1.contains(&Action::Reorder(Direction::Up)) && reorder.1.contains(&Action::Reorder(Direction::Down)));
 
         let movement = hints.iter().find(|(hint, _)| hint.contains("arrows")).expect("a movement hint");
