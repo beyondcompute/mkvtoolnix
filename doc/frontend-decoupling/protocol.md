@@ -98,6 +98,7 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
 | `merge.chaptersOf {file}` | the chapters inside a source file, flattened |
 | `merge.viewAttachment {track, into}` | writes one attachment out; `{path, kind, bytes}` |
+| `merge.viewTags {track, into}` | writes one tags row out as XML; `{path}` |
 | `merge.removeFiles {files, continues?}` | |
 | `merge.moveFiles {files, direction, continues?}` | |
 | `merge.moveTracks {tracks, direction, continues?}` | one position per call |
@@ -203,6 +204,32 @@ Where `into` should point is the front-end's business, but note the one thing it
 must not be: a directory the front-end deletes on exit. `open` returns as soon as
 the desktop accepts the request, and some handlers keep the path and read it again
 later — Font Book when the font is actually installed, Preview on save.
+
+**`merge.viewTags` is the third read that opens a file**, and the one that filters.
+A tags row reports a count because a count is all muxing needs; what the tags *say*
+is only in the file. It writes the XML `mkvextract tags` writes, through the same
+converter, into the directory `into` names.
+
+**One row, not the whole file.** `mkvextract` puts every tag in one document — the
+file's own and each track's, under one `<Tags>` root, told apart only by whether a
+`<Targets>` carries a `<TrackUID>`. That is right for extracting and wrong here,
+because the table has a row per set: a key pressed on "tags for t0" that showed the
+global ones too would be describing something the reader did not point at. So a
+track's row keeps the tags targeting its UID, and the global row keeps the ones
+targeting no track.
+
+The UID is not the row's id. A tags row is identified by the *track id* it belongs
+to, and a tag targets that track's `KaxTrackUID`; identification reports both, so
+the core resolves it among the file's own tracks rather than reading the file twice.
+
+Written read-only, for the reason `merge.viewAttachment` is: nothing reads it back.
+Whether tags should be *editable* is undecided — XML is miserable to hand-edit and
+tags have no equivalent of the simple chapter format — and being able to look at
+what a file holds is what tells anybody whether that is worth solving.
+
+No count in the reply, deliberately. The row already carries one, and it counts
+`<Simple>` elements where this would have counted `<Tag>`: two numbers for one row,
+both true and disagreeing.
 
 ### Properties
 

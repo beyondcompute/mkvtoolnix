@@ -2275,6 +2275,86 @@ scenario "an attachment is written out under a name of our own making" do |c, tm
   expect(wrong["message"].include?("not an attachment"), "unexpected error: #{wrong['message']}")
 end
 
+scenario "a tags row is written out as its own XML, not the whole file's" do |c, tmp_dir|
+  # A tags row reports a count; what the tags say is only in the file. mkvextract
+  # writes every tag in one document -- the file's own and each track's, under one
+  # <Tags> root -- which is right for extracting and wrong for a row: the table has
+  # one row per set, so a key pressed on "tags for t0" must not show the global ones.
+  mkvmerge = File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge")
+
+  # Two files and two options rather than one document with a <TrackUID> in it: the
+  # UID of an output track is mkvmerge's to choose, so a hardcoded one targets
+  # nothing and the tag arrives attached to no track. `--tags TID:file` lets it set
+  # the target itself, which is what makes this fixture deterministic.
+  globally = File.join(tmp_dir, "global-tags.xml")
+  per_track = File.join(tmp_dir, "track-tags.xml")
+
+  File.write(globally, <<~XML)
+    <?xml version="1.0" encoding="UTF-8"?>
+    <Tags><Tag><Targets/>
+      <Simple><Name>TITLE</Name><String>A Whole Episode</String></Simple>
+    </Tag></Tags>
+  XML
+
+  File.write(per_track, <<~XML)
+    <?xml version="1.0" encoding="UTF-8"?>
+    <Tags><Tag><Targets/>
+      <Simple><Name>ARTIST</Name><String>Only This Track</String></Simple>
+    </Tag></Tags>
+  XML
+
+  wav = File.join(tmp_dir, "Silence.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 19_200, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 19_200 ]
+                       .pack("a4Va8VvvVVvva4V") + ("\0" * 19_200))
+
+  source = File.join(tmp_dir, "Tagged.mkv")
+  system(mkvmerge, "-q", "-o", source, "--global-tags", globally, "--tags", "0:#{per_track}", wav,
+         out: File::NULL, err: File::NULL) || raise("could not build the fixture")
+
+  into  = File.join(tmp_dir, "viewed")
+  state = c.result("merge.addFiles", "paths" => [ source ])
+
+  global = state["tracks"].find { |t| t["type"] == "global-tags" }
+  track  = state["tracks"].find { |t| t["type"] == "tags" }
+  expect(global && track, "the fixture should have both kinds of tags row")
+
+  # The file's own tags: the ones no track claims.
+  written = c.result("merge.viewTags", "track" => global["id"], "into" => into)
+  xml     = File.read(written["path"])
+
+  expect(xml.include?("A Whole Episode"), "the global row lost its own tag:\n#{xml}")
+  expect(!xml.include?("Only This Track"), "the global row showed a track's tags:\n#{xml}")
+  expect(!xml.include?("TrackUID"), "the global row kept a targeted tag:\n#{xml}")
+
+  # And the track's, which is the half that needs the UID lookup: the row is named
+  # by a track id, and a tag targets that track's KaxTrackUID.
+  written = c.result("merge.viewTags", "track" => track["id"], "into" => into)
+  xml     = File.read(written["path"])
+
+  expect(xml.include?("Only This Track"), "the track row lost its own tag:\n#{xml}")
+  expect(!xml.include?("A Whole Episode"), "the track row showed the file's tags:\n#{xml}")
+
+  # Its own file, or one row would overwrite the other in the same directory.
+  expect(Dir.glob(File.join(into, "*.xml")).size == 2,
+         "expected one file per row, got #{Dir.glob(File.join(into, '*.xml')).inspect}")
+
+  # Read-only, like a viewed attachment and for the same reason: nothing reads it
+  # back, so someone who edits it is told by the viewer rather than losing the work.
+  expect((File.stat(written["path"]).mode & 0o777) == 0o444,
+         "not read-only: #{(File.stat(written['path']).mode & 0o777).to_s(8)}")
+
+  # And it parses as the tags XML mkvmerge itself reads, which is what makes it worth
+  # looking at: a document that could not go back in is a screenshot.
+  back = File.join(tmp_dir, "BackIn.mkv")
+  expect(system(mkvmerge, "-q", "-o", back, "--global-tags", written["path"], wav, out: File::NULL, err: File::NULL),
+         "mkvmerge would not read back the XML this wrote")
+
+  # A row that is not tags is refused by name rather than by failure.
+  stream = state["tracks"].find { |t| t["type"] == "audio" }
+  wrong  = c.call("merge.viewTags", "track" => stream["id"], "into" => into)["error"]
+  expect(wrong["message"].include?("not a tags row"), "unexpected error: #{wrong['message']}")
+end
+
 scenario "new discards the open configuration" do |c, tmp_dir|
   before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
   expect(!before["files"].empty?, "expected files after open")

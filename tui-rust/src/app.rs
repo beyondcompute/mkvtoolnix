@@ -2660,18 +2660,24 @@ impl App {
                 _ => Effect::Nothing,
             },
 
-            // Only on an attachment, and only where there is a desktop to hand it
-            // to. Dark over SSH rather than lit and silent: the launcher would
-            // open the file on the machine running this, report success, and show
-            // the person watching nothing at all.
+            // Only where there is a desktop to hand a file to. Dark over SSH rather
+            // than lit and silent: the launcher would open the file on the machine
+            // running this, report success, and show the person watching nothing.
             //
             // Whether the *kind* of file can be opened is not asked here. The core
-            // decides that from the bytes, and it is the only thing that has them
-            // -- guessing from the declared type would be believing the one thing
-            // about an attachment that cannot be believed.
+            // decides that from the bytes, and it is the only thing that has them --
+            // guessing from the declared type would be believing the one thing about
+            // an attachment that cannot be believed.
             Action::View if !self.desktop => Effect::Nothing,
             Action::View => match self.current_track() {
-                Some(track) if track.is_attachment() => Effect::Ask(Request::View { track: track.id.clone() }),
+                // Two rows offer it, and they are the two whose content is in the
+                // file rather than in the configuration: an attachment's bytes, and
+                // what a tags row actually holds. Both are one-way -- the file
+                // written is read-only -- which is what makes them the same key
+                // rather than two.
+                Some(track) if track.is_attachment() || track.is_tags_row() => {
+                    Effect::Ask(Request::View { track: track.id.clone() })
+                }
                 _ => Effect::Nothing,
             },
 
@@ -6065,8 +6071,8 @@ mod tests {
     }
 
     #[test]
-    fn only_an_attachment_is_offered_to_the_desktop() {
-        let mut app = app_with(1, &["audio", "chapters", "attachment"]);
+    fn only_a_row_whose_content_is_in_the_file_is_offered_to_the_desktop() {
+        let mut app = app_with(1, &["audio", "chapters", "attachment", "tags"]);
         app.learn_desktop(true);
 
         // A stream is not an attachment. `v` on one is dark rather than sending a
@@ -6082,6 +6088,26 @@ mod tests {
             app.act(Action::View),
             Some(Request::View { track: "t2".to_owned() }),
             "an attachment was not offered"
+        );
+
+        // And a tags row, which is the other one whose content is in the file rather
+        // than in the configuration: the table reports a count, and what the tags
+        // actually say is only in there. Same key, because both are one-way -- the
+        // file written for either is read-only.
+        //
+        // Found rather than counted: the tags arrangement puts those rows in a table
+        // of their own with a captions row above them, so the row index is not the
+        // track index.
+        let at = app
+            .rows()
+            .iter()
+            .position(|row| matches!(row, Row::Tags(_)))
+            .expect("the fixture should have a tags row");
+        app.tracks.move_to(at, 9, 9);
+        assert_eq!(
+            app.act(Action::View),
+            Some(Request::View { track: "t3".to_owned() }),
+            "a tags row was not offered"
         );
     }
 

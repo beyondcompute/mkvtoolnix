@@ -36,6 +36,7 @@
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/rpc.h"
 #include "mkvtoolnix-core/tab_policy.h"
+#include "mkvtoolnix-core/tags.h"
 #include "mkvtoolnix-core/track_mover.h"
 #include "mkvtoolnix-core/track_props.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
@@ -1174,6 +1175,64 @@ Server::dispatch(QString const &method,
     result[Q("path")]  = viewable->path;
     result[Q("kind")]  = viewable->kind;
     result[Q("bytes")] = static_cast<double>(viewable->bytes);
+    return DispatchResult::ok(result);
+  }
+
+  if (method == Q("merge.viewTags")) {
+    // A tags row reports a count, so seeing what is in it means reading the file --
+    // the same shape as merge.chaptersOf and merge.viewAttachment. What comes back
+    // is a path a front-end can hand to a viewer, written read-only because nothing
+    // reads it back.
+    auto id = params[Q("track")].toString();
+    if (id.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.viewTags needs a track"));
+
+    auto into = params[Q("into")].toString();
+    if (into.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.viewTags needs a directory to write into"));
+
+    auto row = m_session.track(id);
+    if (!row)
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
+
+    auto global = row->isType(Merge::TrackType::GlobalTags);
+    if (!global && !row->isType(Merge::TrackType::Tags))
+      return DispatchResult::error(RpcError::InvalidParams, Q("%1 is not a tags row").arg(id));
+
+    auto file = row->m_file;
+    if (!file)
+      return DispatchResult::error(RpcError::UnknownObject, Q("%1 belongs to no file").arg(id));
+
+    // A tags row is identified by the *track id* it belongs to, and a tag targets
+    // that track's KaxTrackUID. Both come from identification, so the mapping is a
+    // lookup among the file's own tracks rather than a second read of the file.
+    //
+    // Nothing for the global row: those tags are the ones no track claims.
+    std::optional<uint64_t> uid;
+
+    if (!global) {
+      for (auto const &track : file->m_tracks)
+        if (track->isRegular() && (track->m_id == row->m_id)) {
+          uid = track->m_properties.value(Q("uid")).toULongLong();
+          break;
+        }
+
+      if (!uid)
+        return DispatchResult::error(RpcError::UnknownObject,
+                                     Q("%1 names tags for a track that is not in the file").arg(id));
+    }
+
+    // Named after the row rather than after the file, because one file has several
+    // and they would otherwise overwrite each other in the same directory.
+    auto leaf = global ? Q("tags-global") : Q("tags-%1").arg(row->m_id);
+
+    QString error;
+    auto written = writeTagsXml(file->m_fileName, uid, into, leaf, error);
+
+    if (!written)
+      return DispatchResult::error(RpcError::IdentifyFailed, error);
+
+    result[Q("path")] = written->path;
     return DispatchResult::ok(result);
   }
 

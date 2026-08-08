@@ -115,6 +115,7 @@ fn sent() -> Vec<(&'static str, Value)> {
             <wire::ViewAttachment as Method>::NAME,
             as_json(&wire::ViewAttachment { track: "t3".to_owned(), into: "/tmp/viewed" }),
         ),
+        (<wire::ViewTags as Method>::NAME, as_json(&wire::ViewTags { track: "t4".to_owned(), into: "/tmp/viewed" })),
         (wire::Probe::NAME, as_json(&wire::Probe {})),
         (wire::Encoders::NAME, as_json(&wire::Encoders {})),
         (wire::Source::NAME, as_json(&wire::Source { source: "a.mkv".to_owned(), track: 1 })),

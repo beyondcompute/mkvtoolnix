@@ -435,6 +435,18 @@ pub fn view(client: &mut Client, track: String, into: &std::path::Path) -> Resul
     client.ask(wire::ViewAttachment { track, into }).map_err(|error| error.to_string())
 }
 
+/// Writes one tags row out as XML to be looked at, and says where it went.
+///
+/// The other half of the same key. A tags row reports a count and what is in it is
+/// only in the file -- and it is XML, which is why this is a view and not an edit:
+/// nothing reads the file back, and whether tags should be *editable* is still
+/// undecided. Looking at one is how that gets decided.
+pub fn view_tags(client: &mut Client, track: String, into: &std::path::Path) -> Result<wire::Tagged, String> {
+    let into = into.to_str().ok_or_else(|| "the viewing directory is not valid UTF-8".to_owned())?;
+
+    client.ask(wire::ViewTags { track, into }).map_err(|error| error.to_string())
+}
+
 /// What the core says still matches. `None` when it could not be asked, which
 /// is treated as "do not accept the keystroke" rather than as "no matches".
 pub fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {

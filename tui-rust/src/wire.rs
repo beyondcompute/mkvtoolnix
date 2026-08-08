@@ -323,6 +323,21 @@ pub struct ViewAttachment<'a> {
     pub into: &'a str,
 }
 
+/// The other read that opens a file: a tags row reports a count, and what is in it
+/// is only in the file.
+#[derive(Serialize)]
+pub struct ViewTags<'a> {
+    pub track: String,
+    pub into: &'a str,
+}
+
+/// Where a tags document was written. The path and nothing else -- the row already
+/// carries a count, and a second one counted differently is two numbers for one row.
+#[derive(Debug, Deserialize)]
+pub struct Tagged {
+    pub path: String,
+}
+
 /// What the core wrote, and what it turned out to be.
 ///
 /// `kind` is sniffed from the bytes, never the type the file declared, and the
@@ -618,6 +633,7 @@ methods! {
     TrackSchema     => "merge.trackSchema",  Schema;
     ChaptersOf      => "merge.chaptersOf",   Chapters;
     ViewAttachment<'_> => "merge.viewAttachment", Viewable;
+    ViewTags<'_>    => "merge.viewTags",     Tagged;
 
     // Answered with something this front-end does not read. `setCopy` reports the
     // *effective* value, which it then re-reads the state for anyway -- and note

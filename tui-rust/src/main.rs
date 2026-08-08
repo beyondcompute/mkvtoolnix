@@ -435,6 +435,31 @@ fn hand_to_the_desktop(
 
     let into = mtx_tui::paths::viewing();
 
+    // Which call depends on what the row is, because what is being written differs:
+    // an attachment is bytes the core copies out, a tags row is XML it has to build.
+    // The core refuses the wrong one by name, so this cannot ask for the impossible
+    // without being told -- but asking correctly is better than being corrected.
+    let tags = application
+        .state
+        .tracks
+        .iter()
+        .find(|candidate| candidate.id == track)
+        .is_some_and(crate::model::Track::is_tags_row);
+
+    if tags {
+        application.message = Some(match mtx_tui::session::view_tags(client, track, &into) {
+            Ok(tagged) => match mtx_tui::viewer::show(std::path::Path::new(&tagged.path)) {
+                // Named, because "opened" alone over a tags row would not say that
+                // what opened is XML rather than the tags themselves.
+                Ok(()) => "opened the tags as XML".to_owned(),
+                Err(error) => error,
+            },
+            Err(error) => error,
+        });
+
+        return None;
+    }
+
     application.message = Some(match mtx_tui::session::view(client, track, &into) {
         // What it turned out to be, not what the file called it: the name and the
         // type in the container are the two things about an attachment that cannot
