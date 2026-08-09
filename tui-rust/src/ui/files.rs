@@ -164,7 +164,7 @@ pub fn render(
 
         // Held only where the cursor is: a dragged row keeps the cursor, so there
         // is no second position to carry and no way for the two to disagree.
-        let held = view.dragging && focused && index == view.file_cursor;
+        let held = view.dragging == Some(crate::app::Pane::Files) && index == view.file_cursor;
 
         let cursor_state = CursorState::for_row(index == view.file_cursor && focused, focused);
         let mut row = match held {

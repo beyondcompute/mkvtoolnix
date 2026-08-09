@@ -191,10 +191,26 @@ pub struct Pointer {
 }
 
 impl Pointer {
-    /// Whether a row is being held. The list marks it while it is, which is the
-    /// only sign a drag is happening at all.
+    /// Whether a row is being held anywhere. For the undo grouping, which asks
+    /// about the gesture rather than about a pane.
     pub fn is_dragging(&self) -> bool {
         self.held.is_some()
+    }
+
+    /// Which pane is holding a row, when one is.
+    ///
+    /// What a renderer must ask, and the reason it is not `is_dragging`. Both
+    /// lists mark their held row, so a bool answers "is anything being dragged"
+    /// where the only useful question is "is it mine" -- and each pane then had
+    /// to re-add the qualifier by hand. The files pane did; the track table did
+    /// not, so dragging a *file* banded the track under the tracks cursor and
+    /// put the held arrows on it, in a pane that was not focused and had nothing
+    /// in the hand.
+    ///
+    /// The pane is right here in `held` and was being thrown away. Handing it
+    /// over instead means a renderer cannot ask the useless question.
+    pub fn dragging_in(&self) -> Option<Pane> {
+        self.held
     }
 
     /// What a press or a drag on a scrollbar means.

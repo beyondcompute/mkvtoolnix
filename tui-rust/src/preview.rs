@@ -93,7 +93,7 @@ pub fn render_focused(
     height: u16,
     focus: Focus,
 ) -> ratatui::buffer::Buffer {
-    render_view(state, layout, width, height, 0, 0, focus, false)
+    render_view(state, layout, width, height, 0, 0, focus, None)
 }
 
 /// The same, from a given cursor and scroll position.
@@ -117,7 +117,7 @@ pub fn render_scrolled(
         row_cursor,
         track_offset,
         Focus::Tracks,
-        false,
+        None,
     )
 }
 
@@ -140,7 +140,7 @@ pub fn render_dragged(
         row_cursor,
         0,
         Focus::Tracks,
-        true,
+        Some(crate::app::Pane::Tracks),
     )
 }
 
@@ -177,7 +177,7 @@ pub fn render_file_dragged(
         encoding: crate::app::Encoding::Idle,
         mux_pace: None,
         cell_takes_text: false,
-        dragging: true,
+        dragging: Some(crate::app::Pane::Files),
         elapsed_ms: 0,
         cell: None,
         selected: Vec::new(),
@@ -207,7 +207,7 @@ pub fn render_view_with_cell(
     cell: Option<crate::layout::Column>,
 ) -> ratatui::buffer::Buffer {
     render_view_cell(
-        state, layout, width, height, row_cursor, 0, focus, false, cell,
+        state, layout, width, height, row_cursor, 0, focus, None, cell,
     )
 }
 
@@ -219,7 +219,7 @@ fn render_view(
     row_cursor: usize,
     track_offset: usize,
     focus: Focus,
-    dragging: bool,
+    dragging: Option<crate::app::Pane>,
 ) -> ratatui::buffer::Buffer {
     render_view_cell(
         state,
@@ -252,7 +252,7 @@ pub fn render_prompt(
         row_cursor,
         0,
         Focus::Tracks,
-        false,
+        None,
         Some(crate::layout::Column::Name),
         Vec::new(),
         &crate::app::Mode::Entering(prompt.clone()),
@@ -278,7 +278,7 @@ pub fn render_typing(
         row_cursor,
         0,
         Focus::Tracks,
-        false,
+        None,
         Some(crate::layout::Column::Language),
         Vec::new(),
         &crate::app::Mode::Choosing(typing.clone()),
@@ -309,7 +309,7 @@ pub fn render_opening(
         0,
         0,
         Focus::Tracks,
-        false,
+        None,
         None,
         Vec::new(),
         &crate::app::Mode::Opening(field.clone()),
@@ -326,7 +326,7 @@ fn render_view_cell(
     row_cursor: usize,
     track_offset: usize,
     focus: Focus,
-    dragging: bool,
+    dragging: Option<crate::app::Pane>,
     cell: Option<crate::layout::Column>,
 ) -> ratatui::buffer::Buffer {
     render_view_measuring(
@@ -353,7 +353,7 @@ fn render_view_measuring(
     row_cursor: usize,
     track_offset: usize,
     focus: Focus,
-    dragging: bool,
+    dragging: Option<crate::app::Pane>,
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
 ) -> ratatui::buffer::Buffer {
@@ -412,7 +412,7 @@ pub fn render_running(
         encoding,
         mux_pace,
         cell_takes_text: false,
-        dragging: false,
+        dragging: None,
         elapsed_ms: 0,
         cell: None,
         selected: Vec::new(),
@@ -462,7 +462,7 @@ pub fn render_scrolled_with_spots(
         row_cursor,
         track_offset,
         Focus::Tracks,
-        false,
+        None,
         None,
         Vec::new(),
         &crate::app::Mode::Browsing,
@@ -503,7 +503,7 @@ pub fn render_in_mode(
         0,
         0,
         Focus::Tracks,
-        false,
+        None,
         None,
         Vec::new(),
         mode,
@@ -529,7 +529,7 @@ pub fn said_with_spots(
         0,
         0,
         Focus::Tracks,
-        false,
+        None,
         None,
         Vec::new(),
         &crate::app::Mode::Browsing,
@@ -545,7 +545,7 @@ fn render_view_full(
     row_cursor: usize,
     track_offset: usize,
     focus: Focus,
-    dragging: bool,
+    dragging: Option<crate::app::Pane>,
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
     mode: &crate::app::Mode,
@@ -1343,6 +1343,104 @@ mod tests {
         row_for_track(state, track, layout).expect("the track is on some row")
     }
 
+    /// A drag marks the pane it is happening in, and no other.
+    ///
+    /// Both lists can be dragged and both mark their held row, so the renderer's
+    /// question is "is it mine", never "is anything being dragged". It was given
+    /// the second: `Pointer` knows which pane holds the row -- `held` is an
+    /// `Option<Pane>` -- and `is_dragging()` threw that away on the way to the
+    /// view. Each pane then had to put the qualifier back by hand. The files pane
+    /// did. The track table did not, so dragging a *file* banded the track under
+    /// the tracks cursor and hung the held arrows on both its ends, in a pane
+    /// that was neither focused nor holding anything.
+    ///
+    /// Checked both ways round, because the bug was asymmetric and the direction
+    /// that worked is the one a test written from the fix would have picked.
+    ///
+    /// And in every tags arrangement, because there are two call sites: the
+    /// stacked treatment draws track rows through its own renderer and the other
+    /// two go through `tracks::render`. Written against the default alone, this
+    /// test passed with the stacked call site fixed and the other still wrong --
+    /// which is what a sabotage run showed, and the reason it is a loop.
+    #[test]
+    fn a_drag_marks_only_the_pane_it_is_in() {
+        use crate::layout::TagsTreatment;
+
+        for tags in [
+            TagsTreatment::Stacked,
+            TagsTreatment::Rows,
+            TagsTreatment::Sub,
+        ] {
+            let state = sample_state();
+            let layout = Layout {
+                tags,
+                ..Layout::default()
+            };
+            check_one_drag_marks_one_pane(&state, &layout, tags);
+        }
+    }
+
+    fn check_one_drag_marks_one_pane(
+        state: &State,
+        layout: &Layout,
+        tags: crate::layout::TagsTreatment,
+    ) {
+        let panes_of = |buffer: &ratatui::buffer::Buffer| {
+            let text: Vec<String> = (0..buffer.area.height)
+                .map(|y| {
+                    (0..buffer.area.width)
+                        .map(|x| buffer[(x, y)].symbol().to_owned())
+                        .collect()
+                })
+                .collect();
+
+            // The tracks pane's title is the boundary: everything above it is the
+            // files pane, everything below is the table.
+            let boundary = text
+                .iter()
+                .position(|line| line.contains("Tracks ("))
+                .expect("a tracks pane");
+
+            let marked: Vec<usize> = text
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.contains(HELD_MARK))
+                .map(|(y, _)| y)
+                .collect();
+
+            let (in_files, in_tracks): (Vec<usize>, Vec<usize>) =
+                marked.iter().partition(|y| **y < boundary);
+
+            (in_files, in_tracks)
+        };
+
+        // Dragging a file marks the files pane and leaves the table alone.
+        let (files, tracks) = panes_of(&render_file_dragged(state, layout, 100, 24, 0));
+        assert!(
+            !files.is_empty(),
+            "the dragged file should be marked, {tags:?}"
+        );
+        assert!(
+            tracks.is_empty(),
+            "a file drag marked the track table at rows {tracks:?}, {tags:?}"
+        );
+
+        // And the other way round.
+        let (files, tracks) = panes_of(&render_dragged(state, layout, 100, 24, 1));
+        assert!(
+            !tracks.is_empty(),
+            "the dragged track should be marked, {tags:?}"
+        );
+        assert!(
+            files.is_empty(),
+            "a track drag marked the files pane at rows {files:?}, {tags:?}"
+        );
+    }
+
+    /// The mark a held row wears at each end. Both panes use it, which is the
+    /// point: it says "in the hand" and nothing about which list.
+    const HELD_MARK: char = '↕';
+
     #[test]
     fn a_row_in_the_hand_wears_a_band_of_its_own() {
         // A dragged row *is* the cursor row -- the cursor goes with what it
@@ -1392,7 +1490,16 @@ mod tests {
 
         // And the table, where every cell had its own treatment -- the editable
         // lanes cut holes in the band until they were told to give way.
-        let dragged = render_view(&state, &layout, 100, 20, 4, 0, Focus::Tracks, true);
+        let dragged = render_view(
+            &state,
+            &layout,
+            100,
+            20,
+            4,
+            0,
+            Focus::Tracks,
+            Some(crate::app::Pane::Tracks),
+        );
         let text = characters(&dragged);
         let row = text
             .iter()
@@ -1601,7 +1708,7 @@ mod tests {
         let at = row_of(&state, tagged, &layout);
 
         let heading_colour = |focus: Focus| -> Option<ratatui::style::Color> {
-            let buffer = render_view(&state, &layout, 130, 30, at, 0, focus, false);
+            let buffer = render_view(&state, &layout, 130, 30, at, 0, focus, None);
             let pane_left = properties_pane_left(&buffer);
             (0..buffer.area.height)
                 .flat_map(|y| (pane_left..buffer.area.width).map(move |x| (x, y)))
@@ -2088,7 +2195,14 @@ mod tests {
         let layout = Layout::default();
         let rows = crate::app::rows_of(&state, layout.tags);
 
-        // Every cell the cursor can be on, on every row, focused and not.
+        // Every cell the cursor can be on, on every row, with the table focused.
+        //
+        // Focused only. The cell cursor is drawn behind `view.focus ==
+        // Focus::Tracks`, so with the properties pane focused there is no cursor
+        // cell anywhere on screen to collide with anything -- measured, not
+        // assumed: those renders turned up zero reversed cells in eighty-eight
+        // frames. Sweeping them too was half the running time of this test spent
+        // confirming that nothing is nothing.
         let columns = [
             crate::layout::Column::Copy,
             crate::layout::Column::Name,
@@ -2103,25 +2217,30 @@ mod tests {
         let mut marked = 0;
 
         for row in 0..rows.len() {
-            for focus in [Focus::Tracks, Focus::Properties] {
-                for column in columns {
-                    let buffer =
-                        render_view_with_cell(&state, &layout, 100, 24, row, focus, Some(column));
+            for column in columns {
+                let buffer = render_view_with_cell(
+                    &state,
+                    &layout,
+                    100,
+                    24,
+                    row,
+                    Focus::Tracks,
+                    Some(column),
+                );
 
-                    for y in 0..buffer.area.height {
-                        for x in 0..buffer.area.width {
-                            let cell = &buffer[(x, y)];
-                            if !cell.modifier.contains(Modifier::REVERSED) {
-                                continue;
-                            }
-                            marked += 1;
-
-                            assert!(
-                                !cell.modifier.contains(Modifier::DIM),
-                                "the reversed cell at ({x}, {y}) is also faded, on row {row} \
-                                 with {column:?} under the cursor and {focus:?} focused"
-                            );
+                for y in 0..buffer.area.height {
+                    for x in 0..buffer.area.width {
+                        let cell = &buffer[(x, y)];
+                        if !cell.modifier.contains(Modifier::REVERSED) {
+                            continue;
                         }
+                        marked += 1;
+
+                        assert!(
+                            !cell.modifier.contains(Modifier::DIM),
+                            "the reversed cell at ({x}, {y}) is also faded, on row {row} \
+                             with {column:?} under the cursor"
+                        );
                     }
                 }
             }
@@ -2172,7 +2291,7 @@ mod tests {
 
         for height in [18, 24] {
             for focus in [Focus::Tracks, Focus::Files, Focus::Properties] {
-                let buffer = render_view(&state, &layout, 100, height, row, 1, focus, false);
+                let buffer = render_view(&state, &layout, 100, height, row, 1, focus, None);
                 let panes = layout.split(buffer.area);
 
                 for (name, pane) in [
@@ -2303,7 +2422,7 @@ mod tests {
                 0,
                 0,
                 Focus::Tracks,
-                false,
+                None,
                 None,
                 Vec::new(),
             ));
@@ -2315,7 +2434,7 @@ mod tests {
                 0,
                 0,
                 Focus::Tracks,
-                false,
+                None,
                 None,
                 vec![file.clone()],
             ));
@@ -3471,7 +3590,7 @@ mod tests {
             0,
             0,
             Focus::Tracks,
-            false,
+            None,
             None,
             vec!["f2".to_owned()],
         );
@@ -3534,7 +3653,7 @@ mod tests {
             0,
             0,
             Focus::Tracks,
-            false,
+            None,
             None,
             vec!["f9".to_owned()],
         );
@@ -3559,7 +3678,7 @@ mod tests {
             0,
             0,
             Focus::Tracks,
-            false,
+            None,
             None,
             vec!["f2".to_owned()],
         ));
@@ -3985,7 +4104,7 @@ mod tests {
             let scanning = scanning.iter().map(|id| (*id).to_owned()).collect();
 
             let still = characters(&render_to_buffer(&state, &layout, 130, 30));
-            let scanned = characters(&render_view_measuring(&state, &layout, 130, 30, 0, 0, Focus::Tracks, false, None, scanning));
+            let scanned = characters(&render_view_measuring(&state, &layout, 130, 30, 0, 0, Focus::Tracks, None, None, scanning));
 
             for name in ["Show.S01E01.part1.mkv", "Show.S01E01.part2.mkv", "commentary.eng.ac3"] {
                 let at = |text: &[String]| text.iter().find_map(|line| column_of(line, name));
@@ -4502,7 +4621,7 @@ mod tests {
             0,
             0,
             Focus::Tracks,
-            false,
+            None,
             None,
             vec!["f0".to_owned()],
         );

@@ -93,10 +93,14 @@ pub struct View<'a> {
     /// Whether the cell under the cursor would take a letter as text. From the
     /// application: the renderer says what is true, it does not work out what is.
     pub cell_takes_text: bool,
-    /// Whether a track is being held by the pointer. The row it marks is the
-    /// cursor row: a dragged track keeps the cursor, so there is no second
-    /// position to carry and no way for the two to disagree.
-    pub dragging: bool,
+    /// Which pane is holding a row by the pointer, when one is. The row it marks
+    /// is that pane's cursor row: a dragged row keeps the cursor, so there is no
+    /// second position to carry and no way for the two to disagree.
+    ///
+    /// The pane and not a bool. Both lists can be dragged, so "something is being
+    /// dragged" is never the question a renderer wants -- see
+    /// `Pointer::dragging_in`.
+    pub dragging: Option<crate::app::Pane>,
     /// Milliseconds since the application started, for anything that animates.
     /// Passed in rather than read here, so a frame stays a pure function of its
     /// inputs and a snapshot test still means something.

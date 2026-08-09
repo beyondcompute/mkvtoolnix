@@ -34,6 +34,9 @@ pub(super) fn row_for<'a>(
     shown: &[(Column, u16)],
     view: &View,
     cursor: bool,
+    // Whether *this* table is the one holding a row. Not "is anything being
+    // dragged": the caller answers that against its own pane, because a drag in
+    // the files pane used to band a track here too.
     dragging: bool,
 ) -> Line<'a> {
     let selected = view.selected.contains(&track.id);
@@ -906,7 +909,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
             crate::app::Row::Tags(_) if view.layout.tags.in_a_cell() => {
                 lines.push(stacked::tags_line(track, body.width, view, cursor, false));
             }
-            _ => lines.push(row_for(track, &shown, view, cursor, view.dragging)),
+            _ => lines.push(row_for(
+                track,
+                &shown,
+                view,
+                cursor,
+                view.dragging == Some(crate::app::Pane::Tracks),
+            )),
         }
     }
 

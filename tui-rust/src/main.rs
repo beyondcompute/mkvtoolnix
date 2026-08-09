@@ -1208,7 +1208,7 @@ fn interactive(
             encoding: application.encoding,
             mux_pace: application.mux_pace,
             cell_takes_text: application.cell_takes_text(),
-            dragging: pointer.is_dragging(),
+            dragging: pointer.dragging_in(),
             elapsed_ms: started_at.elapsed().as_millis(),
             cell: application.cell().map(|cell| cell.column()),
             selected: application.selected(),

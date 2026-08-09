@@ -145,7 +145,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
                 let Some(track) = view.state.track(at) else {
                     continue;
                 };
-                super::row_for(track, &shown, view, cursor, view.dragging)
+                super::row_for(
+                    track,
+                    &shown,
+                    view,
+                    cursor,
+                    view.dragging == Some(crate::app::Pane::Tracks),
+                )
             }
             crate::app::Row::Tags(at) => {
                 let Some(track) = view.state.track(at) else {
