@@ -13,7 +13,7 @@
 │⋮   ♪³audio    AC-3       │                                            │                          │
 │⋮ ✓ ¶ subs     SubRip/SRT │ arrows choose  enter start  esc cancel     │                          │
 │⋮ ✓ ¶ subs     SubRip/SRT └────────────────────────────────────────────┘                          │
-│  ✓ § chapters                          12 entries                 ││                             │
+│  ✓ § chapters                12 entries                           ││                             │
 │  ✓   type   for track         qty values                          ││                             │
 └───────────────────────────────⌄⌄⌄⌄────────────────────────────────┘└─────────────────────────────┘
  m mux  u undo  U redo  o open  a append  q quit  < > reorder  space copy  enter change

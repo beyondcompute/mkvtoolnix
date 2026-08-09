@@ -301,10 +301,19 @@ impl Column {
         match self {
             // The tag count, whose caption is twice the width of its column.
             //
-            // And the first of the flags, which leans into the slack the codec
-            // caption leaves: "def" over the middle of its cell reads as far
-            // from the tick under it as "frc" does from its own, and the pair
-            // only looks like a pair when both are read the same way.
+            // And the first of the flags: its caption is three cells over a
+            // one-cell tick, and leaning by one puts the tick under the middle of
+            // the word -- measured at caption 55, tick 56. "def" then reads as far
+            // from its tick as "frc" does from its own, and the pair only looks
+            // like a pair when both are read the same way.
+            //
+            // Relative to its own column, not to what precedes it. An earlier note
+            // here said it leaned into the slack the *codec* caption left, which
+            // stopped being true when the description columns moved ahead of the
+            // flags -- and the lean did not need changing, because it is clamped:
+            // `tags` now sits before it with a caption wider than its column, so
+            // there is no slack to lean into and the value makes no difference here.
+            // Which is why the alignment is a test rather than a number set by eye.
             Self::Tags | Self::Default => 1,
             _ => 0,
         }
@@ -622,18 +631,29 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
         Column::Glyph,
         Column::Kind,
         Column::Codec,
-        // Ahead of the language rather than after it. The flags are what you
-        // scan a list of tracks for -- which audio track is the default, which
-        // subtitles are forced -- and a language is what you read once you have
-        // found the row.
+        // What the stream *is*, all together and next to the codec: AC-3, then
+        // "5.1 48k", then how big it is, then whether it carries tags. Four facts of
+        // one kind, read left to right, none of them editable.
+        //
+        // They used to sit after the flags and the language, which split the reading
+        // in two -- codec, then a detour through three ticks and a tag, then back to
+        // what the codec was about.
+        //
+        // Tags after the size and not before it. Before was tried: it saves a column,
+        // because the tag cell is two wide and takes the slack the size caption
+        // leaves, and it reads worse -- a count of tags between a channel layout and
+        // a number of megabytes breaks a run of three things that belong together.
+        //
+        Column::Detail,
+        Column::Size,
+        Column::Tags,
+        // And then what has been *decided* about it. The flags are what you scan a
+        // list for -- which audio track is the default, which subtitles are forced --
+        // and they are cells the cursor stops on, so they sit with the language, which
+        // is the other thing you set. Description first, decisions after.
         Column::Default,
         Column::Forced,
         Column::Language,
-        Column::Detail,
-        Column::Size,
-        // After the size: both say what a track weighs, and both are read
-        // rather than edited, so they sit together at the quiet end.
-        Column::Tags,
     ];
     let mut result: Vec<(Column, u16)> = order
         .iter()
@@ -846,6 +866,44 @@ mod tests {
         // detail is this table's business again.
         let rows = Layout { tags: TagsTreatment::Rows, ..Layout::default() }.fitted(&state);
         assert_eq!(rows.columns.detail, 14, "a row this table draws was not measured");
+    }
+
+    #[test]
+    fn a_flag_caption_sits_over_the_tick_it_names() {
+        // The flags are cells the cursor stops on and a pair the eye reads together,
+        // so "def" has to sit over its own tick and "frc" over its own -- otherwise
+        // the two read as belonging to different columns.
+        //
+        // Captions are laid out in groups of adjacent columns and centred over the
+        // run, so which column *precedes* a flag changes where its caption lands.
+        // That is why this is a test and not an eyeballed constant: moving the
+        // description columns ahead of the flags shifted "def" two cells off its
+        // tick, and nothing would have said so.
+        for width in [80u16, 100, 120, 140, 180] {
+            let text = crate::preview::render_to_text(&crate::preview::sample_state(), &Layout::default(), width, 24);
+            let lines: Vec<&str> = text.lines().collect();
+
+            let Some(header) = lines.iter().find(|line| line.contains("def")) else { continue };
+            let row = lines.iter().find(|line| line.contains("5.1 48k")).expect("the audio row");
+
+            let at = |text: &str, needle: &str| {
+                text.chars()
+                    .collect::<Vec<_>>()
+                    .windows(needle.chars().count())
+                    .position(|window| window.iter().collect::<String>() == needle)
+            };
+
+            let caption = at(header, "def").expect("a def caption");
+            let tick = at(row, "D").expect("a default tick");
+
+            // Three cells of caption over one cell of tick: the tick belongs under
+            // the middle of the word.
+            assert_eq!(
+                tick,
+                caption + 1,
+                "at {width} columns the default tick is not under its caption\n{header}\n{row}"
+            );
+        }
     }
 
     /// One track, as the core describes it.
