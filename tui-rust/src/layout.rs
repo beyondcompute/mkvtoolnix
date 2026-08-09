@@ -608,16 +608,7 @@ pub fn gap_between(before: Column, after: Column) -> u16 {
     // neighbour changed width. It moved three times in one afternoon: once when the
     // description columns came forward, once when tags and size swapped, and once
     // when the tag count widened to three.
-    //
-    // Except after the tag count, which already ends in a blank of its own -- so the
-    // boundary is drawn and the column is not spent twice. That exemption was tried
-    // once before and reverted, because back then "def" leant one column left and
-    // being clamped by the count's caption took its tick two cells off the middle of
-    // the word. `def` no longer leans, so it now holds at every width
-    // `a_flag_caption_sits_over_the_tick_it_names` checks -- which is the guard this
-    // whole paragraph exists to describe, and the reason the exemption is safe to
-    // make rather than a thing to argue about.
-    if matches!(after, Column::Default) && !matches!(before, Column::Tags) {
+    if matches!(after, Column::Default) {
         return 1;
     }
 
