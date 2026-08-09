@@ -370,6 +370,41 @@ impl Theme {
         }
     }
 
+    /// The cell the cursor is on, over whatever the row has already decided.
+    ///
+    /// Both marks in one place because they are one thing -- "you are here, in
+    /// this cell" -- and because both have to undo the same thing on their way
+    /// in.
+    ///
+    /// `DIM` is how a row says it is not being copied, and it is applied last so
+    /// that it survives every foreground the row chose. That reasoning holds
+    /// while the foreground is the text. `REVERSED` makes it the background, so a
+    /// cell carrying both is a cell whose *block* is being faded and whose text
+    /// is the band colour: white-on-grey at 4.54:1 became grey-on-white at about
+    /// 1.94:1, and how far it actually falls is up to the terminal, since SGR 2
+    /// is advisory. The cursor cell -- the one thing on screen whose whole job is
+    /// to be found -- was the least readable cell in the table, on exactly the
+    /// rows you visit to turn copying back on.
+    ///
+    /// So the fade comes off here rather than being kept off by whoever calls.
+    /// The row still reads as dropped: every other cell on it is still faded, and
+    /// the tick still says so. This is the same trade the grip already makes a
+    /// few lines from where this is called -- an affordance you cannot see is not
+    /// one.
+    ///
+    /// Apply this *after* the row's own fade, or it will have nothing to take
+    /// off. `no_state_survives_a_cursor_cell` is the check.
+    pub fn cursor_cell(&self, style: Style, takes_text: bool) -> Style {
+        let marked = match takes_text {
+            // A cell you can type into is a different kind of cell, not a louder
+            // one: see `text_entry`.
+            true => style.patch(self.text_entry()),
+            false => style.add_modifier(Modifier::REVERSED),
+        };
+
+        marked.remove_modifier(Modifier::DIM)
+    }
+
     /// The cell currently accepting text, and the completion that Enter would
     /// choose for it.
     pub fn text_entry(&self) -> Style {

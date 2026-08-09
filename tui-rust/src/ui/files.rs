@@ -288,7 +288,6 @@ pub fn render(
         frame,
         view.layout,
         view.theme,
-        focused,
         crate::app::Pane::Files,
         area,
         0,
@@ -298,17 +297,7 @@ pub fn render(
     );
     // No captions rule of its own -- the captions live in the border -- so an
     // up-mark has nowhere to go but the border it shares with them.
-    super::overflow_marks(
-        frame,
-        view.layout,
-        view.theme,
-        focused,
-        area,
-        None,
-        offset,
-        rows,
-        total,
-    );
+    super::overflow_marks(frame, view.layout, area, None, offset, rows, total);
     // No keys in this border. `o open  a append` lived here for a while -- free
     // furniture, and two columns back for the bar -- and were taken out again: the
     // eye does not go to a border for keys, and one list in one place is what the

@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{caret_window, display_width, elide_start, View};
+use super::{display_width, elide_start, View};
 
 /// Which hints are shown, and in which order.
 ///
@@ -689,18 +689,24 @@ fn projected(view: &View) -> Option<String> {
 /// that is set, and half a typed path is not one.
 fn destination_prompt(view: &View, prompt: &crate::app::Prompt, width: u16) -> Line<'static> {
     let room = (width as usize).saturating_sub(10);
-    let (before, under, after, padding) = caret_window(prompt.value(), prompt.caret(), room);
 
-    Line::from(vec![
-        Span::styled(format!(" {}  ", prompt.label()), view.theme.heading()),
-        Span::styled(before, Style::default().fg(view.theme.destination)),
-        Span::styled(
-            under,
-            Style::default().add_modifier(ratatui::style::Modifier::REVERSED),
-        ),
-        Span::styled(after, Style::default().fg(view.theme.destination)),
-        Span::styled(padding, Style::default().fg(view.theme.destination)),
-    ])
+    // The path's own colour, the caret included. Built here from four spans, of
+    // which the caret was `Style::default()` reversed -- so the character under
+    // it came out in the terminal's colours instead of the destination's, and
+    // reverted as the caret moved on. `caret_spans` derives it from the text.
+    let path = Style::default().fg(view.theme.destination);
+    let mut spans = vec![Span::styled(
+        format!(" {}  ", prompt.label()),
+        view.theme.heading(),
+    )];
+    spans.extend(super::caret_spans(
+        prompt.value(),
+        prompt.caret(),
+        room,
+        path,
+    ));
+
+    Line::from(spans)
 }
 
 #[cfg(test)]

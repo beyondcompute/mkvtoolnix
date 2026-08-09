@@ -278,6 +278,38 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
 /// focused, `dim` rather than `border_idle` when not. Nearly is what shows: an
 /// arrowhead a shade off the line it sits in reads as something on top of the
 /// border rather than as part of it, which is the opposite of what it is.
+/// Changes what a cell says without touching how it looks.
+///
+/// For the marks that are cut into furniture already on screen: the scrollbar
+/// and the overflow arrowheads in a border, the tee joining a heading to one.
+/// Each has to look like the line it interrupts, and each is drawn in a second
+/// pass over a buffer where that line is already sitting in the cell -- so the
+/// colour it wants is not something to be worked out, it is something to be left
+/// alone.
+///
+/// Takes no style, and that is the whole point. Three call sites previously each
+/// wrote out `if focused { theme.accent } else { theme.border_idle }` for
+/// themselves, and the fourth wrote `theme.dim()` on a comment claiming the rule
+/// under a table's captions does not follow focus. It does, so the tags table's
+/// ⌃⌃⌃⌃ sat in a lit rule wearing the colour of body text.
+///
+/// The other two agreed with the border only by accident: `Cell::set_style`
+/// patches rather than replaces, and inserts modifiers without clearing any, so
+/// the `BOLD` a focused border carries and those copies forgot was inherited
+/// from the cell being overwritten. Correct output from code that had not said
+/// the right thing -- and the next modifier added to `border_style` would not
+/// have been so lucky.
+///
+/// With no parameter to disagree through, `border_style` and `rule` are the only
+/// two places a line's colour is decided, and a mark cannot be a third.
+///
+/// Only sound *after* the pane has drawn: every caller renders its widget, then
+/// its scrollbar, then its marks. A stamp on an undrawn buffer would inherit a
+/// blank cell, which is why this is not a general-purpose writer.
+pub fn stamp(frame: &mut Frame, x: u16, y: u16, symbol: &str) {
+    frame.buffer_mut()[(x, y)].set_symbol(symbol);
+}
+
 pub fn border_style(theme: &Theme, focused: bool) -> Style {
     if focused {
         // Coloured and bold. The hue separates at a glance; the weight is what
@@ -453,11 +485,12 @@ pub(crate) fn suffix_within(text: &str, width: usize) -> &str {
 /// The caret is drawn by reversing the character under it, or one blank cell at
 /// the end. Text before it gets first claim on the remaining room, matching the
 /// usual left-to-right editing view; whatever is left shows text after it.
-pub(crate) fn caret_window(
-    text: &str,
-    caret: usize,
-    width: usize,
-) -> (String, String, String, String) {
+///
+/// Private, and worth keeping so. This is half of drawing a caret; `caret_spans`
+/// is both halves, and while this was reachable the other half was written twice
+/// and came out differently the second time. A module that cannot get the window
+/// on its own cannot invent a caret to put in it.
+fn caret_window(text: &str, caret: usize, width: usize) -> (String, String, String, String) {
     if width == 0 {
         return (String::new(), String::new(), String::new(), String::new());
     }
@@ -490,6 +523,33 @@ pub(crate) fn caret_window(
         after.to_owned(),
         " ".repeat(width.saturating_sub(used)),
     )
+}
+
+/// A field being typed, windowed, with the caret drawn in it.
+///
+/// One function because there is one caret. The windowing was already shared --
+/// `caret_window` -- but the spans were built twice, and the two disagreed about
+/// what a caret is: the table reversed the text's own style, and the status bar
+/// reversed `Style::default()`. Reversing swaps foreground and background, so
+/// what the second one produced was the terminal's own two colours rather than
+/// the field's. The output path is drawn in `destination`, and the one character
+/// under the caret was not -- it changed colour as the caret passed over it, and
+/// each character changed back once the caret left.
+///
+/// Taking the style and deriving the caret from it is what makes that
+/// impossible. A caller chooses the colour of the text; nobody chooses the
+/// colour of the caret, because it does not have one of its own.
+pub fn caret_spans(value: &str, caret: usize, width: usize, style: Style) -> Vec<Span<'static>> {
+    let (before, under, after, padding) = caret_window(value, caret, width);
+
+    vec![
+        Span::styled(before, style),
+        // A block on the character it sits before: a terminal has no cursor of
+        // its own to put here.
+        Span::styled(under, style.add_modifier(Modifier::REVERSED)),
+        Span::styled(after, style),
+        Span::styled(padding, style),
+    ]
 }
 
 /// A colour per track type. Scanning a mixed list for "the audio tracks" is the
@@ -724,7 +784,6 @@ pub fn scrollbar(
     frame: &mut Frame,
     layout: &Layout,
     theme: &Theme,
-    focused: bool,
     pane: crate::app::Pane,
     area: Rect,
     header_height: u16,
@@ -742,17 +801,22 @@ pub fn scrollbar(
         return None;
     }
 
-    // The track is the border, so it is the border's colour -- which follows
-    // focus, as `titled_block` does. Anything else draws a second line down a
-    // pane that already has one.
-    let track = if focused {
-        Style::default().fg(theme.accent)
-    } else {
-        Style::default().fg(theme.border_idle)
-    };
-    // The text colour, not a hue of its own. It has to stand against the track,
-    // which is the frame -- and the frame changes colour with focus, so anything
-    // coloured would clash with one state or the other. Black on either.
+    // The track is the border. Not a line resembling it and not a line beside it
+    // -- the same cells, already drawn, in whatever colour focus has put them.
+    // So the track is not drawn at all: leaving those cells alone is what makes
+    // it the border, and anything written there could only be a second line down
+    // a pane that already has one.
+    //
+    // It used to be written out, in its own copy of the focused/idle choice. That
+    // copy agreed with `border_style` on the colour and forgot the weight, and
+    // came out right anyway because `Cell::set_style` inserts modifiers without
+    // clearing them, so the border's `BOLD` survived being overwritten. Not a
+    // property to build on: see `stamp`.
+    //
+    // The text colour for the thumb, not a hue of its own. It has to stand
+    // against the track, which is the frame -- and the frame changes colour with
+    // focus, so anything coloured would clash with one state or the other. Black
+    // on either.
     let thumb_style = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
 
     let thumb = thumb(rows, total, offset);
@@ -760,6 +824,10 @@ pub fn scrollbar(
     let first = area.y + 1 + header_height;
 
     for (row, y) in (first..).take(rows).enumerate() {
+        if !thumb.contains(&row) {
+            continue;
+        }
+
         // The double vertical. Box-drawing characters are designed to tile, so
         // they join between rows where block elements do not -- ▌ ▐ ▊ and even █
         // leave gaps in fonts that draw them short of the cell.
@@ -770,12 +838,10 @@ pub fn scrollbar(
         //
         // A filled block in the pane's colour was tried here and reverted -- it
         // read as a slab down the side of the table.
-        let (symbol, style) = if thumb.contains(&row) {
-            ("\u{2551}", thumb_style)
-        } else {
-            ("\u{2502}", track)
-        };
-        frame.buffer_mut().set_string(x, y, symbol, style);
+        //
+        // Styled, unlike the marks: the thumb is the one thing here that is meant
+        // to differ from the line it sits in.
+        frame.buffer_mut().set_string(x, y, "\u{2551}", thumb_style);
     }
 
     Some(Bar {
@@ -842,11 +908,12 @@ fn thumb(rows: usize, total: usize, offset: usize) -> std::ops::Range<usize> {
 /// the rule points at the row the hidden rows are hidden behind. Only a rule
 /// qualifies -- an underline is the caption text wearing an attribute, and
 /// stamping arrowheads into it would break the word above them.
+///
+/// Cut into the line rather than drawn over it, so each mark is the colour of
+/// whichever line it landed in: see `stamp`, which is why this takes no theme.
 pub fn overflow_marks(
     frame: &mut Frame,
     layout: &Layout,
-    theme: &Theme,
-    focused: bool,
     area: Rect,
     rule_row: Option<u16>,
     offset: usize,
@@ -866,30 +933,18 @@ pub fn overflow_marks(
     }
 
     let x = area.x + (area.width - width) / 2;
-    // Each mark takes the colour of the line it interrupts, so it reads as part
-    // of that line rather than as something sitting on top of it. The border
-    // follows focus (see `titled_block`); the rule under the captions does not,
-    // and a mark on it that lit up with focus would be the one thing on that
-    // line that did.
-    // The border's own style, not one that resembles it: see `border_style`.
-    let on_border = border_style(theme, focused);
 
-    let mut edges: Vec<(u16, &str, Style)> = Vec::new();
+    let mut edges: Vec<(u16, &str)> = Vec::new();
     if offset > 0 {
-        match rule_row {
-            Some(y) => edges.push((y, UP, theme.dim())),
-            None => edges.push((area.y, UP, on_border)),
-        }
+        edges.push((rule_row.unwrap_or(area.y), UP));
     }
     if offset + rows < total {
-        edges.push((area.y + area.height - 1, DOWN, on_border));
+        edges.push((area.y + area.height - 1, DOWN));
     }
 
-    for (y, mark, style) in edges {
+    for (y, mark) in edges {
         for (index, character) in mark.chars().enumerate() {
-            frame.buffer_mut()[(x + index as u16, y)]
-                .set_symbol(&character.to_string())
-                .set_style(style);
+            stamp(frame, x + index as u16, y, &character.to_string());
         }
     }
 }

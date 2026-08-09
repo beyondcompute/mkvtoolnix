@@ -2042,41 +2042,228 @@ mod tests {
         );
     }
 
+    /// The golden frames record symbols and discard styling, so this is the only
+    /// place the marks' colours can be checked.
+    ///
+    /// It asks the cell beside each mark rather than naming a colour, and that is
+    /// the point of it. The version before this one named `theme.dim()` for the
+    /// up-mark, on the belief that the rule under the column captions stays grey
+    /// while the border follows focus. The rule follows focus too -- `ui::rule`
+    /// has always drawn it in the accent -- so what this test pinned was the bug:
+    /// four grey arrowheads in the focused tracks pane's cyan rule, which is what
+    /// you saw on scrolling into the tags table. A test that names a colour can
+    /// only agree or disagree with one place; comparing against the line makes it
+    /// answer the question its own name asks.
+    /// Nothing the cursor lands on is faded by the row it lands in.
+    ///
+    /// `DIM` is a foreground treatment: it is applied last, deliberately, so it
+    /// survives every foreground a row has chosen. `REVERSED` makes the
+    /// foreground into the background. A cell carrying both is one whose block is
+    /// being faded and whose text is the band colour underneath -- white-on-grey
+    /// at 4.54:1 becoming grey-on-white at roughly 1.94:1, and only roughly,
+    /// because SGR 2 is whatever the terminal decides.
+    ///
+    /// Which made the cursor cell the hardest thing in the table to see, on
+    /// precisely the rows worth visiting: the ones that are not being copied, in
+    /// both tables -- a track's cells and a tags row's tick.
+    ///
+    /// Swept rather than sampled. The pair is illegal everywhere, so the question
+    /// "is it anywhere" is the whole question, and a test that checked one row
+    /// and one column would have missed the tags table, which is where it was
+    /// noticed.
     #[test]
-    fn each_overflow_mark_takes_the_colour_of_the_line_it_interrupts() {
-        // The golden frames record symbols and discard styling, so this is the
-        // only place the marks' colours can be checked. The border follows
-        // focus; the rule under the captions does not, and an up-mark that lit
-        // up with focus would be the one thing on that line that did.
+    fn no_state_survives_a_cursor_cell() {
+        use ratatui::style::Modifier;
+
+        let mut state = sample_state();
+
+        // Something dropped in each table, since the fade is what collides with
+        // the cursor and a sample where everything is kept cannot show it.
+        for track in state.tracks.iter_mut() {
+            if track.is_tags_row() || track.kind == "audio" {
+                track.copy = false;
+            }
+        }
+
+        let layout = Layout::default();
+        let rows = crate::app::rows_of(&state, layout.tags);
+
+        // Every cell the cursor can be on, on every row, focused and not.
+        let columns = [
+            crate::layout::Column::Copy,
+            crate::layout::Column::Name,
+            crate::layout::Column::Language,
+            crate::layout::Column::Default,
+            crate::layout::Column::Forced,
+            crate::layout::Column::Enabled,
+            crate::layout::Column::Glyph,
+            crate::layout::Column::Detail,
+        ];
+
+        let mut marked = 0;
+
+        for row in 0..rows.len() {
+            for focus in [Focus::Tracks, Focus::Properties] {
+                for column in columns {
+                    let buffer =
+                        render_view_with_cell(&state, &layout, 100, 24, row, focus, Some(column));
+
+                    for y in 0..buffer.area.height {
+                        for x in 0..buffer.area.width {
+                            let cell = &buffer[(x, y)];
+                            if !cell.modifier.contains(Modifier::REVERSED) {
+                                continue;
+                            }
+                            marked += 1;
+
+                            assert!(
+                                !cell.modifier.contains(Modifier::DIM),
+                                "the reversed cell at ({x}, {y}) is also faded, on row {row} \
+                                 with {column:?} under the cursor and {focus:?} focused"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        assert!(
+            marked > 0,
+            "no cursor cell was drawn, so nothing was tested"
+        );
+    }
+
+    /// A pane's side frame is one colour from top to bottom, whatever is cut
+    /// into it.
+    ///
+    /// Three things write into a border after the pane has drawn: the scrollbar,
+    /// the overflow marks, and the tee that joins a section heading to the frame.
+    /// Each used to work out the border's colour for itself, and each was a copy
+    /// of `border_style` that had to be kept in step by hand -- the copy in
+    /// `overflow_marks` was not, and put grey arrowheads in a lit rule.
+    ///
+    /// They now stamp the symbol and leave the styling alone, so this holds by
+    /// construction. It is asserted anyway, because the next thing drawn into a
+    /// border will be written by someone who has not read `stamp`, and a border
+    /// that goes two colours is the one outcome nobody notices in a golden.
+    ///
+    /// The thumb is the exception, and the only one: it is meant to differ from
+    /// the line it sits in, which is what makes it findable.
+    #[test]
+    fn nothing_cut_into_a_frame_changes_its_colour() {
         let state = sample_state();
         let layout = Layout::default();
-        let theme = Theme::dark();
 
-        let total = crate::app::rows_of(&state, layout.tags).len();
-        let buffer = render_scrolled(&state, &layout, 100, 18, total - 1, total - 6);
+        // A cursor on a tags row, so the properties pane carries a heading and
+        // its tee; scrolled by one, so what overflows carries marks and a thumb.
+        let tagged = state
+            .tracks
+            .iter()
+            .position(|track| track.is_tags_row())
+            .expect("the sample has one");
+        let row = row_of(&state, tagged, &layout);
 
-        let cells_of = |symbol: &str| -> Vec<ratatui::style::Style> {
-            (0..buffer.area.height)
-                .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
-                .filter(|&(x, y)| buffer[(x, y)].symbol() == symbol)
-                .map(|(x, y)| buffer[(x, y)].style())
-                .collect()
-        };
+        // Two heights, because the interesting cuts do not coexist at one. A
+        // roomy terminal has the headings and no scrollbar -- `scrollbar` draws
+        // nothing when everything fits -- and a short one has the thumb. Written
+        // at 24 only, this test passed happily while the scrollbar painted its
+        // track a colour of its own, having never drawn one.
+        let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
 
-        let up = cells_of("⌃");
-        assert_eq!(up.len(), 4, "four of them, on the rule");
-        assert!(
-            up.iter().all(|style| style.fg == theme.dim().fg),
-            "the up-mark wears the rule's colour: {up:?}"
-        );
+        for height in [18, 24] {
+            for focus in [Focus::Tracks, Focus::Files, Focus::Properties] {
+                let buffer = render_view(&state, &layout, 100, height, row, 1, focus, false);
+                let panes = layout.split(buffer.area);
 
-        // And the tracks pane is the focused one here, so its border -- and
-        // anything drawn into it -- is the accent.
-        let down = cells_of("⌄");
-        assert!(
-            down.iter().all(|style| style.fg == Some(theme.accent)),
-            "a down-mark in a focused pane's border wears the border's colour: {down:?}"
-        );
+                for (name, pane) in [
+                    ("files", panes.files),
+                    ("tracks", Some(panes.tracks)),
+                    ("properties", panes.editor),
+                ] {
+                    let Some(pane) = pane else { continue };
+
+                    // The sides only. The top border carries the title and the
+                    // column captions, which are text in a frame rather than frame,
+                    // and are meant to read differently.
+                    let sides = [pane.x, pane.x + pane.width - 1];
+                    let rows = (pane.y + 1)..(pane.y + pane.height - 1);
+
+                    let mut styles: Vec<(u16, u16, String, ratatui::style::Style)> = Vec::new();
+                    for x in sides {
+                        for y in rows.clone() {
+                            let cell = &buffer[(x, y)];
+                            seen.insert(cell.symbol().to_owned());
+
+                            // The thumb, which is deliberately not the frame.
+                            if cell.symbol() == "║" {
+                                continue;
+                            }
+                            styles.push((x, y, cell.symbol().to_owned(), cell.style()));
+                        }
+                    }
+
+                    let Some((_, _, _, first)) = styles.first().cloned() else {
+                        continue;
+                    };
+                    for (x, y, symbol, style) in &styles {
+                        assert_eq!(
+                        *style, first,
+                        "the {symbol:?} at ({x}, {y}) is a different colour from the rest of the {name} pane's frame, \
+                         at {height} rows with {focus:?} focused"
+                    );
+                    }
+                }
+            }
+        }
+
+        // The cuts this is about were actually drawn. Without this the test is
+        // an assertion that plain borders are plain, which nothing threatens.
+        for cut in ["║", "├"] {
+            assert!(
+                seen.contains(cut),
+                "no {cut} was drawn, so nothing was tested: {seen:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_overflow_mark_takes_the_colour_of_the_line_it_interrupts() {
+        let state = sample_state();
+        let layout = Layout::default();
+
+        // Scrolled by one: far enough that rows are hidden above, not so far that
+        // none are left below, so one frame carries both marks -- the up on the
+        // rule under the captions, the down in the bottom border.
+        let buffer = render_scrolled(&state, &layout, 100, 18, 1, 1);
+
+        let mut seen = std::collections::BTreeSet::new();
+
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                let mark = &buffer[(x, y)];
+                if !matches!(mark.symbol(), "⌃" | "⌄") {
+                    continue;
+                }
+                seen.insert(mark.symbol().to_owned());
+
+                // A run of four, centred, with clear line either side -- so the
+                // first cell before the run is the line it was stamped into.
+                let line = &buffer[(x - 1, y)];
+                if matches!(line.symbol(), "⌃" | "⌄") {
+                    continue;
+                }
+
+                assert_eq!(
+                    mark.style(),
+                    line.style(),
+                    "the {} at ({x}, {y}) does not wear the {:?} it interrupts",
+                    mark.symbol(),
+                    line.symbol()
+                );
+            }
+        }
+
+        assert_eq!(seen.len(), 2, "one frame should carry both marks: {seen:?}");
     }
 
     /// The rendered frame as lines of characters, for asking where something is.
@@ -4614,6 +4801,72 @@ mod tests {
             !table.contains("ZZZQ"),
             "the output path must not appear in the track table:\n{table}"
         );
+    }
+
+    /// A caret is the text it sits on, inverted -- not an inversion of its own.
+    ///
+    /// `REVERSED` swaps foreground and background at the terminal, so what it
+    /// produces depends entirely on what it is applied to. Applied to the field's
+    /// style it gives that field's two colours the other way round; applied to
+    /// `Style::default()` it gives the terminal's, whatever those are.
+    ///
+    /// The status bar did the second. The output path is drawn in `destination`,
+    /// and the one character under the caret was not -- it changed colour as the
+    /// caret arrived and changed back as it left, in a field whose whole job is
+    /// showing you what you are typing. The table's caret, three files away, had
+    /// always done the first.
+    ///
+    /// Asserted as "same colours as its neighbours, plus the modifier" rather
+    /// than as a named colour, so it keeps meaning this if the palette moves.
+    #[test]
+    fn a_caret_wears_the_colours_of_the_text_it_sits_in() {
+        let mut state = sample_state();
+        state.global.destination = "/x/ZZZQ.mkv".to_owned();
+
+        let layout = Layout::default();
+
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(20, 20, 20, 20);
+        app.act(crate::app::Action::EditDestination);
+
+        // Into the middle, so the caret is on a character rather than the blank
+        // past the end -- which is the case that cannot show the bug.
+        let mut prompt = app.prompt().expect("a prompt").clone();
+        for _ in 0..4 {
+            prompt.step(false);
+        }
+
+        let buffer = render_prompt(&state, &layout, 100, 24, 0, &prompt);
+
+        // The row carrying the path -- the cursor cell in the table above is
+        // reversed too, and searching the whole frame finds that one first.
+        let text = characters(&buffer);
+        let row = text
+            .iter()
+            .position(|line| line.contains("ZZZQ"))
+            .expect("the path is on screen") as u16;
+
+        let at = (0..buffer.area.width)
+            .find(|&x| {
+                buffer[(x, row)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::REVERSED)
+            })
+            .expect("a caret in it");
+
+        let caret = &buffer[(at, row)];
+        assert_ne!(caret.symbol(), " ", "the caret should be on a character");
+
+        // Its neighbours are the same field, so they are what it has to match.
+        for beside in [at - 1, at + 1] {
+            let text = &buffer[(beside, row)];
+            assert_eq!(
+                (caret.fg, caret.bg),
+                (text.fg, text.bg),
+                "the caret at ({at}, {row}) is a different colour from the {:?} beside it",
+                text.symbol()
+            );
+        }
     }
 
     #[test]

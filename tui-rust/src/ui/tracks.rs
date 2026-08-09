@@ -9,7 +9,7 @@ use ratatui::Frame;
 use crate::layout::Column;
 use crate::theme::CursorState;
 
-use super::{caret_window, colour_for_kind, display_width, fit, inner, titled_block, Focus, View};
+use super::{colour_for_kind, display_width, fit, inner, titled_block, Focus, View};
 
 /// A set flag reads as a tick and an unset one as nothing. A column of "no"s
 /// carries no information, and the blank is what makes a set flag stand out.
@@ -276,27 +276,6 @@ pub(super) fn row_for<'a>(
             cell_style = cell_style.fg(view.theme.text);
         }
 
-        // The cell the cursor is on, marked only on the cursor's row and only
-        // while the table has focus. Reversed rather than banded: the row
-        // already wears a band, and a mark inside it has to be a different
-        // device or it reads as a second row.
-        if cursor && view.focus == Focus::Tracks && view.cell == Some(*column) {
-            // A cell you can type into is a different kind of cell, not a
-            // louder one. Every other cursor cell is the page reversed --
-            // black, on a light terminal -- so reversing this one too and
-            // adding an underline said "the same thing, slightly". The
-            // accent says it is not the same thing.
-            //
-            // It matters more here than anywhere: this is the one place in
-            // the program where "i" stops meaning "go to the input pane",
-            // and a mode you cannot see is a mode that catches people out.
-            if view.cell_takes_text {
-                cell_style = cell_style.patch(view.theme.text_entry());
-            } else {
-                cell_style = cell_style.add_modifier(Modifier::REVERSED);
-            }
-        }
-
         // A set flag is what you scan a list of ticks for, so it is
         // drawn heavier than the blanks and text around it.
         if !cell.trim().is_empty()
@@ -330,6 +309,21 @@ pub(super) fn row_for<'a>(
         // background it happens to be.
         if !track.copy {
             cell_style = cell_style.add_modifier(Modifier::DIM);
+        }
+
+        // The cell the cursor is on, marked only on the cursor's row and only
+        // while the table has focus. Reversed rather than banded: the row
+        // already wears a band, and a mark inside it has to be a different
+        // device or it reads as a second row.
+        //
+        // After the fade above, and that is the whole reason it sits here rather
+        // than with the other cell decisions. Reversing turns the foreground into
+        // the background, so a fade laid over it fades the block instead of the
+        // text -- and this used to run first, which left the cursor cell of a
+        // dropped row the murkiest thing in the table. `Theme::cursor_cell` takes
+        // the fade off, and can only do that if the fade is already on.
+        if cursor && view.focus == Focus::Tracks && view.cell == Some(*column) {
+            cell_style = view.theme.cursor_cell(cell_style, view.cell_takes_text);
         }
 
         // The hand wins the whole row. Everything above says which cells can
@@ -800,16 +794,7 @@ fn typed(
     width: usize,
     style: ratatui::style::Style,
 ) -> Vec<Span<'static>> {
-    let (before, under, after, padding) = caret_window(prompt.value(), prompt.caret(), width);
-
-    vec![
-        Span::styled(before, style),
-        // A block on the character it sits before: a terminal has no cursor of
-        // its own to put here.
-        Span::styled(under, style.add_modifier(Modifier::REVERSED)),
-        Span::styled(after, style),
-        Span::styled(padding, style),
-    ]
+    super::caret_spans(prompt.value(), prompt.caret(), width, style)
 }
 
 /// The screen column a centred cell's value lands in.
@@ -937,7 +922,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
         frame,
         view.layout,
         view.theme,
-        focused,
         crate::app::Pane::Tracks,
         area,
         view.layout.tracks_header.height(),
@@ -952,17 +936,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
         crate::layout::HeaderStyle::Rule => Some(area.y + view.layout.tracks_header.height()),
         _ => None,
     };
-    super::overflow_marks(
-        frame,
-        view.layout,
-        view.theme,
-        focused,
-        area,
-        rule_row,
-        offset,
-        rows,
-        total,
-    );
+    super::overflow_marks(frame, view.layout, area, rule_row, offset, rows, total);
 
     // The selector belongs to the language cell in every tags arrangement.
     // Keeping this only in the stacked renderer made --tags=rows and --tags=sub

@@ -198,10 +198,18 @@ fn body(field: &Opening, view: &View, width: u16, most: usize) -> Vec<Line<'stat
         false => field.query().to_owned(),
     };
 
+    // The query's own colour, the caret included. This field has no caret to
+    // move -- typing always appends -- so the block sits after the text rather
+    // than on a character, but it is the same caret and wears the same colours.
+    // Reversing `Style::default()` gave the terminal's pair instead of this
+    // field's, which is the difference the status bar's prompt showed as a
+    // character changing hue when the caret passed over it.
+    let path = Style::default().fg(view.theme.destination);
+
     lines.push(Line::from(vec![
         Span::styled(" ", view.theme.dim()),
-        Span::styled(typed, Style::default().fg(view.theme.destination)),
-        Span::styled(" ", Style::default().add_modifier(Modifier::REVERSED)),
+        Span::styled(typed, path),
+        Span::styled(" ", path.add_modifier(Modifier::REVERSED)),
     ]));
 
     // A blank under the path and another above the keys, so the list is a block

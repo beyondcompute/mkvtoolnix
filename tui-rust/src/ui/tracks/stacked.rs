@@ -189,9 +189,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
                 let mut lane = style.patch(view.theme.editable_cell(cursor_state));
 
                 if cursor && focused && view.cell == Some(crate::layout::Column::Copy) {
-                    // As above: reverse the cursor lane's checked pair rather
-                    // than the grey the surrounding caption carries.
-                    lane = lane.add_modifier(Modifier::REVERSED);
+                    // As above, and through the same function: reverse the
+                    // cursor lane's checked pair rather than the grey the
+                    // surrounding caption carries.
+                    lane = view.theme.cursor_cell(lane, false);
                 }
 
                 Line::from(vec![
@@ -221,7 +222,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
         frame,
         view.layout,
         view.theme,
-        focused,
         crate::app::Pane::Tracks,
         area,
         header_height,
@@ -240,8 +240,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
     super::super::overflow_marks(
         frame,
         view.layout,
-        view.theme,
-        focused,
         area,
         rule_row,
         offset,
@@ -362,17 +360,22 @@ pub(super) fn tags_line<'a>(
     // level this row is drawn.
     let lane = style.patch(view.theme.editable_cell(cursor_state));
 
-    // And the cell cursor, exactly as the table above draws it: this tick is the
+    // And the cell cursor, exactly as the table above draws it -- through the
+    // same function, so "exactly" is true rather than intended. This tick is the
     // one thing on the row that can be acted on, so it is the cell the cursor is
     // on whenever the cursor is on this row.
+    //
     // Reversing swaps foreground and background, so both colours come from the
     // checked cursor-lane pair rather than from whichever span happened to be
-    // underneath it.
+    // underneath it -- and the row's fade comes off, or the swap would leave the
+    // tick of a dropped tags row faded against its own block. That is the state
+    // you are in every time you go to turn one back on.
     let lane = if cursor
         && view.focus == Focus::Tracks
         && view.cell == Some(crate::layout::Column::Copy)
     {
-        lane.add_modifier(Modifier::REVERSED)
+        // Never text: a tick is one bit, and there is nothing to type into it.
+        view.theme.cursor_cell(lane, false)
     } else {
         lane
     };

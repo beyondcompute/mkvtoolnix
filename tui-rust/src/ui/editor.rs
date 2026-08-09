@@ -179,7 +179,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
         frame,
         view.layout,
         view.theme,
-        focused,
         crate::app::Pane::Properties,
         area,
         0,
@@ -190,8 +189,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
     super::overflow_marks(
         frame,
         view.layout,
-        view.theme,
-        focused,
         area,
         None,
         offset,
@@ -222,25 +219,23 @@ fn tee_headings(
         return;
     }
 
-    // The border's own colour, both ways round. It is drawn into the frame and
+    // The border's own colour, both ways round: it is cut into the frame and
     // joins onto it, so anything else made the tee a mark sitting on the border
     // rather than part of it -- `dim` is for text, and an idle frame is quieter
     // than text.
-    let style = ratatui::style::Style::default().fg(if view.focus == Focus::Properties {
-        view.theme.accent
-    } else {
-        view.theme.border_idle
-    });
-
+    //
+    // Which is not asked for here. `stamp` changes the character in the border
+    // and leaves the styling where it is, so "the border's own colour" is what
+    // happens rather than what this remembered to say. It used to say it, in its
+    // own copy of the focused/idle choice, and matched only because the two
+    // copies had not yet drifted.
     for line in headings
         .iter()
         .filter(|&&line| line >= offset && line < offset + rows)
     {
         let y = area.y + 1 + (line - offset) as u16;
         if y < area.y + area.height {
-            frame.buffer_mut()[(area.x, y)]
-                .set_symbol("├")
-                .set_style(style);
+            super::stamp(frame, area.x, y, "├");
         }
     }
 }
