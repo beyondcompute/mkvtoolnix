@@ -162,6 +162,40 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+/// The run's scratch directory, removed however the run ends.
+///
+/// A guard rather than a call at each exit. There were four such calls and three
+/// early returns above the first of them -- a core that will not start, a handshake
+/// that fails, a protocol number that disagrees -- so every failed start left a
+/// directory behind. Measured on a real machine: three hundred and twenty-one of
+/// them, all empty, which is exactly what a failed start leaves.
+///
+/// Drop also covers a panic, which no amount of remembering does.
+///
+/// Not the directory viewed attachments go to. That one deliberately outlives the
+/// run, because a desktop handler may open the file after this process is gone --
+/// see `paths::viewing`.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn made() -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!("mtx-tui-{}", std::process::id()));
+        std::fs::create_dir_all(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+
+        Ok(Self(path))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, String> {
     let mode = selected_theme(options.theme).1;
 
@@ -175,8 +209,9 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     // GUI's configuration or its job queue. HOME is deliberately left alone:
     // overriding it defeats Qt's test mode and puts the identification cache
     // back in the user's real one.
-    let scratch = std::env::temp_dir().join(format!("mtx-tui-{}", std::process::id()));
-    std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+    // Held for the whole run; dropping it is what removes the directory.
+    let workspace = Scratch::made()?;
+    let scratch = workspace.path();
 
     let config = scratch.join("prefs.ini");
     let env = [
@@ -185,7 +220,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         ("MKVTOOLNIX_GUI_CONFIG_FILE", config.to_str().unwrap_or("")),
     ];
 
-    let mut client = Client::spawn(&binary, &env, &scratch).map_err(|e| e.to_string())?;
+    let mut client = Client::spawn(&binary, &env, scratch).map_err(|e| e.to_string())?;
 
     // Checked before anything else: a version mismatch should be reported as
     // one, not as a confusing failure three calls later.
@@ -200,7 +235,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     // Best effort, and deliberately not fatal: a machine with no encoder is a
     // supported machine. The key that opens the box stays dark, which is the
     // honest answer and the one `encode.probe` exists to give.
-    let (encoder, encoders) = mtx_tui::encoder::start(&scratch);
+    let (encoder, encoders) = mtx_tui::encoder::start(scratch);
 
     let state: State = if options.files.is_empty() {
         State::default()
@@ -226,14 +261,12 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     if options.inspect {
         let text = preview::inspect(&state, &diagnostic_layout, width, mode);
         client.shutdown();
-        let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(text));
     }
 
     if options.gallery {
         let text = preview::gallery(&state, width, height, track);
         client.shutdown();
-        let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(text));
     }
 
@@ -241,12 +274,10 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         let row = preview::row_for_track(&state, track, &diagnostic_layout).unwrap_or(0);
         let frame = preview::render_state(&state, &diagnostic_layout, width, height, row);
         client.shutdown();
-        let _ = std::fs::remove_dir_all(&scratch);
         return Ok(Some(frame));
     }
 
-    let outcome = interactive(client, encoder, encoders, state, mode, !options.no_measure, treatment, &scratch);
-    let _ = std::fs::remove_dir_all(&scratch);
+    let outcome = interactive(client, encoder, encoders, state, mode, !options.no_measure, treatment, scratch);
     outcome.map(|()| None)
 }
 
@@ -1332,6 +1363,30 @@ fn interactive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scratch_directory_goes_however_the_run_ends() {
+        // It used to go at four exits, and three early returns sat above the first of
+        // them -- a core that will not start, a handshake that fails, a protocol
+        // number that disagrees. So every failed start left one behind: measured at
+        // three hundred and twenty-one on a real machine, all empty, which is what a
+        // failed start leaves.
+        //
+        // The guard is what makes the question "does this exit path clean up?"
+        // unaskable. Tested on the type rather than through the binary, because what
+        // is being claimed is about `Drop` and not about any one exit.
+        let path = {
+            let scratch = Scratch::made().expect("a scratch directory");
+            let path = scratch.path().to_path_buf();
+
+            assert!(path.is_dir(), "the directory was not made");
+            std::fs::write(path.join("something"), b"x").expect("a file in it");
+
+            path
+        };
+
+        assert!(!path.exists(), "the directory outlived the guard: {}", path.display());
+    }
 
     #[test]
     fn the_probe_reports_the_cli_override() {

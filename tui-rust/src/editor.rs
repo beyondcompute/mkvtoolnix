@@ -74,22 +74,7 @@ fn command() -> String {
 pub fn open(scratch: &std::path::Path, name: &str, text: &str) -> Result<Option<String>, String> {
     let path = write_out(scratch, name, text)?;
 
-    release()?;
-
-    let status = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("{} \"$1\"", command()))
-        .arg("sh")
-        .arg(&path)
-        .status();
-
-    reclaim()?;
-
-    // After reclaiming, so a failure to start the editor is reported on the
-    // interface rather than into a terminal that is halfway between two modes.
-    let status = status.map_err(|e| format!("{}: {e}", command()))?;
-
-    if !status.success() {
+    if !edit(&path)? {
         let _ = std::fs::remove_file(&path);
         return Ok(None);
     }
@@ -98,6 +83,44 @@ pub fn open(scratch: &std::path::Path, name: &str, text: &str) -> Result<Option<
     let _ = std::fs::remove_file(&path);
 
     saved.map(Some)
+}
+
+/// Opens the editor on a file that already exists, and says whether it was saved.
+///
+/// For a document this side did not write and cannot rebuild -- a tags row's XML,
+/// which the core produces. Editing the core's own file means the file mkvmerge is
+/// handed is the one the person edited, rather than the third copy of it: without
+/// this there were three, one written by the core, one by `write_out` and one for
+/// the mux to read.
+///
+/// `false` is a non-zero exit, which is how you cancel out of vim -- and it means
+/// the file may still have been changed on disk, so a caller that cares compares
+/// rather than trusting the exit code alone.
+pub fn edit_in_place(path: &std::path::Path) -> Result<bool, String> {
+    edit(path)
+}
+
+/// Hands the terminal over, runs the editor on this path, and takes it back.
+///
+/// The three steps that must happen together and in this order, so neither caller
+/// can do two of them.
+fn edit(path: &std::path::Path) -> Result<bool, String> {
+    release()?;
+
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("{} \"$1\"", command()))
+        .arg("sh")
+        .arg(path)
+        .status();
+
+    reclaim()?;
+
+    // After reclaiming, so a failure to start the editor is reported on the
+    // interface rather than into a terminal that is halfway between two modes.
+    let status = status.map_err(|e| format!("{}: {e}", command()))?;
+
+    Ok(status.success())
 }
 
 /// A file named after what it holds, because the editor shows its name and
