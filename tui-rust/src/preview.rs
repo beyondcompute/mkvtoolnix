@@ -1437,6 +1437,58 @@ mod tests {
     }
 
     #[test]
+    fn the_captions_do_not_move_when_a_scan_starts() {
+        // The spinner used to be appended to the size caption's *text*, so it went
+        // through the placement pass: "size" grew by two characters when a scan
+        // started, every caption on the row shifted to make room, and they shifted
+        // back when it ended. A row of headings that moves while you are reading it is
+        // worse than no spinner.
+        //
+        // It sits in the blank after the caption now, so the placement is the same
+        // either way. Asserted as "the same", which is the whole claim.
+        let state = sample_state();
+        let file = state.files.first().expect("a file").id.clone();
+        let layout = Layout::default();
+
+        // Wide enough that the size column is on screen: it is the anchor, and below
+        // about a hundred and twenty the table drops it and shows no spinner at all --
+        // the files pane has its own, per file, which is where a scan is visible then.
+        for width in [120u16, 140, 160] {
+            let still = characters(&render_view_measuring(
+                &state, &layout, width, 30, 0, 0, Focus::Tracks, false, None, Vec::new(),
+            ));
+            let scanning = characters(&render_view_measuring(
+                &state, &layout, width, 30, 0, 0, Focus::Tracks, false, None, vec![file.clone()],
+            ));
+
+            let captions = |rows: &[String]| {
+                rows.iter()
+                    .find(|line| line.contains("codec") && line.contains("lang"))
+                    .expect("the captions row")
+                    .clone()
+            };
+
+            let (before, during) = (captions(&still), captions(&scanning));
+
+            // The spinner is somewhere on the row during a scan and nowhere before it.
+            assert_ne!(before, during, "no spinner appeared at {width} columns, so this proves nothing");
+
+            // And every caption is where it was: the same row with the spinner blanked
+            // back out is the row without it.
+            let blanked: String = during
+                .chars()
+                .map(|glyph| if crate::ui::spinner_frame(0).starts_with(glyph) || "\u{283f}\u{287f}\u{28bf}\u{28fb}\u{28fd}\u{28fe}\u{28f7}\u{28ef}\u{28df}\u{287f}".contains(glyph) { ' ' } else { glyph })
+                .collect();
+
+            assert_eq!(
+                blanked.trim_end(),
+                before.trim_end(),
+                "the captions moved when a scan started, at {width} columns\n{before}\n{during}"
+            );
+        }
+    }
+
+    #[test]
     fn the_cursor_band_reaches_the_edge_of_its_pane_on_every_kind_of_row() {
         // The band says "this is the row you are on", and one that stops short says it
         // about part of a row. A tags row's band was two cells shy of the border while

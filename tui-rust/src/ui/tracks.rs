@@ -378,22 +378,50 @@ pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> Line<'static> {
     // data, so rather than let that happen the caption before it gives up a few
     // characters.
     //
-    // The scan spinner rides the size caption, because sizes are what a scan is
-    // filling in. One in the header rather than one per row: the scan is per
-    // file, the column is what it produces, and a spinner beside fifty rows is
-    // one fact fifty times.
+    // The scan spinner sits after the size caption, because sizes are what a scan is
+    // filling in. One in the header rather than one per row: the scan is per file, the
+    // column is what it produces, and a spinner beside fifty rows is one fact fifty
+    // times.
+    //
+    // In the *blank* after the caption, not part of it. It used to be appended to the
+    // caption text, which put it into the placement above -- so "size" grew by two
+    // characters when a scan started and every caption on the row shifted to make
+    // room, then shifted back when the scan ended. A row of headings that moves while
+    // you are reading it is worse than no spinner.
+    //
+    // Drawn only where the blank after the caption can hold it. Nothing is pushed to
+    // make room: a spinner is the least important thing on that row, and it is on
+    // screen for seconds.
     let spinner = if view.measuring.is_empty() {
         String::new()
     } else {
-        format!(" {}", super::spinner_frame(view.elapsed_ms))
+        super::spinner_frame(view.elapsed_ms).to_owned()
     };
 
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut at = 0usize;
 
-    for (index, position, caption) in caption_row(shown, &spinner) {
+    // Where the size caption ended, so the spinner can be put in the blank after it.
+    let mut after_the_size: Option<usize> = None;
+
+    for (index, position, caption) in caption_row(shown) {
         if position > at {
-            spans.push(Span::styled(" ".repeat(position - at), view.theme.heading()));
+            let blank = position - at;
+
+            // The spinner goes one cell past the size caption, with the rest of the
+            // blank around it, and only when the blank is wide enough to hold both it
+            // and the space that separates it from the word.
+            match after_the_size.take().filter(|_| !spinner.is_empty() && blank >= 2) {
+                Some(_) => {
+                    spans.push(Span::styled(" ".to_owned(), view.theme.heading()));
+                    spans.push(Span::styled(
+                        spinner.clone(),
+                        ratatui::style::Style::default().fg(view.theme.accent).add_modifier(Modifier::BOLD),
+                    ));
+                    spans.push(Span::styled(" ".repeat(blank - 2), view.theme.heading()));
+                }
+                None => spans.push(Span::styled(" ".repeat(blank), view.theme.heading())),
+            }
         }
 
         // Bold only over a column the cursor can stop on. The captions are the
@@ -408,33 +436,26 @@ pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> Line<'static> {
 
         at = position + caption.chars().count();
 
-        // The spinner is a span of its own, in the accent colour. It rides the
-        // size caption so that a scan is announced by the column it is filling
-        // in, but the caption is furniture and the spinner is the one thing on
-        // that row currently happening -- drawn in the caption's grey it read as
-        // a speck of punctuation.
-        match caption.strip_suffix(spinner.trim_end()).filter(|_| !spinner.is_empty()) {
-            Some(head) => {
-                spans.push(Span::styled(head.to_owned(), style));
-                spans.push(Span::styled(spinner.trim_end().to_owned(), ratatui::style::Style::default().fg(view.theme.accent).add_modifier(Modifier::BOLD)));
-            }
-            None => spans.push(Span::styled(caption, style)),
+        // Noted after the caption is placed, so the next blank knows it follows the
+        // size column. In the accent rather than the caption's grey: the captions are
+        // furniture and this is the one thing on the row currently happening.
+        if shown[index].0 == Column::Size {
+            after_the_size = Some(at);
         }
+
+        spans.push(Span::styled(caption, style));
     }
 
     Line::from(spans)
 }
 
 /// Every caption and the column it starts at, in display order.
-pub(super) fn caption_row(shown: &[(Column, u16)], spinner: &str) -> Vec<(usize, usize, String)> {
+pub(super) fn caption_row(shown: &[(Column, u16)]) -> Vec<(usize, usize, String)> {
     let text = |index: usize, short: &[bool]| {
         let (column, _) = shown[index];
         let (long, brief) = column.caption();
-        let mut text = if short[index] { brief } else { long }.to_owned();
-        if column == Column::Size {
-            text.push_str(spinner);
-        }
-        text
+
+        if short[index] { brief } else { long }.to_owned()
     };
 
     let mut short = vec![false; shown.len()];
