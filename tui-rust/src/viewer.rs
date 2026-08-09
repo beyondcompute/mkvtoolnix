@@ -47,14 +47,20 @@ pub fn desktop_from(ssh: Option<&str>, display: Option<&str>, wayland: Option<&s
         return true;
     }
 
-    [display, wayland].iter().any(|value| value.is_some_and(|value| !value.is_empty()))
+    [display, wayland]
+        .iter()
+        .any(|value| value.is_some_and(|value| !value.is_empty()))
 }
 
 /// The same question, asked of this process.
 pub fn desktop() -> bool {
     let read = |name: &str| std::env::var(name).ok();
 
-    desktop_from(read("SSH_CONNECTION").as_deref(), read("DISPLAY").as_deref(), read("WAYLAND_DISPLAY").as_deref())
+    desktop_from(
+        read("SSH_CONNECTION").as_deref(),
+        read("DISPLAY").as_deref(),
+        read("WAYLAND_DISPLAY").as_deref(),
+    )
 }
 
 /// The launcher for this platform.
@@ -108,13 +114,19 @@ mod tests {
         // reached over SSH would open the file on the Mac's own screen: `open`
         // succeeds, and the person watching a terminal somewhere else sees
         // nothing. Checked before the platform, so it holds everywhere.
-        assert!(!desktop_from(Some("10.0.0.1 51000 10.0.0.2 22"), Some(":0"), None), "ssh with a display is still ssh");
+        assert!(
+            !desktop_from(Some("10.0.0.1 51000 10.0.0.2 22"), Some(":0"), None),
+            "ssh with a display is still ssh"
+        );
         assert!(!desktop_from(Some("x"), None, None));
 
         // Empty is unset. Some shells export the name with nothing in it, and
         // treating that as a live connection would take the key away for no
         // reason.
-        assert!(desktop_from(Some(""), Some(":0"), None), "an empty SSH_CONNECTION is not a connection");
+        assert!(
+            desktop_from(Some(""), Some(":0"), None),
+            "an empty SSH_CONNECTION is not a connection"
+        );
     }
 
     #[test]
@@ -123,11 +135,20 @@ mod tests {
         // so asking for it would answer "no" on the two platforms where the
         // answer is always yes.
         if cfg!(target_os = "macos") || cfg!(target_os = "windows") {
-            assert!(desktop_from(None, None, None), "no desktop found on a platform that always has one");
+            assert!(
+                desktop_from(None, None, None),
+                "no desktop found on a platform that always has one"
+            );
         } else {
-            assert!(!desktop_from(None, None, None), "a headless box was credited with a desktop");
+            assert!(
+                !desktop_from(None, None, None),
+                "a headless box was credited with a desktop"
+            );
             assert!(desktop_from(None, Some(":0"), None), "X was not counted");
-            assert!(desktop_from(None, None, Some("wayland-0")), "Wayland was not counted");
+            assert!(
+                desktop_from(None, None, Some("wayland-0")),
+                "Wayland was not counted"
+            );
         }
     }
 }

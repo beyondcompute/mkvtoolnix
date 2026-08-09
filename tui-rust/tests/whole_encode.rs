@@ -16,14 +16,17 @@
 //! So this test asks the question a user asks: press the keys, wait, and look
 //! at the table.
 
-use mtx_tui::app::{self, App, Action};
+use mtx_tui::app::{self, Action, App};
 use mtx_tui::core::client::Client;
 use mtx_tui::model::State;
 
 use crossterm::event::KeyCode;
 
 fn root() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("a repository root").to_path_buf()
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("a repository root")
+        .to_path_buf()
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {
@@ -53,18 +56,36 @@ fn a_file(at: &std::path::Path) -> Option<std::path::PathBuf> {
 
     let made = std::process::Command::new("ffmpeg")
         .args([
-            "-y", "-hide_banner", "-loglevel", "error",
-            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
         ])
-        .arg("-i").arg(&chapters)
+        .arg("-i")
+        .arg(&chapters)
         .args([
-            "-t", "2",
-            "-map", "0:a", "-map", "1:a",
-            "-map_metadata", "2",
-            "-c:a", "flac",
-            "-metadata:s:a:0", "language=eng",
-            "-metadata:s:a:1", "language=jpn",
+            "-t",
+            "2",
+            "-map",
+            "0:a",
+            "-map",
+            "1:a",
+            "-map_metadata",
+            "2",
+            "-c:a",
+            "flac",
+            "-metadata:s:a:0",
+            "language=eng",
+            "-metadata:s:a:1",
+            "language=jpn",
         ])
         .arg(&path)
         .status()
@@ -110,12 +131,24 @@ impl Harness {
         // back. A hand-built request here would be a mirror: it could keep
         // working while the app's own spelling drifted, which is how two defects
         // survived a green suite.
-        let state: State = core.ask(mtx_tui::wire::AddFiles { paths: vec![source.to_string_lossy().into_owned()] }).ok()?;
+        let state: State = core
+            .ask(mtx_tui::wire::AddFiles {
+                paths: vec![source.to_string_lossy().into_owned()],
+            })
+            .ok()?;
 
         let mut app = App::new(state);
         app.learn_encoders(encoders);
 
-        Some((Self { core, encoder, app, reordering: false }, scratch))
+        Some((
+            Self {
+                core,
+                encoder,
+                app,
+                reordering: false,
+            },
+            scratch,
+        ))
     }
 
     /// The cursor onto the nth audio track of the table.
@@ -125,7 +158,11 @@ impl Harness {
 
         for at in 0..rows {
             let audio = match self.app.rows()[at] {
-                app::Row::Stream(index) => self.app.state.track(index).filter(|track| track.kind == "audio"),
+                app::Row::Stream(index) => self
+                    .app
+                    .state
+                    .track(index)
+                    .filter(|track| track.kind == "audio"),
                 _ => None,
             };
 
@@ -144,13 +181,28 @@ impl Harness {
 
     fn act(&mut self, action: Action) {
         if let Some(request) = self.app.act(action) {
-            mtx_tui::session::apply(&mut self.core, &mut self.encoder, &mut self.app, request, &mut self.reordering);
+            mtx_tui::session::apply(
+                &mut self.core,
+                &mut self.encoder,
+                &mut self.app,
+                request,
+                &mut self.reordering,
+            );
         }
     }
 
     fn key(&mut self, code: KeyCode) {
-        if let Some(request) = self.app.key_in_encode(code, crossterm::event::KeyModifiers::NONE) {
-            mtx_tui::session::apply(&mut self.core, &mut self.encoder, &mut self.app, request, &mut self.reordering);
+        if let Some(request) = self
+            .app
+            .key_in_encode(code, crossterm::event::KeyModifiers::NONE)
+        {
+            mtx_tui::session::apply(
+                &mut self.core,
+                &mut self.encoder,
+                &mut self.app,
+                request,
+                &mut self.reordering,
+            );
         }
     }
 
@@ -176,21 +228,36 @@ impl Harness {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
 
-        panic!("the encode never finished; last message: {:?}", self.app.message);
+        panic!(
+            "the encode never finished; last message: {:?}",
+            self.app.message
+        );
     }
 
     fn track(&self, id: &str) -> &mtx_tui::model::Track {
-        self.app.state.tracks.iter().find(|track| track.id == id).expect("the track is still listed")
+        self.app
+            .state
+            .tracks
+            .iter()
+            .find(|track| track.id == id)
+            .expect("the track is still listed")
     }
 
     fn position(&self, id: &str) -> usize {
-        self.app.state.tracks.iter().position(|track| track.id == id).expect("the track is still listed")
+        self.app
+            .state
+            .tracks
+            .iter()
+            .position(|track| track.id == id)
+            .expect("the track is still listed")
     }
 }
 
 #[test]
 fn re_encoding_a_track_replaces_it_in_the_table() {
-    let Some((mut harness, scratch)) = Harness::start("replaces") else { return };
+    let Some((mut harness, scratch)) = Harness::start("replaces") else {
+        return;
+    };
 
     // The *first* audio track, and there are two.
     //
@@ -204,21 +271,41 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     harness.onto_audio(0);
 
     let before = harness.app.state.tracks.len();
-    let chapters_before = harness.app.state.tracks.iter().filter(|track| track.kind == "chapters").count();
-    assert_eq!(chapters_before, 1, "the fixture should be a film with chapters");
+    let chapters_before = harness
+        .app
+        .state
+        .tracks
+        .iter()
+        .filter(|track| track.kind == "chapters")
+        .count();
+    assert_eq!(
+        chapters_before, 1,
+        "the fixture should be a film with chapters"
+    );
 
     harness.act(Action::Encode);
-    assert!(harness.app.encoding().is_some(), "the box did not open: {:?}", harness.app.message);
+    assert!(
+        harness.app.encoding().is_some(),
+        "the box did not open: {:?}",
+        harness.app.message
+    );
 
     // Down to the first real encoder, then enter -- which asks the second
     // question rather than starting.
     harness.key(KeyCode::Down);
     harness.key(KeyCode::Enter);
-    assert!(harness.app.encoding().is_some(), "enter on the codec started the job instead of asking the bitrate");
+    assert!(
+        harness.app.encoding().is_some(),
+        "enter on the codec started the job instead of asking the bitrate"
+    );
 
     // And enter again runs it.
     harness.key(KeyCode::Enter);
-    assert!(harness.app.encoding().is_none(), "the box stayed open: {:?}", harness.app.message);
+    assert!(
+        harness.app.encoding().is_none(),
+        "the box stayed open: {:?}",
+        harness.app.message
+    );
 
     harness.settle();
 
@@ -236,10 +323,18 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
         .iter()
         .find(|track| harness.app.made_from(&track.id) == Some(original.as_str()))
         .map(|track| track.id.clone())
-        .unwrap_or_else(|| panic!("no track is recorded as derived from the one encoded: {:?}", harness.app.message));
+        .unwrap_or_else(|| {
+            panic!(
+                "no track is recorded as derived from the one encoded: {:?}",
+                harness.app.message
+            )
+        });
 
     assert!(harness.track(&made).copy, "the new track is not ticked");
-    assert!(!harness.track(&original).copy, "the original is still ticked");
+    assert!(
+        !harness.track(&original).copy,
+        "the original is still ticked"
+    );
     assert!(harness.track(&other).copy, "the wrong track was unticked");
 
     assert_eq!(
@@ -256,8 +351,17 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     //
     // Counted in the configuration rather than in the file, because that is
     // where it does the damage and where a person would see it.
-    let chapters_after = harness.app.state.tracks.iter().filter(|track| track.kind == "chapters").count();
-    assert_eq!(chapters_after, chapters_before, "the encode brought the film's chapters back with the track");
+    let chapters_after = harness
+        .app
+        .state
+        .tracks
+        .iter()
+        .filter(|track| track.kind == "chapters")
+        .count();
+    assert_eq!(
+        chapters_after, chapters_before,
+        "the encode brought the film's chapters back with the track"
+    );
 
     // One row, and it is the track. A second row from the produced file is
     // something that came with it that should not have.
@@ -270,9 +374,19 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     // writes whatever it is told: the new track's DURATION, with the encoder
     // that made it. Both are true of the file in hand, which is the line -- what
     // came from somewhere else goes, what this file has to say stays.
-    let kinds: Vec<&str> = harness.app.state.tracks.iter().map(|track| track.kind.as_str()).collect();
+    let kinds: Vec<&str> = harness
+        .app
+        .state
+        .tracks
+        .iter()
+        .map(|track| track.kind.as_str())
+        .collect();
 
-    assert_eq!(harness.app.state.tracks.len(), before + 2, "the encode brought more than a track: {kinds:?}");
+    assert_eq!(
+        harness.app.state.tracks.len(),
+        before + 2,
+        "the encode brought more than a track: {kinds:?}"
+    );
     assert_eq!(
         kinds.iter().filter(|kind| **kind == "global-tags").count(),
         1,
@@ -280,7 +394,10 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
     );
 
     let streams = kinds.iter().filter(|kind| **kind == "audio").count();
-    assert_eq!(streams, 3, "the encode added something other than one audio track: {kinds:?}");
+    assert_eq!(
+        streams, 3,
+        "the encode added something other than one audio track: {kinds:?}"
+    );
 
     // Two undos put the ticks back where they were.
     //
@@ -292,16 +409,27 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
         harness.act(Action::Undo);
     }
 
-    assert!(harness.track(&original).copy, "undo did not put the original back");
-    assert!(!harness.track(&made).copy, "undo left the substitute ticked as well");
-    assert!(harness.track(&other).copy, "undo disturbed a track it had nothing to do with");
+    assert!(
+        harness.track(&original).copy,
+        "undo did not put the original back"
+    );
+    assert!(
+        !harness.track(&made).copy,
+        "undo left the substitute ticked as well"
+    );
+    assert!(
+        harness.track(&other).copy,
+        "undo disturbed a track it had nothing to do with"
+    );
 
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
 fn a_refused_encode_leaves_the_configuration_alone() {
-    let Some((mut harness, scratch)) = Harness::start("refused") else { return };
+    let Some((mut harness, scratch)) = Harness::start("refused") else {
+        return;
+    };
     let source = scratch.join("source.mka");
 
     let original = harness.onto_audio(0);
@@ -325,10 +453,21 @@ fn a_refused_encode_leaves_the_configuration_alone() {
     harness.key(KeyCode::Enter);
     harness.settle();
 
-    assert_eq!(harness.app.state.tracks.len(), before, "a failed encode added something");
-    assert!(harness.track(&original).copy, "a failed encode unticked the original");
+    assert_eq!(
+        harness.app.state.tracks.len(),
+        before,
+        "a failed encode added something"
+    );
     assert!(
-        harness.app.message.as_deref().is_some_and(|text| text.contains("failed")),
+        harness.track(&original).copy,
+        "a failed encode unticked the original"
+    );
+    assert!(
+        harness
+            .app
+            .message
+            .as_deref()
+            .is_some_and(|text| text.contains("failed")),
         "a failed encode said: {:?}",
         harness.app.message
     );

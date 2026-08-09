@@ -114,14 +114,20 @@ pub fn apply(
         // One call, not one per track. Keeping or dropping every tags
         // row is one decision, and sending it as one call is what makes
         // it one thing to take back rather than twenty-five.
-        Request::SetCopyMany { tracks, copy } => client.ask(wire::SetCopyMany { tracks, copy }).map(|_| None),
+        Request::SetCopyMany { tracks, copy } => {
+            client.ask(wire::SetCopyMany { tracks, copy }).map(|_| None)
+        }
 
         // The reply carries the new state and what it declined to do.
         // `skipped` is read rather than predicted: which properties
         // apply to which track type is the core's to know, and a
         // front-end that decided for itself would be keeping a second
         // copy of the schema.
-        Request::SetTrack { tracks, property, value } => {
+        Request::SetTrack {
+            tracks,
+            property,
+            value,
+        } => {
             let mut props = serde_json::Map::new();
             props.insert(property.clone(), value);
 
@@ -136,7 +142,9 @@ pub fn apply(
         // Answers with the stored value rather than a state -- a destination is
         // normalised on the way in -- so the state is refetched afterwards, the
         // way setCopy's is.
-        Request::SetGlobal { key, value } => client.ask(wire::SetGlobal { key, value }).map(|_| None),
+        Request::SetGlobal { key, value } => {
+            client.ask(wire::SetGlobal { key, value }).map(|_| None)
+        }
 
         // Both answer at once -- the mux runs on its own thread -- so the state
         // is refetched to pick up `muxing`, and the progress arrives as
@@ -148,7 +156,11 @@ pub fn apply(
         // the other sidecar. The result becomes a file, and a file is something
         // the core already understands -- so the substitution afterwards is
         // ordinary `merge.addFiles`, and nothing here is a new merge concept.
-        Request::Encode { track, codec, bitrate } => {
+        Request::Encode {
+            track,
+            codec,
+            bitrate,
+        } => {
             match encoder.as_mut().zip(encode_job(&application.state, &track)) {
                 None => {
                     note = Some("nothing here can be encoded".to_owned());
@@ -188,15 +200,21 @@ pub fn apply(
         // the answer: a sensible bitrate is a multiple of the channel count,
         // and nothing on this side knows how many there are.
         Request::ProbeSource { track } => {
-            let about = encoder.as_mut().zip(encode_job(&application.state, &track)).and_then(|(encoder, (source, id, _))| {
-                encoder.ask(wire::Source { source, track: id }).ok()
-            });
+            let about = encoder
+                .as_mut()
+                .zip(encode_job(&application.state, &track))
+                .and_then(|(encoder, (source, id, _))| {
+                    encoder.ask(wire::Source { source, track: id }).ok()
+                });
 
             // A probe that fails still opens the box. Defaults for a stereo
             // track are wrong for six channels, but a box that will not open is
             // wrong for everyone, and the ladder is only ever a starting point.
             let source = about
-                .map(|about| app::Source { channels: about.channels, bitrate_bps: about.bitrate })
+                .map(|about| app::Source {
+                    channels: about.channels,
+                    bitrate_bps: about.bitrate,
+                })
                 .unwrap_or_default();
 
             application.open_encode(source);
@@ -224,7 +242,9 @@ pub fn apply(
         // a JSON object is an untyped bag, an absent key reads as an empty
         // string, and an empty file id looks exactly like a file id that names
         // nothing -- so every append answered "no such file: " and named none.
-        Request::AppendFiles { paths, target } => client.ask(wire::AppendFiles { paths, target }).map(Some),
+        Request::AppendFiles { paths, target } => {
+            client.ask(wire::AppendFiles { paths, target }).map(Some)
+        }
 
         // Replaces everything, and takes the undo stack with it: those records
         // name objects that stop existing when the configuration is rebuilt.
@@ -237,10 +257,14 @@ pub fn apply(
         // Nothing is lost, so the message says what happened and stops -- the
         // shape every message here takes is what happened and then what it cost,
         // and this one costs nothing.
-        Request::Detach { file } => client.ask(wire::UnappendFiles { files: vec![file] }).map(|state| {
-            note = Some("un-appended".to_owned());
-            Some(state)
-        }),
+        Request::Detach { file } => {
+            client
+                .ask(wire::UnappendFiles { files: vec![file] })
+                .map(|state| {
+                    note = Some("un-appended".to_owned());
+                    Some(state)
+                })
+        }
 
         // The other direction, and the same method the other way round. See
         // `Request::Reappend` for why the target is the file above and not one you
@@ -249,12 +273,17 @@ pub fn apply(
         // This one does cost something, and it is not the file being re-read: an
         // appended track takes the selection of the track it joins, because
         // mkvmerge concatenates the two.
-        Request::Reappend { file, target } => {
-            client.ask(wire::AppendOpenFiles { files: vec![file], target }).map(|state| {
-                note = Some("appended — its tracks take the selections of the ones they join".to_owned());
-                Some(state)
+        Request::Reappend { file, target } => client
+            .ask(wire::AppendOpenFiles {
+                files: vec![file],
+                target,
             })
-        }
+            .map(|state| {
+                note = Some(
+                    "appended — its tracks take the selections of the ones they join".to_owned(),
+                );
+                Some(state)
+            }),
 
         // Carried out by the event loop, which owns the terminal. It never
         // reaches here in the running program; a surface without a terminal --
@@ -303,7 +332,11 @@ pub fn apply(
                 props.insert(edit.property.clone(), edit.value.clone());
 
                 client
-                    .ask(wire::SetTrackMany { tracks: vec![edit.track.clone()], props, continues })
+                    .ask(wire::SetTrackMany {
+                        tracks: vec![edit.track.clone()],
+                        props,
+                        continues,
+                    })
                     .map(|edited| {
                         declined.extend(edited.skipped);
                         done += 1;
@@ -317,7 +350,11 @@ pub fn apply(
             match outcome {
                 Ok(()) => {
                     note = Some(match (done, declined.first()) {
-                        (_, Some(first)) => format!("{done} changed, {} declined: {}", declined.len(), first.reason),
+                        (_, Some(first)) => format!(
+                            "{done} changed, {} declined: {}",
+                            declined.len(),
+                            first.reason
+                        ),
                         (1, None) => "1 track changed".to_owned(),
                         (many, None) => format!("{many} tracks changed"),
                     });
@@ -344,15 +381,27 @@ pub fn apply(
         // one with two sets: the second is visibly wrong, the first is quietly
         // missing something.
         Request::UseChapters { path, instead_of } => {
-            client.ask(wire::SetGlobal { key: "chapters".to_owned(), value: path }).and_then(|_| {
-                note = Some("chapters replaced — the file's own are no longer copied".to_owned());
+            client
+                .ask(wire::SetGlobal {
+                    key: "chapters".to_owned(),
+                    value: path,
+                })
+                .and_then(|_| {
+                    note =
+                        Some("chapters replaced — the file's own are no longer copied".to_owned());
 
-                // `continues`, so the pair is one press of `u`. The labels differ
-                // -- a global is an "edit" and a tick is a "copy" -- and the fold
-                // keeps the first, which is why it no longer insists they match:
-                // undoing half of this puts both sets of chapters in the output.
-                client.ask(wire::SetCopyContinuing { track: instead_of, copy: false, continues: true }).map(|_| None)
-            })
+                    // `continues`, so the pair is one press of `u`. The labels differ
+                    // -- a global is an "edit" and a tick is a "copy" -- and the fold
+                    // keeps the first, which is why it no longer insists they match:
+                    // undoing half of this puts both sets of chapters in the output.
+                    client
+                        .ask(wire::SetCopyContinuing {
+                            track: instead_of,
+                            copy: false,
+                            continues: true,
+                        })
+                        .map(|_| None)
+                })
         }
 
         // The same shape as `UseChapters`, and for the same reason: a source's tags
@@ -363,21 +412,41 @@ pub fn apply(
         // front-end knows: the file's own tags are the `globalTags` global, a
         // track's are that track's `tags` property -- both of them paths, which is
         // why setting one is all that is sent rather than the XML.
-        Request::UseTags { path, instead_of, on } => {
+        Request::UseTags {
+            path,
+            instead_of,
+            on,
+        } => {
             let set = match on {
-                None => client.ask(wire::SetGlobal { key: "globalTags".to_owned(), value: path }).map(|_| ()),
+                None => client
+                    .ask(wire::SetGlobal {
+                        key: "globalTags".to_owned(),
+                        value: path,
+                    })
+                    .map(|_| ()),
                 Some(track) => {
                     let mut props = serde_json::Map::new();
                     props.insert("tags".to_owned(), serde_json::Value::String(path));
 
-                    client.ask(wire::SetTrack { tracks: vec![track], props }).map(|_| ())
+                    client
+                        .ask(wire::SetTrack {
+                            tracks: vec![track],
+                            props,
+                        })
+                        .map(|_| ())
                 }
             };
 
             set.and_then(|()| {
                 note = Some("tags replaced — the file's own are no longer copied".to_owned());
 
-                client.ask(wire::SetCopyContinuing { track: instead_of, copy: false, continues: true }).map(|_| None)
+                client
+                    .ask(wire::SetCopyContinuing {
+                        track: instead_of,
+                        copy: false,
+                        continues: true,
+                    })
+                    .map(|_| None)
             })
         }
 
@@ -395,7 +464,11 @@ pub fn apply(
         Request::MoveFiles { files, up } => client
             .ask(wire::MoveFiles {
                 files,
-                direction: if up { wire::Direction::Up } else { wire::Direction::Down },
+                direction: if up {
+                    wire::Direction::Up
+                } else {
+                    wire::Direction::Down
+                },
                 continues: std::mem::replace(reordering, true),
             })
             .map(Some),
@@ -403,7 +476,11 @@ pub fn apply(
         Request::MoveTracks { tracks, up } => client
             .ask(wire::MoveTracks {
                 tracks,
-                direction: if up { wire::Direction::Up } else { wire::Direction::Down },
+                direction: if up {
+                    wire::Direction::Up
+                } else {
+                    wire::Direction::Down
+                },
                 continues: std::mem::replace(reordering, true),
             })
             .map(Some),
@@ -455,10 +532,18 @@ pub fn apply(
 /// Here rather than in `apply` because the spawn that follows must not happen in
 /// a test -- the request is intercepted in the event loop, which is the one place
 /// no test reaches. This half is the round trip, and it is ordinary.
-pub fn view(client: &mut Client, track: String, into: &std::path::Path) -> Result<wire::Viewable, String> {
-    let into = into.to_str().ok_or_else(|| "the viewing directory is not valid UTF-8".to_owned())?;
+pub fn view(
+    client: &mut Client,
+    track: String,
+    into: &std::path::Path,
+) -> Result<wire::Viewable, String> {
+    let into = into
+        .to_str()
+        .ok_or_else(|| "the viewing directory is not valid UTF-8".to_owned())?;
 
-    client.ask(wire::ViewAttachment { track, into }).map_err(|error| error.to_string())
+    client
+        .ask(wire::ViewAttachment { track, into })
+        .map_err(|error| error.to_string())
 }
 
 /// The same XML, writable, to be edited and handed back.
@@ -466,16 +551,29 @@ pub fn view(client: &mut Client, track: String, into: &std::path::Path) -> Resul
 /// `view_tags`'s twin, and the difference is only what the file is for: that one is
 /// read-only because nothing reads it back, and this one is about to be changed and
 /// given to mkvmerge as `--global-tags` or a track's `tags`.
-pub fn edit_tags(client: &mut Client, track: String, into: &std::path::Path) -> Result<wire::Tagged, String> {
-    let into = into.to_str().ok_or_else(|| "the editing directory is not valid UTF-8".to_owned())?;
+pub fn edit_tags(
+    client: &mut Client,
+    track: String,
+    into: &std::path::Path,
+) -> Result<wire::Tagged, String> {
+    let into = into
+        .to_str()
+        .ok_or_else(|| "the editing directory is not valid UTF-8".to_owned())?;
 
-    client.ask(wire::EditTags { track, into }).map_err(|error| error.to_string())
+    client
+        .ask(wire::EditTags { track, into })
+        .map_err(|error| error.to_string())
 }
 
 /// What the core says still matches. `None` when it could not be asked, which
 /// is treated as "do not accept the keystroke" rather than as "no matches".
 pub fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {
-    Some(client.ask(wire::Languages { query, limit: 40 }).ok()?.languages)
+    Some(
+        client
+            .ask(wire::Languages { query, limit: 40 })
+            .ok()?
+            .languages,
+    )
 }
 
 /// Which extensions this core calls media, flattened and lower case.
@@ -488,7 +586,9 @@ pub fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language
 /// dialog reads an empty set as "say nothing about any of them", because dimming
 /// on ignorance would mislabel every file in the directory.
 pub fn media_extensions(client: &mut Client) -> std::collections::HashSet<String> {
-    let Ok(supported) = client.ask(wire::FileTypes {}) else { return std::collections::HashSet::new() };
+    let Ok(supported) = client.ask(wire::FileTypes {}) else {
+        return std::collections::HashSet::new();
+    };
 
     supported
         .types
@@ -510,7 +610,9 @@ pub fn media_extensions(client: &mut Client) -> std::collections::HashSet<String
 /// something to say: this is the end of a job that took minutes, and "it worked
 /// but I could not place it" is a different sentence from "it worked".
 pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pending) -> String {
-    let state = match client.ask(wire::AddFiles { paths: vec![job.output.clone()] }) {
+    let state = match client.ask(wire::AddFiles {
+        paths: vec![job.output.clone()],
+    }) {
         Ok(state) => state,
         Err(error) => return format!("re-encoded, but the file would not open: {error}"),
     };
@@ -523,10 +625,9 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
         .iter()
         .find(|file| file.file_name == job.output)
         .and_then(|file| {
-            state
-                .tracks
-                .iter()
-                .find(|track| (track.file.as_deref() == Some(file.id.as_str())) && (track.kind == "audio"))
+            state.tracks.iter().find(|track| {
+                (track.file.as_deref() == Some(file.id.as_str())) && (track.kind == "audio")
+            })
         })
         .map(|track| track.id.clone());
 
@@ -545,7 +646,9 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
         let from = state.tracks.iter().position(|track| track.id == job.track);
         application.adopt(state);
 
-        let (Some(at), Some(from)) = (at, from) else { break };
+        let (Some(at), Some(from)) = (at, from) else {
+            break;
+        };
 
         // Directly after the original, and no further.
         if at <= from + 1 {
@@ -597,7 +700,10 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
     // it three presses. Undoing past the file's arrival is not available at any
     // price, so two is as far back as this can go.
     for (track, copy) in [(&made, false), (&job.track, false), (&made, true)] {
-        if let Err(error) = client.ask(wire::SetCopy { track: track.clone(), copy }) {
+        if let Err(error) = client.ask(wire::SetCopy {
+            track: track.clone(),
+            copy,
+        }) {
             return format!("re-encoded and added, but the track selection did not stick: {error}");
         }
     }
@@ -632,8 +738,14 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
 /// would have to know which client a method name belongs to. Returns whether
 /// the configuration needs refetching -- a finished encode does not change it
 /// yet, but the file it produced is about to.
-pub fn drain_encoder(client: &mut Client, encoder: &mut Option<Client>, application: &mut app::App) {
-    let Some(encoder) = encoder.as_mut() else { return };
+pub fn drain_encoder(
+    client: &mut Client,
+    encoder: &mut Option<Client>,
+    application: &mut app::App,
+) {
+    let Some(encoder) = encoder.as_mut() else {
+        return;
+    };
 
     for note in &encoder.take_notifications() {
         match note.method.as_str() {
@@ -643,12 +755,16 @@ pub fn drain_encoder(client: &mut Client, encoder: &mut Option<Client>, applicat
             // happening.
             wire::EncodeProgress::NAME => {
                 if let Some(progress) = wire::payload::<wire::EncodeProgress>(note) {
-                    application.encoding = application.encoding.at(progress.percent.map(|percent| percent.min(100)));
+                    application.encoding = application
+                        .encoding
+                        .at(progress.percent.map(|percent| percent.min(100)));
                 }
             }
 
             wire::EncodeFinished::NAME => {
-                let Some(finished) = wire::payload::<wire::EncodeFinished>(note) else { continue };
+                let Some(finished) = wire::payload::<wire::EncodeFinished>(note) else {
+                    continue;
+                };
 
                 application.encoding = app::Encoding::Idle;
                 let job = application.took_encode();
@@ -667,7 +783,10 @@ pub fn drain_encoder(client: &mut Client, encoder: &mut Option<Client>, applicat
                     wire::EncodeOutcome::Aborted => "re-encoding stopped".to_owned(),
                     wire::EncodeOutcome::Failed => format!(
                         "re-encoding failed: {}",
-                        finished.error.as_deref().unwrap_or("ffmpeg reported an error")
+                        finished
+                            .error
+                            .as_deref()
+                            .unwrap_or("ffmpeg reported an error")
                     ),
                 });
             }
@@ -691,25 +810,36 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
             wire::Measured::NAME => refresh = true,
 
             wire::Finished::NAME => {
-                let Some(finished) = wire::payload::<wire::Finished>(note) else { continue };
+                let Some(finished) = wire::payload::<wire::Finished>(note) else {
+                    continue;
+                };
 
                 application.mux_pace = None;
                 refresh = true;
                 application.progress = None;
                 application.message = Some(match finished.status {
                     wire::Outcome::Ok => "muxing finished".to_owned(),
-                    wire::Outcome::Warnings => format!("muxing finished with {} warnings", finished.warnings),
+                    wire::Outcome::Warnings => {
+                        format!("muxing finished with {} warnings", finished.warnings)
+                    }
                     // Named, because a stopped mux can leave a short file at
                     // the destination with an ordinary name -- mkvmerge
                     // sanitises what it wrote, so it plays, which makes it look
                     // finished. Running again overwrites it.
-                    wire::Outcome::Aborted => match application.state.global.destination.rsplit('/').next() {
-                        Some(name) if !name.is_empty() => format!("muxing stopped — {name} is incomplete"),
-                        _ => "muxing stopped".to_owned(),
-                    },
+                    wire::Outcome::Aborted => {
+                        match application.state.global.destination.rsplit('/').next() {
+                            Some(name) if !name.is_empty() => {
+                                format!("muxing stopped — {name} is incomplete")
+                            }
+                            _ => "muxing stopped".to_owned(),
+                        }
+                    }
                     wire::Outcome::Failed => format!(
                         "muxing failed: {}",
-                        finished.error.as_deref().unwrap_or("mkvmerge reported an error")
+                        finished
+                            .error
+                            .as_deref()
+                            .unwrap_or("mkvmerge reported an error")
                     ),
                 });
             }
@@ -717,13 +847,18 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
             // Drawn from, not remembered: the state says whether a mux is
             // running, and this only says how far it has got.
             wire::Progress::NAME => {
-                let Some(progress) = wire::payload::<wire::Progress>(note) else { continue };
+                let Some(progress) = wire::payload::<wire::Progress>(note) else {
+                    continue;
+                };
 
                 application.progress = progress.percent.map(|percent| percent as u8);
                 // Started when the first report arrives rather than when the
                 // run was asked for: the gap between the two is mkvmerge
                 // opening files, which is not part of what is being estimated.
-                application.mux_pace.get_or_insert_with(crate::pace::Pace::started).observe(application.progress);
+                application
+                    .mux_pace
+                    .get_or_insert_with(crate::pace::Pace::started)
+                    .observe(application.progress);
                 refresh = true;
             }
 
@@ -731,7 +866,9 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
             // file on a fifty-file job would push everything else off a bar two
             // rows tall.
             wire::Line::NAME => {
-                if let Some(line) = wire::payload::<wire::Line>(note).filter(|line| line.kind != "info") {
+                if let Some(line) =
+                    wire::payload::<wire::Line>(note).filter(|line| line.kind != "info")
+                {
                     application.message = Some(line.text);
                 }
             }
@@ -777,7 +914,14 @@ pub fn describe(client: &Client, error: CallError) -> String {
 /// The core narrates identification and caching on stderr. Useful when
 /// debugging, noise in an error message.
 fn is_noise(line: &str) -> bool {
-    const PREFIXES: [&str; 6] = ["Cache::", "FileIdentifier::", "language derivation", "potential matches", "derived language", "testing for"];
+    const PREFIXES: [&str; 6] = [
+        "Cache::",
+        "FileIdentifier::",
+        "language derivation",
+        "potential matches",
+        "derived language",
+        "testing for",
+    ];
     PREFIXES.iter().any(|prefix| line.starts_with(prefix))
 }
 
@@ -796,15 +940,29 @@ pub fn encode_job(state: &State, id: &str) -> Option<(String, u64, String)> {
     // mismatch landing on another audio track is a risk neither side can see --
     // it is written down on `encode_protocol::Run::track`.
     let number = track.track_id()?;
-    let file = state.files.iter().find(|file| Some(file.id.as_str()) == track.file.as_deref())?;
+    let file = state
+        .files
+        .iter()
+        .find(|file| Some(file.id.as_str()) == track.file.as_deref())?;
 
     let source = PathBuf::from(&file.file_name);
-    let language = track.stream().map(|stream| stream.language().to_owned()).unwrap_or_default();
-    let language = if language.is_empty() { "und".to_owned() } else { language };
+    let language = track
+        .stream()
+        .map(|stream| stream.language().to_owned())
+        .unwrap_or_default();
+    let language = if language.is_empty() {
+        "und".to_owned()
+    } else {
+        language
+    };
 
     let output = available_encoded_path(&source, &language, number)?;
 
-    Some((file.file_name.clone(), number, output.to_string_lossy().into_owned()))
+    Some((
+        file.file_name.clone(),
+        number,
+        output.to_string_lossy().into_owned(),
+    ))
 }
 
 fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<PathBuf> {
@@ -812,7 +970,11 @@ fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<
     let base = format!("{stem}.{language}.{number}");
     let output = (1u64..)
         .map(|sequence| {
-            let name = if sequence == 1 { format!("{base}.mka") } else { format!("{base}.{sequence}.mka") };
+            let name = if sequence == 1 {
+                format!("{base}.mka")
+            } else {
+                format!("{base}.{sequence}.mka")
+            };
             source.with_file_name(name)
         })
         .find(|candidate| !candidate.exists())?;
@@ -835,6 +997,9 @@ mod tests {
         let second = available_encoded_path(&source, "eng", 1).unwrap();
 
         assert_eq!(second.file_name().unwrap(), "Show.eng.1.2.mka");
-        assert_eq!(std::fs::read_to_string(first).unwrap(), "an earlier successful encode");
+        assert_eq!(
+            std::fs::read_to_string(first).unwrap(),
+            "an earlier successful encode"
+        );
     }
 }

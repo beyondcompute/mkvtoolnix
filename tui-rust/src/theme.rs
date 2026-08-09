@@ -319,7 +319,9 @@ impl Theme {
         match cursor {
             CursorState::None => self.normal(),
             CursorState::Idle => Style::default().fg(self.cursor_text).bg(self.cursor_idle),
-            CursorState::Focused => Style::default().fg(self.cursor_text).bg(self.cursor_focused),
+            CursorState::Focused => Style::default()
+                .fg(self.cursor_text)
+                .bg(self.cursor_focused),
         }
     }
 
@@ -331,7 +333,10 @@ impl Theme {
     /// Lifting is what the drag has to show, and the two glyphs it had were a
     /// mark in a lane nobody was looking at.
     pub fn held_row(&self) -> Style {
-        Style::default().fg(self.cursor_text).bg(self.held).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(self.cursor_text)
+            .bg(self.held)
+            .add_modifier(Modifier::BOLD)
     }
 
     /// A value that cannot be changed, in or out of a cursor row.
@@ -345,9 +350,15 @@ impl Theme {
     /// A cell that can be changed, in or out of a cursor row.
     pub fn editable_cell(&self, cursor: CursorState) -> Style {
         match cursor {
-            CursorState::None => Style::default().fg(self.editable_text).bg(self.editable_ground),
-            CursorState::Idle => Style::default().fg(self.cursor_text).bg(self.cursor_idle_lane),
-            CursorState::Focused => Style::default().fg(self.cursor_text).bg(self.cursor_focused_lane),
+            CursorState::None => Style::default()
+                .fg(self.editable_text)
+                .bg(self.editable_ground),
+            CursorState::Idle => Style::default()
+                .fg(self.cursor_text)
+                .bg(self.cursor_idle_lane),
+            CursorState::Focused => Style::default()
+                .fg(self.cursor_text)
+                .bg(self.cursor_focused_lane),
         }
     }
 
@@ -375,22 +386,30 @@ impl Theme {
     }
 
     pub fn divider(&self) -> Style {
-        Style::default().fg(self.divider).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(self.divider)
+            .add_modifier(Modifier::BOLD)
     }
 
     /// A caption over a column whose cells can be edited. Bold as well as
     /// coloured: bold survives a terminal whose palette makes the two greys
     /// closer than intended.
     pub fn heading(&self) -> Style {
-        Style::default().fg(self.heading).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(self.heading)
+            .add_modifier(Modifier::BOLD)
     }
 
     pub fn notice(&self) -> Style {
-        Style::default().fg(self.notice_text).bg(self.notice_background)
+        Style::default()
+            .fg(self.notice_text)
+            .bg(self.notice_background)
     }
 
     pub fn alert_notice(&self) -> Style {
-        Style::default().fg(self.alert_text).bg(self.alert_background)
+        Style::default()
+            .fg(self.alert_text)
+            .bg(self.alert_background)
     }
 
     /// The row of keys along the bottom of a box.
@@ -440,7 +459,9 @@ impl Theme {
     /// On a cursor band the band's own text, as every mark here does.
     pub fn working_mark(&self, cursor: CursorState) -> Style {
         match cursor {
-            CursorState::None => Style::default().fg(self.accent).add_modifier(Modifier::BOLD),
+            CursorState::None => Style::default()
+                .fg(self.accent)
+                .add_modifier(Modifier::BOLD),
             _ => self.row(cursor).add_modifier(Modifier::BOLD),
         }
     }
@@ -468,7 +489,11 @@ pub fn query_background() -> Option<Mode> {
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
 
-    let mut terminal = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
+    let mut terminal = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
 
     // Raw mode for the duration, so the reply is readable rather than buffered
     // into a line nobody will complete.
@@ -487,7 +512,11 @@ pub fn query_background() -> Option<Mode> {
                 return None;
             }
 
-            let mut poller = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            let mut poller = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
             // SAFETY: one initialised pollfd, and a count that matches it.
             let ready = unsafe { libc::poll(&mut poller, 1, left.as_millis() as libc::c_int) };
             if ready <= 0 {
@@ -526,7 +555,11 @@ pub fn parse_background(reply: &str) -> Option<Mode> {
     let mut components = body.split('/').map(str::trim);
 
     let mut channel = || -> Option<f64> {
-        let digits: String = components.next()?.chars().take_while(char::is_ascii_hexdigit).collect();
+        let digits: String = components
+            .next()?
+            .chars()
+            .take_while(char::is_ascii_hexdigit)
+            .collect();
         if digits.is_empty() {
             return None;
         }
@@ -549,11 +582,19 @@ pub fn parse_background(reply: &str) -> Option<Mode> {
 /// so they have to be linearised before applying the luminance weights.
 fn mode_for_rgb(red: f64, green: f64, blue: f64) -> Mode {
     let linear = |channel: f64| {
-        if channel <= 0.04045 { channel / 12.92 } else { ((channel + 0.055) / 1.055).powf(2.4) }
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
     };
     let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
 
-    if luminance > 0.179 { Mode::Light } else { Mode::Dark }
+    if luminance > 0.179 {
+        Mode::Light
+    } else {
+        Mode::Dark
+    }
 }
 
 /// The theme to use, from an explicit choice if there is one and a guess if not.
@@ -584,14 +625,24 @@ pub fn detected() -> (&'static str, Mode) {
     // index. The first sixteen need the conventional light/dark split; the rest
     // have fixed RGB values and can be classified directly.
     let Ok(value) = std::env::var("COLORFGBG") else {
-        return ("nothing -- neither the terminal nor the environment said", Mode::Dark);
+        return (
+            "nothing -- neither the terminal nor the environment said",
+            Mode::Dark,
+        );
     };
 
     let Some(background) = value.rsplit(';').next().and_then(|n| n.parse::<u8>().ok()) else {
         return ("COLORFGBG, which did not parse", Mode::Dark);
     };
 
-    ("COLORFGBG", if is_light(background) { Mode::Light } else { Mode::Dark })
+    (
+        "COLORFGBG",
+        if is_light(background) {
+            Mode::Light
+        } else {
+            Mode::Dark
+        },
+    )
 }
 
 impl Mode {
@@ -628,10 +679,22 @@ fn indexed_rgb(index: u8) -> (f64, f64, f64) {
     match index {
         0..=15 => {
             let base: [(u8, u8, u8); 16] = [
-                (0, 0, 0), (128, 0, 0), (0, 128, 0), (128, 128, 0),
-                (0, 0, 128), (128, 0, 128), (0, 128, 128), (192, 192, 192),
-                (128, 128, 128), (255, 0, 0), (0, 255, 0), (255, 255, 0),
-                (0, 0, 255), (255, 0, 255), (0, 255, 255), (255, 255, 255),
+                (0, 0, 0),
+                (128, 0, 0),
+                (0, 128, 0),
+                (128, 128, 0),
+                (0, 0, 128),
+                (128, 0, 128),
+                (0, 128, 128),
+                (192, 192, 192),
+                (128, 128, 128),
+                (255, 0, 0),
+                (0, 255, 0),
+                (255, 255, 0),
+                (0, 0, 255),
+                (255, 0, 255),
+                (0, 255, 255),
+                (255, 255, 255),
             ];
             let (red, green, blue) = base[index as usize];
             (value(red), value(green), value(blue))
@@ -672,7 +735,11 @@ mod contrast {
     fn luminance(colour: Color) -> Option<f64> {
         let channel = |v: f64| {
             let v = v / 255.0;
-            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
         };
         let (r, g, b) = rgb(colour)?;
 
@@ -696,14 +763,19 @@ mod contrast {
     const LIGHT_GROUND: Color = Color::Indexed(255);
 
     fn assert_contrast(which: &str, name: &str, foreground: Color, background: Color, floor: f64) {
-        let got = ratio(foreground, background)
-            .unwrap_or_else(|| panic!("{which} {name} uses a terminal-defined colour and cannot be checked"));
+        let got = ratio(foreground, background).unwrap_or_else(|| {
+            panic!("{which} {name} uses a terminal-defined colour and cannot be checked")
+        });
         assert!(got >= floor, "{which} {name}: {got:.2}:1, wants {floor}");
     }
 
     fn assert_style_contrast(which: &str, name: &str, style: Style) {
-        let foreground = style.fg.unwrap_or_else(|| panic!("{which} {name} has no foreground"));
-        let background = style.bg.unwrap_or_else(|| panic!("{which} {name} has no background"));
+        let foreground = style
+            .fg
+            .unwrap_or_else(|| panic!("{which} {name} has no foreground"));
+        let background = style
+            .bg
+            .unwrap_or_else(|| panic!("{which} {name} has no background"));
         assert_contrast(which, name, foreground, background, 4.5);
     }
 
@@ -715,9 +787,10 @@ mod contrast {
     /// captions sat at 2.68:1 -- unreadable, for months, because nothing looked.
     #[test]
     fn themes_meet_their_contrast_targets() {
-        for (theme, ground, which) in
-            [(Theme::dark(), DARK_GROUND, "dark"), (Theme::light(), LIGHT_GROUND, "light")]
-        {
+        for (theme, ground, which) in [
+            (Theme::dark(), DARK_GROUND, "dark"),
+            (Theme::light(), LIGHT_GROUND, "light"),
+        ] {
             for (name, colour, floor) in [
                 ("secondary", theme.secondary, 4.5),
                 ("read_only", theme.read_only, 4.5),
@@ -737,7 +810,10 @@ mod contrast {
                 ("idle cursor row", theme.row(CursorState::Idle)),
                 ("focused cursor row", theme.row(CursorState::Focused)),
                 ("idle cursor lane", theme.editable_cell(CursorState::Idle)),
-                ("focused cursor lane", theme.editable_cell(CursorState::Focused)),
+                (
+                    "focused cursor lane",
+                    theme.editable_cell(CursorState::Focused),
+                ),
                 ("text entry", theme.text_entry()),
                 ("footer", theme.footer()),
                 ("notice", theme.notice()),
@@ -750,12 +826,24 @@ mod contrast {
             // cursor is on is the one row that will not say which of its cells
             // can be changed. Visible, and no more: it is still a ground under
             // text, not a second cursor.
-            for (name, cursor) in [("focused", CursorState::Focused), ("idle", CursorState::Idle)] {
+            for (name, cursor) in [
+                ("focused", CursorState::Focused),
+                ("idle", CursorState::Idle),
+            ] {
                 let band = theme.row(cursor).bg.expect("a cursor band");
-                let lane = theme.editable_cell(cursor).bg.expect("an editable cursor lane");
+                let lane = theme
+                    .editable_cell(cursor)
+                    .bg
+                    .expect("an editable cursor lane");
                 let got = ratio(lane, band).expect("fixed cursor colours");
-                assert!(got >= 1.10, "{which} {name} lane is {got:.2}:1 from its band -- invisible");
-                assert!(got <= 1.8, "{which} {name} lane is {got:.2}:1 from its band -- a second cursor");
+                assert!(
+                    got >= 1.10,
+                    "{which} {name} lane is {got:.2}:1 from its band -- invisible"
+                );
+                assert!(
+                    got <= 1.8,
+                    "{which} {name} lane is {got:.2}:1 from its band -- a second cursor"
+                );
             }
         }
     }
@@ -768,21 +856,57 @@ mod tests {
     #[test]
     fn a_background_colour_becomes_a_theme() {
         // What the terminals actually send.
-        assert_eq!(parse_background("\x1b]11;rgb:ffff/ffff/ffff\x07"), Some(Mode::Light), "white");
-        assert_eq!(parse_background("\x1b]11;rgb:0000/0000/0000\x1b\\"), Some(Mode::Dark), "black");
-        assert_eq!(parse_background("\x1b]11;rgb:1c1c/1c1c/1c1c\x07"), Some(Mode::Dark), "a dark grey");
-        assert_eq!(parse_background("\x1b]11;rgb:fdfd/f6f6/e3e3\x07"), Some(Mode::Light), "solarized light");
-        assert_eq!(parse_background("\x1b]11;rgb:0000/2b2b/3636\x07"), Some(Mode::Dark), "solarized dark");
+        assert_eq!(
+            parse_background("\x1b]11;rgb:ffff/ffff/ffff\x07"),
+            Some(Mode::Light),
+            "white"
+        );
+        assert_eq!(
+            parse_background("\x1b]11;rgb:0000/0000/0000\x1b\\"),
+            Some(Mode::Dark),
+            "black"
+        );
+        assert_eq!(
+            parse_background("\x1b]11;rgb:1c1c/1c1c/1c1c\x07"),
+            Some(Mode::Dark),
+            "a dark grey"
+        );
+        assert_eq!(
+            parse_background("\x1b]11;rgb:fdfd/f6f6/e3e3\x07"),
+            Some(Mode::Light),
+            "solarized light"
+        );
+        assert_eq!(
+            parse_background("\x1b]11;rgb:0000/2b2b/3636\x07"),
+            Some(Mode::Dark),
+            "solarized dark"
+        );
 
         // Around the middle, choose the side on which text has the greater
         // contrast rather than comparing gamma-encoded components with 0.5.
-        assert_eq!(parse_background("\x1b]11;rgb:7777/7777/7777\x07"), Some(Mode::Light), "dark text wins on #777");
-        assert_eq!(parse_background("\x1b]11;rgb:7070/7070/7070\x07"), Some(Mode::Dark), "light text wins on #707070");
+        assert_eq!(
+            parse_background("\x1b]11;rgb:7777/7777/7777\x07"),
+            Some(Mode::Light),
+            "dark text wins on #777"
+        );
+        assert_eq!(
+            parse_background("\x1b]11;rgb:7070/7070/7070\x07"),
+            Some(Mode::Dark),
+            "light text wins on #707070"
+        );
 
         // Green is most of luminance and blue is almost none, so neither a
         // bright blue nor a dark green may be judged by brightness alone.
-        assert_eq!(parse_background("\x1b]11;rgb:0000/0000/ffff\x07"), Some(Mode::Dark), "pure blue is dark");
-        assert_eq!(parse_background("\x1b]11;rgb:0000/ffff/0000\x07"), Some(Mode::Light), "pure green is light");
+        assert_eq!(
+            parse_background("\x1b]11;rgb:0000/0000/ffff\x07"),
+            Some(Mode::Dark),
+            "pure blue is dark"
+        );
+        assert_eq!(
+            parse_background("\x1b]11;rgb:0000/ffff/0000\x07"),
+            Some(Mode::Light),
+            "pure green is light"
+        );
     }
 
     #[test]
@@ -791,7 +915,11 @@ mod tests {
         // are the same white. Reading both as 15/65535 would call white black.
         for digits in ["f", "ff", "fff", "ffff"] {
             let reply = format!("\x1b]11;rgb:{digits}/{digits}/{digits}\x07");
-            assert_eq!(parse_background(&reply), Some(Mode::Light), "{digits} should be white");
+            assert_eq!(
+                parse_background(&reply),
+                Some(Mode::Light),
+                "{digits} should be white"
+            );
         }
     }
 
@@ -800,9 +928,17 @@ mod tests {
         // Nothing, or something else entirely: better to fall through to the
         // next source than to invent a theme from noise.
         assert_eq!(parse_background(""), None);
-        assert_eq!(parse_background("\x1b]11;?\x07"), None, "our own question echoed back");
+        assert_eq!(
+            parse_background("\x1b]11;?\x07"),
+            None,
+            "our own question echoed back"
+        );
         assert_eq!(parse_background("\x1b]11;rgb:zz/zz/zz\x07"), None);
-        assert_eq!(parse_background("\x1b]11;rgb:ffff/ffff\x07"), None, "two components is not a colour");
+        assert_eq!(
+            parse_background("\x1b]11;rgb:ffff/ffff\x07"),
+            None,
+            "two components is not a colour"
+        );
     }
 
     #[test]
@@ -878,8 +1014,20 @@ mod tests {
         assert_eq!(mode_for("15;0"), Mode::Dark, "white on black");
         assert_eq!(mode_for("0;15"), Mode::Light, "black on white");
         assert_eq!(mode_for("0;7"), Mode::Light, "black on light grey");
-        assert_eq!(mode_for("15;234"), Mode::Dark, "a dark 256-colour background");
-        assert_eq!(mode_for("0;255"), Mode::Light, "a light 256-colour background");
-        assert_eq!(mode_for("nonsense"), Mode::Dark, "an unparseable value guesses dark");
+        assert_eq!(
+            mode_for("15;234"),
+            Mode::Dark,
+            "a dark 256-colour background"
+        );
+        assert_eq!(
+            mode_for("0;255"),
+            Mode::Light,
+            "a light 256-colour background"
+        );
+        assert_eq!(
+            mode_for("nonsense"),
+            Mode::Dark,
+            "an unparseable value guesses dark"
+        );
     }
 }

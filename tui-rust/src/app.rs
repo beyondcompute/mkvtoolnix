@@ -75,7 +75,11 @@ enum Movement {
     /// Put a list's cursor on a row. `take_focus` is what separates a click or
     /// an arrow -- which mean "work here" -- from a turn of the wheel, which
     /// means "show me more of that" about a pane you may not be working in.
-    To { focus: Focus, index: usize, take_focus: bool },
+    To {
+        focus: Focus,
+        index: usize,
+        take_focus: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,7 +299,9 @@ impl Action {
             // destination is what you check before pressing the key that writes it;
             // the two file keys are how a session starts at all; undo is what makes
             // everything else safe to try.
-            Self::EditDestination | Self::Open | Self::Append | Self::Undo | Self::Redo => Rank::Standing,
+            Self::EditDestination | Self::Open | Self::Append | Self::Undo | Self::Redo => {
+                Rank::Standing
+            }
 
             // The row under the cursor. These are the reason the table is on
             // screen, and they are already dropped when they would do nothing --
@@ -316,7 +322,9 @@ impl Action {
             // tab. A reader who does not know that is not helped by four columns,
             // and the arrows are the one control no cell can shadow -- so this is
             // the cheapest thing to stop spelling out when the row is full.
-            Self::MoveCursor(_) | Self::CyclePane(_) | Self::CrossPane(_) | Self::Focus(_) => Rank::Spellable,
+            Self::MoveCursor(_) | Self::CyclePane(_) | Self::CrossPane(_) | Self::Focus(_) => {
+                Rank::Spellable
+            }
 
             // Never on the bar: there is no key to name. A pointer gesture is
             // discovered by pointing.
@@ -501,7 +509,12 @@ impl Action {
             Self::ClearCell | Self::EditDestination | Self::Mux | Self::Encode => None,
             Self::Open | Self::Append | Self::CloseFile | Self::ToggleAppended => None,
             Self::EditRow | Self::EditColumn | Self::View => None,
-            Self::Point(..) | Self::ScrollTo(..) | Self::ToggleCopy | Self::ToggleAllTags | Self::Edit | Self::Quit => None,
+            Self::Point(..)
+            | Self::ScrollTo(..)
+            | Self::ToggleCopy
+            | Self::ToggleAllTags
+            | Self::Edit
+            | Self::Quit => None,
         }
     }
 }
@@ -678,7 +691,8 @@ impl Opening {
 
     /// Whether this entry of the listing is one of them.
     pub fn is_marked(&self, entry: &crate::paths::Entry) -> bool {
-        self.absolute(entry).is_some_and(|path| self.marked.contains(&path))
+        self.absolute(entry)
+            .is_some_and(|path| self.marked.contains(&path))
     }
 
     /// An entry's absolute path, which is what a mark is.
@@ -801,13 +815,16 @@ impl Encoders {
             // possible, and still not the same as the others.
             Self::Ready(_) => Some("ffmpeg reports no audio encoders".to_owned()),
             Self::Unasked => Some("the encoder has not been asked yet".to_owned()),
-            Self::NoFfmpeg => Some("no ffmpeg on this machine — install it to re-encode".to_owned()),
+            Self::NoFfmpeg => {
+                Some("no ffmpeg on this machine — install it to re-encode".to_owned())
+            }
             Self::Unstartable(why) => Some(format!("the encoder sidecar would not start: {why}")),
             // With the command, because the answer is one command and a message
             // that only says what is wrong makes you go and find it.
-            Self::Missing(looked) => {
-                Some(format!("mtx-encode is not built — run `cargo build` at the repository root (looked in {})", looked.join(", ")))
-            }
+            Self::Missing(looked) => Some(format!(
+                "mtx-encode is not built — run `cargo build` at the repository root (looked in {})",
+                looked.join(", ")
+            )),
         }
     }
 }
@@ -830,7 +847,10 @@ pub enum Encoding {
     /// The pace rides with it rather than sitting in a field beside it: a start
     /// time that can exist while nothing is running is one that will eventually
     /// be read while nothing is running.
-    Running { percent: Option<u8>, pace: crate::pace::Pace },
+    Running {
+        percent: Option<u8>,
+        pace: crate::pace::Pace,
+    },
 }
 
 impl Encoding {
@@ -925,8 +945,16 @@ impl Source {
         if let Some(cap) = self.bitrate_bps.map(|bits| (bits / 1000) as u32) {
             // Never all of them: a source quieter than the smallest rung still
             // has to offer something, and the smallest is the honest offer.
-            let kept: Vec<u32> = values.iter().copied().filter(|value| *value <= cap).collect();
-            values = if kept.is_empty() { vec![values[0]] } else { kept };
+            let kept: Vec<u32> = values
+                .iter()
+                .copied()
+                .filter(|value| *value <= cap)
+                .collect();
+            values = if kept.is_empty() {
+                vec![values[0]]
+            } else {
+                kept
+            };
         }
 
         values
@@ -939,7 +967,10 @@ impl Source {
         let wanted = 64 * u32::from(self.channels());
         let ladder = self.ladder();
 
-        ladder.iter().position(|value| *value == wanted).unwrap_or(ladder.len().saturating_sub(1))
+        ladder
+            .iter()
+            .position(|value| *value == wanted)
+            .unwrap_or(ladder.len().saturating_sub(1))
     }
 }
 
@@ -989,13 +1020,18 @@ impl Encode {
 
     /// What is on screen: the shortlist, or everything.
     pub fn choices(&self) -> Vec<&Encoder> {
-        self.every.iter().filter(|choice| self.all || choice.common || choice.name.is_none()).collect()
+        self.every
+            .iter()
+            .filter(|choice| self.all || choice.common || choice.name.is_none())
+            .collect()
     }
 
     /// Whether the filter is holding anything back, so the box only offers the
     /// key when it would do something.
     pub fn has_more(&self) -> bool {
-        self.every.iter().any(|choice| !choice.common && choice.name.is_some())
+        self.every
+            .iter()
+            .any(|choice| !choice.common && choice.name.is_some())
     }
 
     pub fn showing_all(&self) -> bool {
@@ -1013,11 +1049,18 @@ impl Encode {
             return;
         }
 
-        let was = self.choices().get(self.at).and_then(|choice| choice.name.clone());
+        let was = self
+            .choices()
+            .get(self.at)
+            .and_then(|choice| choice.name.clone());
         self.all = !self.all;
 
         self.at = was
-            .and_then(|name| self.choices().iter().position(|choice| choice.name.as_deref() == Some(name.as_str())))
+            .and_then(|name| {
+                self.choices()
+                    .iter()
+                    .position(|choice| choice.name.as_deref() == Some(name.as_str()))
+            })
             .unwrap_or(0);
 
         if !self.takes_bitrate() {
@@ -1244,15 +1287,26 @@ impl Prompt {
     }
 
     pub fn step(&mut self, right: bool) {
-        self.caret = if right { (self.caret + 1).min(self.value.graphemes(true).count()) } else { self.caret.saturating_sub(1) };
+        self.caret = if right {
+            (self.caret + 1).min(self.value.graphemes(true).count())
+        } else {
+            self.caret.saturating_sub(1)
+        };
     }
 
     pub fn jump(&mut self, end: bool) {
-        self.caret = if end { self.value.graphemes(true).count() } else { 0 };
+        self.caret = if end {
+            self.value.graphemes(true).count()
+        } else {
+            0
+        };
     }
 
     fn byte_at(&self, caret: usize) -> usize {
-        self.value.grapheme_indices(true).nth(caret).map_or(self.value.len(), |(at, _)| at)
+        self.value
+            .grapheme_indices(true)
+            .nth(caret)
+            .map_or(self.value.len(), |(at, _)| at)
     }
 }
 
@@ -1326,7 +1380,11 @@ impl Typing {
     /// Moves through the matches. Saturating rather than wrapping: a list you
     /// can fall off the end of is one you have to count.
     pub fn step(&mut self, down: bool) {
-        self.at = if down { (self.at + 1).min(self.matches.len().saturating_sub(1)) } else { self.at.saturating_sub(1) };
+        self.at = if down {
+            (self.at + 1).min(self.matches.len().saturating_sub(1))
+        } else {
+            self.at.saturating_sub(1)
+        };
     }
 }
 
@@ -1409,7 +1467,11 @@ impl Intent {
             // silent regression. Better stated this way round regardless: which
             // characters the field wants is a fact about language names, not about
             // which keys happen to be bound elsewhere.
-            Char(letter) if !control && !letter.is_uppercase() && takes_a_language_character(letter) => Intent::Narrow(letter),
+            Char(letter)
+                if !control && !letter.is_uppercase() && takes_a_language_character(letter) =>
+            {
+                Intent::Narrow(letter)
+            }
 
             Enter if !open => Intent::Open,
 
@@ -1439,8 +1501,10 @@ impl Intent {
             // the claim being made: none of these is a step out of the cell, and
             // none of them may store anything. The capitals and the ctrl
             // combinations arrive as `Char` and land here.
-            Char(_) | F(_) | Delete | Insert | Null | CapsLock | ScrollLock | NumLock | PrintScreen | Pause
-            | Menu | KeypadBegin | Media(_) | Modifier(_) => Intent::Unrelated,
+            Char(_) | F(_) | Delete | Insert | Null | CapsLock | ScrollLock | NumLock
+            | PrintScreen | Pause | Menu | KeypadBegin | Media(_) | Modifier(_) => {
+                Intent::Unrelated
+            }
         }
     }
 }
@@ -1543,7 +1607,9 @@ impl Viewport {
         }
 
         self.offset = offset.min(len.saturating_sub(rows));
-        self.cursor = self.cursor.clamp(self.offset, (self.offset + rows - 1).min(len - 1));
+        self.cursor = self
+            .cursor
+            .clamp(self.offset, (self.offset + rows - 1).min(len - 1));
     }
 
     pub fn follow(&mut self, len: usize, rows: usize) {
@@ -1660,7 +1726,9 @@ pub enum Row {
 /// is a click on that row's control. Two copies of "has it scrolled past" is a
 /// control that looks pressable and is not, which is what it was.
 pub fn tags_captions_stuck(rows: &[Row], offset: usize) -> bool {
-    rows.iter().position(|row| *row == Row::TagsCaptions).is_some_and(|at| offset > at)
+    rows.iter()
+        .position(|row| *row == Row::TagsCaptions)
+        .is_some_and(|at| offset > at)
 }
 
 impl Row {
@@ -1830,7 +1898,11 @@ impl App {
         // saves a keypress on every session -- but only if it has rows. Opening
         // with the cursor in an empty pane strands it: there is nothing to move
         // between, and stepping out of it is a move that cannot be stepped back.
-        let focus = if state.tracks.is_empty() && !state.files.is_empty() { Focus::Files } else { Focus::Tracks };
+        let focus = if state.tracks.is_empty() && !state.files.is_empty() {
+            Focus::Files
+        } else {
+            Focus::Tracks
+        };
 
         Self {
             state,
@@ -1907,7 +1979,10 @@ impl App {
 
         // Everything else only if the core says it exists. The column names it;
         // the schema is what says it can be written.
-        self.schema.iter().find(|property| property.key == key).map(|property| property.key.clone())
+        self.schema
+            .iter()
+            .find(|property| property.key == key)
+            .map(|property| property.key.clone())
     }
 
     /// The rows a column applies to, in the order the table shows them.
@@ -1922,7 +1997,11 @@ impl App {
             }
         };
 
-        self.state.tracks.iter().filter(|track| property.applies_to(&track.kind)).collect()
+        self.state
+            .tracks
+            .iter()
+            .filter(|track| property.applies_to(&track.kind))
+            .collect()
     }
 
     /// Tells the application what the core reads, once, at startup.
@@ -1967,7 +2046,10 @@ impl App {
         // every tags row at once. It belongs to no track, so there is nothing to
         // ask -- but it is a control, and the cursor has to be able to stand on
         // it like any other.
-        let all_tags = matches!(self.rows().get(self.tracks.cursor()), Some(Row::TagsCaptions));
+        let all_tags = matches!(
+            self.rows().get(self.tracks.cursor()),
+            Some(Row::TagsCaptions)
+        );
 
         self.editable = columns
             .into_iter()
@@ -1980,7 +2062,12 @@ impl App {
         self.cell = match self.cell {
             // Where you asked to be, if this row can hold it. Checked before
             // "still shown", so a row that took the column away gives it back.
-            _ if self.preferred.is_some_and(|column| self.editable.contains(&column)) => self.preferred.map(Cell),
+            _ if self
+                .preferred
+                .is_some_and(|column| self.editable.contains(&column)) =>
+            {
+                self.preferred.map(Cell)
+            }
             // Still shown: stay where you were.
             Some(cell) if self.editable.contains(&cell.column()) => Some(cell),
             // The column the cursor was on has gone. The first is a better guess
@@ -1993,7 +2080,13 @@ impl App {
     /// which is what makes the arrow cross into the next pane instead.
     fn step_cell(&mut self, side: Side) -> bool {
         let Some(cell) = self.cell else { return false };
-        let Some(at) = self.editable.iter().position(|column| *column == cell.column()) else { return false };
+        let Some(at) = self
+            .editable
+            .iter()
+            .position(|column| *column == cell.column())
+        else {
+            return false;
+        };
 
         let next = match side {
             Side::Right => at.checked_add(1).filter(|next| *next < self.editable.len()),
@@ -2013,7 +2106,13 @@ impl App {
     /// Whether an arrow would move within the row rather than leave it.
     fn can_step_cell(&self, side: Side) -> bool {
         let Some(cell) = self.cell else { return false };
-        let Some(at) = self.editable.iter().position(|column| *column == cell.column()) else { return false };
+        let Some(at) = self
+            .editable
+            .iter()
+            .position(|column| *column == cell.column())
+        else {
+            return false;
+        };
 
         match side {
             Side::Right => at + 1 < self.editable.len(),
@@ -2044,7 +2143,11 @@ impl App {
             Focus::Files if self.state.files.is_empty() => Focus::Tracks,
             Focus::Tracks if self.rows().is_empty() && !self.state.files.is_empty() => Focus::Files,
             Focus::Properties if self.current_track().is_none() => {
-                if self.rows().is_empty() && !self.state.files.is_empty() { Focus::Files } else { Focus::Tracks }
+                if self.rows().is_empty() && !self.state.files.is_empty() {
+                    Focus::Files
+                } else {
+                    Focus::Tracks
+                }
             }
             focus => focus,
         };
@@ -2088,7 +2191,11 @@ pub fn rows_of(state: &State, tags: crate::layout::TagsTreatment) -> Vec<Row> {
             .enumerate()
             .map(|(index, track)| {
                 let at = crate::model::TrackIndex(index);
-                if track.is_tags_row() { Row::Tags(at) } else { Row::Stream(at) }
+                if track.is_tags_row() {
+                    Row::Tags(at)
+                } else {
+                    Row::Stream(at)
+                }
             })
             .collect(),
 
@@ -2103,7 +2210,11 @@ pub fn rows_of(state: &State, tags: crate::layout::TagsTreatment) -> Vec<Row> {
                     continue;
                 }
                 let at = crate::model::TrackIndex(index);
-                rows.push(if track.is_tags_row() { Row::Tags(at) } else { Row::Stream(at) });
+                rows.push(if track.is_tags_row() {
+                    Row::Tags(at)
+                } else {
+                    Row::Stream(at)
+                });
 
                 if let Some(tags) = state.tags_row_for(track) {
                     if let Some(at) = state.position_of(&tags.id) {
@@ -2182,7 +2293,8 @@ impl App {
     /// rule. The core is still the authority: it declines the move regardless of
     /// what the hint bar showed.
     fn track_has_a_position(&self) -> bool {
-        self.current_track().is_some_and(crate::model::Track::has_a_place_in_the_order)
+        self.current_track()
+            .is_some_and(crate::model::Track::has_a_place_in_the_order)
     }
 
     /// Whether a pane has anything to show. The properties pane describes the
@@ -2229,46 +2341,82 @@ impl App {
             // scroll it. Only once it has no more to show does up leave -- into
             // the files, which is the pane above it on screen. Down at the bottom
             // is the bottom of the screen, so it is a dead end.
-            (Focus::Properties, Direction::Up) if self.properties.scroll() > 0 => Some(Movement::Scroll(direction, 1)),
+            (Focus::Properties, Direction::Up) if self.properties.scroll() > 0 => {
+                Some(Movement::Scroll(direction, 1))
+            }
             (Focus::Properties, Direction::Up) => {
-                (!self.state.files.is_empty()).then(|| Movement::To { focus: Focus::Files, index: self.state.files.len() - 1, take_focus: true })
+                (!self.state.files.is_empty()).then(|| Movement::To {
+                    focus: Focus::Files,
+                    index: self.state.files.len() - 1,
+                    take_focus: true,
+                })
             }
-            (Focus::Properties, Direction::Down) => {
-                (self.properties.scroll() < self.properties_limit()).then_some(Movement::Scroll(direction, 1))
-            }
+            (Focus::Properties, Direction::Down) => (self.properties.scroll()
+                < self.properties_limit())
+            .then_some(Movement::Scroll(direction, 1)),
 
             // Up from the first track crosses into the files, landing on the
             // nearest row -- the last one.
             (Focus::Tracks, Direction::Up) if self.tracks.cursor() == 0 => {
-                (!self.state.files.is_empty()).then(|| Movement::To { focus: Focus::Files, index: self.state.files.len() - 1, take_focus: true })
+                (!self.state.files.is_empty()).then(|| Movement::To {
+                    focus: Focus::Files,
+                    index: self.state.files.len() - 1,
+                    take_focus: true,
+                })
             }
-            (Focus::Tracks, Direction::Up) => Some(Movement::To { focus: Focus::Tracks, index: self.tracks.cursor() - 1, take_focus: true }),
+            (Focus::Tracks, Direction::Up) => Some(Movement::To {
+                focus: Focus::Tracks,
+                index: self.tracks.cursor() - 1,
+                take_focus: true,
+            }),
 
             (Focus::Tracks, Direction::Down) => (self.tracks.cursor() + 1 < self.rows().len())
-                .then(|| Movement::To { focus: Focus::Tracks, index: self.tracks.cursor() + 1, take_focus: true }),
+                .then(|| Movement::To {
+                    focus: Focus::Tracks,
+                    index: self.tracks.cursor() + 1,
+                    take_focus: true,
+                }),
 
             // Down from the last file crosses into whichever lower pane the
             // cursor was last in, landing on the first row of the table.
-            (Focus::Files, Direction::Down) if self.files.cursor() + 1 >= self.state.files.len() => {
+            (Focus::Files, Direction::Down)
+                if self.files.cursor() + 1 >= self.state.files.len() =>
+            {
                 (!self.rows().is_empty()).then_some(match self.column {
-                    Side::Left => Movement::To { focus: Focus::Tracks, index: 0, take_focus: true },
+                    Side::Left => Movement::To {
+                        focus: Focus::Tracks,
+                        index: 0,
+                        take_focus: true,
+                    },
                     // Entering from above lands at the top of the pane, which
                     // is what makes the move reversible: up from a pane that has
                     // nothing above it leaves the pane.
-                    Side::Right if self.current_track().is_some() => {
-                        Movement::To { focus: Focus::Properties, index: 0, take_focus: true }
-                    }
+                    Side::Right if self.current_track().is_some() => Movement::To {
+                        focus: Focus::Properties,
+                        index: 0,
+                        take_focus: true,
+                    },
                     // The remembered right-hand pane has nothing to describe on
                     // the tags captions. The table still has a real row, so go
                     // there rather than reporting a move that changes no focus.
-                    Side::Right => Movement::To { focus: Focus::Tracks, index: 0, take_focus: true },
+                    Side::Right => Movement::To {
+                        focus: Focus::Tracks,
+                        index: 0,
+                        take_focus: true,
+                    },
                 })
             }
-            (Focus::Files, Direction::Down) => Some(Movement::To { focus: Focus::Files, index: self.files.cursor() + 1, take_focus: true }),
+            (Focus::Files, Direction::Down) => Some(Movement::To {
+                focus: Focus::Files,
+                index: self.files.cursor() + 1,
+                take_focus: true,
+            }),
 
-            (Focus::Files, Direction::Up) => {
-                (self.files.cursor() > 0).then(|| Movement::To { focus: Focus::Files, index: self.files.cursor() - 1, take_focus: true })
-            }
+            (Focus::Files, Direction::Up) => (self.files.cursor() > 0).then(|| Movement::To {
+                focus: Focus::Files,
+                index: self.files.cursor() - 1,
+                take_focus: true,
+            }),
         }
     }
 
@@ -2289,8 +2437,12 @@ impl App {
         }
 
         let index = match pane {
-            Pane::Files => row.filter(|&row| row < self.state.files.len()).unwrap_or(self.files.cursor()),
-            Pane::Tracks => row.filter(|&row| row < self.rows().len()).unwrap_or(self.tracks.cursor()),
+            Pane::Files => row
+                .filter(|&row| row < self.state.files.len())
+                .unwrap_or(self.files.cursor()),
+            Pane::Tracks => row
+                .filter(|&row| row < self.rows().len())
+                .unwrap_or(self.tracks.cursor()),
             // The properties pane's cursor is its scroll position -- there is
             // nothing in it to select -- so clicking into it lands where it
             // already was.
@@ -2304,7 +2456,11 @@ impl App {
                 Pane::Properties => true,
             };
 
-        (!unmoved).then_some(Movement::To { focus: pane.focus(), index, take_focus: true })
+        (!unmoved).then_some(Movement::To {
+            focus: pane.focus(),
+            index,
+            take_focus: true,
+        })
     }
 
     /// What a notch of the wheel over `pane` resolves to.
@@ -2321,10 +2477,14 @@ impl App {
 
         match pane {
             Pane::Files => {
-                (file_rows > 0) && (offset.min(self.state.files.len().saturating_sub(file_rows)) != self.files.offset())
+                (file_rows > 0)
+                    && (offset.min(self.state.files.len().saturating_sub(file_rows))
+                        != self.files.offset())
             }
             Pane::Tracks => {
-                (track_rows > 0) && (offset.min(self.rows().len().saturating_sub(track_rows)) != self.tracks.offset())
+                (track_rows > 0)
+                    && (offset.min(self.rows().len().saturating_sub(track_rows))
+                        != self.tracks.offset())
             }
             Pane::Properties => offset.min(self.properties_limit()) != self.properties.scroll(),
         }
@@ -2340,10 +2500,20 @@ impl App {
         };
 
         match pane {
-            Pane::Files => step(self.files.cursor(), self.state.files.len())
-                .map(|index| Movement::To { focus: Focus::Files, index, take_focus: false }),
-            Pane::Tracks => step(self.tracks.cursor(), self.rows().len())
-                .map(|index| Movement::To { focus: Focus::Tracks, index, take_focus: false }),
+            Pane::Files => {
+                step(self.files.cursor(), self.state.files.len()).map(|index| Movement::To {
+                    focus: Focus::Files,
+                    index,
+                    take_focus: false,
+                })
+            }
+            Pane::Tracks => {
+                step(self.tracks.cursor(), self.rows().len()).map(|index| Movement::To {
+                    focus: Focus::Tracks,
+                    index,
+                    take_focus: false,
+                })
+            }
             // The one pane with a viewport rather than a cursor.
             Pane::Properties => {
                 let room = match direction {
@@ -2361,7 +2531,11 @@ impl App {
         match movement {
             Movement::Scroll(Direction::Up, lines) => self.properties.scroll_by(-(lines as isize)),
             Movement::Scroll(Direction::Down, lines) => self.properties.scroll_by(lines as isize),
-            Movement::To { focus, index, take_focus } => {
+            Movement::To {
+                focus,
+                index,
+                take_focus,
+            } => {
                 if take_focus {
                     self.look_at(focus);
                 }
@@ -2415,7 +2589,9 @@ impl App {
             // toggles a tick, and `enter`, which acts on the cell, are the same
             // gesture there -- and `enter` did nothing, which is a control on screen
             // that the obvious key does not work on.
-            Action::ToggleCopy | Action::Edit if self.on_the_tags_captions() => Some(Action::ToggleAllTags),
+            Action::ToggleCopy | Action::Edit if self.on_the_tags_captions() => {
+                Some(Action::ToggleAllTags)
+            }
 
             // And ctrl+u, which means "get rid of what is here" -- but only while
             // there is something to get rid of. That is the rule it already follows
@@ -2461,7 +2637,8 @@ impl App {
     /// Whether the cursor is on the tags section's captions, whose tick is the
     /// keep-or-drop-all one.
     fn on_the_tags_captions(&self) -> bool {
-        (self.focus == Focus::Tracks) && (self.rows().get(self.tracks.cursor()) == Some(&Row::TagsCaptions))
+        (self.focus == Focus::Tracks)
+            && (self.rows().get(self.tracks.cursor()) == Some(&Row::TagsCaptions))
     }
 
     /// Whether any row the tags section shows is still going into the output.
@@ -2502,10 +2679,12 @@ impl App {
         match action {
             // One key, both directions, so the word says which one it is about to
             // do to the file under the cursor.
-            Action::ToggleAppended => match self.file_under_cursor().is_some_and(|file| file.appended) {
-                true => "un-append",
-                false => "append",
-            },
+            Action::ToggleAppended => {
+                match self.file_under_cursor().is_some_and(|file| file.appended) {
+                    true => "un-append",
+                    false => "append",
+                }
+            }
 
             // What `x` hands to the editor depends on the row it is on. Tags will
             // join these when they are editable.
@@ -2556,13 +2735,25 @@ impl App {
             // focused one -- a lit hint for a key that leaves the screen exactly
             // as it was is the hint bar lying.
             Action::Focus(Pane::Files) => {
-                if !self.has_content(Pane::Files) || self.focus == Focus::Files { Effect::Nothing } else { Effect::Local }
+                if !self.has_content(Pane::Files) || self.focus == Focus::Files {
+                    Effect::Nothing
+                } else {
+                    Effect::Local
+                }
             }
             Action::Focus(Pane::Tracks) => {
-                if !self.has_content(Pane::Tracks) || self.focus == Focus::Tracks { Effect::Nothing } else { Effect::Local }
+                if !self.has_content(Pane::Tracks) || self.focus == Focus::Tracks {
+                    Effect::Nothing
+                } else {
+                    Effect::Local
+                }
             }
             Action::Focus(Pane::Properties) => {
-                if !self.has_content(Pane::Properties) || self.focus == Focus::Properties { Effect::Nothing } else { Effect::Local }
+                if !self.has_content(Pane::Properties) || self.focus == Focus::Properties {
+                    Effect::Nothing
+                } else {
+                    Effect::Local
+                }
             }
 
             Action::MoveCursor(direction) => match self.movement(direction) {
@@ -2621,13 +2812,17 @@ impl App {
             },
 
             Action::CloseFile => match self.file_under_cursor() {
-                Some(file) => Effect::Ask(Request::RemoveFiles { files: vec![file.id.clone()] }),
+                Some(file) => Effect::Ask(Request::RemoveFiles {
+                    files: vec![file.id.clone()],
+                }),
                 None => Effect::Nothing,
             },
 
             // On an appended file, out on its own again.
             Action::ToggleAppended => match self.file_under_cursor() {
-                Some(file) if file.appended => Effect::Ask(Request::Detach { file: file.id.clone() }),
+                Some(file) if file.appended => Effect::Ask(Request::Detach {
+                    file: file.id.clone(),
+                }),
 
                 // The other way: onto the nearest top-level file above it. Dark
                 // on the first file, which has nothing above to join, and dark on
@@ -2638,7 +2833,10 @@ impl App {
                 // fact that gates it, asked of the parent ids the core reports
                 // rather than guessed from the order of the list.
                 Some(file) if !self.state.has_appended(file) => match self.state.file_above(file) {
-                    Some(target) => Effect::Ask(Request::Reappend { file: file.id.clone(), target }),
+                    Some(target) => Effect::Ask(Request::Reappend {
+                        file: file.id.clone(),
+                        target,
+                    }),
                     None => Effect::Nothing,
                 },
 
@@ -2673,7 +2871,11 @@ impl App {
             // it" is the same class of thing as "I cannot get out".
             Action::Encode if self.encoding.running() => Effect::Ask(Request::AbortEncode),
 
-            Action::EditRow | Action::EditColumn | Action::Encode if self.focus() != Focus::Tracks => Effect::Nothing,
+            Action::EditRow | Action::EditColumn | Action::Encode
+                if self.focus() != Focus::Tracks =>
+            {
+                Effect::Nothing
+            }
 
             Action::EditRow => match self.current_track() {
                 Some(track) if track.is_chapters() => match track.file.clone() {
@@ -2695,7 +2897,11 @@ impl App {
                 }
 
                 Some(track)
-                    if track.is_stream() && self.schema.iter().any(|property| property.applies_to(&track.kind)) =>
+                    if track.is_stream()
+                        && self
+                            .schema
+                            .iter()
+                            .any(|property| property.applies_to(&track.kind)) =>
                 {
                     Effect::Ask(Request::Externalise(Target::Row(track.id.clone())))
                 }
@@ -2727,7 +2933,9 @@ impl App {
             // is a second key for strictly less. The one-way handover is for content
             // no editor here can take back -- which is bytes, not text.
             Action::View => match self.current_track() {
-                Some(track) if track.is_attachment() => Effect::Ask(Request::View { track: track.id.clone() }),
+                Some(track) if track.is_attachment() => Effect::Ask(Request::View {
+                    track: track.id.clone(),
+                }),
                 _ => Effect::Nothing,
             },
 
@@ -2737,7 +2945,10 @@ impl App {
             // problem: one is "not here", the other is "not installed". The
             // first cost of not distinguishing them was a wrong path in
             // `spawn_encoder` that read as "this track cannot be encoded".
-            Action::Encode => match (self.encodable().map(|track| track.id.clone()), self.encoders.why()) {
+            Action::Encode => match (
+                self.encodable().map(|track| track.id.clone()),
+                self.encoders.why(),
+            ) {
                 // The box cannot be opened from here: what the source is
                 // decides what bitrates are sensible, and only the sidecar
                 // knows. So the key asks, and the answer opens it.
@@ -2807,10 +3018,13 @@ impl App {
             // way the cell says it. Offered only when there is something to
             // clear, so the hint dims on a cell that is already empty rather
             // than spending a round trip to set what is already set.
-
             Action::ClearCell => {
-                let Some(cell) = self.cell else { return Effect::Nothing };
-                let Some(track) = self.current_track() else { return Effect::Nothing };
+                let Some(cell) = self.cell else {
+                    return Effect::Nothing;
+                };
+                let Some(track) = self.current_track() else {
+                    return Effect::Nothing;
+                };
 
                 if self.focus != Focus::Tracks || !cell.column().is_editable_for(track) {
                     return Effect::Nothing;
@@ -2820,10 +3034,15 @@ impl App {
                 let stream = track.stream();
 
                 match cell.column() {
-                    Column::Copy if track.copy => Effect::Ask(Request::SetCopy { track: track.id.clone(), copy: false }),
+                    Column::Copy if track.copy => Effect::Ask(Request::SetCopy {
+                        track: track.id.clone(),
+                        copy: false,
+                    }),
 
                     Column::Language if stream.is_some_and(|stream| stream.language() != "und") => {
-                        Effect::Ask(self.set_here("language", serde_json::Value::String("und".to_owned())))
+                        Effect::Ask(
+                            self.set_here("language", serde_json::Value::String("und".to_owned())),
+                        )
                     }
 
                     Column::Name if stream.is_some_and(|stream| !stream.name().is_empty()) => {
@@ -2852,7 +3071,6 @@ impl App {
             Action::Redo if self.state.redo.can => Effect::Ask(Request::Redo),
             Action::Undo | Action::Redo => Effect::Nothing,
 
-
             Action::ToggleCopy => match (self.focus, self.current_track()) {
                 (Focus::Tracks, Some(track)) => Effect::Ask(Request::SetCopy {
                     track: track.id.clone(),
@@ -2868,8 +3086,12 @@ impl App {
             // needs the core for the list of matches and so cannot be decided
             // by a pure function of the state.
             Action::Edit => {
-                let Some(cell) = self.cell else { return Effect::Nothing };
-                let Some(track) = self.current_track() else { return Effect::Nothing };
+                let Some(cell) = self.cell else {
+                    return Effect::Nothing;
+                };
+                let Some(track) = self.current_track() else {
+                    return Effect::Nothing;
+                };
 
                 if self.focus != Focus::Tracks || !cell.column().is_editable_for(track) {
                     return Effect::Nothing;
@@ -2879,18 +3101,27 @@ impl App {
                 let stream = track.stream();
 
                 match cell.column() {
-                    Column::Copy => Effect::Ask(Request::SetCopy { track: track.id.clone(), copy: !track.copy }),
+                    Column::Copy => Effect::Ask(Request::SetCopy {
+                        track: track.id.clone(),
+                        copy: !track.copy,
+                    }),
 
                     Column::Default => match stream {
-                        Some(stream) => Effect::Ask(self.set_here("default", (!stream.default()).into())),
+                        Some(stream) => {
+                            Effect::Ask(self.set_here("default", (!stream.default()).into()))
+                        }
                         None => Effect::Nothing,
                     },
                     Column::Forced => match stream {
-                        Some(stream) => Effect::Ask(self.set_here("forced", (!stream.forced()).into())),
+                        Some(stream) => {
+                            Effect::Ask(self.set_here("forced", (!stream.forced()).into()))
+                        }
                         None => Effect::Nothing,
                     },
                     Column::Enabled => match stream {
-                        Some(stream) => Effect::Ask(self.set_here("enabled", (!stream.enabled()).into())),
+                        Some(stream) => {
+                            Effect::Ask(self.set_here("enabled", (!stream.enabled()).into()))
+                        }
                         None => Effect::Nothing,
                     },
 
@@ -2923,7 +3154,10 @@ impl App {
                 }
 
                 Focus::Files => match self.file_step(direction) {
-                    Some(file) => Effect::Ask(Request::MoveFiles { files: vec![file], up: direction == Direction::Up }),
+                    Some(file) => Effect::Ask(Request::MoveFiles {
+                        files: vec![file],
+                        up: direction == Direction::Up,
+                    }),
                     None => Effect::Nothing,
                 },
 
@@ -2989,8 +3223,13 @@ impl App {
                         let (track_rows, file_rows) = self.showing;
 
                         match pane {
-                            Pane::Files => self.files.scroll_to(offset, self.state.files.len(), file_rows),
-                            Pane::Tracks => self.tracks.scroll_to(offset, self.rows().len(), track_rows),
+                            Pane::Files => {
+                                self.files
+                                    .scroll_to(offset, self.state.files.len(), file_rows)
+                            }
+                            Pane::Tracks => {
+                                self.tracks.scroll_to(offset, self.rows().len(), track_rows)
+                            }
                             Pane::Properties => self.properties.scroll_to(offset),
                         }
                     }
@@ -3020,14 +3259,23 @@ impl App {
                     Action::EditDestination => self.begin_destination(),
 
                     Action::Mux => {
-                        let name = self.state.global.destination.rsplit('/').next().unwrap_or_default().to_owned();
-                        self.mode = Mode::Confirming(Confirm { question: format!("{name} exists — overwrite it?"), then: Request::Mux });
+                        let name = self
+                            .state
+                            .global
+                            .destination
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned();
+                        self.mode = Mode::Confirming(Confirm {
+                            question: format!("{name} exists — overwrite it?"),
+                            then: Request::Mux,
+                        });
                     }
 
                     // Local means nothing to do here: ToggleCopy on the captions
                     // row resolves to Ask, which act returns before reaching
                     // this match.
-
                     _ => {}
                 }
 
@@ -3056,7 +3304,8 @@ impl App {
         for file in &self.state.measuring {
             self.seen_measuring.entry(file.clone()).or_insert(now);
         }
-        self.seen_measuring.retain(|file, _| self.state.measuring.contains(file));
+        self.seen_measuring
+            .retain(|file, _| self.state.measuring.contains(file));
     }
 
     /// The files worth showing a spinner against.
@@ -3071,7 +3320,11 @@ impl App {
         self.state
             .measuring
             .iter()
-            .filter(|file| self.seen_measuring.get(*file).is_some_and(|seen| seen.elapsed() >= GRACE))
+            .filter(|file| {
+                self.seen_measuring
+                    .get(*file)
+                    .is_some_and(|seen| seen.elapsed() >= GRACE)
+            })
             .cloned()
             .collect()
     }
@@ -3089,7 +3342,13 @@ impl App {
     /// depends on the terminal's width and on where the text wraps -- and
     /// whether the down arrow can scroll further is a question `effect_of` has
     /// to answer without a renderer.
-    pub fn set_viewport(&mut self, track_rows: usize, file_rows: usize, properties_rows: usize, properties_lines: usize) {
+    pub fn set_viewport(
+        &mut self,
+        track_rows: usize,
+        file_rows: usize,
+        properties_rows: usize,
+        properties_lines: usize,
+    ) {
         // Kept, because one action needs a height and arrives between frames:
         // dragging a scrollbar says where the window should start, and clamping
         // that -- and pulling the cursor into it -- cannot be done without
@@ -3108,7 +3367,6 @@ impl App {
         self.files.follow(self.state.files.len(), file_rows);
     }
 
-
     /// Replaces the mirrored state, keeping the cursor pointing at the same
     /// track where possible.
     ///
@@ -3125,7 +3383,11 @@ impl App {
         // some other file. Dragging then reordered that one instead: press on the
         // third file, move up, and the next motion event picks up a different
         // file entirely.
-        let file_was_on = self.state.files.get(self.files.cursor()).map(|file| file.id.clone());
+        let file_was_on = self
+            .state
+            .files
+            .get(self.files.cursor())
+            .map(|file| file.id.clone());
 
         self.state = state;
         self.note_scans();
@@ -3187,7 +3449,11 @@ impl App {
     /// Not an empty box: renaming is usually amending, and starting from blank
     /// makes the commonest edit -- a word changed -- into retyping the lot.
     fn begin_prompt(&mut self) {
-        let Some(name) = self.current_track().and_then(|track| track.stream()).map(|stream| stream.name().to_owned()) else {
+        let Some(name) = self
+            .current_track()
+            .and_then(|track| track.stream())
+            .map(|stream| stream.name().to_owned())
+        else {
             return;
         };
 
@@ -3228,7 +3494,9 @@ impl App {
 
     /// Answers the question, and reports what was agreed to.
     pub fn answer(&mut self, yes: bool) -> Option<Request> {
-        let Mode::Confirming(confirm) = std::mem::take(&mut self.mode) else { return None };
+        let Mode::Confirming(confirm) = std::mem::take(&mut self.mode) else {
+            return None;
+        };
 
         yes.then_some(confirm.then)
     }
@@ -3239,7 +3507,9 @@ impl App {
 
     /// Ends it and reports what to store, if anything changed.
     pub fn commit_prompt(&mut self) -> Option<Request> {
-        let Mode::Entering(prompt) = std::mem::take(&mut self.mode) else { return None };
+        let Mode::Entering(prompt) = std::mem::take(&mut self.mode) else {
+            return None;
+        };
 
         if prompt.what == Editing::Destination {
             let value = prompt.value.trim().to_owned();
@@ -3251,7 +3521,10 @@ impl App {
                 return None;
             }
 
-            return Some(Request::SetGlobal { key: "destination".to_owned(), value });
+            return Some(Request::SetGlobal {
+                key: "destination".to_owned(),
+                value,
+            });
         }
 
         // Trimmed at the ends. A name with a leading or trailing space is a
@@ -3288,7 +3561,9 @@ impl App {
     pub fn cell_takes_text(&self) -> bool {
         self.focus == Focus::Tracks
             && self.cell.map(Cell::column) == Some(crate::layout::Column::Language)
-            && self.current_track().is_some_and(|track| crate::layout::Column::Language.is_editable_for(track))
+            && self
+                .current_track()
+                .is_some_and(|track| crate::layout::Column::Language.is_editable_for(track))
     }
 
     /// Starts or continues the field. The caller has already asked the core what
@@ -3372,13 +3647,19 @@ impl App {
             Intent::Open => Next::Ask(String::new()),
 
             Intent::Narrow(letter) => {
-                let mut query = self.typing().map(|field| field.query().to_owned()).unwrap_or_default();
+                let mut query = self
+                    .typing()
+                    .map(|field| field.query().to_owned())
+                    .unwrap_or_default();
                 query.push(letter);
                 Next::Ask(query)
             }
 
             Intent::Widen => {
-                let mut query = self.typing().map(|field| field.query().to_owned()).unwrap_or_default();
+                let mut query = self
+                    .typing()
+                    .map(|field| field.query().to_owned())
+                    .unwrap_or_default();
                 query.pop();
 
                 // Emptied: the field closes rather than sitting there matching
@@ -3431,7 +3712,9 @@ impl App {
     /// Nothing when the value is what the track already had: an edit that
     /// changes nothing is not one, and the core would drop the undo step anyway.
     pub fn commit_typing(&mut self) -> Option<Request> {
-        let Mode::Choosing(field) = std::mem::take(&mut self.mode) else { return None };
+        let Mode::Choosing(field) = std::mem::take(&mut self.mode) else {
+            return None;
+        };
         let tag = field.chosen()?.tag.clone();
 
         // Both read off the field rather than off the cursor: they are what the
@@ -3440,7 +3723,11 @@ impl App {
             return None;
         }
 
-        Some(Request::SetTrack { tracks: field.tracks, property: "language".to_owned(), value: serde_json::Value::String(tag) })
+        Some(Request::SetTrack {
+            tracks: field.tracks,
+            property: "language".to_owned(),
+            value: serde_json::Value::String(tag),
+        })
     }
 
     /// Ends whichever surface is open once the cursor has left the rows it is
@@ -3462,7 +3749,9 @@ impl App {
     /// Driven by `Mode::anchor`, so a surface added later is covered by having
     /// answered what it is about -- rather than by somebody remembering this.
     pub fn settle_the_surface(&mut self) -> Option<Request> {
-        let Anchor::Rows(anchored) = self.mode.anchor() else { return None };
+        let Anchor::Rows(anchored) = self.mode.anchor() else {
+            return None;
+        };
 
         // Nothing has moved. Checked as a comparison and not as a "has the cursor
         // moved" flag, because walking a list of matches must not end the surface
@@ -3505,16 +3794,15 @@ impl App {
                 // On the shortlist by construction: it is the first thing
                 // offered, and a filter able to hide it would hide the one
                 // choice that needs no encoder at all.
-                let mut choices =
-                    vec![Encoder {
-                        name: None,
-                        description: "copy \u{2014} no re-encoding".to_owned(),
-                        common: true,
-                        // A copied stream keeps every bit it had, which is what
-                        // lossless means for the purpose that matters here: no
-                        // bitrate to ask for.
-                        lossless: true,
-                    }];
+                let mut choices = vec![Encoder {
+                    name: None,
+                    description: "copy \u{2014} no re-encoding".to_owned(),
+                    common: true,
+                    // A copied stream keeps every bit it had, which is what
+                    // lossless means for the purpose that matters here: no
+                    // bitrate to ask for.
+                    lossless: true,
+                }];
                 choices.extend(reported);
                 Encoders::Ready(choices)
             }
@@ -3537,10 +3825,11 @@ impl App {
             .opened_in
             .clone()
             .or_else(|| {
-                self.state
-                    .files
-                    .last()
-                    .and_then(|file| std::path::Path::new(&file.file_name).parent().map(|at| format!("{}/", at.display())))
+                self.state.files.last().and_then(|file| {
+                    std::path::Path::new(&file.file_name)
+                        .parent()
+                        .map(|at| format!("{}/", at.display()))
+                })
             })
             .unwrap_or_default();
 
@@ -3565,7 +3854,11 @@ impl App {
     /// Every key the path field takes, in one place -- the same arrangement the
     /// re-encode box uses, and for the reason that one found out: keys handled
     /// in the event loop are keys no test can press.
-    pub fn key_in_opening(&mut self, key: crossterm::event::KeyCode, modifiers: crossterm::event::KeyModifiers) -> Option<Request> {
+    pub fn key_in_opening(
+        &mut self,
+        key: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) -> Option<Request> {
         use crossterm::event::{KeyCode, KeyModifiers};
 
         // Modifiers reach the field now. They did not, and the field takes every
@@ -3615,13 +3908,17 @@ impl App {
             // next listing is its contents. Enter would have opened it.
             KeyCode::Tab => self.take_completion(),
             KeyCode::Backspace => {
-                let Mode::Opening(field) = &mut self.mode else { return None };
+                let Mode::Opening(field) = &mut self.mode else {
+                    return None;
+                };
                 field.query.pop();
                 field.relist();
                 true
             }
             KeyCode::Char(character) => {
-                let Mode::Opening(field) = &mut self.mode else { return None };
+                let Mode::Opening(field) = &mut self.mode else {
+                    return None;
+                };
                 field.accept(character);
                 true
             }
@@ -3638,8 +3935,12 @@ impl App {
     /// something the core would take -- so space on one steps without marking,
     /// which is still the useful half.
     fn mark_in_opening(&mut self) -> bool {
-        let Mode::Opening(field) = &mut self.mode else { return false };
-        let Some(entry) = field.matches.get(field.at) else { return false };
+        let Mode::Opening(field) = &mut self.mode else {
+            return false;
+        };
+        let Some(entry) = field.matches.get(field.at) else {
+            return false;
+        };
 
         if let Some(path) = field.absolute(entry) {
             match field.marked.iter().position(|marked| *marked == path) {
@@ -3657,7 +3958,9 @@ impl App {
 
     /// Drops every mark, and says whether there were any.
     fn unmark_all_in_opening(&mut self) -> bool {
-        let Mode::Opening(field) = &mut self.mode else { return false };
+        let Mode::Opening(field) = &mut self.mode else {
+            return false;
+        };
 
         !std::mem::take(&mut field.marked).is_empty()
     }
@@ -3668,9 +3971,14 @@ impl App {
     /// is a name or a fragment of one, and starting the next open inside a
     /// half-typed name would list nothing at all.
     fn remember_opening(&mut self) {
-        let Some(field) = self.mode.opening() else { return };
+        let Some(field) = self.mode.opening() else {
+            return;
+        };
 
-        self.opened_in = field.query().rfind('/').map(|cut| field.query()[..=cut].to_owned());
+        self.opened_in = field
+            .query()
+            .rfind('/')
+            .map(|cut| field.query()[..=cut].to_owned());
     }
 
     /// Drops the last component of the typed path, and lists what that leaves.
@@ -3680,7 +3988,9 @@ impl App {
     /// other, so the first press finishes the thought and the next one goes up.
     /// The root has nothing above it and says so by not moving.
     fn upwards_in_opening(&mut self) -> bool {
-        let Mode::Opening(field) = &mut self.mode else { return false };
+        let Mode::Opening(field) = &mut self.mode else {
+            return false;
+        };
 
         let trimmed = field.query.trim_end_matches('/');
         let Some(cut) = trimmed.rfind('/') else {
@@ -3712,7 +4022,9 @@ impl App {
     /// box's geometry, and the two could disagree by a row while the list is
     /// being retyped underneath.
     pub fn point_in_opening(&mut self, entry: usize) -> bool {
-        let Mode::Opening(field) = &mut self.mode else { return false };
+        let Mode::Opening(field) = &mut self.mode else {
+            return false;
+        };
 
         if field.matches.is_empty() {
             return false;
@@ -3733,8 +4045,12 @@ impl App {
     }
 
     fn take_completion(&mut self) -> bool {
-        let Mode::Opening(field) = &mut self.mode else { return false };
-        let Some(entry) = field.matches.get(field.at).cloned() else { return false };
+        let Mode::Opening(field) = &mut self.mode else {
+            return false;
+        };
+        let Some(entry) = field.matches.get(field.at).cloned() else {
+            return false;
+        };
 
         field.query = crate::paths::taken(&field.query, &entry);
         field.relist();
@@ -3759,7 +4075,9 @@ impl App {
 
         self.remember_opening();
 
-        let Mode::Opening(field) = std::mem::take(&mut self.mode) else { return None };
+        let Mode::Opening(field) = std::mem::take(&mut self.mode) else {
+            return None;
+        };
 
         // What was typed, unless something is highlighted -- the list is the
         // affordance, so what it points at is what enter takes.
@@ -3826,8 +4144,12 @@ impl App {
     fn file_step(&self, direction: Direction) -> Option<String> {
         let file = self.state.files.get(self.files.cursor())?;
 
-        let band: Vec<&crate::model::File> =
-            self.state.files.iter().filter(|other| other.appended_to == file.appended_to).collect();
+        let band: Vec<&crate::model::File> = self
+            .state
+            .files
+            .iter()
+            .filter(|other| other.appended_to == file.appended_to)
+            .collect();
         let at = band.iter().position(|other| other.id == file.id)?;
 
         let room = match direction {
@@ -3859,7 +4181,12 @@ impl App {
             .filter(|(_, other)| other.appended_to == file.appended_to)
             .map(|(at, _)| at);
 
-        Some(members.take_while(|at| *at <= row).count().saturating_sub(1))
+        Some(
+            members
+                .take_while(|at| *at <= row)
+                .count()
+                .saturating_sub(1),
+        )
     }
 
     /// The file the cursor is on, when it is on one.
@@ -3907,7 +4234,12 @@ impl App {
     pub fn encoded(&mut self, made: String, from: String) {
         self.encoded_from.insert(made.clone(), from);
 
-        if let Some(at) = self.rows().iter().position(|row| row.track().and_then(|at| self.state.track(at)).map(|track| track.id.as_str()) == Some(made.as_str())) {
+        if let Some(at) = self.rows().iter().position(|row| {
+            row.track()
+                .and_then(|at| self.state.track(at))
+                .map(|track| track.id.as_str())
+                == Some(made.as_str())
+        }) {
             let rows = self.rows().len();
             self.tracks.move_to(at, rows, rows);
         }
@@ -3930,11 +4262,16 @@ impl App {
     /// channels a track has decides what a sensible bitrate is, and nothing on
     /// this side knows it.
     pub fn open_encode(&mut self, source: Source) {
-        let Some(track) = self.encodable() else { return };
+        let Some(track) = self.encodable() else {
+            return;
+        };
 
         // Named the way the table names it, because that is what the eye just
         // read: the language, then the codec it is now.
-        let language = track.stream().map(|stream| stream.language().to_owned()).unwrap_or_default();
+        let language = track
+            .stream()
+            .map(|stream| stream.language().to_owned())
+            .unwrap_or_default();
         let codec = track.codec_display();
         let subject = match (language.is_empty(), codec.is_empty()) {
             (false, false) => format!("{language} \u{b7} {codec}"),
@@ -3979,7 +4316,11 @@ impl App {
     /// `main`.
     ///
     /// One entry, one clear, and a box that can be driven from a test.
-    pub fn key_in_encode(&mut self, key: crossterm::event::KeyCode, modifiers: crossterm::event::KeyModifiers) -> Option<Request> {
+    pub fn key_in_encode(
+        &mut self,
+        key: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) -> Option<Request> {
         use crossterm::event::{KeyCode, KeyModifiers};
 
         self.mode.encoding()?;
@@ -4011,7 +4352,9 @@ impl App {
             // ran the job on the first answer meant the second was reachable
             // only by knowing to press tab instead.
             KeyCode::Enter => {
-                let on_codec = self.encoding().is_some_and(|setup| setup.field() == Setting::Codec);
+                let on_codec = self
+                    .encoding()
+                    .is_some_and(|setup| setup.field() == Setting::Codec);
                 let more_to_ask = self.encoding().is_some_and(Encode::takes_bitrate);
 
                 match on_codec && more_to_ask {
@@ -4053,7 +4396,9 @@ impl App {
 
     /// Closes the box and reports the job.
     pub fn commit_encode(&mut self) -> Option<Request> {
-        let Mode::Encoding(setup) = std::mem::take(&mut self.mode) else { return None };
+        let Mode::Encoding(setup) = std::mem::take(&mut self.mode) else {
+            return None;
+        };
         let codec = setup.choices().get(setup.at)?.name.clone();
         let takes = setup.takes_bitrate();
         let bitrate = takes.then(|| format!("{}k", setup.bitrate()));
@@ -4069,12 +4414,20 @@ impl App {
 
     /// One property, on whatever the edit applies to.
     fn set_here(&self, property: &str, value: serde_json::Value) -> Request {
-        Request::SetTrack { tracks: self.selected(), property: property.to_owned(), value }
+        Request::SetTrack {
+            tracks: self.selected(),
+            property: property.to_owned(),
+            value,
+        }
     }
 
     /// The ids an edit applies to. One track for now; multi-select is not built.
     pub fn selected(&self) -> Vec<String> {
-        self.current_track().map(|track| vec![track.id.clone()]).into_iter().flatten().collect()
+        self.current_track()
+            .map(|track| vec![track.id.clone()])
+            .into_iter()
+            .flatten()
+            .collect()
     }
 }
 
@@ -4114,7 +4467,11 @@ mod opening {
         app.act(Action::Open);
         typed(&mut app, &format!("{}/Show", directory.display()));
 
-        assert_eq!(app.opening().expect("the field").matches().len(), 3, "the fixture should list three");
+        assert_eq!(
+            app.opening().expect("the field").matches().len(),
+            3,
+            "the fixture should list three"
+        );
 
         // Space marks and steps, so a run of files is one press each.
         for _ in 0..2 {
@@ -4125,10 +4482,18 @@ mod opening {
         // Order is the order they were marked in, because appending is ordered --
         // part two before part three is the whole point of appending.
         let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
-        let Some(Request::AddFiles { paths }) = request else { panic!("expected an add, got {request:?}") };
+        let Some(Request::AddFiles { paths }) = request else {
+            panic!("expected an add, got {request:?}")
+        };
         assert_eq!(paths.len(), 2, "enter took something other than the marks");
-        assert!(paths[0].ends_with("Show.part1.mkv"), "the first marked is not first: {paths:?}");
-        assert!(paths[1].ends_with("Show.part2.mkv"), "the second marked is not second: {paths:?}");
+        assert!(
+            paths[0].ends_with("Show.part1.mkv"),
+            "the first marked is not first: {paths:?}"
+        );
+        assert!(
+            paths[1].ends_with("Show.part2.mkv"),
+            "the second marked is not second: {paths:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -4157,13 +4522,22 @@ mod opening {
             app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
         }
         typed(&mut app, "two/B");
-        assert_eq!(app.opening().expect("the field").marked(), 1, "retyping lost the mark");
+        assert_eq!(
+            app.opening().expect("the field").marked(),
+            1,
+            "retyping lost the mark"
+        );
 
         app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
         let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
-        let Some(Request::AddFiles { paths }) = request else { panic!("expected an add, got {request:?}") };
+        let Some(Request::AddFiles { paths }) = request else {
+            panic!("expected an add, got {request:?}")
+        };
         assert_eq!(paths.len(), 2, "two directories, two files");
-        assert!(paths[0].ends_with("one/A.mkv") && paths[1].ends_with("two/B.mkv"), "{paths:?}");
+        assert!(
+            paths[0].ends_with("one/A.mkv") && paths[1].ends_with("two/B.mkv"),
+            "{paths:?}"
+        );
 
         // And esc clears the marks before it closes the box: shutting on the first
         // press after eight marks is a box you stop marking in.
@@ -4172,7 +4546,11 @@ mod opening {
         app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
 
         app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
-        assert_eq!(app.opening().expect("still open").marked(), 0, "esc should clear the marks first");
+        assert_eq!(
+            app.opening().expect("still open").marked(),
+            0,
+            "esc should clear the marks first"
+        );
 
         app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.opening().is_none(), "a second esc should close it");
@@ -4190,7 +4568,10 @@ mod opening {
         // A half-typed name is a component like any other, so the first press
         // finishes the thought rather than doing nothing visible.
         control(&mut app, 'u');
-        assert_eq!(app.opening().expect("the field").query(), "/media/films/Show.2024/");
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            "/media/films/Show.2024/"
+        );
 
         control(&mut app, 'u');
         assert_eq!(app.opening().expect("the field").query(), "/media/films/");
@@ -4205,7 +4586,11 @@ mod opening {
         // emptying the field -- an empty field lists the working directory, which
         // is somewhere else entirely.
         control(&mut app, 'u');
-        assert_eq!(app.opening().expect("the field").query(), "/", "it went above the root");
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            "/",
+            "it went above the root"
+        );
 
         // ctrl+w is the same thing, because a path component is a word and that is
         // what every shell binds it to.
@@ -4224,7 +4609,11 @@ mod opening {
         typed(&mut app, "/etc/");
 
         control(&mut app, 'x');
-        assert_eq!(app.opening().expect("the field").query(), "/etc/", "a control key typed itself");
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            "/etc/",
+            "a control key typed itself"
+        );
     }
 
     #[test]
@@ -4257,7 +4646,10 @@ mod opening {
         typed(&mut app, "A.mk");
         app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
         app.act(Action::Open);
-        assert_eq!(app.opening().expect("the field").query(), format!("{}/", directory.display()));
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            format!("{}/", directory.display())
+        );
 
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -4272,10 +4664,17 @@ mod opening {
         app.act(Action::Open);
 
         let prefilled = app.opening().expect("the field").query().to_owned();
-        assert!(!prefilled.is_empty(), "the field should start where the last file lives");
+        assert!(
+            !prefilled.is_empty(),
+            "the field should start where the last file lives"
+        );
 
         typed(&mut app, "/etc");
-        assert_eq!(app.opening().expect("the field").query(), "/etc", "the prefill was not shaken off");
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            "/etc",
+            "the prefill was not shaken off"
+        );
 
         // And the same for home, which is the other way a path is written from
         // its start.
@@ -4294,8 +4693,16 @@ mod opening {
         let mut app = App::new(crate::preview::sample_state());
 
         app.look_at(Focus::Tracks);
-        assert_eq!(app.effect_of(Action::Append), Effect::Nothing, "a track is not something to append onto");
-        assert_ne!(app.effect_of(Action::Open), Effect::Nothing, "but opening is always available");
+        assert_eq!(
+            app.effect_of(Action::Append),
+            Effect::Nothing,
+            "a track is not something to append onto"
+        );
+        assert_ne!(
+            app.effect_of(Action::Open),
+            Effect::Nothing,
+            "but opening is always available"
+        );
 
         app.look_at(Focus::Files);
         assert_ne!(app.effect_of(Action::Append), Effect::Nothing, "a file is");
@@ -4344,10 +4751,18 @@ mod opening {
         app.act(Action::Open);
         typed(&mut app, &format!("{}/sea", at.display()));
 
-        assert_eq!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None, "a directory was opened as a file");
+        assert_eq!(
+            app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE),
+            None,
+            "a directory was opened as a file"
+        );
 
         let field = app.opening().expect("the field is still open");
-        assert!(field.query().ends_with('/'), "the field did not descend: {}", field.query());
+        assert!(
+            field.query().ends_with('/'),
+            "the field did not descend: {}",
+            field.query()
+        );
         assert_eq!(field.matches().len(), 1, "it did not list what is inside");
     }
 
@@ -4363,9 +4778,21 @@ mod opening {
         app.act(Action::Open);
         typed(&mut app, &format!("{}/job", at.display()));
 
-        assert_eq!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None, "it replaced without asking");
-        let question = app.mode().confirming().expect("a confirmation").question().to_owned();
-        assert!(question.contains("job.mtxcfg"), "the question does not name it: {question}");
+        assert_eq!(
+            app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE),
+            None,
+            "it replaced without asking"
+        );
+        let question = app
+            .mode()
+            .confirming()
+            .expect("a confirmation")
+            .question()
+            .to_owned();
+        assert!(
+            question.contains("job.mtxcfg"),
+            "the question does not name it: {question}"
+        );
 
         assert!(
             matches!(app.answer(true), Some(Request::OpenConfig { .. })),
@@ -4379,7 +4806,10 @@ mod opening {
 
         app.look_at(Focus::Tracks);
         assert!(
-            !matches!(app.effect_of(Action::ClearCell), Effect::Ask(Request::RemoveFiles { .. })),
+            !matches!(
+                app.effect_of(Action::ClearCell),
+                Effect::Ask(Request::RemoveFiles { .. })
+            ),
             "ctrl+u in the table closed a file"
         );
 
@@ -4399,18 +4829,41 @@ mod encoding {
 
     fn ffmpeg() -> Encoders {
         Encoders::Ready(vec![
-            Encoder { name: Some("libopus".to_owned()), description: "Opus".to_owned(), common: true, lossless: false },
-            Encoder { name: Some("flac".to_owned()), description: "FLAC".to_owned(), common: true, lossless: true },
-            Encoder { name: Some("aac".to_owned()), description: "AAC".to_owned(), common: true, lossless: false },
+            Encoder {
+                name: Some("libopus".to_owned()),
+                description: "Opus".to_owned(),
+                common: true,
+                lossless: false,
+            },
+            Encoder {
+                name: Some("flac".to_owned()),
+                description: "FLAC".to_owned(),
+                common: true,
+                lossless: true,
+            },
+            Encoder {
+                name: Some("aac".to_owned()),
+                description: "AAC".to_owned(),
+                common: true,
+                lossless: false,
+            },
             // Off the shortlist, as most of ffmpeg's are.
-            Encoder { name: Some("adpcm_adx".to_owned()), description: "ADX".to_owned(), common: false, lossless: false },
+            Encoder {
+                name: Some("adpcm_adx".to_owned()),
+                description: "ADX".to_owned(),
+                common: false,
+                lossless: false,
+            },
         ])
     }
 
     /// A six-channel source at 448k, which is where the reported fault was:
     /// one bitrate for every channel count meant 128k spread over 5.1.
     fn five_one() -> Source {
-        Source { channels: Some(6), bitrate_bps: Some(448_000) }
+        Source {
+            channels: Some(6),
+            bitrate_bps: Some(448_000),
+        }
     }
 
     /// The cursor on the sample's first audio track.
@@ -4423,7 +4876,10 @@ mod encoding {
             .rows()
             .iter()
             .position(|row| match row {
-                Row::Stream(at) => app.state.track(*at).is_some_and(|track| track.kind == "audio"),
+                Row::Stream(at) => app
+                    .state
+                    .track(*at)
+                    .is_some_and(|track| track.kind == "audio"),
                 _ => false,
             })
             .expect("an audio track");
@@ -4435,7 +4891,11 @@ mod encoding {
     #[test]
     fn the_key_is_live_only_where_it_can_do_something() {
         let mut app = at_audio(ffmpeg());
-        assert_ne!(app.effect_of(Action::Encode), Effect::Nothing, "an audio track with an encoder");
+        assert_ne!(
+            app.effect_of(Action::Encode),
+            Effect::Nothing,
+            "an audio track with an encoder"
+        );
 
         // Every other row. Video, subtitles, chapters, tags: the sidecar reports
         // ffmpeg's *audio* encoders and builds `-c:a` arguments, so a box opened
@@ -4462,11 +4922,24 @@ mod encoding {
         // sidecar path pointing at a file nothing builds came to look like a key
         // that would not work on DTS-HD.
         let mut app = at_audio(Encoders::NoFfmpeg);
-        assert_ne!(app.effect_of(Action::Encode), Effect::Nothing, "an audio row still offers the key");
+        assert_ne!(
+            app.effect_of(Action::Encode),
+            Effect::Nothing,
+            "an audio row still offers the key"
+        );
 
         app.act(Action::Encode);
-        assert!(app.encoding().is_none(), "and does not open a box with nothing in it");
-        assert!(app.message.as_deref().is_some_and(|text| text.contains("ffmpeg")), "it explains: {:?}", app.message);
+        assert!(
+            app.encoding().is_none(),
+            "and does not open a box with nothing in it"
+        );
+        assert!(
+            app.message
+                .as_deref()
+                .is_some_and(|text| text.contains("ffmpeg")),
+            "it explains: {:?}",
+            app.message
+        );
     }
 
     #[test]
@@ -4486,12 +4959,22 @@ mod encoding {
         .collect();
 
         for (at, reason) in reasons.iter().enumerate() {
-            assert!(!reasons[..at].contains(reason), "two outcomes give the same message: {reason}");
+            assert!(
+                !reasons[..at].contains(reason),
+                "two outcomes give the same message: {reason}"
+            );
             // The one thing that made the old message useless.
-            assert!(!reason.contains(" or "), "{reason:?} is not sure what happened");
+            assert!(
+                !reason.contains(" or "),
+                "{reason:?} is not sure what happened"
+            );
         }
 
-        assert_eq!(ffmpeg().why(), None, "and a working one has nothing to explain");
+        assert_eq!(
+            ffmpeg().why(),
+            None,
+            "and a working one has nothing to explain"
+        );
     }
 
     #[test]
@@ -4502,8 +4985,7 @@ mod encoding {
 
             for at in 0..rows {
                 app.tracks.move_to(at, rows, rows);
-                let audio =
-                    matches!(app.rows()[at], Row::Stream(index) if app.state.track(index).is_some_and(|t| t.kind == "audio"));
+                let audio = matches!(app.rows()[at], Row::Stream(index) if app.state.track(index).is_some_and(|t| t.kind == "audio"));
 
                 if !audio {
                     assert_eq!(app.effect_of(Action::Encode), Effect::Nothing, "row {at}");
@@ -4518,9 +5000,16 @@ mod encoding {
         app.open_encode(five_one());
 
         let setup = app.encoding().expect("the box");
-        assert_eq!(setup.choices().len(), 4, "the shortlist's three, plus the pass-through -- not the ADPCM one");
+        assert_eq!(
+            setup.choices().len(),
+            4,
+            "the shortlist's three, plus the pass-through -- not the ADPCM one"
+        );
         assert_eq!(setup.choices()[0].name, None, "the pass-through is first");
-        assert!(!setup.takes_bitrate(), "a copied stream has no bitrate to set");
+        assert!(
+            !setup.takes_bitrate(),
+            "a copied stream has no bitrate to set"
+        );
 
         // And the field cannot be reached while it means nothing, so the box
         // never has a cursor on something that would be ignored.
@@ -4529,7 +5018,11 @@ mod encoding {
 
         assert_eq!(
             app.commit_encode(),
-            Some(Request::Encode { track: "t2".to_owned(), codec: None, bitrate: None }),
+            Some(Request::Encode {
+                track: "t2".to_owned(),
+                codec: None,
+                bitrate: None
+            }),
             "the pass-through sends no bitrate even though the field holds one"
         );
     }
@@ -4547,7 +5040,11 @@ mod encoding {
         let setup = app.encoding().expect("the box");
         assert!(setup.takes_bitrate(), "opus takes one");
         assert_eq!(setup.bitrate(), 384, "64k a channel over six channels");
-        assert!(setup.bitrate_note().contains("6 ch"), "it says what the number is made of: {}", setup.bitrate_note());
+        assert!(
+            setup.bitrate_note().contains("6 ch"),
+            "it says what the number is made of: {}",
+            setup.bitrate_note()
+        );
 
         // Nothing above what the source already is: re-encoding lossy audio
         // upward spends space to keep the artefacts it came with.
@@ -4558,8 +5055,15 @@ mod encoding {
         );
 
         // Stereo asks for a third of what 5.1 does, from the same ladder.
-        let stereo = Source { channels: Some(2), bitrate_bps: None };
-        assert_eq!(stereo.ladder()[stereo.default_rung()], 128, "64k a channel over two");
+        let stereo = Source {
+            channels: Some(2),
+            bitrate_bps: None,
+        };
+        assert_eq!(
+            stereo.ladder()[stereo.default_rung()],
+            128,
+            "64k a channel over two"
+        );
     }
 
     #[test]
@@ -4578,7 +5082,11 @@ mod encoding {
 
         assert_eq!(
             app.commit_encode(),
-            Some(Request::Encode { track: "t2".to_owned(), codec: Some("flac".to_owned()), bitrate: None }),
+            Some(Request::Encode {
+                track: "t2".to_owned(),
+                codec: Some("flac".to_owned()),
+                bitrate: None
+            }),
             "a bitrate was sent for a lossless encoder"
         );
     }
@@ -4599,7 +5107,10 @@ mod encoding {
         let was = app.encoding().unwrap().bitrate();
 
         app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
-        assert!(app.encoding().unwrap().bitrate() < was, "up did not go down the ladder");
+        assert!(
+            app.encoding().unwrap().bitrate() < was,
+            "up did not go down the ladder"
+        );
 
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(app.encoding().unwrap().bitrate(), was, "and down came back");
@@ -4608,7 +5119,11 @@ mod encoding {
         for _ in 0..20 {
             app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
         }
-        assert_eq!(app.encoding().unwrap().bitrate(), 192, "the bottom rung is 32k a channel");
+        assert_eq!(
+            app.encoding().unwrap().bitrate(),
+            192,
+            "the bottom rung is 32k a channel"
+        );
     }
 
     #[test]
@@ -4619,7 +5134,11 @@ mod encoding {
         for _ in 0..9 {
             app.step_encode(true);
         }
-        assert_eq!(app.encoding().expect("the box").at(), 3, "the list does not wrap past its end");
+        assert_eq!(
+            app.encoding().expect("the box").at(),
+            3,
+            "the list does not wrap past its end"
+        );
 
         // Stepping back onto a choice with no bitrate -- the pass-through, or a
         // lossless encoder -- must take the cursor off the bitrate with it, or
@@ -4634,8 +5153,15 @@ mod encoding {
 
         let setup = app.encoding().expect("the box");
         assert_eq!(setup.at(), 0);
-        assert!(!setup.takes_bitrate(), "the pass-through has no rate to choose");
-        assert_eq!(setup.field(), Setting::Codec, "the cursor came back off the bitrate");
+        assert!(
+            !setup.takes_bitrate(),
+            "the pass-through has no rate to choose"
+        );
+        assert_eq!(
+            setup.field(),
+            Setting::Codec,
+            "the cursor came back off the bitrate"
+        );
     }
 
     #[test]
@@ -4650,14 +5176,25 @@ mod encoding {
         app.open_encode(five_one());
 
         let narrow = app.encoding().expect("the box is open").choices().len();
-        assert!(app.encoding().is_some_and(|setup| setup.has_more()), "this fixture has nothing held back to widen to");
+        assert!(
+            app.encoding().is_some_and(|setup| setup.has_more()),
+            "this fixture has nothing held back to widen to"
+        );
 
         app.key_in_encode(KeyCode::Char('a'), KeyModifiers::CONTROL);
-        assert_eq!(app.encoding().map(|setup| setup.choices().len()), Some(narrow), "ctrl+a was taken as `a`");
+        assert_eq!(
+            app.encoding().map(|setup| setup.choices().len()),
+            Some(narrow),
+            "ctrl+a was taken as `a`"
+        );
 
         // And the bare key still does its job, or the fix would be to break it.
         app.key_in_encode(KeyCode::Char('a'), KeyModifiers::NONE);
-        assert!(app.encoding().is_some_and(|setup| setup.choices().len() > narrow), "`a` stopped widening the list");
+        assert!(
+            app.encoding()
+                .is_some_and(|setup| setup.choices().len() > narrow),
+            "`a` stopped widening the list"
+        );
     }
 
     #[test]
@@ -4669,18 +5206,30 @@ mod encoding {
         let mut app = at_audio(ffmpeg());
         app.set_viewport(10, 10, 10, 10);
 
-        assert!(app.is_available(Action::Encode), "the fixture should offer it in the table");
+        assert!(
+            app.is_available(Action::Encode),
+            "the fixture should offer it in the table"
+        );
 
         app.look_at(Focus::Files);
-        assert!(!app.is_available(Action::Encode), "e was offered from the files pane");
+        assert!(
+            !app.is_available(Action::Encode),
+            "e was offered from the files pane"
+        );
         app.look_at(Focus::Properties);
-        assert!(!app.is_available(Action::Encode), "e was offered from the properties pane");
+        assert!(
+            !app.is_available(Action::Encode),
+            "e was offered from the properties pane"
+        );
 
         // But stopping one is about the *job*, not about a row, so it works from
         // wherever you are -- and the gate above sits before the arm that answers
         // for it, which is what made this worth a test. "I cannot stop it" is the
         // same class of thing as "I cannot get out".
-        app.encoding = Encoding::Running { percent: Some(20), pace: crate::pace::Pace::began_ms_ago(1_000) };
+        app.encoding = Encoding::Running {
+            percent: Some(20),
+            pace: crate::pace::Pace::began_ms_ago(1_000),
+        };
 
         for pane in [Focus::Tracks, Focus::Files, Focus::Properties] {
             app.look_at(pane);
@@ -4715,12 +5264,22 @@ mod encoding {
         // The wiring, which nothing checked: `Pace::observe` was correct and
         // `Encoding::at` did not call it, so the estimate would never have
         // appeared at all. Deleting the call left every test passing.
-        let watched = Encoding::Running { percent: Some(4), pace: crate::pace::Pace::began_ms_ago(4_000) };
+        let watched = Encoding::Running {
+            percent: Some(4),
+            pace: crate::pace::Pace::began_ms_ago(4_000),
+        };
 
-        assert_eq!(watched.remaining(), None, "nothing is decided until a report arrives");
+        assert_eq!(
+            watched.remaining(),
+            None,
+            "nothing is decided until a report arrives"
+        );
 
         let reported = watched.at(Some(5));
-        assert!(reported.remaining().is_some(), "the report did not make the decision");
+        assert!(
+            reported.remaining().is_some(),
+            "the report did not make the decision"
+        );
     }
 
     #[test]
@@ -4732,7 +5291,9 @@ mod encoding {
         let started = Encoding::Idle.at(Some(5));
         let later = started.at(Some(50));
 
-        let (Encoding::Running { pace: first, .. }, Encoding::Running { pace: second, .. }) = (started, later) else {
+        let (Encoding::Running { pace: first, .. }, Encoding::Running { pace: second, .. }) =
+            (started, later)
+        else {
             panic!("both should be running");
         };
 
@@ -4760,7 +5321,11 @@ mod encoding {
         for state in [Encoding::Idle.at(None), Encoding::Idle.at(Some(40))] {
             let mut app = at_audio(ffmpeg());
             app.encoding = state;
-            assert_eq!(app.effect_of(Action::Encode), Effect::Ask(Request::AbortEncode), "{state:?}");
+            assert_eq!(
+                app.effect_of(Action::Encode),
+                Effect::Ask(Request::AbortEncode),
+                "{state:?}"
+            );
         }
     }
 
@@ -4775,16 +5340,32 @@ mod encoding {
         app.open_encode(five_one());
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
 
-        assert_eq!(app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE), None, "the first enter does not start the job");
-        assert_eq!(app.encoding().expect("still open").field(), Setting::Bitrate, "it moves to the bitrate");
+        assert_eq!(
+            app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE),
+            None,
+            "the first enter does not start the job"
+        );
+        assert_eq!(
+            app.encoding().expect("still open").field(),
+            Setting::Bitrate,
+            "it moves to the bitrate"
+        );
 
-        assert!(app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE).is_some(), "the second enter starts it");
+        assert!(
+            app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE)
+                .is_some(),
+            "the second enter starts it"
+        );
 
         // The pass-through has no second question, so its first enter is the
         // one that starts.
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
-        assert!(app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE).is_some(), "copy has nothing more to ask");
+        assert!(
+            app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE)
+                .is_some(),
+            "copy has nothing more to ask"
+        );
     }
 
     #[test]
@@ -4794,7 +5375,11 @@ mod encoding {
         app.stop_encoding();
 
         assert!(app.encoding().is_none());
-        assert_eq!(app.commit_encode(), None, "a closed box has nothing to send");
+        assert_eq!(
+            app.commit_encode(),
+            None,
+            "a closed box has nothing to send"
+        );
     }
 }
 
@@ -4812,7 +5397,9 @@ mod tests {
         let tracks: Vec<String> = tracks
             .iter()
             .enumerate()
-            .map(|(i, kind)| format!(r#"{{"id":"t{i}","type":"{kind}","copy":true,"enabled":true,"file":"f0"}}"#))
+            .map(|(i, kind)| {
+                format!(r#"{{"id":"t{i}","type":"{kind}","copy":true,"enabled":true,"file":"f0"}}"#)
+            })
             .collect();
 
         let json = format!(
@@ -4839,12 +5426,19 @@ mod tests {
         // Past the end of the list is not reachable, however it is asked for.
         view.move_to(99, 5, 3);
         assert_eq!(view.cursor(), 4, "clamped to the last row");
-        assert!(view.cursor() >= view.offset() && view.cursor() < view.offset() + 3, "and on screen");
+        assert!(
+            view.cursor() >= view.offset() && view.cursor() < view.offset() + 3,
+            "and on screen"
+        );
 
         // A list that shrinks under the cursor takes it with it.
         view.follow(2, 3);
         assert!(view.cursor() < 2);
-        assert_eq!(view.offset(), 0, "with nothing scrolled off a list that fits");
+        assert_eq!(
+            view.offset(),
+            0,
+            "with nothing scrolled off a list that fits"
+        );
 
         // An empty list has nowhere to point.
         view.follow(0, 3);
@@ -4855,7 +5449,11 @@ mod tests {
         let mut deep = Viewport::default();
         deep.move_to(40, 50, 5);
         deep.follow(50, 30);
-        assert_eq!(deep.offset(), 20, "the window sits against the end of the list");
+        assert_eq!(
+            deep.offset(),
+            20,
+            "the window sits against the end of the list"
+        );
     }
 
     #[test]
@@ -4883,10 +5481,18 @@ mod tests {
         for _ in 0..ROWS - 1 {
             app.act(Action::MoveCursor(Direction::Down));
         }
-        assert_eq!(frame(&mut app), (ROWS - 1, 0), "the window moved before it had to");
+        assert_eq!(
+            frame(&mut app),
+            (ROWS - 1, 0),
+            "the window moved before it had to"
+        );
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(frame(&mut app), (ROWS, 1), "the window did not follow the cursor off the bottom");
+        assert_eq!(
+            frame(&mut app),
+            (ROWS, 1),
+            "the window did not follow the cursor off the bottom"
+        );
 
         // Deeper in, and then back up. The window holds while the cursor crosses
         // it -- this is the assertion the bug failed.
@@ -4907,7 +5513,11 @@ mod tests {
 
         // Only when the cursor reaches the top row does the window come with it.
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(frame(&mut app), (offset - 1, offset - 1), "the window did not follow off the top");
+        assert_eq!(
+            frame(&mut app),
+            (offset - 1, offset - 1),
+            "the window did not follow off the top"
+        );
     }
 
     #[test]
@@ -4925,7 +5535,11 @@ mod tests {
         app.adopt(same);
         app.set_viewport(ROWS, 3, 10, 10);
 
-        assert_eq!((app.tracks.cursor(), app.tracks.offset()), before, "the same state scrolled the list");
+        assert_eq!(
+            (app.tracks.cursor(), app.tracks.offset()),
+            before,
+            "the same state scrolled the list"
+        );
     }
 
     #[test]
@@ -4943,11 +5557,22 @@ mod tests {
 
         let matches: Vec<crate::model::Language> = ["fin", "fij", "fil"]
             .iter()
-            .map(|tag| crate::model::Language { tag: (*tag).to_owned(), name: (*tag).to_owned(), common: false })
+            .map(|tag| crate::model::Language {
+                tag: (*tag).to_owned(),
+                name: (*tag).to_owned(),
+                common: false,
+            })
             .collect();
 
-        assert!(app.type_into_cell("fi".to_owned(), matches), "the field did not open");
-        assert_eq!(app.typing().map(|field| field.at()), Some(0), "it opens on the match beside the cell");
+        assert!(
+            app.type_into_cell("fi".to_owned(), matches),
+            "the field did not open"
+        );
+        assert_eq!(
+            app.typing().map(|field| field.at()),
+            Some(0),
+            "it opens on the match beside the cell"
+        );
 
         // Up, into the list.
         app.step_match(true);
@@ -4958,16 +5583,31 @@ mod tests {
         let at_the_start = app.tracks.cursor();
         assert_eq!(app.down_in_matches(), None, "stepping back is not a commit");
         assert_eq!(app.down_in_matches(), None);
-        assert_eq!(app.typing().map(|field| field.at()), Some(0), "it should be back at the nearest match");
-        assert_eq!(app.tracks.cursor(), at_the_start, "walking the list moved the table");
+        assert_eq!(
+            app.typing().map(|field| field.at()),
+            Some(0),
+            "it should be back at the nearest match"
+        );
+        assert_eq!(
+            app.tracks.cursor(),
+            at_the_start,
+            "walking the list moved the table"
+        );
 
         // And once more: out of the cell, onto the next track, with the choice
         // stored on the way.
         let leaving = app.down_in_matches();
 
-        assert!(matches!(leaving, Some(Request::SetTrack { .. })), "leaving did not store the choice: {leaving:?}");
+        assert!(
+            matches!(leaving, Some(Request::SetTrack { .. })),
+            "leaving did not store the choice: {leaving:?}"
+        );
         assert!(app.typing().is_none(), "the field is still open");
-        assert_eq!(app.tracks.cursor(), at_the_start + 1, "it did not move to the next track");
+        assert_eq!(
+            app.tracks.cursor(),
+            at_the_start + 1,
+            "it did not move to the next track"
+        );
     }
 
     #[test]
@@ -4977,7 +5617,8 @@ mod tests {
         // discarding the session. There is no double click to tell them apart
         // with: terminal mouse reporting has no such event, only two presses and a
         // clock.
-        let directory = std::env::temp_dir().join(format!("mtx-open-choose-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("mtx-open-choose-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("a scratch directory");
         for name in ["one.mkv", "two.mkv", "three.mkv"] {
@@ -4995,14 +5636,22 @@ mod tests {
         assert_eq!(app.mode().opening().expect("open").at(), 0);
 
         assert!(app.point_in_opening(2), "the click did not choose");
-        assert_eq!(app.mode().opening().expect("still open").at(), 2, "the box's cursor did not move");
+        assert_eq!(
+            app.mode().opening().expect("still open").at(),
+            2,
+            "the box's cursor did not move"
+        );
         assert!(app.mode().covers_the_panes(), "choosing closed the box");
 
         // Clamped rather than trusted: the geometry works the entry out, and the
         // list can be relisted underneath it by the next keystroke.
         assert!(app.point_in_opening(99));
         let field = app.mode().opening().expect("still open");
-        assert_eq!(field.at(), field.matches().len() - 1, "a click past the end went past the end");
+        assert_eq!(
+            field.at(),
+            field.matches().len() - 1,
+            "a click past the end went past the end"
+        );
 
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -5024,25 +5673,45 @@ mod tests {
         app.act(Action::ScrollTo(Pane::Tracks, 3));
 
         assert_eq!(app.tracks.offset(), 3, "the window did not move");
-        assert!(app.tracks.cursor() >= 3, "the cursor was left off the top of the screen");
-        assert!(app.tracks.cursor() < 3 + 2, "the cursor was left off the bottom");
+        assert!(
+            app.tracks.cursor() >= 3,
+            "the cursor was left off the top of the screen"
+        );
+        assert!(
+            app.tracks.cursor() < 3 + 2,
+            "the cursor was left off the bottom"
+        );
 
         // Dragged back to where the cursor already is: it stays put, because it
         // is still on screen. A cursor that follows the window everywhere is a
         // cursor you lose your place with.
         let resting = app.tracks.cursor();
         app.act(Action::ScrollTo(Pane::Tracks, resting.saturating_sub(1)));
-        assert_eq!(app.tracks.cursor(), resting, "the cursor moved when it did not have to");
+        assert_eq!(
+            app.tracks.cursor(),
+            resting,
+            "the cursor moved when it did not have to"
+        );
 
         // Past the end: the list stops with its last row at the bottom rather
         // than scrolling into blank space.
         app.act(Action::ScrollTo(Pane::Tracks, 99));
-        assert_eq!(app.tracks.offset(), app.rows().len() - 2, "it scrolled past the end");
+        assert_eq!(
+            app.tracks.offset(),
+            app.rows().len() - 2,
+            "it scrolled past the end"
+        );
 
         // And a drag that would change nothing is refused, so a gesture that
         // moves the pointer inside one cell does not report a scroll of zero.
-        assert_eq!(app.effect_of(Action::ScrollTo(Pane::Tracks, 99)), Effect::Nothing);
-        assert_eq!(app.effect_of(Action::ScrollTo(Pane::Tracks, 0)), Effect::Local);
+        assert_eq!(
+            app.effect_of(Action::ScrollTo(Pane::Tracks, 99)),
+            Effect::Nothing
+        );
+        assert_eq!(
+            app.effect_of(Action::ScrollTo(Pane::Tracks, 0)),
+            Effect::Local
+        );
     }
 
     #[test]
@@ -5071,11 +5740,17 @@ mod tests {
 
         let offset = app.tracks.offset();
         let cursor = app.tracks.cursor();
-        assert!(tags_captions_stuck(&app.rows(), offset), "the fixture does not stick the captions");
+        assert!(
+            tags_captions_stuck(&app.rows(), offset),
+            "the fixture does not stick the captions"
+        );
 
         // What a click on the tick in the header produces, from `mouse::actions`.
         let effect = app.effect_of(Action::ToggleAllTags);
-        assert!(matches!(effect, Effect::Ask(Request::SetCopyMany { .. })), "the tick did nothing: {effect:?}");
+        assert!(
+            matches!(effect, Effect::Ask(Request::SetCopyMany { .. })),
+            "the tick did nothing: {effect:?}"
+        );
 
         assert_eq!(app.tracks.offset(), offset, "asking moved the list");
         assert_eq!(app.tracks.cursor(), cursor, "asking moved the cursor");
@@ -5134,13 +5809,22 @@ mod tests {
         }
 
         let mut app = with(true, false);
-        assert_eq!(press(&mut app, KeyCode::Char('u'), KeyModifiers::NONE), Some(Request::Undo));
+        assert_eq!(
+            press(&mut app, KeyCode::Char('u'), KeyModifiers::NONE),
+            Some(Request::Undo)
+        );
 
         // And neither fires when the core says there is nothing to do, so the
         // key is not merely quiet -- it is unavailable, which is what dims it.
         let mut app = with(false, false);
-        assert_eq!(press(&mut app, KeyCode::Char('u'), KeyModifiers::NONE), None);
-        assert_eq!(press(&mut app, KeyCode::Char('U'), KeyModifiers::SHIFT), None);
+        assert_eq!(
+            press(&mut app, KeyCode::Char('u'), KeyModifiers::NONE),
+            None
+        );
+        assert_eq!(
+            press(&mut app, KeyCode::Char('U'), KeyModifiers::SHIFT),
+            None
+        );
     }
 
     #[test]
@@ -5153,8 +5837,14 @@ mod tests {
         // bound to one has to stop advertising itself. Wrong is worse than
         // missing: a bar that offers "i" at the moment "i" types an i teaches
         // that the key is broken.
-        assert!(keys::shadowed_by_typing(&keymap, "q"), "q is a letter there");
-        assert!(keys::shadowed_by_typing(&keymap, "x"), "and so is the row editor");
+        assert!(
+            keys::shadowed_by_typing(&keymap, "q"),
+            "q is a letter there"
+        );
+        assert!(
+            keys::shadowed_by_typing(&keymap, "x"),
+            "and so is the row editor"
+        );
         assert!(keys::shadowed_by_typing(&keymap, "u"), "and undo");
 
         // These are not: no letter is involved, or it is a capital.
@@ -5164,19 +5854,31 @@ mod tests {
         // recorded beside the binding -- one entry for one idea, answering for the
         // key that always works.
         assert!(!keys::shadowed_by_typing(&keymap, "tab, f/t/p"));
-        assert!(!keys::shadowed_by_typing(&keymap, "< >"), "reordering must survive a field");
-        assert!(!keys::shadowed_by_typing(&keymap, "U"), "and so must the capital ones");
+        assert!(
+            !keys::shadowed_by_typing(&keymap, "< >"),
+            "reordering must survive a field"
+        );
+        assert!(
+            !keys::shadowed_by_typing(&keymap, "U"),
+            "and so must the capital ones"
+        );
         // A modifier takes the key back out of the text, which is the entire
         // reason these two are bound with one. Reading the character off the
         // binding and ignoring the modifiers dimmed both of them on the one cell
         // where they are the way out.
-        assert!(!keys::shadowed_by_typing(&keymap, "ctrl+u"), "ctrl+u is not a u");
+        assert!(
+            !keys::shadowed_by_typing(&keymap, "ctrl+u"),
+            "ctrl+u is not a u"
+        );
 
         // And there is always a way out, because "I cannot get out" is the one
         // thing a terminal program must never be.
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         assert_eq!(
-            keys::action_for(&keymap, KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)),
+            keys::action_for(
+                &keymap,
+                KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)
+            ),
             Some(Action::Quit),
             "ctrl+q quits even where q is a letter"
         );
@@ -5197,17 +5899,34 @@ mod tests {
             App::new(serde_json::from_str(&json).expect("a state"))
         };
 
-        assert_eq!(with("", true, false).effect_of(Action::Mux), Effect::Nothing, "nowhere to put it");
-        assert_eq!(with("/x/out.mkv", false, false).effect_of(Action::Mux), Effect::Nothing, "nothing to put there");
-        assert_eq!(with("/x/out.mkv", true, false).effect_of(Action::Mux), Effect::Ask(Request::Mux));
+        assert_eq!(
+            with("", true, false).effect_of(Action::Mux),
+            Effect::Nothing,
+            "nowhere to put it"
+        );
+        assert_eq!(
+            with("/x/out.mkv", false, false).effect_of(Action::Mux),
+            Effect::Nothing,
+            "nothing to put there"
+        );
+        assert_eq!(
+            with("/x/out.mkv", true, false).effect_of(Action::Mux),
+            Effect::Ask(Request::Mux)
+        );
 
         // While one runs, the same key stops it: it is the only thing that key
         // could mean then, and a second mux is what the core refuses anyway.
-        assert_eq!(with("/x/out.mkv", true, true).effect_of(Action::Mux), Effect::Ask(Request::Abort));
+        assert_eq!(
+            with("/x/out.mkv", true, true).effect_of(Action::Mux),
+            Effect::Ask(Request::Abort)
+        );
 
         // Even with nothing to mux -- what is running is running regardless of
         // what the configuration says now.
-        assert_eq!(with("", false, true).effect_of(Action::Mux), Effect::Ask(Request::Abort));
+        assert_eq!(
+            with("", false, true).effect_of(Action::Mux),
+            Effect::Ask(Request::Abort)
+        );
     }
 
     #[test]
@@ -5225,19 +5944,34 @@ mod tests {
         };
 
         // Nothing there: straight to it.
-        assert_eq!(with(false).effect_of(Action::Mux), Effect::Ask(Request::Mux));
+        assert_eq!(
+            with(false).effect_of(Action::Mux),
+            Effect::Ask(Request::Mux)
+        );
 
         // Something there: a question, and no request until it is answered.
         let mut app = with(true);
         assert_eq!(app.effect_of(Action::Mux), Effect::Local);
         assert!(app.act(Action::Mux).is_none(), "asking must not also do it");
 
-        let question = app.mode().confirming().expect("a question").question().to_owned();
-        assert!(question.contains("out.mkv"), "it should name the file: {question:?}");
+        let question = app
+            .mode()
+            .confirming()
+            .expect("a question")
+            .question()
+            .to_owned();
+        assert!(
+            question.contains("out.mkv"),
+            "it should name the file: {question:?}"
+        );
 
         // No is no, and asks for nothing.
         assert!(app.answer(false).is_none());
-        assert_eq!(app.mode(), &Mode::Browsing, "and the question is gone either way");
+        assert_eq!(
+            app.mode(),
+            &Mode::Browsing,
+            "and the question is gone either way"
+        );
 
         // Yes is the request that was being confirmed -- carried by the
         // question rather than worked out again afterwards.
@@ -5271,7 +6005,14 @@ mod tests {
         assert_eq!(app.mode(), &Mode::Browsing, "nothing has it to begin with");
 
         // A language field, then a prompt: the field is gone, not hidden.
-        app.type_into_cell("en".to_owned(), vec![Language { tag: "en".to_owned(), name: "English".to_owned(), common: true }]);
+        app.type_into_cell(
+            "en".to_owned(),
+            vec![Language {
+                tag: "en".to_owned(),
+                name: "English".to_owned(),
+                common: true,
+            }],
+        );
         assert!(app.typing().is_some());
 
         app.act(Action::EditDestination);
@@ -5280,10 +6021,24 @@ mod tests {
 
         // And the other way, including between the two kinds of prompt.
         app.act(Action::Edit);
-        assert_eq!(app.prompt().map(Prompt::what), Some(Editing::Name), "one prompt replaces the other");
+        assert_eq!(
+            app.prompt().map(Prompt::what),
+            Some(Editing::Name),
+            "one prompt replaces the other"
+        );
 
-        app.type_into_cell("en".to_owned(), vec![Language { tag: "en".to_owned(), name: "English".to_owned(), common: true }]);
-        assert!(app.prompt().is_none(), "opening the field closes the prompt");
+        app.type_into_cell(
+            "en".to_owned(),
+            vec![Language {
+                tag: "en".to_owned(),
+                name: "English".to_owned(),
+                common: true,
+            }],
+        );
+        assert!(
+            app.prompt().is_none(),
+            "opening the field closes the prompt"
+        );
 
         // Leaving one leaves nothing open.
         app.stop_typing();
@@ -5308,7 +6063,10 @@ mod tests {
         // Always offered: there is always an output, and it is the one thing you
         // check before pressing the key that writes a file.
         assert!(app.is_available(Action::EditDestination));
-        assert!(app.act(Action::EditDestination).is_none(), "opening it asks the core for nothing");
+        assert!(
+            app.act(Action::EditDestination).is_none(),
+            "opening it asks the core for nothing"
+        );
 
         let prompt = app.prompt().expect("a prompt");
         assert_eq!(prompt.what(), Editing::Destination);
@@ -5323,13 +6081,19 @@ mod tests {
         let Some(Request::SetGlobal { key, value }) = app.commit_prompt() else {
             panic!("committing should set a global")
         };
-        assert_eq!((key.as_str(), value.as_str()), ("destination", "/archive/media/out.mkv"));
+        assert_eq!(
+            (key.as_str(), value.as_str()),
+            ("destination", "/archive/media/out.mkv")
+        );
 
         // An empty destination is not a destination, and is refused here rather
         // than making the core have an opinion about a blank field.
         app.act(Action::EditDestination);
         app.prompt_mut().expect("a prompt").clear();
-        assert!(app.commit_prompt().is_none(), "an emptied output asks nothing");
+        assert!(
+            app.commit_prompt().is_none(),
+            "an emptied output asks nothing"
+        );
 
         // Unchanged asks nothing either.
         app.act(Action::EditDestination);
@@ -5350,13 +6114,22 @@ mod tests {
             .expect("a state"),
         );
         app.set_viewport(10, 10, 10, 10);
-        app.set_editable_columns(vec![crate::layout::Column::Copy, crate::layout::Column::Name]);
+        app.set_editable_columns(vec![
+            crate::layout::Column::Copy,
+            crate::layout::Column::Name,
+        ]);
 
         // Onto the name cell, then open it.
         app.act(Action::CrossPane(Side::Right));
-        assert_eq!(app.cell().map(Cell::column), Some(crate::layout::Column::Name));
+        assert_eq!(
+            app.cell().map(Cell::column),
+            Some(crate::layout::Column::Name)
+        );
 
-        assert!(app.act(Action::Edit).is_none(), "opening a prompt asks the core for nothing");
+        assert!(
+            app.act(Action::Edit).is_none(),
+            "opening a prompt asks the core for nothing"
+        );
 
         // It opens with what is there: renaming is usually amending, and a blank
         // box turns changing a word into retyping the lot.
@@ -5373,22 +6146,35 @@ mod tests {
         field.insert(' ');
         assert_eq!(field.value(), "4.0 Surround");
 
-        let Some(Request::SetTrack { tracks, property, value }) = app.commit_prompt() else {
+        let Some(Request::SetTrack {
+            tracks,
+            property,
+            value,
+        }) = app.commit_prompt()
+        else {
             panic!("committing should ask the core to set a name")
         };
-        assert_eq!((tracks.as_slice(), property.as_str(), value.as_str()), (["t0".to_owned()].as_slice(), "name", Some("4.0 Surround")));
+        assert_eq!(
+            (tracks.as_slice(), property.as_str(), value.as_str()),
+            (["t0".to_owned()].as_slice(), "name", Some("4.0 Surround"))
+        );
         assert!(app.prompt().is_none(), "and it closes");
 
         // Emptying it is one keystroke, and empty is a legitimate value: a
         // release name in that column is noise more often than information.
         app.act(Action::Edit);
         app.prompt_mut().expect("a prompt").clear();
-        let Some(Request::SetTrack { value, .. }) = app.commit_prompt() else { panic!("clearing is an edit") };
+        let Some(Request::SetTrack { value, .. }) = app.commit_prompt() else {
+            panic!("clearing is an edit")
+        };
         assert_eq!(value.as_str(), Some(""));
 
         // Committing what was already there is not.
         app.act(Action::Edit);
-        assert!(app.commit_prompt().is_none(), "an unchanged name asks nothing");
+        assert!(
+            app.commit_prompt().is_none(),
+            "an unchanged name asks nothing"
+        );
 
         // Trimmed at the ends: a leading or trailing space is a typo every time,
         // it is invisible in the cell it came from, and nothing downstream trims
@@ -5409,15 +6195,23 @@ mod tests {
             field.insert(character);
         }
 
-        let Some(Request::SetTrack { value, .. }) = app.commit_prompt() else { panic!("an edit") };
-        assert_eq!(value.as_str(), Some("Two  words"), "ends trimmed, the middle left alone");
+        let Some(Request::SetTrack { value, .. }) = app.commit_prompt() else {
+            panic!("an edit")
+        };
+        assert_eq!(
+            value.as_str(),
+            Some("Two  words"),
+            "ends trimmed, the middle left alone"
+        );
 
         // And a name of nothing but spaces is a name of nothing.
         app.act(Action::Edit);
         let field = app.prompt_mut().expect("a prompt");
         field.clear();
         field.insert(' ');
-        let Some(Request::SetTrack { value, .. }) = app.commit_prompt() else { panic!("clearing is an edit") };
+        let Some(Request::SetTrack { value, .. }) = app.commit_prompt() else {
+            panic!("clearing is an edit")
+        };
         assert_eq!(value.as_str(), Some(""));
 
         // And cancelling changes nothing at all.
@@ -5434,10 +6228,18 @@ mod tests {
         prompt.insert('\u{301}');
 
         assert_eq!(prompt.value(), "e\u{301}");
-        assert_eq!(prompt.caret(), 1, "the accent joins the character before it");
+        assert_eq!(
+            prompt.caret(),
+            1,
+            "the accent joins the character before it"
+        );
 
         prompt.backspace();
-        assert_eq!(prompt.value(), "", "backspace removes the visible character whole");
+        assert_eq!(
+            prompt.value(),
+            "",
+            "backspace removes the visible character whole"
+        );
         assert_eq!(prompt.caret(), 0);
     }
 
@@ -5454,12 +6256,25 @@ mod tests {
         );
 
         app.set_viewport(10, 10, 10, 10);
-        app.set_editable_columns(vec![crate::layout::Column::Copy, crate::layout::Column::Language]);
+        app.set_editable_columns(vec![
+            crate::layout::Column::Copy,
+            crate::layout::Column::Language,
+        ]);
         app.act(Action::CrossPane(Side::Right));
-        assert!(app.cell_takes_text(), "the fixture is not on a language cell");
+        assert!(
+            app.cell_takes_text(),
+            "the fixture is not on a language cell"
+        );
 
-        let german = vec![crate::model::Language { tag: "de".to_owned(), name: "German".to_owned(), common: false }];
-        assert!(app.type_into_cell("de".to_owned(), german), "the field did not open");
+        let german = vec![crate::model::Language {
+            tag: "de".to_owned(),
+            name: "German".to_owned(),
+            common: false,
+        }];
+        assert!(
+            app.type_into_cell("de".to_owned(), german),
+            "the field did not open"
+        );
 
         app
     }
@@ -5503,7 +6318,11 @@ mod tests {
         // The rows a request must name, whichever surface produced it.
         let names_the_first = |request: &Option<Request>, surface: &str| match request {
             Some(Request::SetTrack { tracks, .. }) | Some(Request::SetCopyMany { tracks, .. }) => {
-                assert_eq!(tracks.as_slice(), ["t0".to_owned()], "{surface} stored on the row the cursor ended on");
+                assert_eq!(
+                    tracks.as_slice(),
+                    ["t0".to_owned()],
+                    "{surface} stored on the row the cursor ended on"
+                );
             }
             other => panic!("{surface} produced nothing to check: {other:?}"),
         };
@@ -5518,7 +6337,11 @@ mod tests {
         }
 
         app.act(Action::Point(Pane::Tracks, Some(1)));
-        assert_eq!(app.tracks.cursor(), 1, "the click did not move the cursor, so this proves nothing");
+        assert_eq!(
+            app.tracks.cursor(),
+            1,
+            "the click did not move the cursor, so this proves nothing"
+        );
 
         names_the_first(&app.commit_prompt(), "the name prompt");
 
@@ -5532,17 +6355,26 @@ mod tests {
         app.act(Action::Point(Pane::Tracks, Some(1)));
 
         names_the_first(&app.settle_the_surface(), "the name prompt, settled");
-        assert!(app.prompt().is_none(), "the prompt stayed open over a row it is not about");
+        assert!(
+            app.prompt().is_none(),
+            "the prompt stayed open over a row it is not about"
+        );
 
         // The language overlay, which had this bug and was fixed. Here so the
         // fix cannot be undone quietly, and so the two live in one place.
         let mut app = with(crate::layout::Column::Language);
-        assert!(app.cell_takes_text(), "the fixture is not on a language cell");
-        app.type_into_cell("de".to_owned(), vec![crate::model::Language {
-            tag: "de".to_owned(),
-            name: "German".to_owned(),
-            common: false,
-        }]);
+        assert!(
+            app.cell_takes_text(),
+            "the fixture is not on a language cell"
+        );
+        app.type_into_cell(
+            "de".to_owned(),
+            vec![crate::model::Language {
+                tag: "de".to_owned(),
+                name: "German".to_owned(),
+                common: false,
+            }],
+        );
 
         app.act(Action::Point(Pane::Tracks, Some(1)));
         names_the_first(&app.settle_the_surface(), "the language overlay");
@@ -5566,14 +6398,20 @@ mod tests {
             common: true,
             lossless: false,
         }]));
-        app.open_encode(Source { channels: Some(6), bitrate_bps: Some(448_000) });
+        app.open_encode(Source {
+            channels: Some(6),
+            bitrate_bps: Some(448_000),
+        });
         assert!(app.encoding().is_some(), "the encode box did not open");
 
         app.act(Action::Point(Pane::Tracks, Some(1)));
 
         match app.commit_encode() {
             Some(Request::Encode { track, .. }) => {
-                assert_eq!(track, "t0", "the encode box ran on the row the cursor ended on");
+                assert_eq!(
+                    track, "t0",
+                    "the encode box ran on the row the cursor ended on"
+                );
             }
             other => panic!("the encode box produced nothing to check: {other:?}"),
         }
@@ -5586,12 +6424,22 @@ mod tests {
         // it was not about, and committing asked what was selected *then*: choose
         // German on the first track, click the third, and German went to the third.
         let mut app = choosing_german();
-        assert_eq!(app.tracks.cursor(), 0, "the fixture should start on the first track");
+        assert_eq!(
+            app.tracks.cursor(),
+            0,
+            "the fixture should start on the first track"
+        );
 
         app.act(Action::Point(Pane::Tracks, Some(1)));
-        assert_eq!(app.tracks.cursor(), 1, "the click did not move the cursor, so this tests nothing");
+        assert_eq!(
+            app.tracks.cursor(),
+            1,
+            "the click did not move the cursor, so this tests nothing"
+        );
 
-        let stored = app.settle_the_surface().expect("leaving the cell should store the choice");
+        let stored = app
+            .settle_the_surface()
+            .expect("leaving the cell should store the choice");
 
         assert_eq!(
             stored,
@@ -5602,7 +6450,10 @@ mod tests {
             },
             "the language went to the row the cursor ended on, not the one it was chosen for"
         );
-        assert!(app.typing().is_none(), "the list is still open over a row it is not about");
+        assert!(
+            app.typing().is_none(),
+            "the list is still open over a row it is not about"
+        );
     }
 
     #[test]
@@ -5614,12 +6465,21 @@ mod tests {
         let mut app = choosing_german();
 
         app.act(Action::Point(Pane::Files, Some(0)));
-        assert!(!app.cell_takes_text(), "the fixture is still on a language cell, so this tests nothing");
+        assert!(
+            !app.cell_takes_text(),
+            "the fixture is still on a language cell, so this tests nothing"
+        );
 
         let stored = app.settle_the_surface();
 
-        assert!(matches!(stored, Some(Request::SetTrack { .. })), "the choice was dropped: {stored:?}");
-        assert!(app.typing().is_none(), "the list survived with no key able to reach it");
+        assert!(
+            matches!(stored, Some(Request::SetTrack { .. })),
+            "the choice was dropped: {stored:?}"
+        );
+        assert!(
+            app.typing().is_none(),
+            "the list survived with no key able to reach it"
+        );
     }
 
     #[test]
@@ -5631,7 +6491,10 @@ mod tests {
 
         app.step_match(true);
         assert_eq!(app.settle_the_surface(), None, "reading the list ended it");
-        assert!(app.typing().is_some(), "the field closed while it was being used");
+        assert!(
+            app.typing().is_some(),
+            "the field closed while it was being used"
+        );
 
         // And an ordinary redraw with nothing happening at all.
         assert_eq!(app.settle_the_surface(), None);
@@ -5672,7 +6535,10 @@ mod tests {
             Some(Action::Reorder(Direction::Up)),
             "the reorder key is not bound where this claims"
         );
-        assert!(!crate::keys::shadowed_by_typing(&keymap, "< >"), "reordering was shadowed by the language cell");
+        assert!(
+            !crate::keys::shadowed_by_typing(&keymap, "< >"),
+            "reordering was shadowed by the language cell"
+        );
     }
 
     #[test]
@@ -5699,7 +6565,10 @@ mod tests {
                 Some(Action::ToggleAllTags),
                 "{key:?} does not reach the keep-or-drop-all tick"
             );
-            assert!(app.is_available(key), "{key:?} is dark on the row it works on");
+            assert!(
+                app.is_available(key),
+                "{key:?} is dark on the row it works on"
+            );
         }
 
         // ctrl+u too, but only while there is something to get rid of -- which is the
@@ -5717,7 +6586,11 @@ mod tests {
             track.copy = false;
         }
 
-        assert_eq!(app.delegation_of(Action::ClearCell), None, "ctrl+u would have ticked them all back on");
+        assert_eq!(
+            app.delegation_of(Action::ClearCell),
+            None,
+            "ctrl+u would have ticked them all back on"
+        );
         assert_eq!(
             app.delegation_of(Action::ToggleCopy),
             Some(Action::ToggleAllTags),
@@ -5727,8 +6600,16 @@ mod tests {
         // And none of them delegates anywhere else, or every enter in the table would
         // be toggling every tags row.
         app.tracks.move_to(0, 9, 9);
-        assert_eq!(app.delegation_of(Action::Edit), None, "enter delegates away from the captions row");
-        assert_eq!(app.delegation_of(Action::ClearCell), None, "ctrl+u delegates away from the captions row");
+        assert_eq!(
+            app.delegation_of(Action::Edit),
+            None,
+            "enter delegates away from the captions row"
+        );
+        assert_eq!(
+            app.delegation_of(Action::ClearCell),
+            None,
+            "ctrl+u delegates away from the captions row"
+        );
     }
 
     #[test]
@@ -5744,17 +6625,37 @@ mod tests {
         for key in ['U', 'K', 'J', 'Q', 'M', 'X'] {
             let mut app = choosing_german();
 
-            assert_eq!(Intent::of(pressed(key), true), Intent::Unrelated, "{key} was read as being about the cell");
-            assert_eq!(app.follow(Intent::of(pressed(key), true)), Next::PassedOn(None), "{key} stored a language");
-            assert!(app.typing().is_none(), "{key} left the list open over a row it is not about");
+            assert_eq!(
+                Intent::of(pressed(key), true),
+                Intent::Unrelated,
+                "{key} was read as being about the cell"
+            );
+            assert_eq!(
+                app.follow(Intent::of(pressed(key), true)),
+                Next::PassedOn(None),
+                "{key} stored a language"
+            );
+            assert!(
+                app.typing().is_none(),
+                "{key} left the list open over a row it is not about"
+            );
         }
 
         // And the keys that are not letters at all.
-        for code in [KeyCode::Delete, KeyCode::Insert, KeyCode::F(2), KeyCode::Null] {
+        for code in [
+            KeyCode::Delete,
+            KeyCode::Insert,
+            KeyCode::F(2),
+            KeyCode::Null,
+        ] {
             let mut app = choosing_german();
             let key = KeyEvent::new(code, KeyModifiers::NONE);
 
-            assert_eq!(app.follow(Intent::of(key, true)), Next::PassedOn(None), "{code:?} stored a language");
+            assert_eq!(
+                app.follow(Intent::of(key, true)),
+                Next::PassedOn(None),
+                "{code:?} stored a language"
+            );
         }
     }
 
@@ -5764,7 +6665,16 @@ mod tests {
         // leaving really does store, which is what makes "down, fi, right, ja" a
         // sentence rather than four keystrokes and two confirmations. Both answers
         // have to come from the same place or they drift, which is what happened.
-        for code in [KeyCode::Left, KeyCode::Right, KeyCode::Home, KeyCode::End, KeyCode::PageUp, KeyCode::PageDown, KeyCode::Tab, KeyCode::BackTab] {
+        for code in [
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Home,
+            KeyCode::End,
+            KeyCode::PageUp,
+            KeyCode::PageDown,
+            KeyCode::Tab,
+            KeyCode::BackTab,
+        ] {
             let mut app = choosing_german();
             let key = KeyEvent::new(code, KeyModifiers::NONE);
 
@@ -5774,7 +6684,10 @@ mod tests {
                 matches!(stored, Next::PassedOn(Some(Request::SetTrack { .. }))),
                 "{code:?} did not store the choice on the way out: {stored:?}"
             );
-            assert!(app.typing().is_none(), "{code:?} left the field open behind it");
+            assert!(
+                app.typing().is_none(),
+                "{code:?} left the field open behind it"
+            );
         }
     }
 
@@ -5786,8 +6699,15 @@ mod tests {
         let mut app = choosing_german();
         let key = KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT);
 
-        assert_eq!(app.follow(Intent::of(key, true)), Next::PassedOn(None), "reordering stored a language");
-        assert!(app.typing().is_none(), "the list is still open over a moved row");
+        assert_eq!(
+            app.follow(Intent::of(key, true)),
+            Next::PassedOn(None),
+            "reordering stored a language"
+        );
+        assert!(
+            app.typing().is_none(),
+            "the list is still open over a moved row"
+        );
     }
 
     #[test]
@@ -5796,16 +6716,30 @@ mod tests {
         // and that is the only thing `open` changes. Esc closes a field; with none
         // open it is the keymap's. Down walks the list; with none open it walks the
         // table.
-        assert_eq!(Intent::of(pressed('d'), false), Intent::Narrow('d'), "a letter opens the field on itself");
+        assert_eq!(
+            Intent::of(pressed('d'), false),
+            Intent::Narrow('d'),
+            "a letter opens the field on itself"
+        );
         assert_eq!(
             Intent::of(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), false),
             Intent::Open,
             "enter opens it on the whole list"
         );
 
-        for code in [KeyCode::Esc, KeyCode::Down, KeyCode::Up, KeyCode::Backspace, KeyCode::Left] {
+        for code in [
+            KeyCode::Esc,
+            KeyCode::Down,
+            KeyCode::Up,
+            KeyCode::Backspace,
+            KeyCode::Left,
+        ] {
             let key = KeyEvent::new(code, KeyModifiers::NONE);
-            assert_eq!(Intent::of(key, false), Intent::Unrelated, "{code:?} belongs to the keymap when no field is open");
+            assert_eq!(
+                Intent::of(key, false),
+                Intent::Unrelated,
+                "{code:?} belongs to the keymap when no field is open"
+            );
         }
 
         // ctrl+u empties the field while one is open, and clears the cell to `und`
@@ -5832,10 +6766,16 @@ mod tests {
         );
 
         app.act(Action::Mux);
-        assert!(app.mode().confirming().is_some(), "the fixture has no question up");
+        assert!(
+            app.mode().confirming().is_some(),
+            "the fixture has no question up"
+        );
 
         app.stop_typing();
-        assert!(app.mode().confirming().is_some(), "a stray key dismissed the question about overwriting a file");
+        assert!(
+            app.mode().confirming().is_some(),
+            "a stray key dismissed the question about overwriting a file"
+        );
     }
 
     #[test]
@@ -5843,19 +6783,39 @@ mod tests {
         // Rather than sitting there matching everything, so the next keystroke is a
         // command again. The rule is here rather than in the handler because the
         // handler cannot be tested.
-        let german = || vec![crate::model::Language { tag: "de".to_owned(), name: "German".to_owned(), common: false }];
+        let german = || {
+            vec![crate::model::Language {
+                tag: "de".to_owned(),
+                name: "German".to_owned(),
+                common: false,
+            }]
+        };
 
         let mut app = choosing_german();
         app.type_into_cell("d".to_owned(), german());
 
-        assert_eq!(app.follow(Intent::Widen), Next::Spent(None), "emptying the field is not an edit");
-        assert!(app.typing().is_none(), "an empty field stayed open, matching every language there is");
+        assert_eq!(
+            app.follow(Intent::Widen),
+            Next::Spent(None),
+            "emptying the field is not an edit"
+        );
+        assert!(
+            app.typing().is_none(),
+            "an empty field stayed open, matching every language there is"
+        );
 
         let mut app = choosing_german();
         app.type_into_cell("deu".to_owned(), german());
 
-        assert_eq!(app.follow(Intent::Widen), Next::Ask("de".to_owned()), "one character back, and ask again");
-        assert!(app.typing().is_some(), "the field closed with something still in it");
+        assert_eq!(
+            app.follow(Intent::Widen),
+            Next::Ask("de".to_owned()),
+            "one character back, and ask again"
+        );
+        assert!(
+            app.typing().is_some(),
+            "the field closed with something still in it"
+        );
     }
 
     #[test]
@@ -5870,38 +6830,75 @@ mod tests {
             .expect("a state"),
         );
         app.set_viewport(10, 10, 10, 10);
-        app.set_editable_columns(vec![crate::layout::Column::Copy, crate::layout::Column::Language]);
+        app.set_editable_columns(vec![
+            crate::layout::Column::Copy,
+            crate::layout::Column::Language,
+        ]);
         app.act(Action::CrossPane(Side::Right));
 
         assert!(app.cell_takes_text(), "the language cell takes letters");
 
-        let german = || vec![Language { tag: "de".to_owned(), name: "German".to_owned(), common: false }];
+        let german = || {
+            vec![Language {
+                tag: "de".to_owned(),
+                name: "German".to_owned(),
+                common: false,
+            }]
+        };
 
         // What is typed need not be a tag: "german" matches by name, and what is
         // stored is the tag of the entry chosen.
         assert!(app.type_into_cell("german".to_owned(), german()));
         assert_eq!(app.typing().map(|f| f.query()), Some("german"));
 
-        let Some(Request::SetTrack { tracks, property, value }) = app.commit_typing() else {
+        let Some(Request::SetTrack {
+            tracks,
+            property,
+            value,
+        }) = app.commit_typing()
+        else {
             panic!("committing should ask the core to set a language")
         };
-        assert_eq!((tracks.as_slice(), property.as_str(), value.as_str()), (["t0".to_owned()].as_slice(), "language", Some("de")));
+        assert_eq!(
+            (tracks.as_slice(), property.as_str(), value.as_str()),
+            (["t0".to_owned()].as_slice(), "language", Some("de"))
+        );
         assert!(app.typing().is_none(), "and the field closes");
 
         // A keystroke that matches nothing is refused, and the field keeps what
         // it had. That is the whole of "you cannot type foo".
         assert!(app.type_into_cell("g".to_owned(), german()));
-        assert!(!app.type_into_cell("gxq".to_owned(), Vec::new()), "nothing is named that");
-        assert_eq!(app.typing().map(|f| f.query()), Some("g"), "so the field is unchanged");
+        assert!(
+            !app.type_into_cell("gxq".to_owned(), Vec::new()),
+            "nothing is named that"
+        );
+        assert_eq!(
+            app.typing().map(|f| f.query()),
+            Some("g"),
+            "so the field is unchanged"
+        );
 
         // Setting what is already set is not an edit.
         app.stop_typing();
-        assert!(app.type_into_cell("en".to_owned(), vec![Language { tag: "en".to_owned(), name: "English".to_owned(), common: true }]));
-        assert!(app.commit_typing().is_none(), "the track is already English");
+        assert!(app.type_into_cell(
+            "en".to_owned(),
+            vec![Language {
+                tag: "en".to_owned(),
+                name: "English".to_owned(),
+                common: true
+            }]
+        ));
+        assert!(
+            app.commit_typing().is_none(),
+            "the track is already English"
+        );
 
         // And the cell only takes text where a language can go.
         app.set_editable_columns(vec![crate::layout::Column::Copy]);
-        assert!(!app.cell_takes_text(), "the copy cell is a toggle, not a field");
+        assert!(
+            !app.cell_takes_text(),
+            "the copy cell is a toggle, not a field"
+        );
     }
 
     #[test]
@@ -5920,10 +6917,20 @@ mod tests {
         assert_eq!(with(false, false).effect_of(Action::Undo), Effect::Nothing);
         assert_eq!(with(false, false).effect_of(Action::Redo), Effect::Nothing);
 
-        assert_eq!(with(true, false).effect_of(Action::Undo), Effect::Ask(Request::Undo));
-        assert_eq!(with(true, false).effect_of(Action::Redo), Effect::Nothing, "one does not imply the other");
+        assert_eq!(
+            with(true, false).effect_of(Action::Undo),
+            Effect::Ask(Request::Undo)
+        );
+        assert_eq!(
+            with(true, false).effect_of(Action::Redo),
+            Effect::Nothing,
+            "one does not imply the other"
+        );
 
-        assert_eq!(with(false, true).effect_of(Action::Redo), Effect::Ask(Request::Redo));
+        assert_eq!(
+            with(false, true).effect_of(Action::Redo),
+            Effect::Ask(Request::Redo)
+        );
 
         // And the hint follows, since availability is derived from the effect
         // rather than computed beside it.
@@ -5955,21 +6962,37 @@ mod tests {
         // On the audio track: every column the layout offers.
         app.set_editable_columns(all.clone());
         app.act(Action::CrossPane(Side::Right));
-        assert_eq!(app.cell().map(Cell::column), Some(Default), "the audio row steps across its cells");
+        assert_eq!(
+            app.cell().map(Cell::column),
+            Some(Default),
+            "the audio row steps across its cells"
+        );
         // Down onto the chapters row: only the copy cell survives.
         app.act(Action::MoveCursor(Direction::Down));
         app.set_editable_columns(all.clone());
-        assert_eq!(app.cell().map(Cell::column), Some(Copy), "the chapters row holds the cursor to its one bit");
+        assert_eq!(
+            app.cell().map(Cell::column),
+            Some(Copy),
+            "the chapters row holds the cursor to its one bit"
+        );
         // And with one cell there is nowhere to step, so the arrow does what it
         // does at the end of any row: leaves the table.
         app.act(Action::CrossPane(Side::Right));
-        assert_eq!(app.focus(), Focus::Properties, "one cell means the arrow crosses instead of stepping");
+        assert_eq!(
+            app.focus(),
+            Focus::Properties,
+            "one cell means the arrow crosses instead of stepping"
+        );
         app.act(Action::CrossPane(Side::Left));
 
         // Back up, and the column you were on is returned rather than forgotten.
         app.act(Action::MoveCursor(Direction::Up));
         app.set_editable_columns(all);
-        assert_eq!(app.cell().map(Cell::column), Some(Default), "the column comes back with the row that can hold it");
+        assert_eq!(
+            app.cell().map(Cell::column),
+            Some(Default),
+            "the column comes back with the row that can hold it"
+        );
     }
 
     /// Two files, each with one appended child. Enough shape for the band rule:
@@ -6000,11 +7023,20 @@ mod tests {
         let mut app = two_parents_with_children();
 
         // The first top-level file: nothing above it in its own band.
-        assert!(!app.is_available(Action::Reorder(Direction::Up)), "moved above the top of its band");
+        assert!(
+            !app.is_available(Action::Reorder(Direction::Up)),
+            "moved above the top of its band"
+        );
         // Down swaps it with the other top-level file -- its child travels with it,
         // which is the core's business rather than ours.
         let request = app.act(Action::Reorder(Direction::Down));
-        assert_eq!(request, Some(Request::MoveFiles { files: vec!["f0".to_owned()], up: false }));
+        assert_eq!(
+            request,
+            Some(Request::MoveFiles {
+                files: vec!["f0".to_owned()],
+                up: false
+            })
+        );
 
         // The appended file under it: alone in its band, so neither direction is
         // offered even though there are rows above and below it on screen.
@@ -6018,7 +7050,10 @@ mod tests {
 
         // And the last row: the other parent's child, equally alone.
         app.files.move_to(3, 4, 6);
-        assert!(!app.is_available(Action::Reorder(Direction::Up)), "the last row was offered a move out of its band");
+        assert!(
+            !app.is_available(Action::Reorder(Direction::Up)),
+            "the last row was offered a move out of its band"
+        );
     }
 
     #[test]
@@ -6041,16 +7076,25 @@ mod tests {
         app.files.move_to(1, 3, 6);
         assert_eq!(
             app.act(Action::Reorder(Direction::Down)),
-            Some(Request::MoveFiles { files: vec!["f1".to_owned()], up: false }),
+            Some(Request::MoveFiles {
+                files: vec!["f1".to_owned()],
+                up: false
+            }),
             "two files under one parent should swap"
         );
 
         app.files.move_to(2, 3, 6);
         assert_eq!(
             app.act(Action::Reorder(Direction::Up)),
-            Some(Request::MoveFiles { files: vec!["f2".to_owned()], up: true })
+            Some(Request::MoveFiles {
+                files: vec!["f2".to_owned()],
+                up: true
+            })
         );
-        assert!(!app.is_available(Action::Reorder(Direction::Down)), "the last sibling has nowhere below to go");
+        assert!(
+            !app.is_available(Action::Reorder(Direction::Down)),
+            "the last sibling has nowhere below to go"
+        );
     }
 
     #[test]
@@ -6076,25 +7120,43 @@ mod tests {
         // On the top-level file: nothing. It is the parent of the other, so
         // closing it would take that one with it -- and it is the first file, so
         // there is nothing above to join either.
-        assert!(app.state.has_appended(&app.state.files[0]), "the fixture's first file has a child");
-        assert!(!app.is_available(Action::ToggleAppended), "offered on a file whose children it would drop");
+        assert!(
+            app.state.has_appended(&app.state.files[0]),
+            "the fixture's first file has a child"
+        );
+        assert!(
+            !app.is_available(Action::ToggleAppended),
+            "offered on a file whose children it would drop"
+        );
 
         // On the appended one: the file named by id, and nothing else. The path
         // used to travel with it, because the file was closed and that path was
         // what opened it again; the file moves now, so the core already has it.
         app.files.move_to(1, 2, 6);
-        assert!(app.is_available(Action::ToggleAppended), "not offered on an appended file");
+        assert!(
+            app.is_available(Action::ToggleAppended),
+            "not offered on an appended file"
+        );
 
         let request = app.act(Action::ToggleAppended);
-        let Some(Request::Detach { file }) = request else { panic!("expected a detach, got {request:?}") };
+        let Some(Request::Detach { file }) = request else {
+            panic!("expected a detach, got {request:?}")
+        };
         assert_eq!(file, "f1");
 
         // And not from the tracks pane, where "the file this track came from" is an
         // inference -- the same rule `a` follows. The fixture carries a track so
         // that pane can hold the cursor at all: an empty one refuses it.
         app.look_at(Focus::Tracks);
-        assert_eq!(app.focus(), Focus::Tracks, "the tracks pane should have taken the cursor");
-        assert!(!app.is_available(Action::ToggleAppended), "reachable from a pane that names no file");
+        assert_eq!(
+            app.focus(),
+            Focus::Tracks,
+            "the tracks pane should have taken the cursor"
+        );
+        assert!(
+            !app.is_available(Action::ToggleAppended),
+            "reachable from a pane that names no file"
+        );
     }
 
     #[test]
@@ -6119,9 +7181,21 @@ mod tests {
         // Dragging the last file, whose band is the two top-level ones.
         app.files.move_to(2, 3, 6);
 
-        assert_eq!(app.band_position(0), Some(0), "the first file is the first of its band");
-        assert_eq!(app.band_position(1), Some(0), "an appended row counts as the parent it sits under");
-        assert_eq!(app.band_position(2), Some(1), "and the file after it is the second");
+        assert_eq!(
+            app.band_position(0),
+            Some(0),
+            "the first file is the first of its band"
+        );
+        assert_eq!(
+            app.band_position(1),
+            Some(0),
+            "an appended row counts as the parent it sits under"
+        );
+        assert_eq!(
+            app.band_position(2),
+            Some(1),
+            "and the file after it is the second"
+        );
 
         // Which is the point: pointing at the row between them asks for the place
         // the file above holds, not for a place of its own.
@@ -6157,11 +7231,17 @@ mod tests {
         };
 
         assert_eq!(file, "f2");
-        assert_eq!(target, "f0", "it should join the nearest top-level file above, not the appended one");
+        assert_eq!(
+            target, "f0",
+            "it should join the nearest top-level file above, not the appended one"
+        );
 
         // Nothing above: the first file has nowhere to go.
         app.files.move_to(0, 3, 6);
-        assert!(!app.is_available(Action::ToggleAppended), "the first file was offered somewhere to join");
+        assert!(
+            !app.is_available(Action::ToggleAppended),
+            "the first file was offered somewhere to join"
+        );
     }
 
     /// A schema shaped like the core's, small enough to read.
@@ -6203,7 +7283,10 @@ mod tests {
 
         // An attachment has neither, and is dark for the simpler reason.
         app.tracks.move_to(2, 3, 6);
-        assert!(!app.is_available(Action::EditRow), "an attachment was offered properties it cannot have");
+        assert!(
+            !app.is_available(Action::EditRow),
+            "an attachment was offered properties it cannot have"
+        );
 
         // A tags row goes to its tags, by the row -- a file has one set of chapters
         // and several sets of tags, and which row was pressed is the whole question.
@@ -6211,7 +7294,11 @@ mod tests {
         app.learn_schema(a_schema());
         app.set_editable_columns(vec![crate::layout::Column::Name]);
 
-        let at = app.rows().iter().position(|row| matches!(row, Row::Tags(_))).expect("a tags row");
+        let at = app
+            .rows()
+            .iter()
+            .position(|row| matches!(row, Row::Tags(_)))
+            .expect("a tags row");
         app.tracks.move_to(at, 9, 9);
 
         assert_eq!(
@@ -6229,15 +7316,23 @@ mod tests {
         // A stream is not an attachment. `v` on one is dark rather than sending a
         // request the core would refuse -- and the core does refuse it, by name,
         // so this is the bar telling the truth rather than the only defence.
-        assert!(!app.is_available(Action::View), "a stream was offered to the desktop");
+        assert!(
+            !app.is_available(Action::View),
+            "a stream was offered to the desktop"
+        );
 
         app.tracks.move_to(1, 3, 6);
-        assert!(!app.is_available(Action::View), "a chapters row was offered to the desktop");
+        assert!(
+            !app.is_available(Action::View),
+            "a chapters row was offered to the desktop"
+        );
 
         app.tracks.move_to(2, 3, 6);
         assert_eq!(
             app.act(Action::View),
-            Some(Request::View { track: "t2".to_owned() }),
+            Some(Request::View {
+                track: "t2".to_owned()
+            }),
             "an attachment was not offered"
         );
 
@@ -6254,7 +7349,10 @@ mod tests {
             .expect("the fixture should have a tags row");
         app.tracks.move_to(at, 9, 9);
 
-        assert!(!app.is_available(Action::View), "a tags row is edited with x, not viewed with v");
+        assert!(
+            !app.is_available(Action::View),
+            "a tags row is edited with x, not viewed with v"
+        );
     }
 
     #[test]
@@ -6268,13 +7366,22 @@ mod tests {
         // `--inspect` -- does not advertise it either.
         let mut app = app_with(1, &["attachment"]);
 
-        assert!(!app.is_available(Action::View), "the key was lit before anybody said there was a desktop");
+        assert!(
+            !app.is_available(Action::View),
+            "the key was lit before anybody said there was a desktop"
+        );
 
         app.learn_desktop(true);
-        assert!(app.is_available(Action::View), "learning about the desktop did not light it");
+        assert!(
+            app.is_available(Action::View),
+            "learning about the desktop did not light it"
+        );
 
         app.learn_desktop(false);
-        assert!(!app.is_available(Action::View), "it stayed lit with nowhere to open anything");
+        assert!(
+            !app.is_available(Action::View),
+            "it stayed lit with nowhere to open anything"
+        );
     }
 
     #[test]
@@ -6288,18 +7395,41 @@ mod tests {
         app.set_editable_columns(vec![crate::layout::Column::Name]);
         app.set_viewport(6, 6, 6, 6);
 
-        assert!(app.is_available(Action::EditRow), "the fixture should offer them in the table");
+        assert!(
+            app.is_available(Action::EditRow),
+            "the fixture should offer them in the table"
+        );
         assert!(app.is_available(Action::EditColumn));
 
         app.look_at(Focus::Files);
-        assert_eq!(app.focus(), Focus::Files, "the files pane should have taken the cursor");
-        assert!(!app.is_available(Action::EditRow), "a row was offered from the files pane");
-        assert!(!app.is_available(Action::EditColumn), "a column was offered from the files pane");
+        assert_eq!(
+            app.focus(),
+            Focus::Files,
+            "the files pane should have taken the cursor"
+        );
+        assert!(
+            !app.is_available(Action::EditRow),
+            "a row was offered from the files pane"
+        );
+        assert!(
+            !app.is_available(Action::EditColumn),
+            "a column was offered from the files pane"
+        );
 
         app.look_at(Focus::Properties);
-        assert_eq!(app.focus(), Focus::Properties, "the properties pane should have taken the cursor");
-        assert!(!app.is_available(Action::EditRow), "a row was offered from the properties pane");
-        assert!(!app.is_available(Action::EditColumn), "a column was offered from the properties pane");
+        assert_eq!(
+            app.focus(),
+            Focus::Properties,
+            "the properties pane should have taken the cursor"
+        );
+        assert!(
+            !app.is_available(Action::EditRow),
+            "a row was offered from the properties pane"
+        );
+        assert!(
+            !app.is_available(Action::EditColumn),
+            "a column was offered from the properties pane"
+        );
     }
 
     #[test]
@@ -6311,8 +7441,14 @@ mod tests {
         let mut app = app_with(1, &["audio"]);
         app.set_editable_columns(vec![crate::layout::Column::Name]);
 
-        assert!(!app.is_available(Action::EditRow), "a row was offered without a schema");
-        assert!(!app.is_available(Action::EditColumn), "a column was offered without a schema");
+        assert!(
+            !app.is_available(Action::EditRow),
+            "a row was offered without a schema"
+        );
+        assert!(
+            !app.is_available(Action::EditColumn),
+            "a column was offered without a schema"
+        );
     }
 
     #[test]
@@ -6321,7 +7457,10 @@ mod tests {
 
         let mut app = app_with(1, &["audio", "subtitles"]);
         app.learn_schema(a_schema());
-        app.set_editable_columns(vec![crate::layout::Column::Copy, crate::layout::Column::Name]);
+        app.set_editable_columns(vec![
+            crate::layout::Column::Copy,
+            crate::layout::Column::Name,
+        ]);
 
         // Aimed by the cursor, so there is nothing to pick. `copy` is a column
         // like any other here even though it is not a setTrack property: it is
@@ -6334,7 +7473,11 @@ mod tests {
         );
 
         app.act(Action::CrossPane(Side::Right));
-        assert_eq!(app.cell().map(Cell::column), Some(crate::layout::Column::Name), "the fixture did not reach name");
+        assert_eq!(
+            app.cell().map(Cell::column),
+            Some(crate::layout::Column::Name),
+            "the fixture did not reach name"
+        );
         assert_eq!(
             app.act(Action::EditColumn),
             Some(Request::Externalise(Target::Column("name".to_owned()))),
@@ -6362,8 +7505,15 @@ mod tests {
         app.set_viewport(6, 6, 6, 6);
         app.files.move_to(1, 3, 6);
 
-        assert!(app.state.has_appended(&app.state.files[1]), "the fixture's middle file has a child");
-        assert_eq!(app.effect_of(Action::ToggleAppended), Effect::Nothing, "it offered to drop the child");
+        assert!(
+            app.state.has_appended(&app.state.files[1]),
+            "the fixture's middle file has a child"
+        );
+        assert_eq!(
+            app.effect_of(Action::ToggleAppended),
+            Effect::Nothing,
+            "it offered to drop the child"
+        );
     }
 
     #[test]
@@ -6373,15 +7523,28 @@ mod tests {
         // from the files, so an empty configuration has none, and the key offered
         // a prompt for a path that would name a mux that cannot run.
         let mut empty = app_with(0, &[]);
-        assert!(!empty.is_available(Action::EditDestination), "offered with nothing open");
-        assert_eq!(empty.act(Action::EditDestination), None, "and it sends nothing");
+        assert!(
+            !empty.is_available(Action::EditDestination),
+            "offered with nothing open"
+        );
+        assert_eq!(
+            empty.act(Action::EditDestination),
+            None,
+            "and it sends nothing"
+        );
         assert_eq!(empty.prompt().map(Prompt::what), None, "and opens nothing");
 
         // And the moment there is a file, it is back.
         let mut opened = app_with(1, &["audio"]);
-        assert!(opened.is_available(Action::EditDestination), "not offered with a file open");
+        assert!(
+            opened.is_available(Action::EditDestination),
+            "not offered with a file open"
+        );
         opened.act(Action::EditDestination);
-        assert_eq!(opened.prompt().map(Prompt::what), Some(Editing::Destination));
+        assert_eq!(
+            opened.prompt().map(Prompt::what),
+            Some(Editing::Destination)
+        );
     }
 
     #[test]
@@ -6399,14 +7562,28 @@ mod tests {
         // A file with no tracks: the files pane is reachable, the other two are
         // not, whichever key asks.
         let mut files_only = App::new(
-            serde_json::from_str(r#"{"global":{},"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[]}"#)
-                .expect("the fixture should parse"),
+            serde_json::from_str(
+                r#"{"global":{},"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[]}"#,
+            )
+            .expect("the fixture should parse"),
         );
-        assert_eq!(files_only.focus(), Focus::Files, "it opens where there is something to see");
+        assert_eq!(
+            files_only.focus(),
+            Focus::Files,
+            "it opens where there is something to see"
+        );
 
-        for action in [Action::Focus(Pane::Tracks), Action::Focus(Pane::Properties), Action::CrossPane(Side::Right)] {
+        for action in [
+            Action::Focus(Pane::Tracks),
+            Action::Focus(Pane::Properties),
+            Action::CrossPane(Side::Right),
+        ] {
             files_only.act(action);
-            assert_eq!(files_only.focus(), Focus::Files, "{action:?} should have been refused");
+            assert_eq!(
+                files_only.focus(),
+                Focus::Files,
+                "{action:?} should have been refused"
+            );
         }
     }
 
@@ -6426,7 +7603,11 @@ mod tests {
         app.set_editable_columns(columns());
         app.set_viewport(6, 4, 4, 0);
 
-        assert_eq!(app.cell().map(|cell| cell.column()), Some(Copy), "it starts on the first");
+        assert_eq!(
+            app.cell().map(|cell| cell.column()),
+            Some(Copy),
+            "it starts on the first"
+        );
 
         for expected in [Language, Default, Forced, Name] {
             app.act(Action::CrossPane(Side::Right));
@@ -6437,7 +7618,11 @@ mod tests {
         // Out of cells: the next press leaves the row.
         app.act(Action::CrossPane(Side::Right));
         assert_eq!(app.focus(), Focus::Properties);
-        assert_eq!(app.cell().map(|cell| cell.column()), Some(Name), "and the cell is where you left it");
+        assert_eq!(
+            app.cell().map(|cell| cell.column()),
+            Some(Name),
+            "and the cell is where you left it"
+        );
 
         // Back, and then leftwards through the cells.
         app.act(Action::CrossPane(Side::Left));
@@ -6449,7 +7634,10 @@ mod tests {
         }
 
         // The left edge of the table is a dead end, not a way out.
-        assert_eq!(app.effect_of(Action::CrossPane(Side::Left)), Effect::Nothing);
+        assert_eq!(
+            app.effect_of(Action::CrossPane(Side::Left)),
+            Effect::Nothing
+        );
     }
 
     #[test]
@@ -6472,7 +7660,11 @@ mod tests {
         // The name column survives every width, so the cell stays put even
         // though its position among the shown columns changed.
         app.set_editable_columns(vec![Copy, Name]);
-        assert_eq!(app.cell().map(|cell| cell.column()), Some(Name), "same column, new position");
+        assert_eq!(
+            app.cell().map(|cell| cell.column()),
+            Some(Name),
+            "same column, new position"
+        );
 
         // A width that drops the column the cursor was on: it falls back rather
         // than pointing at something that is not drawn.
@@ -6482,7 +7674,10 @@ mod tests {
         // And a table with no editable columns at all has no cell.
         app.set_editable_columns(vec![]);
         assert_eq!(app.cell(), None);
-        assert_eq!(app.effect_of(Action::CrossPane(Side::Left)), Effect::Nothing);
+        assert_eq!(
+            app.effect_of(Action::CrossPane(Side::Left)),
+            Effect::Nothing
+        );
     }
 
     #[test]
@@ -6505,12 +7700,24 @@ mod tests {
         assert_eq!(app.focus(), Focus::Tracks);
 
         app.act(Action::MoveCursor(Direction::Up)); // at the top of the tracks
-        assert_eq!(app.focus(), Focus::Files, "should have crossed into the files");
-        assert_eq!(app.files.cursor(), 1, "and landed on the nearest row, the last one");
+        assert_eq!(
+            app.focus(),
+            Focus::Files,
+            "should have crossed into the files"
+        );
+        assert_eq!(
+            app.files.cursor(),
+            1,
+            "and landed on the nearest row, the last one"
+        );
 
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.focus(), Focus::Tracks, "and back again");
-        assert_eq!(app.tracks.cursor(), 0, "landing on the nearest row, the first");
+        assert_eq!(
+            app.tracks.cursor(),
+            0,
+            "landing on the nearest row, the first"
+        );
     }
 
     #[test]
@@ -6525,11 +7732,19 @@ mod tests {
         // Nothing below the fold, so up leaves rather than scrolling.
         app.set_viewport(4, 4, 8, 3);
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.focus(), Focus::Files, "up out of the properties reaches the files");
+        assert_eq!(
+            app.focus(),
+            Focus::Files,
+            "up out of the properties reaches the files"
+        );
         assert_eq!(app.files.cursor(), 1, "landing on the nearest row");
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.focus(), Focus::Properties, "and down returns to the side it came from");
+        assert_eq!(
+            app.focus(),
+            Focus::Properties,
+            "and down returns to the side it came from"
+        );
 
         // Whereas leaving sideways puts the cursor back in the left column, and
         // the round trip follows it there.
@@ -6537,7 +7752,11 @@ mod tests {
         app.act(Action::MoveCursor(Direction::Up));
         assert_eq!(app.focus(), Focus::Files);
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.focus(), Focus::Tracks, "the column follows the cursor, not the last visit");
+        assert_eq!(
+            app.focus(),
+            Focus::Tracks,
+            "the column follows the cursor, not the last visit"
+        );
     }
 
     #[test]
@@ -6549,13 +7768,25 @@ mod tests {
         app.set_viewport(4, 4, 3, 9);
 
         app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!((app.focus(), app.properties.scroll()), (Focus::Properties, 1), "down scrolls");
+        assert_eq!(
+            (app.focus(), app.properties.scroll()),
+            (Focus::Properties, 1),
+            "down scrolls"
+        );
 
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!((app.focus(), app.properties.scroll()), (Focus::Properties, 0), "and up scrolls back");
+        assert_eq!(
+            (app.focus(), app.properties.scroll()),
+            (Focus::Properties, 0),
+            "and up scrolls back"
+        );
 
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.focus(), Focus::Files, "only then does up leave the pane");
+        assert_eq!(
+            app.focus(),
+            Focus::Files,
+            "only then does up leave the pane"
+        );
     }
 
     fn tagged_app(treatment: crate::layout::TagsTreatment) -> App {
@@ -6589,10 +7820,18 @@ mod tests {
             let app = tagged_app(treatment);
             let rows = app.rows();
 
-            let mut seen: Vec<usize> = rows.iter().filter_map(|row| row.track()).map(|at| at.0).collect();
+            let mut seen: Vec<usize> = rows
+                .iter()
+                .filter_map(|row| row.track())
+                .map(|at| at.0)
+                .collect();
             seen.sort_unstable();
 
-            assert_eq!(seen, (0..app.state.tracks.len()).collect::<Vec<_>>(), "{treatment:?} lost or repeated a track");
+            assert_eq!(
+                seen,
+                (0..app.state.tracks.len()).collect::<Vec<_>>(),
+                "{treatment:?} lost or repeated a track"
+            );
         }
     }
 
@@ -6609,11 +7848,21 @@ mod tests {
         let sub = tagged_app(Sub);
         assert_eq!(sub.rows()[0], Row::Stream(TrackIndex(0)), "the video");
         assert_eq!(sub.rows()[1], Row::Tags(TrackIndex(4)), "then its tags");
-        assert_eq!(sub.rows()[2], Row::Stream(TrackIndex(1)), "then the audio, which has none");
+        assert_eq!(
+            sub.rows()[2],
+            Row::Stream(TrackIndex(1)),
+            "then the audio, which has none"
+        );
 
         // A section, behind captions that exist only because tags do.
         let stacked = tagged_app(Stacked);
-        assert_eq!(stacked.rows().iter().position(|row| *row == Row::TagsCaptions), Some(3));
+        assert_eq!(
+            stacked
+                .rows()
+                .iter()
+                .position(|row| *row == Row::TagsCaptions),
+            Some(3)
+        );
     }
 
     #[test]
@@ -6624,27 +7873,48 @@ mod tests {
         let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
         app.set_viewport(20, 4, 4, 0);
 
-        let captions = app.rows().iter().position(|row| *row == Row::TagsCaptions).expect("a captions row");
+        let captions = app
+            .rows()
+            .iter()
+            .position(|row| *row == Row::TagsCaptions)
+            .expect("a captions row");
         assert_eq!(captions, 3, "which is where this fixture puts it");
 
         for _ in 0..3 {
             app.act(Action::MoveCursor(Direction::Down));
         }
-        assert_eq!(app.tracks.cursor(), captions, "three steps from the top lands on it");
+        assert_eq!(
+            app.tracks.cursor(),
+            captions,
+            "three steps from the top lands on it"
+        );
         assert!(app.current_track().is_none(), "and it is not a track");
 
         // Space there means what the tick under the cursor means.
-        assert_eq!(app.effect_of(Action::ToggleCopy), app.effect_of(Action::ToggleAllTags));
-        assert!(matches!(app.effect_of(Action::ToggleCopy), Effect::Ask(Request::SetCopyMany { .. })));
+        assert_eq!(
+            app.effect_of(Action::ToggleCopy),
+            app.effect_of(Action::ToggleAllTags)
+        );
+        assert!(matches!(
+            app.effect_of(Action::ToggleCopy),
+            Effect::Ask(Request::SetCopyMany { .. })
+        ));
 
         // The actions that genuinely need a track still decline.
-        assert_eq!(app.effect_of(Action::Reorder(Direction::Down)), Effect::Nothing);
+        assert_eq!(
+            app.effect_of(Action::Reorder(Direction::Down)),
+            Effect::Nothing
+        );
     }
 
     #[test]
     fn the_tags_caption_has_a_control_but_no_details() {
         let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
-        let captions = app.rows().iter().position(|row| *row == Row::TagsCaptions).expect("a captions row");
+        let captions = app
+            .rows()
+            .iter()
+            .position(|row| *row == Row::TagsCaptions)
+            .expect("a captions row");
         app.tracks.place(captions, app.rows().len());
         app.set_editable_columns(vec![crate::layout::Column::Copy]);
 
@@ -6658,11 +7928,18 @@ mod tests {
             Action::Focus(Pane::Properties),
             Action::Point(Pane::Properties, None),
         ] {
-            assert!(!app.is_available(action), "{action:?} should not open track details from a caption");
+            assert!(
+                !app.is_available(action),
+                "{action:?} should not open track details from a caption"
+            );
         }
 
         app.act(Action::CyclePane(Direction::Down));
-        assert_eq!(app.focus(), Focus::Files, "Tab skips the empty details pane");
+        assert_eq!(
+            app.focus(),
+            Focus::Files,
+            "Tab skips the empty details pane"
+        );
 
         // The tick belongs to the table, not to whichever pane happens to have
         // focus while the table retains its cursor.
@@ -6679,7 +7956,10 @@ mod tests {
         // wheel normally leaves focus alone, except that Properties would then
         // be an empty focused pane describing no track at all.
         app.act(Action::Wheel(Pane::Tracks, Direction::Down));
-        assert_eq!(app.rows().get(app.tracks.cursor()), Some(&Row::TagsCaptions));
+        assert_eq!(
+            app.rows().get(app.tracks.cursor()),
+            Some(&Row::TagsCaptions)
+        );
         assert_eq!(app.focus(), Focus::Tracks);
     }
 
@@ -6689,10 +7969,15 @@ mod tests {
 
         // Everything is copied, so the first press drops the lot -- global tags
         // included, since they carry the same one bit.
-        let Effect::Ask(Request::SetCopyMany { tracks, copy }) = app.effect_of(Action::ToggleAllTags) else {
+        let Effect::Ask(Request::SetCopyMany { tracks, copy }) =
+            app.effect_of(Action::ToggleAllTags)
+        else {
             panic!("should ask the core to change all of them");
         };
-        assert_eq!(tracks, vec!["g0".to_owned(), "x0".to_owned(), "x2".to_owned()]);
+        assert_eq!(
+            tracks,
+            vec!["g0".to_owned(), "x0".to_owned(), "x2".to_owned()]
+        );
         assert!(!copy, "all copied, so the press drops them");
 
         // From a mixed state it drops rather than restores: the direction is
@@ -6700,17 +7985,29 @@ mod tests {
         // rid of these" is what the key is for -- a mixed state usually got that
         // way by dropping some already.
         app.state.tracks[4].copy = false;
-        let Effect::Ask(Request::SetCopyMany { tracks, copy }) = app.effect_of(Action::ToggleAllTags) else {
+        let Effect::Ask(Request::SetCopyMany { tracks, copy }) =
+            app.effect_of(Action::ToggleAllTags)
+        else {
             panic!("still something to do");
         };
         assert!(!copy, "some still kept, so the press drops the rest");
-        assert_eq!(tracks.len(), 3, "including the ones already dropped, so one press settles it");
+        assert_eq!(
+            tracks.len(),
+            3,
+            "including the ones already dropped, so one press settles it"
+        );
 
         // Only once nothing is left does it put them all back.
-        for track in app.state.tracks.iter_mut().filter(|track| track.is_tags_row()) {
+        for track in app
+            .state
+            .tracks
+            .iter_mut()
+            .filter(|track| track.is_tags_row())
+        {
             track.copy = false;
         }
-        let Effect::Ask(Request::SetCopyMany { copy, .. }) = app.effect_of(Action::ToggleAllTags) else {
+        let Effect::Ask(Request::SetCopyMany { copy, .. }) = app.effect_of(Action::ToggleAllTags)
+        else {
             panic!("there is always something to do while tags exist");
         };
         assert!(copy, "none kept, so the press restores");
@@ -6729,7 +8026,11 @@ mod tests {
 
         app.act(Action::Point(Pane::Files, Some(1)));
         assert_eq!((app.focus(), app.files.cursor()), (Focus::Files, 1));
-        assert_eq!(app.tracks.cursor(), 2, "the other pane keeps its own cursor");
+        assert_eq!(
+            app.tracks.cursor(),
+            2,
+            "the other pane keeps its own cursor"
+        );
 
         // A pane named without a row -- its border, its header, the blank under
         // a short list -- says "work here" and leaves the cursor alone.
@@ -6743,7 +8044,10 @@ mod tests {
 
         // Clicking where the cursor already is changes nothing, so the hint bar
         // and the click agree about it.
-        assert_eq!(app.effect_of(Action::Point(Pane::Tracks, Some(2))), Effect::Nothing);
+        assert_eq!(
+            app.effect_of(Action::Point(Pane::Tracks, Some(2))),
+            Effect::Nothing
+        );
     }
 
     #[test]
@@ -6756,12 +8060,23 @@ mod tests {
         assert_eq!(app.tracks.cursor(), 3);
 
         app.act(Action::Wheel(Pane::Tracks, Direction::Down));
-        assert_eq!(app.tracks.cursor(), 4, "and it stops at the last row rather than overshooting");
+        assert_eq!(
+            app.tracks.cursor(),
+            4,
+            "and it stops at the last row rather than overshooting"
+        );
 
         app.act(Action::Wheel(Pane::Tracks, Direction::Up));
         app.act(Action::Wheel(Pane::Tracks, Direction::Up));
-        assert_eq!((app.focus(), app.tracks.cursor()), (Focus::Tracks, 0), "the top is where it stops");
-        assert_eq!(app.effect_of(Action::Wheel(Pane::Tracks, Direction::Up)), Effect::Nothing);
+        assert_eq!(
+            (app.focus(), app.tracks.cursor()),
+            (Focus::Tracks, 0),
+            "the top is where it stops"
+        );
+        assert_eq!(
+            app.effect_of(Action::Wheel(Pane::Tracks, Direction::Up)),
+            Effect::Nothing
+        );
 
         // Over another pane it moves that pane's cursor and leaves the focus
         // alone: turning the wheel is a statement about what you are looking at,
@@ -6776,7 +8091,11 @@ mod tests {
         app.set_viewport(4, 4, 3, 20);
 
         app.act(Action::Wheel(Pane::Properties, Direction::Down));
-        assert_eq!((app.focus(), app.properties.scroll()), (Focus::Tracks, 3), "three lines, and the focus stays put");
+        assert_eq!(
+            (app.focus(), app.properties.scroll()),
+            (Focus::Tracks, 3),
+            "three lines, and the focus stays put"
+        );
 
         app.act(Action::Wheel(Pane::Properties, Direction::Up));
         assert_eq!(app.properties.scroll(), 0);
@@ -6785,7 +8104,10 @@ mod tests {
         // same track, and throwing the position away would undo the reader.
         app.act(Action::Wheel(Pane::Properties, Direction::Down));
         app.act(Action::Point(Pane::Properties, None));
-        assert_eq!((app.focus(), app.properties.scroll()), (Focus::Properties, 3));
+        assert_eq!(
+            (app.focus(), app.properties.scroll()),
+            (Focus::Properties, 3)
+        );
     }
 
     #[test]
@@ -6810,12 +8132,18 @@ mod tests {
         let mut app = app_with(0, &["video", "audio"]);
 
         // No files, so there is nowhere above the first track.
-        assert!(!app.is_available(Action::MoveCursor(Direction::Up)), "up should be dimmed with no files above");
+        assert!(
+            !app.is_available(Action::MoveCursor(Direction::Up)),
+            "up should be dimmed with no files above"
+        );
         assert!(app.is_available(Action::MoveCursor(Direction::Down)));
 
         app.tracks.place(1, app.rows().len());
         assert!(app.is_available(Action::MoveCursor(Direction::Up)));
-        assert!(!app.is_available(Action::MoveCursor(Direction::Down)), "down should be dimmed at the last track");
+        assert!(
+            !app.is_available(Action::MoveCursor(Direction::Down)),
+            "down should be dimmed at the last track"
+        );
     }
 
     #[test]
@@ -6825,10 +8153,16 @@ mod tests {
         let mut app = app_with(0, &["video", "chapters"]);
 
         app.tracks.place(0, app.rows().len());
-        assert!(app.is_available(Action::Reorder(Direction::Down)), "a video track can be reordered");
+        assert!(
+            app.is_available(Action::Reorder(Direction::Down)),
+            "a video track can be reordered"
+        );
 
         app.tracks.place(1, app.rows().len());
-        assert!(!app.is_available(Action::Reorder(Direction::Up)), "a chapters track cannot");
+        assert!(
+            !app.is_available(Action::Reorder(Direction::Up)),
+            "a chapters track cannot"
+        );
         assert!(!app.is_available(Action::Reorder(Direction::Down)));
     }
 
@@ -6839,8 +8173,17 @@ mod tests {
         let mut app = app_with(0, &["audio"]);
 
         let request = app.act(Action::ToggleCopy).expect("should ask the core");
-        assert_eq!(request, Request::SetCopy { track: "t0".to_owned(), copy: false });
-        assert!(app.state.tracks[0].copy, "the local copy must not change until the core answers");
+        assert_eq!(
+            request,
+            Request::SetCopy {
+                track: "t0".to_owned(),
+                copy: false
+            }
+        );
+        assert!(
+            app.state.tracks[0].copy,
+            "the local copy must not change until the core answers"
+        );
     }
 
     #[test]
@@ -6858,7 +8201,11 @@ mod tests {
         .unwrap();
 
         app.adopt(reordered);
-        assert_eq!(app.tracks.cursor(), 0, "the cursor should follow t2 to its new row");
+        assert_eq!(
+            app.tracks.cursor(),
+            0,
+            "the cursor should follow t2 to its new row"
+        );
         assert_eq!(app.current_track().unwrap().id, "t2");
     }
 
@@ -6867,10 +8214,17 @@ mod tests {
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
         app.tracks.place(2, app.rows().len());
 
-        let fewer = serde_json::from_str(r#"{"global":{},"files":[],"tracks":[{"id":"t9","type":"video"}]}"#).unwrap();
+        let fewer = serde_json::from_str(
+            r#"{"global":{},"files":[],"tracks":[{"id":"t9","type":"video"}]}"#,
+        )
+        .unwrap();
         app.adopt(fewer);
 
-        assert_eq!(app.tracks.cursor(), 0, "a stale index would point past the end");
+        assert_eq!(
+            app.tracks.cursor(),
+            0,
+            "a stale index would point past the end"
+        );
     }
 
     #[test]
@@ -6881,12 +8235,21 @@ mod tests {
         let mut app = app_with(0, &["video", "audio", "subtitles"]);
 
         app.tracks.place(0, app.rows().len());
-        assert!(!app.is_available(Action::Reorder(Direction::Up)), "nothing above the first row");
-        assert!(app.is_available(Action::Reorder(Direction::Down)), "but it can still go down");
+        assert!(
+            !app.is_available(Action::Reorder(Direction::Up)),
+            "nothing above the first row"
+        );
+        assert!(
+            app.is_available(Action::Reorder(Direction::Down)),
+            "but it can still go down"
+        );
 
         app.tracks.place(2, app.rows().len());
         assert!(app.is_available(Action::Reorder(Direction::Up)));
-        assert!(!app.is_available(Action::Reorder(Direction::Down)), "nothing below the last row");
+        assert!(
+            !app.is_available(Action::Reorder(Direction::Down)),
+            "nothing below the last row"
+        );
 
         // Only a single reorderable track has neither direction available.
         let alone = app_with(0, &["video"]);
@@ -6920,7 +8283,13 @@ mod tests {
     fn observable(app: &App) -> (Focus, usize, usize, bool, bool) {
         // The prompt counts: enter on a name opens one, and a key whose only
         // effect was invisible here is how the exemption below came to exist.
-        (app.focus(), app.tracks.cursor(), app.files.cursor(), app.running, app.prompt().is_some())
+        (
+            app.focus(),
+            app.tracks.cursor(),
+            app.files.cursor(),
+            app.running,
+            app.prompt().is_some(),
+        )
     }
 
     fn any_kind() -> impl Strategy<Value = &'static str> {
@@ -6967,7 +8336,11 @@ mod tests {
     }
 
     fn any_pane() -> impl Strategy<Value = Pane> {
-        prop_oneof![Just(Pane::Files), Just(Pane::Tracks), Just(Pane::Properties)]
+        prop_oneof![
+            Just(Pane::Files),
+            Just(Pane::Tracks),
+            Just(Pane::Properties)
+        ]
     }
 
     fn any_app() -> impl Strategy<Value = App> {
@@ -7265,7 +8638,11 @@ mod tests {
         let mut app = app_with(0, &["video", "audio"]);
         app.tracks.place(1, app.rows().len());
         app.follow_cursors(10, 0);
-        assert_eq!(app.tracks.offset(), 0, "two rows in ten cannot need scrolling");
+        assert_eq!(
+            app.tracks.offset(),
+            0,
+            "two rows in ten cannot need scrolling"
+        );
     }
 
     #[test]
@@ -7291,7 +8668,11 @@ mod tests {
         assert_eq!(app.focus(), Focus::Properties);
 
         app.act(Action::CrossPane(Side::Left));
-        assert_eq!(app.focus(), Focus::Tracks, "and back to the table, not to the files");
+        assert_eq!(
+            app.focus(),
+            Focus::Tracks,
+            "and back to the table, not to the files"
+        );
 
         // Not from the file list: the pane describes a track, and stepping into
         // it from there would describe something you were not looking at.
@@ -7303,13 +8684,23 @@ mod tests {
     fn there_is_nothing_to_detail_without_a_track() {
         let mut app = app_with(2, &[]);
 
-        for action in [Action::CrossPane(Side::Right), Action::Focus(Pane::Properties)] {
-            assert!(!app.is_available(action), "{action:?} should be unavailable with no tracks");
+        for action in [
+            Action::CrossPane(Side::Right),
+            Action::Focus(Pane::Properties),
+        ] {
+            assert!(
+                !app.is_available(action),
+                "{action:?} should be unavailable with no tracks"
+            );
         }
 
         // And Tab skips it rather than landing somewhere empty.
         app.act(Action::CyclePane(Direction::Down));
-        assert_eq!(app.focus(), Focus::Files, "the only pane with anything in it");
+        assert_eq!(
+            app.focus(),
+            Focus::Files,
+            "the only pane with anything in it"
+        );
     }
 
     #[test]
@@ -7331,12 +8722,20 @@ mod tests {
 
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.properties.scroll(), 1);
-        assert_eq!(app.tracks.cursor(), 0, "the track under the cursor must not change");
+        assert_eq!(
+            app.tracks.cursor(),
+            0,
+            "the track under the cursor must not change"
+        );
 
         for _ in 0..10 {
             app.act(Action::MoveCursor(Direction::Down));
         }
-        assert_eq!(app.properties.scroll(), 5, "stops with the last line at the bottom");
+        assert_eq!(
+            app.properties.scroll(),
+            5,
+            "stops with the last line at the bottom"
+        );
         assert!(!app.is_available(Action::MoveCursor(Direction::Down)));
     }
 
@@ -7353,7 +8752,11 @@ mod tests {
         for _ in 0..20 {
             app.act(Action::MoveCursor(Direction::Down));
         }
-        assert_eq!(app.properties.scroll(), 9, "the last line sits at the bottom");
+        assert_eq!(
+            app.properties.scroll(),
+            9,
+            "the last line sits at the bottom"
+        );
 
         // The window grows: all twelve lines fit, so there is nothing to scroll.
         app.set_viewport(10, 0, 12, 12);
@@ -7381,7 +8784,11 @@ mod tests {
         app.act(Action::CrossPane(Side::Left));
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.tracks.cursor(), 1);
-        assert_eq!(app.properties.scroll(), 0, "the new track's details start at the top");
+        assert_eq!(
+            app.properties.scroll(),
+            0,
+            "the new track's details start at the top"
+        );
     }
 
     #[test]

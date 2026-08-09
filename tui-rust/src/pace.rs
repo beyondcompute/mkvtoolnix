@@ -67,7 +67,11 @@ const ALREADY_WELL_ALONG: u8 = 40;
 
 impl Pace {
     pub fn started() -> Self {
-        Self { since: Instant::now(), worth_it: None, estimate: None }
+        Self {
+            since: Instant::now(),
+            worth_it: None,
+            estimate: None,
+        }
     }
 
     /// A pace that began some time ago.
@@ -76,7 +80,11 @@ impl Pace {
     /// sleeping for it -- and a test that sleeps is a test that gets deleted.
     #[cfg(test)]
     pub(crate) fn began_ms_ago(ms: u64) -> Self {
-        Self { since: Instant::now() - Duration::from_millis(ms), worth_it: None, estimate: None }
+        Self {
+            since: Instant::now() - Duration::from_millis(ms),
+            worth_it: None,
+            estimate: None,
+        }
     }
 
     pub fn elapsed_ms(&self) -> u128 {
@@ -186,7 +194,11 @@ mod tests {
         let first = pace.remaining().expect("an estimate");
         std::thread::sleep(Duration::from_millis(30));
 
-        assert_eq!(pace.remaining(), Some(first), "the estimate moved without a report");
+        assert_eq!(
+            pace.remaining(),
+            Some(first),
+            "the estimate moved without a report"
+        );
 
         // And a report is what moves it.
         pace.observe(Some(40));
@@ -204,16 +216,31 @@ mod tests {
 
         // Beyond ten minutes, ten-second steps: still moving every few reports,
         // and not claiming a precision the estimate does not have.
-        assert_eq!(stepped(Duration::from_secs(1_247)), Duration::from_secs(1_240));
+        assert_eq!(
+            stepped(Duration::from_secs(1_247)),
+            Duration::from_secs(1_240)
+        );
     }
 
     #[test]
     fn it_says_nothing_until_there_is_something_to_divide_by() {
         // Whether the run deserves an estimate is decided elsewhere; this is
         // only about whether a number can be computed.
-        assert_eq!(remaining(60_000, 0), None, "no progress is a division by zero");
-        assert_eq!(remaining(60_000, 100), None, "finished is not a remaining time");
-        assert_eq!(remaining(3_000, 1), None, "one percent is a sample too short to extrapolate from");
+        assert_eq!(
+            remaining(60_000, 0),
+            None,
+            "no progress is a division by zero"
+        );
+        assert_eq!(
+            remaining(60_000, 100),
+            None,
+            "finished is not a remaining time"
+        );
+        assert_eq!(
+            remaining(3_000, 1),
+            None,
+            "one percent is a sample too short to extrapolate from"
+        );
     }
 
     #[test]
@@ -255,7 +282,10 @@ mod tests {
     #[test]
     fn a_slow_run_gets_one_and_keeps_it() {
         let mut slow = decided_at(5);
-        assert!(slow.remaining().is_some(), "a slow run was given no estimate");
+        assert!(
+            slow.remaining().is_some(),
+            "a slow run was given no estimate"
+        );
 
         slow.observe(Some(50));
         assert!(slow.remaining().is_some(), "it stopped part-way");
@@ -282,7 +312,11 @@ mod tests {
         // And once made, later reports do not remake it.
         let mut later = decided_at(5);
         later.observe(Some(90));
-        assert_eq!(later.worth_it, Some(true), "a later report changed the decision");
+        assert_eq!(
+            later.worth_it,
+            Some(true),
+            "a later report changed the decision"
+        );
     }
 
     #[test]

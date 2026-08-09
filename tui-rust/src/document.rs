@@ -92,10 +92,19 @@ pub fn the_copy_column() -> Property {
         key: "copy".to_owned(),
         label: "Keep in the output".to_owned(),
         kind: "bool".to_owned(),
-        applies_to: ["video", "audio", "subtitles", "buttons", "chapters", "tags", "global-tags", "attachment"]
-            .iter()
-            .map(|kind| (*kind).to_owned())
-            .collect(),
+        applies_to: [
+            "video",
+            "audio",
+            "subtitles",
+            "buttons",
+            "chapters",
+            "tags",
+            "global-tags",
+            "attachment",
+        ]
+        .iter()
+        .map(|kind| (*kind).to_owned())
+        .collect(),
         choices: Vec::new(),
         skip_when_appended: false,
         // A tick needs no description of its values.
@@ -112,14 +121,25 @@ pub fn write_column(state: &State, property: &Property, tracks: &[&Track]) -> St
     let mut out = String::new();
 
     out.push_str(&banner(&property.label));
-    out.push_str(&format!("{COMMENT} One track per line. {}.\n", allowed(property)));
-    out.push_str(&format!("{COMMENT} Lines starting with {COMMENT} are ignored.\n"));
-    out.push_str(&format!("{COMMENT} Delete a line to leave that track as it is.\n"));
+    out.push_str(&format!(
+        "{COMMENT} One track per line. {}.\n",
+        allowed(property)
+    ));
+    out.push_str(&format!(
+        "{COMMENT} Lines starting with {COMMENT} are ignored.\n"
+    ));
+    out.push_str(&format!(
+        "{COMMENT} Delete a line to leave that track as it is.\n"
+    ));
 
     for track in tracks {
         out.push('\n');
         out.push_str(&format!("{COMMENT} {}\n", context(state, track)));
-        out.push_str(&format!("{}: {}\n", track.id, current(track, &property.key)));
+        out.push_str(&format!(
+            "{}: {}\n",
+            track.id,
+            current(track, &property.key)
+        ));
     }
 
     out
@@ -130,8 +150,12 @@ pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
     let mut out = String::new();
 
     out.push_str(&format!("{COMMENT} {}\n", context(state, track)));
-    out.push_str(&format!("{COMMENT} Lines starting with {COMMENT} are ignored.\n"));
-    out.push_str(&format!("{COMMENT} Delete a line to leave that property as it is.\n"));
+    out.push_str(&format!(
+        "{COMMENT} Lines starting with {COMMENT} are ignored.\n"
+    ));
+    out.push_str(&format!(
+        "{COMMENT} Delete a line to leave that property as it is.\n"
+    ));
 
     // A path is not offered. Every other line here is a *value*, which a text
     // editor is good at; a path is a reference to a file that has to exist, with
@@ -153,10 +177,21 @@ pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
     // Only what applies to this kind of row. A file offering `defaultDuration`
     // on an audio track is a file whose lines the core would decline one by one,
     // and reading the refusals afterwards is a poor substitute for not asking.
-    for property in schema.iter().filter(|property| property.applies_to(&track.kind) && !property.is_a_path()) {
+    for property in schema
+        .iter()
+        .filter(|property| property.applies_to(&track.kind) && !property.is_a_path())
+    {
         out.push('\n');
-        out.push_str(&format!("{COMMENT} {} — {}\n", property.label, allowed(property)));
-        out.push_str(&format!("{}: {}\n", property.key, current(track, &property.key)));
+        out.push_str(&format!(
+            "{COMMENT} {} — {}\n",
+            property.label,
+            allowed(property)
+        ));
+        out.push_str(&format!(
+            "{}: {}\n",
+            property.key,
+            current(track, &property.key)
+        ));
     }
 
     out
@@ -164,17 +199,27 @@ pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
 
 /// Reads a column back. `tracks` is what was written, so an id that was never
 /// offered is refused rather than sent to the core to be refused there.
-pub fn read_column(text: &str, property: &Property, tracks: &[&Track]) -> Result<Vec<Edit>, Problem> {
+pub fn read_column(
+    text: &str,
+    property: &Property,
+    tracks: &[&Track],
+) -> Result<Vec<Edit>, Problem> {
     let mut edits = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
 
     for (number, key, value) in lines(text)? {
         let Some(track) = tracks.iter().find(|track| track.id == key) else {
-            return Err(Problem { line: number, says: format!("{key} is not one of the tracks in this file") });
+            return Err(Problem {
+                line: number,
+                says: format!("{key} is not one of the tracks in this file"),
+            });
         };
 
         if seen.contains(&key.as_str()) {
-            return Err(Problem { line: number, says: format!("{key} appears twice") });
+            return Err(Problem {
+                line: number,
+                says: format!("{key} appears twice"),
+            });
         }
         seen.push(&track.id);
 
@@ -204,11 +249,17 @@ pub fn read_row(text: &str, schema: &[Property], track: &Track) -> Result<Vec<Ed
 
     for (number, key, value) in lines(text)? {
         let Some(property) = schema.iter().find(|property| property.key == key) else {
-            return Err(Problem { line: number, says: format!("there is no property called {key}") });
+            return Err(Problem {
+                line: number,
+                says: format!("there is no property called {key}"),
+            });
         };
 
         if !property.applies_to(&track.kind) {
-            return Err(Problem { line: number, says: format!("{key} does not apply to a {} track", track.kind) });
+            return Err(Problem {
+                line: number,
+                says: format!("{key} does not apply to a {} track", track.kind),
+            });
         }
 
         // Refused, because it was not offered. Accepting a line the document does
@@ -224,7 +275,10 @@ pub fn read_row(text: &str, schema: &[Property], track: &Track) -> Result<Vec<Ed
         }
 
         if seen.contains(&key) {
-            return Err(Problem { line: number, says: format!("{key} appears twice") });
+            return Err(Problem {
+                line: number,
+                says: format!("{key} appears twice"),
+            });
         }
         seen.push(key.clone());
 
@@ -256,12 +310,17 @@ pub fn read_row(text: &str, schema: &[Property], track: &Track) -> Result<Vec<Ed
 pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> String {
     let mut out = String::new();
 
-    out.push_str(&format!("{COMMENT} Chapters — {}\n", match chapters.len() {
-        0 => "none yet, add them below.".to_owned(),
-        1 => "1 of them.".to_owned(),
-        many => format!("{many} of them."),
-    }));
-    out.push_str(&format!("{COMMENT} A flat list: one time, one name, in order.\n"));
+    out.push_str(&format!(
+        "{COMMENT} Chapters — {}\n",
+        match chapters.len() {
+            0 => "none yet, add them below.".to_owned(),
+            1 => "1 of them.".to_owned(),
+            many => format!("{many} of them."),
+        }
+    ));
+    out.push_str(&format!(
+        "{COMMENT} A flat list: one time, one name, in order.\n"
+    ));
 
     // Said once at the top when it applies, because an edition is a property of
     // the file rather than of any one chapter -- there is no line to put it
@@ -273,8 +332,12 @@ pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> Strin
         ));
     }
 
-    out.push_str(&format!("{COMMENT}\n{COMMENT} Lines starting with {COMMENT} are notes, and are not saved.\n"));
-    out.push_str(&format!("{COMMENT} Delete every line to keep the chapters as they are.\n"));
+    out.push_str(&format!(
+        "{COMMENT}\n{COMMENT} Lines starting with {COMMENT} are notes, and are not saved.\n"
+    ));
+    out.push_str(&format!(
+        "{COMMENT} Delete every line to keep the chapters as they are.\n"
+    ));
 
     for (index, chapter) in chapters.iter().enumerate() {
         out.push('\n');
@@ -283,7 +346,11 @@ pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> Strin
         // format cannot express, so each is something saving gives up -- and the
         // chapter itself is here either way, which is the difference from what
         // mkvextract would have handed over.
-        if let Some(parent) = chapter.nested_under.as_deref().filter(|parent| !parent.is_empty()) {
+        if let Some(parent) = chapter
+            .nested_under
+            .as_deref()
+            .filter(|parent| !parent.is_empty())
+        {
             out.push_str(&format!("{COMMENT} was inside \"{parent}\"\n"));
         }
         if chapter.hidden {
@@ -293,7 +360,10 @@ pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> Strin
             out.push_str(&format!("{COMMENT} was disabled\n"));
         }
         for named in &chapter.also_called {
-            out.push_str(&format!("{COMMENT} was also \"{}\" in {}\n", named.name, named.language));
+            out.push_str(&format!(
+                "{COMMENT} was also \"{}\" in {}\n",
+                named.name, named.language
+            ));
         }
 
         // Numbered from one and renumbered on the way out, so inserting a chapter
@@ -329,7 +399,10 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
         }
 
         let Some((key, value)) = line.split_once('=') else {
-            return Err(Problem { line: number, says: "expected CHAPTER01=00:00:00.000".to_owned() });
+            return Err(Problem {
+                line: number,
+                says: "expected CHAPTER01=00:00:00.000".to_owned(),
+            });
         };
 
         let key = key.trim().to_uppercase();
@@ -337,18 +410,27 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
         match (&pending, key.ends_with("NAME")) {
             // A name with no time before it.
             (None, true) => {
-                return Err(Problem { line: number, says: "a name with no time before it".to_owned() });
+                return Err(Problem {
+                    line: number,
+                    says: "a name with no time before it".to_owned(),
+                });
             }
 
             // Two times in a row: the first has no name.
             (Some((was, _)), false) => {
-                return Err(Problem { line: *was, says: "this chapter has a time but no name".to_owned() });
+                return Err(Problem {
+                    line: *was,
+                    says: "this chapter has a time but no name".to_owned(),
+                });
             }
 
             (None, false) => {
                 let at = value.trim();
                 if !looks_like_a_time(at) {
-                    return Err(Problem { line: number, says: format!("{at:?} is not a time like 00:01:30.000") });
+                    return Err(Problem {
+                        line: number,
+                        says: format!("{at:?} is not a time like 00:01:30.000"),
+                    });
                 }
                 pending = Some((number, at.to_owned()));
             }
@@ -365,7 +447,10 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
     }
 
     if let Some((number, _)) = pending {
-        return Err(Problem { line: number, says: "this chapter has a time but no name".to_owned() });
+        return Err(Problem {
+            line: number,
+            says: "this chapter has a time but no name".to_owned(),
+        });
     }
 
     let mut out = String::new();
@@ -415,7 +500,9 @@ fn looks_like_a_time(value: &str) -> bool {
     parts.len() == 3
         && !fraction.is_empty()
         && fraction.chars().all(|c| c.is_ascii_digit())
-        && parts.iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// The lines that are not comments, split once at the first colon.
@@ -433,7 +520,10 @@ fn lines(text: &str) -> Result<Vec<(usize, String, String)>, Problem> {
         }
 
         let Some((key, value)) = line.split_once(':') else {
-            return Err(Problem { line: number, says: "expected \"name: value\"".to_owned() });
+            return Err(Problem {
+                line: number,
+                says: "expected \"name: value\"".to_owned(),
+            });
         };
 
         // Trailing whitespace goes, which costs the ability to set a name ending
@@ -458,8 +548,12 @@ pub fn current(track: &Track, key: &str) -> String {
         // Not a setTrack property; see `the_copy_column`. Read from the row rather
         // than from `settings`, which holds what setTrack writes.
         "copy" => yes_no(track.copy),
-        "name" => stream.map(|stream| stream.name().to_owned()).unwrap_or_default(),
-        "language" => stream.map(|stream| stream.language().to_owned()).unwrap_or_default(),
+        "name" => stream
+            .map(|stream| stream.name().to_owned())
+            .unwrap_or_default(),
+        "language" => stream
+            .map(|stream| stream.language().to_owned())
+            .unwrap_or_default(),
         "default" => yes_no(stream.is_some_and(|stream| stream.default())),
         "forced" => yes_no(stream.is_some_and(|stream| stream.forced())),
         "enabled" => yes_no(stream.is_some_and(|stream| stream.enabled())),
@@ -489,9 +583,10 @@ fn typed(value: &str, property: &Property) -> Result<serde_json::Value, String> 
             _ => Err(format!("{value:?} is not yes or no")),
         },
 
-        "enum" if !property.choices.contains(&value.to_owned()) => {
-            Err(format!("{value:?} is not one of {}", property.choices.join(", ")))
-        }
+        "enum" if !property.choices.contains(&value.to_owned()) => Err(format!(
+            "{value:?} is not one of {}",
+            property.choices.join(", ")
+        )),
 
         "unsigned" => value
             .parse::<u64>()
@@ -576,7 +671,10 @@ mod tests {
     }
 
     fn property(key: &str) -> Property {
-        schema().into_iter().find(|property| property.key == key).expect("no such fixture property")
+        schema()
+            .into_iter()
+            .find(|property| property.key == key)
+            .expect("no such fixture property")
     }
 
     #[test]
@@ -597,12 +695,21 @@ mod tests {
             written.contains("# Delay — milliseconds, may be negative or fractional (e.g. -200)"),
             "the core's own wording did not reach the file:\n{written}"
         );
-        assert!(!written.contains("# Delay — text"), "delay is still described as text:\n{written}");
+        assert!(
+            !written.contains("# Delay — text"),
+            "delay is still described as text:\n{written}"
+        );
 
         // And a property with nothing to add still gets the generic phrasing, or the
         // hint would have to be filled in for all sixteen to say the obvious.
-        assert!(written.contains("# Track name — text; leave it empty for none"), "a plain string lost its wording");
-        assert!(written.contains("# Language — a language tag"), "a kind that speaks for itself was overridden");
+        assert!(
+            written.contains("# Track name — text; leave it empty for none"),
+            "a plain string lost its wording"
+        );
+        assert!(
+            written.contains("# Language — a language tag"),
+            "a kind that speaks for itself was overridden"
+        );
     }
 
     #[test]
@@ -620,8 +727,14 @@ mod tests {
         let track = state.tracks.first().expect("a track");
         let written = write_row(&state, &schema(), track);
 
-        assert!(!written.contains("\ntags:"), "the tags path was offered as a line:\n{written}");
-        assert!(written.contains("name:"), "the fixture writes nothing at all, so this proves nothing");
+        assert!(
+            !written.contains("\ntags:"),
+            "the tags path was offered as a line:\n{written}"
+        );
+        assert!(
+            written.contains("name:"),
+            "the fixture writes nothing at all, so this proves nothing"
+        );
 
         // And refused on the way back, because it was not offered. Ignoring it
         // would be the worse half of both answers -- the line looks accepted and
@@ -629,7 +742,11 @@ mod tests {
         let refused = read_row("tags: /tmp/whatever.xml\n", &schema(), track)
             .expect_err("a path should be refused");
 
-        assert!(refused.says.contains("does not set paths"), "unexpected refusal: {}", refused.says);
+        assert!(
+            refused.says.contains("does not set paths"),
+            "unexpected refusal: {}",
+            refused.says
+        );
     }
 
     #[test]
@@ -642,7 +759,11 @@ mod tests {
         let language = property("language");
 
         let text = write_column(&state, &language, &tracks);
-        assert_eq!(read_column(&text, &language, &tracks), Ok(vec![]), "an untouched file reported edits");
+        assert_eq!(
+            read_column(&text, &language, &tracks),
+            Ok(vec![]),
+            "an untouched file reported edits"
+        );
     }
 
     #[test]
@@ -656,12 +777,20 @@ mod tests {
         let name = property("name");
 
         let text = write_column(&state, &name, &tracks);
-        assert_eq!(read_column(&text, &name, &tracks), Ok(vec![]), "a name with # and : did not survive");
+        assert_eq!(
+            read_column(&text, &name, &tracks),
+            Ok(vec![]),
+            "a name with # and : did not survive"
+        );
 
         let changed = text.replace("t1: Forced: signs #2", "t1: Still: awkward #1");
         assert_eq!(
             read_column(&changed, &name, &tracks),
-            Ok(vec![Edit { track: "t1".into(), property: "name".into(), value: "Still: awkward #1".into() }]),
+            Ok(vec![Edit {
+                track: "t1".into(),
+                property: "name".into(),
+                value: "Still: awkward #1".into()
+            }]),
             "the value is everything after the first colon"
         );
     }
@@ -676,7 +805,11 @@ mod tests {
         let language = property("language");
 
         let edits = read_column("t0: fr", &language, &tracks).expect("should read");
-        assert_eq!(edits.len(), 1, "a file naming one track should edit one track");
+        assert_eq!(
+            edits.len(),
+            1,
+            "a file naming one track should edit one track"
+        );
         assert_eq!(edits[0].track, "t0");
     }
 
@@ -688,15 +821,25 @@ mod tests {
         let refusals = [
             ("t0: yes\nt9: no\n", property("commentary"), 2, "t9"),
             ("t0: maybe\n", property("commentary"), 1, "yes or no"),
-            ("t0: gzip\n", property("compression"), 1, "default, none, zlib"),
+            (
+                "t0: gzip\n",
+                property("compression"),
+                1,
+                "default, none, zlib",
+            ),
             ("t0: en\nt0: de\n", property("language"), 2, "twice"),
             ("t0 en\n", property("language"), 1, "expected"),
         ];
 
         for (text, property, line, says) in refusals {
-            let problem = read_column(text, &property, &tracks).expect_err(&format!("{text:?} was accepted"));
+            let problem =
+                read_column(text, &property, &tracks).expect_err(&format!("{text:?} was accepted"));
             assert_eq!(problem.line, line, "wrong line for {text:?}");
-            assert!(problem.says.contains(says), "{text:?} said {:?}, wanted {says:?}", problem.says);
+            assert!(
+                problem.says.contains(says),
+                "{text:?} said {:?}, wanted {says:?}",
+                problem.says
+            );
         }
     }
 
@@ -709,14 +852,25 @@ mod tests {
         let schema = schema();
 
         let audio = write_row(&state, &schema, &state.tracks[0]);
-        assert!(!audio.contains("characterSet"), "audio was offered a subtitles property:\n{audio}");
+        assert!(
+            !audio.contains("characterSet"),
+            "audio was offered a subtitles property:\n{audio}"
+        );
 
         let subs = write_row(&state, &schema, &state.tracks[1]);
-        assert!(subs.contains("characterSet: UTF-8"), "subtitles were not offered theirs:\n{subs}");
+        assert!(
+            subs.contains("characterSet: UTF-8"),
+            "subtitles were not offered theirs:\n{subs}"
+        );
 
         // And refused on the way back in, rather than sent to be refused.
-        let problem = read_row("characterSet: UTF-8\n", &schema, &state.tracks[0]).expect_err("accepted");
-        assert!(problem.says.contains("does not apply"), "{:?}", problem.says);
+        let problem =
+            read_row("characterSet: UTF-8\n", &schema, &state.tracks[0]).expect_err("accepted");
+        assert!(
+            problem.says.contains("does not apply"),
+            "{:?}",
+            problem.says
+        );
     }
 
     #[test]
@@ -728,21 +882,39 @@ mod tests {
         let tracks: Vec<&Track> = state.tracks.iter().collect();
 
         let text = write_column(&state, &property("default"), &tracks);
-        assert!(text.contains("# DEFAULT TRACK"), "a column does not name itself:\n{text}");
-        assert!(text.starts_with("####"), "the heading is not the first thing:\n{text}");
+        assert!(
+            text.contains("# DEFAULT TRACK"),
+            "a column does not name itself:\n{text}"
+        );
+        assert!(
+            text.starts_with("####"),
+            "the heading is not the first thing:\n{text}"
+        );
 
         // A column only. A row's lines are named -- `language:`, `commentary:` --
         // and chapters say `CHAPTER01=`, so a box round either is shouting
         // something already obvious.
-        assert!(!write_row(&state, &schema(), &state.tracks[0]).contains("####"), "a row was given a banner");
-        assert!(!write_chapters(&[], 1).contains("####"), "the chapters were given a banner");
-        assert!(write_chapters(&[], 1).contains("Chapters"), "the chapters do not say what they are");
+        assert!(
+            !write_row(&state, &schema(), &state.tracks[0]).contains("####"),
+            "a row was given a banner"
+        );
+        assert!(
+            !write_chapters(&[], 1).contains("####"),
+            "the chapters were given a banner"
+        );
+        assert!(
+            write_chapters(&[], 1).contains("Chapters"),
+            "the chapters do not say what they are"
+        );
 
         // Wide enough for what it holds, rather than a fixed box a long label
         // hangs out of.
         let long = write_column(&state, &the_copy_column(), &tracks);
         let rule = long.lines().next().unwrap_or_default();
-        assert!(rule.chars().count() >= "# KEEP IN THE OUTPUT".len(), "the heading is wider than its rule:\n{long}");
+        assert!(
+            rule.chars().count() >= "# KEEP IN THE OUTPUT".len(),
+            "the heading is wider than its rule:\n{long}"
+        );
     }
 
     #[test]
@@ -752,7 +924,15 @@ mod tests {
         // bulk, and the only property every kind of row has.
         let copy = the_copy_column();
 
-        for kind in ["video", "audio", "subtitles", "chapters", "tags", "global-tags", "attachment"] {
+        for kind in [
+            "video",
+            "audio",
+            "subtitles",
+            "chapters",
+            "tags",
+            "global-tags",
+            "attachment",
+        ] {
             assert!(copy.applies_to(kind), "copy should apply to a {kind} row");
         }
 
@@ -760,13 +940,25 @@ mod tests {
         let tracks: Vec<&Track> = state.tracks.iter().collect();
         let text = write_column(&state, &copy, &tracks);
 
-        assert!(text.contains("t0: yes"), "a kept row should read as yes:\n{text}");
-        assert_eq!(read_column(&text, &copy, &tracks), Ok(vec![]), "an untouched copy column reported edits");
+        assert!(
+            text.contains("t0: yes"),
+            "a kept row should read as yes:\n{text}"
+        );
+        assert_eq!(
+            read_column(&text, &copy, &tracks),
+            Ok(vec![]),
+            "an untouched copy column reported edits"
+        );
 
-        let dropped = read_column(&text.replace("t0: yes", "t0: no"), &copy, &tracks).expect("should read");
+        let dropped =
+            read_column(&text.replace("t0: yes", "t0: no"), &copy, &tracks).expect("should read");
         assert_eq!(
             dropped,
-            vec![Edit { track: "t0".into(), property: "copy".into(), value: false.into() }],
+            vec![Edit {
+                track: "t0".into(),
+                property: "copy".into(),
+                value: false.into()
+            }],
             "unticking a row did not read back"
         );
     }
@@ -779,9 +971,18 @@ mod tests {
         let state = state();
         let text = write_row(&state, &schema(), &state.tracks[0]);
 
-        assert!(text.contains("default | none | zlib"), "an enum did not list its choices:\n{text}");
-        assert!(text.contains("yes or no"), "a flag did not say what it takes:\n{text}");
-        assert!(text.contains("Show.S01E01.mkv"), "the row does not say which file it came from:\n{text}");
+        assert!(
+            text.contains("default | none | zlib"),
+            "an enum did not list its choices:\n{text}"
+        );
+        assert!(
+            text.contains("yes or no"),
+            "a flag did not say what it takes:\n{text}"
+        );
+        assert!(
+            text.contains("Show.S01E01.mkv"),
+            "the row does not say which file it came from:\n{text}"
+        );
     }
 
     fn a_rich_set() -> Vec<crate::wire::Chapter> {
@@ -802,17 +1003,38 @@ mod tests {
         // and what they *were* is a note above each.
         let text = write_chapters(&a_rich_set(), 1);
 
-        assert!(text.contains("CHAPTER02=00:00:00.100"), "the nested chapter is not a line:\n{text}");
-        assert!(text.contains("CHAPTER03=00:00:00.500"), "the hidden chapter is not a line:\n{text}");
-        assert!(text.contains("was inside \"Part one\""), "nothing says the second was nested:\n{text}");
-        assert!(text.contains("was hidden"), "nothing says the third was hidden:\n{text}");
-        assert!(text.contains("was also \"Teil eins\" in de"), "the second name is not mentioned:\n{text}");
+        assert!(
+            text.contains("CHAPTER02=00:00:00.100"),
+            "the nested chapter is not a line:\n{text}"
+        );
+        assert!(
+            text.contains("CHAPTER03=00:00:00.500"),
+            "the hidden chapter is not a line:\n{text}"
+        );
+        assert!(
+            text.contains("was inside \"Part one\""),
+            "nothing says the second was nested:\n{text}"
+        );
+        assert!(
+            text.contains("was hidden"),
+            "nothing says the third was hidden:\n{text}"
+        );
+        assert!(
+            text.contains("was also \"Teil eins\" in de"),
+            "the second name is not mentioned:\n{text}"
+        );
 
         // And every one of them comes back out, because the notes are ours.
         let clean = read_chapters(&text).expect("what was written should read back");
         assert_eq!(clean.lines().count(), 6, "expected three pairs:\n{clean}");
-        assert!(!clean.contains(COMMENT), "a note reached the file mkvmerge reads:\n{clean}");
-        assert!(clean.starts_with("CHAPTER01=00:00:00.000"), "not a simple file:\n{clean}");
+        assert!(
+            !clean.contains(COMMENT),
+            "a note reached the file mkvmerge reads:\n{clean}"
+        );
+        assert!(
+            clean.starts_with("CHAPTER01=00:00:00.000"),
+            "not a simple file:\n{clean}"
+        );
     }
 
     #[test]
@@ -826,22 +1048,42 @@ mod tests {
         // status line announcing it, and nothing in the output different.
         let text = write_chapters(&a_rich_set(), 1);
 
-        assert_eq!(chapters_changed(&text, &text), Ok(None), "saving it untouched read as a change");
+        assert_eq!(
+            chapters_changed(&text, &text),
+            Ok(None),
+            "saving it untouched read as a change"
+        );
 
         // A note edited, or one deleted: still not a change. The notes are not
         // part of what is saved.
-        let fiddled = text.replace("# was hidden\n", "").replace("was inside", "WAS INSIDE");
-        assert_eq!(chapters_changed(&text, &fiddled), Ok(None), "editing a note read as a change");
+        let fiddled = text
+            .replace("# was hidden\n", "")
+            .replace("was inside", "WAS INSIDE");
+        assert_eq!(
+            chapters_changed(&text, &fiddled),
+            Ok(None),
+            "editing a note read as a change"
+        );
 
         // Every line deleted means leave them alone.
-        assert_eq!(chapters_changed(&text, "# nothing left"), Ok(None), "an emptied file read as a change");
+        assert_eq!(
+            chapters_changed(&text, "# nothing left"),
+            Ok(None),
+            "an emptied file read as a change"
+        );
 
         // A chapter renamed: a change, and what comes back is the clean file.
         let renamed = chapters_changed(&text, &text.replace("Part one", "Part 1"))
             .expect("should read")
             .expect("renaming a chapter should be a change");
-        assert!(renamed.contains("CHAPTER01NAME=Part 1"), "the new name is not in what would be saved:\n{renamed}");
-        assert!(!renamed.contains(COMMENT), "a note reached the file mkvmerge reads:\n{renamed}");
+        assert!(
+            renamed.contains("CHAPTER01NAME=Part 1"),
+            "the new name is not in what would be saved:\n{renamed}"
+        );
+        assert!(
+            !renamed.contains(COMMENT),
+            "a note reached the file mkvmerge reads:\n{renamed}"
+        );
     }
 
     #[test]
@@ -854,8 +1096,14 @@ mod tests {
                      CHAPTER02=00:00:10.000\nCHAPTER02NAME=Second\n";
 
         let clean = read_chapters(typed).expect("should read");
-        assert!(clean.contains("CHAPTER02=00:00:05.000"), "the inserted chapter was not renumbered:\n{clean}");
-        assert!(clean.contains("CHAPTER03=00:00:10.000"), "the one after it was not renumbered:\n{clean}");
+        assert!(
+            clean.contains("CHAPTER02=00:00:05.000"),
+            "the inserted chapter was not renumbered:\n{clean}"
+        );
+        assert!(
+            clean.contains("CHAPTER03=00:00:10.000"),
+            "the one after it was not renumbered:\n{clean}"
+        );
     }
 
     #[test]
@@ -871,15 +1119,27 @@ mod tests {
         let refusals = [
             ("CHAPTER01=00:00:00.000\n", 1, "no name"),
             ("CHAPTER01NAME=Orphan\n", 1, "no time before it"),
-            ("CHAPTER01=00:00:00.000\nCHAPTER02=00:00:01.000\n", 1, "no name"),
-            ("CHAPTER01=half past two\nCHAPTER01NAME=x\n", 1, "not a time"),
+            (
+                "CHAPTER01=00:00:00.000\nCHAPTER02=00:00:01.000\n",
+                1,
+                "no name",
+            ),
+            (
+                "CHAPTER01=half past two\nCHAPTER01NAME=x\n",
+                1,
+                "not a time",
+            ),
             ("just some prose\n", 1, "expected CHAPTER01"),
         ];
 
         for (text, line, says) in refusals {
             let problem = read_chapters(text).expect_err(&format!("{text:?} was accepted"));
             assert_eq!(problem.line, line, "wrong line for {text:?}");
-            assert!(problem.says.contains(says), "{text:?} said {:?}, wanted {says:?}", problem.says);
+            assert!(
+                problem.says.contains(says),
+                "{text:?} said {:?}, wanted {says:?}",
+                problem.says
+            );
         }
     }
 
@@ -889,10 +1149,16 @@ mod tests {
         // no line to put it beside -- and it is the one loss a note cannot
         // describe per chapter.
         let text = write_chapters(&a_rich_set(), 2);
-        assert!(text.contains("2 editions"), "nothing says the editions were merged:\n{text}");
+        assert!(
+            text.contains("2 editions"),
+            "nothing says the editions were merged:\n{text}"
+        );
 
         let one = write_chapters(&a_rich_set(), 1);
-        assert!(!one.contains("editions"), "a single edition should not be mentioned:\n{one}");
+        assert!(
+            !one.contains("editions"),
+            "a single edition should not be mentioned:\n{one}"
+        );
     }
 
     #[test]
@@ -928,7 +1194,10 @@ mod tests {
             "characterSet",
             "defaultDuration",
         ] {
-            assert!(!current(&state.tracks[0], key).is_empty(), "{key} reads as nothing");
+            assert!(
+                !current(&state.tracks[0], key).is_empty(),
+                "{key} reads as nothing"
+            );
         }
     }
 }

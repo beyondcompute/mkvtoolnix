@@ -19,7 +19,9 @@ use ratatui::Frame;
 use crate::model::Track;
 use crate::theme::CursorState;
 
-use super::super::{colour_for_kind, display_width, elide_end, fit, inner, titled_block, Focus, View};
+use super::super::{
+    colour_for_kind, display_width, elide_end, fit, inner, titled_block, Focus, View,
+};
 use super::tick;
 
 /// Width of the column naming the track a tags row belongs to. Wide enough for
@@ -60,7 +62,8 @@ const TICK_FALLBACK: usize = 2;
 /// a whole table's worth of. Derived rather than written down, so widening that
 /// column does not leave this one behind.
 fn tick_at(view: &View, width: u16) -> usize {
-    super::centre_of(&view.layout.columns_for(width), crate::layout::Column::Copy).unwrap_or(TICK_FALLBACK)
+    super::centre_of(&view.layout.columns_for(width), crate::layout::Column::Copy)
+        .unwrap_or(TICK_FALLBACK)
 }
 
 /// Which column the type glyph stands in, from the same arithmetic the table uses.
@@ -73,9 +76,13 @@ fn tick_at(view: &View, width: u16) -> usize {
 /// second copy of it here.
 fn glyph_at(view: &View, width: u16) -> usize {
     let columns = view.layout.columns_for(width);
-    let index = columns.iter().position(|(column, _)| *column == crate::layout::Column::Glyph);
+    let index = columns
+        .iter()
+        .position(|(column, _)| *column == crate::layout::Column::Glyph);
 
-    index.map(|index| crate::layout::starts_of(&columns)[index] as usize).unwrap_or(TICK_FALLBACK + 2)
+    index
+        .map(|index| crate::layout::starts_of(&columns)[index] as usize)
+        .unwrap_or(TICK_FALLBACK + 2)
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super::Bar> {
@@ -94,7 +101,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
         .iter()
         .filter(|track| track.is_tags_row())
         .collect();
-    let height = body.height.saturating_sub(view.layout.tracks_header.height()) as usize;
+    let height = body
+        .height
+        .saturating_sub(view.layout.tracks_header.height()) as usize;
     let offset = view.track_offset.min(listed.len().saturating_sub(height));
 
     let shown = view.layout.columns_for(body.width);
@@ -111,11 +120,20 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
     let header = if scrolled_past {
         // The tags table's captions are one span: its columns are its own, and
         // every row under them is the same one bit.
-        Line::from(Span::styled(tags_captions(body.width, &tags, view), view.theme.heading()))
+        Line::from(Span::styled(
+            tags_captions(body.width, &tags, view),
+            view.theme.heading(),
+        ))
     } else {
         track_captions(&shown, view)
     };
-    lines.extend(super::super::header_lines(view.layout.tracks_header, view.theme, focused, header, body.width));
+    lines.extend(super::super::header_lines(
+        view.layout.tracks_header,
+        view.theme,
+        focused,
+        header,
+        body.width,
+    ));
 
     for (index, row) in listed.iter().copied().enumerate().skip(offset).take(height) {
         let cursor = index == view.row_cursor;
@@ -124,11 +142,15 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
             // The arrangement already decided which kind of row this is, so
             // nothing here re-derives it from the track's own fields.
             crate::app::Row::Stream(at) => {
-                let Some(track) = view.state.track(at) else { continue };
+                let Some(track) = view.state.track(at) else {
+                    continue;
+                };
                 super::row_for(track, &shown, view, cursor, view.dragging)
             }
             crate::app::Row::Tags(at) => {
-                let Some(track) = view.state.track(at) else { continue };
+                let Some(track) = view.state.track(at) else {
+                    continue;
+                };
                 tags_line(track, body.width, view, cursor, true)
             }
             crate::app::Row::TagsCaptions => {
@@ -158,7 +180,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
 
                 // The whole cell, not just the character in it: this is the same
                 // control as the ticks below it, so it wears the same lane.
-                let cell = tick_at(view, body.width).saturating_sub(1).min(characters.len());
+                let cell = tick_at(view, body.width)
+                    .saturating_sub(1)
+                    .min(characters.len());
                 let after = (cell + 3).min(characters.len());
 
                 let cursor_state = CursorState::for_row(cursor, focused);
@@ -172,7 +196,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
 
                 Line::from(vec![
                     Span::styled(characters[..cell].iter().collect::<String>(), style),
-                    Span::styled(characters[cell..after].iter().collect::<String>(), lane.add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        characters[cell..after].iter().collect::<String>(),
+                        lane.add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled(characters[after..].iter().collect::<String>(), style),
                 ])
             }
@@ -181,11 +208,27 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
         lines.push(line);
     }
 
-    let block = titled_block(view.layout, view.theme, super::super::tracks_title(view.theme, view.state.census(), body.width), focused);
+    let block = titled_block(
+        view.layout,
+        view.theme,
+        super::super::tracks_title(view.theme, view.state.census(), body.width),
+        focused,
+    );
     frame.render_widget(Paragraph::new(lines).block(block), area);
 
     let header_height = view.layout.tracks_header.height();
-    let bar = super::super::scrollbar(frame, view.layout, view.theme, focused, crate::app::Pane::Tracks, area, header_height, offset, height, listed.len());
+    let bar = super::super::scrollbar(
+        frame,
+        view.layout,
+        view.theme,
+        focused,
+        crate::app::Pane::Tracks,
+        area,
+        header_height,
+        offset,
+        height,
+        listed.len(),
+    );
 
     // Both, as the ordinary path does. Leaving these out of one arrangement made
     // a list that silently ended -- which is the failure the marks exist to
@@ -194,7 +237,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
         crate::layout::HeaderStyle::Rule => Some(area.y + header_height),
         _ => None,
     };
-    super::super::overflow_marks(frame, view.layout, view.theme, focused, area, rule_row, offset, height, listed.len());
+    super::super::overflow_marks(
+        frame,
+        view.layout,
+        view.theme,
+        focused,
+        area,
+        rule_row,
+        offset,
+        height,
+        listed.len(),
+    );
 
     // Last, over the rows: it is a list of what the next keystroke chooses
     // between, so it has to be readable even where a row would be.
@@ -251,13 +304,23 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
 /// pair and half of one answers nothing -- "Encoder" could be anything, while
 /// "Encoder=Lavc59.37.100 libx264" is plainly ffmpeg talking about itself. What
 /// does not fit is what you open the properties pane for.
-pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool, name_the_track: bool) -> Line<'a> {
+pub(super) fn tags_line<'a>(
+    tags_row: &'a Track,
+    width: u16,
+    view: &View,
+    cursor: bool,
+    name_the_track: bool,
+) -> Line<'a> {
     let owner = view.state.tagged_track(tags_row);
 
     // What it is, in the same word the type column uses upstairs. Without it the
     // section is a list of ticks and numbers that says nothing about itself once
     // its captions have scrolled away.
-    let kind = if tags_row.kind == "global-tags" { "global" } else { "tags" };
+    let kind = if tags_row.kind == "global-tags" {
+        "global"
+    } else {
+        "tags"
+    };
 
     // Who it is about. A global tag targets the whole segment rather than any
     // track -- there is no filename in it, only the absence of a TrackUID -- so
@@ -272,7 +335,11 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
     // characters and pasted in front of this column -- fifteen columns to say what
     // one says, and `Show.S01E01.part1.mkv` and `…part2.mkv` are told apart by the
     // last digit of an elision either way.
-    let mark = view.state.file_number(tags_row).map(crate::model::file_mark).filter(|mark| !mark.is_empty());
+    let mark = view
+        .state
+        .file_number(tags_row)
+        .map(crate::model::file_mark)
+        .filter(|mark| !mark.is_empty());
 
     let cursor_state = CursorState::for_row(cursor, view.focus == Focus::Tracks);
     let mut style = view.theme.row(cursor_state);
@@ -285,7 +352,11 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
     // Under its own track, the track's name is on the line above; in a section
     // of its own it is the only thing telling two rows apart. Same columns
     // either way, so the two treatments line up and read alike.
-    let about = if name_the_track { fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH) } else { " ".repeat(ABOUT_WIDTH) };
+    let about = if name_the_track {
+        fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH)
+    } else {
+        " ".repeat(ABOUT_WIDTH)
+    };
 
     // The same lane the track table paints on its editable cells, at whatever
     // level this row is drawn.
@@ -297,7 +368,10 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
     // Reversing swaps foreground and background, so both colours come from the
     // checked cursor-lane pair rather than from whichever span happened to be
     // underneath it.
-    let lane = if cursor && view.focus == Focus::Tracks && view.cell == Some(crate::layout::Column::Copy) {
+    let lane = if cursor
+        && view.focus == Focus::Tracks
+        && view.cell == Some(crate::layout::Column::Copy)
+    {
         lane.add_modifier(Modifier::REVERSED)
     } else {
         lane
@@ -316,14 +390,20 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         // control -- one bit, whether this goes into the output -- and the tint
         // is what says a cell can be acted on, so leaving it off here made the
         // one editable thing in this table the only one not saying so.
-        Span::styled(format!(" {} ", fit(&tick(tags_row.copy), 1)), lane.add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!(" {} ", fit(&tick(tags_row.copy), 1)),
+            lane.add_modifier(Modifier::BOLD),
+        ),
         // Up to the column the table's glyph stands in, so the two tables line up
         // whatever the widths and gaps above have settled on.
         Span::styled(
             " ".repeat(glyph_at(view, width).saturating_sub(tick_at(view, width) + 2)),
             style,
         ),
-        Span::styled("⌗", style.patch(ratatui::style::Style::default().fg(colour_for_kind(view.theme, "tags")))),
+        Span::styled(
+            "⌗",
+            style.patch(ratatui::style::Style::default().fg(colour_for_kind(view.theme, "tags"))),
+        ),
         // In the blank after the glyph, quiet, exactly as the track rows carry it:
         // one cell either way, so the columns after it do not move when a second
         // file is opened.
@@ -334,7 +414,10 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         // Grey, as in the track table: these are read from the file and cannot
         // be changed here. The tick can, and the values will be able to be, so
         // those keep their colours -- the grey is what says which is which.
-        Span::styled(fit(kind, KIND_WIDTH), style.patch(view.theme.read_only_cell(cursor_state))),
+        Span::styled(
+            fit(kind, KIND_WIDTH),
+            style.patch(view.theme.read_only_cell(cursor_state)),
+        ),
         Span::styled(about, style.patch(view.theme.read_only_cell(cursor_state))),
         Span::styled(
             format!("{:>3} ", tags_row.entries().unwrap_or(0)),
@@ -347,7 +430,12 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
     // one colour made a row of "a=b, c=d" that has to be parsed rather than
     // read.
     let mut room = rest;
-    for (index, (name, value)) in owner.map(|track| track.all_tags()).unwrap_or_default().into_iter().enumerate() {
+    for (index, (name, value)) in owner
+        .map(|track| track.all_tags())
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+    {
         if room == 0 {
             break;
         }
@@ -358,7 +446,10 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
 
         let key = super::super::elide_end(&format!("{name}: "), room);
         room = room.saturating_sub(display_width(&key));
-        spans.push(Span::styled(key, style.patch(view.theme.secondary_cell(cursor_state))));
+        spans.push(Span::styled(
+            key,
+            style.patch(view.theme.secondary_cell(cursor_state)),
+        ));
 
         let said = super::super::elide_end(&value, room);
         room = room.saturating_sub(display_width(&said));

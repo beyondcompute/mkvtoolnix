@@ -103,24 +103,36 @@ fn main() -> std::process::ExitCode {
 
         for (name, layout) in [
             ("underlined header — one row", Layout::default()),
-            ("rule under header — one row more per pane", Layout {
-                header: HeaderStyle::Rule,
-                ..Layout::default()
-            }),
-            ("bare header — least furniture", Layout {
-                header: HeaderStyle::Bare,
-                ..Layout::default()
-            }),
-            ("no borders", Layout {
-                borders: BorderStyle::None,
-                gutter: 1,
-                files_height: 4,
-                ..Layout::default()
-            }),
-            ("no side pane", Layout {
-                editor_position: EditorPosition::Hidden,
-                ..Layout::default()
-            }),
+            (
+                "rule under header — one row more per pane",
+                Layout {
+                    header: HeaderStyle::Rule,
+                    ..Layout::default()
+                },
+            ),
+            (
+                "bare header — least furniture",
+                Layout {
+                    header: HeaderStyle::Bare,
+                    ..Layout::default()
+                },
+            ),
+            (
+                "no borders",
+                Layout {
+                    borders: BorderStyle::None,
+                    gutter: 1,
+                    files_height: 4,
+                    ..Layout::default()
+                },
+            ),
+            (
+                "no side pane",
+                Layout {
+                    editor_position: EditorPosition::Hidden,
+                    ..Layout::default()
+                },
+            ),
         ] {
             println!("\n════ {name} ════\n");
             println!("{}", preview::render_with(&layout, width, height));
@@ -129,7 +141,10 @@ fn main() -> std::process::ExitCode {
     }
 
     if options.preview {
-        println!("{}", preview::render_to_text(&preview::sample_state(), &Layout::default(), width, height));
+        println!(
+            "{}",
+            preview::render_to_text(&preview::sample_state(), &Layout::default(), width, height)
+        );
         return std::process::ExitCode::SUCCESS;
     }
 
@@ -202,7 +217,10 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     let binary = options.core.clone().unwrap_or_else(default_core_path);
 
     if !binary.is_file() {
-        return Err(format!("{} does not exist (rake apps:core)", binary.display()));
+        return Err(format!(
+            "{} does not exist (rake apps:core)",
+            binary.display()
+        ));
     }
 
     // Its own scratch directory for settings, so a run cannot disturb the real
@@ -227,9 +245,14 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     // Required rather than defaulted to zero, which is what indexing gave: a
     // handshake with no protocol number in it is not a handshake, and reading it
     // as "protocol 0" turned a malformed greeting into a version complaint.
-    let hello = client.ask(wire::Hello {}).map_err(|e| describe(&client, e))?;
+    let hello = client
+        .ask(wire::Hello {})
+        .map_err(|e| describe(&client, e))?;
     if hello.protocol != 1 {
-        return Err(format!("the core speaks protocol {}, this front-end speaks 1", hello.protocol));
+        return Err(format!(
+            "the core speaks protocol {}, this front-end speaks 1",
+            hello.protocol
+        ));
     }
 
     // Best effort, and deliberately not fatal: a machine with no encoder is a
@@ -243,7 +266,12 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         let paths: Vec<String> = options
             .files
             .iter()
-            .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()).to_string_lossy().into_owned())
+            .map(|p| {
+                p.canonicalize()
+                    .unwrap_or_else(|_| p.clone())
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .collect();
 
         // `merge.new`, not `merge.addFiles`: these files are the configuration the
@@ -251,11 +279,16 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         // keeps them off the undo stack. Sent through it even though nothing is
         // open yet -- what makes them a starting point is being named here, not
         // the configuration happening to be empty.
-        client.ask(wire::NewConfig { paths }).map_err(|e| describe(&client, e))?
+        client
+            .ask(wire::NewConfig { paths })
+            .map_err(|e| describe(&client, e))?
     };
 
     let treatment = options.tags;
-    let diagnostic_layout = Layout { tags: treatment, ..Layout::default() };
+    let diagnostic_layout = Layout {
+        tags: treatment,
+        ..Layout::default()
+    };
     let track = options.cursor.min(state.tracks.len().saturating_sub(1));
 
     if options.inspect {
@@ -277,7 +310,16 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         return Ok(Some(frame));
     }
 
-    let outcome = interactive(client, encoder, encoders, state, mode, !options.no_measure, treatment, scratch);
+    let outcome = interactive(
+        client,
+        encoder,
+        encoders,
+        state,
+        mode,
+        !options.no_measure,
+        treatment,
+        scratch,
+    );
     outcome.map(|()| None)
 }
 
@@ -289,7 +331,13 @@ fn selected_theme(chosen: Option<theme::Mode>) -> (&'static str, theme::Mode) {
 }
 
 /// A keystroke while the name prompt is open. It takes all of them.
-fn prompt_key(client: &mut Client, encoder: &mut Option<Client>, application: &mut app::App, key: crossterm::event::KeyEvent, reordering: &mut bool) {
+fn prompt_key(
+    client: &mut Client,
+    encoder: &mut Option<Client>,
+    application: &mut app::App,
+    key: crossterm::event::KeyEvent,
+    reordering: &mut bool,
+) {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     match key.code {
@@ -353,7 +401,13 @@ fn prompt_key(client: &mut Client, encoder: &mut Option<Client>, application: &m
 /// binary, where no test reaches it -- and the nine-armed match it used to hold
 /// ended in a catch-all that stored the highlighted match for every key it did not
 /// recognise, so `U` set a language *and* redid the last change.
-fn language_key(client: &mut Client, encoder: &mut Option<Client>, application: &mut app::App, key: crossterm::event::KeyEvent, reordering: &mut bool) -> bool {
+fn language_key(
+    client: &mut Client,
+    encoder: &mut Option<Client>,
+    application: &mut app::App,
+    key: crossterm::event::KeyEvent,
+    reordering: &mut bool,
+) -> bool {
     use app::{Intent, Next};
 
     let intent = Intent::of(key, application.typing().is_some());
@@ -386,13 +440,6 @@ fn language_key(client: &mut Client, encoder: &mut Option<Client>, application: 
 
     spent
 }
-
-
-
-
-
-
-
 
 fn default_core_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -432,7 +479,10 @@ fn request_unambiguous_keys() -> bool {
 }
 
 fn release_unambiguous_keys() {
-    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::PopKeyboardEnhancementFlags);
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::PopKeyboardEnhancementFlags
+    );
 }
 
 /// Runs `$EDITOR` on whatever the request names, and turns what comes back into
@@ -462,7 +512,9 @@ fn hand_to_the_desktop(
     application: &mut app::App,
     request: mtx_tui::command::Request,
 ) -> Option<mtx_tui::command::Request> {
-    let mtx_tui::command::Request::View { track } = request else { return Some(request) };
+    let mtx_tui::command::Request::View { track } = request else {
+        return Some(request);
+    };
 
     let into = mtx_tui::paths::viewing();
 
@@ -472,7 +524,11 @@ fn hand_to_the_desktop(
         // be believed, so repeating either would be passing a stranger's claim on
         // as though we had checked it.
         Ok(viewable) => match mtx_tui::viewer::show(std::path::Path::new(&viewable.path)) {
-            Ok(()) => format!("opened {} \u{2014} {}", crate::model::human_bytes(viewable.bytes), viewable.kind),
+            Ok(()) => format!(
+                "opened {} \u{2014} {}",
+                crate::model::human_bytes(viewable.bytes),
+                viewable.kind
+            ),
             Err(error) => error,
         },
         Err(error) => error,
@@ -495,11 +551,18 @@ fn externalise<B: ratatui::backend::Backend>(
     use mtx_tui::command::{Request, Target};
     use mtx_tui::document;
 
-    let Request::Externalise(target) = request else { return Some(request) };
+    let Request::Externalise(target) = request else {
+        return Some(request);
+    };
 
     let edits = match &target {
         Target::Row(id) => {
-            let track = application.state.tracks.iter().find(|track| track.id == *id)?.clone();
+            let track = application
+                .state
+                .tracks
+                .iter()
+                .find(|track| track.id == *id)?
+                .clone();
             let schema = application.schema().to_vec();
             let text = document::write_row(&application.state, &schema, &track);
 
@@ -632,14 +695,25 @@ fn externalise<B: ratatui::backend::Backend>(
             let property = if *key == synthetic.key {
                 synthetic
             } else {
-                application.schema().iter().find(|property| property.key == *key)?.clone()
+                application
+                    .schema()
+                    .iter()
+                    .find(|property| property.key == *key)?
+                    .clone()
             };
 
             // Cloned, because the editor runs for as long as somebody takes to
             // think and the borrow cannot last that long.
-            let tracks: Vec<mtx_tui::model::Track> =
-                application.rows_for_column(key).into_iter().cloned().collect();
-            let text = document::write_column(&application.state, &property, &tracks.iter().collect::<Vec<_>>());
+            let tracks: Vec<mtx_tui::model::Track> = application
+                .rows_for_column(key)
+                .into_iter()
+                .cloned()
+                .collect();
+            let text = document::write_column(
+                &application.state,
+                &property,
+                &tracks.iter().collect::<Vec<_>>(),
+            );
 
             let saved = through_editor(terminal, scratch, &property.key, &text, application)?;
             document::read_column(&saved, &property, &tracks.iter().collect::<Vec<_>>())
@@ -743,8 +817,14 @@ fn bar_hints(application: &app::App, keymap: &[keys::Binding]) -> Vec<ui::Hint> 
             // groups an action with its counterpart, and a direction does not
             // change what a key is about. Rank is read the same way and for the
             // same reason.
-            let scope = actions.first().map(|action| action.scope()).unwrap_or(app::Scope::Global);
-            let rank = actions.first().map(|action| action.rank()).unwrap_or(app::Rank::Working);
+            let scope = actions
+                .first()
+                .map(|action| action.scope())
+                .unwrap_or(app::Scope::Global);
+            let rank = actions
+                .first()
+                .map(|action| action.rank())
+                .unwrap_or(app::Rank::Working);
 
             ui::Hint {
                 key: hint,
@@ -806,11 +886,21 @@ fn hint_state(
     }
 
     if application.cell_takes_text() && actions.contains(&Action::Edit) {
-        return (if application.typing().is_some() { "choose" } else { label }, true);
+        return (
+            if application.typing().is_some() {
+                "choose"
+            } else {
+                label
+            },
+            true,
+        );
     }
 
     if let Some(field) = application.typing() {
-        if actions.iter().any(|action| matches!(action, Action::MoveCursor(_))) {
+        if actions
+            .iter()
+            .any(|action| matches!(action, Action::MoveCursor(_)))
+        {
             let available = actions.iter().any(|action| match action {
                 Action::MoveCursor(Direction::Up) => field.at() > 0,
                 Action::MoveCursor(Direction::Down) => field.at() + 1 < field.matches().len(),
@@ -826,7 +916,12 @@ fn hint_state(
         }
     }
 
-    (label, actions.iter().any(|action| application.is_available(*action)))
+    (
+        label,
+        actions
+            .iter()
+            .any(|action| application.is_available(*action)),
+    )
 }
 
 /// Prints what the terminal actually delivers.
@@ -841,9 +936,11 @@ fn report_keys() -> Result<(), String> {
 
     let enhanced = request_unambiguous_keys();
 
-    println!("terminal: TERM={} TERM_PROGRAM={}\r",
+    println!(
+        "terminal: TERM={} TERM_PROGRAM={}\r",
         std::env::var("TERM").unwrap_or_else(|_| "(unset)".into()),
-        std::env::var("TERM_PROGRAM").unwrap_or_else(|_| "(unset)".into()));
+        std::env::var("TERM_PROGRAM").unwrap_or_else(|_| "(unset)".into())
+    );
     println!(
         "enhanced keyboard protocol: {}\r",
         if enhanced {
@@ -863,12 +960,17 @@ fn report_keys() -> Result<(), String> {
             let modifiers = if key.modifiers.is_empty() {
                 "none".to_owned()
             } else {
-                format!("{:?}", key.modifiers).replace("KeyModifiers(", "").replace(')', "")
+                format!("{:?}", key.modifiers)
+                    .replace("KeyModifiers(", "")
+                    .replace(')', "")
             };
 
             // The kind is the whole point of the probe: without Release events
             // there is no such thing as a held key.
-            println!("  code {:<12?} modifiers {:<20} kind {:?}\r", key.code, modifiers, key.kind);
+            println!(
+                "  code {:<12?} modifiers {:<20} kind {:?}\r",
+                key.code, modifiers, key.kind
+            );
 
             if key.code == crossterm::event::KeyCode::Char('q') {
                 break;
@@ -900,7 +1002,9 @@ fn interactive(
 ) -> Result<(), String> {
     use crossterm::event::{self, Event};
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
-    use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
+    use crossterm::terminal::{
+        disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+    };
     use ratatui::backend::CrosstermBackend;
     use ratatui::Terminal;
 
@@ -916,8 +1020,9 @@ fn interactive(
         previous_hook(info);
     }));
 
-    enable_raw_mode()
-        .map_err(|e| format!("this needs a terminal; try --once to render a single frame instead ({e})"))?;
+    enable_raw_mode().map_err(|e| {
+        format!("this needs a terminal; try --once to render a single frame instead ({e})")
+    })?;
     request_unambiguous_keys();
     let mut out = std::io::stdout();
     if let Err(error) = crossterm::execute!(out, EnterAlternateScreen) {
@@ -963,7 +1068,12 @@ fn interactive(
     // What a track may carry, asked once for the same reason. Empty when the
     // core will not say, and then both editor keys are dark rather than offering
     // a file whose lines nothing would accept.
-    application.learn_schema(client.ask(wire::TrackSchema {}).map(|schema| schema.properties).unwrap_or_default());
+    application.learn_schema(
+        client
+            .ask(wire::TrackSchema {})
+            .map(|schema| schema.properties)
+            .unwrap_or_default(),
+    );
 
     // Asked once, like the schema and the encoder list: it is a fact about the
     // session, not about the row under the cursor, and asking per keystroke would
@@ -990,7 +1100,10 @@ fn interactive(
     if !application.state.files.is_empty() {
         session::measure(&mut client, &mut application);
     }
-    let base = Layout { tags, ..Layout::default() };
+    let base = Layout {
+        tags,
+        ..Layout::default()
+    };
     // Detected once at startup. A terminal's background does not change while it
     // is running, and re-checking every frame would mean a query per redraw.
     let theme = mtx_tui::theme::Theme::of(mode);
@@ -1019,8 +1132,15 @@ fn interactive(
         // Scrolling depends on the terminal's current size, so it is settled
         // here, against the same split the renderer will use, rather than in the
         // action layer -- which is deliberately size-unaware.
-        let panes = settings.split(terminal.size().map(|size| Rect::new(0, 0, size.width, size.height)).unwrap_or_default());
-        let track_rows = ui::inner(&settings, panes.tracks).height.saturating_sub(settings.tracks_header.height()) as usize;
+        let panes = settings.split(
+            terminal
+                .size()
+                .map(|size| Rect::new(0, 0, size.width, size.height))
+                .unwrap_or_default(),
+        );
+        let track_rows = ui::inner(&settings, panes.tracks)
+            .height
+            .saturating_sub(settings.tracks_header.height()) as usize;
         let file_rows = panes
             .files
             // No header row: the files pane's captions live in its border.
@@ -1085,7 +1205,7 @@ fn interactive(
             measuring: application.spinning(),
             mode: application.mode(),
             progress: application.progress,
-        encoding: application.encoding,
+            encoding: application.encoding,
             mux_pace: application.mux_pace,
             cell_takes_text: application.cell_takes_text(),
             dragging: pointer.is_dragging(),
@@ -1175,7 +1295,13 @@ fn interactive(
 
                     if let Some(yes) = answer {
                         if let Some(request) = application.answer(yes) {
-                            apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
+                            apply(
+                                &mut client,
+                                &mut encoder,
+                                &mut application,
+                                request,
+                                &mut reordering,
+                            );
                         }
                     }
 
@@ -1189,7 +1315,13 @@ fn interactive(
                 // The path field owns the keyboard, as every box here does.
                 if application.opening().is_some() {
                     if let Some(request) = application.key_in_opening(key.code, key.modifiers) {
-                        apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
+                        apply(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            request,
+                            &mut reordering,
+                        );
                     }
 
                     continue;
@@ -1197,7 +1329,13 @@ fn interactive(
 
                 if application.encoding().is_some() {
                     if let Some(request) = application.key_in_encode(key.code, key.modifiers) {
-                        apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
+                        apply(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            request,
+                            &mut reordering,
+                        );
                     }
 
                     continue;
@@ -1208,11 +1346,25 @@ fn interactive(
                 // language cell exists to avoid, and the reason a name does not
                 // get the same treatment.
                 if application.prompt().is_some() {
-                    prompt_key(&mut client, &mut encoder, &mut application, key, &mut reordering);
+                    prompt_key(
+                        &mut client,
+                        &mut encoder,
+                        &mut application,
+                        key,
+                        &mut reordering,
+                    );
                     continue;
                 }
 
-                if application.cell_takes_text() && language_key(&mut client, &mut encoder, &mut application, key, &mut reordering) {
+                if application.cell_takes_text()
+                    && language_key(
+                        &mut client,
+                        &mut encoder,
+                        &mut application,
+                        key,
+                        &mut reordering,
+                    )
+                {
                     continue;
                 }
 
@@ -1282,11 +1434,23 @@ fn interactive(
                     continue;
                 }
 
-                if let crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) = mouse.kind {
-                    if let Some(spot) = drawn.hints.iter().find(|spot| spot.holds(mouse.column, mouse.row)) {
+                if let crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) =
+                    mouse.kind
+                {
+                    if let Some(spot) = drawn
+                        .hints
+                        .iter()
+                        .find(|spot| spot.holds(mouse.column, mouse.row))
+                    {
                         if application.is_available(spot.action) {
                             if let Some(request) = application.act(spot.action) {
-                                apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
+                                apply(
+                                    &mut client,
+                                    &mut encoder,
+                                    &mut application,
+                                    request,
+                                    &mut reordering,
+                                );
                             }
                         }
 
@@ -1294,7 +1458,10 @@ fn interactive(
                     }
                 }
 
-                let offsets = mouse::Offsets { tracks: application.tracks.offset(), files: application.files.offset() };
+                let offsets = mouse::Offsets {
+                    tracks: application.tracks.offset(),
+                    files: application.files.offset(),
+                };
                 let landed = mouse::hit(&settings, area, offsets, mouse.column, mouse.row);
 
                 // Whether the row under the pointer can be picked up, and which
@@ -1315,13 +1482,17 @@ fn interactive(
                     Some((app::Pane::Tracks, row)) => (
                         application.tracks.cursor(),
                         Some(row),
-                        application.track_at_row(row).is_some_and(model::Track::has_a_place_in_the_order),
+                        application
+                            .track_at_row(row)
+                            .is_some_and(model::Track::has_a_place_in_the_order),
                     ),
                     // Every file can be dragged; whether a particular *step* would
                     // only reorder it is asked of each step, in `effect_of`, the
                     // same way the core is asked about a track.
                     Some((app::Pane::Files, row)) => (
-                        application.band_position(application.files.cursor()).unwrap_or(0),
+                        application
+                            .band_position(application.files.cursor())
+                            .unwrap_or(0),
                         application.band_position(row),
                         row < application.state.files.len(),
                     ),
@@ -1336,7 +1507,17 @@ fn interactive(
 
                 let covered = application.mode().covers_the_panes();
 
-                pointer.actions(mouse.kind, landed, mouse::Under { cursor, target, movable, sticky_tags, covered })
+                pointer.actions(
+                    mouse.kind,
+                    landed,
+                    mouse::Under {
+                        cursor,
+                        target,
+                        movable,
+                        sticky_tags,
+                        covered,
+                    },
+                )
             }
 
             _ => Vec::new(),
@@ -1355,28 +1536,52 @@ fn interactive(
                 continue;
             }
 
-            let Some(request) = application.act(action) else { continue };
+            let Some(request) = application.act(action) else {
+                continue;
+            };
 
             // The one request the session cannot carry out: it wants the
             // terminal, and the terminal belongs to this loop. What comes back
             // is an ordinary request, or nothing if the editor was quit without
             // saving.
-            let Some(request) = externalise(&mut terminal, &mut client, scratch, &mut application, request) else { continue };
+            let Some(request) = externalise(
+                &mut terminal,
+                &mut client,
+                scratch,
+                &mut application,
+                request,
+            ) else {
+                continue;
+            };
 
             // The other request the session cannot carry out. It wants no terminal
             // -- the desktop launcher returns at once -- but it does start a
             // process, and a test of the session must not open an application on
             // whoever is running it. So it is done here, where no test reaches.
-            let Some(request) = hand_to_the_desktop(&mut client, &mut application, request) else { continue };
+            let Some(request) = hand_to_the_desktop(&mut client, &mut application, request) else {
+                continue;
+            };
 
-            apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
+            apply(
+                &mut client,
+                &mut encoder,
+                &mut application,
+                request,
+                &mut reordering,
+            );
         }
 
         // After them, and for all of them: a surface belongs to the rows it was
         // opened for, and an action can move the cursor off them without ever
         // passing through that surface's own keys. See `settle_the_surface`.
         if let Some(request) = application.settle_the_surface() {
-            apply(&mut client, &mut encoder, &mut application, request, &mut reordering);
+            apply(
+                &mut client,
+                &mut encoder,
+                &mut application,
+                request,
+                &mut reordering,
+            );
         }
 
         if !application.running {
@@ -1385,9 +1590,14 @@ fn interactive(
     };
 
     release_unambiguous_keys();
-    let cleanup = disable_raw_mode()
+    let cleanup = disable_raw_mode().map_err(|e| e.to_string()).and_then(|_| {
+        crossterm::execute!(
+            terminal.backend_mut(),
+            DisableMouseCapture,
+            LeaveAlternateScreen
+        )
         .map_err(|e| e.to_string())
-        .and_then(|_| crossterm::execute!(terminal.backend_mut(), DisableMouseCapture, LeaveAlternateScreen).map_err(|e| e.to_string()));
+    });
 
     if let Some(encoder) = encoder.as_mut() {
         encoder.shutdown();
@@ -1422,7 +1632,11 @@ mod tests {
             path
         };
 
-        assert!(!path.exists(), "the directory outlived the guard: {}", path.display());
+        assert!(
+            !path.exists(),
+            "the directory outlived the guard: {}",
+            path.display()
+        );
     }
 
     #[test]
@@ -1430,7 +1644,10 @@ mod tests {
         let options = Options::try_parse_from(["mtx-tui", "--theme", "light", "--theme-probe"])
             .expect("valid theme options");
 
-        assert_eq!(selected_theme(options.theme), ("--theme", theme::Mode::Light));
+        assert_eq!(
+            selected_theme(options.theme),
+            ("--theme", theme::Mode::Light)
+        );
     }
 
     #[test]
@@ -1457,7 +1674,8 @@ mod tests {
         // split `u/U` apart, and one that misleads in a mode people are in far more
         // often than they are looking at an empty pane.
         let application = app::App::new(
-            serde_json::from_str(r#"{"files":[],"tracks":[{"id":"t0","type":"video"}]}"#).expect("a state"),
+            serde_json::from_str(r#"{"files":[],"tracks":[{"id":"t0","type":"video"}]}"#)
+                .expect("a state"),
         );
         let keymap = keys::default_keymap();
         let (hint, actions) = keys::hints(&keymap)
@@ -1465,12 +1683,19 @@ mod tests {
             .find(|(hint, _)| *hint == "tab, f/t/p")
             .expect("the pane hint");
 
-        assert!(!application.is_available(app::Action::Focus(app::Pane::Files)), "there are no files to go to");
+        assert!(
+            !application.is_available(app::Action::Focus(app::Pane::Files)),
+            "there are no files to go to"
+        );
         assert!(application.is_available(app::Action::Focus(app::Pane::Properties)));
 
         let lit = application.is_available(app::Action::CyclePane(app::Direction::Down))
             || application.is_available(app::Action::CyclePane(app::Direction::Up));
-        assert_eq!(hint_state(&application, &keymap, hint, &actions), ("pane", lit), "the entry answers for tab");
+        assert_eq!(
+            hint_state(&application, &keymap, hint, &actions),
+            ("pane", lit),
+            "the entry answers for tab"
+        );
     }
 
     #[test]
@@ -1495,18 +1720,38 @@ mod tests {
         // the row, so it is `Working` and the default happened to be right for it.
         // A default that is right by luck for one of three is the thing to remove.
         for (key, actions) in keys::hints(&keymap) {
-            let hint = hints.iter().find(|hint| hint.key == key).expect("every hint is built");
+            let hint = hints
+                .iter()
+                .find(|hint| hint.key == key)
+                .expect("every hint is built");
 
-            assert_eq!(hint.rank, actions[0].rank(), "{key} does not carry the rank of {:?}", actions[0]);
+            assert_eq!(
+                hint.rank,
+                actions[0].rank(),
+                "{key} does not carry the rank of {:?}",
+                actions[0]
+            );
         }
 
-        let named = |wanted| hints.iter().find(|hint| hint.key == wanted).expect("a named hint");
+        let named = |wanted| {
+            hints
+                .iter()
+                .find(|hint| hint.key == wanted)
+                .expect("a named hint")
+        };
 
         // And not vacuous: the two that were wrong are the two the bar can afford
         // to drop, and they name no single action to have read it from.
         for pair in ["arrows", "tab, f/t/p"] {
-            assert!(named(pair).action.is_none(), "{pair} names one action, so it is not the case this is about");
-            assert_eq!(named(pair).rank, app::Rank::Spellable, "{pair} outranks the keys that act on a row");
+            assert!(
+                named(pair).action.is_none(),
+                "{pair} names one action, so it is not the case this is about"
+            );
+            assert_eq!(
+                named(pair).rank,
+                app::Rank::Spellable,
+                "{pair} outranks the keys that act on a row"
+            );
         }
     }
 
@@ -1531,7 +1776,12 @@ mod tests {
         application.set_viewport(10, 10, 10, 10);
         let keymap = keys::default_keymap();
         let hints = keys::hints(&keymap);
-        let named = |wanted| hints.iter().find(|(hint, _)| *hint == wanted).expect("a named hint");
+        let named = |wanted| {
+            hints
+                .iter()
+                .find(|(hint, _)| *hint == wanted)
+                .expect("a named hint")
+        };
 
         // In the files pane, where the thing to get rid of is the file.
         application.act(Action::Focus(app::Pane::Files));
@@ -1542,12 +1792,23 @@ mod tests {
         );
 
         let (clear, clearing) = named("ctrl+u");
-        assert_eq!(hint_state(&application, &keymap, clear, clearing).0, "close", "ctrl+u is labelled for the wrong pane");
+        assert_eq!(
+            hint_state(&application, &keymap, clear, clearing).0,
+            "close",
+            "ctrl+u is labelled for the wrong pane"
+        );
 
         // And back in the table, where it clears a cell and says so.
         application.act(Action::Focus(app::Pane::Tracks));
-        assert_eq!(application.delegation_of(Action::ClearCell), None, "it should not delegate in the table");
-        assert_eq!(hint_state(&application, &keymap, clear, clearing).0, "clear");
+        assert_eq!(
+            application.delegation_of(Action::ClearCell),
+            None,
+            "it should not delegate in the table"
+        );
+        assert_eq!(
+            hint_state(&application, &keymap, clear, clearing).0,
+            "clear"
+        );
 
         // The tags captions row, where the tick under the cursor is the
         // keep-or-drop-all one.
@@ -1565,7 +1826,11 @@ mod tests {
         );
 
         let (space, copying) = named("space");
-        assert_eq!(hint_state(&application, &keymap, space, copying).0, "all tags", "space is labelled for one row");
+        assert_eq!(
+            hint_state(&application, &keymap, space, copying).0,
+            "all tags",
+            "space is labelled for one row"
+        );
 
         // And `x`, whose object is different on every kind of row: a track's
         // properties on one, a file's chapters on another. It was labelled "row",
@@ -1584,7 +1849,11 @@ mod tests {
         application.learn_schema(vec![]);
 
         let (edit, editing) = named("x");
-        assert_eq!(hint_state(&application, &keymap, edit, editing).0, "edit track", "x is not labelled for a track");
+        assert_eq!(
+            hint_state(&application, &keymap, edit, editing).0,
+            "edit track",
+            "x is not labelled for a track"
+        );
 
         application.tracks.move_to(1, 10, 10);
         assert_eq!(
@@ -1612,23 +1881,49 @@ mod tests {
         application.set_editable_columns(vec![layout::Column::Language]);
         let keymap = keys::default_keymap();
         let hints = keys::hints(&keymap);
-        let named = |wanted| hints.iter().find(|(hint, _)| *hint == wanted).expect("a named hint");
+        let named = |wanted| {
+            hints
+                .iter()
+                .find(|(hint, _)| *hint == wanted)
+                .expect("a named hint")
+        };
 
         let (enter, edit) = named("enter");
-        assert!(!application.is_available(Action::Edit), "App itself does not query the language vocabulary");
-        assert_eq!(hint_state(&application, &keymap, enter, edit), ("change", true), "the event loop does");
+        assert!(
+            !application.is_available(Action::Edit),
+            "App itself does not query the language vocabulary"
+        );
+        assert_eq!(
+            hint_state(&application, &keymap, enter, edit),
+            ("change", true),
+            "the event loop does"
+        );
 
         application.type_into_cell(
             String::new(),
             vec![
-                model::Language { tag: "en".to_owned(), name: "English".to_owned(), common: true },
-                model::Language { tag: "fi".to_owned(), name: "Finnish".to_owned(), common: true },
+                model::Language {
+                    tag: "en".to_owned(),
+                    name: "English".to_owned(),
+                    common: true,
+                },
+                model::Language {
+                    tag: "fi".to_owned(),
+                    name: "Finnish".to_owned(),
+                    common: true,
+                },
             ],
         );
         let (arrows, movement) = named("arrows");
         assert!(movement.contains(&Action::MoveCursor(Direction::Down)));
-        assert_eq!(hint_state(&application, &keymap, arrows, movement), ("choose", true));
-        assert_eq!(hint_state(&application, &keymap, enter, edit), ("choose", true));
+        assert_eq!(
+            hint_state(&application, &keymap, arrows, movement),
+            ("choose", true)
+        );
+        assert_eq!(
+            hint_state(&application, &keymap, enter, edit),
+            ("choose", true)
+        );
 
         application.stop_typing();
 
@@ -1674,7 +1969,10 @@ mod tests {
                 application.act(Action::Open);
             }),
             ("the re-encode box", |application| {
-                application.open_encode(app::Source { channels: Some(6), bitrate_bps: Some(448_000) });
+                application.open_encode(app::Source {
+                    channels: Some(6),
+                    bitrate_bps: Some(448_000),
+                });
             }),
             ("the overwrite question", |application| {
                 application.act(Action::Mux);
@@ -1687,19 +1985,30 @@ mod tests {
 
             // Asserted, because a surface that failed to open would make every
             // claim below pass for the wrong reason.
-            assert!(application.mode().owns_the_keyboard(), "{surface} did not open, so this proves nothing");
+            assert!(
+                application.mode().owns_the_keyboard(),
+                "{surface} did not open, so this proves nothing"
+            );
 
             for (hint, actions) in &hints {
-                assert!(!hint_state(&application, &keymap, hint, actions).1, "{hint} is lit over {surface}");
+                assert!(
+                    !hint_state(&application, &keymap, hint, actions).1,
+                    "{hint} is lit over {surface}"
+                );
             }
         }
 
         // And the converse, or "every hint is dark" would be satisfiable by a bar
         // that is always dark. The language cell shares the keyboard on purpose.
         let application = fresh();
-        assert!(!application.mode().owns_the_keyboard(), "browsing is not a surface");
         assert!(
-            hints.iter().any(|(hint, actions)| hint_state(&application, &keymap, hint, actions).1),
+            !application.mode().owns_the_keyboard(),
+            "browsing is not a surface"
+        );
+        assert!(
+            hints
+                .iter()
+                .any(|(hint, actions)| hint_state(&application, &keymap, hint, actions).1),
             "nothing is lit while merely browsing"
         );
     }

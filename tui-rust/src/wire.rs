@@ -488,7 +488,10 @@ pub struct FileType {
 // Rust in one workspace, so a renamed field is a compile error on both sides
 // instead of something three checks compare after the fact. The core is C++ and
 // can only ever have the checks.
-pub use encode_protocol::{About, Encoder, Finished as EncodeFinished, Listing, Probe as Ffmpeg, Progress as EncodeProgress};
+pub use encode_protocol::{
+    About, Encoder, Finished as EncodeFinished, Listing, Probe as Ffmpeg,
+    Progress as EncodeProgress,
+};
 
 pub use encode_protocol::{Outcome as EncodeOutcome, Run as Encode, SourceOf as Source};
 
@@ -691,8 +694,14 @@ mod tests {
         // The core reads `params[Q("x")]`, which wants an object. A unit struct
         // would serialise to `null` here and every no-argument method would be
         // sending something the far side has to be lenient about.
-        assert_eq!(serde_json::to_value(Undo {}).unwrap(), serde_json::json!({}));
-        assert_eq!(serde_json::to_value(WholeState {}).unwrap(), serde_json::json!({}));
+        assert_eq!(
+            serde_json::to_value(Undo {}).unwrap(),
+            serde_json::json!({})
+        );
+        assert_eq!(
+            serde_json::to_value(WholeState {}).unwrap(),
+            serde_json::json!({})
+        );
     }
 
     #[test]
@@ -700,30 +709,55 @@ mod tests {
         // The two that were wrong, pinned by name. protocol.md is checked against
         // the core by tests/corpus/rpc.rb; this is the third side of that
         // triangle -- what the application actually sends.
-        let append = serde_json::to_value(AppendFiles { paths: vec!["a.mkv".into()], target: "f0".into() }).unwrap();
-        assert_eq!(append, serde_json::json!({ "paths": ["a.mkv"], "target": "f0" }));
+        let append = serde_json::to_value(AppendFiles {
+            paths: vec!["a.mkv".into()],
+            target: "f0".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            append,
+            serde_json::json!({ "paths": ["a.mkv"], "target": "f0" })
+        );
 
-        let remove = serde_json::to_value(RemoveFiles { files: vec!["f0".into()] }).unwrap();
+        let remove = serde_json::to_value(RemoveFiles {
+            files: vec!["f0".into()],
+        })
+        .unwrap();
         assert_eq!(remove, serde_json::json!({ "files": ["f0"] }));
 
-        let moved =
-            serde_json::to_value(MoveTracks { tracks: vec!["t1".into()], direction: Direction::Up, continues: false })
-                .unwrap();
-        assert_eq!(moved, serde_json::json!({ "tracks": ["t1"], "direction": "up", "continues": false }));
-        assert_eq!(serde_json::to_value(Direction::Down).unwrap(), serde_json::json!("down"));
+        let moved = serde_json::to_value(MoveTracks {
+            tracks: vec!["t1".into()],
+            direction: Direction::Up,
+            continues: false,
+        })
+        .unwrap();
+        assert_eq!(
+            moved,
+            serde_json::json!({ "tracks": ["t1"], "direction": "up", "continues": false })
+        );
+        assert_eq!(
+            serde_json::to_value(Direction::Down).unwrap(),
+            serde_json::json!("down")
+        );
     }
 
     #[test]
     fn an_ending_nobody_recognises_is_a_failure_rather_than_a_dropped_message() {
         let read = |status: &str| {
-            serde_json::from_value::<Finished>(serde_json::json!({ "status": status })).expect("should parse").status
+            serde_json::from_value::<Finished>(serde_json::json!({ "status": status }))
+                .expect("should parse")
+                .status
         };
 
         assert_eq!(read("ok"), Outcome::Ok);
         assert_eq!(read("warnings"), Outcome::Warnings);
         assert_eq!(read("aborted"), Outcome::Aborted);
         assert_eq!(read("failed"), Outcome::Failed);
-        assert_eq!(read("something-new"), Outcome::Failed, "an unknown ending must not discard the message");
+        assert_eq!(
+            read("something-new"),
+            Outcome::Failed,
+            "an unknown ending must not discard the message"
+        );
 
         // And one with no status at all still parses, because the alternative is
         // a mux that finished and a screen that never says so.
@@ -736,29 +770,37 @@ mod tests {
     #[test]
     fn a_finished_mux_carries_its_warnings_and_a_failed_one_its_reason() {
         // The two paths the core actually takes: one that ran, one that threw.
-        let ran: Finished =
-            serde_json::from_value(serde_json::json!({ "status": "warnings", "exitCode": 1, "warnings": 3, "errors": 0 }))
-                .expect("the completed path should parse");
+        let ran: Finished = serde_json::from_value(
+            serde_json::json!({ "status": "warnings", "exitCode": 1, "warnings": 3, "errors": 0 }),
+        )
+        .expect("the completed path should parse");
         assert_eq!((ran.status, ran.warnings), (Outcome::Warnings, 3));
 
-        let threw: Finished =
-            serde_json::from_value(serde_json::json!({ "status": "failed", "error": "no such file" }))
-                .expect("the exception path should parse");
+        let threw: Finished = serde_json::from_value(
+            serde_json::json!({ "status": "failed", "error": "no such file" }),
+        )
+        .expect("the exception path should parse");
         assert_eq!(threw.error.as_deref(), Some("no such file"));
     }
 
     #[test]
     fn a_reply_nothing_reads_requires_nothing() {
         // Whatever `merge.run` answers, and whatever it answers next year.
-        assert!(serde_json::from_value::<Acknowledged>(serde_json::json!({ "started": true })).is_ok());
+        assert!(
+            serde_json::from_value::<Acknowledged>(serde_json::json!({ "started": true })).is_ok()
+        );
         assert!(serde_json::from_value::<Acknowledged>(serde_json::json!({})).is_ok());
     }
 
     #[test]
     fn a_payload_that_will_not_parse_is_no_payload() {
-        let note = |params: serde_json::Value| Notification { method: Line::NAME.to_owned(), params };
+        let note = |params: serde_json::Value| Notification {
+            method: Line::NAME.to_owned(),
+            params,
+        };
 
-        let read: Option<Line> = payload(&note(serde_json::json!({ "text": "x", "kind": "warning" })));
+        let read: Option<Line> =
+            payload(&note(serde_json::json!({ "text": "x", "kind": "warning" })));
         assert_eq!(read.map(|line| line.kind), Some("warning".to_owned()));
 
         // A line with no text is not a line. Nothing, rather than an empty

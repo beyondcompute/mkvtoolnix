@@ -65,7 +65,10 @@ fn split(typed: &str) -> (PathBuf, String) {
     let expanded = expand(typed);
 
     match expanded.rfind('/') {
-        Some(at) => (PathBuf::from(&expanded[..=at]), expanded[at + 1..].to_owned()),
+        Some(at) => (
+            PathBuf::from(&expanded[..=at]),
+            expanded[at + 1..].to_owned(),
+        ),
         // No slash at all: relative to where the program was started, which is
         // the directory a shell would have completed against.
         None => (PathBuf::from("."), expanded),
@@ -75,7 +78,9 @@ fn split(typed: &str) -> (PathBuf, String) {
 /// `~` for the home directory, because a path field that does not take it is one
 /// people type into and then correct.
 pub fn expand(typed: &str) -> String {
-    let Some(rest) = typed.strip_prefix('~') else { return typed.to_owned() };
+    let Some(rest) = typed.strip_prefix('~') else {
+        return typed.to_owned();
+    };
 
     if !rest.is_empty() && !rest.starts_with('/') {
         // `~someone` is another user's home, which this does not resolve. Left
@@ -98,11 +103,17 @@ pub fn expand(typed: &str) -> String {
 ///
 /// Hidden entries are shown only once a dot has been typed, which is the rule
 /// every shell uses and the one that keeps a home directory legible.
-pub fn matching(typed: &str, limit: usize, media: &std::collections::HashSet<String>) -> Vec<Entry> {
+pub fn matching(
+    typed: &str,
+    limit: usize,
+    media: &std::collections::HashSet<String>,
+) -> Vec<Entry> {
     let (directory, prefix) = split(typed);
     let wanted = prefix.to_lowercase();
 
-    let Ok(listing) = std::fs::read_dir(&directory) else { return Vec::new() };
+    let Ok(listing) = std::fs::read_dir(&directory) else {
+        return Vec::new();
+    };
 
     let mut found: Vec<Entry> = listing
         .filter_map(Result::ok)
@@ -128,9 +139,15 @@ pub fn matching(typed: &str, limit: usize, media: &std::collections::HashSet<Str
                 || is_configuration(&name)
                 || std::path::Path::new(&name)
                     .extension()
-                    .is_some_and(|extension| media.contains(&extension.to_string_lossy().to_lowercase()));
+                    .is_some_and(|extension| {
+                        media.contains(&extension.to_string_lossy().to_lowercase())
+                    });
 
-            Some(Entry { name, directory, media: known })
+            Some(Entry {
+                name,
+                directory,
+                media: known,
+            })
         })
         .collect();
 
@@ -165,7 +182,9 @@ pub fn taken(typed: &str, entry: &Entry) -> String {
 /// file -- it replaces the configuration rather than joining it -- and the only
 /// thing distinguishing them is the name.
 pub fn is_configuration(path: &str) -> bool {
-    Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mtxcfg"))
+    Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mtxcfg"))
 }
 
 #[cfg(test)]
@@ -189,7 +208,8 @@ mod tests {
     fn make(at: &Path, names: &[&str]) {
         for name in names {
             match name.ends_with('/') {
-                true => std::fs::create_dir_all(at.join(name.trim_end_matches('/'))).expect("a directory"),
+                true => std::fs::create_dir_all(at.join(name.trim_end_matches('/')))
+                    .expect("a directory"),
                 false => std::fs::write(at.join(name), b"").expect("a file"),
             }
         }
@@ -202,16 +222,29 @@ mod tests {
             std::fs::write(at.join(name), []).expect("a fixture file");
         }
 
-        let media: std::collections::HashSet<String> = ["mkv", "flac"].iter().map(|e| e.to_string()).collect();
+        let media: std::collections::HashSet<String> =
+            ["mkv", "flac"].iter().map(|e| e.to_string()).collect();
         let listed = matching(&format!("{}/", at.display()), 20, &media);
 
-        let marked = |name: &str| listed.iter().find(|entry| entry.name == name).unwrap_or_else(|| panic!("{name} was not listed")).media;
+        let marked = |name: &str| {
+            listed
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap_or_else(|| panic!("{name} was not listed"))
+                .media
+        };
 
         assert!(marked("Show.mkv"), "an extension the core reads");
-        assert!(marked("audio.FLAC"), "and the comparison is not case sensitive");
+        assert!(
+            marked("audio.FLAC"),
+            "and the comparison is not case sensitive"
+        );
         // Ours rather than mkvmerge's: this dialog opens configurations too, and
         // `mtxcfg` is in no list of media types.
-        assert!(marked("job.mtxcfg"), "a configuration is something this box opens");
+        assert!(
+            marked("job.mtxcfg"),
+            "a configuration is something this box opens"
+        );
         assert!(!marked("notes.txt"), "an extension it does not read");
         assert!(!marked("plain"), "and a name with no extension at all");
 
@@ -224,7 +257,10 @@ mod tests {
         // -- everything reads as media, because saying otherwise out of ignorance
         // would mislabel the whole directory.
         let blind = matching(&format!("{}/", at.display()), 20, &everything());
-        assert!(blind.iter().all(|entry| entry.media), "an empty set should mark nothing down");
+        assert!(
+            blind.iter().all(|entry| entry.media),
+            "an empty set should mark nothing down"
+        );
 
         let _ = std::fs::remove_dir_all(&at);
     }
@@ -232,17 +268,35 @@ mod tests {
     #[test]
     fn it_lists_what_the_prefix_could_become() {
         let at = scratch("prefix");
-        make(&at, &["Show.S01E01.mkv", "Show.S01E02.mkv", "other.mkv", "season-1/"]);
+        make(
+            &at,
+            &[
+                "Show.S01E01.mkv",
+                "Show.S01E02.mkv",
+                "other.mkv",
+                "season-1/",
+            ],
+        );
 
         let typed = format!("{}/Show", at.display());
-        let found: Vec<String> = matching(&typed, 20, &everything()).iter().map(Entry::shown).collect();
+        let found: Vec<String> = matching(&typed, 20, &everything())
+            .iter()
+            .map(Entry::shown)
+            .collect();
 
-        assert_eq!(found, vec!["Show.S01E01.mkv".to_owned(), "Show.S01E02.mkv".to_owned()]);
+        assert_eq!(
+            found,
+            vec!["Show.S01E01.mkv".to_owned(), "Show.S01E02.mkv".to_owned()]
+        );
 
         // Case-insensitively: a file is not unreachable because of how its name
         // was capitalised by whoever made it.
         let lower = format!("{}/show", at.display());
-        assert_eq!(matching(&lower, 20, &everything()).len(), 2, "typing lowercase found nothing");
+        assert_eq!(
+            matching(&lower, 20, &everything()).len(),
+            2,
+            "typing lowercase found nothing"
+        );
     }
 
     #[test]
@@ -251,9 +305,20 @@ mod tests {
         make(&at, &["a.mkv", "b-dir/", "c.mkv", "a-dir/"]);
 
         let typed = format!("{}/", at.display());
-        let found: Vec<String> = matching(&typed, 20, &everything()).iter().map(Entry::shown).collect();
+        let found: Vec<String> = matching(&typed, 20, &everything())
+            .iter()
+            .map(Entry::shown)
+            .collect();
 
-        assert_eq!(found, vec!["a-dir/".to_owned(), "b-dir/".to_owned(), "a.mkv".to_owned(), "c.mkv".to_owned()]);
+        assert_eq!(
+            found,
+            vec![
+                "a-dir/".to_owned(),
+                "b-dir/".to_owned(),
+                "a.mkv".to_owned(),
+                "c.mkv".to_owned()
+            ]
+        );
     }
 
     #[test]
@@ -265,10 +330,18 @@ mod tests {
         make(&at, &[".hidden.mkv", "shown.mkv"]);
 
         let typed = format!("{}/", at.display());
-        assert_eq!(matching(&typed, 20, &everything()).len(), 1, "a dotfile appeared unasked");
+        assert_eq!(
+            matching(&typed, 20, &everything()).len(),
+            1,
+            "a dotfile appeared unasked"
+        );
 
         let dotted = format!("{}/.", at.display());
-        assert_eq!(matching(&dotted, 20, &everything()).len(), 1, "a dotfile stayed hidden when asked for");
+        assert_eq!(
+            matching(&dotted, 20, &everything()).len(),
+            1,
+            "a dotfile stayed hidden when asked for"
+        );
     }
 
     #[test]
@@ -277,17 +350,33 @@ mod tests {
         make(&at, &["season-1/", "film.mkv"]);
 
         let typed = format!("{}/s", at.display());
-        let entry = matching(&typed, 20, &everything()).into_iter().next().expect("the directory");
+        let entry = matching(&typed, 20, &everything())
+            .into_iter()
+            .next()
+            .expect("the directory");
 
         let next = taken(&typed, &entry);
-        assert!(next.ends_with('/'), "a taken directory has no trailing slash: {next}");
+        assert!(
+            next.ends_with('/'),
+            "a taken directory has no trailing slash: {next}"
+        );
 
         // And the slash is what makes the next listing its contents rather than
         // the entries starting with its name.
-        assert_eq!(matching(&next, 20, &everything()), Vec::new(), "an empty directory listed something");
+        assert_eq!(
+            matching(&next, 20, &everything()),
+            Vec::new(),
+            "an empty directory listed something"
+        );
 
-        let file = matching(&format!("{}/f", at.display()), 20, &everything()).into_iter().next().expect("the file");
-        assert!(!taken(&typed, &file).ends_with('/'), "a taken file gained a slash");
+        let file = matching(&format!("{}/f", at.display()), 20, &everything())
+            .into_iter()
+            .next()
+            .expect("the file");
+        assert!(
+            !taken(&typed, &file).ends_with('/'),
+            "a taken file gained a slash"
+        );
     }
 
     #[test]

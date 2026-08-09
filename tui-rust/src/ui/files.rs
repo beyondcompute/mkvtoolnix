@@ -59,7 +59,11 @@ fn scanning(view: &View, file: &crate::model::File) -> bool {
     view.measuring.iter().any(|scanning| scanning == &file.id)
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Vec<super::Spot>, Option<super::Bar>) {
+pub fn render(
+    frame: &mut Frame,
+    area: Rect,
+    view: &View,
+) -> (Vec<super::Spot>, Option<super::Bar>) {
     let focused = view.focus == Focus::Files;
     let body = inner(view.layout, area);
 
@@ -118,12 +122,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Vec<super::Spot>, 
     // names says the same thing.
     let captions = vec![
         (GUTTER as u16, "file".to_owned()),
-        ((GUTTER + MARK_WIDTH + name_width + 1) as u16, "container".to_owned()),
+        (
+            (GUTTER + MARK_WIDTH + name_width + 1) as u16,
+            "container".to_owned(),
+        ),
         // Right-aligned, because the sizes under it are: a caption flush left
         // over figures flush right points at empty space. The padding is what
         // now keeps it one short of flush, so a rule character closes it off
         // rather than the corner running straight into the "e".
-        ((GUTTER + MARK_WIDTH + name_width + container_width + 2 + size_width - "size".len()) as u16, "size".to_owned()),
+        (
+            (GUTTER + MARK_WIDTH + name_width + container_width + 2 + size_width - "size".len())
+                as u16,
+            "size".to_owned(),
+        ),
     ];
 
     for (index, file) in view.state.files.iter().enumerate().skip(offset).take(rows) {
@@ -151,7 +162,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Vec<super::Spot>, 
         // a ragged left edge makes that harder than it needs to be.
         let (size, expected) = file.size_and_expected();
 
-
         // Held only where the cursor is: a dragged row keeps the cursor, so there
         // is no second position to carry and no way for the two to disagree.
         let held = view.dragging && focused && index == view.file_cursor;
@@ -177,7 +187,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Vec<super::Spot>, 
         // stronger statement wins without either mark having to know about the
         // other.
         let from_here = source == Some(file.id.as_str());
-        let marked = if from_here { row.patch(view.theme.source_mark(cursor_state)) } else { row };
+        let marked = if from_here {
+            row.patch(view.theme.source_mark(cursor_state))
+        } else {
+            row
+        };
         // As in the track table: a band rather than a reverse, so the row you
         // are on is written in the same colours as the rows around it. Only
         // while this pane has focus -- unlike the tracks, whose cursor row is
@@ -224,20 +238,26 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Vec<super::Spot>, 
                 // and the start of what is being said about the file -- and it is
                 // the row's own answer to a spinner in the header that cannot say
                 // which of three files it means.
-                (false, None) if scanning(view, file) => {
-                    Span::styled(format!(" {}", super::spinner_frame(view.elapsed_ms)), row.patch(view.theme.working_mark(cursor_state)))
-                }
+                (false, None) if scanning(view, file) => Span::styled(
+                    format!(" {}", super::spinner_frame(view.elapsed_ms)),
+                    row.patch(view.theme.working_mark(cursor_state)),
+                ),
                 (false, None) => Span::styled(" ".repeat(MARK_WIDTH), row),
                 (true, _) => Span::styled(
                     format!(" {CHANGED}"),
-                    row.patch(view.theme.alert_mark(cursor_state)).add_modifier(Modifier::BOLD),
+                    row.patch(view.theme.alert_mark(cursor_state))
+                        .add_modifier(Modifier::BOLD),
                 ),
                 (false, Some(_)) => Span::styled(
                     format!(" {MARK}"),
-                    row.patch(view.theme.alert_mark(cursor_state)).add_modifier(Modifier::BOLD),
+                    row.patch(view.theme.alert_mark(cursor_state))
+                        .add_modifier(Modifier::BOLD),
                 ),
             },
-            Span::styled(" ".repeat(name_width.saturating_sub(display_width(&shown))), row),
+            Span::styled(
+                " ".repeat(name_width.saturating_sub(display_width(&shown))),
+                row,
+            ),
             Span::styled(format!(" {} ", fit(&file.container, container_width)), row),
             // What is there, and -- when that is not all of it -- what it should
             // have been. In the notice colours, because "this file is not all
@@ -246,7 +266,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Vec<super::Spot>, 
             match &expected {
                 None => Span::styled(format!("{size:>size_width$}"), row),
                 Some(whole) => Span::styled(
-                    format!("{:>width$}", format!("{size} / {whole}"), width = size_width),
+                    format!(
+                        "{:>width$}",
+                        format!("{size} / {whole}"),
+                        width = size_width
+                    ),
                     view.theme.alert_notice(),
                 ),
             },
@@ -260,10 +284,31 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Vec<super::Spot>, 
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
     super::captions_in_border(frame, view.layout, area, &title, &captions);
-    let bar = super::scrollbar(frame, view.layout, view.theme, focused, crate::app::Pane::Files, area, 0, offset, rows, total);
+    let bar = super::scrollbar(
+        frame,
+        view.layout,
+        view.theme,
+        focused,
+        crate::app::Pane::Files,
+        area,
+        0,
+        offset,
+        rows,
+        total,
+    );
     // No captions rule of its own -- the captions live in the border -- so an
     // up-mark has nowhere to go but the border it shares with them.
-    super::overflow_marks(frame, view.layout, view.theme, focused, area, None, offset, rows, total);
+    super::overflow_marks(
+        frame,
+        view.layout,
+        view.theme,
+        focused,
+        area,
+        None,
+        offset,
+        rows,
+        total,
+    );
     // No keys in this border. `o open  a append` lived here for a while -- free
     // furniture, and two columns back for the bar -- and were taken out again: the
     // eye does not go to a border for keys, and one list in one place is what the

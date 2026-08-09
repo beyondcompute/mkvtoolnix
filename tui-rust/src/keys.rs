@@ -102,11 +102,26 @@ pub struct Binding {
 }
 
 const fn plain(code: KeyCode, action: Action, hint: Option<&'static str>) -> Binding {
-    Binding { code, modifiers: KeyModifiers::NONE, action, hint }
+    Binding {
+        code,
+        modifiers: KeyModifiers::NONE,
+        action,
+        hint,
+    }
 }
 
-const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Option<&'static str>) -> Binding {
-    Binding { code, modifiers, action, hint }
+const fn with(
+    modifiers: KeyModifiers,
+    code: KeyCode,
+    action: Action,
+    hint: Option<&'static str>,
+) -> Binding {
+    Binding {
+        code,
+        modifiers,
+        action,
+        hint,
+    }
 }
 
 /// The default keymap.
@@ -120,7 +135,11 @@ const fn with(modifiers: KeyModifiers, code: KeyCode, action: Action, hint: Opti
 /// letter is delivered normally.
 pub fn default_keymap() -> Vec<Binding> {
     vec![
-        plain(KeyCode::Up, Action::MoveCursor(Direction::Up), Some("arrows")),
+        plain(
+            KeyCode::Up,
+            Action::MoveCursor(Direction::Up),
+            Some("arrows"),
+        ),
         plain(KeyCode::Down, Action::MoveCursor(Direction::Down), None),
         // One entry for every way of changing pane: tab cycles, f/t/p jump. Two
         // entries said the same thing twice in a bar that is short of columns.
@@ -132,9 +151,12 @@ pub fn default_keymap() -> Vec<Binding> {
         // split `u/U` in two: a hint standing for two answers gives neither. Here
         // the entry answers for tab, which is the key that works everywhere, and
         // the letters ride along in the text.
-        plain(KeyCode::Tab, Action::CyclePane(Direction::Down), Some("tab, f/t/p")),
+        plain(
+            KeyCode::Tab,
+            Action::CyclePane(Direction::Down),
+            Some("tab, f/t/p"),
+        ),
         plain(KeyCode::BackTab, Action::CyclePane(Direction::Up), None),
-
         // Reorder, on unmodified punctuation.
         //
         // Every modifier-plus-arrow combination was measured on a macOS terminal
@@ -173,9 +195,12 @@ pub fn default_keymap() -> Vec<Binding> {
         // "reorder", so it could not be justified as a mnemonic either. And J and K
         // are the two letters `h/j/k/l` motions would want, which the keymap had
         // promised to keep free while spending them.
-        plain(KeyCode::Char('<'), Action::Reorder(Direction::Up), Some("< >")),
+        plain(
+            KeyCode::Char('<'),
+            Action::Reorder(Direction::Up),
+            Some("< >"),
+        ),
         plain(KeyCode::Char('>'), Action::Reorder(Direction::Down), None),
-
         // Jump straight to a pane. Stepping there with arrows already works, so
         // these are for going directly, and a letter cannot be intercepted.
         // One letter per pane, named after the pane -- `f` for files, and not `i`
@@ -194,7 +219,6 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Char('f'), Action::Focus(Pane::Files), None),
         plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), None),
         plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), None),
-
         // No binding for keeping or dropping every tags row at once, though the
         // action exists: `space` on the tags captions row does it, because the
         // tick under the cursor there *is* the keep-or-drop-all tick. A second
@@ -210,7 +234,6 @@ pub fn default_keymap() -> Vec<Binding> {
         // stand for two answers cannot give either.
         plain(KeyCode::Char('u'), Action::Undo, Some("u")),
         plain(KeyCode::Char('U'), Action::Redo, Some("U")),
-
         // Right steps out of the table into the details, left steps back. The
         // pane is literally to the right, and this is the same rule the vertical
         // arrows already follow: you cross a pane boundary at its edge.
@@ -220,7 +243,6 @@ pub fn default_keymap() -> Vec<Binding> {
         // room saying twice what "arrows move" says once.
         plain(KeyCode::Right, Action::CrossPane(Side::Right), None),
         plain(KeyCode::Left, Action::CrossPane(Side::Left), None),
-
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
         plain(KeyCode::Enter, Action::Edit, Some("enter")),
         // `o` is open, as every editor has it. The output moved to `d` for
@@ -242,7 +264,12 @@ pub fn default_keymap() -> Vec<Binding> {
         // `ctrl+a` and not `A`: shift+a reads as append with emphasis, which is the
         // confusion this pair exists to avoid. See todo.txt on the keyspace, which
         // also records that attachments must not take this key now.
-        with(KeyModifiers::CONTROL, KeyCode::Char('a'), Action::ToggleAppended, Some("ctrl+a")),
+        with(
+            KeyModifiers::CONTROL,
+            KeyCode::Char('a'),
+            Action::ToggleAppended,
+            Some("ctrl+a"),
+        ),
         // The row under the cursor, in $EDITOR: every property it can carry, not
         // the five the table has columns for. `x` because it is free, short, and
         // next to nothing it could be confused with -- `e` is encode.
@@ -256,7 +283,12 @@ pub fn default_keymap() -> Vec<Binding> {
         // Its column instead: one property, down every row that has it. The
         // modifier is what separates the two, as it does for a/ctrl+a, and the
         // pair really is one idea in two extents -- this row, or this column.
-        with(KeyModifiers::CONTROL, KeyCode::Char('x'), Action::EditColumn, Some("ctrl+x")),
+        with(
+            KeyModifiers::CONTROL,
+            KeyCode::Char('x'),
+            Action::EditColumn,
+            Some("ctrl+x"),
+        ),
         // The third handover, and the only one that is one-way: an attachment
         // written out and given to whatever the desktop opens it with. Not beside
         // `x` because it is not an edit -- nothing comes back, which is why the
@@ -282,7 +314,12 @@ pub fn default_keymap() -> Vec<Binding> {
         // apply -- a file row has no cell -- so the action delegates rather
         // than the keymap branching, which is how `space` already reaches the
         // keep-or-drop-all tick.
-        with(KeyModifiers::CONTROL, KeyCode::Char('u'), Action::ClearCell, Some("ctrl+u")),
+        with(
+            KeyModifiers::CONTROL,
+            KeyCode::Char('u'),
+            Action::ClearCell,
+            Some("ctrl+u"),
+        ),
         plain(KeyCode::Char('q'), Action::Quit, Some("q")),
         // The same, through a modifier, so that quitting survives a cell that is
         // taking text -- where "q" is a q. No hint of its own: the bar would
@@ -292,8 +329,12 @@ pub fn default_keymap() -> Vec<Binding> {
         //
         // Bound rather than left to esc-then-q because "I cannot get out" is the
         // one thing a terminal program must never be.
-        with(KeyModifiers::CONTROL, KeyCode::Char('q'), Action::Quit, None),
-
+        with(
+            KeyModifiers::CONTROL,
+            KeyCode::Char('q'),
+            Action::Quit,
+            None,
+        ),
         // Esc is deliberately NOT bound to quit.
         //
         // With "Option as Meta" enabled -- common on macOS -- alt+up is sent as
@@ -329,11 +370,20 @@ pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
     // very defect it was written to fix. There is nothing to lose by widening it:
     // shift+a and A are the same event, so no binding can want to tell them apart.
     let ignore_shift = matches!(event.code, KeyCode::Char(_));
-    let without_shift = |modifiers: KeyModifiers| if ignore_shift { modifiers.difference(KeyModifiers::SHIFT) } else { modifiers };
+    let without_shift = |modifiers: KeyModifiers| {
+        if ignore_shift {
+            modifiers.difference(KeyModifiers::SHIFT)
+        } else {
+            modifiers
+        }
+    };
 
     keymap
         .iter()
-        .find(|binding| binding.code == event.code && without_shift(binding.modifiers) == without_shift(event.modifiers))
+        .find(|binding| {
+            binding.code == event.code
+                && without_shift(binding.modifiers) == without_shift(event.modifiers)
+        })
         .map(|binding| binding.action)
 }
 
@@ -352,10 +402,13 @@ pub fn hints(keymap: &[Binding]) -> Vec<(&'static str, Vec<Action>)> {
 
     for binding in keymap {
         let Some(hint) = binding.hint else { continue };
-        let index = grouped.iter().position(|(shown, _)| *shown == hint).unwrap_or_else(|| {
-            grouped.push((hint, Vec::new()));
-            grouped.len() - 1
-        });
+        let index = grouped
+            .iter()
+            .position(|(shown, _)| *shown == hint)
+            .unwrap_or_else(|| {
+                grouped.push((hint, Vec::new()));
+                grouped.len() - 1
+            });
 
         for action in std::iter::once(binding.action).chain(binding.action.counterpart()) {
             if !grouped[index].1.contains(&action) {
@@ -427,14 +480,18 @@ mod tests {
     ];
 
     fn departure(key: &str) -> bool {
-        DEPARTURES.iter().any(|(named, reason)| (*named == key) && !reason.is_empty())
+        DEPARTURES
+            .iter()
+            .any(|(named, reason)| (*named == key) && !reason.is_empty())
     }
 
     /// What a bare character is bound to, if anything.
     fn bare(keymap: &[Binding], character: char) -> Option<Action> {
         keymap
             .iter()
-            .find(|binding| (binding.code == KeyCode::Char(character)) && binding.modifiers.is_empty())
+            .find(|binding| {
+                (binding.code == KeyCode::Char(character)) && binding.modifiers.is_empty()
+            })
             .map(|binding| binding.action)
     }
 
@@ -451,7 +508,9 @@ mod tests {
                 continue;
             }
 
-            let KeyCode::Char(character) = binding.code else { continue };
+            let KeyCode::Char(character) = binding.code else {
+                continue;
+            };
             let named = format!("ctrl+{character}");
 
             if departure(&named) {
@@ -459,7 +518,10 @@ mod tests {
             }
 
             let varies = binding.action.varies_from().unwrap_or_else(|| {
-                panic!("{named} varies from nothing and is not in DEPARTURES: {:?}", binding.action)
+                panic!(
+                    "{named} varies from nothing and is not in DEPARTURES: {:?}",
+                    binding.action
+                )
             });
 
             assert_eq!(
@@ -478,9 +540,14 @@ mod tests {
         let keymap = default_keymap();
 
         for binding in &keymap {
-            let Some(inverse) = binding.action.inverse() else { continue };
+            let Some(inverse) = binding.action.inverse() else {
+                continue;
+            };
             let KeyCode::Char(character) = binding.code else {
-                panic!("{:?} has an inverse but is not bound to a character", binding.action);
+                panic!(
+                    "{:?} has an inverse but is not bound to a character",
+                    binding.action
+                );
             };
 
             assert!(
@@ -523,7 +590,9 @@ mod tests {
 
         for binding in &keymap {
             let Some(hint) = binding.hint else { continue };
-            let KeyCode::Char(character) = binding.code else { continue };
+            let KeyCode::Char(character) = binding.code else {
+                continue;
+            };
 
             if binding.modifiers.contains(KeyModifiers::CONTROL) || !character.is_alphabetic() {
                 continue;
@@ -562,11 +631,15 @@ mod tests {
         let keymap = default_keymap();
 
         for character in ['i', 'm'] {
-            let bound = keymap
-                .iter()
-                .any(|binding| (binding.code == KeyCode::Char(character)) && binding.modifiers.contains(KeyModifiers::CONTROL));
+            let bound = keymap.iter().any(|binding| {
+                (binding.code == KeyCode::Char(character))
+                    && binding.modifiers.contains(KeyModifiers::CONTROL)
+            });
 
-            assert!(!bound, "ctrl+{character} arrives as Tab or Enter, so the binding would never fire");
+            assert!(
+                !bound,
+                "ctrl+{character} arrives as Tab or Enter, so the binding would never fire"
+            );
         }
     }
 
@@ -582,7 +655,11 @@ mod tests {
         let keymap = default_keymap();
 
         for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
-            assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('U'), modifiers)), Some(Action::Redo), "redo, {modifiers:?}");
+            assert_eq!(
+                action_for(&keymap, KeyEvent::new(KeyCode::Char('U'), modifiers)),
+                Some(Action::Redo),
+                "redo, {modifiers:?}"
+            );
             // The same argument for a character that is not a letter: `<` needs
             // shift as surely as a capital does, and `'<'.is_uppercase()` is false --
             // so a rule that only ignored the flag for capitals would leave the
@@ -596,8 +673,20 @@ mod tests {
 
         // Lower case still needs its modifiers to match exactly, or ctrl+u would
         // be indistinguishable from u.
-        assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE)), Some(Action::Undo));
-        assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)), Some(Action::ClearCell));
+        assert_eq!(
+            action_for(
+                &keymap,
+                KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE)
+            ),
+            Some(Action::Undo)
+        );
+        assert_eq!(
+            action_for(
+                &keymap,
+                KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)
+            ),
+            Some(Action::ClearCell)
+        );
     }
 
     #[test]
@@ -627,7 +716,10 @@ mod tests {
 
         for character in ['[', ']', 'O', 'A', 'B', 'C', 'D', ';', '~', '0', '1', '5'] {
             assert_eq!(
-                action_for(&keymap, KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE)),
+                action_for(
+                    &keymap,
+                    KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE)
+                ),
                 None,
                 "{character:?} can arrive as a phantom keypress from a mangled sequence"
             );
@@ -664,7 +756,10 @@ mod tests {
 
         for character in ['h', 'j', 'k', 'l', 'J', 'K'] {
             assert_eq!(
-                action_for(&keymap, KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE)),
+                action_for(
+                    &keymap,
+                    KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE)
+                ),
                 None
             );
         }
@@ -685,13 +780,22 @@ mod tests {
         // An alt+key sequence can arrive as a bare Esc when the terminal sends
         // Meta as an ESC prefix, so quitting on Esc means quitting by accident.
         let keymap = default_keymap();
-        assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), None);
+        assert_eq!(
+            action_for(&keymap, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            None
+        );
     }
 
     #[test]
     fn an_unbound_key_is_ignored_rather_than_guessed_at() {
         let keymap = default_keymap();
-        assert_eq!(action_for(&keymap, KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE)), None);
+        assert_eq!(
+            action_for(
+                &keymap,
+                KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE)
+            ),
+            None
+        );
     }
 
     #[test]
@@ -702,10 +806,15 @@ mod tests {
         let hints = hints(&keymap);
 
         assert!(
-            hints.iter().any(|(_, actions)| actions.contains(&Action::Quit)),
+            hints
+                .iter()
+                .any(|(_, actions)| actions.contains(&Action::Quit)),
             "quit must be listed"
         );
-        assert!(hints.len() >= 5, "expected the common actions to be hinted, got {hints:?}");
+        assert!(
+            hints.len() >= 5,
+            "expected the common actions to be hinted, got {hints:?}"
+        );
     }
 
     #[test]
@@ -715,11 +824,23 @@ mod tests {
         // going up is impossible but going down is not.
         let hints = hints(&default_keymap());
 
-        let reorder = hints.iter().find(|(hint, _)| hint.contains('<')).expect("a reorder hint");
-        assert!(reorder.1.contains(&Action::Reorder(Direction::Up)) && reorder.1.contains(&Action::Reorder(Direction::Down)));
+        let reorder = hints
+            .iter()
+            .find(|(hint, _)| hint.contains('<'))
+            .expect("a reorder hint");
+        assert!(
+            reorder.1.contains(&Action::Reorder(Direction::Up))
+                && reorder.1.contains(&Action::Reorder(Direction::Down))
+        );
 
-        let movement = hints.iter().find(|(hint, _)| hint.contains("arrows")).expect("a movement hint");
-        assert!(movement.1.contains(&Action::MoveCursor(Direction::Up)) && movement.1.contains(&Action::MoveCursor(Direction::Down)));
+        let movement = hints
+            .iter()
+            .find(|(hint, _)| hint.contains("arrows"))
+            .expect("a movement hint");
+        assert!(
+            movement.1.contains(&Action::MoveCursor(Direction::Up))
+                && movement.1.contains(&Action::MoveCursor(Direction::Down))
+        );
     }
 
     #[test]
@@ -734,18 +855,32 @@ mod tests {
         // works everywhere.
         let keymap = default_keymap();
         let hints = hints(&keymap);
-        let panes: Vec<_> = hints.iter().filter(|(hint, _)| *hint == "tab, f/t/p").collect();
+        let panes: Vec<_> = hints
+            .iter()
+            .filter(|(hint, _)| *hint == "tab, f/t/p")
+            .collect();
 
         assert_eq!(panes.len(), 1, "one grouped hint, not one copy per binding");
-        assert!(panes[0].1.contains(&Action::CyclePane(Direction::Down)), "the hint omitted tab");
-        assert!(panes[0].1.contains(&Action::CyclePane(Direction::Up)), "the hint omitted shift+tab");
-        assert!(!shadowed_by_typing(&keymap, "tab, f/t/p"), "it must survive a cell taking text, because tab does");
+        assert!(
+            panes[0].1.contains(&Action::CyclePane(Direction::Down)),
+            "the hint omitted tab"
+        );
+        assert!(
+            panes[0].1.contains(&Action::CyclePane(Direction::Up)),
+            "the hint omitted shift+tab"
+        );
+        assert!(
+            !shadowed_by_typing(&keymap, "tab, f/t/p"),
+            "it must survive a cell taking text, because tab does"
+        );
 
         // The letters are bound, and hinted by that text rather than by a group of
         // their own. Unhinted is not unbound.
         for pane in [Pane::Files, Pane::Tracks, Pane::Properties] {
             assert!(
-                keymap.iter().any(|binding| binding.action == Action::Focus(pane) && binding.hint.is_none()),
+                keymap
+                    .iter()
+                    .any(|binding| binding.action == Action::Focus(pane) && binding.hint.is_none()),
                 "{pane:?} should be bound and carry no hint of its own"
             );
         }

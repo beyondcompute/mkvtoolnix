@@ -242,7 +242,10 @@ impl Request {
         match self {
             // A file this session has never seen, or a whole configuration of
             // them.
-            Self::AddFiles { .. } | Self::AppendFiles { .. } | Self::OpenConfig { .. } | Self::StartFrom { .. } => true,
+            Self::AddFiles { .. }
+            | Self::AppendFiles { .. }
+            | Self::OpenConfig { .. }
+            | Self::StartFrom { .. } => true,
             // The encoder's output is added with `AddFiles` by the path that
             // runs it, so it is covered above rather than here.
             Self::Encode { .. } | Self::AbortEncode => false,
@@ -299,30 +302,58 @@ mod tests {
         // The four ways a file this session has not read arrives.
         let path = || "/media/incoming/Show.mkv".to_owned();
 
-        assert!(Request::AddFiles { paths: vec![path()] }.brings_files());
-        assert!(Request::AppendFiles { paths: vec![path()], target: "f0".to_owned() }.brings_files());
+        assert!(Request::AddFiles {
+            paths: vec![path()]
+        }
+        .brings_files());
+        assert!(Request::AppendFiles {
+            paths: vec![path()],
+            target: "f0".to_owned()
+        }
+        .brings_files());
         assert!(Request::OpenConfig { path: path() }.brings_files());
-        assert!(Request::StartFrom { paths: vec![path()] }.brings_files());
+        assert!(Request::StartFrom {
+            paths: vec![path()]
+        }
+        .brings_files());
 
         // And the two that move a file the core already has. They asked for a
         // scan while they were a close and an open, because that minted a new id
         // and the core keeps what it measured against the old one. Moving the
         // file keeps the id, so the sizes come with it.
-        assert!(!Request::Detach { file: "f1".to_owned() }.brings_files());
-        assert!(!Request::Reappend { file: "f1".to_owned(), target: "f0".to_owned() }.brings_files());
+        assert!(!Request::Detach {
+            file: "f1".to_owned()
+        }
+        .brings_files());
+        assert!(!Request::Reappend {
+            file: "f1".to_owned(),
+            target: "f0".to_owned()
+        }
+        .brings_files());
 
         // And the ones that must not: a scan is a pass over the whole file, so
         // asking for one after every edit would read gigabytes because a tick
         // moved.
-        assert!(!Request::SetCopy { track: "t0".to_owned(), copy: true }.brings_files());
+        assert!(!Request::SetCopy {
+            track: "t0".to_owned(),
+            copy: true
+        }
+        .brings_files());
         // Undo can put a closed file back, so it asks for a scan like any other
         // way of bringing one in. It used to be false, on the grounds that every
         // method changing the file list cleared the stack -- which stopped being
         // true when closing a file became undoable.
         assert!(Request::Undo.brings_files());
         assert!(Request::Redo.brings_files());
-        assert!(!Request::RemoveFiles { files: vec!["f0".to_owned()] }.brings_files());
-        assert!(!Request::MoveFiles { files: vec!["f0".to_owned()], up: true }.brings_files());
+        assert!(!Request::RemoveFiles {
+            files: vec!["f0".to_owned()]
+        }
+        .brings_files());
+        assert!(!Request::MoveFiles {
+            files: vec!["f0".to_owned()],
+            up: true
+        }
+        .brings_files());
         assert!(!Request::Mux.brings_files());
     }
 }

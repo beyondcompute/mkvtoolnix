@@ -1,0 +1,16 @@
+# Empty on purpose, for the same reason clippy.toml is: the defaults are what we
+# want, and the point of the file is to make it obvious that formatting is part
+# of the build rather than something to remember to run.
+#
+# Nothing is tuned here, deliberately. Some of this crate was written well past
+# rustfmt's hundred columns and the reformat that introduced this file pulled it
+# back in; widening `max_width` to keep those lines would trade a settled
+# convention for an argument nobody needs to have. The value of the defaults is
+# that they are not a decision.
+#
+# `cargo fmt` is deterministic, so the commit that first applied it is pure noise
+# and can be verified by re-running it. That commit is in .git-blame-ignore-revs
+# so `git blame` looks straight through it; add any future sweeping reformat
+# there too, and tell git where to look:
+#
+#     git config blame.ignoreRevsFile .git-blame-ignore-revs

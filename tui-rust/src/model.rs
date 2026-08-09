@@ -164,9 +164,11 @@ impl State {
 
         let (file, id) = (tags_row.file.as_deref()?, tags_row.track_id()?);
 
-        self.tracks
-            .iter()
-            .find(|track| track.file.as_deref() == Some(file) && track.track_id() == Some(id) && track.stream().is_some())
+        self.tracks.iter().find(|track| {
+            track.file.as_deref() == Some(file)
+                && track.track_id() == Some(id)
+                && track.stream().is_some()
+        })
     }
 
     /// A phrase naming a track unambiguously *within its file*.
@@ -200,7 +202,12 @@ impl State {
             // where the chapters had gone. A configuration whose chapters come
             // from somewhere the table does not mention is a configuration
             // nobody can check.
-            let name = self.global.chapters.rsplit('/').next().unwrap_or(&self.global.chapters);
+            let name = self
+                .global
+                .chapters
+                .rsplit('/')
+                .next()
+                .unwrap_or(&self.global.chapters);
             format!("→ {name}")
         } else if track.entries().is_some() {
             // What the row is: a count. The codec column carried it because the
@@ -218,7 +225,9 @@ impl State {
         let ambiguous = self
             .tracks
             .iter()
-            .filter(|other| other.stream().is_some() && other.file == track.file && other.describe() == base)
+            .filter(|other| {
+                other.stream().is_some() && other.file == track.file && other.describe() == base
+            })
             .count()
             > 1;
 
@@ -240,7 +249,10 @@ impl State {
 
     /// Where a track sits in `tracks`, by id.
     pub fn position_of(&self, id: &str) -> Option<TrackIndex> {
-        self.tracks.iter().position(|track| track.id == id).map(TrackIndex)
+        self.tracks
+            .iter()
+            .position(|track| track.id == id)
+            .map(TrackIndex)
     }
 
     /// What a row *is*, decided once.
@@ -253,7 +265,9 @@ impl State {
     /// compiler answers "did you handle chapters?" instead of a reader.
     pub fn classify<'a>(&'a self, track: &'a Track) -> RowKind<'a> {
         match track.kind.as_str() {
-            "tags" => RowKind::TrackTags { owner: self.tagged_track(track) },
+            "tags" => RowKind::TrackTags {
+                owner: self.tagged_track(track),
+            },
             "global-tags" => RowKind::GlobalTags,
             "chapters" => RowKind::Chapters,
             "attachment" => RowKind::Attachment,
@@ -269,9 +283,9 @@ impl State {
     pub fn tags_row_for(&self, track: &Track) -> Option<&Track> {
         let (file, id) = (track.file.as_deref()?, track.track_id()?);
 
-        self.tracks
-            .iter()
-            .find(|row| row.kind == "tags" && row.file.as_deref() == Some(file) && row.track_id() == Some(id))
+        self.tracks.iter().find(|row| {
+            row.kind == "tags" && row.file.as_deref() == Some(file) && row.track_id() == Some(id)
+        })
     }
 
     /// How many of each kind of row the file holds.
@@ -341,7 +355,9 @@ impl State {
         // arrive here as a sum of zero and both mean the same thing on screen:
         // there is nothing to say. A `0 B` would read as a real, empty file --
         // the same trap `File::human_size` already avoids.
-        let Some(bytes) = std::num::NonZeroU64::new(bytes) else { return Projection::Unknown };
+        let Some(bytes) = std::num::NonZeroU64::new(bytes) else {
+            return Projection::Unknown;
+        };
 
         match std::num::NonZeroUsize::new(missing) {
             None => Projection::Whole { bytes },
@@ -374,7 +390,11 @@ impl State {
     pub fn file_above(&self, file: &File) -> Option<String> {
         let at = self.files.iter().position(|other| other.id == file.id)?;
 
-        self.files[..at].iter().rev().find(|other| !other.appended).map(|other| other.id.clone())
+        self.files[..at]
+            .iter()
+            .rev()
+            .find(|other| !other.appended)
+            .map(|other| other.id.clone())
     }
 
     /// Whether anything is appended to this file.
@@ -384,7 +404,9 @@ impl State {
     /// inference where the core is offering a fact -- and the fact decides whether
     /// an operation would take other files with it.
     pub fn has_appended(&self, file: &File) -> bool {
-        self.files.iter().any(|other| other.appended_to.as_deref() == Some(file.id.as_str()))
+        self.files
+            .iter()
+            .any(|other| other.appended_to.as_deref() == Some(file.id.as_str()))
     }
 
     /// The file a track came from.
@@ -454,7 +476,10 @@ pub enum Projection {
     Whole { bytes: std::num::NonZeroU64 },
     /// Some do not, so this is a floor and `missing` says how many streams
     /// contributed nothing to it.
-    Floor { bytes: std::num::NonZeroU64, missing: std::num::NonZeroUsize },
+    Floor {
+        bytes: std::num::NonZeroU64,
+        missing: std::num::NonZeroUsize,
+    },
 }
 
 /// How many rows of each kind a file holds.
@@ -480,7 +505,9 @@ pub enum RowKind<'a> {
     /// Something the file plays: video, audio, subtitles, buttons.
     Stream,
     /// Tags describing one track, whose contents live on that track.
-    TrackTags { owner: Option<&'a Track> },
+    TrackTags {
+        owner: Option<&'a Track>,
+    },
     /// Tags describing the segment. No owner, and identification reports only
     /// how many there are.
     GlobalTags,
@@ -542,7 +569,11 @@ enum What {
     /// The name and the content type are what identify the row -- `subs.ttf`,
     /// `font/ttf`. Without them an attachment is an anonymous few megabytes in a
     /// list, which is what it was on the first pass through this.
-    Attached { name: String, content_type: String, bytes: Option<u64> },
+    Attached {
+        name: String,
+        content_type: String,
+        bytes: Option<u64>,
+    },
     /// A kind this front-end does not know. Deliberately not an error: a core
     /// that grows a kind should leave an older front-end showing a row it
     /// cannot detail, rather than refusing to start.
@@ -689,11 +720,20 @@ impl<'de> Deserialize<'de> for Track {
                 measured_bytes: wire.measured_bytes,
                 measured_bitrate: wire.measured_bitrate,
             })),
-            "tags" => What::Tags { track_id: wire.track_id, entries: wire.entries.unwrap_or_default() },
-            "chapters" | "global-tags" => What::Counted { entries: wire.entries.unwrap_or_default() },
+            "tags" => What::Tags {
+                track_id: wire.track_id,
+                entries: wire.entries.unwrap_or_default(),
+            },
+            "chapters" | "global-tags" => What::Counted {
+                entries: wire.entries.unwrap_or_default(),
+            },
             // mkvmerge's `content_type` arrives in `codec`, which is where the
             // core puts it and where the Qt GUI reads it from.
-            "attachment" => What::Attached { name: wire.name, content_type: wire.codec, bytes: wire.bytes },
+            "attachment" => What::Attached {
+                name: wire.name,
+                content_type: wire.codec,
+                bytes: wire.bytes,
+            },
             _ => What::Other,
         };
 
@@ -711,7 +751,15 @@ impl<'de> Deserialize<'de> for Track {
             default_duration: wire.default_duration,
         };
 
-        Ok(Track { id: wire.id, kind: wire.kind, copy: wire.copy, file: wire.file, properties: wire.properties, settings, what })
+        Ok(Track {
+            id: wire.id,
+            kind: wire.kind,
+            copy: wire.copy,
+            file: wire.file,
+            properties: wire.properties,
+            settings,
+            what,
+        })
     }
 }
 
@@ -824,11 +872,23 @@ impl Track {
     pub fn flag_glyphs(&self) -> String {
         format!(
             "{}{}{}",
-            if self.stream().is_some_and(|stream| stream.default()) { "D" } else { " " },
-            if self.stream().is_some_and(|stream| stream.forced()) { "F" } else { " " },
+            if self.stream().is_some_and(|stream| stream.default()) {
+                "D"
+            } else {
+                " "
+            },
+            if self.stream().is_some_and(|stream| stream.forced()) {
+                "F"
+            } else {
+                " "
+            },
             // The odd one out: it is *absence* that matters, because a disabled
             // track is unusual and easy to miss.
-            if self.stream().is_none_or(|stream| stream.enabled()) { " " } else { "!" },
+            if self.stream().is_none_or(|stream| stream.enabled()) {
+                " "
+            } else {
+                "!"
+            },
         )
     }
 
@@ -861,12 +921,19 @@ impl Track {
     /// thought of is treated as lossy and says nothing, instead of repeating a
     /// number that might be meaningless.
     fn has_a_real_bit_depth(&self) -> bool {
-        let Some(codec_id) = self.properties.get("codec_id").and_then(serde_json::Value::as_str) else {
+        let Some(codec_id) = self
+            .properties
+            .get("codec_id")
+            .and_then(serde_json::Value::as_str)
+        else {
             return false;
         };
 
         codec_id.starts_with("A_PCM")
-            || matches!(codec_id, "A_FLAC" | "A_ALAC" | "A_TRUEHD" | "A_MLP" | "A_TTA1" | "A_WAVPACK4")
+            || matches!(
+                codec_id,
+                "A_FLAC" | "A_ALAC" | "A_TRUEHD" | "A_MLP" | "A_TTA1" | "A_WAVPACK4"
+            )
     }
 
     /// A short phrase naming this track, for pointing at it from elsewhere.
@@ -900,7 +967,9 @@ impl Track {
     /// (TrackModel::setItemsFromTrack). Following it, so the same file described
     /// by either front-end reads the same way.
     pub fn codec_display(&self) -> String {
-        self.stream().map(|stream| stream.codec().to_owned()).unwrap_or_default()
+        self.stream()
+            .map(|stream| stream.codec().to_owned())
+            .unwrap_or_default()
     }
 
     /// The name to show in the name column.
@@ -950,11 +1019,16 @@ impl Track {
         // The file's own claim first, a measurement second. The tag was written
         // by whoever muxed the file and costs nothing to read; the measurement
         // cost a pass over the whole file, and where both exist they agree.
-        let stated = self.properties.get("tag_number_of_bytes").and_then(|value| {
-            // Statistics tags are strings in the Matroska file, but the
-            // identifier may hand them over already converted. Accept either.
-            value.as_u64().or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-        });
+        let stated = self
+            .properties
+            .get("tag_number_of_bytes")
+            .and_then(|value| {
+                // Statistics tags are strings in the Matroska file, but the
+                // identifier may hand them over already converted. Accept either.
+                value
+                    .as_u64()
+                    .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+            });
 
         stated.or_else(|| self.stream().and_then(|stream| stream.measured_bytes()))
     }
@@ -1015,7 +1089,11 @@ impl Track {
                 // The one value worth tidying here: a tag duration arrives as
                 // "02:01:17.999000000", nine digits of which six are zero.
                 // Trailing zeros only -- the milliseconds are information.
-                let text = if name == "duration" { tidy_duration(&text) } else { text };
+                let text = if name == "duration" {
+                    tidy_duration(&text)
+                } else {
+                    text
+                };
 
                 Some((tag_label(name), text))
             })
@@ -1032,7 +1110,9 @@ impl Track {
         tags.sort_by_key(|(name, _)| {
             let rank = if *name == tag_label("duration") {
                 2
-            } else if ALREADY_SHOWN.iter().any(|shown| tag_label(shown) == *name) || name.starts_with('_') {
+            } else if ALREADY_SHOWN.iter().any(|shown| tag_label(shown) == *name)
+                || name.starts_with('_')
+            {
                 1
             } else {
                 0
@@ -1170,7 +1250,10 @@ impl Track {
     /// actual move and declines regardless of what this said -- which is why one
     /// wrong answer here is a cosmetic bug rather than a corrupted mux.
     pub fn has_a_place_in_the_order(&self) -> bool {
-        matches!(self.kind.as_str(), "video" | "audio" | "subtitles" | "buttons")
+        matches!(
+            self.kind.as_str(),
+            "video" | "audio" | "subtitles" | "buttons"
+        )
     }
 
     /// Everything identification reported, one fact per row, for a pane with
@@ -1183,7 +1266,12 @@ impl Track {
     pub fn facts(&self) -> Vec<(&'static str, String)> {
         let mut facts = Vec::new();
 
-        let text = |key: &str| self.properties.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+        let text = |key: &str| {
+            self.properties
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        };
         let number = |key: &str| self.properties.get(key).and_then(serde_json::Value::as_u64);
 
         // How many pixels are stored, and how big it should be shown. They
@@ -1229,7 +1317,8 @@ impl Track {
             facts.push(("Sample rate", format!("{} kHz", kilohertz(rate))));
         }
 
-        if let Some(bits) = number("audio_bits_per_sample").filter(|_| self.has_a_real_bit_depth()) {
+        if let Some(bits) = number("audio_bits_per_sample").filter(|_| self.has_a_real_bit_depth())
+        {
             facts.push(("Bit depth", format!("{bits}-bit")));
         }
 
@@ -1253,7 +1342,10 @@ impl Track {
         // dialogue in it. The stream size below carries what is worth knowing.
         let carries_a_bitrate = matches!(self.kind.as_str(), "audio" | "video");
         if carries_a_bitrate {
-            if let Some(bps) = text("tag_bps").and_then(|v| v.parse::<u64>().ok()).or_else(|| self.stream().and_then(|stream| stream.measured_bitrate())) {
+            if let Some(bps) = text("tag_bps")
+                .and_then(|v| v.parse::<u64>().ok())
+                .or_else(|| self.stream().and_then(|stream| stream.measured_bitrate()))
+            {
                 facts.push(("Bitrate", human_bitrate(bps)));
             }
         }
@@ -1281,7 +1373,6 @@ impl Track {
         // other job either way: linking a tags row to the track it describes,
         // and disambiguating two rows that words cannot separate.
 
-
         facts
     }
 
@@ -1303,7 +1394,11 @@ impl Track {
 
         let mut parts = Vec::new();
 
-        if let Some(dimensions) = self.properties.get("pixel_dimensions").and_then(|v| v.as_str()) {
+        if let Some(dimensions) = self
+            .properties
+            .get("pixel_dimensions")
+            .and_then(|v| v.as_str())
+        {
             parts.push(dimensions.to_owned());
         }
 
@@ -1313,11 +1408,19 @@ impl Track {
         // file and looked like it had not been implemented. A value that
         // appears only sometimes is worse than one that is occasionally
         // unsurprising.
-        if let Some(bits) = self.properties.get("color_bits_per_channel").and_then(serde_json::Value::as_u64) {
+        if let Some(bits) = self
+            .properties
+            .get("color_bits_per_channel")
+            .and_then(serde_json::Value::as_u64)
+        {
             parts.push(format!("{bits}b"));
         }
 
-        if let Some(channels) = self.properties.get("audio_channels").and_then(serde_json::Value::as_u64) {
+        if let Some(channels) = self
+            .properties
+            .get("audio_channels")
+            .and_then(serde_json::Value::as_u64)
+        {
             // 6 channels is "5.1" to anyone who works with video, and two
             // characters shorter.
             parts.push(match channels {
@@ -1329,7 +1432,11 @@ impl Track {
             });
         }
 
-        if let Some(rate) = self.properties.get("audio_sampling_frequency").and_then(serde_json::Value::as_u64) {
+        if let Some(rate) = self
+            .properties
+            .get("audio_sampling_frequency")
+            .and_then(serde_json::Value::as_u64)
+        {
             parts.push(format!("{}k", kilohertz(rate)));
         }
 
@@ -1489,14 +1596,16 @@ mod tests {
                         "undo":{"can":true,"label":"copying","steps":3},
                         "redo":{"can":false,"label":"","steps":0}}"#;
 
-        let state: State = serde_json::from_str(grown).expect("a state with an unfamiliar field must still parse");
+        let state: State =
+            serde_json::from_str(grown).expect("a state with an unfamiliar field must still parse");
         assert!(state.undo.can, "and the fields we do know must survive it");
         assert_eq!(state.undo.label, "copying");
 
         // The same for a language entry, which arrives inside a list: one
         // unfamiliar field there used to lose the entire vocabulary.
         let listed = r#"{"tag":"de","name":"German","common":true,"deprecated":false}"#;
-        let language: Language = serde_json::from_str(listed).expect("a language with an unfamiliar field");
+        let language: Language =
+            serde_json::from_str(listed).expect("a language with an unfamiliar field");
         assert_eq!(language.tag, "de");
     }
 
@@ -1534,7 +1643,11 @@ mod tests {
         )
         .expect("the fixture should parse");
 
-        assert_eq!(state.detail_of(&state.tracks[0]), "12 entries", "an untouched row should show its count");
+        assert_eq!(
+            state.detail_of(&state.tracks[0]),
+            "12 entries",
+            "an untouched row should show its count"
+        );
 
         let replaced: State = serde_json::from_str(
             r#"{"global":{"chapters":"/tmp/mtx/f0.chapters.txt"},"files":[{"id":"f0","fileName":"/media/Show.mkv"}],
@@ -1552,8 +1665,12 @@ mod tests {
     #[test]
     fn detail_distinguishes_tracks_a_codec_column_cannot() {
         // The case this exists for: two English AC-3 tracks.
-        let surround = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":6,"audio_sampling_frequency":48000}}"#);
-        let stereo = track_from(r#"{"id":"t1","type":"audio","properties":{"audio_channels":2,"audio_sampling_frequency":48000}}"#);
+        let surround = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"audio_channels":6,"audio_sampling_frequency":48000}}"#,
+        );
+        let stereo = track_from(
+            r#"{"id":"t1","type":"audio","properties":{"audio_channels":2,"audio_sampling_frequency":48000}}"#,
+        );
 
         assert_eq!(surround.detail(), "5.1 48k");
         assert_eq!(stereo.detail(), "stereo 48k");
@@ -1563,12 +1680,15 @@ mod tests {
     #[test]
     fn a_track_size_is_read_from_the_statistics_tags() {
         // mkvmerge writes these into everything it produces.
-        let numeric = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":576000}}"#);
+        let numeric =
+            track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":576000}}"#);
         assert_eq!(numeric.size_in_bytes(), Some(576_000));
         assert_eq!(numeric.human_size(), "562 kB");
 
         // The same value as a string, which is how it sits in the file.
-        let textual = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":"576000"}}"#);
+        let textual = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":"576000"}}"#,
+        );
         assert_eq!(textual.size_in_bytes(), Some(576_000));
     }
 
@@ -1584,21 +1704,44 @@ mod tests {
     #[test]
     fn every_track_type_has_its_own_glyph() {
         // Distinctness is the point, so no two may collide.
-        let kinds = ["video", "audio", "subtitles", "buttons", "chapters", "tags", "attachment"];
-        let glyphs: Vec<&str> = kinds.iter().map(|kind| track_from(&format!(r#"{{"id":"t0","type":"{kind}"}}"#)).glyph()).collect();
+        let kinds = [
+            "video",
+            "audio",
+            "subtitles",
+            "buttons",
+            "chapters",
+            "tags",
+            "attachment",
+        ];
+        let glyphs: Vec<&str> = kinds
+            .iter()
+            .map(|kind| track_from(&format!(r#"{{"id":"t0","type":"{kind}"}}"#)).glyph())
+            .collect();
 
         for (index, glyph) in glyphs.iter().enumerate() {
             assert_ne!(*glyph, " ", "{} should have a glyph", kinds[index]);
-            assert_eq!(glyphs.iter().filter(|other| *other == glyph).count(), 1, "{glyph} is used twice");
+            assert_eq!(
+                glyphs.iter().filter(|other| *other == glyph).count(),
+                1,
+                "{glyph} is used twice"
+            );
         }
     }
 
     #[test]
     fn a_duration_loses_only_its_trailing_zeros() {
-        assert_eq!(tidy_duration("00:00:00.999998496"), "00:00:00.999998496", "no zeros to drop");
+        assert_eq!(
+            tidy_duration("00:00:00.999998496"),
+            "00:00:00.999998496",
+            "no zeros to drop"
+        );
         assert_eq!(tidy_duration("01:31:07.123456789"), "01:31:07.123456789");
         assert_eq!(tidy_duration("00:00:05.500000000"), "00:00:05.5");
-        assert_eq!(tidy_duration("00:01:30.000000000"), "00:01:30", "an all-zero fraction goes entirely");
+        assert_eq!(
+            tidy_duration("00:01:30.000000000"),
+            "00:01:30",
+            "an all-zero fraction goes entirely"
+        );
     }
 
     #[test]
@@ -1609,9 +1752,13 @@ mod tests {
     #[test]
     fn a_frame_rate_is_shown_rather_than_nanoseconds_per_frame() {
         // default_duration is a frame rate turned inside out.
-        let track = track_from(r#"{"id":"t0","type":"video","properties":{"default_duration":41708333}}"#);
+        let track =
+            track_from(r#"{"id":"t0","type":"video","properties":{"default_duration":41708333}}"#);
         assert!(
-            track.facts().iter().any(|(label, value)| *label == "Frame rate" && value.starts_with("23.976")),
+            track
+                .facts()
+                .iter()
+                .any(|(label, value)| *label == "Frame rate" && value.starts_with("23.976")),
             "got {:?}",
             track.facts()
         );
@@ -1622,12 +1769,18 @@ mod tests {
         let square = track_from(
             r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080","display_dimensions":"1920x1080"}}"#,
         );
-        assert!(!square.facts().iter().any(|(label, _)| *label == "Displayed as"));
+        assert!(!square
+            .facts()
+            .iter()
+            .any(|(label, _)| *label == "Displayed as"));
 
         let anamorphic = track_from(
             r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"720x576","display_dimensions":"1024x576"}}"#,
         );
-        assert!(anamorphic.facts().iter().any(|(label, value)| *label == "Displayed as" && value == "1024x576"));
+        assert!(anamorphic
+            .facts()
+            .iter()
+            .any(|(label, value)| *label == "Displayed as" && value == "1024x576"));
     }
 
     #[test]
@@ -1638,7 +1791,10 @@ mod tests {
         );
 
         let facts = track.facts();
-        assert!(facts.contains(&("Bit depth", "24-bit".to_owned())), "got {facts:?}");
+        assert!(
+            facts.contains(&("Bit depth", "24-bit".to_owned())),
+            "got {facts:?}"
+        );
         assert!(facts.contains(&("Channels", "6".to_owned())));
         assert!(facts.contains(&("Sample rate", "48 kHz".to_owned())));
         assert!(facts.contains(&("Bitrate", "4608 kb/s".to_owned())));
@@ -1654,12 +1810,22 @@ mod tests {
             r#"{"id":"t0","type":"subtitles","properties":{"tag_bps":"113","tag_number_of_bytes":"101825"}}"#,
         );
         let facts = subtitles.facts();
-        assert!(!facts.iter().any(|(label, _)| *label == "Bitrate"), "got {facts:?}");
-        assert!(facts.iter().any(|(label, _)| *label == "Stream size"), "got {facts:?}");
+        assert!(
+            !facts.iter().any(|(label, _)| *label == "Bitrate"),
+            "got {facts:?}"
+        );
+        assert!(
+            facts.iter().any(|(label, _)| *label == "Stream size"),
+            "got {facts:?}"
+        );
 
         // Audio and video keep theirs, and a small one stays a number.
         let audio = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_bps":"640"}}"#);
-        assert!(audio.facts().contains(&("Bitrate", "640 b/s".to_owned())), "got {:?}", audio.facts());
+        assert!(
+            audio.facts().contains(&("Bitrate", "640 b/s".to_owned())),
+            "got {:?}",
+            audio.facts()
+        );
     }
 
     #[test]
@@ -1677,14 +1843,33 @@ mod tests {
         let both = track_from(
             r#"{"id":"t0","type":"video","properties":{"video_bit_depth":10,"color_bits_per_channel":8}}"#,
         );
-        assert!(both.facts().contains(&("Bit depth", "10-bit".to_owned())), "got {:?}", both.facts());
-        assert!(both.detail().contains("10b"), "the table should show it too: {}", both.detail());
+        assert!(
+            both.facts().contains(&("Bit depth", "10-bit".to_owned())),
+            "got {:?}",
+            both.facts()
+        );
+        assert!(
+            both.detail().contains("10b"),
+            "the table should show it too: {}",
+            both.detail()
+        );
 
-        let container_only = track_from(r#"{"id":"t0","type":"video","properties":{"color_bits_per_channel":8}}"#);
-        assert!(container_only.facts().contains(&("Bit depth", "8-bit".to_owned())));
+        let container_only =
+            track_from(r#"{"id":"t0","type":"video","properties":{"color_bits_per_channel":8}}"#);
+        assert!(container_only
+            .facts()
+            .contains(&("Bit depth", "8-bit".to_owned())));
 
-        let neither = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080"}}"#);
-        assert!(!neither.facts().iter().any(|(label, _)| *label == "Bit depth"), "absent, not assumed");
+        let neither = track_from(
+            r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080"}}"#,
+        );
+        assert!(
+            !neither
+                .facts()
+                .iter()
+                .any(|(label, _)| *label == "Bit depth"),
+            "absent, not assumed"
+        );
     }
 
     #[test]
@@ -1692,20 +1877,40 @@ mod tests {
         // ffmpeg writes its decoder's float width into Matroska's BitDepth, so
         // a real AAC track claims 32 bit. There is no word length in a lossy
         // stream to report.
-        let aac = track_from(r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_AAC","audio_bits_per_sample":32,"audio_channels":2}}"#);
-        assert!(!aac.facts().iter().any(|(label, _)| *label == "Bit depth"), "got {:?}", aac.facts());
-        assert!(!aac.detail().contains("32b"), "nor in the table: {}", aac.detail());
+        let aac = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_AAC","audio_bits_per_sample":32,"audio_channels":2}}"#,
+        );
+        assert!(
+            !aac.facts().iter().any(|(label, _)| *label == "Bit depth"),
+            "got {:?}",
+            aac.facts()
+        );
+        assert!(
+            !aac.detail().contains("32b"),
+            "nor in the table: {}",
+            aac.detail()
+        );
 
         // Lossless is where it means something, and is the reason anyone looks.
-        let flac = track_from(r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_FLAC","audio_bits_per_sample":24,"audio_channels":2}}"#);
-        assert!(flac.facts().contains(&("Bit depth", "24-bit".to_owned())), "got {:?}", flac.facts());
+        let flac = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_FLAC","audio_bits_per_sample":24,"audio_channels":2}}"#,
+        );
+        assert!(
+            flac.facts().contains(&("Bit depth", "24-bit".to_owned())),
+            "got {:?}",
+            flac.facts()
+        );
 
-        let pcm = track_from(r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_PCM/INT/LIT","audio_bits_per_sample":16}}"#);
+        let pcm = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_PCM/INT/LIT","audio_bits_per_sample":16}}"#,
+        );
         assert!(pcm.facts().contains(&("Bit depth", "16-bit".to_owned())));
 
         // An unknown codec says nothing rather than repeating a number that may
         // mean nothing.
-        let odd = track_from(r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_SOMETHING_NEW","audio_bits_per_sample":24}}"#);
+        let odd = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_SOMETHING_NEW","audio_bits_per_sample":24}}"#,
+        );
         assert!(!odd.facts().iter().any(|(label, _)| *label == "Bit depth"));
 
         // Video is unaffected: its depth comes from the SPS, not the container.
@@ -1716,7 +1921,9 @@ mod tests {
     #[test]
     fn a_lossless_track_that_says_nothing_shows_nothing() {
         // The container may simply not carry it, even for FLAC.
-        let quiet = track_from(r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_FLAC","audio_channels":2}}"#);
+        let quiet = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"codec_id":"A_FLAC","audio_channels":2}}"#,
+        );
         assert!(!quiet.facts().iter().any(|(label, _)| *label == "Bit depth"));
     }
 
@@ -1725,24 +1932,34 @@ mod tests {
         // Including the common values. Hiding 16-bit audio and 8-bit video made
         // the field invisible on almost every file, which reads as missing
         // rather than as unremarkable.
-        let master = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":24,"codec_id":"A_FLAC"}}"#);
+        let master = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":24,"codec_id":"A_FLAC"}}"#,
+        );
         assert_eq!(master.detail(), "stereo 24b");
 
-        let ordinary = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":16,"codec_id":"A_FLAC"}}"#);
+        let ordinary = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"audio_channels":2,"audio_bits_per_sample":16,"codec_id":"A_FLAC"}}"#,
+        );
         assert_eq!(ordinary.detail(), "stereo 16b");
 
-        let hdr = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"3840x2160","color_bits_per_channel":10}}"#);
+        let hdr = track_from(
+            r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"3840x2160","color_bits_per_channel":10}}"#,
+        );
         assert_eq!(hdr.detail(), "3840x2160 10b");
 
         // And nothing at all when the file does not say, which is common for
         // video: not every container records it.
-        let quiet = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080"}}"#);
+        let quiet = track_from(
+            r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080"}}"#,
+        );
         assert_eq!(quiet.detail(), "1920x1080");
     }
 
     #[test]
     fn video_detail_is_the_resolution() {
-        let track = track_from(r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080"}}"#);
+        let track = track_from(
+            r#"{"id":"t0","type":"video","properties":{"pixel_dimensions":"1920x1080"}}"#,
+        );
         assert_eq!(track.detail(), "1920x1080");
     }
 
@@ -1754,21 +1971,43 @@ mod tests {
 
     #[test]
     fn an_unusual_sampling_rate_is_not_rounded_away() {
-        let track = track_from(r#"{"id":"t0","type":"audio","properties":{"audio_sampling_frequency":44100}}"#);
-        assert_eq!(track.detail(), "44.1k", "44.1 kHz must not be rounded to 44k");
+        let track = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"audio_sampling_frequency":44100}}"#,
+        );
+        assert_eq!(
+            track.detail(),
+            "44.1k",
+            "44.1 kHz must not be rounded to 44k"
+        );
     }
 
     #[test]
     fn flag_glyphs_hold_a_fixed_position_each() {
         // Fixed positions are what make a column of these scannable: the letter
         // for "default" is always in the first slot.
-        assert_eq!(track_from(r#"{"id":"t0","type":"video","enabled":true}"#).flag_glyphs(), "   ");
-        assert_eq!(track_from(r#"{"id":"t0","type":"video","default":true,"enabled":true}"#).flag_glyphs(), "D  ");
-        assert_eq!(track_from(r#"{"id":"t0","type":"video","forced":true,"enabled":true}"#).flag_glyphs(), " F ");
-        assert_eq!(track_from(r#"{"id":"t0","type":"video","default":true,"forced":true,"enabled":true}"#).flag_glyphs(), "DF ");
+        assert_eq!(
+            track_from(r#"{"id":"t0","type":"video","enabled":true}"#).flag_glyphs(),
+            "   "
+        );
+        assert_eq!(
+            track_from(r#"{"id":"t0","type":"video","default":true,"enabled":true}"#).flag_glyphs(),
+            "D  "
+        );
+        assert_eq!(
+            track_from(r#"{"id":"t0","type":"video","forced":true,"enabled":true}"#).flag_glyphs(),
+            " F "
+        );
+        assert_eq!(
+            track_from(r#"{"id":"t0","type":"video","default":true,"forced":true,"enabled":true}"#)
+                .flag_glyphs(),
+            "DF "
+        );
 
         // Disabled is marked by presence of "!", since absence is the surprise.
-        assert_eq!(track_from(r#"{"id":"t0","type":"video","enabled":false}"#).flag_glyphs(), "  !");
+        assert_eq!(
+            track_from(r#"{"id":"t0","type":"video","enabled":false}"#).flag_glyphs(),
+            "  !"
+        );
     }
 
     #[test]
@@ -1778,29 +2017,47 @@ mod tests {
             r#"{"id":"t0","type":"video","default":true,"forced":true,"enabled":false}"#,
             r#"{"id":"t0","type":"video","enabled":true}"#,
         ] {
-            assert_eq!(track_from(json).flag_glyphs().chars().count(), 3, "on {json}");
+            assert_eq!(
+                track_from(json).flag_glyphs().chars().count(),
+                3,
+                "on {json}"
+            );
         }
     }
 
     #[test]
     fn the_editor_gets_words_where_there_is_room() {
-        let track = track_from(r#"{"id":"t0","type":"video","default":true,"forced":true,"enabled":false}"#);
+        let track = track_from(
+            r#"{"id":"t0","type":"video","default":true,"forced":true,"enabled":false}"#,
+        );
         assert_eq!(track.flag_words(), "default, forced, disabled");
     }
 
     #[test]
     fn a_missing_file_shows_no_size_rather_than_zero() {
         let file: File = serde_json::from_str(r#"{"id":"f0","fileName":"/gone.mkv"}"#).unwrap();
-        assert_eq!(file.human_size(), "", "0 B would look like a real, empty file");
+        assert_eq!(
+            file.human_size(),
+            "",
+            "0 B would look like a real, empty file"
+        );
     }
 
     #[test]
     fn sizes_use_familiar_units_even_though_the_maths_is_binary() {
         assert_eq!(human_bytes(0), "0 B");
         assert_eq!(human_bytes(999), "999 B");
-        assert_eq!(human_bytes(1024), "1.00 kB", "1024 bytes, labelled kB on purpose");
+        assert_eq!(
+            human_bytes(1024),
+            "1.00 kB",
+            "1024 bytes, labelled kB on purpose"
+        );
         assert_eq!(human_bytes(1536), "1.50 kB");
-        assert_eq!(human_bytes(150 * 1024), "150 kB", "three digits need no decimal");
+        assert_eq!(
+            human_bytes(150 * 1024),
+            "150 kB",
+            "three digits need no decimal"
+        );
         assert_eq!(human_bytes(4 * 1024 * 1024 * 1024), "4.00 GB");
 
         // The divergence, stated as an assertion so nobody has to guess whether
@@ -1850,9 +2107,15 @@ mod tests {
     fn tags_that_are_already_shown_as_fields_are_not_repeated() {
         // Size, duration, bitrate and frame count each have a row of their own.
         // Listing them again under Tags would be the same number twice.
-        let track = track_from(r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":"1024","tag_bps":"640000"}}"#);
+        let track = track_from(
+            r#"{"id":"t0","type":"audio","properties":{"tag_number_of_bytes":"1024","tag_bps":"640000"}}"#,
+        );
         assert!(track.tags().is_empty(), "got {:?}", track.tags());
-        assert_eq!(track.human_size(), "1.00 kB", "but it is still shown as a size");
+        assert_eq!(
+            track.human_size(),
+            "1.00 kB",
+            "but it is still shown as a size"
+        );
     }
 
     #[test]
@@ -1878,11 +2141,19 @@ mod tests {
                  {"id":"t3","type":"tags","file":"f0","trackId":1,"entries":1,"properties":{}}]}"#,
         );
 
-        let first = state.tagged_track(&state.tracks[2]).expect("t2 should point at t0");
+        let first = state
+            .tagged_track(&state.tracks[2])
+            .expect("t2 should point at t0");
         assert_eq!(first.id, "t0");
-        assert_eq!(first.tags().len(), 2, "and its tags are where the values are");
+        assert_eq!(
+            first.tags().len(),
+            2,
+            "and its tags are where the values are"
+        );
 
-        let second = state.tagged_track(&state.tracks[3]).expect("t3 should point at t1");
+        let second = state
+            .tagged_track(&state.tracks[3])
+            .expect("t3 should point at t1");
         assert_eq!(second.id, "t1");
 
         // A real track is not a tags row and points at nothing.
@@ -1894,10 +2165,21 @@ mod tests {
         // "subtitles" is nine columns of which four carry the meaning, and the
         // column is sized for the longest word on any row. Everything else is
         // already short enough to leave alone.
-        let of = |kind: &str| track_from(&format!(r#"{{"id":"t0","type":"{kind}"}}"#)).kind_label().to_owned();
+        let of = |kind: &str| {
+            track_from(&format!(r#"{{"id":"t0","type":"{kind}"}}"#))
+                .kind_label()
+                .to_owned()
+        };
 
         assert_eq!(of("subtitles"), "subs");
-        for kind in ["video", "audio", "buttons", "chapters", "tags", "global-tags"] {
+        for kind in [
+            "video",
+            "audio",
+            "buttons",
+            "chapters",
+            "tags",
+            "global-tags",
+        ] {
             assert_eq!(of(kind), kind, "{kind} is left alone");
         }
     }
@@ -1925,14 +2207,27 @@ mod tests {
             r#"{"id":"x0","type":"tags","trackId":3,"entries":2,"codec":"AC-3","language":"en","default":true}"#,
         );
 
-        assert!(confused.stream().is_none(), "a tags row is not a stream, whatever else was sent");
+        assert!(
+            confused.stream().is_none(),
+            "a tags row is not a stream, whatever else was sent"
+        );
         assert_eq!(confused.entries(), Some(2));
-        assert_eq!(confused.track_id(), Some(3), "and it still names the track it is about");
+        assert_eq!(
+            confused.track_id(),
+            Some(3),
+            "and it still names the track it is about"
+        );
         // Blank, not "!": a row with no enabled flag is not a disabled row.
-        assert_eq!(confused.flag_glyphs(), "   ", "flags it cannot have are shown as nothing");
+        assert_eq!(
+            confused.flag_glyphs(),
+            "   ",
+            "flags it cannot have are shown as nothing"
+        );
 
         // A stream keeps everything, and counts nothing.
-        let audio = track_from(r#"{"id":"t0","type":"audio","codec":"AC-3","language":"en","enabled":true,"entries":9}"#);
+        let audio = track_from(
+            r#"{"id":"t0","type":"audio","codec":"AC-3","language":"en","enabled":true,"entries":9}"#,
+        );
         let stream = audio.stream().expect("audio is a stream");
         assert_eq!((stream.codec(), stream.language()), ("AC-3", "en"));
         assert_eq!(audio.entries(), None, "a stream has a codec, not a count");
@@ -1961,20 +2256,28 @@ mod tests {
         assert_eq!(audio.language(), "en");
 
         for at in 1..4 {
-            assert!(state.tracks[at].stream().is_none(), "{} is not a stream", state.tracks[at].kind);
+            assert!(
+                state.tracks[at].stream().is_none(),
+                "{} is not a stream",
+                state.tracks[at].kind
+            );
         }
     }
 
     #[test]
     fn a_file_shows_what_it_should_have_been_only_when_it_falls_short() {
-        let file = |json: &str| -> File { serde_json::from_str(json).expect("the fixture should parse") };
+        let file =
+            |json: &str| -> File { serde_json::from_str(json).expect("the fixture should parse") };
 
         // Shorter than it claims: what is there, over what there should be.
         let short = file(
             r#"{"id":"f0","fileName":"/x/a.mkv","size":40000000,"declaredSize":1357923772,
                 "allocatedSize":40001536,"completeness":"short"}"#,
         );
-        assert_eq!(short.size_and_expected(), ("38.1 MB".to_owned(), Some("1.26 GB".to_owned())));
+        assert_eq!(
+            short.size_and_expected(),
+            ("38.1 MB".to_owned(), Some("1.26 GB".to_owned()))
+        );
 
         // The right length with a hole in it. The on-disk length is real and
         // useless, so the cell leads with what has blocks behind it.
@@ -1982,7 +2285,10 @@ mod tests {
             r#"{"id":"f1","fileName":"/x/b.mkv","size":1357923772,"declaredSize":1357923772,
                 "allocatedSize":40001536,"completeness":"sparse"}"#,
         );
-        assert_eq!(sparse.size_and_expected(), ("38.1 MB".to_owned(), Some("1.26 GB".to_owned())));
+        assert_eq!(
+            sparse.size_and_expected(),
+            ("38.1 MB".to_owned(), Some("1.26 GB".to_owned()))
+        );
 
         // Nothing to say, four ways: a finished file, a container that declines
         // to state its length, one we cannot ask, and a core that has never
@@ -1994,7 +2300,11 @@ mod tests {
             r#"{"id":"f4","fileName":"/x/d.wav","size":100,"allocatedSize":4096,"completeness":"complete"}"#,
             r#"{"id":"f6","fileName":"/x/f.mkv","size":100}"#,
         ] {
-            assert_eq!(file(json).size_and_expected().1, None, "nothing missing in {json}");
+            assert_eq!(
+                file(json).size_and_expected().1,
+                None,
+                "nothing missing in {json}"
+            );
         }
 
         // A core that says "short" without saying how short shows the size it
@@ -2017,8 +2327,14 @@ mod tests {
         );
 
         assert!(matches!(state.classify(&state.tracks[0]), RowKind::Stream));
-        assert!(matches!(state.classify(&state.tracks[1]), RowKind::Chapters), "a count does not make it tags");
-        assert!(matches!(state.classify(&state.tracks[2]), RowKind::GlobalTags));
+        assert!(
+            matches!(state.classify(&state.tracks[1]), RowKind::Chapters),
+            "a count does not make it tags"
+        );
+        assert!(matches!(
+            state.classify(&state.tracks[2]),
+            RowKind::GlobalTags
+        ));
 
         let RowKind::TrackTags { owner } = state.classify(&state.tracks[3]) else {
             panic!("a tags row with a trackId is about that track");
@@ -2042,11 +2358,19 @@ mod tests {
         assert_eq!(state.file_number(&state.tracks[0]), None);
         assert_eq!(state.file_number(&state.tracks[1]), Some(2));
         assert_eq!(state.file_number(&state.tracks[2]), Some(3));
-        assert_eq!(state.file_number(&state.tracks[3]), None, "a row with no file has nothing to point at");
+        assert_eq!(
+            state.file_number(&state.tracks[3]),
+            None,
+            "a row with no file has nothing to point at"
+        );
 
         // One cell each, because the mark goes in a blank the table already has.
         for number in 2..=9 {
-            assert_eq!(super::file_mark(number).chars().count(), 1, "{number} is not one character");
+            assert_eq!(
+                super::file_mark(number).chars().count(),
+                1,
+                "{number} is not one character"
+            );
         }
 
         // And the tenth onwards share one, since two digits would not fit and a
@@ -2055,7 +2379,10 @@ mod tests {
         assert_eq!(file_mark(10), file_mark(37));
         assert_eq!(file_mark(10).chars().count(), 1);
         assert_ne!(file_mark(10), file_mark(9));
-        assert!(file_mark(1).is_empty(), "the first file has no mark to draw");
+        assert!(
+            file_mark(1).is_empty(),
+            "the first file has no mark to draw"
+        );
     }
 
     #[test]
@@ -2088,7 +2415,10 @@ mod tests {
                  {"id":"t1","type":"global-tags","file":"f0","entries":3,"properties":{}}]}"#,
         );
 
-        assert!(state.tagged_track(&state.tracks[1]).is_none(), "global tags belong to no track");
+        assert!(
+            state.tagged_track(&state.tracks[1]).is_none(),
+            "global tags belong to no track"
+        );
     }
 
     #[test]
@@ -2106,14 +2436,24 @@ mod tests {
         assert_eq!(state.describe_track(&state.tracks[1]), "video #1");
 
         // Named ones do not, and a number on them would be noise.
-        assert_eq!(state.describe_track(&state.tracks[2]), "subtitles Portuguese (Brazil)");
-        assert_eq!(state.describe_track(&state.tracks[3]), "subtitles Portuguese (Europe)");
+        assert_eq!(
+            state.describe_track(&state.tracks[2]),
+            "subtitles Portuguese (Brazil)"
+        );
+        assert_eq!(
+            state.describe_track(&state.tracks[3]),
+            "subtitles Portuguese (Europe)"
+        );
     }
 
     #[test]
     fn a_sample_rate_reads_in_kilohertz() {
         assert_eq!(kilohertz(48_000), "48");
-        assert_eq!(kilohertz(44_100), "44.1", "the commonest non-round rate there is");
+        assert_eq!(
+            kilohertz(44_100),
+            "44.1",
+            "the commonest non-round rate there is"
+        );
         assert_eq!(kilohertz(22_050), "22.05");
         assert_eq!(kilohertz(8_000), "8");
         assert_eq!(kilohertz(192_000), "192");
@@ -2140,8 +2480,11 @@ mod tests {
             })
             .collect();
 
-        serde_json::from_str(&format!(r#"{{"global":{{}},"files":[],"tracks":[{}]}}"#, tracks.join(",")))
-            .expect("the fixture should deserialise")
+        serde_json::from_str(&format!(
+            r#"{{"global":{{}},"files":[],"tracks":[{}]}}"#,
+            tracks.join(",")
+        ))
+        .expect("the fixture should deserialise")
     }
 
     #[test]
@@ -2154,7 +2497,9 @@ mod tests {
 
         assert_eq!(
             whole.projection(),
-            Projection::Whole { bytes: std::num::NonZeroU64::new(1_100_000_000).unwrap() },
+            Projection::Whole {
+                bytes: std::num::NonZeroU64::new(1_100_000_000).unwrap()
+            },
             "an excluded track was counted, or a counted one was not"
         );
 
@@ -2181,8 +2526,16 @@ mod tests {
         // zero -- and "0 B" beside the destination reads as a file that will be
         // written empty rather than as a number nobody has.
         assert_eq!(projected_from(&[]).projection(), Projection::Unknown);
-        assert_eq!(projected_from(&[("audio", false, Some(500))]).projection(), Projection::Unknown, "excluded");
-        assert_eq!(projected_from(&[("audio", true, None)]).projection(), Projection::Unknown, "unmeasured");
+        assert_eq!(
+            projected_from(&[("audio", false, Some(500))]).projection(),
+            Projection::Unknown,
+            "excluded"
+        );
+        assert_eq!(
+            projected_from(&[("audio", true, None)]).projection(),
+            Projection::Unknown,
+            "unmeasured"
+        );
     }
 
     #[test]
@@ -2192,21 +2545,31 @@ mod tests {
         // re-framed on the way in. Leaving it out understated the sum by all of
         // it, and did so wearing `~`: a row skipped by kind is not a row whose
         // size is unknown.
-        let with_font = projected_from(&[("audio", true, Some(960_000)), ("attachment", true, Some(3_000_000))]);
+        let with_font = projected_from(&[
+            ("audio", true, Some(960_000)),
+            ("attachment", true, Some(3_000_000)),
+        ]);
 
         assert_eq!(
             with_font.projection(),
-            Projection::Whole { bytes: std::num::NonZeroU64::new(3_960_000).unwrap() },
+            Projection::Whole {
+                bytes: std::num::NonZeroU64::new(3_960_000).unwrap()
+            },
             "the attachment's bytes are missing from the sum"
         );
 
         // And excluding it takes them out again -- the same flag mkvmerge's
         // `--attachments` is built from, so this cannot disagree with the mux.
-        let dropped = projected_from(&[("audio", true, Some(960_000)), ("attachment", false, Some(3_000_000))]);
+        let dropped = projected_from(&[
+            ("audio", true, Some(960_000)),
+            ("attachment", false, Some(3_000_000)),
+        ]);
 
         assert_eq!(
             dropped.projection(),
-            Projection::Whole { bytes: std::num::NonZeroU64::new(960_000).unwrap() },
+            Projection::Whole {
+                bytes: std::num::NonZeroU64::new(960_000).unwrap()
+            },
             "an excluded attachment was counted"
         );
 
@@ -2239,7 +2602,9 @@ mod tests {
 
         assert_eq!(
             state.projection(),
-            Projection::Whole { bytes: std::num::NonZeroU64::new(400_000).unwrap() },
+            Projection::Whole {
+                bytes: std::num::NonZeroU64::new(400_000).unwrap()
+            },
             "a row that is not a stream contributed, or made the sum a floor"
         );
     }

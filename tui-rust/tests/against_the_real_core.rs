@@ -60,9 +60,14 @@ macro_rules! with_core {
 #[test]
 fn hello_reports_a_protocol_and_capabilities() {
     with_core!(client, scratch, {
-        let hello = client.call("core.hello", json!({})).expect("hello should answer");
+        let hello = client
+            .call("core.hello", json!({}))
+            .expect("hello should answer");
 
-        assert!(hello["protocol"].is_i64(), "protocol should be an integer: {hello}");
+        assert!(
+            hello["protocol"].is_i64(),
+            "protocol should be an integer: {hello}"
+        );
 
         let capabilities: Vec<&str> = hello["capabilities"]
             .as_array()
@@ -74,7 +79,10 @@ fn hello_reports_a_protocol_and_capabilities() {
         // Named rather than counted: the point is that the features this
         // front-end needs are present, not how many exist.
         for wanted in ["merge", "trackEditing"] {
-            assert!(capabilities.contains(&wanted), "expected {wanted:?} in {capabilities:?}");
+            assert!(
+                capabilities.contains(&wanted),
+                "expected {wanted:?} in {capabilities:?}"
+            );
         }
 
         let _ = scratch;
@@ -84,11 +92,18 @@ fn hello_reports_a_protocol_and_capabilities() {
 #[test]
 fn an_unknown_method_is_an_error_the_session_survives() {
     with_core!(client, _scratch, {
-        let error = client.call("nope.missing", json!({})).expect_err("should be refused");
-        assert!(matches!(&error, CallError::Rpc(e) if e.code == -32601), "got {error}");
+        let error = client
+            .call("nope.missing", json!({}))
+            .expect_err("should be refused");
+        assert!(
+            matches!(&error, CallError::Rpc(e) if e.code == -32601),
+            "got {error}"
+        );
 
         // The connection must still work afterwards.
-        client.call("core.hello", json!({})).expect("the session should survive");
+        client
+            .call("core.hello", json!({}))
+            .expect("the session should survive");
     });
 }
 
@@ -120,7 +135,10 @@ fn ids_survive_a_removal_but_a_stale_one_is_refused() {
         let error = client
             .call("merge.removeFiles", json!({ "files": [ ids[0] ] }))
             .expect_err("a stale id should be refused");
-        assert!(error.is_unknown_object(), "expected UnknownObject, got {error}");
+        assert!(
+            error.is_unknown_object(),
+            "expected UnknownObject, got {error}"
+        );
     });
 }
 
@@ -128,11 +146,16 @@ fn ids_survive_a_removal_but_a_stale_one_is_refused() {
 fn set_track_reports_the_stored_value_not_the_requested_one() {
     with_core!(client, scratch, {
         let paths = generate_inputs(scratch, &["A.eng.wav"]);
-        let state = client.call("merge.addFiles", json!({ "paths": paths })).unwrap();
+        let state = client
+            .call("merge.addFiles", json!({ "paths": paths }))
+            .unwrap();
         let track = state["tracks"][0]["id"].as_str().unwrap().to_owned();
 
         let outcome = client
-            .call("merge.setTrack", json!({ "tracks": [ track ], "props": { "language": "ger" } }))
+            .call(
+                "merge.setTrack",
+                json!({ "tracks": [ track ], "props": { "language": "ger" } }),
+            )
             .expect("setting a language should work");
 
         // The core normalises; a front-end that echoed the request would show a
@@ -152,14 +175,21 @@ fn a_mux_can_be_stopped_while_it_runs() {
         // a few kilobytes finishes before anything could ask it to stop, which
         // is the shape of test that passes whatever the code does.
         let paths = generate_inputs(scratch, &["Long.eng.wav"]);
-        client.call("merge.addFiles", json!({ "paths": paths })).unwrap();
+        client
+            .call("merge.addFiles", json!({ "paths": paths }))
+            .unwrap();
 
         let destination = scratch.join("STOPPED.mka");
         client
-            .call("merge.set", json!({ "key": "destination", "value": destination.to_str().unwrap() }))
+            .call(
+                "merge.set",
+                json!({ "key": "destination", "value": destination.to_str().unwrap() }),
+            )
             .unwrap();
 
-        client.call("merge.run", json!({})).expect("the mux should start");
+        client
+            .call("merge.run", json!({}))
+            .expect("the mux should start");
 
         // Waited until it has actually written something. Aborting the instant
         // it starts catches mkvmerge before it has opened the output, and its
@@ -170,7 +200,10 @@ fn a_mux_can_be_stopped_while_it_runs() {
         for _ in 0..300 {
             seen.extend(client.take_notifications());
 
-            if seen.iter().any(|note| note.method == "merge.progress" || note.method == "merge.finished") {
+            if seen
+                .iter()
+                .any(|note| note.method == "merge.progress" || note.method == "merge.finished")
+            {
                 break;
             }
 
@@ -182,11 +215,16 @@ fn a_mux_can_be_stopped_while_it_runs() {
         if running != Some(true) {
             // It finished first, which a small input can legitimately do. There
             // is nothing to stop, and saying so is the documented answer.
-            assert!(client.call("merge.abort", json!({})).is_err(), "aborting nothing should be refused");
+            assert!(
+                client.call("merge.abort", json!({})).is_err(),
+                "aborting nothing should be refused"
+            );
             return;
         }
 
-        client.call("merge.abort", json!({})).expect("abort should be accepted");
+        client
+            .call("merge.abort", json!({}))
+            .expect("abort should be accepted");
 
         let mut notes = seen;
         for _ in 0..300 {
@@ -199,13 +237,20 @@ fn a_mux_can_be_stopped_while_it_runs() {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
 
-        let finished = notes.iter().find(|note| note.method == "merge.finished").expect("it should report finishing");
+        let finished = notes
+            .iter()
+            .find(|note| note.method == "merge.finished")
+            .expect("it should report finishing");
         let status = finished.params["status"].as_str();
 
         // "ok" is a legitimate race: mkvmerge may have finished between the
         // state answering and the kill landing. What must not happen is the
         // session staying stuck as if one were still running.
-        assert!(matches!(status, Some("aborted") | Some("ok")), "unexpected status: {:?}", finished.params);
+        assert!(
+            matches!(status, Some("aborted") | Some("ok")),
+            "unexpected status: {:?}",
+            finished.params
+        );
 
         assert_eq!(
             client.call("merge.state", json!({})).unwrap()["muxing"].as_bool(),
@@ -223,7 +268,10 @@ fn a_mux_can_be_stopped_while_it_runs() {
         // a stopped one leaves nothing there at all -- where before it left a
         // sanitised fragment that plays, and therefore looks finished.
         if status == Some("aborted") {
-            assert!(!destination.exists(), "a stopped mux must not leave a file at the destination");
+            assert!(
+                !destination.exists(),
+                "a stopped mux must not leave a file at the destination"
+            );
         }
 
         // And no litter: the working directory goes with it.
@@ -234,7 +282,10 @@ fn a_mux_can_be_stopped_while_it_runs() {
             .filter(|name| name.starts_with(".mkvtoolnix-core-"))
             .collect();
 
-        assert!(leftovers.is_empty(), "the working directory should be gone: {leftovers:?}");
+        assert!(
+            leftovers.is_empty(),
+            "the working directory should be gone: {leftovers:?}"
+        );
     });
 }
 
@@ -242,11 +293,16 @@ fn a_mux_can_be_stopped_while_it_runs() {
 fn notifications_arrive_interleaved_with_a_reply_in_flight() {
     with_core!(client, scratch, {
         let paths = generate_inputs(scratch, &["A.eng.wav"]);
-        client.call("merge.addFiles", json!({ "paths": paths })).unwrap();
+        client
+            .call("merge.addFiles", json!({ "paths": paths }))
+            .unwrap();
 
         let destination = scratch.join("OUT.mka");
         client
-            .call("merge.set", json!({ "key": "destination", "value": destination.to_str().unwrap() }))
+            .call(
+                "merge.set",
+                json!({ "key": "destination", "value": destination.to_str().unwrap() }),
+            )
             .unwrap();
 
         // merge.run answers at once and the mux runs on its own thread, so the
@@ -254,8 +310,14 @@ fn notifications_arrive_interleaved_with_a_reply_in_flight() {
         // still the case a naive client gets wrong -- it would read the first
         // merge.progress and mistake it for the result of whatever it asked
         // next.
-        let started = client.call("merge.run", json!({})).expect("the mux should start");
-        assert_eq!(started["started"].as_bool(), Some(true), "expected it to report starting: {started}");
+        let started = client
+            .call("merge.run", json!({}))
+            .expect("the mux should start");
+        assert_eq!(
+            started["started"].as_bool(),
+            Some(true),
+            "expected it to report starting: {started}"
+        );
 
         // Waited for by asking, not by sleeping: the state is what says whether
         // one is running, which is the whole reason it reports it.
@@ -274,7 +336,12 @@ fn notifications_arrive_interleaved_with_a_reply_in_flight() {
             .iter()
             .find(|note| note.method == "merge.finished")
             .expect("the mux should report finishing");
-        assert_eq!(finished.params["status"].as_str(), Some("ok"), "expected a clean mux: {:?}", finished.params);
+        assert_eq!(
+            finished.params["status"].as_str(),
+            Some("ok"),
+            "expected a clean mux: {:?}",
+            finished.params
+        );
 
         assert_eq!(
             client.call("merge.state", json!({})).unwrap()["muxing"].as_bool(),
@@ -288,12 +355,24 @@ fn notifications_arrive_interleaved_with_a_reply_in_flight() {
             .filter_map(|n| n.params["percent"].as_i64())
             .collect();
 
-        assert!(!progress.is_empty(), "expected progress notifications, got {notes:?}");
-        assert!(progress.windows(2).all(|w| w[0] <= w[1]), "progress went backwards: {progress:?}");
-        assert!(progress.contains(&100), "expected to reach 100%: {progress:?}");
+        assert!(
+            !progress.is_empty(),
+            "expected progress notifications, got {notes:?}"
+        );
+        assert!(
+            progress.windows(2).all(|w| w[0] <= w[1]),
+            "progress went backwards: {progress:?}"
+        );
+        assert!(
+            progress.contains(&100),
+            "expected to reach 100%: {progress:?}"
+        );
 
         // And the file is really there.
-        assert!(destination.is_file(), "the mux reported ok but wrote nothing");
+        assert!(
+            destination.is_file(),
+            "the mux reported ok but wrote nothing"
+        );
     });
 }
 
@@ -310,7 +389,10 @@ fn viewing_an_attachment_writes_a_file_this_side_can_open() {
         std::fs::write(&note, "a licence, as a font's attachment usually is\n").expect("a fixture");
 
         let source = scratch.join("Attached.mkv");
-        let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("src/mkvmerge");
+        let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("src/mkvmerge");
         let built = std::process::Command::new(mkvmerge)
             .args(["-q", "-o"])
             .arg(&source)
@@ -323,7 +405,10 @@ fn viewing_an_attachment_writes_a_file_this_side_can_open() {
         assert!(built, "could not build the fixture (rake apps:mkvmerge)");
 
         let state = client
-            .call("merge.addFiles", json!({ "paths": [ source.to_str().unwrap() ] }))
+            .call(
+                "merge.addFiles",
+                json!({ "paths": [ source.to_str().unwrap() ] }),
+            )
             .expect("adding should work");
         let state: State = serde_json::from_value(state).expect("the state should parse");
 
@@ -354,26 +439,52 @@ fn viewing_an_attachment_writes_a_file_this_side_can_open() {
         // Text, and named `.txt` -- the core sniffed it. The extension is the
         // whole allowlist, so this is the assertion that the two sides agree about
         // what came back rather than that the bytes were copied.
-        assert_eq!(viewable.kind, "text/plain", "unexpected kind: {}", viewable.kind);
-        assert!(viewable.path.ends_with(".txt"), "unexpected path: {}", viewable.path);
+        assert_eq!(
+            viewable.kind, "text/plain",
+            "unexpected kind: {}",
+            viewable.kind
+        );
+        assert!(
+            viewable.path.ends_with(".txt"),
+            "unexpected path: {}",
+            viewable.path
+        );
         assert!(viewable.bytes > 0, "no bytes reported");
 
         let written = Path::new(&viewable.path);
-        assert!(written.is_file(), "the path in the reply is not a file: {}", viewable.path);
-        assert!(written.starts_with(&into), "written outside the directory asked for: {}", viewable.path);
+        assert!(
+            written.is_file(),
+            "the path in the reply is not a file: {}",
+            viewable.path
+        );
+        assert!(
+            written.starts_with(&into),
+            "written outside the directory asked for: {}",
+            viewable.path
+        );
 
         // Read-only, which is what makes the one-way trip visible rather than
         // something a user has to know. Checked here as well as in the corpus
         // because it is the reason this side never offers to read the file back.
-        let readonly = written.metadata().expect("the written file should stat").permissions().readonly();
+        let readonly = written
+            .metadata()
+            .expect("the written file should stat")
+            .permissions()
+            .readonly();
         assert!(readonly, "the file handed to the desktop is writable");
 
         // A stream is refused, by name. The key is dark on one anyway, so this is
         // the second of the two answers rather than the only one -- and refusing
         // is not the same as failing, which is what the message has to convey.
-        let refused = client.call("merge.viewAttachment", json!({ "track": "t0", "into": into.to_str().unwrap() }));
+        let refused = client.call(
+            "merge.viewAttachment",
+            json!({ "track": "t0", "into": into.to_str().unwrap() }),
+        );
         let message = refused.expect_err("a stream should be refused").to_string();
-        assert!(message.contains("not an attachment"), "unexpected refusal: {message}");
+        assert!(
+            message.contains("not an attachment"),
+            "unexpected refusal: {message}"
+        );
     });
 }
 
@@ -391,22 +502,42 @@ fn a_measurement_reaches_the_table() {
 
         let before: State = serde_json::from_value(state).expect("the state should parse");
         let track = before.tracks.first().expect("one track");
-        assert!(track.size_in_bytes().is_none(), "the fixture must carry no size of its own");
+        assert!(
+            track.size_in_bytes().is_none(),
+            "the fixture must carry no size of its own"
+        );
         assert_eq!(track.human_size(), "", "so the table shows nothing for it");
 
-        let started = client.call("merge.measure", json!({})).expect("measuring should start");
-        assert_eq!(started["started"].as_array().map(Vec::len), Some(1), "one file: {started}");
+        let started = client
+            .call("merge.measure", json!({}))
+            .expect("measuring should start");
+        assert_eq!(
+            started["started"].as_array().map(Vec::len),
+            Some(1),
+            "one file: {started}"
+        );
 
         // Polled rather than waited on: the point is that the session keeps
         // answering while the scan runs, so asking it repeatedly *is* the test.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let after = loop {
-            assert!(std::time::Instant::now() < deadline, "the measurement never arrived");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the measurement never arrived"
+            );
 
-            let value = client.call("merge.state", json!({})).expect("the session should answer during a scan");
+            let value = client
+                .call("merge.state", json!({}))
+                .expect("the session should answer during a scan");
             let state: State = serde_json::from_value(value).expect("the state should parse");
 
-            if state.tracks.first().and_then(|track| track.stream()).and_then(|stream| stream.measured_bytes()).is_some() {
+            if state
+                .tracks
+                .first()
+                .and_then(|track| track.stream())
+                .and_then(|stream| stream.measured_bytes())
+                .is_some()
+            {
                 break state;
             }
 
@@ -414,18 +545,31 @@ fn a_measurement_reaches_the_table() {
         };
 
         let track = after.tracks.first().expect("one track");
-        let measured = track.stream().and_then(|stream| stream.measured_bytes()).expect("a byte count");
+        let measured = track
+            .stream()
+            .and_then(|stream| stream.measured_bytes())
+            .expect("a byte count");
         // 0.1 s of 48 kHz stereo 16-bit is 19,200 bytes of samples; the blocks
         // carry a little framing on top.
-        assert!((19_000..25_000).contains(&measured), "expected roughly the sample data, got {measured}");
-        assert_eq!(track.size_in_bytes(), Some(measured), "the measurement should stand in for the missing tag");
+        assert!(
+            (19_000..25_000).contains(&measured),
+            "expected roughly the sample data, got {measured}"
+        );
+        assert_eq!(
+            track.size_in_bytes(),
+            Some(measured),
+            "the measurement should stand in for the missing tag"
+        );
 
         // And it reaches the screen, which is the part the protocol tests
         // cannot see.
         let frame = mtx_tui::preview::render_state(&after, &Layout::default(), 130, 12, 0);
         let human = track.human_size();
         assert!(!human.is_empty(), "the table should have a size to show");
-        assert!(frame.contains(&human), "expected {human:?} in the table:\n{frame}");
+        assert!(
+            frame.contains(&human),
+            "expected {human:?} in the table:\n{frame}"
+        );
     });
 }
 
@@ -439,12 +583,19 @@ fn a_notification_arrives_without_being_asked_for() {
     // So: no calls after the measurement starts. Nothing but waiting.
     with_core!(client, scratch, {
         let source = matroska_without_statistics(scratch);
-        client.call("merge.addFiles", json!({ "paths": [ source ] })).expect("adding should work");
-        client.call("merge.measure", json!({})).expect("measuring should start");
+        client
+            .call("merge.addFiles", json!({ "paths": [ source ] }))
+            .expect("adding should work");
+        client
+            .call("merge.measure", json!({}))
+            .expect("measuring should start");
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let note = loop {
-            assert!(std::time::Instant::now() < deadline, "no notification arrived while the client sat idle");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no notification arrived while the client sat idle"
+            );
 
             if let Some(note) = client
                 .take_notifications()
@@ -457,9 +608,15 @@ fn a_notification_arrives_without_being_asked_for() {
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
 
-        assert!(note.params["file"].is_string(), "the notification should name a file: {:?}", note.params);
         assert!(
-            note.params["tracks"].as_object().is_some_and(|tracks| !tracks.is_empty()),
+            note.params["file"].is_string(),
+            "the notification should name a file: {:?}",
+            note.params
+        );
+        assert!(
+            note.params["tracks"]
+                .as_object()
+                .is_some_and(|tracks| !tracks.is_empty()),
             "and carry the numbers: {:?}",
             note.params
         );
@@ -485,9 +642,14 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
     use mtx_tui::command::Request;
 
     with_core!(client, scratch, {
-        let paths = generate_inputs(scratch, &["Part1.eng.wav", "Part2.eng.wav", "Extra.ger.srt"]);
+        let paths = generate_inputs(
+            scratch,
+            &["Part1.eng.wav", "Part2.eng.wav", "Extra.ger.srt"],
+        );
         let state: State = serde_json::from_value(
-            client.call("merge.addFiles", json!({ "paths": [ paths[0].clone() ] })).expect("adding should work"),
+            client
+                .call("merge.addFiles", json!({ "paths": [ paths[0].clone() ] }))
+                .expect("adding should work"),
         )
         .expect("the state should deserialise");
 
@@ -502,29 +664,66 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
 
         // Appended, not added: the file joins the one already open rather than
         // being muxed beside it, and the state says which by marking the track.
-        send(&mut app, Request::AppendFiles { paths: vec![paths[1].clone()], target: first.clone() });
+        send(
+            &mut app,
+            Request::AppendFiles {
+                paths: vec![paths[1].clone()],
+                target: first.clone(),
+            },
+        );
 
-        assert_eq!(app.state.files.len(), 2, "the appended file never arrived: {:?}", app.message);
-        assert!(app.state.files[1].appended, "it arrived, but beside rather than appended");
+        assert_eq!(
+            app.state.files.len(),
+            2,
+            "the appended file never arrived: {:?}",
+            app.message
+        );
+        assert!(
+            app.state.files[1].appended,
+            "it arrived, but beside rather than appended"
+        );
 
         // Added, for contrast, and then removed again -- which is the request
         // that used to answer ok and change nothing.
-        send(&mut app, Request::AddFiles { paths: vec![paths[2].clone()] });
-        assert_eq!(app.state.files.len(), 3, "the added file never arrived: {:?}", app.message);
+        send(
+            &mut app,
+            Request::AddFiles {
+                paths: vec![paths[2].clone()],
+            },
+        );
+        assert_eq!(
+            app.state.files.len(),
+            3,
+            "the added file never arrived: {:?}",
+            app.message
+        );
 
         let extra = app.state.files[2].id.clone();
         send(&mut app, Request::RemoveFiles { files: vec![extra] });
-        assert_eq!(app.state.files.len(), 2, "the file was not removed: {:?}", app.message);
+        assert_eq!(
+            app.state.files.len(),
+            2,
+            "the file was not removed: {:?}",
+            app.message
+        );
 
         // And an ordinary edit, since it travels the same way.
         let track = app.state.tracks[0].id.clone();
-        send(&mut app, Request::SetTrack {
-            tracks: vec![track.clone()],
-            property: "language".to_owned(),
-            value: serde_json::json!("ger"),
-        });
+        send(
+            &mut app,
+            Request::SetTrack {
+                tracks: vec![track.clone()],
+                property: "language".to_owned(),
+                value: serde_json::json!("ger"),
+            },
+        );
 
-        let applied = app.state.tracks.iter().find(|candidate| candidate.id == track).expect("the track");
+        let applied = app
+            .state
+            .tracks
+            .iter()
+            .find(|candidate| candidate.id == track)
+            .expect("the track");
         assert_eq!(
             applied.stream().map(|stream| stream.language()),
             Some("de"),
@@ -547,7 +746,12 @@ fn moving_a_file_keeps_the_cursor_on_it() {
     with_core!(client, scratch, {
         let paths = generate_inputs(scratch, &["A.eng.wav", "B.eng.wav", "C.eng.wav"]);
         let state: State = serde_json::from_value(
-            client.call("merge.addFiles", json!({ "paths": [paths[0].clone(), paths[2].clone()] })).expect("adding"),
+            client
+                .call(
+                    "merge.addFiles",
+                    json!({ "paths": [paths[0].clone(), paths[2].clone()] }),
+                )
+                .expect("adding"),
         )
         .expect("the state should deserialise");
 
@@ -562,7 +766,10 @@ fn moving_a_file_keeps_the_cursor_on_it() {
             &mut client,
             &mut encoder,
             &mut app,
-            Request::AppendFiles { paths: vec![paths[1].clone()], target: parent },
+            Request::AppendFiles {
+                paths: vec![paths[1].clone()],
+                target: parent,
+            },
             &mut reordering,
         );
 
@@ -574,14 +781,29 @@ fn moving_a_file_keeps_the_cursor_on_it() {
         app.files.move_to(2, 3, 8);
         let carried = app.state.files[2].id.clone();
 
-        let request = app.act(mtx_tui::app::Action::Reorder(Direction::Up)).expect("a move");
-        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, request, &mut reordering);
+        let request = app
+            .act(mtx_tui::app::Action::Reorder(Direction::Up))
+            .expect("a move");
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            request,
+            &mut reordering,
+        );
 
         // It went above the parent *and* its child -- two rows -- and the cursor
         // went with it.
-        assert_eq!(app.state.files[0].id, carried, "the file did not move: {:?}", app.state.files);
         assert_eq!(
-            app.state.files.get(app.files.cursor()).map(|file| file.id.clone()),
+            app.state.files[0].id, carried,
+            "the file did not move: {:?}",
+            app.state.files
+        );
+        assert_eq!(
+            app.state
+                .files
+                .get(app.files.cursor())
+                .map(|file| file.id.clone()),
             Some(carried),
             "the cursor let go of the file it moved"
         );
@@ -609,7 +831,10 @@ fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
             .expect("the chapter fixture should write");
 
         let source = scratch.join("Chaptered.mkv");
-        let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("src/mkvmerge");
+        let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("src/mkvmerge");
         assert!(
             std::process::Command::new(mkvmerge)
                 .args(["-q", "--chapters"])
@@ -624,7 +849,12 @@ fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
         );
 
         let state: State = serde_json::from_value(
-            client.call("merge.addFiles", json!({ "paths": [ source.to_string_lossy() ] })).expect("adding"),
+            client
+                .call(
+                    "merge.addFiles",
+                    json!({ "paths": [ source.to_string_lossy() ] }),
+                )
+                .expect("adding"),
         )
         .expect("the state should deserialise");
 
@@ -632,20 +862,38 @@ fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
         let mut encoder = None;
         let mut reordering = false;
 
-        let row = app.state.tracks.iter().find(|track| track.is_chapters()).expect("a chapters row").clone();
+        let row = app
+            .state
+            .tracks
+            .iter()
+            .find(|track| track.is_chapters())
+            .expect("a chapters row")
+            .clone();
         let file = row.file.clone().expect("the row should name its file");
 
         // Out of the file, into text, changed, back to a clean file. Asked before
         // the sender borrows the client, as the event loop does: the fetch has to
         // happen before the editor opens.
-        let answer: mtx_tui::wire::Chapters =
-            serde_json::from_value(client.call("merge.chaptersOf", json!({ "file": file })).expect("chaptersOf"))
-                .expect("the chapters should deserialise");
-        assert_eq!(answer.chapters.len(), 2, "the fixture's chapters did not come back: {:?}", answer.chapters);
+        let answer: mtx_tui::wire::Chapters = serde_json::from_value(
+            client
+                .call("merge.chaptersOf", json!({ "file": file }))
+                .expect("chaptersOf"),
+        )
+        .expect("the chapters should deserialise");
+        assert_eq!(
+            answer.chapters.len(),
+            2,
+            "the fixture's chapters did not come back: {:?}",
+            answer.chapters
+        );
 
         let text = document::write_chapters(&answer.chapters, answer.editions);
-        let clean = document::read_chapters(&text.replace("Original A", "Renamed")).expect("should read back");
-        assert!(!clean.contains('#'), "a note reached the file mkvmerge reads:\n{clean}");
+        let clean = document::read_chapters(&text.replace("Original A", "Renamed"))
+            .expect("should read back");
+        assert!(
+            !clean.contains('#'),
+            "a note reached the file mkvmerge reads:\n{clean}"
+        );
 
         let path = scratch.join("edited.txt");
         std::fs::write(&path, &clean).expect("the edited chapters should write");
@@ -654,25 +902,41 @@ fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
             &mut client,
             &mut encoder,
             &mut app,
-            Request::UseChapters { path: path.to_string_lossy().into_owned(), instead_of: row.id.clone() },
+            Request::UseChapters {
+                path: path.to_string_lossy().into_owned(),
+                instead_of: row.id.clone(),
+            },
             &mut reordering,
         );
 
         // Both halves, and the second is the one that was measured: without it
         // the output carries both sets.
         let options: Vec<String> = serde_json::from_value(
-            client.call("merge.buildOptions", json!({})).expect("buildOptions")["options"].clone(),
+            client
+                .call("merge.buildOptions", json!({}))
+                .expect("buildOptions")["options"]
+                .clone(),
         )
         .expect("the options should deserialise");
 
-        assert!(options.iter().any(|option| option == "--no-chapters"), "the file's own chapters are still copied: {options:?}");
         assert!(
-            options.windows(2).any(|pair| pair[0] == "--chapters" && pair[1] == path.to_string_lossy()),
+            options.iter().any(|option| option == "--no-chapters"),
+            "the file's own chapters are still copied: {options:?}"
+        );
+        assert!(
+            options
+                .windows(2)
+                .any(|pair| pair[0] == "--chapters" && pair[1] == path.to_string_lossy()),
             "the edited chapters were not handed over: {options:?}"
         );
 
         // And the row says so, so the table is not claiming otherwise.
-        let after = app.state.tracks.iter().find(|track| track.id == row.id).expect("the row should still be there");
+        let after = app
+            .state
+            .tracks
+            .iter()
+            .find(|track| track.id == row.id)
+            .expect("the row should still be there");
         assert!(!after.copy, "the chapters row still reads as copied");
     });
 }
@@ -696,7 +960,10 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
         .expect("a fixture");
 
         let source = scratch.join("Tagged.mkv");
-        let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("src/mkvmerge");
+        let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("src/mkvmerge");
         assert!(
             std::process::Command::new(mkvmerge)
                 .args(["-q", "-o"])
@@ -711,7 +978,12 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
         );
 
         let state: State = serde_json::from_value(
-            client.call("merge.addFiles", json!({ "paths": [ source.to_string_lossy() ] })).expect("adding"),
+            client
+                .call(
+                    "merge.addFiles",
+                    json!({ "paths": [ source.to_string_lossy() ] }),
+                )
+                .expect("adding"),
         )
         .expect("the state should deserialise");
 
@@ -730,14 +1002,19 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
         // The core writes the XML, because there is nothing this side could build it
         // from -- which is the difference from chapters, where the front-end renders
         // a structured answer.
-        let written = mtx_tui::session::edit_tags(&mut client, row.id.clone(), scratch).expect("editTags");
+        let written =
+            mtx_tui::session::edit_tags(&mut client, row.id.clone(), scratch).expect("editTags");
         let text = std::fs::read_to_string(&written.path).expect("the XML should read");
 
-        assert!(text.contains("The Original"), "the row's own tag did not come out:\n{text}");
+        assert!(
+            text.contains("The Original"),
+            "the row's own tag did not come out:\n{text}"
+        );
 
         // What the editor would have done.
         let path = scratch.join("edited.xml");
-        std::fs::write(&path, text.replace("The Original", "The Edited One")).expect("the edit should write");
+        std::fs::write(&path, text.replace("The Original", "The Edited One"))
+            .expect("the edit should write");
 
         mtx_tui::session::apply(
             &mut client,
@@ -753,7 +1030,10 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
         );
 
         let options: Vec<String> = serde_json::from_value(
-            client.call("merge.buildOptions", json!({})).expect("buildOptions")["options"].clone(),
+            client
+                .call("merge.buildOptions", json!({}))
+                .expect("buildOptions")["options"]
+                .clone(),
         )
         .expect("the options should deserialise");
 
@@ -762,24 +1042,42 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
             "the file's own tags are still copied: {options:?}"
         );
         assert!(
-            options.windows(2).any(|pair| pair[0] == "--global-tags" && pair[1] == path.to_string_lossy()),
+            options
+                .windows(2)
+                .any(|pair| pair[0] == "--global-tags" && pair[1] == path.to_string_lossy()),
             "the edited tags were not handed over: {options:?}"
         );
 
         // And the row says so, so the table is not claiming otherwise.
-        let after = app.state.tracks.iter().find(|track| track.id == row.id).expect("the row should still be there");
+        let after = app
+            .state
+            .tracks
+            .iter()
+            .find(|track| track.id == row.id)
+            .expect("the row should still be there");
         assert!(!after.copy, "the tags row still reads as copied");
 
         // One press of `u` takes back the pair, which is what `continues` is for.
-        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, Request::Undo, &mut reordering);
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::Undo,
+            &mut reordering,
+        );
 
         let options: Vec<String> = serde_json::from_value(
-            client.call("merge.buildOptions", json!({})).expect("buildOptions")["options"].clone(),
+            client
+                .call("merge.buildOptions", json!({}))
+                .expect("buildOptions")["options"]
+                .clone(),
         )
         .expect("the options should deserialise");
 
         assert!(
-            !options.iter().any(|option| (option == "--global-tags") || (option == "--no-global-tags")),
+            !options
+                .iter()
+                .any(|option| (option == "--global-tags") || (option == "--no-global-tags")),
             "one undo did not take back the pair: {options:?}"
         );
     });
@@ -800,14 +1098,20 @@ fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
 
     with_core!(client, scratch, {
         let paths = generate_inputs(scratch, &["One.eng.wav", "Two.eng.wav", "Three.eng.wav"]);
-        let state: State =
-            serde_json::from_value(client.call("merge.addFiles", json!({ "paths": paths })).expect("adding"))
-                .expect("the state should deserialise");
+        let state: State = serde_json::from_value(
+            client
+                .call("merge.addFiles", json!({ "paths": paths }))
+                .expect("adding"),
+        )
+        .expect("the state should deserialise");
 
-        let schema: Vec<mtx_tui::wire::Property> =
-            serde_json::from_value(client.call("merge.trackSchema", json!({})).expect("the schema"))
-                .map(|schema: mtx_tui::wire::Schema| schema.properties)
-                .expect("the schema should deserialise");
+        let schema: Vec<mtx_tui::wire::Property> = serde_json::from_value(
+            client
+                .call("merge.trackSchema", json!({}))
+                .expect("the schema"),
+        )
+        .map(|schema: mtx_tui::wire::Schema| schema.properties)
+        .expect("the schema should deserialise");
 
         let mut app = App::new(state);
         let mut encoder = None;
@@ -816,19 +1120,39 @@ fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
             mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };
 
-        let name = schema.iter().find(|property| property.key == "name").expect("a name property").clone();
+        let name = schema
+            .iter()
+            .find(|property| property.key == "name")
+            .expect("a name property")
+            .clone();
         let tracks: Vec<&mtx_tui::model::Track> = app.state.tracks.iter().collect();
-        assert_eq!(tracks.len(), 3, "expected a track per file: {:?}", app.state.tracks);
+        assert_eq!(
+            tracks.len(),
+            3,
+            "expected a track per file: {:?}",
+            app.state.tracks
+        );
 
         // Out to text, changed, back in -- through the same two functions the
         // event loop uses.
         let text = document::write_column(&app.state, &name, &tracks);
         let typed = text
-            .replace(&format!("{}: ", tracks[0].id), &format!("{}: First", tracks[0].id))
-            .replace(&format!("{}: ", tracks[1].id), &format!("{}: Second", tracks[1].id));
+            .replace(
+                &format!("{}: ", tracks[0].id),
+                &format!("{}: First", tracks[0].id),
+            )
+            .replace(
+                &format!("{}: ", tracks[1].id),
+                &format!("{}: Second", tracks[1].id),
+            );
 
-        let edits = document::read_column(&typed, &name, &tracks).expect("what was typed should read back");
-        assert_eq!(edits.len(), 2, "two lines were changed, and the third was not: {edits:?}");
+        let edits =
+            document::read_column(&typed, &name, &tracks).expect("what was typed should read back");
+        assert_eq!(
+            edits.len(),
+            2,
+            "two lines were changed, and the third was not: {edits:?}"
+        );
 
         let ids: Vec<String> = tracks.iter().map(|track| track.id.clone()).collect();
         send(&mut app, Request::SetMany { edits });
@@ -843,14 +1167,35 @@ fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
                 .unwrap_or_default()
         };
 
-        assert_eq!(named(&app, &ids[0]), "First", "the first name did not take: {:?}", app.message);
-        assert_eq!(named(&app, &ids[1]), "Second", "the second name did not take");
-        assert_eq!(named(&app, &ids[2]), "", "a line nobody touched was written anyway");
+        assert_eq!(
+            named(&app, &ids[0]),
+            "First",
+            "the first name did not take: {:?}",
+            app.message
+        );
+        assert_eq!(
+            named(&app, &ids[1]),
+            "Second",
+            "the second name did not take"
+        );
+        assert_eq!(
+            named(&app, &ids[2]),
+            "",
+            "a line nobody touched was written anyway"
+        );
 
         // The point of the whole exercise.
         send(&mut app, Request::Undo);
-        assert_eq!(named(&app, &ids[0]), "", "one undo did not take back the first");
-        assert_eq!(named(&app, &ids[1]), "", "one undo took back only part of the session");
+        assert_eq!(
+            named(&app, &ids[0]),
+            "",
+            "one undo did not take back the first"
+        );
+        assert_eq!(
+            named(&app, &ids[1]),
+            "",
+            "one undo took back only part of the session"
+        );
 
         // And it says what it did, because the table is three rows of a list that
         // might be forty and "did that work" should not need scrolling.
@@ -881,18 +1226,43 @@ fn the_files_a_session_starts_with_are_not_undoable() {
             mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };
 
-        send(&mut app, Request::StartFrom { paths: paths.clone() });
+        send(
+            &mut app,
+            Request::StartFrom {
+                paths: paths.clone(),
+            },
+        );
 
-        assert_eq!(app.state.files.len(), 2, "the files should be open: {:?}", app.message);
-        assert!(!app.state.undo.can, "the starting point is undoable: {:?}", app.state.undo);
+        assert_eq!(
+            app.state.files.len(),
+            2,
+            "the files should be open: {:?}",
+            app.message
+        );
+        assert!(
+            !app.state.undo.can,
+            "the starting point is undoable: {:?}",
+            app.state.undo
+        );
 
         // And it is the whole opening, not a bare list of files: the destination is
         // derived, which is the part a second way of adding files would leave out.
-        assert!(!app.state.global.destination.is_empty(), "the destination was not derived");
+        assert!(
+            !app.state.global.destination.is_empty(),
+            "the destination was not derived"
+        );
 
         // A file opened afterwards is an edit like any other.
-        send(&mut app, Request::AddFiles { paths: generate_inputs(scratch, &["Later.eng.wav"]) });
-        assert!(app.state.undo.can, "opening a file later should be undoable");
+        send(
+            &mut app,
+            Request::AddFiles {
+                paths: generate_inputs(scratch, &["Later.eng.wav"]),
+            },
+        );
+        assert!(
+            app.state.undo.can,
+            "opening a file later should be undoable"
+        );
     });
 }
 
@@ -909,7 +1279,9 @@ fn a_file_can_be_appended_onto_the_one_above_it() {
     with_core!(client, scratch, {
         let paths = generate_inputs(scratch, &["One.eng.wav", "Two.eng.wav"]);
         let state: State = serde_json::from_value(
-            client.call("merge.addFiles", json!({ "paths": paths.clone() })).expect("adding"),
+            client
+                .call("merge.addFiles", json!({ "paths": paths.clone() }))
+                .expect("adding"),
         )
         .expect("the state should deserialise");
 
@@ -921,12 +1293,19 @@ fn a_file_can_be_appended_onto_the_one_above_it() {
         };
 
         assert_eq!(app.state.files.len(), 2, "expected two files side by side");
-        assert!(app.state.files.iter().all(|file| !file.appended), "they should start unrelated");
+        assert!(
+            app.state.files.iter().all(|file| !file.appended),
+            "they should start unrelated"
+        );
 
         // The second one, from the pane that names files.
         app.act(mtx_tui::app::Action::Focus(mtx_tui::app::Pane::Files));
         app.set_viewport(8, 8, 8, 8);
-        assert_eq!(app.focus(), Focus::Files, "the files pane should hold the cursor");
+        assert_eq!(
+            app.focus(),
+            Focus::Files,
+            "the files pane should hold the cursor"
+        );
         app.files.move_to(1, 2, 8);
 
         let second = app.state.files[1].clone();
@@ -940,10 +1319,23 @@ fn a_file_can_be_appended_onto_the_one_above_it() {
         send(&mut app, request.expect("a request"));
 
         // Two files still, and the second is now joined onto the first.
-        assert_eq!(app.state.files.len(), 2, "a file went missing: {:?}", app.message);
+        assert_eq!(
+            app.state.files.len(),
+            2,
+            "a file went missing: {:?}",
+            app.message
+        );
 
-        let joined = app.state.files.iter().find(|file| file.appended).expect("an appended file");
-        assert_eq!(joined.appended_to.as_deref(), Some(app.state.files[0].id.as_str()));
+        let joined = app
+            .state
+            .files
+            .iter()
+            .find(|file| file.appended)
+            .expect("an appended file");
+        assert_eq!(
+            joined.appended_to.as_deref(),
+            Some(app.state.files[0].id.as_str())
+        );
         assert_eq!(
             joined.file_name, second.file_name,
             "the file that joined is not the one that was chosen"
@@ -957,15 +1349,26 @@ fn a_file_can_be_appended_onto_the_one_above_it() {
             .iter()
             .filter(|track| track.stream().is_some_and(|stream| stream.appended()))
             .count();
-        assert_eq!(bound, 1, "its track follows nothing: {:?}", app.state.tracks);
+        assert_eq!(
+            bound, 1,
+            "its track follows nothing: {:?}",
+            app.state.tracks
+        );
 
         // Back the other way with the same key, which is the pair working.
         app.files.move_to(1, 2, 8);
         let back = app.act(mtx_tui::app::Action::ToggleAppended);
-        assert!(matches!(back, Some(Request::Detach { .. })), "the key did not turn round: {back:?}");
+        assert!(
+            matches!(back, Some(Request::Detach { .. })),
+            "the key did not turn round: {back:?}"
+        );
 
         send(&mut app, back.expect("a request"));
-        assert!(app.state.files.iter().all(|file| !file.appended), "it is still appended: {:?}", app.state.files);
+        assert!(
+            app.state.files.iter().all(|file| !file.appended),
+            "it is still appended: {:?}",
+            app.state.files
+        );
     });
 }
 
@@ -986,7 +1389,9 @@ fn an_appended_file_can_be_stood_on_its_own() {
     with_core!(client, scratch, {
         let paths = generate_inputs(scratch, &["Part1.eng.wav", "Part2.eng.wav"]);
         let state: State = serde_json::from_value(
-            client.call("merge.addFiles", json!({ "paths": [ paths[0].clone() ] })).expect("adding"),
+            client
+                .call("merge.addFiles", json!({ "paths": [ paths[0].clone() ] }))
+                .expect("adding"),
         )
         .expect("the state should deserialise");
 
@@ -998,10 +1403,26 @@ fn an_appended_file_can_be_stood_on_its_own() {
         };
 
         let parent = app.state.files[0].id.clone();
-        send(&mut app, Request::AppendFiles { paths: vec![paths[1].clone()], target: parent.clone() });
+        send(
+            &mut app,
+            Request::AppendFiles {
+                paths: vec![paths[1].clone()],
+                target: parent.clone(),
+            },
+        );
 
-        let appended = app.state.files.iter().find(|file| file.appended).expect("the appended file").clone();
-        assert_eq!(appended.appended_to.as_deref(), Some(parent.as_str()), "the core should name the parent");
+        let appended = app
+            .state
+            .files
+            .iter()
+            .find(|file| file.appended)
+            .expect("the appended file")
+            .clone();
+        assert_eq!(
+            appended.appended_to.as_deref(),
+            Some(parent.as_str()),
+            "the core should name the parent"
+        );
 
         // Its track is a row of its own -- the table draws it as `↳audio` -- but it
         // is bound to a track of the parent's, which is what appending means and
@@ -1014,8 +1435,17 @@ fn an_appended_file_can_be_stood_on_its_own() {
                 .count()
         };
 
-        assert_eq!(app.state.tracks.len(), 2, "expected a row per track: {:?}", app.state.tracks);
-        assert_eq!(bound(&app), 1, "the appended file's track is not bound to the parent's");
+        assert_eq!(
+            app.state.tracks.len(),
+            2,
+            "expected a row per track: {:?}",
+            app.state.tracks
+        );
+        assert_eq!(
+            bound(&app),
+            1,
+            "the appended file's track is not bound to the parent's"
+        );
 
         // Unselected first, so that "the same file afterwards" is something this
         // can observe rather than assume. A selection is the cheapest fact that
@@ -1028,27 +1458,60 @@ fn an_appended_file_can_be_stood_on_its_own() {
             .map(|track| track.id.clone())
             .expect("the appended file's track");
 
-        send(&mut app, Request::SetCopy { track: its_track.clone(), copy: false });
+        send(
+            &mut app,
+            Request::SetCopy {
+                track: its_track.clone(),
+                copy: false,
+            },
+        );
         assert!(
             app.state.tracks.iter().any(|track| !track.copy),
             "the fixture did not unselect anything: {:?}",
             app.state.tracks
         );
 
-        send(&mut app, Request::Detach { file: appended.id.clone() });
+        send(
+            &mut app,
+            Request::Detach {
+                file: appended.id.clone(),
+            },
+        );
 
-        assert_eq!(app.state.files.len(), 2, "the file should still be here: {:?}", app.message);
-        assert!(app.state.files.iter().all(|file| !file.appended), "it is still appended: {:?}", app.state.files);
+        assert_eq!(
+            app.state.files.len(),
+            2,
+            "the file should still be here: {:?}",
+            app.message
+        );
         assert!(
-            app.state.files.iter().all(|file| file.appended_to.is_none()),
+            app.state.files.iter().all(|file| !file.appended),
+            "it is still appended: {:?}",
+            app.state.files
+        );
+        assert!(
+            app.state
+                .files
+                .iter()
+                .all(|file| file.appended_to.is_none()),
             "a file with no parent still reports one"
         );
 
         // And its track is unbound now, where before it followed one of the
         // parent's -- which is the whole point of the operation, and the half a flag
         // on the file would not have told us.
-        assert_eq!(app.state.tracks.len(), 2, "a track went missing: {:?}", app.state.tracks);
-        assert_eq!(bound(&app), 0, "its track still follows the parent's: {:?}", app.state.tracks);
+        assert_eq!(
+            app.state.tracks.len(),
+            2,
+            "a track went missing: {:?}",
+            app.state.tracks
+        );
+        assert_eq!(
+            bound(&app),
+            0,
+            "its track still follows the parent's: {:?}",
+            app.state.tracks
+        );
 
         // The same file, not a second reading of the same path. Both halves are
         // worth asserting: the id is what a front-end's cursor and any scan in
@@ -1061,22 +1524,37 @@ fn an_appended_file_can_be_stood_on_its_own() {
             app.state.files
         );
         assert!(
-            app.state.tracks.iter().any(|track| track.id == its_track && !track.copy),
+            app.state
+                .tracks
+                .iter()
+                .any(|track| track.id == its_track && !track.copy),
             "the unselected track was reset, so the file was read again: {:?}",
             app.state.tracks
         );
 
         // Which leaves the status line nothing to apologise for.
         let said = app.message.clone().unwrap_or_default();
-        assert!(said.contains("un-appended"), "it did not say what happened: {said:?}");
-        assert!(!said.contains("again"), "it still warns about a cost it no longer has: {said:?}");
+        assert!(
+            said.contains("un-appended"),
+            "it did not say what happened: {said:?}"
+        );
+        assert!(
+            !said.contains("again"),
+            "it still warns about a cost it no longer has: {said:?}"
+        );
 
         // And one press of `u` takes it back, where the close and the open were two
         // steps and the second `u` came as a surprise.
-        assert_eq!(app.state.undo.label, "un-appending", "the step is not named after the gesture");
+        assert_eq!(
+            app.state.undo.label, "un-appending",
+            "the step is not named after the gesture"
+        );
         send(&mut app, Request::Undo);
         assert!(
-            app.state.files.iter().any(|file| file.appended_to.as_deref() == Some(parent.as_str())),
+            app.state
+                .files
+                .iter()
+                .any(|file| file.appended_to.as_deref() == Some(parent.as_str())),
             "one undo did not put it back: {:?}",
             app.state.files
         );
@@ -1089,7 +1567,10 @@ fn matroska_without_statistics(directory: &Path) -> String {
     let wav = generate_inputs(directory, &["Measured.wav"]);
     let target = directory.join("Measured.mkv");
 
-    let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("src/mkvmerge");
+    let mkvmerge = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("src/mkvmerge");
     let ok = std::process::Command::new(mkvmerge)
         .args(["-q", "--disable-track-statistics-tags", "-o"])
         .arg(&target)
@@ -1115,7 +1596,11 @@ fn generate_inputs(directory: &Path, names: &[&str]) -> Vec<String> {
                 // "Long" gets a minute of it, so a mux of it is still running
                 // when something asks it to stop. Everything else stays small:
                 // these run on every build.
-                let samples = if name.starts_with("Long") { 48_000 * 60 } else { 4_800usize }; // at 48 kHz, stereo, 16-bit
+                let samples = if name.starts_with("Long") {
+                    48_000 * 60
+                } else {
+                    4_800usize
+                }; // at 48 kHz, stereo, 16-bit
                 let data = vec![0u8; samples * 4];
                 let mut wav = Vec::new();
                 wav.extend_from_slice(b"RIFF");
@@ -1133,7 +1618,8 @@ fn generate_inputs(directory: &Path, names: &[&str]) -> Vec<String> {
                 wav.extend_from_slice(&data);
                 std::fs::write(&path, wav).expect("writing the wav");
             } else {
-                std::fs::write(&path, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n").expect("writing the srt");
+                std::fs::write(&path, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n")
+                    .expect("writing the srt");
             }
 
             path.to_str().unwrap().to_owned()

@@ -8,7 +8,6 @@
 
 use std::path::{Path, PathBuf};
 
-
 use crate::core::client::Client;
 
 /// Starts the encoder sidecar, or reports that there is none.
@@ -22,7 +21,12 @@ pub fn start(scratch: &std::path::Path) -> (Option<Client>, crate::app::Encoders
     let Some(binary) = candidates.iter().find(|path| path.is_file()) else {
         return (
             None,
-            crate::app::Encoders::Missing(candidates.iter().map(|path| path.display().to_string()).collect()),
+            crate::app::Encoders::Missing(
+                candidates
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect(),
+            ),
         );
     };
 
@@ -99,14 +103,19 @@ pub fn candidates() -> Vec<PathBuf> {
         return vec![PathBuf::from(named)];
     }
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().map(Path::to_path_buf).unwrap_or_default();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
 
     // One directory, because the workspace has one `target`. It used to be
     // `encode-rust/target`, from when these were three separate builds -- which
     // is also why `cargo build` in the front-end could leave a months-old
     // sidecar in place with nothing able to notice: a stale binary and a
     // correct one are the same file to a lookup by path.
-    let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| root.join("target"));
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
 
     vec![
         // Release before debug: if both are built, the fast one is the one to
@@ -133,8 +142,12 @@ mod tests {
         let directory = tempfile::tempdir_in(&here).expect("a temporary directory");
         let binary = directory.path().join("sidecar");
         std::fs::write(&binary, []).expect("a stand-in sidecar");
-        let relative = binary.strip_prefix(&here).expect("the file was made under the working directory");
+        let relative = binary
+            .strip_prefix(&here)
+            .expect("the file was made under the working directory");
 
-        assert!(executable_path(relative).expect("the relative path should resolve").is_absolute());
+        assert!(executable_path(relative)
+            .expect("the relative path should resolve")
+            .is_absolute());
     }
 }

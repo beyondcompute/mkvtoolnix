@@ -57,26 +57,32 @@ fn placed(area: Rect, height: u16) -> Rect {
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
-    let Some(setup) = view.mode.encoding() else { return };
+    let Some(setup) = view.mode.encoding() else {
+        return;
+    };
 
-    let most   = most_in(area);
+    let most = most_in(area);
     let listed = setup.choices().len().min(most);
     // Two field labels, a blank between them, the footer, and the frame.
     let box_area = placed(area, listed as u16 + 6);
 
     frame.render_widget(Clear, box_area);
     frame.render_widget(
-        Paragraph::new(body(setup, view, box_area.width.saturating_sub(2), most))
-            .block(super::titled_block(
+        Paragraph::new(body(setup, view, box_area.width.saturating_sub(2), most)).block(
+            super::titled_block(
                 view.layout,
                 view.theme,
                 Line::from(vec![
                     Span::styled(" re-encode ", view.theme.heading()),
-                    Span::styled(setup.subject().to_owned(), Style::default().fg(view.theme.text)),
+                    Span::styled(
+                        setup.subject().to_owned(),
+                        Style::default().fg(view.theme.text),
+                    ),
                     Span::raw(" "),
                 ]),
                 true,
-            )),
+            ),
+        ),
         box_area,
     );
 }
@@ -88,7 +94,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 /// so there is no history to keep and nothing that could disagree with `at`.
 fn window(at: usize, total: usize, most: usize) -> usize {
     let listed = total.min(most);
-    at.saturating_sub(listed.saturating_sub(1)).min(total.saturating_sub(listed))
+    at.saturating_sub(listed.saturating_sub(1))
+        .min(total.saturating_sub(listed))
 }
 
 fn body(setup: &Encode, view: &View, width: u16, most: usize) -> Vec<Line<'static>> {
@@ -117,8 +124,12 @@ fn body(setup: &Encode, view: &View, width: u16, most: usize) -> Vec<Line<'stati
         };
 
         let style = match (chosen, setup.field() == Setting::Codec) {
-            (true, true) => Style::default().fg(view.theme.accent).add_modifier(Modifier::BOLD),
-            (true, false) => Style::default().fg(view.theme.text).add_modifier(Modifier::BOLD),
+            (true, true) => Style::default()
+                .fg(view.theme.accent)
+                .add_modifier(Modifier::BOLD),
+            (true, false) => Style::default()
+                .fg(view.theme.text)
+                .add_modifier(Modifier::BOLD),
             (false, _) => Style::default().fg(view.theme.secondary),
         };
 
@@ -147,11 +158,20 @@ fn body(setup: &Encode, view: &View, width: u16, most: usize) -> Vec<Line<'stati
     };
 
     lines.push(Line::from(vec![
-        Span::styled(" bitrate  ", if live { view.theme.dim() } else { view.theme.read_only() }),
+        Span::styled(
+            " bitrate  ",
+            if live {
+                view.theme.dim()
+            } else {
+                view.theme.read_only()
+            },
+        ),
         Span::styled(
             value,
             match focused {
-                true => Style::default().fg(view.theme.accent).add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+                true => Style::default()
+                    .fg(view.theme.accent)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
                 false if live => Style::default().fg(view.theme.text),
                 false => view.theme.read_only(),
             },
@@ -219,14 +239,20 @@ mod tests {
         // At every cap, because the cap is the terminal's: a short screen lists
         // fewer, and the choice still has to be one of them.
         for most in [1usize, 2, 4, MOST] {
-        for total in 1..20usize {
-            for at in 0..total {
-                let from = window(at, total, most);
-                let listed = total.min(most);
-                assert!(at >= from, "choice {at} of {total} is above the window at {from}");
-                assert!(at < from + listed, "choice {at} of {total} is below the window at {from}");
+            for total in 1..20usize {
+                for at in 0..total {
+                    let from = window(at, total, most);
+                    let listed = total.min(most);
+                    assert!(
+                        at >= from,
+                        "choice {at} of {total} is above the window at {from}"
+                    );
+                    assert!(
+                        at < from + listed,
+                        "choice {at} of {total} is below the window at {from}"
+                    );
+                }
             }
-        }
         }
     }
 }

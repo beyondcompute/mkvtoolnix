@@ -22,8 +22,8 @@ pub(crate) use crate::layout::display_width;
 
 pub mod editor;
 pub mod encode;
-pub mod open;
 pub mod files;
+pub mod open;
 pub mod status;
 pub mod tracks;
 
@@ -133,7 +133,10 @@ pub struct Spot {
 
 impl Spot {
     pub fn holds(&self, x: u16, y: u16) -> bool {
-        (x >= self.area.x) && (x < self.area.x + self.area.width) && (y >= self.area.y) && (y < self.area.y + self.area.height)
+        (x >= self.area.x)
+            && (x < self.area.x + self.area.width)
+            && (y >= self.area.y)
+            && (y < self.area.y + self.area.height)
     }
 }
 
@@ -243,7 +246,9 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
         );
     }
 
-    drawn.hints.extend(status::render(frame, panes.status, view));
+    drawn
+        .hints
+        .extend(status::render(frame, panes.status, view));
 
     // Last, so it is over everything. It owns the keyboard while it is open,
     // and a surface that takes every key while sitting under a pane border
@@ -259,7 +264,6 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
         false => drawn,
     }
 }
-
 
 /// A pane border, respecting the configured style. Centralised so a preset can
 /// change every pane at once.
@@ -279,7 +283,9 @@ pub fn border_style(theme: &Theme, focused: bool) -> Style {
         // Coloured and bold. The hue separates at a glance; the weight is what
         // carries when two panes are side by side and the eye is comparing lines
         // rather than looking for one.
-        Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD)
     } else {
         // Its own colour rather than `secondary`, which is for text. A border is
         // furniture: it has to be findable, not read, so it can sit far closer to
@@ -289,7 +295,12 @@ pub fn border_style(theme: &Theme, focused: bool) -> Style {
     }
 }
 
-pub fn titled_block(layout: &Layout, theme: &Theme, title: impl Into<Line<'static>>, focused: bool) -> Block<'static> {
+pub fn titled_block(
+    layout: &Layout,
+    theme: &Theme,
+    title: impl Into<Line<'static>>,
+    focused: bool,
+) -> Block<'static> {
     let mut spans = vec![Span::raw(" ")];
     spans.extend(title.into().spans);
     spans.push(Span::raw(" "));
@@ -298,7 +309,11 @@ pub fn titled_block(layout: &Layout, theme: &Theme, title: impl Into<Line<'stati
     match layout.borders {
         BorderStyle::None => Block::default().title(title),
         style => {
-            let border_type = if style == BorderStyle::Rounded { BorderType::Rounded } else { BorderType::Plain };
+            let border_type = if style == BorderStyle::Rounded {
+                BorderType::Rounded
+            } else {
+                BorderType::Plain
+            };
 
             Block::default()
                 .borders(Borders::ALL)
@@ -401,7 +416,9 @@ pub(crate) fn prefix_within(text: &str, width: usize) -> &str {
     let mut used = 0usize;
 
     for (at, grapheme) in text.grapheme_indices(true) {
-        let Some(next) = used.checked_add(display_width(grapheme)) else { break };
+        let Some(next) = used.checked_add(display_width(grapheme)) else {
+            break;
+        };
         if next > width {
             break;
         }
@@ -418,7 +435,9 @@ pub(crate) fn suffix_within(text: &str, width: usize) -> &str {
     let mut used = 0usize;
 
     for (at, grapheme) in text.grapheme_indices(true).rev() {
-        let Some(next) = used.checked_add(display_width(grapheme)) else { break };
+        let Some(next) = used.checked_add(display_width(grapheme)) else {
+            break;
+        };
         if next > width {
             break;
         }
@@ -434,13 +453,20 @@ pub(crate) fn suffix_within(text: &str, width: usize) -> &str {
 /// The caret is drawn by reversing the character under it, or one blank cell at
 /// the end. Text before it gets first claim on the remaining room, matching the
 /// usual left-to-right editing view; whatever is left shows text after it.
-pub(crate) fn caret_window(text: &str, caret: usize, width: usize) -> (String, String, String, String) {
+pub(crate) fn caret_window(
+    text: &str,
+    caret: usize,
+    width: usize,
+) -> (String, String, String, String) {
     if width == 0 {
         return (String::new(), String::new(), String::new(), String::new());
     }
 
     let caret = caret.min(text.graphemes(true).count());
-    let at = text.grapheme_indices(true).nth(caret).map_or(text.len(), |(at, _)| at);
+    let at = text
+        .grapheme_indices(true)
+        .nth(caret)
+        .map_or(text.len(), |(at, _)| at);
     let (before_all, from_caret) = text.split_at(at);
     let under_length = from_caret.graphemes(true).next().map_or(0, str::len);
     let (under, after_all) = from_caret.split_at(under_length);
@@ -458,7 +484,12 @@ pub(crate) fn caret_window(text: &str, caret: usize, width: usize) -> (String, S
     let after = prefix_within(after_all, remaining);
     let used = display_width(before) + display_width(under) + display_width(after);
 
-    (before.to_owned(), under.to_owned(), after.to_owned(), " ".repeat(width.saturating_sub(used)))
+    (
+        before.to_owned(),
+        under.to_owned(),
+        after.to_owned(),
+        " ".repeat(width.saturating_sub(used)),
+    )
 }
 
 /// A colour per track type. Scanning a mixed list for "the audio tracks" is the
@@ -484,7 +515,13 @@ pub fn colour_for_kind(theme: &Theme, kind: &str) -> Color {
 /// Returns one or two lines, which is why it returns a Vec: the choice between
 /// an underline and a rule is a choice about how many rows a header occupies,
 /// and a caller that assumed one would silently lose the other.
-pub fn header_lines(style: crate::layout::HeaderStyle, theme: &Theme, focused: bool, caption: Line<'static>, width: u16) -> Vec<Line<'static>> {
+pub fn header_lines(
+    style: crate::layout::HeaderStyle,
+    theme: &Theme,
+    focused: bool,
+    caption: Line<'static>,
+    width: u16,
+) -> Vec<Line<'static>> {
     use crate::layout::HeaderStyle;
 
     match style {
@@ -562,11 +599,12 @@ pub fn captions_in_border(
             if x >= last {
                 break;
             }
-            frame.buffer_mut()[(x, area.y)].set_symbol(&character.to_string()).set_style(style);
+            frame.buffer_mut()[(x, area.y)]
+                .set_symbol(&character.to_string())
+                .set_style(style);
         }
     }
 }
-
 
 /// A horizontal rule, as a line of box-drawing characters.
 ///
@@ -579,9 +617,16 @@ pub fn rule(theme: &Theme, focused: bool, width: u16) -> Line<'static> {
     // The pane's own border colour, not a grey of its own. It is a line across
     // the pane drawn in the same character its frame is drawn in, so anything
     // else made it read as a third thing between the header and the rows.
-    let colour = if focused { theme.accent } else { theme.border_idle };
+    let colour = if focused {
+        theme.accent
+    } else {
+        theme.border_idle
+    };
 
-    Line::from(Span::styled("─".repeat(width as usize), Style::default().fg(colour)))
+    Line::from(Span::styled(
+        "─".repeat(width as usize),
+        Style::default().fg(colour),
+    ))
 }
 
 /// The tracks pane's title: what the file holds, not what fits on screen.
@@ -648,7 +693,11 @@ pub fn list_title(what: &str, offset: usize, rows: usize, total: usize) -> Strin
         return format!("{what} ({total})");
     }
 
-    format!("{what} ({}-{} of {total})", offset + 1, (offset + rows).min(total))
+    format!(
+        "{what} ({}-{} of {total})",
+        offset + 1,
+        (offset + rows).min(total)
+    )
 }
 
 /// A scrollbar drawn *into* the pane's right border.
@@ -696,7 +745,11 @@ pub fn scrollbar(
     // The track is the border, so it is the border's colour -- which follows
     // focus, as `titled_block` does. Anything else draws a second line down a
     // pane that already has one.
-    let track = if focused { Style::default().fg(theme.accent) } else { Style::default().fg(theme.border_idle) };
+    let track = if focused {
+        Style::default().fg(theme.accent)
+    } else {
+        Style::default().fg(theme.border_idle)
+    };
     // The text colour, not a hue of its own. It has to stand against the track,
     // which is the frame -- and the frame changes colour with focus, so anything
     // coloured would clash with one state or the other. Black on either.
@@ -717,11 +770,26 @@ pub fn scrollbar(
         //
         // A filled block in the pane's colour was tried here and reverted -- it
         // read as a slab down the side of the table.
-        let (symbol, style) = if thumb.contains(&row) { ("\u{2551}", thumb_style) } else { ("\u{2502}", track) };
+        let (symbol, style) = if thumb.contains(&row) {
+            ("\u{2551}", thumb_style)
+        } else {
+            ("\u{2502}", track)
+        };
         frame.buffer_mut().set_string(x, y, symbol, style);
     }
 
-    Some(Bar { pane, area: Rect { x, y: first, width: 1, height: rows as u16 }, rows, total, offset })
+    Some(Bar {
+        pane,
+        area: Rect {
+            x,
+            y: first,
+            width: 1,
+            height: rows as u16,
+        },
+        rows,
+        total,
+        offset,
+    })
 }
 
 /// Which cells of the track the thumb covers.
@@ -819,7 +887,9 @@ pub fn overflow_marks(
 
     for (y, mark, style) in edges {
         for (index, character) in mark.chars().enumerate() {
-            frame.buffer_mut()[(x + index as u16, y)].set_symbol(&character.to_string()).set_style(style);
+            frame.buffer_mut()[(x + index as u16, y)]
+                .set_symbol(&character.to_string())
+                .set_style(style);
         }
     }
 }
@@ -856,7 +926,12 @@ mod tests {
         for (rows, total) in [(5usize, 20usize), (20, 53), (3, 4), (10, 1000), (7, 8)] {
             let bar = Bar {
                 pane: Pane::Tracks,
-                area: Rect { x: 40, y: 2, width: 1, height: rows as u16 },
+                area: Rect {
+                    x: 40,
+                    y: 2,
+                    width: 1,
+                    height: rows as u16,
+                },
                 rows,
                 total,
                 offset: 0,
@@ -882,7 +957,11 @@ mod tests {
             // Both ends exactly, which is the half the old widget got wrong: it
             // stopped one short of the bottom, so the last rows of a list could
             // not be reached by dragging.
-            assert_eq!(bar.offset_at(bar.area.y, 0), 0, "{rows} of {total}: the top is not the top");
+            assert_eq!(
+                bar.offset_at(bar.area.y, 0),
+                0,
+                "{rows} of {total}: the top is not the top"
+            );
             assert_eq!(
                 bar.offset_at(bar.area.y + rows as u16 * 2, 0),
                 total - rows,
@@ -901,7 +980,12 @@ mod tests {
         // with you, and it is what happens when the grab is forgotten.
         let bar = Bar {
             pane: Pane::Tracks,
-            area: Rect { x: 40, y: 2, width: 1, height: 10 },
+            area: Rect {
+                x: 40,
+                y: 2,
+                width: 1,
+                height: 10,
+            },
             rows: 10,
             total: 40,
             offset: 12,
@@ -919,18 +1003,31 @@ mod tests {
         // cells here, so the offset that comes back is the middle of the band the
         // thumb is in rather than the one that went in -- and that is fine, and
         // is what a scrollbar is. What must not move is the thumb.
-        let pressed = Bar { offset: bar.offset_at(middle, grab), ..bar };
+        let pressed = Bar {
+            offset: bar.offset_at(middle, grab),
+            ..bar
+        };
         assert_eq!(pressed.thumb(), thumb, "pressing the thumb moved it");
 
         // And the press without the grab is the jump this avoids: the thumb's top
         // goes to the pointer, so the whole thumb slides up under your finger.
-        let jumped = Bar { offset: bar.offset_at(middle, 0), ..bar };
+        let jumped = Bar {
+            offset: bar.offset_at(middle, 0),
+            ..bar
+        };
         assert_ne!(jumped.thumb(), thumb, "the fixture cannot show the jump");
 
         // A press on the track has nothing to hold, so the thumb comes to it.
         let below = bar.area.y + thumb.end as u16 + 1;
-        assert_eq!(bar.grab(below), 0, "a press on the track was treated as a grab");
-        assert!(bar.offset_at(below, 0) > bar.offset, "a press below the thumb did not scroll down");
+        assert_eq!(
+            bar.grab(below),
+            0,
+            "a press on the track was treated as a grab"
+        );
+        assert!(
+            bar.offset_at(below, 0) > bar.offset,
+            "a press below the thumb did not scroll down"
+        );
     }
 
     /// The count is what the title is for; the tags part is a caveat on it and
@@ -941,9 +1038,18 @@ mod tests {
         use crate::model::Census;
 
         let theme = Theme::light();
-        let census = Census { streams: 27, chapters: 1, attachments: 0, tags: 15 };
+        let census = Census {
+            streams: 27,
+            chapters: 1,
+            attachments: 0,
+            tags: 15,
+        };
         let title = tracks_title(&theme, census, 60);
-        let text: String = title.spans.iter().map(|span| span.content.as_ref()).collect();
+        let text: String = title
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
 
         // Each kind named, and the kinds that are not there are not mentioned.
         assert_eq!(text, "Tracks (27 · 1 chapters · 15 tags)");
@@ -951,23 +1057,51 @@ mod tests {
         // The naming is a caveat on the count, so it is subdued -- and refuses
         // the bold a focused title patches over everything.
         assert_eq!(title.spans[1].content, " · 1 chapters · 15 tags");
-        assert_eq!(title.spans[1].style, theme.dim().remove_modifier(Modifier::BOLD));
-        assert_eq!(title.spans[0].style, Style::default(), "the count keeps the title's own weight");
+        assert_eq!(
+            title.spans[1].style,
+            theme.dim().remove_modifier(Modifier::BOLD)
+        );
+        assert_eq!(
+            title.spans[0].style,
+            Style::default(),
+            "the count keeps the title's own weight"
+        );
 
         // Too narrow to name them: the numbers survive, the words go.
-        let narrow: String =
-            tracks_title(&theme, census, 30).spans.iter().map(|span| span.content.as_ref()).collect();
+        let narrow: String = tracks_title(&theme, census, 30)
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
         assert_eq!(narrow, "Tracks (27 + 16)");
 
         // Narrower still: only the number the title is for.
-        let tiny: String = tracks_title(&theme, census, 14).spans.iter().map(|span| span.content.as_ref()).collect();
+        let tiny: String = tracks_title(&theme, census, 14)
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
         assert_eq!(tiny, "Tracks (27)");
 
         // Nothing to caveat, nothing said.
-        let bare = tracks_title(&theme, Census { streams: 27, ..Census::default() }, 60);
-        let text: String = bare.spans.iter().map(|span| span.content.as_ref()).collect();
+        let bare = tracks_title(
+            &theme,
+            Census {
+                streams: 27,
+                ..Census::default()
+            },
+            60,
+        );
+        let text: String = bare
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
         assert_eq!(text, "Tracks (27)", "nothing to caveat, nothing said");
-        assert!(bare.spans.iter().all(|span| span.content.trim() != "·"), "and no stray separator");
+        assert!(
+            bare.spans.iter().all(|span| span.content.trim() != "·"),
+            "and no stray separator"
+        );
     }
 
     fn interesting_text() -> impl Strategy<Value = String> {
@@ -1053,17 +1187,31 @@ mod tests {
         let short = elide_middle(name, 28);
 
         assert_eq!(display_width(&short), 28);
-        assert!(short.starts_with("Suzume"), "the title is at the front: {short}");
-        assert!(short.ends_with(".mkv"), "the extension is at the back: {short}");
+        assert!(
+            short.starts_with("Suzume"),
+            "the title is at the front: {short}"
+        );
+        assert!(
+            short.ends_with(".mkv"),
+            "the extension is at the back: {short}"
+        );
         assert!(short.contains('…'));
 
-        assert_eq!(elide_middle("short.mkv", 28), "short.mkv", "no marker when it already fits");
+        assert_eq!(
+            elide_middle("short.mkv", 28),
+            "short.mkv",
+            "no marker when it already fits"
+        );
     }
 
     #[test]
     fn eliding_text_keeps_the_start() {
         assert_eq!(elide_end("Director's commentary", 12), "Director's …");
-        assert_eq!(elide_end("short", 12), "short", "no marker when it already fits");
+        assert_eq!(
+            elide_end("short", 12),
+            "short",
+            "no marker when it already fits"
+        );
     }
 
     #[test]
@@ -1122,7 +1270,11 @@ mod tests {
     fn fit_produces_exactly_the_asked_width() {
         for text in ["", "a", "exactly-ten", "much longer than the column"] {
             for width in [0, 1, 5, 11, 40] {
-                assert_eq!(display_width(&fit(text, width)), width, "{text:?} at {width}");
+                assert_eq!(
+                    display_width(&fit(text, width)),
+                    width,
+                    "{text:?} at {width}"
+                );
             }
         }
     }

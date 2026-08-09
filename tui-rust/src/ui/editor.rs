@@ -45,7 +45,8 @@ fn segments(text: &str) -> Vec<String> {
 
         // A separator with nothing before it on this piece is not an
         // opportunity, or "-100 ms" would break into "-" and "100 ms".
-        let breakable = character == ' ' || (current.chars().count() > 1 && BREAK_AFTER.contains(&character));
+        let breakable =
+            character == ' ' || (current.chars().count() > 1 && BREAK_AFTER.contains(&character));
 
         if breakable && index + 1 < characters.len() {
             pieces.push(std::mem::take(&mut current));
@@ -80,7 +81,11 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     for piece in segments(text) {
         // A break swallows the space that caused it, so a continuation line
         // never starts indented.
-        let piece = if current.is_empty() { piece.trim_start().to_owned() } else { piece };
+        let piece = if current.is_empty() {
+            piece.trim_start().to_owned()
+        } else {
+            piece
+        };
 
         if piece.is_empty() {
             continue;
@@ -105,7 +110,10 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
                 // No exact fit exists when one grapheme is wider than the whole
                 // column. Keep it intact on a line of its own rather than loop
                 // forever or split a user-visible character.
-                let grapheme = remaining.graphemes(true).next().expect("a non-empty remainder");
+                let grapheme = remaining
+                    .graphemes(true)
+                    .next()
+                    .expect("a non-empty remainder");
                 lines.push(grapheme.to_owned());
                 remaining = &remaining[grapheme.len()..];
             } else {
@@ -148,17 +156,48 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
         .and_then(|row| row.track())
         .and_then(|at| view.state.track(at));
 
-    let pane = lines_for(view.state, view.layout, view.theme, on, view.selected.len(), body.width, focused);
+    let pane = lines_for(
+        view.state,
+        view.layout,
+        view.theme,
+        on,
+        view.selected.len(),
+        body.width,
+        focused,
+    );
     let rows = body.height as usize;
-    let offset = view.properties_offset.min(pane.lines.len().saturating_sub(rows));
+    let offset = view
+        .properties_offset
+        .min(pane.lines.len().saturating_sub(rows));
 
     let block = titled_block(view.layout, view.theme, "Properties", focused);
     let visible: Vec<Line> = pane.lines.iter().skip(offset).take(rows).cloned().collect();
 
     frame.render_widget(Paragraph::new(visible).block(block), area);
     // No header rows to skip past: this pane's content starts at its border.
-    let bar = super::scrollbar(frame, view.layout, view.theme, focused, crate::app::Pane::Properties, area, 0, offset, rows, pane.lines.len());
-    super::overflow_marks(frame, view.layout, view.theme, focused, area, None, offset, rows, pane.lines.len());
+    let bar = super::scrollbar(
+        frame,
+        view.layout,
+        view.theme,
+        focused,
+        crate::app::Pane::Properties,
+        area,
+        0,
+        offset,
+        rows,
+        pane.lines.len(),
+    );
+    super::overflow_marks(
+        frame,
+        view.layout,
+        view.theme,
+        focused,
+        area,
+        None,
+        offset,
+        rows,
+        pane.lines.len(),
+    );
     tee_headings(frame, view, area, &pane.headings, offset, rows);
 
     bar
@@ -169,7 +208,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
 /// The heading is a word among words otherwise; the tee is what makes the row it
 /// is on read as a division of the pane rather than as another value. Drawn into
 /// the border, so it costs no column -- the same trick the overflow marks use.
-fn tee_headings(frame: &mut Frame, view: &View, area: Rect, headings: &[usize], offset: usize, rows: usize) {
+fn tee_headings(
+    frame: &mut Frame,
+    view: &View,
+    area: Rect,
+    headings: &[usize],
+    offset: usize,
+    rows: usize,
+) {
     use crate::layout::BorderStyle;
 
     if view.layout.borders == BorderStyle::None {
@@ -186,10 +232,15 @@ fn tee_headings(frame: &mut Frame, view: &View, area: Rect, headings: &[usize], 
         view.theme.border_idle
     });
 
-    for line in headings.iter().filter(|&&line| line >= offset && line < offset + rows) {
+    for line in headings
+        .iter()
+        .filter(|&&line| line >= offset && line < offset + rows)
+    {
         let y = area.y + 1 + (line - offset) as u16;
         if y < area.y + area.height {
-            frame.buffer_mut()[(area.x, y)].set_symbol("├").set_style(style);
+            frame.buffer_mut()[(area.x, y)]
+                .set_symbol("├")
+                .set_style(style);
         }
     }
 }
@@ -221,7 +272,12 @@ pub fn lines_for(
     width: u16,
     focused: bool,
 ) -> Body {
-    let body = Rect { x: 0, y: 0, width, height: 0 };
+    let body = Rect {
+        x: 0,
+        y: 0,
+        width,
+        height: 0,
+    };
 
     // Wide enough for the longest label plus a gap: "Sample rate" and "Track
     // number" are twelve, and at exactly twelve the value would touch the label.
@@ -246,7 +302,9 @@ pub fn lines_for(
             if selected > 1 {
                 lines.push(Line::from(Span::styled(
                     format!("editing {selected} tracks"),
-                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
                 )));
                 lines.push(Line::from(""));
             }
@@ -271,7 +329,11 @@ pub fn lines_for(
                 // joins this row to it. The heading is the pane's own furniture,
                 // so it should say what the pane says: dim when you are working
                 // elsewhere, awake when you are here.
-                let style = if focused { Style::default().fg(theme.accent) } else { theme.dim() };
+                let style = if focused {
+                    Style::default().fg(theme.accent)
+                } else {
+                    theme.dim()
+                };
 
                 lines.push(Line::from(vec![
                     // A space, not a rule character. The tee is the mark; a
@@ -301,7 +363,10 @@ pub fn lines_for(
                     lines.push(Line::from(vec![
                         // The label appears once; continuation lines are blank
                         // there, so the value reads as one block.
-                        Span::styled(fit(if index == 0 { label } else { "" }, label_width), theme.dim()),
+                        Span::styled(
+                            fit(if index == 0 { label } else { "" }, label_width),
+                            theme.dim(),
+                        ),
                         Span::styled(fit(chunk, value_width), style),
                     ]));
                 }
@@ -339,7 +404,10 @@ pub fn lines_for(
             if !track.kind.is_empty() {
                 lines.push(Line::from(vec![
                     Span::styled(fit("Type", label_width.saturating_sub(2)), theme.dim()),
-                    Span::styled(track.glyph(), Style::default().fg(super::colour_for_kind(theme, &track.kind))),
+                    Span::styled(
+                        track.glyph(),
+                        Style::default().fg(super::colour_for_kind(theme, &track.kind)),
+                    ),
                     Span::raw(" "),
                     Span::styled(fit(&track.kind, value_width), theme.normal()),
                 ]));
@@ -356,7 +424,11 @@ pub fn lines_for(
             // left after every other has had its share -- a dozen characters of
             // a forty-character name, on a narrow terminal. Here it has the
             // pane's width and wraps rather than eliding.
-            if let Some(name) = track.stream().map(|stream| stream.name()).filter(|name| !name.is_empty()) {
+            if let Some(name) = track
+                .stream()
+                .map(|stream| stream.name())
+                .filter(|name| !name.is_empty())
+            {
                 fact(&mut lines, "Name", name);
             }
 
@@ -380,7 +452,11 @@ pub fn lines_for(
             if state.files.len() > 1 {
                 if let Some(file) = state.source_of(track) {
                     let room = (body.width as usize).saturating_sub(label_width);
-                    fact(&mut lines, "Source file", &super::elide_middle(file.base_name(), room));
+                    fact(
+                        &mut lines,
+                        "Source file",
+                        &super::elide_middle(file.base_name(), room),
+                    );
                 }
             }
 
@@ -422,7 +498,10 @@ pub fn lines_for(
                 for (label, value) in &tags {
                     fact(&mut lines, label, value);
                 }
-            } else if matches!(kind, crate::model::RowKind::GlobalTags | crate::model::RowKind::TrackTags { .. }) {
+            } else if matches!(
+                kind,
+                crate::model::RowKind::GlobalTags | crate::model::RowKind::TrackTags { .. }
+            ) {
                 // A tags row whose contents identification does not report --
                 // global tags, whose targets are the segment rather than a
                 // track, so there is no track to carry them. Saying so is the
@@ -435,7 +514,10 @@ pub fn lines_for(
                 section(&mut lines, &mut headings, "Tags");
                 // Through `wrap`, like every other value: pushed as one line it
                 // was cut at the pane's edge and read as a truncated error.
-                for chunk in wrap("mkvmerge reports only how many there are", body.width as usize) {
+                for chunk in wrap(
+                    "mkvmerge reports only how many there are",
+                    body.width as usize,
+                ) {
                     lines.push(Line::from(Span::styled(chunk, theme.dim())));
                 }
             }
@@ -501,15 +583,26 @@ mod tests {
 
     #[test]
     fn a_value_with_spaces_breaks_at_them() {
-        assert_eq!(wrap("Director's commentary track", 14), vec!["Director's", "commentary", "track"]);
+        assert_eq!(
+            wrap("Director's commentary track", 14),
+            vec!["Director's", "commentary", "track"]
+        );
     }
 
     #[test]
     fn no_line_exceeds_the_width() {
         for width in 1..30 {
-            for value in ["AVC/H.264/MPEG-4p10", "Director's commentary", "5.1 48k", ""] {
+            for value in [
+                "AVC/H.264/MPEG-4p10",
+                "Director's commentary",
+                "5.1 48k",
+                "",
+            ] {
                 for line in wrap(value, width) {
-                    assert!(display_width(&line) <= width, "{value:?} at {width}: {line:?}");
+                    assert!(
+                        display_width(&line) <= width,
+                        "{value:?} at {width}: {line:?}"
+                    );
                 }
             }
         }

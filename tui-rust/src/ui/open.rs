@@ -78,7 +78,10 @@ const BEFORE_THE_LIST: u16 = 2;
 /// the table behind it either.
 pub fn hit(area: Rect, field: &Opening, x: u16, y: u16) -> Option<Option<usize>> {
     let box_area = placed(area, lines_in(field, area) as u16 + 2);
-    let inside = x >= box_area.x && x < box_area.x + box_area.width && y >= box_area.y && y < box_area.y + box_area.height;
+    let inside = x >= box_area.x
+        && x < box_area.x + box_area.width
+        && y >= box_area.y
+        && y < box_area.y + box_area.height;
 
     if !inside {
         return None;
@@ -110,11 +113,14 @@ fn placed(area: Rect, height: u16) -> Rect {
 /// Which slice is shown, so the highlighted entry is always one of them.
 fn window(at: usize, total: usize, most: usize) -> usize {
     let listed = total.min(most);
-    at.saturating_sub(listed.saturating_sub(1)).min(total.saturating_sub(listed))
+    at.saturating_sub(listed.saturating_sub(1))
+        .min(total.saturating_sub(listed))
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
-    let Some(field) = view.mode.opening() else { return };
+    let Some(field) = view.mode.opening() else {
+        return;
+    };
 
     // Tall enough for what is in it, counted from the lines themselves.
     //
@@ -127,9 +133,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     //
     // The width does not depend on the height, so this asks for the lines first
     // and sizes the box around them. Now there is one count.
-    let lines = body(field, view, box_width(area).saturating_sub(2), most_in(area));
+    let lines = body(
+        field,
+        view,
+        box_width(area).saturating_sub(2),
+        most_in(area),
+    );
     let box_area = placed(area, lines.len() as u16 + 2);
-    debug_assert_eq!(lines.len(), lines_in(field, area), "the hit test and the body disagree about the height");
+    debug_assert_eq!(
+        lines.len(),
+        lines_in(field, area),
+        "the hit test and the body disagree about the height"
+    );
 
     // What it will do, named. For an append that includes the file it will be
     // joined onto, because the target is the whole difference between the two
@@ -142,7 +157,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 .files
                 .iter()
                 .find(|file| file.id == *id)
-                .map(|file| file.file_name.rsplit('/').next().unwrap_or(&file.file_name).to_owned())
+                .map(|file| {
+                    file.file_name
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&file.file_name)
+                        .to_owned()
+                })
                 .unwrap_or_else(|| "a file".to_owned());
 
             format!(" append to {onto} ")
@@ -169,7 +190,11 @@ fn body(field: &Opening, view: &View, width: u16, most: usize) -> Vec<Line<'stat
     // on screen.
     let room = (width as usize).saturating_sub(3);
     let typed: String = match field.query().chars().count() > room {
-        true => field.query().chars().skip(field.query().chars().count() - room).collect(),
+        true => field
+            .query()
+            .chars()
+            .skip(field.query().chars().count() - room)
+            .collect(),
         false => field.query().to_owned(),
     };
 
@@ -191,8 +216,15 @@ fn body(field: &Opening, view: &View, width: u16, most: usize) -> Vec<Line<'stat
     if field.matches().is_empty() {
         // Said rather than left blank. An empty box under a path reads as a
         // list that has not loaded, and this one has: there is nothing there.
-        lines.push(Line::from(Span::styled(" nothing here by that name", view.theme.read_only())));
-        lines.push(footer(" enter opens what is typed  esc cancels", width, view));
+        lines.push(Line::from(Span::styled(
+            " nothing here by that name",
+            view.theme.read_only(),
+        )));
+        lines.push(footer(
+            " enter opens what is typed  esc cancels",
+            width,
+            view,
+        ));
 
         return lines;
     }
@@ -284,14 +316,20 @@ mod tests {
         // At every cap, because the cap is the terminal's now: a short screen lists
         // fewer, and the choice still has to be one of them.
         for most in [1usize, 3, 8, MOST] {
-        for total in 1..25usize {
-            for at in 0..total {
-                let from = window(at, total, most);
-                let listed = total.min(most);
-                assert!(at >= from, "choice {at} of {total} is above the window at {from}");
-                assert!(at < from + listed, "choice {at} of {total} is below the window at {from}");
+            for total in 1..25usize {
+                for at in 0..total {
+                    let from = window(at, total, most);
+                    let listed = total.min(most);
+                    assert!(
+                        at >= from,
+                        "choice {at} of {total} is above the window at {from}"
+                    );
+                    assert!(
+                        at < from + listed,
+                        "choice {at} of {total} is below the window at {from}"
+                    );
+                }
             }
-        }
         }
     }
 }

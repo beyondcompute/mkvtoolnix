@@ -31,7 +31,8 @@ pub fn release() -> Result<(), String> {
     use crossterm::event::DisableMouseCapture;
     use crossterm::terminal::{disable_raw_mode, LeaveAlternateScreen};
 
-    crossterm::execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen).map_err(|e| e.to_string())?;
+    crossterm::execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen)
+        .map_err(|e| e.to_string())?;
     disable_raw_mode().map_err(|e| e.to_string())
 }
 
@@ -57,7 +58,11 @@ fn command() -> String {
     std::env::var("VISUAL")
         .ok()
         .filter(|named| !named.trim().is_empty())
-        .or_else(|| std::env::var("EDITOR").ok().filter(|named| !named.trim().is_empty()))
+        .or_else(|| {
+            std::env::var("EDITOR")
+                .ok()
+                .filter(|named| !named.trim().is_empty())
+        })
         .unwrap_or_else(|| "vi".to_owned())
 }
 
@@ -129,7 +134,8 @@ fn write_out(scratch: &std::path::Path, name: &str, text: &str) -> Result<PathBu
     let path = scratch.join(format!("{name}.conf"));
 
     let mut file = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    file.write_all(text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+    file.write_all(text.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
 
     Ok(path)
 }
@@ -153,7 +159,11 @@ mod tests {
         unsafe {
             std::env::remove_var("VISUAL");
             std::env::remove_var("EDITOR");
-            assert_eq!(command(), "vi", "with neither set, the fallback every tool agrees on");
+            assert_eq!(
+                command(),
+                "vi",
+                "with neither set, the fallback every tool agrees on"
+            );
 
             std::env::set_var("EDITOR", "nano");
             assert_eq!(command(), "nano");
@@ -167,7 +177,11 @@ mod tests {
             // shell's idea of an empty command and look like the editor closing
             // instantly.
             std::env::set_var("VISUAL", "  ");
-            assert_eq!(command(), "nano", "an empty VISUAL should fall through, not win");
+            assert_eq!(
+                command(),
+                "nano",
+                "an empty VISUAL should fall through, not win"
+            );
 
             std::env::remove_var("VISUAL");
             std::env::remove_var("EDITOR");
@@ -191,8 +205,15 @@ mod tests {
         // return errors on some platforms and not others -- exercise the file
         // handling directly instead, which is the part with decisions in it.
         let path = write_out(&scratch, "tracks", "t0: en\n").expect("should write");
-        assert_eq!(std::fs::read_to_string(&path).expect("should read"), "t0: en\n");
-        assert!(path.to_string_lossy().ends_with(".conf"), "the suffix is what highlights it: {}", path.display());
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("should read"),
+            "t0: en\n"
+        );
+        assert!(
+            path.to_string_lossy().ends_with(".conf"),
+            "the suffix is what highlights it: {}",
+            path.display()
+        );
 
         std::fs::remove_dir_all(&scratch).ok();
     }

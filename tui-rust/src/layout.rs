@@ -228,9 +228,19 @@ impl Default for Columns {
             // captions no longer set the width -- they are laid out separately
             // and lean into whatever room the column after them is not using.
             // See `captions` in ui/tracks.rs.
-            grip: 1, copy: 3, glyph: 1, kind: 8, codec: 14, language: 4,
-            default_flag: 3, forced_flag: 3, enabled_flag: 3,
-            detail: 16, tags: 3, size: 8, name: 0,
+            grip: 1,
+            copy: 3,
+            glyph: 1,
+            kind: 8,
+            codec: 14,
+            language: 4,
+            default_flag: 3,
+            forced_flag: 3,
+            enabled_flag: 3,
+            detail: 16,
+            tags: 3,
+            size: 8,
+            name: 0,
         }
     }
 }
@@ -250,7 +260,8 @@ impl Default for Columns {
 /// rare flag. Copy, default and forced are not droppable at all -- they are
 /// edited in place, and dropping a column would remove a cell the cursor stops
 /// on.
-pub const COLUMN_DROP_ORDER: [Column; 4] = [Column::Size, Column::Detail, Column::Tags, Column::Codec];
+pub const COLUMN_DROP_ORDER: [Column; 4] =
+    [Column::Size, Column::Detail, Column::Tags, Column::Codec];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
@@ -358,7 +369,10 @@ impl Column {
         // The tags *section* right-aligns its own count instead: there it is up to six
         // digits under a "qty" caption, and lining the units up is worth more than
         // sitting in the middle.
-        matches!(self, Self::Copy | Self::Default | Self::Forced | Self::Enabled | Self::Tags)
+        matches!(
+            self,
+            Self::Copy | Self::Default | Self::Forced | Self::Enabled | Self::Tags
+        )
     }
 
     /// Whether this column's value cannot fill its cell, so the cell has blank at
@@ -368,11 +382,17 @@ impl Column {
     /// but can be three digits wide in a three-cell column -- and a gap dropped in
     /// front of *that* runs it into the column before.
     pub fn carries_its_own_margins(self) -> bool {
-        matches!(self, Self::Copy | Self::Default | Self::Forced | Self::Enabled | Self::Tags)
+        matches!(
+            self,
+            Self::Copy | Self::Default | Self::Forced | Self::Enabled | Self::Tags
+        )
     }
 
     pub fn is_editable(self) -> bool {
-        matches!(self, Self::Copy | Self::Language | Self::Default | Self::Forced | Self::Enabled | Self::Name)
+        matches!(
+            self,
+            Self::Copy | Self::Language | Self::Default | Self::Forced | Self::Enabled | Self::Name
+        )
     }
 
     /// Which property this column shows, when it shows one.
@@ -425,7 +445,8 @@ impl Column {
         // stream, `merge.trackSchema` still says so, and nothing here decides
         // what mkvmerge would do. See the divergence note in the README.
         if self == Self::Forced {
-            return (track.kind == "subtitles") || track.stream().is_some_and(|stream| stream.forced());
+            return (track.kind == "subtitles")
+                || track.stream().is_some_and(|stream| stream.forced());
         }
 
         true
@@ -455,7 +476,13 @@ impl Layout {
     /// The same reasoning covers the tag count and the type word.
     pub fn fitted(&self, state: &crate::model::State) -> Self {
         let widest = |measure: fn(&crate::model::Track) -> usize| {
-            state.tracks.iter().map(measure).max().unwrap_or(0).min(u16::MAX as usize) as u16
+            state
+                .tracks
+                .iter()
+                .map(measure)
+                .max()
+                .unwrap_or(0)
+                .min(u16::MAX as usize) as u16
         };
 
         let mut columns = self.columns.clone();
@@ -463,7 +490,11 @@ impl Layout {
         // The tag's own room, plus the cell the seam takes. Added before the clamp,
         // or a five-character tag lands in a five-wide column and the bar eats its
         // last letter -- which is what `pt-BR` did.
-        columns.language = (widest(|track| track.stream().map_or(0, |stream| display_width(stream.language()))) + BAR)
+        columns.language = (widest(|track| {
+            track
+                .stream()
+                .map_or(0, |stream| display_width(stream.language()))
+        }) + BAR)
             .clamp(MINIMUM_LANGUAGE, MAXIMUM_LANGUAGE);
         // Only the rows this table draws. Under the stacked treatment the tags
         // rows are a second table with columns of its own, so sizing this one
@@ -473,7 +504,8 @@ impl Layout {
         // codec beside them. A chapters row's codec cell is empty, so its longer
         // word spills into it rather than setting the width for every row --
         // see `row_for`, which does the spilling.
-        let in_the_table = |track: &crate::model::Track| !(self.tags.in_a_cell() && track.is_tags_row());
+        let in_the_table =
+            |track: &crate::model::Track| !(self.tags.in_a_cell() && track.is_tags_row());
         columns.kind = state
             .tracks
             .iter()
@@ -525,7 +557,10 @@ impl Layout {
             .unwrap_or(0)
             .min(self.columns.detail);
 
-        Self { columns, ..self.clone() }
+        Self {
+            columns,
+            ..self.clone()
+        }
     }
 
     pub fn columns_for(&self, width: u16) -> Vec<(Column, u16)> {
@@ -633,7 +668,9 @@ pub fn barred_after(before: Column, after: Column) -> bool {
     // drawn is asked separately, by the renderer, of both of them.
     matches!(
         (before, after),
-        (Column::Default, Column::Forced) | (Column::Forced, Column::Language) | (Column::Language, Column::Name)
+        (Column::Default, Column::Forced)
+            | (Column::Forced, Column::Language)
+            | (Column::Language, Column::Name)
     )
 }
 
@@ -699,7 +736,10 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     // Measured rather than added up by hand, because the gap between two
     // toggles is not the gap between anything else and a total that assumed one
     // width for every gap would reserve a column the renderer never draws.
-    let with_widths: Vec<(Column, u16)> = shown.iter().map(|column| (*column, width_of(columns, *column))).collect();
+    let with_widths: Vec<(Column, u16)> = shown
+        .iter()
+        .map(|column| (*column, width_of(columns, *column)))
+        .collect();
     let mut used: u16 = starts_of(&with_widths).last().copied().unwrap_or(0)
         + with_widths.last().map_or(0, |(_, width)| *width)
         + GAP
@@ -763,9 +803,7 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     let mut result: Vec<(Column, u16)> = order
         .iter()
         .filter(|column| shown.contains(column))
-        .map(|column| {
-            (*column, width_of(columns, *column))
-        })
+        .map(|column| (*column, width_of(columns, *column)))
         .collect();
 
     // Measured, not one gap per column: some gaps are zero, and charging for
@@ -774,7 +812,9 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
     // border.
     let fixed_total: u16 = starts_of(&result).last().copied().unwrap_or(0)
         + result.last().map_or(0, |(_, width)| *width)
-        + result.last().map_or(0, |(column, _)| gap_between(*column, Column::Name));
+        + result
+            .last()
+            .map_or(0, |(column, _)| gap_between(*column, Column::Name));
     let name_width = if columns.name > 0 {
         columns.name
     } else {
@@ -872,7 +912,8 @@ impl Layout {
                     // Too narrow: fall back to the bottom rather than shrinking
                     // the editor into uselessness.
                     let stacked = self.stacked_editor_height(remaining.height);
-                    let editor = self.take_from_bottom(&mut remaining, stacked, MINIMUM_TRACKS_HEIGHT);
+                    let editor =
+                        self.take_from_bottom(&mut remaining, stacked, MINIMUM_TRACKS_HEIGHT);
                     (remaining, editor)
                 }
             }
@@ -884,7 +925,13 @@ impl Layout {
             }
         };
 
-        Panes { files, tracks, editor, log, status }
+        Panes {
+            files,
+            tracks,
+            editor,
+            log,
+            status,
+        }
     }
 
     /// How many rows the editor may take when it sits *below* the table rather
@@ -907,7 +954,16 @@ impl Layout {
     /// editor moves underneath and the table gets the full width instead.
     fn minimum_tracks_width(&self) -> u16 {
         let c = &self.columns;
-        c.grip + c.copy + c.glyph + c.kind + c.codec + c.language + c.default_flag + c.forced_flag + 6 + 9
+        c.grip
+            + c.copy
+            + c.glyph
+            + c.kind
+            + c.codec
+            + c.language
+            + c.default_flag
+            + c.forced_flag
+            + 6
+            + 9
     }
 
     fn take_from_top(&self, remaining: &mut Rect, height: u16, keep: u16) -> Option<Rect> {
@@ -916,10 +972,16 @@ impl Layout {
             return None;
         }
 
-        let taken = Rect { height, ..*remaining };
+        let taken = Rect {
+            height,
+            ..*remaining
+        };
         remaining.y += height;
         remaining.height -= height;
-        Some(Rect { height: height - self.gutter, ..taken })
+        Some(Rect {
+            height: height - self.gutter,
+            ..taken
+        })
     }
 
     fn take_from_bottom(&self, remaining: &mut Rect, height: u16, keep: u16) -> Option<Rect> {
@@ -929,7 +991,11 @@ impl Layout {
         }
 
         remaining.height -= height;
-        Some(Rect { y: remaining.y + remaining.height + self.gutter, height: height - self.gutter, ..*remaining })
+        Some(Rect {
+            y: remaining.y + remaining.height + self.gutter,
+            height: height - self.gutter,
+            ..*remaining
+        })
     }
 
     fn with_gutter(&self, height: u16) -> u16 {
@@ -964,13 +1030,27 @@ mod tests {
         assert_eq!(state.detail_of(&state.tracks[0]), "stereo");
         assert_eq!(state.detail_of(&state.tracks[1]), "123456 entries");
 
-        let stacked = Layout { tags: TagsTreatment::Stacked, ..Layout::default() }.fitted(&state);
-        assert_eq!(stacked.columns.detail, 6, "sized for a row drawn in another table");
+        let stacked = Layout {
+            tags: TagsTreatment::Stacked,
+            ..Layout::default()
+        }
+        .fitted(&state);
+        assert_eq!(
+            stacked.columns.detail, 6,
+            "sized for a row drawn in another table"
+        );
 
         // And under `rows`, where a tags row really is a peer in this table, its
         // detail is this table's business again.
-        let rows = Layout { tags: TagsTreatment::Rows, ..Layout::default() }.fitted(&state);
-        assert_eq!(rows.columns.detail, 14, "a row this table draws was not measured");
+        let rows = Layout {
+            tags: TagsTreatment::Rows,
+            ..Layout::default()
+        }
+        .fitted(&state);
+        assert_eq!(
+            rows.columns.detail, 14,
+            "a row this table draws was not measured"
+        );
     }
 
     #[test]
@@ -981,7 +1061,13 @@ mod tests {
         // wrong one -- `5…` reads as five.
         //
         // The exact count is one row below, in the tags section, where there is room.
-        for (count, expected) in [(3u64, "3"), (42, "42"), (517, "517"), (4096, "\u{2317}"), (123456, "\u{2317}")] {
+        for (count, expected) in [
+            (3u64, "3"),
+            (42, "42"),
+            (517, "517"),
+            (4096, "\u{2317}"),
+            (123456, "\u{2317}"),
+        ] {
             let state: crate::model::State = serde_json::from_str(&format!(
                 r#"{{"files":[{{"id":"f0","fileName":"/x/a.mkv"}}],
                     "tracks":[{{"id":"t0","type":"audio","file":"f0","trackId":0,"codec":"AC-3",
@@ -990,15 +1076,24 @@ mod tests {
             ))
             .expect("a state");
 
-            let layout = Layout { tags: TagsTreatment::Stacked, ..Layout::default() };
+            let layout = Layout {
+                tags: TagsTreatment::Stacked,
+                ..Layout::default()
+            };
             let text = crate::preview::render_to_text(&state, &layout.fitted(&state), 100, 14);
             let row = text
                 .lines()
                 .find(|line| line.contains("audio") && line.contains('\u{22ee}'))
                 .expect("the audio row");
 
-            assert!(row.contains(expected), "a count of {count} should read {expected:?}:\n{row}");
-            assert!(!row.contains('\u{2026}'), "a count of {count} was elided:\n{row}");
+            assert!(
+                row.contains(expected),
+                "a count of {count} should read {expected:?}:\n{row}"
+            );
+            assert!(
+                !row.contains('\u{2026}'),
+                "a count of {count} was elided:\n{row}"
+            );
 
             // Centred in its three cells, with an odd leftover on the right: a single
             // digit sits in the middle and two lean left. Left-aligned it sat against
@@ -1027,11 +1122,21 @@ mod tests {
         // description columns ahead of the flags shifted "def" two cells off its
         // tick, and nothing would have said so.
         for width in [80u16, 100, 120, 140, 180] {
-            let text = crate::preview::render_to_text(&crate::preview::sample_state(), &Layout::default(), width, 24);
+            let text = crate::preview::render_to_text(
+                &crate::preview::sample_state(),
+                &Layout::default(),
+                width,
+                24,
+            );
             let lines: Vec<&str> = text.lines().collect();
 
-            let Some(header) = lines.iter().find(|line| line.contains("def")) else { continue };
-            let row = lines.iter().find(|line| line.contains("5.1 48k")).expect("the audio row");
+            let Some(header) = lines.iter().find(|line| line.contains("def")) else {
+                continue;
+            };
+            let row = lines
+                .iter()
+                .find(|line| line.contains("5.1 48k"))
+                .expect("the audio row");
 
             let at = |text: &str, needle: &str| {
                 text.chars()
@@ -1073,37 +1178,62 @@ mod tests {
         // which is a subtitle idea -- the foreign-language sign in an otherwise
         // English film -- and a column of cells nobody should touch is a cursor
         // stop on every row for the sake of the rare one.
-        assert!(Column::Forced.is_editable_for(&track("subtitles", false)), "subtitles are what it is for");
+        assert!(
+            Column::Forced.is_editable_for(&track("subtitles", false)),
+            "subtitles are what it is for"
+        );
         assert!(!Column::Forced.is_editable_for(&track("audio", false)));
         assert!(!Column::Forced.is_editable_for(&track("video", false)));
 
         // Unless the file already says so. A flag you can see and cannot clear is
         // worse than one you can set by mistake, and this is also the only way the
         // front-end stays honest about a file it did not write.
-        assert!(Column::Forced.is_editable_for(&track("audio", true)), "a set flag must be clearable");
+        assert!(
+            Column::Forced.is_editable_for(&track("audio", true)),
+            "a set flag must be clearable"
+        );
         assert!(Column::Forced.is_editable_for(&track("video", true)));
 
         // Per row, deliberately, and not per session: one file carrying a forced
         // audio track does not unlock the flag on every other track on screen.
         // That rule would make a cell's behaviour depend on a file elsewhere in
         // the list, and closing that file would take the cell away again.
-        assert!(!Column::Forced.is_editable_for(&track("audio", false)), "a neighbour's flag is not this row's");
+        assert!(
+            !Column::Forced.is_editable_for(&track("audio", false)),
+            "a neighbour's flag is not this row's"
+        );
 
         // Nothing else moved. This is one column's presentation rule, not a new
         // idea about which rows can be edited.
-        for column in [Column::Copy, Column::Language, Column::Default, Column::Name] {
-            assert!(column.is_editable_for(&track("audio", false)), "{column:?} stopped being editable");
+        for column in [
+            Column::Copy,
+            Column::Language,
+            Column::Default,
+            Column::Name,
+        ] {
+            assert!(
+                column.is_editable_for(&track("audio", false)),
+                "{column:?} stopped being editable"
+            );
         }
 
         // And a row that is not a stream still offers only its one bit, which is
         // the rule this sits inside.
         assert!(Column::Copy.is_editable_for(&track("chapters", false)));
         assert!(!Column::Default.is_editable_for(&track("chapters", false)));
-        assert!(!Column::Forced.is_editable_for(&track("chapters", true)), "a chapters row has no flags to clear");
+        assert!(
+            !Column::Forced.is_editable_for(&track("chapters", true)),
+            "a chapters row has no flags to clear"
+        );
     }
 
     fn area(width: u16, height: u16) -> Rect {
-        Rect { x: 0, y: 0, width, height }
+        Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }
     }
 
     #[test]
@@ -1114,10 +1244,19 @@ mod tests {
             serde_json::from_str(r#"{"id":"t1","type":"chapters"}"#).expect("chapters");
 
         assert!(Column::Copy.is_editable_for(&stream));
-        assert!(Column::Copy.is_editable_for(&chapters), "every row has the copy bit");
+        assert!(
+            Column::Copy.is_editable_for(&chapters),
+            "every row has the copy bit"
+        );
         assert!(Column::Name.is_editable_for(&stream));
-        assert!(!Column::Name.is_editable_for(&chapters), "chapters have no name to edit");
-        assert!(!Column::Kind.is_editable_for(&stream), "display columns remain inert");
+        assert!(
+            !Column::Name.is_editable_for(&chapters),
+            "chapters have no name to edit"
+        );
+        assert!(
+            !Column::Kind.is_editable_for(&stream),
+            "display columns remain inert"
+        );
     }
 
     #[test]
@@ -1146,32 +1285,55 @@ mod tests {
         rows.push(panes.status);
 
         for pane in &rows {
-            assert!(pane.y >= full.y && pane.bottom() <= full.bottom(), "{pane:?} escapes {full:?}");
-            assert!(pane.x >= full.x && pane.right() <= full.right(), "{pane:?} escapes {full:?}");
+            assert!(
+                pane.y >= full.y && pane.bottom() <= full.bottom(),
+                "{pane:?} escapes {full:?}"
+            );
+            assert!(
+                pane.x >= full.x && pane.right() <= full.right(),
+                "{pane:?} escapes {full:?}"
+            );
         }
 
         // The editor sits beside the tracks by default, so compare only the
         // panes that stack vertically.
-        let mut stacked: Vec<Rect> = rows.iter().filter(|r| r.x == full.x && r.width == full.width).copied().collect();
+        let mut stacked: Vec<Rect> = rows
+            .iter()
+            .filter(|r| r.x == full.x && r.width == full.width)
+            .copied()
+            .collect();
         stacked.sort_by_key(|r| r.y);
         for pair in stacked.windows(2) {
-            assert!(pair[0].bottom() <= pair[1].y, "{:?} overlaps {:?}", pair[0], pair[1]);
+            assert!(
+                pair[0].bottom() <= pair[1].y,
+                "{:?} overlaps {:?}",
+                pair[0],
+                pair[1]
+            );
         }
     }
 
     #[test]
     fn a_narrow_terminal_moves_the_editor_below_instead_of_squashing_it() {
-        let layout = Layout { editor_width: 40, ..Layout::default() };
+        let layout = Layout {
+            editor_width: 40,
+            ..Layout::default()
+        };
 
         let wide = layout.split(area(120, 30));
-        let editor = wide.editor.expect("the editor should fit beside the tracks");
+        let editor = wide
+            .editor
+            .expect("the editor should fit beside the tracks");
         assert_eq!(editor.width, 40, "a wide terminal keeps it on the right");
         assert!(editor.x > wide.tracks.x, "and to the right of the tracks");
 
         // At 50 columns, 40 for the editor would leave 10 for the table.
         let narrow = layout.split(area(50, 30));
         let editor = narrow.editor.expect("the editor should still appear");
-        assert_eq!(editor.width, narrow.tracks.width, "below, it takes the full width");
+        assert_eq!(
+            editor.width, narrow.tracks.width,
+            "below, it takes the full width"
+        );
         assert!(editor.y > narrow.tracks.y, "and sits under the tracks");
     }
 
@@ -1180,21 +1342,34 @@ mod tests {
         // A one-row file list costs the row that would have made the track table
         // readable, and shows nothing useful in exchange.
         let panes = Layout::default().split(area(80, 8));
-        assert!(panes.tracks.height >= 3, "the tracks pane must stay usable: {:?}", panes.tracks);
+        assert!(
+            panes.tracks.height >= 3,
+            "the tracks pane must stay usable: {:?}",
+            panes.tracks
+        );
 
         let tiny = Layout::default().split(area(80, 5));
-        assert!(tiny.files.is_none(), "the file list should be dropped at 5 rows, got {:?}", tiny.files);
+        assert!(
+            tiny.files.is_none(),
+            "the file list should be dropped at 5 rows, got {:?}",
+            tiny.files
+        );
     }
 
     #[test]
     fn a_stacked_editor_never_takes_more_than_half() {
         // The table holds every track; the editor holds one track's fields. When
         // they share vertical space the table has the stronger claim.
-        let layout = Layout { editor_position: EditorPosition::Bottom, ..Layout::default() };
+        let layout = Layout {
+            editor_position: EditorPosition::Bottom,
+            ..Layout::default()
+        };
 
         for height in [14, 20, 30, 50] {
             let panes = layout.split(area(80, height));
-            let editor = panes.editor.expect("the editor should appear at height {height}");
+            let editor = panes
+                .editor
+                .expect("the editor should appear at height {height}");
 
             assert!(
                 panes.tracks.height >= editor.height,
@@ -1209,13 +1384,21 @@ mod tests {
     fn a_side_by_side_editor_takes_the_width_it_asked_for() {
         // Beside the table they do not compete for the same dimension, so the
         // halving rule must not apply here.
-        let panes = Layout { editor_width: 30, ..Layout::default() }.split(area(140, 30));
+        let panes = Layout {
+            editor_width: 30,
+            ..Layout::default()
+        }
+        .split(area(140, 30));
         assert_eq!(panes.editor.expect("should fit").width, 30);
     }
 
     #[test]
     fn zero_height_hides_a_pane() {
-        let layout = Layout { files_height: 0, log_height: 0, ..Layout::default() };
+        let layout = Layout {
+            files_height: 0,
+            log_height: 0,
+            ..Layout::default()
+        };
         let panes = layout.split(area(80, 24));
         assert!(panes.files.is_none());
         assert!(panes.log.is_none());
@@ -1224,16 +1407,31 @@ mod tests {
     #[test]
     fn hiding_the_editor_gives_its_space_to_the_tracks() {
         let with = Layout::default().split(area(100, 30));
-        let without = Layout { editor_position: EditorPosition::Hidden, ..Layout::default() }.split(area(100, 30));
+        let without = Layout {
+            editor_position: EditorPosition::Hidden,
+            ..Layout::default()
+        }
+        .split(area(100, 30));
 
         assert!(without.editor.is_none());
-        assert!(without.tracks.width > with.tracks.width, "the table should widen");
+        assert!(
+            without.tracks.width > with.tracks.width,
+            "the table should widen"
+        );
     }
 
     #[test]
     fn a_gutter_costs_a_row_per_pane_but_does_not_move_the_status_bar() {
-        let tight = Layout { gutter: 0, ..Layout::default() }.split(area(80, 24));
-        let airy = Layout { gutter: 1, ..Layout::default() }.split(area(80, 24));
+        let tight = Layout {
+            gutter: 0,
+            ..Layout::default()
+        }
+        .split(area(80, 24));
+        let airy = Layout {
+            gutter: 1,
+            ..Layout::default()
+        }
+        .split(area(80, 24));
 
         assert_eq!(tight.status, airy.status, "the status bar is unaffected");
         assert!(
@@ -1255,8 +1453,15 @@ mod tests {
             let shown = columns_for_width(&columns, width);
             let (last, name_width) = *shown.last().unwrap();
 
-            assert_eq!(last, Column::Name, "the name column must come last at width {width}");
-            assert!(name_width >= 6, "the name column starved to {name_width} at width {width}");
+            assert_eq!(
+                last,
+                Column::Name,
+                "the name column must come last at width {width}"
+            );
+            assert!(
+                name_width >= 6,
+                "the name column starved to {name_width} at width {width}"
+            );
         }
     }
 
@@ -1265,10 +1470,22 @@ mod tests {
         // At any width you can still see whether a track is copied, what kind it
         // is, and its language -- which is the whole job when tagging.
         for width in [20, 30, 45, 100] {
-            let shown: Vec<Column> = columns_for_width(&Columns::default(), width).into_iter().map(|(c, _)| c).collect();
+            let shown: Vec<Column> = columns_for_width(&Columns::default(), width)
+                .into_iter()
+                .map(|(c, _)| c)
+                .collect();
 
-            for essential in [Column::Copy, Column::Kind, Column::Language, Column::Default, Column::Name] {
-                assert!(shown.contains(&essential), "{essential:?} dropped at width {width}");
+            for essential in [
+                Column::Copy,
+                Column::Kind,
+                Column::Language,
+                Column::Default,
+                Column::Name,
+            ] {
+                assert!(
+                    shown.contains(&essential),
+                    "{essential:?} dropped at width {width}"
+                );
             }
         }
     }
@@ -1282,7 +1499,10 @@ mod tests {
         let columns = Columns::default();
 
         for width in 40..140 {
-            let shown: Vec<Column> = columns_for_width(&columns, width).into_iter().map(|(c, _)| c).collect();
+            let shown: Vec<Column> = columns_for_width(&columns, width)
+                .into_iter()
+                .map(|(c, _)| c)
+                .collect();
             let optional: Vec<Column> = COLUMN_DROP_ORDER
                 .iter()
                 .rev()
@@ -1290,8 +1510,16 @@ mod tests {
                 .filter(|column| shown.contains(column))
                 .collect();
 
-            let expected: Vec<Column> = COLUMN_DROP_ORDER.iter().rev().copied().take(optional.len()).collect();
-            assert_eq!(optional, expected, "at width {width} the optional columns skipped one");
+            let expected: Vec<Column> = COLUMN_DROP_ORDER
+                .iter()
+                .rev()
+                .copied()
+                .take(optional.len())
+                .collect();
+            assert_eq!(
+                optional, expected,
+                "at width {width} the optional columns skipped one"
+            );
         }
     }
 
@@ -1302,7 +1530,9 @@ mod tests {
         // point of fitting rather than reserving: a table of three-letter tags
         // does not pay for the one file that carries a script and a region.
         let of = |language: &str| {
-            let json = format!(r#"{{"tracks":[{{"id":"t0","type":"audio","codec":"AC-3","language":"{language}"}}],"files":[]}}"#);
+            let json = format!(
+                r#"{{"tracks":[{{"id":"t0","type":"audio","codec":"AC-3","language":"{language}"}}],"files":[]}}"#
+            );
             let state: crate::model::State = serde_json::from_str(&json).expect("a state");
 
             Layout::default().fitted(&state).columns.language
@@ -1337,12 +1567,20 @@ mod tests {
         for width in 60u16..240 {
             let shown = columns_for_width(&columns, width);
             let starts = starts_of(&shown);
-            let filled = starts.last().copied().unwrap_or(0) + shown.last().map_or(0, |(_, width)| *width);
+            let filled =
+                starts.last().copied().unwrap_or(0) + shown.last().map_or(0, |(_, width)| *width);
 
             // Below the minimum the name column stops shrinking and the table
             // overflows instead, which is the deliberate floor rather than slack.
-            assert!(filled >= width || shown.last().is_some_and(|(_, name)| *name <= 6), "{width} columns leaves {} unused", width - filled);
-            assert!(filled <= width || width < 70, "{width} columns overflows to {filled}");
+            assert!(
+                filled >= width || shown.last().is_some_and(|(_, name)| *name <= 6),
+                "{width} columns leaves {} unused",
+                width - filled
+            );
+            assert!(
+                filled <= width || width < 70,
+                "{width} columns overflows to {filled}"
+            );
         }
     }
 
@@ -1350,9 +1588,19 @@ mod tests {
     fn a_wide_table_shows_everything_and_a_narrow_one_drops_in_order() {
         let columns = Columns::default();
 
-        let wide: Vec<Column> = columns_for_width(&columns, 200).into_iter().map(|(c, _)| c).collect();
-        assert!(wide.contains(&Column::Codec) && wide.contains(&Column::Detail) && wide.contains(&Column::Size));
-        assert!(!wide.contains(&Column::Enabled), "enabled is hidden for now, at any width");
+        let wide: Vec<Column> = columns_for_width(&columns, 200)
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect();
+        assert!(
+            wide.contains(&Column::Codec)
+                && wide.contains(&Column::Detail)
+                && wide.contains(&Column::Size)
+        );
+        assert!(
+            !wide.contains(&Column::Enabled),
+            "enabled is hidden for now, at any width"
+        );
 
         // Narrow enough that exactly one optional column fits. Derived rather
         // than written down: a fixed number goes stale the moment a column
@@ -1364,10 +1612,22 @@ mod tests {
             .map(|(width, _)| width)
             .expect("the codec column should fit at some width");
 
-        let narrow: Vec<Column> = columns_for_width(&columns, narrowest).into_iter().map(|(c, _)| c).collect();
-        assert!(narrow.contains(&Column::Codec), "codec survives longest: {narrow:?}");
-        assert!(narrow.contains(&Column::Default), "the editable tick columns always fit: {narrow:?}");
-        assert!(narrow.contains(&Column::Forced), "the editable tick columns always fit: {narrow:?}");
+        let narrow: Vec<Column> = columns_for_width(&columns, narrowest)
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect();
+        assert!(
+            narrow.contains(&Column::Codec),
+            "codec survives longest: {narrow:?}"
+        );
+        assert!(
+            narrow.contains(&Column::Default),
+            "the editable tick columns always fit: {narrow:?}"
+        );
+        assert!(
+            narrow.contains(&Column::Forced),
+            "the editable tick columns always fit: {narrow:?}"
+        );
     }
 
     #[test]

@@ -135,7 +135,10 @@ impl CallError {
 /// because neither has a receiver that carries the other.
 #[derive(Debug)]
 enum Incoming {
-    Reply { id: u64, outcome: Result<Value, RpcError> },
+    Reply {
+        id: u64,
+        outcome: Result<Value, RpcError>,
+    },
     Note(Notification),
     /// The stream ended, cleanly or otherwise.
     Gone(String),
@@ -146,7 +149,10 @@ enum Incoming {
 /// then the question of who consumes it is back.
 #[derive(Debug)]
 enum Reply {
-    Answer { id: u64, outcome: Result<Value, RpcError> },
+    Answer {
+        id: u64,
+        outcome: Result<Value, RpcError>,
+    },
     /// The stream ended. On this channel because it is what a caller blocked on
     /// a reply has to be told; a notification receiver can simply run dry.
     Gone(String),
@@ -169,7 +175,11 @@ pub struct Client {
 
 impl Client {
     /// Spawns `binary serve` with the given environment overrides.
-    pub fn spawn(binary: &std::path::Path, env: &[(&str, &str)], working_dir: &std::path::Path) -> Result<Self, CallError> {
+    pub fn spawn(
+        binary: &std::path::Path,
+        env: &[(&str, &str)],
+        working_dir: &std::path::Path,
+    ) -> Result<Self, CallError> {
         let mut command = Command::new(binary);
         command
             .arg("serve")
@@ -197,7 +207,9 @@ impl Client {
         thread::spawn(move || {
             read_loop(BufReader::new(stdout), |incoming| match incoming {
                 Incoming::Note(note) => note_sender.send(note).is_ok(),
-                Incoming::Reply { id, outcome } => reply_sender.send(Reply::Answer { id, outcome }).is_ok(),
+                Incoming::Reply { id, outcome } => {
+                    reply_sender.send(Reply::Answer { id, outcome }).is_ok()
+                }
                 Incoming::Gone(why) => reply_sender.send(Reply::Gone(why)).is_ok(),
             })
         });
@@ -251,10 +263,18 @@ impl Client {
         self.next_id += 1;
         let id = self.next_id;
 
-        let request = Envelope { jsonrpc: "2.0", id: Some(id), method, params };
+        let request = Envelope {
+            jsonrpc: "2.0",
+            id: Some(id),
+            method,
+            params,
+        };
         let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
 
-        let stdin = self.stdin.as_mut().ok_or_else(|| CallError::Disconnected("the server input is closed".into()))?;
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| CallError::Disconnected("the server input is closed".into()))?;
         write_frame(stdin, &body).map_err(|e| CallError::Io(e.to_string()))?;
 
         if let Some(outcome) = self.stashed.remove(&id) {
@@ -283,9 +303,17 @@ impl Client {
     /// Sends a request with no id, which the server answers with silence.
     #[allow(dead_code)]
     pub fn notify(&mut self, method: &str, params: Value) -> Result<(), CallError> {
-        let request = Envelope { jsonrpc: "2.0", id: None, method, params };
+        let request = Envelope {
+            jsonrpc: "2.0",
+            id: None,
+            method,
+            params,
+        };
         let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
-        let stdin = self.stdin.as_mut().ok_or_else(|| CallError::Disconnected("the server input is closed".into()))?;
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| CallError::Disconnected("the server input is closed".into()))?;
         write_frame(stdin, &body).map_err(|e| CallError::Io(e.to_string()))
     }
 
@@ -385,11 +413,17 @@ fn read_loop<R: std::io::BufRead>(mut input: R, mut emit: impl FnMut(Incoming) -
                     // JSON-RPC allows an error to carry `data` and neither of our
                     // servers does yet.
                     Some(error) => Err(match serde_json::from_value::<Failure>(error.clone()) {
-                        Ok(failure) => RpcError { code: failure.code, message: failure.message },
+                        Ok(failure) => RpcError {
+                            code: failure.code,
+                            message: failure.message,
+                        },
                         // Still an error reply -- that much the envelope did say
                         // -- and now it says why it cannot say more, instead of
                         // inventing a code that other code reads for meaning.
-                        Err(error) => RpcError { code: 0, message: format!("an error reply that could not be read: {error}") },
+                        Err(error) => RpcError {
+                            code: 0,
+                            message: format!("an error reply that could not be read: {error}"),
+                        },
                     }),
                     // A reply with neither result nor error is a null result
                     // here, and every typed reply refuses it at `ask`. The
@@ -450,7 +484,13 @@ mod tests {
         let messages = classify(&stream);
 
         assert!(
-            matches!(&messages[0], Incoming::Reply { id: 7, outcome: Ok(_) }),
+            matches!(
+                &messages[0],
+                Incoming::Reply {
+                    id: 7,
+                    outcome: Ok(_)
+                }
+            ),
             "a frame with an id is a reply"
         );
         assert!(
@@ -469,7 +509,10 @@ mod tests {
         ));
 
         match &messages[0] {
-            Incoming::Reply { outcome: Err(error), .. } => {
+            Incoming::Reply {
+                outcome: Err(error),
+                ..
+            } => {
                 assert_eq!(error.code, -32001);
                 assert!(error.message.contains("t9"));
             }

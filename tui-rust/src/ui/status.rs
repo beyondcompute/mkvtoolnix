@@ -81,11 +81,19 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     hints
         .iter()
         .filter(|hint| (hint.scope == Scope::Global) && writes_the_file(hint))
-        .chain(hints.iter().filter(|hint| (hint.scope == Scope::Global) && !writes_the_file(hint)))
+        .chain(
+            hints
+                .iter()
+                .filter(|hint| (hint.scope == Scope::Global) && !writes_the_file(hint)),
+        )
         // Greyed rather than dropped when it would do nothing, like the global
         // ones: a files key is always part of the program, and `a` dark is how
         // "there is nothing to append onto" is said.
-        .chain(hints.iter().filter(|hint| (hint.scope == Scope::Contextual) && hint.available))
+        .chain(
+            hints
+                .iter()
+                .filter(|hint| (hint.scope == Scope::Contextual) && hint.available),
+        )
         .collect()
 }
 
@@ -105,7 +113,12 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
 /// drawing then wrapped it, and the last row ran into the destination's room and
 /// pushed *quit* off a 44-column terminal. So this asks the same question the
 /// drawing asks, with the same wrap, and the two cannot disagree.
-fn surviving(shown: &[&crate::ui::Hint], width: usize, rows: usize, output_cost: usize) -> Vec<bool> {
+fn surviving(
+    shown: &[&crate::ui::Hint],
+    width: usize,
+    rows: usize,
+    output_cost: usize,
+) -> Vec<bool> {
     let mut kept = vec![true; shown.len()];
 
     // `Vital` is never dropped, so it is never a candidate. At forty-four columns
@@ -121,9 +134,7 @@ fn surviving(shown: &[&crate::ui::Hint], width: usize, rows: usize, output_cost:
     // Worst rank first, and within a rank the one furthest along the bar -- so an
     // earlier hint of equal standing outlives a later one, and the contents do not
     // change when an unrelated binding moves.
-    expendable.sort_by_key(|at| {
-        (std::cmp::Reverse(shown[*at].rank), std::cmp::Reverse(*at))
-    });
+    expendable.sort_by_key(|at| (std::cmp::Reverse(shown[*at].rank), std::cmp::Reverse(*at)));
 
     for at in expendable {
         if fits(shown, &kept, width, rows, output_cost) {
@@ -142,11 +153,22 @@ fn surviving(shown: &[&crate::ui::Hint], width: usize, rows: usize, output_cost:
 /// The same walk `render` does, and it has to stay the same: this decides what is
 /// drawn, and a second, disagreeing notion of "fits" would show a bar that is
 /// missing a hint there was room for -- or worse, keep one there was not.
-fn fits(shown: &[&crate::ui::Hint], kept: &[bool], width: usize, rows: usize, output_cost: usize) -> bool {
+fn fits(
+    shown: &[&crate::ui::Hint],
+    kept: &[bool],
+    width: usize,
+    rows: usize,
+    output_cost: usize,
+) -> bool {
     let mut used = 1usize;
     let mut row = 0usize;
 
-    for hint in shown.iter().enumerate().filter(|(at, _)| kept[*at]).map(|(_, hint)| hint) {
+    for hint in shown
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| kept[*at])
+        .map(|(_, hint)| hint)
+    {
         let cost = cost_of(hint);
 
         if used + cost > width {
@@ -191,12 +213,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     } else if view.state.muxing {
         Some(progress_row(view, area.width))
     } else if view.encoding.running() {
-        Some(encoding_row(view, area.width, view.encoding.percent(), view.elapsed_ms))
+        Some(encoding_row(
+            view,
+            area.width,
+            view.encoding.percent(),
+            view.elapsed_ms,
+        ))
     } else {
         // A space each side, because `notice()` carries a background: one space of
         // colour before the words and none after made the band look shunted left,
         // as though the text had come loose from it.
-        view.message.as_ref().map(|message| Line::from(Span::styled(format!(" {message} "), view.theme.notice())))
+        view.message
+            .as_ref()
+            .map(|message| Line::from(Span::styled(format!(" {message} "), view.theme.notice())))
     };
 
     // The output shares the last row rather than owning it. Owning it cost the
@@ -238,12 +267,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     // even a tail of it the hint goes back into the flow, because a key with no
     // hint anywhere is worse than a hint in a surprising place.
     let travelling = (!view.state.global.destination.is_empty() && editing.is_none())
-        .then(|| all.iter().position(|hint| hint.action == Some(crate::app::Action::EditDestination)))
+        .then(|| {
+            all.iter()
+                .position(|hint| hint.action == Some(crate::app::Action::EditDestination))
+        })
         .flatten();
 
     let beside_the_path = travelling.map(|at| all[at]);
-    let shown: Vec<&crate::ui::Hint> =
-        all.iter().enumerate().filter(|(at, _)| Some(*at) != travelling).map(|(_, hint)| *hint).collect();
+    let shown: Vec<&crate::ui::Hint> = all
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| Some(*at) != travelling)
+        .map(|(_, hint)| *hint)
+        .collect();
 
     // Asked for with the path's room rather than after it, so the hints yield to
     // the pair instead of to the path alone and then finding the hint has nowhere
@@ -277,7 +313,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
         let cost = cost_of(entry);
 
         if used + cost > width && lines.len() + 1 < for_hints {
-            lines.push(Line::from(std::mem::replace(&mut row, vec![Span::raw(" ")])));
+            lines.push(Line::from(std::mem::replace(
+                &mut row,
+                vec![Span::raw(" ")],
+            )));
             used = 1;
         }
 
@@ -351,7 +390,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     let last_row = lines.len().saturating_sub(1);
 
     if let Some(last) = lines.last_mut() {
-        let used: usize = last.spans.iter().map(|span| display_width(&span.content)).sum();
+        let used: usize = last
+            .spans
+            .iter()
+            .map(|span| display_width(&span.content))
+            .sum();
 
         if let Some(prompt) = editing {
             *last = destination_prompt(view, prompt, area.width);
@@ -364,7 +407,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
 
             if cost > 0 {
                 let together = cost + travelling;
-                last.spans.push(Span::raw(" ".repeat(width.saturating_sub(used + together))));
+                last.spans
+                    .push(Span::raw(" ".repeat(width.saturating_sub(used + together))));
 
                 if let Some(hint) = beside_the_path {
                     // Where it ended up, recorded as it is placed -- the same rule
@@ -388,7 +432,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
                     };
 
                     last.spans.push(Span::styled(hint.key, key_style));
-                    last.spans.push(Span::styled(format!(" {}", hint.label), label_style));
+                    last.spans
+                        .push(Span::styled(format!(" {}", hint.label), label_style));
                 }
 
                 last.spans.extend(output);
@@ -416,13 +461,17 @@ fn progress_row(view: &View, width: u16) -> Line<'static> {
     // The bar gives up the room rather than the estimate being squeezed in
     // after it: a bar is a shape and reads at any width, where a time that has
     // been elided is a time you cannot use.
-    let room = (width as usize).saturating_sub(label.chars().count() + 14 + estimate.chars().count());
+    let room =
+        (width as usize).saturating_sub(label.chars().count() + 14 + estimate.chars().count());
     let filled = room * percent as usize / 100;
 
     Line::from(vec![
         Span::styled(label, view.theme.heading()),
         Span::styled(" ".repeat(filled), Style::default().bg(view.theme.accent)),
-        Span::styled(" ".repeat(room.saturating_sub(filled)), view.theme.editable_background()),
+        Span::styled(
+            " ".repeat(room.saturating_sub(filled)),
+            view.theme.editable_background(),
+        ),
         Span::styled(estimate, Style::default().fg(view.theme.accent)),
         Span::styled("  m stops", view.theme.dim()),
     ])
@@ -466,7 +515,8 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
     };
 
     let estimate = written_estimate(view.encoding.remaining());
-    let room = (width as usize).saturating_sub(label.chars().count() + 14 + estimate.chars().count());
+    let room =
+        (width as usize).saturating_sub(label.chars().count() + 14 + estimate.chars().count());
 
     let bar = match percent {
         Some(percent) => {
@@ -475,8 +525,14 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
                 // U+2593, three-quarter shade. A block rather than a
                 // background, so the bar carries its colour in the glyph and
                 // reads as woven rather than painted.
-                Span::styled("\u{2593}".repeat(filled), Style::default().fg(view.theme.destination)),
-                Span::styled("\u{2591}".repeat(room.saturating_sub(filled)), view.theme.read_only()),
+                Span::styled(
+                    "\u{2593}".repeat(filled),
+                    Style::default().fg(view.theme.destination),
+                ),
+                Span::styled(
+                    "\u{2591}".repeat(room.saturating_sub(filled)),
+                    view.theme.read_only(),
+                ),
             ]
         }
         // A block sliding along an empty track. It says the same thing a
@@ -490,16 +546,29 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
 
             vec![
                 Span::styled("\u{2591}".repeat(at), view.theme.read_only()),
-                Span::styled("\u{2593}".repeat(WIDE.min(room)), Style::default().fg(view.theme.destination)),
-                Span::styled("\u{2591}".repeat(room.saturating_sub(at + WIDE)), view.theme.read_only()),
+                Span::styled(
+                    "\u{2593}".repeat(WIDE.min(room)),
+                    Style::default().fg(view.theme.destination),
+                ),
+                Span::styled(
+                    "\u{2591}".repeat(room.saturating_sub(at + WIDE)),
+                    view.theme.read_only(),
+                ),
             ]
         }
     };
 
-    let mut spans =
-        vec![Span::styled(label, Style::default().fg(view.theme.destination).add_modifier(Modifier::BOLD))];
+    let mut spans = vec![Span::styled(
+        label,
+        Style::default()
+            .fg(view.theme.destination)
+            .add_modifier(Modifier::BOLD),
+    )];
     spans.extend(bar);
-    spans.push(Span::styled(estimate, Style::default().fg(view.theme.destination)));
+    spans.push(Span::styled(
+        estimate,
+        Style::default().fg(view.theme.destination),
+    ));
     spans.push(Span::styled("  e stops", view.theme.dim()));
 
     Line::from(spans)
@@ -555,13 +624,19 @@ fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<
         // Its own hue, not the frame's: this is what you check before pressing
         // the key that writes a file, and sharing a colour with "which pane am I
         // in" made it read as more of that.
-        Span::styled(elide_start(destination, for_path), Style::default().fg(view.theme.destination)),
+        Span::styled(
+            elide_start(destination, for_path),
+            Style::default().fg(view.theme.destination),
+        ),
     ];
 
     // Grey, where the path is coloured. They are not the same kind of fact: the
     // path is a decision, and this is a note about it.
     if let Some(estimate) = estimate {
-        spans.push(Span::styled(estimate, Style::default().fg(view.theme.destination)));
+        spans.push(Span::styled(
+            estimate,
+            Style::default().fg(view.theme.destination),
+        ));
     }
 
     spans
@@ -591,7 +666,11 @@ fn projected(view: &View) -> Option<String> {
     // file named beside it: mkvmerge writes `<base>-001.<suffix>` and as many
     // more as it needs, so without the word the number would read as the size of
     // a file that is never written.
-    let across = if view.state.global.splitting { " total" } else { "" };
+    let across = if view.state.global.splitting {
+        " total"
+    } else {
+        ""
+    };
 
     // Tight, where a size in the table or the pane keeps its space. This one is
     // read as a single token at the end of a row of words -- mark, number, unit --
@@ -615,7 +694,10 @@ fn destination_prompt(view: &View, prompt: &crate::app::Prompt, width: u16) -> L
     Line::from(vec![
         Span::styled(format!(" {}  ", prompt.label()), view.theme.heading()),
         Span::styled(before, Style::default().fg(view.theme.destination)),
-        Span::styled(under, Style::default().add_modifier(ratatui::style::Modifier::REVERSED)),
+        Span::styled(
+            under,
+            Style::default().add_modifier(ratatui::style::Modifier::REVERSED),
+        ),
         Span::styled(after, Style::default().fg(view.theme.destination)),
         Span::styled(padding, Style::default().fg(view.theme.destination)),
     ])
@@ -628,7 +710,11 @@ mod tests {
     use crate::ui::Hint;
 
     /// A state with a destination and the given streams, `(copy, size)`.
-    fn bound_for(destination: &str, splitting: bool, streams: &[(bool, Option<u64>)]) -> crate::model::State {
+    fn bound_for(
+        destination: &str,
+        splitting: bool,
+        streams: &[(bool, Option<u64>)],
+    ) -> crate::model::State {
         let tracks: Vec<String> = streams
             .iter()
             .enumerate()
@@ -637,7 +723,9 @@ mod tests {
                     Some(bytes) => format!(r#"{{"tag_number_of_bytes":"{bytes}"}}"#),
                     None => "{}".to_owned(),
                 };
-                format!(r#"{{"id":"t{index}","type":"audio","copy":{copy},"properties":{properties}}}"#)
+                format!(
+                    r#"{{"id":"t{index}","type":"audio","copy":{copy},"properties":{properties}}}"#
+                )
             })
             .collect();
 
@@ -656,7 +744,8 @@ mod tests {
     /// the bar" has to ask the bar rather than its last line. Two assertions here
     /// were reading the last line and passing by luck.
     fn whole_bar(state: &crate::model::State, width: u16) -> String {
-        let text = crate::preview::render_to_text(state, &crate::layout::Layout::default(), width, 14);
+        let text =
+            crate::preview::render_to_text(state, &crate::layout::Layout::default(), width, 14);
         let rows: Vec<&str> = text.lines().collect();
 
         rows[rows.len().saturating_sub(2)..].join("\n")
@@ -664,8 +753,12 @@ mod tests {
 
     /// The bar as it is drawn, which is where the estimate has to be read.
     fn bar(state: &crate::model::State, width: u16) -> String {
-        let text = crate::preview::render_to_text(state, &crate::layout::Layout::default(), width, 14);
-        text.lines().last().expect("a frame has a last row").to_owned()
+        let text =
+            crate::preview::render_to_text(state, &crate::layout::Layout::default(), width, 14);
+        text.lines()
+            .last()
+            .expect("a frame has a last row")
+            .to_owned()
     }
 
     /// The colour of the estimate on a rendered frame, found by the word beside it.
@@ -678,9 +771,10 @@ mod tests {
 
         for y in 0..buffer.area.height {
             for x in 0..buffer.area.width.saturating_sub(word.len() as u16) {
-                let matched = word.iter().enumerate().all(|(offset, letter)| {
-                    buffer[(x + offset as u16, y)].symbol() == *letter
-                });
+                let matched = word
+                    .iter()
+                    .enumerate()
+                    .all(|(offset, letter)| buffer[(x + offset as u16, y)].symbol() == *letter);
 
                 if matched {
                     return buffer[(x, y)].style().fg;
@@ -701,12 +795,38 @@ mod tests {
         // The rest of this file measures in cells -- the path, the estimate, the
         // progress bar -- and one place counting characters instead is the shape
         // of every width bug this program has had.
-        let wide = Hint { key: "x", label: "日本語音声", available: true, scope: Scope::Global, rank: crate::app::Rank::Working, action: None };
-        let plain = Hint { key: "x", label: "abcde", available: true, scope: Scope::Global, rank: crate::app::Rank::Working, action: None };
+        let wide = Hint {
+            key: "x",
+            label: "日本語音声",
+            available: true,
+            scope: Scope::Global,
+            rank: crate::app::Rank::Working,
+            action: None,
+        };
+        let plain = Hint {
+            key: "x",
+            label: "abcde",
+            available: true,
+            scope: Scope::Global,
+            rank: crate::app::Rank::Working,
+            action: None,
+        };
 
-        assert_eq!(cost_of(&plain), 9, "an ASCII hint is its characters plus the spacing");
-        assert_eq!(cost_of(&wide), 14, "five wide characters are ten cells, not five");
-        assert_eq!(wide.label.chars().count(), 5, "and counting characters would have said nine");
+        assert_eq!(
+            cost_of(&plain),
+            9,
+            "an ASCII hint is its characters plus the spacing"
+        );
+        assert_eq!(
+            cost_of(&wide),
+            14,
+            "five wide characters are ten cells, not five"
+        );
+        assert_eq!(
+            wide.label.chars().count(),
+            5,
+            "and counting characters would have said nine"
+        );
     }
 
     #[test]
@@ -732,11 +852,26 @@ mod tests {
 
         let mut muxing = state.clone();
         muxing.muxing = true;
-        let bar = crate::preview::render_running(&muxing, &layout, 120, 20, Some(20), Some(paced()), crate::app::Encoding::Idle);
+        let bar = crate::preview::render_running(
+            &muxing,
+            &layout,
+            120,
+            20,
+            Some(20),
+            Some(paced()),
+            crate::app::Encoding::Idle,
+        );
 
-        assert_eq!(estimate_colour(&bar), Some(theme.accent), "the mux estimate is not its bar's accent");
+        assert_eq!(
+            estimate_colour(&bar),
+            Some(theme.accent),
+            "the mux estimate is not its bar's accent"
+        );
 
-        let encoding = crate::app::Encoding::Running { percent: Some(20), pace: paced() };
+        let encoding = crate::app::Encoding::Running {
+            percent: Some(20),
+            pace: paced(),
+        };
         let bar = crate::preview::render_running(&state, &layout, 120, 20, None, None, encoding);
 
         assert_eq!(
@@ -748,30 +883,73 @@ mod tests {
 
     #[test]
     fn a_complete_sum_and_a_floor_are_told_apart_by_the_glyph() {
-        let whole = bar(&bound_for("/media/out.mkv", false, &[(true, Some(1_000_000_000)), (true, Some(100_000_000))]), 100);
-        assert!(whole.ends_with("~1.02GB"), "not the whole-sum mark and total:\n{whole}");
+        let whole = bar(
+            &bound_for(
+                "/media/out.mkv",
+                false,
+                &[(true, Some(1_000_000_000)), (true, Some(100_000_000))],
+            ),
+            100,
+        );
+        assert!(
+            whole.ends_with("~1.02GB"),
+            "not the whole-sum mark and total:\n{whole}"
+        );
 
         // The same bytes, with a track that reports none beside them. The number
         // is the same and what it means is not.
-        let floor = bar(&bound_for("/media/out.mkv", false, &[(true, Some(1_000_000_000)), (true, Some(100_000_000)), (true, None)]), 100);
+        let floor = bar(
+            &bound_for(
+                "/media/out.mkv",
+                false,
+                &[
+                    (true, Some(1_000_000_000)),
+                    (true, Some(100_000_000)),
+                    (true, None),
+                ],
+            ),
+            100,
+        );
         assert!(floor.ends_with("\u{2265}1.02GB"), "not a floor:\n{floor}");
     }
 
     #[test]
     fn nothing_to_say_is_said_by_saying_nothing() {
-        let bar = bar(&bound_for("/media/out.mkv", false, &[(true, None), (false, Some(500_000_000))]), 100);
+        let bar = bar(
+            &bound_for(
+                "/media/out.mkv",
+                false,
+                &[(true, None), (false, Some(500_000_000))],
+            ),
+            100,
+        );
 
-        assert!(bar.contains("/media/out.mkv"), "the destination went with it:\n{bar}");
-        assert!(!bar.contains('~') && !bar.contains('\u{2265}'), "an estimate of nothing:\n{bar}");
-        assert!(!bar.contains("0B"), "a sum of zero rendered as a real, empty file:\n{bar}");
+        assert!(
+            bar.contains("/media/out.mkv"),
+            "the destination went with it:\n{bar}"
+        );
+        assert!(
+            !bar.contains('~') && !bar.contains('\u{2265}'),
+            "an estimate of nothing:\n{bar}"
+        );
+        assert!(
+            !bar.contains("0B"),
+            "a sum of zero rendered as a real, empty file:\n{bar}"
+        );
     }
 
     #[test]
     fn splitting_makes_the_number_a_total_rather_than_a_file_size() {
         // mkvmerge writes `<base>-001.mkv` and as many more as it needs, so the
         // sum is not the size of the path it sits beside.
-        let bar = bar(&bound_for("/media/out.mkv", true, &[(true, Some(2_000_000_000))]), 100);
-        assert!(bar.ends_with("~1.86GB total"), "the parts are unaccounted for:\n{bar}");
+        let bar = bar(
+            &bound_for("/media/out.mkv", true, &[(true, Some(2_000_000_000))]),
+            100,
+        );
+        assert!(
+            bar.ends_with("~1.86GB total"),
+            "the parts are unaccounted for:\n{bar}"
+        );
     }
 
     #[test]
@@ -781,20 +959,40 @@ mod tests {
         // size. The reserved room is for the pair, so the hints shorten first
         // and neither of these is dropped.
         let bar = bar(
-            &bound_for("/media/archive/a-release-name-that-runs-well-past-the-fold.mkv", false, &[(true, Some(1_000_000_000))]),
+            &bound_for(
+                "/media/archive/a-release-name-that-runs-well-past-the-fold.mkv",
+                false,
+                &[(true, Some(1_000_000_000))],
+            ),
             70,
         );
 
-        assert!(bar.ends_with("~954MB"), "the estimate was cut short:\n{bar}");
-        assert!(bar.contains('\u{2026}'), "nothing was elided, so this is no longer the case being tested:\n{bar}");
-        assert!(bar.contains(".mkv"), "the end of the name, which is what tells two outputs apart:\n{bar}");
+        assert!(
+            bar.ends_with("~954MB"),
+            "the estimate was cut short:\n{bar}"
+        );
+        assert!(
+            bar.contains('\u{2026}'),
+            "nothing was elided, so this is no longer the case being tested:\n{bar}"
+        );
+        assert!(
+            bar.contains(".mkv"),
+            "the end of the name, which is what tells two outputs apart:\n{bar}"
+        );
         // On the bar, not necessarily on its last row: which row a hint lands on
         // moves whenever the bar's layout does.
         let whole = whole_bar(
-            &bound_for("/media/archive/a-release-name-that-runs-well-past-the-fold.mkv", false, &[(true, Some(1_000_000_000))]),
+            &bound_for(
+                "/media/archive/a-release-name-that-runs-well-past-the-fold.mkv",
+                false,
+                &[(true, Some(1_000_000_000))],
+            ),
             70,
         );
-        assert!(whole.contains("q quit"), "the one hint that has to survive did not:\n{whole}");
+        assert!(
+            whole.contains("q quit"),
+            "the one hint that has to survive did not:\n{whole}"
+        );
     }
 
     #[test]
@@ -806,17 +1004,34 @@ mod tests {
         // which made the same arithmetic fail at a width where it had not.
         for width in [70, 80, 100, 120] {
             let bar = bar(
-                &bound_for("/media/archive/Show.S01E01.2160p.WEB-DL.DDP5.1.HDR.x265.mkv", false, &[(true, Some(4_000_000_000))]),
+                &bound_for(
+                    "/media/archive/Show.S01E01.2160p.WEB-DL.DDP5.1.HDR.x265.mkv",
+                    false,
+                    &[(true, Some(4_000_000_000))],
+                ),
                 width,
             );
 
-            assert!(bar.contains(".mkv"), "no destination at all at {width} columns:\n{bar}");
-            assert!(bar.ends_with("~3.73GB"), "no estimate at {width} columns:\n{bar}");
+            assert!(
+                bar.contains(".mkv"),
+                "no destination at all at {width} columns:\n{bar}"
+            );
+            assert!(
+                bar.ends_with("~3.73GB"),
+                "no estimate at {width} columns:\n{bar}"
+            );
         }
     }
 
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
-        Hint { key, label: "does", available, scope, rank: crate::app::Rank::Working, action: None }
+        Hint {
+            key,
+            label: "does",
+            available,
+            scope,
+            rank: crate::app::Rank::Working,
+            action: None,
+        }
     }
 
     #[test]
@@ -849,14 +1064,25 @@ mod tests {
             });
 
         let (x, y) = at.unwrap_or_else(|| panic!("the message is not on the frame"));
-        assert!(x > 0, "the message starts at the left edge, so there is no space before it");
+        assert!(
+            x > 0,
+            "the message starts at the left edge, so there is no space before it"
+        );
 
         let ground = buffer[(x, y)].style().bg;
         let before = &buffer[(x - 1, y)];
         let after = &buffer[(x + letters.len() as u16, y)];
 
-        assert_eq!((before.symbol(), before.style().bg), (" ", ground), "no space before the words, on the band");
-        assert_eq!((after.symbol(), after.style().bg), (" ", ground), "no space after the words, on the band");
+        assert_eq!(
+            (before.symbol(), before.style().bg),
+            (" ", ground),
+            "no space before the words, on the band"
+        );
+        assert_eq!(
+            (after.symbol(), after.style().bg),
+            (" ", ground),
+            "no space after the words, on the band"
+        );
     }
 
     #[test]
@@ -866,12 +1092,26 @@ mod tests {
         // where it named something the bar was already showing and you had to hunt
         // for the connection.
         for width in [80, 100, 130] {
-            let bar = bar(&bound_for("/media/archive/Show.S01E01.mkv", false, &[(true, Some(500_000_000))]), width);
+            let bar = bar(
+                &bound_for(
+                    "/media/archive/Show.S01E01.mkv",
+                    false,
+                    &[(true, Some(500_000_000))],
+                ),
+                width,
+            );
 
-            let at = bar.find("d output").unwrap_or_else(|| panic!("no destination hint at {width} columns:\n{bar}"));
-            let arrow = bar.find('→').unwrap_or_else(|| panic!("no destination at {width} columns:\n{bar}"));
+            let at = bar
+                .find("d output")
+                .unwrap_or_else(|| panic!("no destination hint at {width} columns:\n{bar}"));
+            let arrow = bar
+                .find('→')
+                .unwrap_or_else(|| panic!("no destination at {width} columns:\n{bar}"));
 
-            assert!(at < arrow, "the hint is not before the path at {width} columns:\n{bar}");
+            assert!(
+                at < arrow,
+                "the hint is not before the path at {width} columns:\n{bar}"
+            );
             assert_eq!(
                 &bar[at..arrow],
                 "d output ",
@@ -886,8 +1126,14 @@ mod tests {
         // a surprising place, so it rejoins the program's keys.
         let bar = whole_bar(&bound_for("", false, &[(true, Some(500_000_000))]), 100);
 
-        assert!(bar.contains("d output"), "the key lost its hint entirely:\n{bar}");
-        assert!(!bar.contains('→'), "this fixture is supposed to have no destination:\n{bar}");
+        assert!(
+            bar.contains("d output"),
+            "the key lost its hint entirely:\n{bar}"
+        );
+        assert!(
+            !bar.contains('→'),
+            "this fixture is supposed to have no destination:\n{bar}"
+        );
     }
 
     #[test]
@@ -916,26 +1162,44 @@ mod tests {
         // with navigation would pass whether rank was consulted or not -- the first
         // version of this did, and sabotaging the rank out of the sort left it
         // green.
-        let hints = [ranked("arrows", Action::MoveCursor(Direction::Up)), ranked("u", Action::Undo)];
+        let hints = [
+            ranked("arrows", Action::MoveCursor(Direction::Up)),
+            ranked("u", Action::Undo),
+        ];
         let shown: Vec<&Hint> = hints.iter().collect();
 
         // Room for one of the two. Undo is `Standing` and comes second; the arrows
         // are `Spellable` and come first. Rank keeps undo; position would have kept
         // the arrows.
-        assert_eq!(surviving(&shown, 20, 1, 0), vec![false, true], "position decided instead of rank");
+        assert_eq!(
+            surviving(&shown, 20, 1, 0),
+            vec![false, true],
+            "position decided instead of rank"
+        );
 
         // And with room for both, neither goes -- or the assertion above would also
         // hold for a bar that never keeps more than one hint.
-        assert_eq!(surviving(&shown, 200, 1, 0), vec![true, true], "a wide bar dropped something");
+        assert_eq!(
+            surviving(&shown, 200, 1, 0),
+            vec![true, true],
+            "a wide bar dropped something"
+        );
 
         // Within one rank, position does decide, and that is a statement rather
         // than an accident: equal rank means the bar has been told they matter
         // equally, so the earlier one survives and the contents do not shuffle when
         // an unrelated binding moves.
-        let equals = [ranked("arrows", Action::MoveCursor(Direction::Up)), ranked("tab", Action::CyclePane(Direction::Down))];
+        let equals = [
+            ranked("arrows", Action::MoveCursor(Direction::Up)),
+            ranked("tab", Action::CyclePane(Direction::Down)),
+        ];
         let equals: Vec<&Hint> = equals.iter().collect();
 
-        assert_eq!(surviving(&equals, 20, 1, 0), vec![true, false], "the earlier of two equals did not survive");
+        assert_eq!(
+            surviving(&equals, 20, 1, 0),
+            vec![true, false],
+            "the earlier of two equals did not survive"
+        );
     }
 
     #[test]
@@ -948,15 +1212,33 @@ mod tests {
         // goes -- being told where the file lands matters less than being able to
         // produce it or leave.
         let hints = [
-            Hint { key: "m", label: "mux", available: true, scope: Scope::Global, rank: Action::Mux.rank(), action: Some(Action::Mux) },
-            Hint { key: "q", label: "quit", available: true, scope: Scope::Global, rank: Action::Quit.rank(), action: Some(Action::Quit) },
+            Hint {
+                key: "m",
+                label: "mux",
+                available: true,
+                scope: Scope::Global,
+                rank: Action::Mux.rank(),
+                action: Some(Action::Mux),
+            },
+            Hint {
+                key: "q",
+                label: "quit",
+                available: true,
+                scope: Scope::Global,
+                rank: Action::Quit.rank(),
+                action: Some(Action::Quit),
+            },
         ];
         let shown: Vec<&Hint> = hints.iter().collect();
 
         // One row, and a destination asking for more than the whole of it.
         let kept = surviving(&shown, 44, 1, 60);
 
-        assert_eq!(kept, vec![true, true], "the bar gave up the way out to make room for a path");
+        assert_eq!(
+            kept,
+            vec![true, true],
+            "the bar gave up the way out to make room for a path"
+        );
     }
 
     #[test]
@@ -970,8 +1252,15 @@ mod tests {
 
         let shown: Vec<&str> = arranged(&hints).iter().map(|hint| hint.key).collect();
 
-        assert_eq!(shown, vec!["u", "q", "enter"], "the wrong ones survived, or in the wrong order");
-        assert!(!shown.contains(&"space"), "an unavailable contextual hint stayed");
+        assert_eq!(
+            shown,
+            vec!["u", "q", "enter"],
+            "the wrong ones survived, or in the wrong order"
+        );
+        assert!(
+            !shown.contains(&"space"),
+            "an unavailable contextual hint stayed"
+        );
         assert!(shown.contains(&"u"), "an unavailable global hint left");
     }
 

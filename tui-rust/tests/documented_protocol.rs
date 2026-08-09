@@ -23,7 +23,9 @@ fn promised(markdown: &str) -> BTreeMap<String, (BTreeSet<String>, BTreeSet<Stri
     let mut promised: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> = BTreeMap::new();
 
     for row in markdown.lines().filter(|line| line.starts_with("| `")) {
-        let Some(method) = row.split('`').nth(1) else { continue };
+        let Some(method) = row.split('`').nth(1) else {
+            continue;
+        };
         let (name, parameters) = match method.split_once(" {") {
             Some((name, rest)) => (name, rest.trim_end_matches('}')),
             None => (method.trim(), ""),
@@ -34,7 +36,11 @@ fn promised(markdown: &str) -> BTreeMap<String, (BTreeSet<String>, BTreeSet<Stri
         }
 
         let entry = promised.entry(name.trim().to_owned()).or_default();
-        for parameter in parameters.split(',').map(str::trim).filter(|parameter| !parameter.is_empty()) {
+        for parameter in parameters
+            .split(',')
+            .map(str::trim)
+            .filter(|parameter| !parameter.is_empty())
+        {
             let optional = parameter.ends_with('?');
             let parameter = parameter.trim_end_matches('?').to_owned();
 
@@ -49,7 +55,11 @@ fn promised(markdown: &str) -> BTreeMap<String, (BTreeSet<String>, BTreeSet<Stri
 }
 
 fn document(name: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("doc/frontend-decoupling").join(name);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("doc/frontend-decoupling")
+        .join(name);
 
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
@@ -69,22 +79,57 @@ fn sent() -> Vec<(&'static str, Value)> {
         (wire::Hello::NAME, as_json(&wire::Hello {})),
         (wire::Shutdown::NAME, as_json(&wire::Shutdown {})),
         (wire::WholeState::NAME, as_json(&wire::WholeState {})),
-        (wire::AddFiles::NAME, as_json(&wire::AddFiles { paths: vec!["a.mkv".to_owned()] })),
-        (wire::NewConfig::NAME, as_json(&wire::NewConfig { paths: vec!["a.mkv".to_owned()] })),
+        (
+            wire::AddFiles::NAME,
+            as_json(&wire::AddFiles {
+                paths: vec!["a.mkv".to_owned()],
+            }),
+        ),
+        (
+            wire::NewConfig::NAME,
+            as_json(&wire::NewConfig {
+                paths: vec!["a.mkv".to_owned()],
+            }),
+        ),
         (
             wire::AppendFiles::NAME,
-            as_json(&wire::AppendFiles { paths: vec!["b.mkv".to_owned()], target: "f0".to_owned() }),
+            as_json(&wire::AppendFiles {
+                paths: vec!["b.mkv".to_owned()],
+                target: "f0".to_owned(),
+            }),
         ),
         (
             wire::AppendOpenFiles::NAME,
-            as_json(&wire::AppendOpenFiles { files: vec!["f1".to_owned()], target: "f0".to_owned() }),
+            as_json(&wire::AppendOpenFiles {
+                files: vec!["f1".to_owned()],
+                target: "f0".to_owned(),
+            }),
         ),
-        (wire::UnappendFiles::NAME, as_json(&wire::UnappendFiles { files: vec!["f1".to_owned()] })),
-        (wire::RemoveFiles::NAME, as_json(&wire::RemoveFiles { files: vec!["f0".to_owned()] })),
-        (wire::OpenConfig::NAME, as_json(&wire::OpenConfig { path: "job.mtxcfg".to_owned() })),
+        (
+            wire::UnappendFiles::NAME,
+            as_json(&wire::UnappendFiles {
+                files: vec!["f1".to_owned()],
+            }),
+        ),
+        (
+            wire::RemoveFiles::NAME,
+            as_json(&wire::RemoveFiles {
+                files: vec!["f0".to_owned()],
+            }),
+        ),
+        (
+            wire::OpenConfig::NAME,
+            as_json(&wire::OpenConfig {
+                path: "job.mtxcfg".to_owned(),
+            }),
+        ),
         (
             wire::MoveFiles::NAME,
-            as_json(&wire::MoveFiles { files: vec!["f0".to_owned()], direction: wire::Direction::Down, continues: false }),
+            as_json(&wire::MoveFiles {
+                files: vec!["f0".to_owned()],
+                direction: wire::Direction::Down,
+                continues: false,
+            }),
         ),
         (
             wire::MoveTracks::NAME,
@@ -96,29 +141,83 @@ fn sent() -> Vec<(&'static str, Value)> {
         ),
         (wire::Undo::NAME, as_json(&wire::Undo {})),
         (wire::Redo::NAME, as_json(&wire::Redo {})),
-        (wire::SetCopy::NAME, as_json(&wire::SetCopy { track: "t0".to_owned(), copy: true })),
-        (wire::SetCopyMany::NAME, as_json(&wire::SetCopyMany { tracks: vec!["t0".to_owned()], copy: false })),
+        (
+            wire::SetCopy::NAME,
+            as_json(&wire::SetCopy {
+                track: "t0".to_owned(),
+                copy: true,
+            }),
+        ),
+        (
+            wire::SetCopyMany::NAME,
+            as_json(&wire::SetCopyMany {
+                tracks: vec!["t0".to_owned()],
+                copy: false,
+            }),
+        ),
         (
             wire::SetCopyContinuing::NAME,
-            as_json(&wire::SetCopyContinuing { track: "t0".to_owned(), copy: false, continues: true }),
+            as_json(&wire::SetCopyContinuing {
+                track: "t0".to_owned(),
+                copy: false,
+                continues: true,
+            }),
         ),
-        (wire::SetTrack::NAME, as_json(&wire::SetTrack { tracks: vec!["t0".to_owned()], props })),
-        (wire::SetGlobal::NAME, as_json(&wire::SetGlobal { key: "destination".to_owned(), value: "o.mkv".to_owned() })),
+        (
+            wire::SetTrack::NAME,
+            as_json(&wire::SetTrack {
+                tracks: vec!["t0".to_owned()],
+                props,
+            }),
+        ),
+        (
+            wire::SetGlobal::NAME,
+            as_json(&wire::SetGlobal {
+                key: "destination".to_owned(),
+                value: "o.mkv".to_owned(),
+            }),
+        ),
         (wire::Run::NAME, as_json(&wire::Run {})),
         (wire::Abort::NAME, as_json(&wire::Abort {})),
         (wire::Measure::NAME, as_json(&wire::Measure {})),
-        (<wire::Languages as Method>::NAME, as_json(&wire::Languages { query: "ger", limit: 40 })),
+        (
+            <wire::Languages as Method>::NAME,
+            as_json(&wire::Languages {
+                query: "ger",
+                limit: 40,
+            }),
+        ),
         (wire::FileTypes::NAME, as_json(&wire::FileTypes {})),
         (wire::TrackSchema::NAME, as_json(&wire::TrackSchema {})),
-        (wire::ChaptersOf::NAME, as_json(&wire::ChaptersOf { file: "f0".to_owned() })),
+        (
+            wire::ChaptersOf::NAME,
+            as_json(&wire::ChaptersOf {
+                file: "f0".to_owned(),
+            }),
+        ),
         (
             <wire::ViewAttachment as Method>::NAME,
-            as_json(&wire::ViewAttachment { track: "t3".to_owned(), into: "/tmp/viewed" }),
+            as_json(&wire::ViewAttachment {
+                track: "t3".to_owned(),
+                into: "/tmp/viewed",
+            }),
         ),
-        (<wire::EditTags as Method>::NAME, as_json(&wire::EditTags { track: "t4".to_owned(), into: "/tmp/editing" })),
+        (
+            <wire::EditTags as Method>::NAME,
+            as_json(&wire::EditTags {
+                track: "t4".to_owned(),
+                into: "/tmp/editing",
+            }),
+        ),
         (wire::Probe::NAME, as_json(&wire::Probe {})),
         (wire::Encoders::NAME, as_json(&wire::Encoders {})),
-        (wire::Source::NAME, as_json(&wire::Source { source: "a.mkv".to_owned(), track: 1 })),
+        (
+            wire::Source::NAME,
+            as_json(&wire::Source {
+                source: "a.mkv".to_owned(),
+                track: 1,
+            }),
+        ),
         (
             wire::Encode::NAME,
             as_json(&wire::Encode {
@@ -168,10 +267,16 @@ fn every_request_sends_the_parameters_its_document_promises() {
         };
 
         let invented: Vec<&String> = keys.difference(allowed).collect();
-        assert!(invented.is_empty(), "{method} sends {invented:?}, which its document does not promise");
+        assert!(
+            invented.is_empty(),
+            "{method} sends {invented:?}, which its document does not promise"
+        );
 
         let missing: Vec<&String> = required.difference(&keys).collect();
-        assert!(missing.is_empty(), "{method} leaves out {missing:?}, which its document says it takes");
+        assert!(
+            missing.is_empty(),
+            "{method} leaves out {missing:?}, which its document says it takes"
+        );
     }
 }
 
@@ -183,6 +288,9 @@ fn every_method_declared_is_a_method_checked() {
     let sampled: BTreeSet<&str> = sent().into_iter().map(|(method, _)| method).collect();
 
     for method in wire::SENT {
-        assert!(sampled.contains(method), "{method} is declared but not exercised in this file");
+        assert!(
+            sampled.contains(method),
+            "{method} is declared but not exercised in this file"
+        );
     }
 }

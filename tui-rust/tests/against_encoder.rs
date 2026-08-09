@@ -36,9 +36,15 @@ fn scratch() -> std::path::PathBuf {
 /// test *skip* rather than fail -- it agreed with the bug, because it asked the
 /// bug. A guard that shares its answer with the thing it guards is not a guard.
 fn where_cargo_puts_it() -> Vec<std::path::PathBuf> {
-    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("a repository root").join("target");
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("a repository root")
+        .join("target");
 
-    vec![target.join("release/mtx-encode"), target.join("debug/mtx-encode")]
+    vec![
+        target.join("release/mtx-encode"),
+        target.join("debug/mtx-encode"),
+    ]
 }
 
 fn built() -> bool {
@@ -86,50 +92,93 @@ fn what_it_offers_is_worth_offering() {
         return;
     };
 
-    let named: Vec<&str> = offered.iter().filter_map(|encoder| encoder.name.as_deref()).collect();
-    let shortlist: Vec<&str> =
-        offered.iter().filter(|encoder| encoder.common).filter_map(|encoder| encoder.name.as_deref()).collect();
+    let named: Vec<&str> = offered
+        .iter()
+        .filter_map(|encoder| encoder.name.as_deref())
+        .collect();
+    let shortlist: Vec<&str> = offered
+        .iter()
+        .filter(|encoder| encoder.common)
+        .filter_map(|encoder| encoder.name.as_deref())
+        .collect();
 
     // FLAC by name. It is the one that was reported missing, it is the reason
     // there is a shortlist at all, and every ffmpeg build has it.
-    assert!(shortlist.contains(&"flac"), "flac is not on the shortlist: {shortlist:?}");
+    assert!(
+        shortlist.contains(&"flac"),
+        "flac is not on the shortlist: {shortlist:?}"
+    );
 
     // The legend, which parses as an encoder because its lines have an
     // encoder's shape.
-    assert!(!named.contains(&"="), "ffmpeg's legend came through as an encoder");
+    assert!(
+        !named.contains(&"="),
+        "ffmpeg's legend came through as an encoder"
+    );
 
     // Experimental encoders. ffmpeg refuses these without `-strict
     // experimental`, so offering one is offering a choice that fails after the
     // job has started -- `opus` (as opposed to `libopus`) is the case.
-    assert!(!named.contains(&"opus"), "the experimental opus encoder is offered; libopus is the one to use");
+    assert!(
+        !named.contains(&"opus"),
+        "the experimental opus encoder is offered; libopus is the one to use"
+    );
 
     // In order, which is the half that makes the shortlist worth having.
     // Marking flac `common` and then reporting it twentieth is the same as not
     // marking it: the box shows six at a time, and that is exactly how it came
     // to be reported missing.
-    let first_uncommon = offered.iter().position(|encoder| !encoder.common).unwrap_or(offered.len());
-    let last_common = offered.iter().rposition(|encoder| encoder.common).unwrap_or(0);
+    let first_uncommon = offered
+        .iter()
+        .position(|encoder| !encoder.common)
+        .unwrap_or(offered.len());
+    let last_common = offered
+        .iter()
+        .rposition(|encoder| encoder.common)
+        .unwrap_or(0);
     assert!(
         last_common < first_uncommon,
         "the shortlist is not first: {:?} comes before the end of it",
-        offered.get(first_uncommon).and_then(|encoder| encoder.name.as_deref())
+        offered
+            .get(first_uncommon)
+            .and_then(|encoder| encoder.name.as_deref())
     );
 
     // Short enough to read. The whole complaint was a list nobody could find
     // anything in; six is what the box shows without scrolling.
-    assert!(shortlist.len() <= 12, "the shortlist is not short: {shortlist:?}");
-    assert!(shortlist.len() >= 3, "the shortlist is suspiciously empty: {shortlist:?}");
+    assert!(
+        shortlist.len() <= 12,
+        "the shortlist is not short: {shortlist:?}"
+    );
+    assert!(
+        shortlist.len() >= 3,
+        "the shortlist is suspiciously empty: {shortlist:?}"
+    );
 
     // And it is a shortlist *of* something: everything ffmpeg has is still
     // there, or "show me the rest" has nothing to show.
-    assert!(named.len() > shortlist.len(), "nothing was held back, so nothing was filtered");
+    assert!(
+        named.len() > shortlist.len(),
+        "nothing was held back, so nothing was filtered"
+    );
 }
 
 /// A short real file, made with ffmpeg, so there is something to encode.
 fn a_source(at: &std::path::Path) -> Option<std::path::PathBuf> {
     let path = at.join("source.mka");
     let made = std::process::Command::new("ffmpeg")
-        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "3"])
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-t",
+            "3",
+        ])
         .arg(&path)
         .status()
         .ok()?;
@@ -219,9 +268,18 @@ fn a_running_encode_reports_that_it_is_running() {
 
     // The assertion that was missing. Not "the percentage was right" -- there
     // may not be one -- but that the front-end was told it was running at all.
-    assert!(progressed, "no encode.progress arrived, so the front-end would have shown no bar");
-    assert!(measured, "progress arrived with no percentage in it, so the sidecar found no duration of its own");
-    assert!(target.is_file(), "the encode reported ok and produced nothing");
+    assert!(
+        progressed,
+        "no encode.progress arrived, so the front-end would have shown no bar"
+    );
+    assert!(
+        measured,
+        "progress arrived with no percentage in it, so the sidecar found no duration of its own"
+    );
+    assert!(
+        target.is_file(),
+        "the encode reported ok and produced nothing"
+    );
 
     let _ = std::fs::remove_file(&target);
     let _ = std::fs::remove_file(&source);
