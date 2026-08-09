@@ -517,35 +517,38 @@ fn externalise<B: ratatui::backend::Backend>(
         // half-understood the format would be the one thing worse than not
         // understanding it.
         Target::Tags(row) => {
-            let written = match mtx_tui::session::edit_tags(client, row.clone(), scratch) {
-                Ok(written) => written.path,
+            // The core writes the file, the editor edits *that* file, and it is the
+            // one mkvmerge reads. One file rather than three: there is nothing this
+            // side could rebuild the XML from, so a copy would only ever be a copy.
+            //
+            // Its own directory per edit, and that is not tidiness. The core names the
+            // file after the row, so two edits of one row would be the same path --
+            // and the configuration is pointing at that path from the first edit. The
+            // second extraction overwrote it, so opening the editor again and then
+            // *cancelling* threw the first edit away with nothing said. Measured: the
+            // edited string was gone from the file after a second `editTags`.
+            //
+            // A fresh directory means an extraction can never land on a file the
+            // configuration is using. They live in the scratch directory and go with
+            // it.
+            let into = scratch.join(format!(
+                "tags-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|since| since.as_nanos())
+                    .unwrap_or_default()
+            ));
+
+            let path = match mtx_tui::session::edit_tags(client, row.clone(), &into) {
+                Ok(written) => PathBuf::from(written.path),
                 Err(error) => {
                     application.message = Some(error);
                     return None;
                 }
             };
 
-            let text = match std::fs::read_to_string(&written) {
-                Ok(text) => text,
-                Err(error) => {
-                    application.message = Some(format!("{written}: {error}"));
-                    return None;
-                }
-            };
-
-            let saved = through_editor(terminal, scratch, "tags", &text, application)?;
-
-            if saved == text {
+            if !through_editor_in_place(terminal, &path, application)? {
                 application.message = Some("no changes".to_owned());
-                return None;
-            }
-
-            // Kept, not deleted: this path is what mkvmerge is about to be told to
-            // read, so it has to outlive the edit. Named after the row, because a
-            // file has several sets of tags and a session may edit more than one.
-            let path = scratch.join(format!("{row}.tags.xml"));
-            if let Err(error) = std::fs::write(&path, saved) {
-                application.message = Some(format!("{}: {error}", path.display()));
                 return None;
             }
 
@@ -666,6 +669,40 @@ fn externalise<B: ratatui::backend::Backend>(
 /// `None` when the editor was quit without saving or could not be run. The first
 /// is silent -- somebody who typed `:cq` knows what they did, and a banner saying
 /// so is the program explaining itself back -- and the second says why.
+/// The editor on a file that already exists, and whether it changed.
+///
+/// For a document this side did not write and cannot rebuild: a tags row's XML comes
+/// from the core, so the file the core wrote is the file to edit and the file to hand
+/// over. There were three -- the core's, a copy `write_out` made for the editor, and
+/// a third for the mux to read -- and now there is one, which means what mkvmerge
+/// reads is what you edited rather than a copy of a copy.
+///
+/// Changed is decided by comparing the bytes, not by the exit code: `:wq` with
+/// nothing altered exits zero, and a save that changed nothing is not a change. A
+/// non-zero exit is still respected -- that is how you cancel out of vim -- and then
+/// the file is left as it was.
+fn through_editor_in_place<B: ratatui::backend::Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    path: &Path,
+    application: &mut app::App,
+) -> Option<bool> {
+    let before = std::fs::read(path).ok();
+
+    let saved = mtx_tui::editor::edit_in_place(path);
+
+    // Whatever happened, the child owned the screen.
+    terminal.clear().ok();
+
+    match saved {
+        Ok(true) => Some(std::fs::read(path).ok() != before),
+        Ok(false) => Some(false),
+        Err(error) => {
+            application.message = Some(error);
+            None
+        }
+    }
+}
+
 fn through_editor<B: ratatui::backend::Backend>(
     terminal: &mut ratatui::Terminal<B>,
     scratch: &Path,
