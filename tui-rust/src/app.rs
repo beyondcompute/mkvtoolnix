@@ -2410,10 +2410,20 @@ impl App {
         match action {
             Action::ClearCell if self.focus == Focus::Files => Some(Action::CloseFile),
 
-            Action::ToggleCopy
-                if self.focus == Focus::Tracks
-                    && self.rows().get(self.tracks.cursor()) == Some(&Row::TagsCaptions) =>
-            {
+            // Both keys, because on that row both mean the same thing. The tick
+            // under the cursor *is* the keep-or-drop-all one, so `space`, which
+            // toggles a tick, and `enter`, which acts on the cell, are the same
+            // gesture there -- and `enter` did nothing, which is a control on screen
+            // that the obvious key does not work on.
+            Action::ToggleCopy | Action::Edit if self.on_the_tags_captions() => Some(Action::ToggleAllTags),
+
+            // And ctrl+u, which means "get rid of what is here" -- but only while
+            // there is something to get rid of. That is the rule it already follows
+            // on a cell: offered when there is a value to clear and dim when the cell
+            // is already empty. Here it delegates to the toggle only while some tags
+            // row is still being copied, so it drops them and cannot put them back.
+            // A clear that toggles is not a clear.
+            Action::ClearCell if self.on_the_tags_captions() && self.any_tags_copied() => {
                 Some(Action::ToggleAllTags)
             }
 
@@ -2422,6 +2432,7 @@ impl App {
             // because a guard does not count towards exhaustiveness.
             Action::ClearCell
             | Action::ToggleCopy
+            | Action::Edit
             | Action::MoveCursor(_)
             | Action::Reorder(_)
             | Action::CyclePane(_)
@@ -2446,6 +2457,24 @@ impl App {
             | Action::CloseFile
             | Action::Quit => None,
         }
+    }
+
+    /// Whether the cursor is on the tags section's captions, whose tick is the
+    /// keep-or-drop-all one.
+    fn on_the_tags_captions(&self) -> bool {
+        (self.focus == Focus::Tracks) && (self.rows().get(self.tracks.cursor()) == Some(&Row::TagsCaptions))
+    }
+
+    /// Whether any row the tags section shows is still going into the output.
+    ///
+    /// Asked of the arrangement rather than of the state, for the reason
+    /// `ToggleAllTags` gives: two reads of "which rows are tags" is how the
+    /// global-tags row came to be in one list and not the other.
+    fn any_tags_copied(&self) -> bool {
+        self.rows().iter().any(|row| match row {
+            Row::Tags(at) => self.state.track(*at).is_some_and(|track| track.copy),
+            _ => false,
+        })
     }
 
     /// What the bar should call this key here, and whether it would do anything.
@@ -5645,6 +5674,62 @@ mod tests {
             "the reorder key is not bound where this claims"
         );
         assert!(!crate::keys::shadowed_by_typing(&keymap, "< >"), "reordering was shadowed by the language cell");
+    }
+
+    #[test]
+    fn enter_and_space_are_the_same_gesture_on_the_tags_captions() {
+        // The tick under the cursor on that row *is* the keep-or-drop-all one, so a
+        // key that toggles a tick and a key that acts on the cell mean the same
+        // thing there. `space` did and `enter` did nothing -- a control on screen
+        // that the obvious key does not work on.
+        let mut app = app_with(1, &["audio", "tags"]);
+        // The captions row exists only where the tags rows are a table of their own.
+        app.tags = crate::layout::TagsTreatment::Stacked;
+        app.set_editable_columns(vec![crate::layout::Column::Copy]);
+
+        let at = app
+            .rows()
+            .iter()
+            .position(|row| matches!(row, Row::TagsCaptions))
+            .expect("the fixture should have a captions row");
+        app.tracks.move_to(at, 9, 9);
+
+        for key in [Action::ToggleCopy, Action::Edit] {
+            assert_eq!(
+                app.delegation_of(key),
+                Some(Action::ToggleAllTags),
+                "{key:?} does not reach the keep-or-drop-all tick"
+            );
+            assert!(app.is_available(key), "{key:?} is dark on the row it works on");
+        }
+
+        // ctrl+u too, but only while there is something to get rid of -- which is the
+        // rule it already follows on a cell: offered when there is a value to clear,
+        // dim when the cell is empty. A clear that toggles the tags back on would not
+        // be a clear.
+        assert_eq!(
+            app.delegation_of(Action::ClearCell),
+            Some(Action::ToggleAllTags),
+            "ctrl+u does not reach the tick while the tags are still copied"
+        );
+
+        // Drop them, and it stops being offered rather than putting them back.
+        for track in &mut app.state.tracks {
+            track.copy = false;
+        }
+
+        assert_eq!(app.delegation_of(Action::ClearCell), None, "ctrl+u would have ticked them all back on");
+        assert_eq!(
+            app.delegation_of(Action::ToggleCopy),
+            Some(Action::ToggleAllTags),
+            "space is a toggle and should still turn them back on"
+        );
+
+        // And none of them delegates anywhere else, or every enter in the table would
+        // be toggling every tags row.
+        app.tracks.move_to(0, 9, 9);
+        assert_eq!(app.delegation_of(Action::Edit), None, "enter delegates away from the captions row");
+        assert_eq!(app.delegation_of(Action::ClearCell), None, "ctrl+u delegates away from the captions row");
     }
 
     #[test]

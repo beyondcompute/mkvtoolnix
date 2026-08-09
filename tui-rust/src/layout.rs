@@ -434,9 +434,16 @@ impl Layout {
         // the one with the most to give back. A file of stereo audio needs
         // "stereo 44.1k"; the sixteen columns reserved for it were sized for a
         // resolution with a bit depth after it, which most files do not have.
+        // Only the rows this table draws, which `kind` was already careful about and
+        // this was not. Under the stacked and sub treatments a tags row is a second
+        // table with columns of its own -- its count appears there under `qty` -- so
+        // measuring it here sized this column for a string that never appears in it.
+        // A file with a short audio detail and a tags row of 123456 entries got a
+        // fourteen-column detail cell to draw the word "stereo" in.
         columns.detail = state
             .tracks
             .iter()
+            .filter(|track| in_the_table(track))
             .map(|track| display_width(&state.detail_of(track)).min(u16::MAX as usize) as u16)
             .max()
             .unwrap_or(0)
@@ -812,6 +819,34 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_detail_column_is_sized_by_what_this_table_draws() {
+        // Under the stacked and sub treatments a tags row is a second table with
+        // columns of its own, and its count appears there under `qty`. Measuring it
+        // here sized this column for a string that never appears in it: a file with a
+        // short audio detail and a tags row of 123456 entries got a fourteen-column
+        // detail cell to draw the word "stereo" in.
+        let state: crate::model::State = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","properties":{"audio_channels":2}},
+                          {"id":"t1","type":"tags","file":"f0","trackId":0,"entries":123456}]}"#,
+        )
+        .expect("a state");
+
+        // The fixture has to be one where the two answers differ, or this passes
+        // whatever the code does.
+        assert_eq!(state.detail_of(&state.tracks[0]), "stereo");
+        assert_eq!(state.detail_of(&state.tracks[1]), "123456 entries");
+
+        let stacked = Layout { tags: TagsTreatment::Stacked, ..Layout::default() }.fitted(&state);
+        assert_eq!(stacked.columns.detail, 6, "sized for a row drawn in another table");
+
+        // And under `rows`, where a tags row really is a peer in this table, its
+        // detail is this table's business again.
+        let rows = Layout { tags: TagsTreatment::Rows, ..Layout::default() }.fitted(&state);
+        assert_eq!(rows.columns.detail, 14, "a row this table draws was not measured");
+    }
 
     /// One track, as the core describes it.
     fn track(kind: &str, forced: bool) -> crate::model::Track {
