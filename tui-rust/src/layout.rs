@@ -330,16 +330,11 @@ impl Column {
             // there is no slack to lean into and the value makes no difference here.
             // Which is why the alignment is a test rather than a number set by eye.
             //
-            // The tag count bites one column left of its own -- a size's last, and
-            // sizes are shorter than their column far more often than not. It reads
-            // better against the gap that follows it than against the size before it.
-            //
-            // Which is why `def` no longer leans. The two cannot both bite the same
-            // column: with the count leaning, `def` was clamped to one left of its
-            // own and the tick came out two cells from the middle of the word. At
-            // lean 0 `def` sits exactly on its three columns and the tick is under
-            // the middle letter, which is what the lean was for in the first place.
-            Self::Tags => 1,
+            // Nothing leans. `tag` is three characters over three columns and does
+            // not need to: leaning it left the column it vacated *plus* the spacer
+            // before the flags, so the gap to `def` read as a two-column boundary
+            // when the boundary is one column further on.
+            Self::Tags | Self::Default => 0,
             _ => 0,
         }
     }
