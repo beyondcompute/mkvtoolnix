@@ -330,11 +330,14 @@ impl Column {
             // there is no slack to lean into and the value makes no difference here.
             // Which is why the alignment is a test rather than a number set by eye.
             //
-            // Nothing leans. `tag` is three characters over three columns and does
-            // not need to: leaning it left the column it vacated *plus* the spacer
-            // before the flags, so the gap to `def` read as a two-column boundary
-            // when the boundary is one column further on.
-            Self::Tags | Self::Default => 0,
+            // The whole run from the tag count rightwards leans one, together.
+            //
+            // Not one caption biting into another's slack -- that is what kept moving
+            // the header, because whichever caption bit left it stole the room the
+            // next one needed and the collision came out the far end as `name` two
+            // columns right of the names. Leaning all five by the same one column
+            // moves the run without changing the spacing inside it.
+            Self::Tags | Self::Default | Self::Forced | Self::Language | Self::Name => 1,
             _ => 0,
         }
     }
@@ -1040,11 +1043,16 @@ mod tests {
             let caption = at(header, "def").expect("a def caption");
             let tick = at(row, "D").expect("a default tick");
 
-            // Three cells of caption over one cell of tick: the tick belongs under
-            // the middle of the word.
-            assert_eq!(
-                tick,
-                caption + 1,
+            // The tick belongs *under the word*, which is the property that makes the
+            // caption name its own column. Not under the middle of it: the flag
+            // captions lean one column left along with the rest of the run from the
+            // tag count rightwards, and the tick is right-aligned against the seam,
+            // so it lands on the word's last letter rather than its middle. Asserting
+            // the middle pinned a lean rather than the thing the lean is for -- and it
+            // is why every change to a neighbouring column turned into a hunt for a
+            // new constant.
+            assert!(
+                (caption..caption + "def".len()).contains(&tick),
                 "at {width} columns the default tick is not under its caption\n{header}\n{row}"
             );
         }
