@@ -222,6 +222,29 @@ The UID is not the row's id. A tags row is identified by the *track id* it belon
 to, and a tag targets that track's `KaxTrackUID`; identification reports both, so
 the core resolves it among the file's own tracks rather than reading the file twice.
 
+**What mkvmerge supplies is left out, and it does not have to be carried through** --
+which is what makes the document smaller rather than lossy. Two things go:
+
+- The `<TrackUID>` in `<Targets>`, because the option the file is handed to supplies
+  it: `--tags 0:file` attaches the tags to track 0 and writes the UID itself, and
+  `--global-tags` targets nothing by definition. Measured with a document carrying no
+  `<Targets>` at all.
+- The statistics — `BPS`, `DURATION`, `NUMBER_OF_FRAMES`, `_STATISTICS_*` — because
+  mkvmerge writes those into everything it produces and recomputes them for the
+  output. Which names count is read from the file's own `_STATISTICS_TAGS` rather
+  than listed anywhere, so a file that names different ones is still handled;
+  `mtx::tags::remove_track_statistics` works on `<Simple>` elements, so an authored
+  tag sharing a `<Tag>` with statistics survives.
+
+**The rest of `<Targets>` stays.** A `TargetTypeValue`, `EditionUID`, `ChapterUID` or
+`AttachmentUID` says something the option cannot, and dropping one would be deciding
+that a file's tagging is simpler than it is. So the element goes only when the UID
+was all it held.
+
+The round trip is asserted end to end: the edit lands, the UID comes back, the target
+type survives and the statistics are regenerated. A document that could not go back
+in would be a screenshot.
+
 There was a read-only twin of this for an hour, for looking at a row without being
 able to change it. It is gone: once a row can be edited, a call that only shows it is
 strictly less, and the argument for read-only — nothing reads that copy back —

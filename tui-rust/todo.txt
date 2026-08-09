@@ -668,17 +668,20 @@ ELSEWHERE
     `--global-tags` or the track's `tags`. Raw XML, deliberately -- it turned out
     legible enough to be worth having before anything cleverer.
 
-    [ ] What is left is the flattening. A track's tags row is not one thing: on a
-        file mkvmerge produced it holds the tag somebody authored *and* the
-        statistics tags mkvmerge writes itself -- BPS, DURATION, NUMBER_OF_FRAMES,
-        _STATISTICS_WRITING_APP -- eight of the ten Simples in a typical row being
-        bookkeeping mkvmerge recomputes anyway. So most of the document should not
-        be edited, which is a better argument for a friendlier shape than "XML is
-        unpleasant" ever was.
+    [x] The noise is gone without flattening anything. The statistics and the
+        TrackUID are left out of the document, and neither is carried through:
+        mkvmerge supplies both -- the UID from the option the file is handed to, the
+        statistics by recomputing them. So it is a smaller document rather than a
+        lossy one, and a typical track's row is a dozen lines instead of forty.
 
-        `mtx::tags::remove_track_statistics` already does that split and is what
-        --disable-track-statistics-tags is built on. A flattened form would be
-        name/value lines for the tags that are *not* statistics, with the rest
-        carried through untouched -- the same shape chapters took, and the same
-        hazard: what a flat form cannot hold (nesting, per-language names, targets
-        other than the track) has to be said rather than dropped.
+    [ ] Flattening proper, if ever. The case for it is weaker now that the document
+        is mostly the tags you wrote. The case against is that it cannot be lossless
+        the way the trimmed XML is: a value may contain newlines, may be <Binary>,
+        and Simples nest -- and a name/value line holds none of the three. It would
+        need a heredoc form, a passthrough for binary, and a path notation for
+        nesting, and then it is not simple any more.
+
+        If it is tried: flatten what flattens, carry the rest through byte for byte,
+        and print one comment naming what was carried -- the chapters shape. And
+        remember what chapters taught: a lossy view has to be *merged* back into the
+        original document, not written over it.

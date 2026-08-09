@@ -2296,9 +2296,11 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
     </Tag></Tags>
   XML
 
+  # A TargetTypeValue as well, because that is the part of <Targets> that must
+  # survive: it says something the option the file is handed to cannot say.
   File.write(per_track, <<~XML)
     <?xml version="1.0" encoding="UTF-8"?>
-    <Tags><Tag><Targets/>
+    <Tags><Tag><Targets><TargetTypeValue>30</TargetTypeValue></Targets>
       <Simple><Name>ARTIST</Name><String>Only This Track</String></Simple>
     </Tag></Tags>
   XML
@@ -2334,6 +2336,36 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   expect(xml.include?("Only This Track"), "the track row lost its own tag:\n#{xml}")
   expect(!xml.include?("A Whole Episode"), "the track row showed the file's tags:\n#{xml}")
 
+  # What mkvmerge supplies is not in the document to be edited, and does not have to
+  # be: it puts both back. The TrackUID comes from the option the file is handed to
+  # -- `--tags 0:` attaches it and writes the UID -- and the statistics are
+  # recomputed for every output. Measured both ways; this is what holds it.
+  expect(!xml.include?("TrackUID"), "the UID mkvmerge sets itself is in the document:\n#{xml}")
+  expect(!xml.include?("_STATISTICS_TAGS"), "mkvmerge's statistics are in the document:\n#{xml}")
+  expect(!xml.include?("NUMBER_OF_BYTES"), "a statistic named by _STATISTICS_TAGS survived:\n#{xml}")
+
+  # But the rest of <Targets> stays, because the option cannot say it. Dropping this
+  # would be deciding that a file's tagging is simpler than it is.
+  expect(xml.include?("<TargetTypeValue>30</TargetTypeValue>"),
+         "a target type the option cannot supply was dropped:\n#{xml}")
+
+  # And the whole thing goes back in: the edit lands, the UID is restored, the target
+  # type survives and the statistics are regenerated. A document that could not go
+  # back would be a screenshot.
+  edited = File.join(tmp_dir, "edited-track-tags.xml")
+  File.write(edited, xml.sub("Only This Track", "Edited In Place"))
+
+  round = File.join(tmp_dir, "Round.mkv")
+  expect(system(mkvmerge, "-q", "-o", round, "--no-track-tags", "--no-global-tags",
+                "--tags", "0:#{edited}", source, out: File::NULL, err: File::NULL),
+         "mkvmerge would not read back the XML this wrote")
+
+  back = `#{File.join(CORPUS_DIR, "..", "..", "src", "mkvextract")} tags #{round} 2>/dev/null`
+  expect(back.include?("Edited In Place"), "the edit did not survive the round trip:\n#{back}")
+  expect(back.include?("TrackUID"), "mkvmerge did not put the UID back:\n#{back}")
+  expect(back.include?("<TargetTypeValue>30</TargetTypeValue>"), "the target type was lost:\n#{back}")
+  expect(back.include?("_STATISTICS_TAGS"), "mkvmerge did not recompute the statistics:\n#{back}")
+
   # Its own file, or one row would overwrite the other in the same directory.
   expect(Dir.glob(File.join(into, "*.xml")).size == 2,
          "expected one file per row, got #{Dir.glob(File.join(into, '*.xml')).inspect}")
@@ -2342,12 +2374,6 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   # written read-only while there was a separate viewing call; that call is gone.
   expect((File.stat(written["path"]).mode & 0o200) != 0,
          "the file to edit is read-only: #{(File.stat(written['path']).mode & 0o777).to_s(8)}")
-
-  # And it parses as the tags XML mkvmerge itself reads, which is what makes it worth
-  # looking at: a document that could not go back in is a screenshot.
-  back = File.join(tmp_dir, "BackIn.mkv")
-  expect(system(mkvmerge, "-q", "-o", back, "--global-tags", written["path"], wav, out: File::NULL, err: File::NULL),
-         "mkvmerge would not read back the XML this wrote")
 
   # A row that is not tags is refused by name rather than by failure.
   stream = state["tracks"].find { |t| t["type"] == "audio" }

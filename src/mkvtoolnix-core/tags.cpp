@@ -60,6 +60,80 @@ keepOnly(libmatroska::KaxTags &tags,
   return kept;
 }
 
+// Takes out what the editor should not be shown, and what it must not have to
+// retype. Both are put back by mkvmerge rather than carried through here, which is
+// what makes this a smaller document rather than a lossy one.
+//
+// Statistics first, because it needs the targets it is about to lose.
+void
+hideWhatMkvmergeSupplies(libmatroska::KaxTags &tags,
+                         std::optional<uint64_t> trackUid) {
+  // BPS, DURATION, NUMBER_OF_FRAMES and the _STATISTICS_ trio: mkvmerge writes
+  // these into everything it produces and recomputes them for the output, so an
+  // edited file that leaves them out loses nothing. Measured: a tags file with none
+  // of them came back out of a mux with all of them.
+  //
+  // Which names count is read from the file's own `_STATISTICS_TAGS` rather than
+  // listed here -- that is what `remove_track_statistics` is for, and it works on
+  // <Simple> elements, so an authored tag sharing a <Tag> with them survives.
+  mtx::tags::remove_track_statistics(&tags, trackUid);
+
+  auto idx = 0u;
+
+  while (idx < tags.ListSize()) {
+    auto tag = dynamic_cast<libmatroska::KaxTag *>(tags[idx]);
+
+    if (!tag) {
+      ++idx;
+      continue;
+    }
+
+    if (auto targets = find_child<libmatroska::KaxTagTargets>(tag); targets) {
+      // The UID goes, because mkvmerge sets it from the option the file is handed
+      // to: `--tags 0:file` attaches the tags to track 0 and writes the UID itself,
+      // and `--global-tags` targets nothing by definition. Measured, with a document
+      // carrying no <Targets> at all.
+      //
+      // Everything *else* in <Targets> stays. A TargetTypeValue, an EditionUID, a
+      // ChapterUID or an AttachmentUID says something the option cannot say, and
+      // dropping one would be this deciding that a file's tagging is simpler than it
+      // is. So the element goes only when the UID was all it held.
+      for (auto at = 0u; at < targets->ListSize();) {
+        if (!dynamic_cast<libmatroska::KaxTagTrackUID *>((*targets)[at])) {
+          ++at;
+          continue;
+        }
+
+        delete (*targets)[at];
+        targets->Remove(at);
+      }
+
+      if (targets->ListSize() == 0)
+        for (auto at = 0u; at < tag->ListSize(); ++at)
+          if ((*tag)[at] == targets) {
+            delete targets;
+            tag->Remove(at);
+            break;
+          }
+    }
+
+    // A <Tag> that held nothing but statistics is now an empty one. Dropped rather
+    // than shown, because an empty Tag is a puzzle rather than a thing to edit.
+    auto simples = 0u;
+    for (auto const &child : *tag)
+      if (dynamic_cast<libmatroska::KaxTagSimple *>(child))
+        ++simples;
+
+    if (simples == 0) {
+      tags.Remove(idx);
+      delete tag;
+      continue;
+    }
+
+    ++idx;
+  }
+}
+
 }
 
 std::optional<Tagged>
@@ -99,6 +173,8 @@ writeTagsXml(QString const &fileName,
     mtx::tags::convert_old(*tags);
 
     auto kept = keepOnly(*tags, trackUid);
+    hideWhatMkvmergeSupplies(*tags, trackUid);
+
     if (kept == 0) {
       error = Q("there are no tags for that row in %1").arg(fileName);
       return {};

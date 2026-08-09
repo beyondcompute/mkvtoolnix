@@ -550,11 +550,18 @@ comes back is handed over as `--global-tags`, or as that track's `tags` property
 Nothing here parses it: mkvmerge reads that XML and complains about it better than a
 second parser would.
 
-The XML is not lovely, and a cleverer flattening would be nicer than editing it
-raw. It is legible enough to be worth having now, and the one thing to know before
-editing a *track's* tags is that most of what you see is not yours: mkvmerge writes
-statistics tags -- BPS, DURATION, NUMBER_OF_FRAMES -- into the same row, and
-recomputes them anyway.
+**What is in that document is only what you would want to change.** The `<TrackUID>`
+is gone, because the option the file is handed back to supplies it; the statistics
+mkvmerge writes and recomputes -- BPS, DURATION, NUMBER_OF_FRAMES, `_STATISTICS_*` --
+are gone too. Neither is carried through: mkvmerge puts both back, so leaving them
+out costs nothing, and a typical track's row goes from forty lines to a dozen.
+
+The rest of `<Targets>` stays. A `TargetTypeValue` says something the option cannot,
+so dropping it would be deciding a file's tagging is simpler than it is.
+
+Still XML, and no flattening. A flat form would be friendlier, and the reason to
+wait is that it cannot be lossless the way this is: a tag value may contain
+newlines, may be binary, and may nest, and a name/value line holds none of those.
 
 Tags compose the way chapters do, which is the part that has to be right. A source's
 tags are copied while its row is ticked and the edited file adds more, so editing one
