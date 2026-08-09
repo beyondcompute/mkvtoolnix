@@ -6,9 +6,9 @@
 ┌ Tracks (7 · 1 chapters · 2 tags) ────────────────────────┐
 │ cp   type     codec         tags def frc lang name       │
 │──────────────────────────────────────────────────────────│
-│⋮ ✓ ▣ video    AVC/H.264/MPE…      D    und               ║
-│⋮ ✓ ▣²  ↳video AVC/H.264/MPE…           und               │
-│⋮ ✓ ♪ audio    AC-3                D     en  Surround     │
+│⋮ ✓ ▣ video    AVC/H.264/MPE…      D    und ┃             ║
+│⋮ ✓ ▣²  ↳video AVC/H.264/MPE…           und ┃             │
+│⋮ ✓ ♪ audio    AC-3                D     en ┃Surround     │
 └───────────────────────────⌄⌄⌄⌄───────────────────────────┘
 ┌ Properties ──────────────────────────────────────────────┐
 │Type       ▣ video                                        │

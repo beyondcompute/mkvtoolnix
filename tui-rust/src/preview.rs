@@ -3327,10 +3327,13 @@ mod tests {
 
     #[test]
     fn the_language_cell_gives_up_its_leading_blank_first() {
-        // The column is four wide at its narrowest, so a two-letter tag sits in
-        // air. A three-letter one no longer fits with both blanks, and the one
-        // it gives up is the leading one -- the trailing blank is what keeps it
-        // off the column beside it.
+        // Four columns of content at its narrowest, so a two-letter tag sits in air.
+        // A three-letter one no longer fits with both blanks, and the one it gives up
+        // is the leading one.
+        //
+        // Five wide in all, because this is the last cell of the editable run and the
+        // seam that separates it from the name takes a column of its own. It used to
+        // take the tag's last column instead, which turned `pt-BR` into `pt-B`.
         let state = sample_state();
         let layout = Layout::default();
         let buffer = render_to_buffer(&state, &layout, 130, 24);
@@ -3341,18 +3344,37 @@ mod tests {
         let start = body.x + crate::layout::starts_of(&shown)[index];
         let width = shown[index].1;
 
-        assert_eq!(width, 4, "the narrowest the column goes");
+        assert_eq!(width, 5, "the narrowest the column goes: four of content and the seam");
+
+        // What the tag itself gets, which is the part the assertions below are about.
+        let content = width - 1;
 
         let cell = |needle: &str| {
             let y = (0..buffer.area.height)
                 .find(|&y| (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>().contains(needle))
                 .unwrap_or_else(|| panic!("a row containing {needle:?}"));
 
-            (0..width).map(|offset| buffer[(start + offset, y)].symbol()).collect::<String>()
+            (0..content).map(|offset| buffer[(start + offset, y)].symbol()).collect::<String>()
         };
 
         assert_eq!(cell("Surround"), " en ", "two letters keep both blanks");
         assert_eq!(cell("↳video"), "und ", "three give up the leading one");
+
+        // And a tag that fills its content keeps every character, with the seam beside
+        // it rather than on top of it.
+        let long: crate::model::State = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                "tracks":[{"id":"t0","type":"subtitles","file":"f0","codec":"SubRip/SRT","language":"pt-BR","name":"Legendas"}]}"#,
+        )
+        .expect("a state");
+
+        let text = render_to_text(&long, &layout, 130, 14);
+        let row = text
+            .lines()
+            .find(|line| line.contains("SubRip") && line.contains('\u{22ee}'))
+            .expect("the track's row");
+
+        assert!(row.contains("pt-BR"), "the seam took a letter of the tag:\n{row}");
     }
 
     #[test]
@@ -3376,12 +3398,12 @@ mod tests {
         let row = |name: &str| text.lines().find(|line| line.contains(name)).unwrap_or_else(|| panic!("a {name} row:\n{text}")).to_owned();
 
         assert!(row("Surround").contains(" ✓ "), "copy is a tick with a blank each side:\n{text}");
-        // The bar takes the cell's last column, so a flag reads " D┃".
         // The bar takes the cell's last column, so two adjacent flag cells read
-        // "┃ F┃" -- on a subtitles row, where forced is one of them. On the audio
-        // row above there is no seam to draw: `def` is the last cell of its group
-        // now, because forced is offered where it means something.
-        assert!(row("Forced").contains("┃ F┃"), "a forced track says so, barred:\n{text}");
+        // "┃ F ┃" -- on a subtitles row, where forced is one of them. On the audio row
+        // above there is no seam to draw: `def` is the last cell of its group, because
+        // forced is offered where it means something.
+        //
+        assert!(row("Forced").contains("\u{2503} F\u{2503}"), "a forced track says so, barred:\n{text}");
 
         // And the bar is a seam between two cells you can act on, so the audio
         // row has none: forced is not offered beside its `def`.

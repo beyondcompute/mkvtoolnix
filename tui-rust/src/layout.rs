@@ -173,9 +173,17 @@ pub struct Columns {
     pub kind: u16,
     pub codec: u16,
     pub language: u16,
-    /// The flag columns. They hold a tick, so each is only as wide as its own
-    /// caption; they get separate fields rather than one shared width because
-    /// "def" and "force" are not the same length.
+    /// The flag columns: a tick with a blank each side, the last of which the bar
+    /// takes.
+    ///
+    /// Three. Four was tried -- an extra content column before the bar, to give the
+    /// lit cursor cell air on the side the eye travels -- and taken back out: the
+    /// captions are three characters over three columns, and a fourth column puts
+    /// "def" adrift from the tick it names rather than giving it room.
+    ///
+    /// Separate fields rather than one shared width because "def" and "force" are not
+    /// the same length. `enabled` is hidden at every width today and is kept in step
+    /// for the day it is not.
     pub default_flag: u16,
     pub forced_flag: u16,
     pub enabled_flag: u16,
@@ -442,7 +450,10 @@ impl Layout {
 
         let mut columns = self.columns.clone();
 
-        columns.language = widest(|track| track.stream().map_or(0, |stream| display_width(stream.language())))
+        // The tag's own room, plus the cell the seam takes. Added before the clamp,
+        // or a five-character tag lands in a five-wide column and the bar eats its
+        // last letter -- which is what `pt-BR` did.
+        columns.language = (widest(|track| track.stream().map_or(0, |stream| display_width(stream.language()))) + BAR)
             .clamp(MINIMUM_LANGUAGE, MAXIMUM_LANGUAGE);
         // Only the rows this table draws. Under the stacked treatment the tags
         // rows are a second table with columns of its own, so sizing this one
@@ -518,7 +529,7 @@ impl Layout {
 
 /// Four, so the everyday three-letter tags have a blank each side: `eng` hard
 /// against the flag before it read as part of them.
-const MINIMUM_LANGUAGE: u16 = 4;
+const MINIMUM_LANGUAGE: u16 = 4 + BAR;
 
 /// The least the tag count is drawn in, so a single digit sits centred in a column
 /// that does not change width from one file to the next.
@@ -527,7 +538,18 @@ const MINIMUM_TAGS: u16 = 3;
 /// still recognisable as a language and does not spend a whole table on one
 /// row's curiosity. The padding is what goes first: a column carrying a long
 /// tag has no room to spare for air.
-const MAXIMUM_LANGUAGE: u16 = 5;
+const MAXIMUM_LANGUAGE: u16 = LONGEST_TAG + BAR;
+
+/// The most of a tag that is ever drawn. `zh-Hans-CN` is legal and elides to `zh-H…`.
+const LONGEST_TAG: u16 = 5;
+
+/// The column a seam takes out of the cell it sits in.
+///
+/// The language column carries one -- it is the last cell of the editable run, and
+/// `name` follows it -- so its width is a content width *plus* this. Without it the
+/// bar took the last character of a tag that filled the column: `pt-BR` read as
+/// `pt-B`.
+const BAR: u16 = 1;
 
 /// The blank column between two cells, which belongs to neither.
 ///
@@ -599,7 +621,10 @@ pub fn barred_after(before: Column, after: Column) -> bool {
     //
     // A pairing between *columns*: whether either is editable on the row being
     // drawn is asked separately, by the renderer, of both of them.
-    matches!((before, after), (Column::Default, Column::Forced) | (Column::Forced, Column::Language))
+    matches!(
+        (before, after),
+        (Column::Default, Column::Forced) | (Column::Forced, Column::Language) | (Column::Language, Column::Name)
+    )
 }
 
 /// Where each shown column starts, relative to the left of the table.
@@ -1268,16 +1293,22 @@ mod tests {
             Layout::default().fitted(&state).columns.language
         };
 
-        // Four is the floor, so the everyday tags get a blank each side.
-        assert_eq!(of("en"), 4);
-        assert_eq!(of("und"), 4);
+        // Widths here are the tag's room *plus* the cell the seam takes: this is the
+        // last column of the editable run, so it carries the bar that separates it
+        // from the name.
+        //
+        // Four of content is the floor, so the everyday tags get a blank each side.
+        assert_eq!(of("en"), 4 + 1);
+        assert_eq!(of("und"), 4 + 1);
 
-        // And five the ceiling. `en-NZ` fits exactly, which is where the padding
-        // goes: a column carrying a long tag has no air to spare.
-        assert_eq!(of("en-NZ"), 5);
+        // And five the ceiling. `en-NZ` fits exactly, which is where the padding goes:
+        // a column carrying a long tag has no air to spare. The bar still has its own
+        // cell, or it would take the `Z` -- which is what it did before the column
+        // learned to grow for it.
+        assert_eq!(of("en-NZ"), 5 + 1);
 
-        // Past that the value elides rather than the column growing.
-        assert_eq!(of("zh-Hans-CN"), 5);
+        // Past that the value elides rather than the column growing further.
+        assert_eq!(of("zh-Hans-CN"), 5 + 1);
     }
 
     #[test]

@@ -44,9 +44,26 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
 
         let kind = track.kind_cell();
 
+        // Whether this column gives its last cell to the seam, on this row. Asked
+        // *before* the value is fitted, which is the fix for a whole class: the cell
+        // used to be built to the full width and the bar then replaced its last
+        // character, which is harmless for a flag -- one glyph in three columns -- and
+        // silently wrong for anything that fills its cell. It turned `pt-BR` into
+        // `pt-B┃`, a tag that reads as complete and is not.
+        let barred_at = |position: usize, column: Column| {
+            column.is_editable_for(track)
+                && shown.get(position + 1).is_some_and(|(next, _)| {
+                    crate::layout::barred_after(column, *next) && next.is_editable_for(track)
+                })
+        };
+
         let cells: Vec<String> = shown
             .iter()
-            .map(|(column, width)| {
+            .enumerate()
+            .map(|(position, (column, width))| {
+                // What the value gets: the column, less the seam if this row draws one.
+                let barred = barred_at(position, *column);
+                let width = &width.saturating_sub(u16::from(barred));
                 let value = match column {
                     // Marks a row that can be reordered. Chapters and attachments
                     // have no place in the track order, so theirs stays blank --
@@ -118,10 +135,16 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     Column::Size => track.human_size(),
                     Column::Name => track.name_display(),
                 };
-                if column.is_centred() {
-                    centred(&value, *width as usize)
-                } else {
-                    fit(&value, *width as usize)
+                match (column.is_centred(), barred) {
+                    // A tick beside a seam sits against it rather than away from it.
+                    // Centring the glyph in what the bar leaves puts the odd column on
+                    // the right, so `F` ended up at the left edge of its cell and the
+                    // caption above it named the column beside it. Pushed right, the
+                    // tick is where it was before the seam existed -- under the middle
+                    // of "frc" -- and the bar is what took the blank.
+                    (true, true) => format!("{:>1$}", value, *width as usize),
+                    (true, false) => centred(&value, *width as usize),
+                    (false, _) => fit(&value, *width as usize),
                 }
             })
             .collect();
@@ -302,9 +325,10 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                 }
             }
 
-            // The bar sits in the cell's own last column, on the cell's own
-            // grey. It takes the padding column the value never occupies, so
-            // the run costs no more than it did unruled.
+            // The bar sits in the cell's own last column, on the cell's own grey. The
+            // value is fitted to what is left, so a column that carries a seam has one
+            // fewer column for its content -- which is why `language` is a content
+            // width plus a cell for the bar rather than the content width alone.
             //
             // Only where the lane is, on both sides. The bar is the seam between
             // two cells you can act on -- so an audio row's `def` carries none
@@ -312,14 +336,11 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
             // chapters row, which has no flags at all. Drawing it as the left
             // cell's own right edge was tried and reverted: a mark against a cell
             // nobody can stop on is a mark saying nothing.
-            let barred = column.is_editable_for(track)
-                && shown.get(position + 1).is_some_and(|(next, _)| {
-                    crate::layout::barred_after(*column, *next) && next.is_editable_for(track)
-                });
+            let barred = barred_at(position, *column);
 
             if barred {
-                let kept: String = cell.chars().take(cell.chars().count().saturating_sub(1)).collect();
-                spans.push(Span::styled(kept, cell_style));
+                // The cell was already built one narrower, so nothing is cut here.
+                spans.push(Span::styled(cell.clone(), cell_style));
 
                 // White in every state, including under the cursor -- which
                 // means dropping the cursor's reverse for this one column.
