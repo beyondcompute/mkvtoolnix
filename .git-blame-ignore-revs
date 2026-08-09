@@ -1,0 +1,15 @@
+# Commits that changed formatting and nothing else.
+#
+# `git blame` skips these, so a line is attributed to whoever last changed what
+# it says rather than to whoever last reflowed it. Tell your checkout where this
+# file is -- it is not automatic:
+#
+#     git config blame.ignoreRevsFile .git-blame-ignore-revs
+#
+# GitHub reads it without being asked. Add any future sweeping reformat here in
+# the same commit that does it, and keep each one formatting-only: a commit
+# listed here is a commit nobody will ever be blamed for, so anything real
+# hidden in it becomes very hard to find.
+
+# tui: rustfmt, and a file saying it is part of the build
+ad15045d245cee6750ce09d7a0010c601171ee71
