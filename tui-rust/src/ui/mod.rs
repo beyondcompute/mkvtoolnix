@@ -266,6 +266,29 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
 /// Takes a `Line` rather than a string so a title can be part plain and part
 /// subdued -- the tracks pane's tags count is the case -- without every caller
 /// having to assemble a block for itself.
+/// How a pane's border is drawn.
+///
+/// Its own function because the border is not only drawn by the block: the
+/// overflow marks are characters *in* the border line, and they had a style of
+/// their own that was nearly this one -- the accent without the weight when
+/// focused, `dim` rather than `border_idle` when not. Nearly is what shows: an
+/// arrowhead a shade off the line it sits in reads as something on top of the
+/// border rather than as part of it, which is the opposite of what it is.
+pub fn border_style(theme: &Theme, focused: bool) -> Style {
+    if focused {
+        // Coloured and bold. The hue separates at a glance; the weight is what
+        // carries when two panes are side by side and the eye is comparing lines
+        // rather than looking for one.
+        Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
+    } else {
+        // Its own colour rather than `secondary`, which is for text. A border is
+        // furniture: it has to be findable, not read, so it can sit far closer to
+        // the page than anything carrying words -- and the quieter it is, the more
+        // the focused pane stands out without being made louder.
+        Style::default().fg(theme.border_idle)
+    }
+}
+
 pub fn titled_block(layout: &Layout, theme: &Theme, title: impl Into<Line<'static>>, focused: bool) -> Block<'static> {
     let mut spans = vec![Span::raw(" ")];
     spans.extend(title.into().spans);
@@ -286,16 +309,7 @@ pub fn titled_block(layout: &Layout, theme: &Theme, title: impl Into<Line<'stati
                 // glance, and the weight is what carries when the two panes are
                 // side by side and the eye is comparing lines rather than
                 // looking for one.
-                .border_style(if focused {
-                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
-                } else {
-                    // Its own colour rather than `secondary`, which is for text.
-                    // A border is furniture: it has to be findable, not read, so
-                    // it can sit far closer to the page than anything carrying
-                    // words -- and the quieter it is, the more the focused pane
-                    // stands out without being made louder.
-                    Style::default().fg(theme.border_idle)
-                })
+                .border_style(border_style(theme, focused))
                 // Patched, not set: the line's own style is the default each
                 // span falls back to, so a span that named a colour keeps it and
                 // one that did not becomes bold with the rest.
@@ -789,7 +803,8 @@ pub fn overflow_marks(
     // follows focus (see `titled_block`); the rule under the captions does not,
     // and a mark on it that lit up with focus would be the one thing on that
     // line that did.
-    let on_border = if focused { Style::default().fg(theme.accent) } else { theme.dim() };
+    // The border's own style, not one that resembles it: see `border_style`.
+    let on_border = border_style(theme, focused);
 
     let mut edges: Vec<(u16, &str, Style)> = Vec::new();
     if offset > 0 {

@@ -2787,11 +2787,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_captions_you_can_edit_are_bold() {
-        // The captions are the one place every column is visible at once, so the
-        // weight says which of them are things you can change rather than things
-        // the file states. A golden frame cannot see this: TestBackend records
-        // symbols and throws the styling away.
+    fn every_caption_is_the_same_weight() {
+        // The editable captions were bold once, to say which columns you can change.
+        // The row already says it twice -- the seam runs between those cells and the
+        // cursor stops on them -- and a header in two weights read as two headers.
+        //
+        // A golden frame cannot see this either way: TestBackend records symbols and
+        // throws the styling away, which is why the weight needs a test of its own.
         let state = sample_state();
         let layout = Layout::default();
         let buffer = render_to_buffer(&state, &layout, 130, 24);
@@ -2820,15 +2822,11 @@ mod tests {
             buffer[(at as u16, y)].style().add_modifier.contains(ratatui::style::Modifier::BOLD)
         };
 
-        assert!(weight_of("cp"), "copy is editable and bold");
-        // Sabotaged by giving every caption the same weight: exactly this test
-        // fails, and the golden frames do not notice.
-        assert!(weight_of("def"), "def is editable and bold");
-        assert!(weight_of("lang"), "lang is editable and bold");
-        assert!(!weight_of("type"), "type is read-only and not bold");
-        assert!(!weight_of("codec"), "codec is read-only and not bold");
-        assert!(!weight_of("detail"), "detail is read-only and not bold");
-        assert!(!weight_of("size"), "size is read-only and not bold");
+        // Sabotaged by making the editable ones bold again: exactly this test fails,
+        // and the golden frames do not notice.
+        for caption in ["cp", "type", "codec", "detail", "size", "tag", "def", "frc", "lang", "name"] {
+            assert!(!weight_of(caption), "{caption} is a caption, and no caption is bold");
+        }
     }
 
     #[test]

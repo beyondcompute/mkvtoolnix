@@ -293,7 +293,11 @@ impl Column {
             Self::Forced => ("frc", "f"),
             Self::Enabled => ("enabled", "en"),
             Self::Detail => ("detail", "det"),
-            Self::Tags => ("tags", "tag"),
+            // "tag", not "tags". Three characters over three columns, so the
+            // caption is the width of the thing it names -- and with the spacer on
+            // its left gone, a fourth character had nowhere to go but over the last
+            // column of a size.
+            Self::Tags => ("tag", "tag"),
             Self::Size => ("size", "sz"),
             Self::Name => ("name", "nm"),
         }
@@ -312,9 +316,7 @@ impl Column {
     /// nothing to gain and its caption would sit over the column before it.
     pub fn caption_lean(self) -> i32 {
         match self {
-            // The tag count, whose caption is twice the width of its column.
-            //
-            // And the first of the flags: its caption is three cells over a
+            // The first of the flags: its caption is three cells over a
             // one-cell tick, and leaning by one puts the tick under the middle of
             // the word -- measured at caption 55, tick 56. "def" then reads as far
             // from its tick as "frc" does from its own, and the pair only looks
@@ -327,7 +329,17 @@ impl Column {
             // `tags` now sits before it with a caption wider than its column, so
             // there is no slack to lean into and the value makes no difference here.
             // Which is why the alignment is a test rather than a number set by eye.
-            Self::Tags | Self::Default => 1,
+            //
+            // The tag count bites one column left of its own -- a size's last, and
+            // sizes are shorter than their column far more often than not. It reads
+            // better against the gap that follows it than against the size before it.
+            //
+            // Which is why `def` no longer leans. The two cannot both bite the same
+            // column: with the count leaning, `def` was clamped to one left of its
+            // own and the tick came out two cells from the middle of the word. At
+            // lean 0 `def` sits exactly on its three columns and the tick is under
+            // the middle letter, which is what the lean was for in the first place.
+            Self::Tags => 1,
             _ => 0,
         }
     }
@@ -358,7 +370,7 @@ impl Column {
     /// but can be three digits wide in a three-cell column -- and a gap dropped in
     /// front of *that* runs it into the column before.
     pub fn carries_its_own_margins(self) -> bool {
-        matches!(self, Self::Copy | Self::Default | Self::Forced | Self::Enabled)
+        matches!(self, Self::Copy | Self::Default | Self::Forced | Self::Enabled | Self::Tags)
     }
 
     pub fn is_editable(self) -> bool {

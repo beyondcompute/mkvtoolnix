@@ -445,15 +445,12 @@ pub(super) fn captions(shown: &[(Column, u16)], view: &View) -> Line<'static> {
             }
         }
 
-        // Bold only over a column the cursor can stop on. The captions are the
-        // one place the whole set of columns is visible at once, so the weight
-        // is doing what it does nowhere else: saying which of them are things
-        // you can change rather than things the file says.
-        let style = if shown[index].0.is_editable() {
-            view.theme.heading()
-        } else {
-            view.theme.heading().remove_modifier(Modifier::BOLD)
-        };
+        // One weight for every caption. The editable ones used to be bold, to say
+        // which columns you can change -- but the row already says it: those cells
+        // have the seam between them and the cursor stops on them. Weight on top of
+        // that was a third telling of the same fact, and it made the header read as
+        // two headers.
+        let style = view.theme.heading().remove_modifier(Modifier::BOLD);
 
         at = position + caption.chars().count();
 
@@ -489,10 +486,10 @@ pub(super) fn caption_row(shown: &[(Column, u16)]) -> Vec<(usize, usize, String)
             Err(blocked) => {
                 // Whoever is in our way gives up characters first, and of those
                 // the one least entitled to the room: the caption hanging
-                // furthest past its own cell. "force" is five characters over a
-                // three-column toggle and "lang" is four over three, so force
-                // pays -- which is also the answer that keeps the most words,
-                // since it frees room for everything between it and here.
+                // furthest past its own cell -- a caption that was already borrowing
+                // room is the one with room to give back, and shortening it frees
+                // room for everything between it and here, so one pass often
+                // settles several captions.
                 let earlier = (0..blocked)
                     .filter(|&index| !short[index] && !text(index, &short).is_empty())
                     .max_by_key(|&index| {
