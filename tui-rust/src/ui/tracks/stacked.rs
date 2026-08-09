@@ -35,7 +35,22 @@ const KIND_WIDTH: usize = 7;
 /// One number, because the captions and the rows under them both subtract it to
 /// find what is left for the values -- and while they each had their own, both
 /// were two too large and every row stopped two columns short of its pane.
-const FIXED: usize = 12;
+/// Everything before the values that is not the kind or the track: the blank
+/// before the tick, the tick cell, the run up to the glyph, the glyph, the file
+/// mark and the count.
+///
+/// Derived from where the glyph actually sits rather than written down. It was
+/// `12`, which is right only while the table above spends six columns on its grip
+/// and copy cells -- it spends four, so every tags row and every caption row came
+/// out two cells short of the pane. Visible as a cursor band that stopped before
+/// the border while a track's band reached it.
+///
+/// Nothing said so: the goldens compare text, and a band is a background.
+fn fixed(view: &View, width: u16) -> usize {
+    // The tick cell is three, the glyph one, the file mark one, the count four,
+    // and one is given back by the blank before the tick being `tick_at - 1`.
+    glyph_at(view, width) + 6
+}
 
 /// Where the keep-or-drop-all tick sits, when the table above has no copy
 /// column to line up with.
@@ -210,7 +225,7 @@ fn tags_captions(width: u16, tags: &[&Track], view: &View) -> String {
     // rather than counted, for the same reason the row asks: a gap taken out of the
     // table above moved every column of this one and nothing here noticed.
     let about = fit("for track", ABOUT_WIDTH);
-    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + FIXED);
+    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + fixed(view, width));
 
     // The glyph's own column stays blank here: `⌗` is what a row carries there and
     // a caption over it would be labelling a symbol. The type word starts one to
@@ -265,7 +280,7 @@ pub(super) fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor
         style = style.add_modifier(Modifier::DIM);
     }
 
-    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + FIXED);
+    let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + fixed(view, width));
 
     // Under its own track, the track's name is on the line above; in a section
     // of its own it is the only thing telling two rows apart. Same columns

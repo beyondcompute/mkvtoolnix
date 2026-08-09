@@ -331,6 +331,25 @@ impl Column {
     /// has something to light up, and a mark pushed to one edge of that
     /// highlight looks like it belongs to the column next door.
     pub fn is_centred(self) -> bool {
+        // The ticks, and the tag count. A count is one to three digits in a
+        // three-cell column, so left-aligned it sat against the detail beside it and
+        // read as part of it. `centred` puts an odd leftover on the right, so a single
+        // digit is exactly centred and two lean left -- which is what the eye wants
+        // when the column is this narrow.
+        //
+        // The tags *section* right-aligns its own count instead: there it is up to six
+        // digits under a "qty" caption, and lining the units up is worth more than
+        // sitting in the middle.
+        matches!(self, Self::Copy | Self::Default | Self::Forced | Self::Enabled | Self::Tags)
+    }
+
+    /// Whether this column's value cannot fill its cell, so the cell has blank at
+    /// both ends whatever is in it.
+    ///
+    /// The ticks: one character in three cells. Not the tag count, which is centred
+    /// but can be three digits wide in a three-cell column -- and a gap dropped in
+    /// front of *that* runs it into the column before.
+    pub fn carries_its_own_margins(self) -> bool {
         matches!(self, Self::Copy | Self::Default | Self::Forced | Self::Enabled)
     }
 
@@ -442,7 +461,29 @@ impl Layout {
             .max()
             .unwrap_or(0)
             .clamp(3, self.columns.kind);
-        columns.tags = widest(|track| track.entries().map_or(0, |entries| entries.to_string().len())).clamp(1, self.columns.tags);
+        // Only what this column can draw: the count of a *track's* tags row. It was
+        // measured over every row's `entries`, which counts a chapters row's too --
+        // so a file with chapters and no tags sized this column for a number it never
+        // shows.
+        //
+        // Three at the least, so a single digit sits centred in a stable column
+        // instead of the width shifting between files. Nothing at all when no track
+        // carries tags: a column of blanks with a caption over it is four cells
+        // saying there is nothing to say, and zero hides it the way the grip's zero
+        // does.
+        let counted = state
+            .tracks
+            .iter()
+            .filter(|track| track.is_tags_row())
+            .filter_map(|track| track.entries())
+            .map(|entries| entries.to_string().len().min(u16::MAX as usize) as u16)
+            .max()
+            .unwrap_or(0);
+
+        columns.tags = match counted {
+            0 => 0,
+            counted => counted.max(MINIMUM_TAGS).min(self.columns.tags),
+        };
 
         // And the detail column, which is the widest of the narrow ones and so
         // the one with the most to give back. A file of stereo audio needs
@@ -478,6 +519,10 @@ impl Layout {
 /// Four, so the everyday three-letter tags have a blank each side: `eng` hard
 /// against the flag before it read as part of them.
 const MINIMUM_LANGUAGE: u16 = 4;
+
+/// The least the tag count is drawn in, so a single digit sits centred in a column
+/// that does not change width from one file to the next.
+const MINIMUM_TAGS: u16 = 3;
 /// And five at most. `en-NZ` fits; `zh-Hans-CN` elides to `zh-H…`, which is
 /// still recognisable as a language and does not spend a whole table on one
 /// row's curiosity. The padding is what goes first: a column carrying a long
@@ -519,7 +564,27 @@ pub fn gap_between(before: Column, after: Column) -> u16 {
         return 0;
     }
 
-    if after.is_centred() && !before.is_editable() {
+    // A gap before the first flag, whatever precedes it. This is the boundary the
+    // column order is built around -- what the stream *is* on the left, what has
+    // been *decided* about it on the right -- and it earns a column.
+    //
+    // It also makes the flag captions stable. Captions are centred over runs of
+    // columns with no gap between them, so without this the flags shared a run with
+    // whatever sat to their left, and "def" moved off its own tick whenever that
+    // neighbour changed width. It moved three times in one afternoon: once when the
+    // description columns came forward, once when tags and size swapped, and once
+    // when the tag count widened to three.
+    if matches!(after, Column::Default) {
+        return 1;
+    }
+
+    // A cell that carries its own margins needs no gap in front of it. Asked of
+    // that rather than of `is_centred`, which is about where the *value* sits: the
+    // two were one predicate, and centring the tag count then closed the gap before
+    // it -- shifting every column after it one place and taking the flag captions off
+    // their ticks. A tick is one character in three cells and so has margins built
+    // in; a three-digit count in three cells has none.
+    if after.carries_its_own_margins() && !before.is_editable() {
         0
     } else {
         1
@@ -899,6 +964,19 @@ mod tests {
 
             assert!(row.contains(expected), "a count of {count} should read {expected:?}:\n{row}");
             assert!(!row.contains('\u{2026}'), "a count of {count} was elided:\n{row}");
+
+            // Centred in its three cells, with an odd leftover on the right: a single
+            // digit sits in the middle and two lean left. Left-aligned it sat against
+            // the detail column and read as part of it.
+            if expected.chars().count() < 3 {
+                let padded = format!(" {expected} ");
+                let leaning = format!(" {expected}");
+
+                assert!(
+                    row.contains(&padded) || row.contains(&leaning),
+                    "a count of {count} is not centred in its column:\n{row}"
+                );
+            }
         }
     }
 

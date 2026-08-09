@@ -2444,7 +2444,6 @@ impl App {
             | Action::ToggleAllTags
             | Action::Undo
             | Action::Redo
-            | Action::Edit
             | Action::EditDestination
             | Action::EditRow
             | Action::EditColumn

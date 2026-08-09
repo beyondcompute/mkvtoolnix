@@ -1437,6 +1437,61 @@ mod tests {
     }
 
     #[test]
+    fn the_cursor_band_reaches_the_edge_of_its_pane_on_every_kind_of_row() {
+        // The band says "this is the row you are on", and one that stops short says it
+        // about part of a row. A tags row's band was two cells shy of the border while
+        // a track's reached it, because the tags line's fixed width was written down
+        // as 12 -- right only while the table above spends six columns on its grip and
+        // copy cells, and it spends four.
+        //
+        // Not catchable by a golden, and that is the point of putting it here:
+        // `render_to_text` throws styling away, so a band is invisible to every
+        // recorded frame. Two colour regressions reached commits the same way.
+        use crate::layout::TagsTreatment;
+
+        let state = sample_state();
+        let layout = Layout { tags: TagsTreatment::Stacked, ..Layout::default() };
+        let rows = crate::app::rows_of(&state, TagsTreatment::Stacked);
+
+        let kinds = [
+            ("a track", rows.iter().position(|row| matches!(row, crate::app::Row::Stream(_)))),
+            ("a tags row", rows.iter().position(|row| matches!(row, crate::app::Row::Tags(_)))),
+        ];
+
+        // Tall enough that the tags section is on screen at every width: at
+        // twenty-two rows the tags rows are below the fold on a narrow terminal, and
+        // a band nobody can see is not the thing being claimed about.
+        for width in [80u16, 100, 120] {
+            let mut widths = Vec::new();
+
+            for (what, at) in kinds {
+                let at = at.unwrap_or_else(|| panic!("the sample should have {what}"));
+                let buffer = render_scrolled(&state, &layout, width, 34, at, 0);
+
+                // The band is the one long unbroken run of coloured background.
+                let band = (0..buffer.area.height)
+                    .filter_map(|y| {
+                        let lit: Vec<u16> = (0..buffer.area.width)
+                            .filter(|x| !matches!(buffer[(*x, y)].style().bg, Some(ratatui::style::Color::Reset) | None))
+                            .collect();
+
+                        let unbroken = lit.len() >= 40 && ((lit[lit.len() - 1] - lit[0]) as usize + 1 == lit.len());
+                        unbroken.then_some(lit.len())
+                    })
+                    .max()
+                    .unwrap_or_else(|| panic!("no cursor band on {what} at {width} columns"));
+
+                widths.push((what, band));
+            }
+
+            let (_, track) = widths[0];
+            let (what, tags) = widths[1];
+
+            assert_eq!(tags, track, "{what}'s band is {tags} cells where a track's is {track}, at {width} columns");
+        }
+    }
+
+    #[test]
     fn a_thumb_is_one_run_of_cells_and_never_touches_a_border() {
         // Written to answer a ghost: a stray thumb cell was seen sitting on the
         // bottom border of the tracks pane after scrolling, and the first
@@ -3172,7 +3227,13 @@ mod tests {
         }
 
         let shown = line(&app);
-        assert!(shown.contains("long name"), "the window follows the caret: {shown}");
+
+        // The tail, not a fixed number of characters of it: how much fits depends on
+        // what the name column was left, and this is a claim about the window
+        // following the caret rather than about the width. It said "long name" and
+        // broke when a gap was added before the flags, which is the assertion being
+        // about the wrong thing.
+        assert!(shown.contains("name"), "the window follows the caret: {shown}");
         assert!(!shown.contains("Surround"), "and the start has scrolled off: {shown}");
 
         // Back to the beginning and the window follows there too.
