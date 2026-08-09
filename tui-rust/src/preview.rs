@@ -2252,6 +2252,301 @@ mod tests {
         );
     }
 
+    /// The bitrate ladder's rungs stand in the same columns whichever is marked.
+    ///
+    /// The marker takes a cell either side of the rung it is on, replacing the
+    /// padding an unmarked rung carries rather than adding to it. Widening the
+    /// marked rung instead would shuffle its neighbours sideways on every
+    /// keypress -- the frame-breathing defect one scale down, and the easiest way
+    /// for a control built to answer "the keys feel wrong" to feel wrong itself.
+    ///
+    /// Measured in cells. The chevrons are three bytes each, so byte offsets say
+    /// the columns move when they do not, which is what the first run of this
+    /// reported.
+    #[test]
+    fn the_bitrate_ladder_holds_its_columns() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let layout = Layout::default();
+        let state = sample_state();
+
+        let mut seen: std::collections::BTreeSet<Vec<usize>> = Default::default();
+
+        for rung in 0..3 {
+            let mut app = encoding_app();
+
+            // Down to the bottom of the ladder, then back up it. No journey to
+            // the rate: it belongs to whichever codec is chosen.
+            for _ in 0..6 {
+                app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+            }
+            for _ in 0..rung {
+                app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+            }
+
+            let text = render_mode_to_text(&state, &layout, 100, 24, app.mode());
+            let line = text
+                .lines()
+                .find(|line| line.contains('\u{2039}'))
+                .expect("the ladder is on screen");
+
+            let cells: Vec<char> = line.chars().collect();
+            let columns: Vec<usize> = ["192", "288", "384"]
+                .iter()
+                .map(|rung| {
+                    let want: Vec<char> = rung.chars().collect();
+                    (0..cells.len())
+                        .find(|at| cells[*at..].starts_with(&want[..]))
+                        .unwrap_or_else(|| panic!("{rung} is on the ladder: {line}"))
+                })
+                .collect();
+
+            seen.insert(columns);
+        }
+
+        assert_eq!(
+            seen.len(),
+            1,
+            "the rungs moved as the marker travelled along them: {seen:?}"
+        );
+    }
+
+    /// A box with realistic encoders, opened on the sample's audio track.
+    fn encoding_app() -> crate::app::App {
+        fn encoder(
+            name: &str,
+            description: &str,
+            lossless: bool,
+            common: bool,
+        ) -> crate::app::Encoder {
+            crate::app::Encoder {
+                name: Some(name.to_owned()),
+                description: description.to_owned(),
+                common,
+                lossless,
+            }
+        }
+
+        let state = sample_state();
+        let mut app = crate::app::App::new(state.clone());
+        app.learn_encoders(crate::app::Encoders::Ready(vec![
+            encoder("libopus", "libopus Opus (codec opus)", false, true),
+            encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
+            encoder("aac", "AAC (Advanced Audio Coding)", false, true),
+        ]));
+
+        let rows = app.rows().len();
+        let at = app
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|at| app.state.track(at))
+                    .is_some_and(|track| track.kind == "audio")
+            })
+            .expect("an audio track in the sample");
+
+        app.tracks.move_to(at, rows, rows);
+        app.act(crate::app::Action::Encode);
+        app.open_encode(crate::app::Source {
+            channels: Some(6),
+            bitrate_bps: Some(448_000),
+        });
+        app
+    }
+
+    /// The footer names a key only where pressing it would do something.
+    ///
+    /// `a` is the case that survives: it widens the encoder list, and a sidecar
+    /// that reported nothing beyond its shortlist has nothing for it to do. The
+    /// hint bar keeps the same rule for the panes.
+    #[test]
+    fn the_box_names_a_key_only_where_it_works() {
+        let layout = Layout::default();
+        let state = sample_state();
+
+        let footer = |app: &crate::app::App| -> String {
+            render_mode_to_text(&state, &layout, 100, 24, app.mode())
+                .lines()
+                .find(|line| line.contains("arrows choose"))
+                .expect("a keys row")
+                .to_owned()
+        };
+
+        // The fixture's encoders are all on the shortlist, so there is nothing
+        // to widen to.
+        let shortlist_only = encoding_app();
+        assert!(
+            !footer(&shortlist_only).contains("all codecs"),
+            "the widening key is named with nothing behind it: {}",
+            footer(&shortlist_only)
+        );
+
+        // And the way out is named wherever you are.
+        assert!(
+            footer(&shortlist_only).contains("esc cancel"),
+            "no way out named: {}",
+            footer(&shortlist_only)
+        );
+    }
+
+    /// The re-encode box is the same size whatever it is showing.
+    ///
+    /// Its width is worked out from what is in it, which is what stops the
+    /// descriptions being cut. The trap is that almost everything in it changes
+    /// as it is used: walking onto a lossy codec gives the bitrate a value and
+    /// the keys row two more entries, `a` widens the list, and stepping the rate
+    /// changes the note beside it. Sized from any of those, the frame breathes
+    /// under the arrows -- measured, it went between 49 and 68 columns and slid
+    /// nine places left and right while nothing but the cursor moved.
+    ///
+    /// So the measurement is taken against the widest the box could ever be, and
+    /// this walks every state to say so. It is the same rule the box already
+    /// keeps for its bitrate field, which is drawn even when it does nothing
+    /// because "a field that appears and disappears as the list is walked is one
+    /// that moves under the hand".
+    #[test]
+    fn the_re_encode_box_never_changes_size_under_the_cursor() {
+        fn encoder(
+            name: &str,
+            description: &str,
+            lossless: bool,
+            common: bool,
+        ) -> crate::app::Encoder {
+            crate::app::Encoder {
+                name: Some(name.to_owned()),
+                description: description.to_owned(),
+                common,
+                lossless,
+            }
+        }
+
+        // Two fixtures, because the width is the largest of several things and a
+        // single fixture only ever exercises whichever one wins. With real ffmpeg
+        // strings the descriptions are widest; with short ones the bitrate row is,
+        // and sizing from the *current* rate rather than the widest rung was
+        // invisible until this second list existed.
+        //
+        // The recorded golden's encoders are "Opus" and "FLAC", which fit
+        // anything -- a test built on those would measure nothing at all.
+        let long = crate::app::Encoders::Ready(vec![
+            encoder("libopus", "libopus Opus (codec opus)", false, true),
+            encoder("flac", "FLAC (Free Lossless Audio Codec)", true, true),
+            encoder("aac_at", "aac (AudioToolbox) (codec aac)", false, true),
+            encoder(
+                "libmp3lame",
+                "libmp3lame MP3 (MPEG audio layer 3)",
+                false,
+                true,
+            ),
+            // The hidden one is the *longest*, deliberately. With a short
+            // encoder behind the shortlist, widening the list cannot change the
+            // widest row, and a box sized from the shortlist would hold still
+            // here for the wrong reason.
+            encoder(
+                "libtwolame",
+                "libtwolame MP2 (MPEG audio layer 2, as the TwoLAME encoder writes it)",
+                false,
+                false,
+            ),
+        ]);
+
+        let short = crate::app::Encoders::Ready(vec![
+            encoder("opus", "Opus", false, true),
+            encoder("flac", "FLAC", true, true),
+            encoder("aac", "AAC", false, true),
+            encoder("mp3", "MP3", false, false),
+        ]);
+
+        for encoders in [long, short] {
+            check_the_box_holds_still(encoders);
+        }
+    }
+
+    fn check_the_box_holds_still(encoders: crate::app::Encoders) {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let opened = || {
+            let state = sample_state();
+            let mut app = crate::app::App::new(state.clone());
+            app.learn_encoders(encoders.clone());
+
+            let rows = app.rows().len();
+            let at = app
+                .rows()
+                .iter()
+                .position(|row| {
+                    row.track()
+                        .and_then(|at| app.state.track(at))
+                        .is_some_and(|track| track.kind == "audio")
+                })
+                .expect("an audio track in the sample");
+
+            app.tracks.move_to(at, rows, rows);
+            app.act(crate::app::Action::Encode);
+            app.open_encode(crate::app::Source {
+                channels: Some(6),
+                bitrate_bps: Some(448_000),
+            });
+            app
+        };
+
+        let state = sample_state();
+        let layout = Layout::default();
+        let mut frames: std::collections::BTreeSet<(usize, usize)> = Default::default();
+
+        for all in [false, true] {
+            for step in 0..6 {
+                let mut app = opened();
+                if all {
+                    app.widen_encode();
+                }
+                for _ in 0..step {
+                    app.step_encode(true);
+                }
+
+                // Both fields, and several rungs of the rate in the second.
+                for tab in 0..4 {
+                    if tab > 0 {
+                        app.key_in_encode(KeyCode::Tab, KeyModifiers::NONE);
+                    }
+                    if tab > 1 {
+                        app.step_encode(true);
+                    }
+
+                    let text = render_mode_to_text(&state, &layout, 100, 24, app.mode());
+                    let line = text
+                        .lines()
+                        .find(|line| line.contains("re-encode"))
+                        .expect("the box is on screen");
+
+                    // Its own corners, not the pane's behind it: the title names
+                    // where to start looking.
+                    let cells: Vec<char> = line.chars().collect();
+                    let title = line
+                        .find("re-encode")
+                        .map(|byte| line[..byte].chars().count())
+                        .expect("a title");
+                    let left = (0..title)
+                        .rev()
+                        .find(|at| cells[*at] == '┌')
+                        .expect("a left corner");
+                    let right = (left..cells.len())
+                        .find(|at| cells[*at] == '┐')
+                        .expect("a right corner");
+
+                    frames.insert((left, right - left + 1));
+                }
+            }
+        }
+
+        assert_eq!(
+            frames.len(),
+            1,
+            "the box changed size or moved as it was used: {frames:?}"
+        );
+    }
+
     /// A pane's side frame is one colour from top to bottom, whatever is cut
     /// into it.
     ///

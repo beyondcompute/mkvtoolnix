@@ -795,6 +795,45 @@ pub fn scrollbar(
     rows: usize,
     total: usize,
 ) -> Option<Bar> {
+    let area = scroll_track(
+        frame,
+        layout,
+        theme,
+        area,
+        header_height,
+        offset,
+        rows,
+        total,
+    )?;
+
+    Some(Bar {
+        pane,
+        area,
+        rows,
+        total,
+        offset,
+    })
+}
+
+/// The bar itself, drawn, without the handle a pointer would drag.
+///
+/// Split out for the re-encode box, which has a list that can overflow and no
+/// pane behind it. Naming one anyway -- `Pane::Tracks`, say -- would put a
+/// draggable handle in the mouse layer for a surface the pointer must not reach,
+/// and the value would be a lie told only to satisfy a parameter.
+///
+/// Returns where it drew, which is what a pane needs to answer a drag with.
+#[allow(clippy::too_many_arguments)]
+pub fn scroll_track(
+    frame: &mut Frame,
+    layout: &Layout,
+    theme: &Theme,
+    area: Rect,
+    header_height: u16,
+    offset: usize,
+    rows: usize,
+    total: usize,
+) -> Option<Rect> {
     // Nothing drawn, nothing to drag. A pane whose list fits has no bar, and a
     // borderless one has nowhere to put it.
     // A pane with no width has no border to draw one in, and the arithmetic
@@ -848,17 +887,11 @@ pub fn scrollbar(
         frame.buffer_mut().set_string(x, y, "\u{2551}", thumb_style);
     }
 
-    Some(Bar {
-        pane,
-        area: Rect {
-            x,
-            y: first,
-            width: 1,
-            height: rows as u16,
-        },
-        rows,
-        total,
-        offset,
+    Some(Rect {
+        x,
+        y: first,
+        width: 1,
+        height: rows as u16,
     })
 }
 

@@ -1,10 +1,10 @@
-┌ Files (3) ──────────┌  re-encode en · AC-3  ─────────────────────┐container ───── size ┐
-│▸ Show.S01E01.part1.m│ codec  › copy — no re-encoding             │Matroska     2.31 GB │
-│   + Show.S01E01.part│          copy the stream                   │Matroska     1.80 GB │
-│  commentary.eng.ac3 │          libopus       Opus                │AC-3          176 MB │
-└─────────────────────│          libvorbis     Vorbis              │─────────────────────┘
-┌ Tracks (7 · 1 chapte│                                            │ies ─────────────────┐
-│ cp   type     codec │ bitrate  —                                 │   ▣ video           ║
-│─────────────────────│                                            │     AVC/H.264/MPEG- │
-└─────────────────────│ arrows choose  enter start  esc cancel     │────⌄⌄⌄⌄─────────────┘
- m mux  u undo  U redo└────────────────────────────────────────────┘Show.S01E01.mkv ≥480MB
+┌ Files (3) ──┌  re-encode en · AC-3  ────────────────────────────────────┐er ───── size ┐
+│▸ Show.S01E01│ codec                                                     │a     2.31 GB │
+│   + Show.S01│  copy the stream                                          ║a     1.80 GB │
+│  commentary.│  libopus    Opus                                          │       176 MB │
+└─────────────│                                                           │──────────────┘
+┌ Tracks (7 · │ bitrate                                                   │──────────────┐
+│ cp   type   │  —                                                        │deo           ║
+│─────────────│                                                           │C/H.264/MPEG- │
+└─────────────│ arrows choose  enter start  esc cancel                    │⌄─────────────┘
+ m mux  u undo└───────────────────────────────────────────────────────────┘1E01.mkv ≥480MB

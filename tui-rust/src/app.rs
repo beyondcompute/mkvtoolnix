@@ -974,13 +974,6 @@ impl Source {
     }
 }
 
-/// Which field of the box the keys are going to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Setting {
-    Codec,
-    Bitrate,
-}
-
 /// The re-encode settings for one track.
 ///
 /// Two of them, because two is all the sidecar takes: a codec and a bitrate.
@@ -1004,8 +997,8 @@ pub struct Encode {
     /// free-hand is a bitrate nobody checked, and the one typed was a third of
     /// what six channels needed.
     bitrates: Vec<u32>,
+    /// Which rung is chosen.
     bitrate_at: usize,
-    field: Setting,
 }
 
 impl Encode {
@@ -1062,10 +1055,6 @@ impl Encode {
                     .position(|choice| choice.name.as_deref() == Some(name.as_str()))
             })
             .unwrap_or(0);
-
-        if !self.takes_bitrate() {
-            self.field = Setting::Codec;
-        }
     }
 
     pub fn at(&self) -> usize {
@@ -1083,18 +1072,69 @@ impl Encode {
 
     /// What the rung means, spelled out. "256k" alone does not say whether it
     /// is generous or miserly; "6 ch, 43k each" does.
+    ///
+    /// The source is an aside rather than a second clause -- it is context for
+    /// the number in front of it, not a third fact of equal standing -- and it is
+    /// named as the *cap* only where it is one, so that a ladder which visibly
+    /// stops says why it stopped.
     pub fn bitrate_note(&self) -> String {
+        self.note_for(self.bitrate())
+    }
+
+    /// The same, for a rung other than the chosen one.
+    ///
+    /// The box sizes itself so that nothing about it moves while it is open, and
+    /// to do that it has to ask what the widest rung would say -- not what this
+    /// one says, which changes under the arrows.
+    pub fn note_for(&self, rung: u32) -> String {
         let channels = self.source.channels();
-        let each = self.bitrate() / u32::from(channels).max(1);
+        let each = rung / u32::from(channels).max(1);
 
         match self.source.bitrate_bps {
-            Some(bits) => format!("{channels} ch, {each}k each \u{b7} source {}k", bits / 1000),
+            // Named as the cap when it is one. The ladder simply stops, and the
+            // question that leaves is "why can I not go higher" -- which the
+            // source's own rate answers only if it is said to be the reason.
+            // Where nothing was removed it is context rather than a limit, and
+            // calling it a cap would be claiming a ceiling that is not there.
+            Some(bits) if self.capped() => format!(
+                "{channels} ch, {each}k each (capped at source {}k)",
+                bits / 1000
+            ),
+            Some(bits) => format!("{channels} ch, {each}k each (source {}k)", bits / 1000),
             None => format!("{channels} ch, {each}k each"),
         }
     }
 
-    pub fn field(&self) -> Setting {
-        self.field
+    /// Whether the source's own rate is what the ladder stops at.
+    ///
+    /// Asked of the ladder rather than remembered when it was built: the top
+    /// rung is `128k` a channel, so anything short of that was cut away.
+    fn capped(&self) -> bool {
+        const TOP_PER_CHANNEL: u32 = 128;
+
+        let full = TOP_PER_CHANNEL * u32::from(self.source.channels()).max(1);
+
+        self.bitrates.last().is_some_and(|top| *top < full)
+    }
+
+    /// Every rung, for the same reason `every` exists: a box that resized as the
+    /// rate was stepped would be a box that moves under the hand.
+    pub fn rungs(&self) -> &[u32] {
+        &self.bitrates
+    }
+
+    /// Which rung is chosen, so the ladder can mark it where it is drawn.
+    pub fn rung_at(&self) -> usize {
+        self.bitrate_at
+    }
+
+    /// Every encoder, including the ones the shortlist is hiding.
+    ///
+    /// `choices` is filtered by `all`, so sizing anything from it means the frame
+    /// changes width when the list is widened. This is what the box measures
+    /// itself against.
+    pub fn every(&self) -> &[Encoder] {
+        &self.every
     }
 
     /// Whether the bitrate means anything yet. A pass-through has no bitrate to
@@ -1107,45 +1147,213 @@ impl Encode {
             && !self.bitrates.is_empty()
     }
 
-    /// Steps whichever field the cursor is in.
-    ///
-    /// The bitrate is a list now, not a field you type into, so the arrows mean
-    /// the same thing in both halves of the box: move through what is on offer.
+    /// Moves through the codec list, which is the only list here.
     fn step(&mut self, down: bool) {
-        if self.field == Setting::Bitrate {
-            if !self.bitrates.is_empty() {
-                self.bitrate_at = match down {
-                    true => (self.bitrate_at + 1).min(self.bitrates.len() - 1),
-                    false => self.bitrate_at.saturating_sub(1),
-                };
-            }
-
-            return;
-        }
-
         let shown = self.choices().len();
-        if shown == 0 {
-            return;
-        }
 
         self.at = match down {
-            true => (self.at + 1).min(shown - 1),
+            true => (self.at + 1).min(shown.saturating_sub(1)),
             false => self.at.saturating_sub(1),
         };
-
-        if !self.takes_bitrate() {
-            self.field = Setting::Codec;
-        }
     }
 
-    /// Moves between the two fields, and refuses to land on the one that is not
-    /// offered.
-    pub(crate) fn cross(&mut self) {
-        self.field = match (self.field, self.takes_bitrate()) {
-            (Setting::Codec, true) => Setting::Bitrate,
-            _ => Setting::Codec,
+    /// Moves along the bitrate ladder.
+    ///
+    /// Sideways, because the ladder is drawn sideways -- every rung on one line,
+    /// with the chosen one marked. It used to be walked with up and down, which
+    /// moved an index through a list that was never drawn, and since the rungs
+    /// run smallest-first, *up* meant fewer kilobits.
+    ///
+    /// Always, rather than only while some cursor is parked on the ladder. The
+    /// rate is not a second place to be; it is a property of the codec that is
+    /// chosen, so the keys that set it are live whenever that codec has one. Two
+    /// designs were tried before this: walking `down` out of the codec list onto
+    /// the rate, which drags the choice to the bottom of the list, and a `tab`
+    /// that moved between the two, which is a key for a journey nobody needs to
+    /// make. `up`/`down` pick the codec, `left`/`right` set its rate, and there
+    /// is nothing in between.
+    pub(crate) fn step_rate(&mut self, right: bool) {
+        if !self.takes_bitrate() {
+            return;
+        }
+
+        self.bitrate_at = match right {
+            true => (self.bitrate_at + 1).min(self.bitrates.len().saturating_sub(1)),
+            false => self.bitrate_at.saturating_sub(1),
         };
     }
+}
+
+/// What a key does inside the re-encode box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncodeAction {
+    /// Move the cursor down the box, or back up it.
+    Move(bool),
+    /// Move along the bitrate ladder, which is drawn along a line.
+    Rate(bool),
+    /// Show every encoder, or go back to the sidecar's shortlist.
+    Widen,
+    /// Run the job. One meaning, from anywhere in the box.
+    Start,
+    Cancel,
+    Quit,
+}
+
+impl EncodeAction {
+    /// Whether pressing it now would do anything.
+    ///
+    /// The footer names only the keys that would, which is the rule the hint bar
+    /// already keeps for the panes.
+    fn available(self, setup: &Encode) -> bool {
+        match self {
+            // Live whenever the chosen codec has a rate, because that is the
+            // only thing the keys depend on. There is no cursor to be parked on
+            // the ladder and no place to be that is not the codec list.
+            Self::Rate(_) => setup.takes_bitrate(),
+            Self::Widen => setup.has_more(),
+            _ => true,
+        }
+    }
+}
+
+/// A key inside the box, and what the footer calls it.
+///
+/// `hint` is `None` for a key covered by another entry's wording -- `down` by
+/// `up`'s "arrows choose", `right` by `left`'s -- which is how `keys.rs` already
+/// lets one entry stand for every way of changing pane.
+pub struct EncodeBinding {
+    pub code: crossterm::event::KeyCode,
+    pub modifiers: crossterm::event::KeyModifiers,
+    pub action: EncodeAction,
+    pub hint: Option<(&'static str, &'static str)>,
+}
+
+/// Every key the box answers to.
+///
+/// One cursor, one meaning per key. What was here before: four keys (`tab`,
+/// `backtab`, `left`, `right`) all toggling between two fields, `backtab` not
+/// the inverse of `tab`, and `enter` meaning "advance" on one row and "start" on
+/// another with a footer that reworded itself to keep up.
+///
+/// `tab` is deliberately absent. In this program it means "cycle pane", and a
+/// box has no panes; a third synonym for a toggle that no longer exists would be
+/// worse than a key that does nothing.
+pub const ENCODE_KEYS: &[EncodeBinding] = &[
+    encode_key(
+        crossterm::event::KeyCode::Up,
+        EncodeAction::Move(false),
+        Some(("arrows", "choose")),
+    ),
+    encode_key(
+        crossterm::event::KeyCode::Down,
+        EncodeAction::Move(true),
+        None,
+    ),
+    // No wording of its own. "arrows choose" covers both axes: up and down pick
+    // the codec, left and right its rate, and naming the second pair separately
+    // spends the footer's scarcest columns splitting one idea in two.
+    encode_key(
+        crossterm::event::KeyCode::Left,
+        EncodeAction::Rate(false),
+        None,
+    ),
+    encode_key(
+        crossterm::event::KeyCode::Right,
+        EncodeAction::Rate(true),
+        None,
+    ),
+    // Not the first letter of "shortlist", which is the wording when the list is
+    // already wide. Recorded in `keys::DEPARTURES` rather than quietly broken.
+    encode_key(
+        crossterm::event::KeyCode::Char('a'),
+        EncodeAction::Widen,
+        Some(("a", "all codecs")),
+    ),
+    encode_key(
+        crossterm::event::KeyCode::Enter,
+        EncodeAction::Start,
+        Some(("enter", "start")),
+    ),
+    encode_key(
+        crossterm::event::KeyCode::Esc,
+        EncodeAction::Cancel,
+        Some(("esc", "cancel")),
+    ),
+    EncodeBinding {
+        code: crossterm::event::KeyCode::Char('q'),
+        modifiers: crossterm::event::KeyModifiers::CONTROL,
+        action: EncodeAction::Quit,
+        // No wording, as in `keys.rs`: the bar there carries no entry for it
+        // either, and a footer naming a way out that the box already gives with
+        // `esc` would spend its scarcest columns saying it twice.
+        hint: None,
+    },
+];
+
+const fn encode_key(
+    code: crossterm::event::KeyCode,
+    action: EncodeAction,
+    hint: Option<(&'static str, &'static str)>,
+) -> EncodeBinding {
+    EncodeBinding {
+        code,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+        action,
+        hint,
+    }
+}
+
+/// What `a` is called once it has been pressed: the same key, going back.
+///
+/// The one wording in the box that depends on state, which is why it is named
+/// here rather than sitting in the table beside a label it contradicts.
+const WIDEN_BACK: &str = "shortlist";
+
+/// The footer, built from the table above so the keys and the row naming them
+/// cannot disagree.
+///
+/// They were two lists before: a `match` and a hard-coded string assembled a
+/// hundred lines away.
+pub fn encode_keys_row(setup: &Encode) -> String {
+    ENCODE_KEYS
+        .iter()
+        .filter(|binding| binding.action.available(setup))
+        .filter_map(|binding| {
+            let (keys, label) = binding.hint?;
+
+            // The one wording that depends on state: pressing `a` while the whole
+            // list is shown puts it back.
+            let label = match (binding.action, setup.showing_all()) {
+                (EncodeAction::Widen, true) => WIDEN_BACK,
+                _ => label,
+            };
+
+            Some(format!("{keys} {label}"))
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+/// The same row at its longest, for sizing the box against a shape it can never
+/// exceed rather than the one it happens to be in.
+pub fn widest_encode_keys_row() -> String {
+    ENCODE_KEYS
+        .iter()
+        .filter_map(|binding| {
+            let (keys, label) = binding.hint?;
+
+            // Whichever wording is longer, since either can be on screen.
+            // Asked rather than assumed: the pair has swapped which is longer
+            // once already.
+            let label = match binding.action {
+                EncodeAction::Widen if WIDEN_BACK.len() > label.len() => WIDEN_BACK,
+                _ => label,
+            };
+
+            Some(format!("{keys} {label}"))
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
 }
 
 /// Something worth asking before doing.
@@ -3785,29 +3993,13 @@ impl App {
 
     /// What the sidecar answered, once, at startup.
     ///
-    /// The pass-through goes in front here rather than at the call site, so
-    /// that "there is always one more choice than ffmpeg reported" is true in
-    /// one place.
+    /// Reported verbatim. A "copy -- no re-encoding" choice used to be put in
+    /// front of the list, and it was a non-choice: this box is opened *to*
+    /// re-encode something, and "do not" is what `esc` already means. It cost a
+    /// row at the top of every list and, being first, it was where the cursor
+    /// started -- so every use of the box began with a keystroke to get off it.
     pub fn learn_encoders(&mut self, encoders: Encoders) {
-        self.encoders = match encoders {
-            Encoders::Ready(reported) if !reported.is_empty() => {
-                // On the shortlist by construction: it is the first thing
-                // offered, and a filter able to hide it would hide the one
-                // choice that needs no encoder at all.
-                let mut choices = vec![Encoder {
-                    name: None,
-                    description: "copy \u{2014} no re-encoding".to_owned(),
-                    common: true,
-                    // A copied stream keeps every bit it had, which is what
-                    // lossless means for the purpose that matters here: no
-                    // bitrate to ask for.
-                    lossless: true,
-                }];
-                choices.extend(reported);
-                Encoders::Ready(choices)
-            }
-            other => other,
-        };
+        self.encoders = encoders;
     }
 
     /// The re-encode box, while one is open.
@@ -4289,7 +4481,6 @@ impl App {
             bitrates: source.ladder(),
             bitrate_at: source.default_rung(),
             source,
-            field: Setting::Codec,
         });
     }
 
@@ -4316,57 +4507,65 @@ impl App {
     /// `main`.
     ///
     /// One entry, one clear, and a box that can be driven from a test.
+    /// What a key does inside the re-encode box.
+    ///
+    /// Its own enum rather than `Action`, because none of these mean anything
+    /// outside the box and the main keymap must not have to know about them.
+    /// A table rather than a `match`, for the reason `keys.rs` opens with: a
+    /// binding that exists only inside a `match` cannot be listed, dimmed or
+    /// changed -- and this box drew its footer from a hard-coded string kept in
+    /// step with those arms by hand.
     pub fn key_in_encode(
         &mut self,
         key: crossterm::event::KeyCode,
         modifiers: crossterm::event::KeyModifiers,
     ) -> Option<Request> {
-        use crossterm::event::{KeyCode, KeyModifiers};
-
         self.mode.encoding()?;
 
-        // Modifiers reach the box, and until they did a control combination
-        // arrived as its bare letter -- so ctrl+a widened the encoder list. The
-        // same defect the path field had when ctrl+u typed a `u` into the path:
-        // taking `key.code` alone throws away the half of the keystroke that says
-        // it was not the letter.
-        //
-        // Nothing in here means anything with ctrl held, so the answer is the whole
-        // of it: do nothing, rather than the bare key's job.
-        if modifiers.contains(KeyModifiers::CONTROL) {
-            return None;
-        }
+        // Matched on the whole keystroke, modifiers included, so `ctrl+a` is not
+        // the letter `a`. The same defect the path field had when `ctrl+u` typed
+        // a `u`: taking the code alone throws away the half of the keystroke
+        // that says it was not the letter.
+        let action = ENCODE_KEYS
+            .iter()
+            .find(|binding| binding.code == key && binding.modifiers == modifiers)?
+            .action;
 
         self.message = None;
 
-        match key {
-            KeyCode::Up => self.step_encode(false),
-            KeyCode::Down => self.step_encode(true),
-            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => self.cross_encode(),
-            KeyCode::Esc => {
-                self.stop_encoding();
-                true
+        match action {
+            EncodeAction::Move(down) => {
+                self.step_encode(down);
             }
-            // Enter advances, and starts only from the last field. Choosing a
-            // codec is answering the first of two questions, and a key that
-            // ran the job on the first answer meant the second was reachable
-            // only by knowing to press tab instead.
-            KeyCode::Enter => {
-                let on_codec = self
-                    .encoding()
-                    .is_some_and(|setup| setup.field() == Setting::Codec);
-                let more_to_ask = self.encoding().is_some_and(Encode::takes_bitrate);
-
-                match on_codec && more_to_ask {
-                    true => self.cross_encode(),
-                    false => return self.commit_encode(),
-                }
+            EncodeAction::Rate(right) => {
+                self.rate_encode(right);
             }
-            KeyCode::Char('a') => self.widen_encode(),
-            _ => false,
-        };
+            EncodeAction::Widen => {
+                self.widen_encode();
+            }
+            EncodeAction::Cancel => self.stop_encoding(),
+            // The one key that must work wherever the keyboard has been taken
+            // over. `q` is not it here -- there is no text to type, but there is
+            // no reason for two answers either -- and `ctrl+q` is bound in
+            // `keys.rs` precisely so that quitting survives a surface that owns
+            // the keys. It reached none of them, which made it a key that fires
+            // only where the plain one already works.
+            EncodeAction::Quit => self.running = false,
+            EncodeAction::Start => return self.commit_encode(),
+        }
 
         None
+    }
+
+    /// Moves along the bitrate ladder, when the cursor is on it.
+    pub fn rate_encode(&mut self, right: bool) -> bool {
+        match &mut self.mode {
+            Mode::Encoding(setup) => {
+                setup.step_rate(right);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Shows or hides the encoders the sidecar left off its shortlist.
@@ -4374,16 +4573,6 @@ impl App {
         match &mut self.mode {
             Mode::Encoding(setup) => {
                 setup.widen();
-                true
-            }
-            _ => false,
-        }
-    }
-
-    pub fn cross_encode(&mut self) -> bool {
-        match &mut self.mode {
-            Mode::Encoding(setup) => {
-                setup.cross();
                 true
             }
             _ => false,
@@ -4995,35 +5184,52 @@ mod encoding {
     }
 
     #[test]
-    fn the_pass_through_leads_the_list_and_takes_no_bitrate() {
+    fn a_lossless_encoder_takes_no_bitrate() {
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
 
         let setup = app.encoding().expect("the box");
         assert_eq!(
             setup.choices().len(),
-            4,
-            "the shortlist's three, plus the pass-through -- not the ADPCM one"
+            3,
+            "the sidecar's shortlist, and nothing put in front of it -- \"copy\" \
+             is what esc means, not a row at the top of every list"
         );
-        assert_eq!(setup.choices()[0].name, None, "the pass-through is first");
         assert!(
-            !setup.takes_bitrate(),
-            "a copied stream has no bitrate to set"
+            setup.choices()[0].name.is_some(),
+            "the list starts with a real encoder"
         );
 
-        // And the field cannot be reached while it means nothing, so the box
-        // never has a cursor on something that would be ignored.
-        app.cross_encode();
-        assert_eq!(app.encoding().expect("the box").field(), Setting::Codec);
+        // Onto the lossless one, which has every bit it started with and so no
+        // rate to choose. The row stays on screen, greyed, and the keys that set
+        // a rate go quiet.
+        let lossless = setup
+            .choices()
+            .iter()
+            .position(|choice| choice.name.as_deref() == Some("flac"))
+            .expect("the shortlist has a lossless encoder");
+
+        for _ in 0..lossless {
+            app.step_encode(true);
+        }
+        assert!(!app.encoding().expect("the box").takes_bitrate());
+
+        let held = app.encoding().expect("the box").bitrate();
+        app.rate_encode(true);
+        assert_eq!(
+            app.encoding().expect("the box").bitrate(),
+            held,
+            "there are no rungs to move along"
+        );
 
         assert_eq!(
             app.commit_encode(),
             Some(Request::Encode {
                 track: "t2".to_owned(),
-                codec: None,
+                codec: Some("flac".to_owned()),
                 bitrate: None
             }),
-            "the pass-through sends no bitrate even though the field holds one"
+            "and it sends no bitrate"
         );
     }
 
@@ -5035,8 +5241,8 @@ mod encoding {
         // nothing anywhere could say the number was bad.
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
-        app.step_encode(true);
 
+        // libopus leads the list -- no pass-through in front of it any more.
         let setup = app.encoding().expect("the box");
         assert!(setup.takes_bitrate(), "opus takes one");
         assert_eq!(setup.bitrate(), 384, "64k a channel over six channels");
@@ -5074,7 +5280,6 @@ mod encoding {
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
         app.step_encode(true);
-        app.step_encode(true);
 
         let setup = app.encoding().expect("the box");
         assert_eq!(setup.choices()[setup.at()].name.as_deref(), Some("flac"));
@@ -5097,71 +5302,105 @@ mod encoding {
 
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
-        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
-        app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE);
-
-        assert_eq!(app.encoding().expect("the box").field(), Setting::Bitrate);
+        // No travelling first: the rate belongs to whichever codec is chosen,
+        // and the keys that set it are live the moment one is.
+        assert!(app.encoding().expect("the box").takes_bitrate());
         // The default is already the top rung here: 64k a channel is 384k, and
         // a 448k source leaves no room above it. That is the cap doing its job,
         // so the movement to check is downwards.
         let was = app.encoding().unwrap().bitrate();
 
-        app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
+        // Sideways, because the ladder is drawn sideways. Up and down move the
+        // cursor out of the row entirely.
+        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
         assert!(
             app.encoding().unwrap().bitrate() < was,
-            "up did not go down the ladder"
+            "left did not go down the ladder"
         );
 
-        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
-        assert_eq!(app.encoding().unwrap().bitrate(), was, "and down came back");
+        app.key_in_encode(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(
+            app.encoding().unwrap().bitrate(),
+            was,
+            "and right came back"
+        );
 
         // The ends hold.
         for _ in 0..20 {
-            app.key_in_encode(KeyCode::Up, KeyModifiers::NONE);
+            app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
         }
         assert_eq!(
             app.encoding().unwrap().bitrate(),
             192,
             "the bottom rung is 32k a channel"
         );
+
+        // Up and down belong to the codec list and never touch the rate.
+        let held = app.encoding().expect("the box").bitrate();
+        let on = app.encoding().expect("the box").at();
+        app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
+        let setup = app.encoding().expect("the box");
+        assert_ne!(setup.at(), on, "down moves through the codecs");
+        assert_eq!(setup.bitrate(), held, "and does not step the ladder");
     }
 
     #[test]
-    fn stepping_stops_at_the_ends_and_takes_the_cursor_off_a_dead_field() {
+    fn choosing_a_codec_and_then_its_rate_keeps_the_codec() {
+        // The whole job of this box, and the thing it could not do. The bitrate
+        // used to be reached by pressing down past the last codec -- and in a
+        // list where the cursor *is* the answer, that walks the answer to the
+        // bottom. Asking for libopus and stepping the rate started libmp3lame.
+        //
+        // Written against what someone wants rather than against the mechanics:
+        // the tests that let this through checked that down reached the row, and
+        // committed without ever asking which codec came back.
+        use crossterm::event::{KeyCode, KeyModifiers};
+
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
 
-        for _ in 0..9 {
+        // libopus leads the shortlist, and it is lossy, so it has a rate.
+        let wanted = app
+            .encoding()
+            .and_then(|setup| setup.choices().get(setup.at()).and_then(|c| c.name.clone()))
+            .expect("a named encoder");
+        assert_eq!(wanted, "libopus", "the fixture's first encoder");
+
+        // And down a rung, with no journey in between: left and right set the
+        // rate of whatever the list is on.
+        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+
+        let request = app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE);
+        let Some(Request::Encode { codec, bitrate, .. }) = request else {
+            panic!("enter did not start the job: {request:?}");
+        };
+
+        assert_eq!(
+            codec,
+            Some(wanted.clone()),
+            "the codec changed while the rate was being chosen"
+        );
+        assert!(bitrate.is_some(), "and it carries the rate that was chosen");
+    }
+
+    #[test]
+    fn the_codec_list_ends_where_it_ends() {
+        let mut app = at_audio(ffmpeg());
+        app.open_encode(five_one());
+
+        for _ in 0..20 {
             app.step_encode(true);
         }
         assert_eq!(
             app.encoding().expect("the box").at(),
-            3,
-            "the list does not wrap past its end"
+            2,
+            "the list does not wrap or run past its end"
         );
 
-        // Stepping back onto a choice with no bitrate -- the pass-through, or a
-        // lossless encoder -- must take the cursor off the bitrate with it, or
-        // the box is left focused on a field it is not offering.
-        app.cross_encode();
-        assert_eq!(app.encoding().expect("the box").field(), Setting::Bitrate);
-
-        app.cross_encode();
-        for _ in 0..9 {
+        for _ in 0..20 {
             app.step_encode(false);
         }
-
-        let setup = app.encoding().expect("the box");
-        assert_eq!(setup.at(), 0);
-        assert!(
-            !setup.takes_bitrate(),
-            "the pass-through has no rate to choose"
-        );
-        assert_eq!(
-            setup.field(),
-            Setting::Codec,
-            "the cursor came back off the bitrate"
-        );
+        assert_eq!(app.encoding().expect("the box").at(), 0, "nor past its top");
     }
 
     #[test]
@@ -5330,41 +5569,34 @@ mod encoding {
     }
 
     #[test]
-    fn enter_asks_the_second_question_before_starting() {
-        // Choosing a codec answers the first of two. Starting the job on that
-        // answer left the bitrate reachable only by knowing to press tab, which
-        // is a field nobody would find.
+    fn enter_starts_the_job_and_only_that() {
+        // It used to advance from the codec and start only from the bitrate,
+        // because the rate was otherwise reachable only by knowing to press tab.
+        // With one cursor the rate is a row on screen from the moment the box
+        // opens, with its value shown, so there is no second question to walk
+        // anyone to -- and "advance to the next thing" is what down already
+        // means. Two keys for one job is how enter came to have two meanings.
         use crossterm::event::{KeyCode, KeyModifiers};
 
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
         app.key_in_encode(KeyCode::Down, KeyModifiers::NONE);
 
-        assert_eq!(
-            app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE),
-            None,
-            "the first enter does not start the job"
-        );
-        assert_eq!(
-            app.encoding().expect("still open").field(),
-            Setting::Bitrate,
-            "it moves to the bitrate"
-        );
-
+        let from_the_codec = app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
-            app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE)
-                .is_some(),
-            "the second enter starts it"
+            matches!(from_the_codec, Some(Request::Encode { .. })),
+            "enter starts the job from the codec: {from_the_codec:?}"
         );
 
-        // The pass-through has no second question, so its first enter is the
-        // one that starts.
+        // And from the rate, with the same key meaning the same thing.
         let mut app = at_audio(ffmpeg());
         app.open_encode(five_one());
+        app.key_in_encode(KeyCode::Left, KeyModifiers::NONE);
+
+        let from_the_rate = app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
-            app.key_in_encode(KeyCode::Enter, KeyModifiers::NONE)
-                .is_some(),
-            "copy has nothing more to ask"
+            matches!(from_the_rate, Some(Request::Encode { .. })),
+            "and after setting a rate: {from_the_rate:?}"
         );
     }
 

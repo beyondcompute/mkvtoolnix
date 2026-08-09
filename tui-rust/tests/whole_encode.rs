@@ -290,16 +290,54 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
         harness.app.message
     );
 
-    // Down to the first real encoder, then enter -- which asks the second
-    // question rather than starting.
-    harness.key(KeyCode::Down);
-    harness.key(KeyCode::Enter);
+    // Onto an encoder that has a rate to set. Which one that is depends on the
+    // ffmpeg on this machine, so it is walked to rather than counted to -- the
+    // list's first entry used to be a synthetic "copy" and no longer is.
+    for _ in 0..20 {
+        if harness
+            .app
+            .encoding()
+            .is_some_and(|setup| setup.takes_bitrate())
+        {
+            break;
+        }
+        harness.key(KeyCode::Down);
+    }
+
+    let wanted = harness
+        .app
+        .encoding()
+        .and_then(|setup| setup.choices().get(setup.at()).and_then(|c| c.name.clone()))
+        .expect("a named encoder");
+
+    let setup = harness.app.encoding().expect("the box is still open");
+    assert!(setup.takes_bitrate(), "this encoder should offer a rate");
+
+    // The ladder is walked sideways, through the real key path -- which is the
+    // half of this that a unit test on `Encode` cannot reach.
+    let was = harness.app.encoding().expect("the box").bitrate();
+    harness.key(KeyCode::Left);
+    let stepped = harness.app.encoding().expect("the box").bitrate();
     assert!(
-        harness.app.encoding().is_some(),
-        "enter on the codec started the job instead of asking the bitrate"
+        stepped < was,
+        "left did not move along the ladder: {was}k then {stepped}k"
     );
 
-    // And enter again runs it.
+    // The codec asked for is still the codec chosen. Reaching the rate used to
+    // drag the selection to the bottom of the list, so this ran `libmp3lame`
+    // when `libopus` was picked -- and nothing here noticed, because the old
+    // version of this test committed without ever asking.
+    assert_eq!(
+        harness
+            .app
+            .encoding()
+            .and_then(|setup| setup.choices().get(setup.at()).and_then(|c| c.name.clone())),
+        Some(wanted),
+        "choosing the rate changed the codec"
+    );
+
+    // And one enter runs it, from wherever the cursor is -- with the codec that
+    // was asked for, which is the part that was silently wrong.
     harness.key(KeyCode::Enter);
     assert!(
         harness.app.encoding().is_none(),

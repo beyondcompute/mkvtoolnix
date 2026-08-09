@@ -82,6 +82,64 @@
 //! departures list enforces is that a verb with no legal letter cannot quietly take
 //! an illegal one.
 //!
+//! ## Surfaces that own the keyboard
+//!
+//! R1-R8 are enforced over `default_keymap`, which governs the three panes.
+//! Four surfaces take the keyboard from it -- the open box, the re-encode box,
+//! the name prompt and the confirm dialog -- and were governed by nothing. The
+//! re-encode box is what that cost: `tab`, `backtab`, `left` and `right` were
+//! four synonyms for one toggle, `backtab` was not the inverse of `tab`, `enter`
+//! meant "advance" on one row and "start" on another, and the bitrate ladder was
+//! walked with `up` and `down` through a list that was never drawn -- so `up`
+//! meant fewer kilobits. None of it could be listed, dimmed or tested, because
+//! none of it was in a table.
+//!
+//! These rules cover those surfaces. They are stated because the interaction
+//! model may well be rethought later, and a rewrite should have to *repeal* an
+//! argument rather than quietly diverge from it again.
+//!
+//! **S1. A list where the cursor is the answer cannot be walked out of, and
+//! anything beside it is not a place to go.** `up` and `down` move within the
+//! list and stop at its ends, as they do in every pane. A value that belongs to
+//! the chosen row is set in place, with keys the list does not use.
+//!
+//! Two wrong turns are worth writing down, because both are the obvious design.
+//! *One cursor for the whole box*, with the bitrate as the row after the last
+//! codec: the codec is chosen **by** where the cursor is, so walking down to
+//! reach the rate drags the choice to the bottom -- ask for `libopus`, press
+//! down until you arrive, and the job that starts is `libmp3lame`. Then *a key
+//! to move between the two*, which fixes that and buys a journey nobody needs to
+//! make: the rate is not a second place, it is a property of the row you are on.
+//! `up`/`down` pick the codec, `left`/`right` set its rate, and there is nothing
+//! in between. *Enforced:* `choosing_a_codec_and_then_its_rate_keeps_the_codec`,
+//! which asks what someone wants rather than which key moves what -- the tests
+//! that let the first design through checked that `down` reached the row and
+//! committed without ever asking which codec came back.
+//!
+//! **S2. A key means one thing within a surface.** A key whose meaning depends on
+//! where the cursor is, is two keys wearing one label. The tell is a footer that
+//! rewords itself: `enter` read "advance" on one row and "start" on another.
+//! *Enforced:* `enter_starts_the_job_and_only_that`.
+//!
+//! **S3. A value drawn along a line is changed along that line.** `left` and
+//! `right`, and the values it moves between are on screen. Drawing one value and
+//! moving through the rest with `up` and `down` is a list nobody can see -- and
+//! since the rungs run smallest-first, `up` meant *fewer* kilobits.
+//! *Enforced:* `the_bitrate_field_steps_through_the_ladder` and
+//! `the_bitrate_ladder_holds_its_columns`, the second because a control that
+//! shifts under the hand is its own defect.
+//!
+//! **S4. The escape hatches survive.** `esc` backs out; `ctrl+q` quits. `ctrl+q`
+//! exists solely for surfaces where `q` is a letter (see its binding below) and
+//! reached none of them, so it fired only where the plain key already worked.
+//! *Enforced:* `ENCODE_KEYS` carries it; the other three surfaces do not yet.
+//!
+//! **S5. Bindings live in a table, never in a `match`.** The reason this file
+//! opens with: a binding inside a `match` cannot be listed, dimmed, tested or
+//! changed, and its footer becomes a second list maintained by hand. *Enforced:*
+//! `app::ENCODE_KEYS`, from which the box's footer is generated. The open box,
+//! the prompt and the confirm dialog have not had this treatment.
+//!
 //! Where the next few go, so they are not decided twice: **attach** is `ctrl+a`
 //! *inside* the open box (R2 says the letter is taken, R8 says it needs a path, R4
 //! says a control key is how a box switches act); **save** is `s`, opening the same
@@ -476,6 +534,16 @@ mod tests {
             "ctrl+u",
             "readline's kill-to-start, which is not a variation of undo. Every shell \
              binds it and nobody reads it as `u` with a modifier",
+        ),
+        (
+            "a",
+            "inside the re-encode box only, where it widens the encoder list and \
+             then narrows it again -- so it is the first letter of \"all codecs\" \
+             one way and of nothing at all the other, where the word is \
+             \"shortlist\". A \
+             second letter for the second direction would break R6 instead, and the \
+             box has no `a` verb of its own for this to collide with. See \
+             `app::ENCODE_KEYS`",
         ),
     ];
 
