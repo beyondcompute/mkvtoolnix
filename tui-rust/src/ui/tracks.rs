@@ -98,8 +98,21 @@ pub(super) fn row_for<'a>(track: &'a crate::model::Track, shown: &[(Column, u16)
                     // What the track's tags row says: how many, and whether
                     // they are going into the output. Blank when the file wrote
                     // none -- an empty cell is "nothing to say", which is true.
+                    // A count, or the mark that says there is one. Never an elided
+                    // number: `fit` would turn 517 into `5…` and 4096 into `40…`,
+                    // and a number you cannot read is not a shortened value, it is a
+                    // wrong one. The glyph is the one the tags section uses, so it is
+                    // a word already learned -- and the exact count is a row below,
+                    // where there is room for it.
                     Column::Tags => match view.state.tags_row_for(track) {
-                        Some(tags) => format!("{}", tags.entries().unwrap_or(0)),
+                        Some(tags) => {
+                            let count = format!("{}", tags.entries().unwrap_or(0));
+
+                            match display_width(&count) <= *width as usize {
+                                true => count,
+                                false => "\u{2317}".to_owned(),
+                            }
+                        }
                         None => String::new(),
                     },
                     Column::Size => track.human_size(),

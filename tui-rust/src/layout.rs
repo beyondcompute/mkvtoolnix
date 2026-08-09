@@ -180,9 +180,14 @@ pub struct Columns {
     pub forced_flag: u16,
     pub enabled_flag: u16,
     pub detail: u16,
-    /// The tags cell, wide enough for a glyph and a count. Used only when the
-    /// treatment is `Cell`; the treatment decides whether the column exists at
-    /// all, so this is never consulted on its own.
+    /// The tags cell: three digits, which is every count anybody has. Used only
+    /// when the treatment is `Cell`; the treatment decides whether the column exists
+    /// at all, so this is never consulted on its own.
+    ///
+    /// Three and not two, because two elided a three-digit count -- and an elided
+    /// number is not a short number, it is a different one. `517` came out as `5…`.
+    /// Four digits still will not fit, and that is answered by not eliding at all:
+    /// see `Column::Tags` in `ui/tracks.rs`, which draws the tags glyph instead.
     pub tags: u16,
     /// Track size, when the file's statistics tags say.
     pub size: u16,
@@ -217,7 +222,7 @@ impl Default for Columns {
             // See `captions` in ui/tracks.rs.
             grip: 1, copy: 3, glyph: 1, kind: 8, codec: 14, language: 4,
             default_flag: 3, forced_flag: 3, enabled_flag: 3,
-            detail: 16, tags: 2, size: 8, name: 0,
+            detail: 16, tags: 3, size: 8, name: 0,
         }
     }
 }
@@ -866,6 +871,35 @@ mod tests {
         // detail is this table's business again.
         let rows = Layout { tags: TagsTreatment::Rows, ..Layout::default() }.fitted(&state);
         assert_eq!(rows.columns.detail, 14, "a row this table draws was not measured");
+    }
+
+    #[test]
+    fn a_tag_count_is_never_elided() {
+        // Three digits fit, which is every count anybody has. A fourth does not, and
+        // the answer is the tags glyph rather than a cut number: `fit` turned 517 into
+        // `5…` and 4096 into `40…`, and an elided number is not a short value, it is a
+        // wrong one -- `5…` reads as five.
+        //
+        // The exact count is one row below, in the tags section, where there is room.
+        for (count, expected) in [(3u64, "3"), (42, "42"), (517, "517"), (4096, "\u{2317}"), (123456, "\u{2317}")] {
+            let state: crate::model::State = serde_json::from_str(&format!(
+                r#"{{"files":[{{"id":"f0","fileName":"/x/a.mkv"}}],
+                    "tracks":[{{"id":"t0","type":"audio","file":"f0","trackId":0,"codec":"AC-3",
+                                "properties":{{"audio_channels":2}}}},
+                              {{"id":"t1","type":"tags","file":"f0","trackId":0,"entries":{count}}}]}}"#
+            ))
+            .expect("a state");
+
+            let layout = Layout { tags: TagsTreatment::Stacked, ..Layout::default() };
+            let text = crate::preview::render_to_text(&state, &layout.fitted(&state), 100, 14);
+            let row = text
+                .lines()
+                .find(|line| line.contains("audio") && line.contains('\u{22ee}'))
+                .expect("the audio row");
+
+            assert!(row.contains(expected), "a count of {count} should read {expected:?}:\n{row}");
+            assert!(!row.contains('\u{2026}'), "a count of {count} was elided:\n{row}");
+        }
     }
 
     #[test]
