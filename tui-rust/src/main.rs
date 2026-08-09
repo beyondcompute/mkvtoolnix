@@ -505,7 +505,7 @@ fn externalise<B: ratatui::backend::Backend>(
             let saved = through_editor(terminal, scratch, "tags", &text, application)?;
 
             if saved == text {
-                application.message = Some("nothing changed".to_owned());
+                application.message = Some("no changes".to_owned());
                 return None;
             }
 
@@ -558,11 +558,11 @@ fn externalise<B: ratatui::backend::Backend>(
             let clean = match document::chapters_changed(&text, &saved) {
                 Ok(Some(clean)) => clean,
                 Ok(None) => {
-                    application.message = Some("nothing changed".to_owned());
+                    application.message = Some("no changes".to_owned());
                     return None;
                 }
                 Err(problem) => {
-                    application.message = Some(format!("nothing changed — {problem}"));
+                    application.message = Some(format!("no changes — {problem}"));
                     return None;
                 }
             };
@@ -617,12 +617,12 @@ fn externalise<B: ratatui::backend::Backend>(
             // Named, and nothing applied -- the discipline setTrack already has.
             // The file is gone by now, which is the rough edge: the message has
             // to carry enough to retype.
-            application.message = Some(format!("nothing changed — {problem}"));
+            application.message = Some(format!("no changes — {problem}"));
             None
         }
 
         Ok(edits) if edits.is_empty() => {
-            application.message = Some("nothing changed".to_owned());
+            application.message = Some("no changes".to_owned());
             None
         }
 

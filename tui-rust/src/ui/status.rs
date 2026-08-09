@@ -826,7 +826,7 @@ mod tests {
         // band. Checked on the buffer rather than on the text, because what makes
         // this visible is where the background stops.
         let state = bound_for("/media/out.mkv", false, &[(true, Some(1))]);
-        let said = "nothing changed";
+        let said = "no changes";
         let (buffer, _) = crate::preview::said_with_spots(
             &state,
             &crate::layout::Layout::default(),

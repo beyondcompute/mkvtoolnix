@@ -136,6 +136,48 @@ hideWhatMkvmergeSupplies(libmatroska::KaxTags &tags,
 
 }
 
+// Rewrites the file without the byte order mark and without the DOCTYPE comment.
+//
+// Read back and rewritten rather than filtered on the way out, because the writer
+// takes an `mm_io_c` and belongs to mkvextract: bending it would change what
+// `mkvextract tags` produces, and this document is the one that wanted changing.
+bool
+stripped(QString const &path,
+         QString &error) {
+  QFile file{path};
+
+  if (!file.open(QIODevice::ReadOnly)) {
+    error = Q("could not read back %1").arg(path);
+    return false;
+  }
+
+  auto text = file.readAll();
+  file.close();
+
+  if (text.startsWith("\xef\xbb\xbf"))
+    text.remove(0, 3);
+
+  // The whole line, and the newline after it, so nothing is left where it was.
+  static QByteArray const s_doctype{"<!-- <!DOCTYPE Tags SYSTEM \"matroskatags.dtd\"> -->\n"};
+  if (auto at = text.indexOf(s_doctype); at >= 0)
+    text.remove(at, s_doctype.size());
+
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    error = Q("could not rewrite %1").arg(path);
+    return false;
+  }
+
+  auto written = file.write(text);
+  file.close();
+
+  if (written != text.size()) {
+    error = Q("only %1 of %2 bytes could be rewritten to %3").arg(written).arg(text.size()).arg(path);
+    return false;
+  }
+
+  return true;
+}
+
 std::optional<Tagged>
 writeTagsXml(QString const &fileName,
              std::optional<uint64_t> trackUid,
@@ -192,11 +234,30 @@ writeTagsXml(QString const &fileName,
     QFile::remove(path);
 
     {
-      // Scoped, so the writer is flushed and closed before the permissions change
-      // below -- a file still open for writing is not one to make read-only.
+      // Scoped, so the writer is flushed and closed before the file is read back
+      // below.
       auto out = mm_write_buffer_io_c::open(to_utf8(path), 128 * 1024);
       mtx::xml::ebml_tags_converter_c::write_xml(*tags, *out);
     }
+
+    // Two things the shared writer adds that this document has no use for. It is
+    // mkvextract's writer and mkvextract wants both, so they come off here rather
+    // than out of it.
+    //
+    // The byte order mark, which is invisible until it is not: it shows up in a
+    // diff, in a git status and in editors that do not hide it, and mkvmerge does not
+    // need it (measured).
+    //
+    // And the commented-out DOCTYPE, which is a comment -- nothing parses it -- and
+    // points at a DTD nobody has. Keeping it was once justified by this document
+    // being byte-identical to `mkvextract tags`, which stopped being true the moment
+    // the statistics and the UID were left out. An argument that outlives its
+    // premise is worth re-checking, and this one did not survive it.
+    //
+    // `<?xml version="1.0"?>` stays: not needed either, and one conventional line
+    // that says what the file is.
+    if (!stripped(path, error))
+      return {};
 
     return Tagged{path};
 

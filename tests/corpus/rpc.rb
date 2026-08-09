@@ -2344,6 +2344,20 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   expect(!xml.include?("_STATISTICS_TAGS"), "mkvmerge's statistics are in the document:\n#{xml}")
   expect(!xml.include?("NUMBER_OF_BYTES"), "a statistic named by _STATISTICS_TAGS survived:\n#{xml}")
 
+  # Nothing at the front that earns its place. The byte order mark is invisible until
+  # it is not -- it turns up in diffs and in editors that do not hide it -- and the
+  # commented-out DOCTYPE is a comment pointing at a DTD nobody has. Both come off;
+  # mkvmerge needs neither, which the round trip below is what proves.
+  #
+  # Keeping the DOCTYPE was once justified by this document being byte-identical to
+  # `mkvextract tags`. That stopped being true when the statistics and the UID were
+  # left out, so the argument went with it.
+  raw = File.binread(written["path"])
+  expect(!raw.start_with?("\xEF\xBB\xBF".b), "the document starts with a byte order mark")
+  expect(!raw.include?("DOCTYPE"), "the commented-out DOCTYPE is still there:\n#{xml}")
+  expect(raw.start_with?(%{<?xml version="1.0"?>}),
+         "the declaration is gone too, which was not the intention: #{raw[0, 40].inspect}")
+
   # But the rest of <Targets> stays, because the option cannot say it. Dropping this
   # would be deciding that a file's tagging is simpler than it is.
   expect(xml.include?("<TargetTypeValue>30</TargetTypeValue>"),
