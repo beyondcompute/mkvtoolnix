@@ -22,7 +22,6 @@ A user who sees that count has to re-run the mux in the Qt GUI or on the command
 Testing-flow gaps
 
 - The frame goldens skip the interactive surfaces. Goldens exist for the default layout, narrow/borderless variants, and the encode box — but not for the open box, the language overlay, the prompt line, the confirm question, the drag band, the tags captions, or the message/notice row. The surfaces with the most hand-rolled rendering are exactly the ones with no recorded picture. Since preview::sample_state and render_to_text already exist, adding a golden per surface is cheap.
-- session.rs has one unit test. It is covered by the integration tests, but functions like refused(), describe()/is_noise(), and drain_notifications' message selection are pure and cheap to pin directly — the integration suite only exercises the happy paths through them.
 - No test drives a resize. The loop refits every pass so it likely works, but nothing pins it, and narrow terminals are where the layout logic is most interesting (the project's own words).
 
 UX improvement suggestions (not already in todo.txt)
@@ -33,4 +32,7 @@ UX improvement suggestions (not already in todo.txt)
 4. Number the marks in the open box. Marks are ordered because appending is ordered ("part two before part three is the whole point") — but the box only shows a count. If order is load-bearing, show ¹ ² ³ beside marked names; otherwise the user can't verify the one thing that matters before pressing enter.
 5. A "changed since last state" flash. State is replaced wholesale after every call, and edits can legally change dependent fields anywhere (destination suffix, appended-children ticks). A brief tint on cells whose value differs from the previous state would show what the core actually did — which is the entire philosophy ("present what the core actually applied") made visible. It would also solve undo feedback (#7) for on-screen rows.
 
-Of the items already in todo.txt, the ones I'd prioritize from a UX standpoint: the destination as a cursor stop (the screen's most-checked value is the one thing the cursor can't reach), drag autoscroll (a silent hard limit on a core gesture), and .mtxcfg save (the whole "start in TUI, finish in GUI" story hangs on it).
+Of the items already in todo.txt, the ones I'd prioritize from a UX standpoint:
+  - the destination as a cursor stop
+  (the screen’s most-checked value is the one thing the cursor can't reach)
+  - .mtxcfg save (the whole "start in TUI, finish in GUI" story hangs on it).

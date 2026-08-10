@@ -325,11 +325,10 @@ ASKED FOR, NOT BUILT YET
 POINTER
 -------
 
-[ ] No autoscroll while dragging. A track dragged to the edge of the table stops
-    there rather than carrying the list with it, so a track cannot be dragged
-    past the fold. Nothing arrives between motion events to drive it -- the
-    terminal reports motion, not time -- so it wants the poll tick in the event
-    loop.
+[x] Autoscroll while dragging. A row held at the first or last visible list row
+    keeps taking one ordinary reorder step on each idle poll while content is
+    hidden beyond that edge. The viewport follows the held cursor, moving away
+    or releasing stops it, and the whole gesture remains one undo step.
 
 [ ] Nothing shows that a drag is in progress. The row moves under the pointer,
     which is feedback of a sort, but a refused move looks identical to no

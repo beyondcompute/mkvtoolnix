@@ -1214,6 +1214,24 @@ fn interactive(
                     continue;
                 }
 
+                // A terminal sends motion, not "the pointer is still held at
+                // the edge". The idle poll supplies that missing clock: one
+                // ordinary reorder per tick carries the held row past the fold,
+                // and the viewport follows its cursor on the next frame.
+                if let Some(action) = pointer.autoscroll() {
+                    if application.is_available(action) {
+                        if let Some(request) = application.act(action) {
+                            apply(
+                                &mut client,
+                                &mut encoder,
+                                &mut application,
+                                request,
+                                &mut reordering,
+                            );
+                        }
+                    }
+                }
+
                 // And is the file still the file? The core answers that with
                 // every state it builds -- it already stats each file for the
                 // completeness check -- so noticing costs one request rather
@@ -1480,7 +1498,25 @@ fn interactive(
 
                 let covered = application.mode().covers_the_panes();
 
-                pointer.actions(
+                let edge = over.and_then(|(pane, row)| match pane {
+                    app::Pane::Tracks => mouse::drag_edge(
+                        pane,
+                        row,
+                        application.tracks.offset(),
+                        track_rows,
+                        application.rows().len(),
+                    ),
+                    app::Pane::Files => mouse::drag_edge(
+                        pane,
+                        row,
+                        application.files.offset(),
+                        file_rows,
+                        application.state.files.len(),
+                    ),
+                    app::Pane::Properties => None,
+                });
+
+                let actions = pointer.actions(
                     mouse.kind,
                     landed,
                     mouse::Under {
@@ -1490,7 +1526,18 @@ fn interactive(
                         sticky_tags,
                         covered,
                     },
-                )
+                );
+                pointer.dragged_to(
+                    if matches!(
+                        mouse.kind,
+                        crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left)
+                    ) {
+                        edge
+                    } else {
+                        None
+                    },
+                );
+                actions
             }
 
             _ => Vec::new(),

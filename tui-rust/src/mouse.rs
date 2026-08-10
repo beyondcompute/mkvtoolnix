@@ -190,6 +190,10 @@ pub struct Pointer {
     /// wanders from one pane into the other must do nothing rather than move
     /// whatever the other pane's cursor happens to be on.
     held: Option<Pane>,
+    /// A held row resting at a viewport edge with more content beyond it.
+    /// Motion events set this; the event loop's idle poll repeats the ordinary
+    /// reorder step until the pointer moves away or the button comes up.
+    edge: Option<Direction>,
 }
 
 impl Pointer {
@@ -213,6 +217,21 @@ impl Pointer {
     /// over instead means a renderer cannot ask the useless question.
     pub fn dragging_in(&self) -> Option<Pane> {
         self.held
+    }
+
+    /// Remembers where the latest drag motion left the pointer.
+    ///
+    /// The pane qualifier prevents a drag wandering into the other list from
+    /// starting that list's autoscroll. `None` means it left the edge.
+    pub fn dragged_to(&mut self, edge: Option<(Pane, Direction)>) {
+        self.edge = edge
+            .filter(|(pane, _)| Some(*pane) == self.held)
+            .map(|(_, direction)| direction);
+    }
+
+    /// One step for the idle poll while a held row remains at an edge.
+    pub fn autoscroll(&self) -> Option<Action> {
+        self.edge.map(Action::Reorder)
     }
 
     /// What a press or a drag on a scrollbar means.
@@ -398,6 +417,7 @@ impl Pointer {
             (MouseEventKind::Up(MouseButton::Left), _) => {
                 self.held = None;
                 self.bar = None;
+                self.edge = None;
                 Vec::new()
             }
 
@@ -410,6 +430,29 @@ impl Pointer {
 
             _ => Vec::new(),
         }
+    }
+}
+
+/// Whether a displayed row is the viewport edge in a direction with hidden
+/// content. A last item above blank space is not an edge, and neither is the
+/// bottom row when the list already ends there.
+pub fn drag_edge(
+    pane: Pane,
+    row: usize,
+    offset: usize,
+    shown: usize,
+    len: usize,
+) -> Option<(Pane, Direction)> {
+    if shown == 0 {
+        return None;
+    }
+
+    if (row == offset) && (offset > 0) {
+        Some((pane, Direction::Up))
+    } else if (row + 1 == offset + shown) && (offset + shown < len) {
+        Some((pane, Direction::Down))
+    } else {
+        None
     }
 }
 
@@ -859,6 +902,49 @@ mod tests {
             ),
             vec![]
         );
+    }
+
+    #[test]
+    fn a_held_row_at_an_edge_keeps_reordering_on_idle_ticks() {
+        let mut pointer = Pointer::default();
+        pointer.actions(
+            MouseEventKind::Down(MouseButton::Left),
+            on(Pane::Tracks, Some(4), None),
+            Under {
+                cursor: 4,
+                target: Some(4),
+                movable: true,
+                sticky_tags: false,
+                covered: false,
+            },
+        );
+
+        let bottom = drag_edge(Pane::Tracks, 4, 0, 5, 12);
+        assert_eq!(bottom, Some((Pane::Tracks, Direction::Down)));
+        pointer.dragged_to(bottom);
+        assert_eq!(pointer.autoscroll(), Some(Action::Reorder(Direction::Down)));
+        assert_eq!(pointer.autoscroll(), Some(Action::Reorder(Direction::Down)));
+
+        // Moving off the edge stops the clock, and an edge with no hidden rows
+        // beyond it never starts one.
+        pointer.dragged_to(drag_edge(Pane::Tracks, 3, 0, 5, 12));
+        assert_eq!(pointer.autoscroll(), None);
+        assert_eq!(drag_edge(Pane::Tracks, 4, 0, 5, 5), None);
+        assert_eq!(
+            drag_edge(Pane::Tracks, 3, 3, 5, 12),
+            Some((Pane::Tracks, Direction::Up))
+        );
+
+        // A held track cannot start autoscrolling the files pane it wandered
+        // into, and release forgets the edge entirely.
+        pointer.dragged_to(Some((Pane::Files, Direction::Down)));
+        assert_eq!(pointer.autoscroll(), None);
+        pointer.actions(
+            MouseEventKind::Up(MouseButton::Left),
+            None,
+            Under::default(),
+        );
+        assert_eq!(pointer.autoscroll(), None);
     }
 
     #[test]
