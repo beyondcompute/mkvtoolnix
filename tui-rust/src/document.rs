@@ -653,7 +653,7 @@ mod tests {
                 {"key":"default","label":"Default track","kind":"bool","appliesTo":["audio","video","subtitles"]},
                 {"key":"characterSet","label":"Character set","kind":"string","appliesTo":["subtitles","chapters"]},
                 {"key":"tags","label":"Tags file","kind":"path","appliesTo":["audio","video","subtitles"]},
-                {"key":"delay","label":"Delay","kind":"string","appliesTo":["audio","video","subtitles"],
+                {"key":"delay","label":"Delay (ms)","kind":"string","appliesTo":["audio","video","subtitles"],
                  "hint":"milliseconds, may be negative or fractional (e.g. -200)"}]"#,
         )
         .expect("the fixture schema should parse")
@@ -692,11 +692,12 @@ mod tests {
         let written = write_row(&state, &schema(), track);
 
         assert!(
-            written.contains("# Delay — milliseconds, may be negative or fractional (e.g. -200)"),
+            written
+                .contains("# Delay (ms) — milliseconds, may be negative or fractional (e.g. -200)"),
             "the core's own wording did not reach the file:\n{written}"
         );
         assert!(
-            !written.contains("# Delay — text"),
+            !written.contains("# Delay (ms) — text"),
             "delay is still described as text:\n{written}"
         );
 

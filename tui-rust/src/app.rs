@@ -68,9 +68,7 @@ pub enum Side {
 /// once rather than each caller's to re-derive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Movement {
-    /// Move the properties pane's viewport, by a line for an arrow and by
-    /// several for a notch of the wheel. Only that pane scrolls; the lists move
-    /// a cursor instead.
+    /// Move the right pane as reference text without changing its form field.
     Scroll(Direction, usize),
     /// Put a list's cursor on a row. `take_focus` is what separates a click or
     /// an arrow -- which mean "work here" -- from a turn of the wheel, which
@@ -141,6 +139,9 @@ pub enum Action {
     /// neighbouring pane at an edge: a wheel that jumped panes would scroll one
     /// list and continue into another, which is not what turning it means.
     Wheel(Pane, Direction),
+    /// Scroll the focused Properties pane by one visible page without moving
+    /// its field cursor.
+    ScrollPage(Direction),
     ToggleCopy,
     /// Keep or drop every tags row at once -- the operation mkvmerge itself has
     /// a flag for (`--no-track-tags`), and the common case: a subset is the
@@ -266,6 +267,7 @@ impl Action {
             // of these is dark on some rows and bright on others, which is the
             // definition of the kind.
             Self::ScrollTo(..)
+            | Self::ScrollPage(..)
             | Self::ToggleCopy
             | Self::ToggleAllTags
             | Self::Reorder(_)
@@ -328,7 +330,9 @@ impl Action {
 
             // Never on the bar: there is no key to name. A pointer gesture is
             // discovered by pointing.
-            Self::Point(..) | Self::Wheel(..) | Self::ScrollTo(..) => Rank::Spellable,
+            Self::Point(..) | Self::Wheel(..) | Self::ScrollPage(..) | Self::ScrollTo(..) => {
+                Rank::Spellable
+            }
         }
     }
 
@@ -345,7 +349,7 @@ impl Action {
             // other places.
             Self::Focus(_) => "pane",
             Self::Point(..) => "point",
-            Self::Wheel(..) | Self::ScrollTo(..) => "scroll",
+            Self::Wheel(..) | Self::ScrollPage(..) | Self::ScrollTo(..) => "scroll",
             Self::ToggleCopy => "copy",
             Self::ToggleAllTags => "all tags",
             Self::Undo => "undo",
@@ -410,6 +414,7 @@ impl Action {
             | Self::Focus(_)
             | Self::Point(..)
             | Self::Wheel(..)
+            | Self::ScrollPage(..)
             | Self::ScrollTo(..)
             | Self::ToggleCopy
             | Self::ToggleAllTags
@@ -459,6 +464,7 @@ impl Action {
             | Self::Focus(_)
             | Self::Point(..)
             | Self::Wheel(..)
+            | Self::ScrollPage(..)
             | Self::ScrollTo(..)
             | Self::ToggleCopy
             | Self::ToggleAllTags
@@ -497,6 +503,7 @@ impl Action {
             Self::Focus(Pane::Tracks) => Some(Self::Focus(Pane::Files)),
             Self::Focus(Pane::Properties) => None,
             Self::Wheel(pane, d) => Some(Self::Wheel(pane, flip(d))),
+            Self::ScrollPage(d) => Some(Self::ScrollPage(flip(d))),
             // A click has no opposite, and neither of these appears in the hint
             // bar: the pointer is its own affordance.
             // No counterpart: they are hinted separately, so pairing them here
@@ -1567,11 +1574,16 @@ pub enum Editing {
     /// The output path. Edited whole -- a destination is a path, and renaming
     /// the file without being able to move it is half an answer.
     Destination,
+    /// A free-text field in the right-hand Options section.
+    Property,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Prompt {
     what: Editing,
+    /// The `merge.setTrack` key. Present only for `Editing::Property`; name and
+    /// destination keep their dedicated identities above.
+    property: Option<String>,
     label: String,
     value: String,
     /// In graphemes, not bytes or scalar values: the caret steps over what the
@@ -1603,6 +1615,10 @@ impl Prompt {
 
     pub fn caret(&self) -> usize {
         self.caret
+    }
+
+    pub fn property(&self) -> Option<&str> {
+        self.property.as_deref()
     }
 
     pub fn insert(&mut self, character: char) {
@@ -1982,17 +1998,21 @@ impl Viewport {
 
 /// A pane of wrapped text and how far it is scrolled.
 ///
-/// The extent lived in three fields -- scroll, rows, lines -- any two of which
-/// could disagree with the third. Here `scroll` cannot exceed what `lines` and
-/// `rows` allow, because nothing else can set it.
+/// The right pane's field cursor and text window are independent, while its
+/// measured extent keeps either from pointing beyond the rendered lines.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Extent {
+    cursor: usize,
     scroll: usize,
     rows: usize,
     lines: usize,
 }
 
 impl Extent {
+    pub fn cursor(self) -> usize {
+        self.cursor
+    }
+
     pub fn scroll(self) -> usize {
         self.scroll
     }
@@ -2002,12 +2022,19 @@ impl Extent {
         self.lines.saturating_sub(self.rows)
     }
 
+    pub fn page(self) -> usize {
+        self.rows.max(1)
+    }
+
     /// What the pane measures now. Re-clamps, because a wider terminal wraps
     /// less and a shorter one shows fewer rows.
-    pub fn measured(&mut self, rows: usize, lines: usize) {
+    pub fn measured(&mut self, rows: usize, lines: usize) -> bool {
+        let changed = rows != self.rows || lines != self.lines;
         self.rows = rows;
         self.lines = lines;
+        self.cursor = self.cursor.min(lines.saturating_sub(1));
         self.scroll = self.scroll.min(self.limit());
+        changed
     }
 
     pub fn scroll_by(&mut self, lines: isize) {
@@ -2017,6 +2044,26 @@ impl Extent {
 
     pub fn scroll_to(&mut self, line: usize) {
         self.scroll = line.min(self.limit());
+    }
+
+    pub fn place(&mut self, line: usize) {
+        self.cursor = line.min(self.lines.saturating_sub(1));
+        self.follow();
+    }
+
+    pub fn shows(self, line: usize) -> bool {
+        self.rows > 0 && line >= self.scroll && line < self.scroll + self.rows
+    }
+
+    fn follow(&mut self) {
+        self.scroll = self.scroll.min(self.limit());
+        if self.rows == 0 {
+            self.scroll = 0;
+        } else if self.cursor < self.scroll {
+            self.scroll = self.cursor;
+        } else if self.cursor >= self.scroll + self.rows {
+            self.scroll = self.cursor + 1 - self.rows;
+        }
     }
 }
 
@@ -2102,6 +2149,10 @@ pub struct App {
     pub files: Viewport,
     /// The properties pane: how far it is scrolled, and what it last measured.
     pub properties: Extent,
+    /// The editable property, if any, carried by each wrapped line in the right
+    /// pane. The renderer decides wrapping, so it reports this map alongside its
+    /// measurement instead of the application trying to reproduce layout.
+    property_lines: Vec<Option<String>>,
     /// Which cell of the cursor's row is selected, and which cells there are to
     /// select. Both come from the layout -- the shown columns depend on the
     /// terminal's width -- so they arrive through `set_viewport` like every
@@ -2155,17 +2206,6 @@ pub struct App {
     /// not read my files", and a session that honoured it for one second and
     /// then scanned the first file opened would not be honouring it.
     measures: bool,
-    /// Which of the two lower panes the cursor belongs to.
-    ///
-    /// The files pane spans the full width; the table and the properties sit
-    /// side by side underneath it. So "down from the files" has two answers, and
-    /// without remembering which side you left from, going up out of the
-    /// properties and back down lands you in the table -- a move that does not
-    /// undo itself, which is the one thing arrow navigation must never do.
-    ///
-    /// Not history: it is where the cursor is in the horizontal sense, kept
-    /// while the cursor is somewhere that has no horizontal sense.
-    column: Side,
     pub message: Option<String>,
     pub running: bool,
     /// What came of looking for an encoder, asked once at startup.
@@ -2253,6 +2293,7 @@ impl App {
             tracks: Viewport::default(),
             files: Viewport::default(),
             properties: Extent::default(),
+            property_lines: Vec::new(),
             cell: None,
             mode: Mode::default(),
             progress: None,
@@ -2265,7 +2306,6 @@ impl App {
             // On unless told otherwise, which is what every test and preview
             // wants: the flag is the exception.
             measures: true,
-            column: Side::Left,
             message: None,
             running: true,
             encoders: Encoders::default(),
@@ -2472,6 +2512,17 @@ impl App {
     /// tracks, was the one most often left off.
     fn look_at(&mut self, focus: Focus) {
         if self.has_content(Pane::of(focus)) {
+            if focus == Focus::Properties && self.focus != Focus::Properties {
+                let still_a_field = self
+                    .property_lines
+                    .get(self.properties.cursor())
+                    .is_some_and(Option::is_some);
+                if !still_a_field {
+                    if let Some(first) = self.property_lines.iter().position(Option::is_some) {
+                        self.properties.place(first);
+                    }
+                }
+            }
             self.focus = focus;
         }
     }
@@ -2493,12 +2544,6 @@ impl App {
                 }
             }
             focus => focus,
-        };
-
-        self.column = match self.focus {
-            Focus::Tracks => Side::Left,
-            Focus::Properties => Side::Right,
-            Focus::Files => self.column,
         };
     }
 
@@ -2673,27 +2718,53 @@ impl App {
     /// What an arrow key would do from wherever the cursor is.
     ///
     /// One function rather than a rule for the table and a separate rule for the
-    /// properties pane: those were two matches on the same focus in two places,
-    /// and "up leaves the pane when it cannot scroll further" is a fact that only
-    /// makes sense stated once. `None` is a dead end -- the edge of the screen,
-    /// or a neighbour with nothing in it.
+    /// properties pane: those were two matches on the same focus in two places.
+    /// `None` is a dead end -- the edge of the screen, or a neighbour with
+    /// nothing in it.
     fn movement(&self, direction: Direction) -> Option<Movement> {
         match (self.focus, direction) {
-            // The properties pane is wrapped text about the track the table's
-            // cursor is on, so there is nothing in it to move between: the arrows
-            // scroll it. Only once it has no more to show does up leave -- into
-            // the files, which is the pane above it on screen. Down at the bottom
-            // is the bottom of the screen, so it is a dead end.
+            // Form focus stops only on values. Labels, facts and tags are
+            // reference text; the wheel and scrollbar move those independently.
+            (Focus::Properties, Direction::Up)
+                if self.property_lines.iter().any(Option::is_some) =>
+            {
+                self.property_lines[..self.properties.cursor()]
+                    .iter()
+                    .rposition(Option::is_some)
+                    .map(|index| Movement::To {
+                        focus: Focus::Properties,
+                        index,
+                        take_focus: true,
+                    })
+                    .or_else(|| {
+                        (self.properties.scroll() > 0).then_some(Movement::Scroll(direction, 1))
+                    })
+            }
+            (Focus::Properties, Direction::Down)
+                if self.property_lines.iter().any(Option::is_some) =>
+            {
+                self.property_lines
+                    .iter()
+                    .enumerate()
+                    .skip(self.properties.cursor() + 1)
+                    .find(|(_, property)| property.is_some())
+                    .map(|(index, _)| Movement::To {
+                        focus: Focus::Properties,
+                        index,
+                        take_focus: true,
+                    })
+                    .or_else(|| {
+                        (self.properties.scroll() < self.properties_limit())
+                            .then_some(Movement::Scroll(direction, 1))
+                    })
+            }
+
+            // Rows with no options (tags and attachments, for example) remain
+            // read-only text panes and retain arrow scrolling.
             (Focus::Properties, Direction::Up) if self.properties.scroll() > 0 => {
                 Some(Movement::Scroll(direction, 1))
             }
-            (Focus::Properties, Direction::Up) => {
-                (!self.state.files.is_empty()).then(|| Movement::To {
-                    focus: Focus::Files,
-                    index: self.state.files.len() - 1,
-                    take_focus: true,
-                })
-            }
+            (Focus::Properties, Direction::Up) => None,
             (Focus::Properties, Direction::Down) => (self.properties.scroll()
                 < self.properties_limit())
             .then_some(Movement::Scroll(direction, 1)),
@@ -2720,33 +2791,16 @@ impl App {
                     take_focus: true,
                 }),
 
-            // Down from the last file crosses into whichever lower pane the
-            // cursor was last in, landing on the first row of the table.
+            // Vertical arrows follow the left-hand stack: files to tracks.
+            // Properties is beside the track table and is entered or left
+            // horizontally, never through a hidden remembered side.
             (Focus::Files, Direction::Down)
                 if self.files.cursor() + 1 >= self.state.files.len() =>
             {
-                (!self.rows().is_empty()).then_some(match self.column {
-                    Side::Left => Movement::To {
-                        focus: Focus::Tracks,
-                        index: 0,
-                        take_focus: true,
-                    },
-                    // Entering from above lands at the top of the pane, which
-                    // is what makes the move reversible: up from a pane that has
-                    // nothing above it leaves the pane.
-                    Side::Right if self.current_track().is_some() => Movement::To {
-                        focus: Focus::Properties,
-                        index: 0,
-                        take_focus: true,
-                    },
-                    // The remembered right-hand pane has nothing to describe on
-                    // the tags captions. The table still has a real row, so go
-                    // there rather than reporting a move that changes no focus.
-                    Side::Right => Movement::To {
-                        focus: Focus::Tracks,
-                        index: 0,
-                        take_focus: true,
-                    },
+                (!self.rows().is_empty()).then_some(Movement::To {
+                    focus: Focus::Tracks,
+                    index: 0,
+                    take_focus: true,
                 })
             }
             (Focus::Files, Direction::Down) => Some(Movement::To {
@@ -2786,17 +2840,23 @@ impl App {
             Pane::Tracks => row
                 .filter(|&row| row < self.rows().len())
                 .unwrap_or(self.tracks.cursor()),
-            // The properties pane's cursor is its scroll position -- there is
-            // nothing in it to select -- so clicking into it lands where it
-            // already was.
-            Pane::Properties => self.properties.scroll(),
+            Pane::Properties => row
+                .filter(|&row| self.property_lines.get(row).is_some_and(Option::is_some))
+                .or_else(|| {
+                    self.property_lines
+                        .get(self.properties.cursor())
+                        .is_some_and(Option::is_some)
+                        .then(|| self.properties.cursor())
+                })
+                .or_else(|| self.property_lines.iter().position(Option::is_some))
+                .unwrap_or(self.properties.scroll()),
         };
 
         let unmoved = self.focus == pane.focus()
             && match pane {
                 Pane::Files => index == self.files.cursor(),
                 Pane::Tracks => index == self.tracks.cursor(),
-                Pane::Properties => true,
+                Pane::Properties => index == self.properties.cursor(),
             };
 
         (!unmoved).then_some(Movement::To {
@@ -2857,7 +2917,6 @@ impl App {
                     take_focus: false,
                 })
             }
-            // The one pane with a viewport rather than a cursor.
             Pane::Properties => {
                 let room = match direction {
                     Direction::Up => self.properties.scroll() > 0,
@@ -2890,14 +2949,14 @@ impl App {
                 // scroll away there would undo the reader's own scrolling.
                 if focus == Focus::Tracks && index != self.tracks.cursor() {
                     self.properties.scroll_to(0);
+                    self.properties.place(0);
+                    self.property_lines.clear();
                 }
 
                 match focus {
                     Focus::Tracks => self.tracks.place(index, self.rows().len()),
                     Focus::Files => self.files.place(index, self.state.files.len()),
-                    // For this pane the index *is* the scroll position, being
-                    // the only thing in it that a cursor could mean.
-                    Focus::Properties => self.properties.scroll_to(index),
+                    Focus::Properties => self.properties.place(index),
                 }
 
                 self.settle_focus();
@@ -2959,6 +3018,7 @@ impl App {
             | Action::Focus(_)
             | Action::Point(..)
             | Action::Wheel(..)
+            | Action::ScrollPage(..)
             | Action::ScrollTo(..)
             | Action::ToggleAllTags
             | Action::Undo
@@ -3116,6 +3176,19 @@ impl App {
                 Some(_) => Effect::Local,
                 None => Effect::Nothing,
             },
+
+            Action::ScrollPage(direction) if self.focus == Focus::Properties => {
+                let room = match direction {
+                    Direction::Up => self.properties.scroll() > 0,
+                    Direction::Down => self.properties.scroll() < self.properties_limit(),
+                };
+                if room {
+                    Effect::Local
+                } else {
+                    Effect::Nothing
+                }
+            }
+            Action::ScrollPage(_) => Effect::Nothing,
 
             // Where the thumb was dragged to. Refused when it would leave the
             // window where it is -- a drag that crosses no row is not a scroll --
@@ -3362,6 +3435,36 @@ impl App {
             // clear, so the hint dims on a cell that is already empty rather
             // than spending a round trip to set what is already set.
             Action::ClearCell => {
+                if self.focus == Focus::Properties {
+                    let Some(property) = self.property_here() else {
+                        return Effect::Nothing;
+                    };
+                    let Some(track) = self.current_track() else {
+                        return Effect::Nothing;
+                    };
+                    let current = crate::document::current(track, &property.key);
+
+                    return match property.kind.as_str() {
+                        "bool" if current == "yes" => {
+                            Effect::Ask(self.set_here(&property.key, false.into()))
+                        }
+                        "string" if !current.is_empty() => Effect::Ask(
+                            self.set_here(&property.key, serde_json::Value::String(String::new())),
+                        ),
+                        "enum" => property.choices.first().map_or(Effect::Nothing, |default| {
+                            if current.is_empty() || current == *default {
+                                Effect::Nothing
+                            } else {
+                                Effect::Ask(self.set_here(
+                                    &property.key,
+                                    serde_json::Value::String(default.clone()),
+                                ))
+                            }
+                        }),
+                        _ => Effect::Nothing,
+                    };
+                }
+
                 let Some(cell) = self.cell else {
                     return Effect::Nothing;
                 };
@@ -3429,6 +3532,41 @@ impl App {
             // needs the core for the list of matches and so cannot be decided
             // by a pure function of the state.
             Action::Edit => {
+                if self.focus == Focus::Properties {
+                    let Some(property) = self.property_here() else {
+                        return Effect::Nothing;
+                    };
+                    let Some(track) = self.current_track() else {
+                        return Effect::Nothing;
+                    };
+                    let current = crate::document::current(track, &property.key);
+
+                    return match property.kind.as_str() {
+                        "bool" => Effect::Ask(
+                            self.set_here(&property.key, serde_json::Value::Bool(current != "yes")),
+                        ),
+                        "enum" => {
+                            let next = property
+                                .choices
+                                .iter()
+                                .position(|choice| choice == &current)
+                                .map(|at| (at + 1) % property.choices.len())
+                                .unwrap_or(0);
+                            property
+                                .choices
+                                .get(next)
+                                .map_or(Effect::Nothing, |choice| {
+                                    Effect::Ask(self.set_here(
+                                        &property.key,
+                                        serde_json::Value::String(choice.clone()),
+                                    ))
+                                })
+                        }
+                        "string" => Effect::Local,
+                        _ => Effect::Nothing,
+                    };
+                }
+
                 let Some(cell) = self.cell else {
                     return Effect::Nothing;
                 };
@@ -3556,6 +3694,14 @@ impl App {
                         }
                     }
 
+                    Action::ScrollPage(direction) => {
+                        let lines = self.properties.page() as isize;
+                        self.properties.scroll_by(match direction {
+                            Direction::Up => -lines,
+                            Direction::Down => lines,
+                        });
+                    }
+
                     // The window leads and the cursor comes as far as it must, so
                     // dragging a bar past your row and back leaves the row where
                     // it was. The heights are the ones the last frame measured --
@@ -3596,9 +3742,12 @@ impl App {
                     Action::Focus(Pane::Tracks) => self.look_at(Focus::Tracks),
                     Action::Focus(Pane::Properties) => self.look_at(Focus::Properties),
 
-                    // Only the name reaches here; every other cell resolves to
-                    // Ask and never gets this far.
-                    Action::Edit => self.begin_prompt(),
+                    // Free text reaches here; flags and choices resolve to Ask
+                    // above and never get this far.
+                    Action::Edit => match self.focus {
+                        Focus::Properties => self.begin_property_prompt(),
+                        _ => self.begin_prompt(),
+                    },
                     Action::EditDestination => self.begin_destination(),
 
                     Action::Mux => {
@@ -3622,17 +3771,6 @@ impl App {
                     _ => {}
                 }
 
-                // Once, here, rather than at each of the six places that set
-                // focus: every one of them would otherwise have to remember, and
-                // the one that forgot would be a navigation bug nobody could see
-                // in the diff.
-                self.column = match self.focus {
-                    Focus::Tracks => Side::Left,
-                    Focus::Properties => Side::Right,
-                    // The files pane has no side; leaving it should return you
-                    // to the one you came from.
-                    Focus::Files => self.column,
-                };
                 None
             }
         }
@@ -3698,8 +3836,54 @@ impl App {
         // knowing how tall the pane is. The properties pane already remembers
         // its own, in `Extent`.
         self.showing = (track_rows, file_rows);
-        self.properties.measured(properties_rows, properties_lines);
+        let properties_changed = self.properties.measured(properties_rows, properties_lines);
+        if properties_changed && self.property_lines.iter().any(Option::is_some) {
+            self.properties.follow();
+        }
         self.follow_cursors(track_rows, file_rows);
+    }
+
+    /// Associates the right pane's rendered lines with the schema properties
+    /// they edit. Wrapping is a rendering decision; accepting the renderer's map
+    /// here keeps Enter aimed at the same line the cursor visibly occupies.
+    pub fn set_property_lines(&mut self, lines: Vec<Option<String>>) {
+        let was = self
+            .property_lines
+            .get(self.properties.cursor())
+            .and_then(Clone::clone);
+
+        self.property_lines = lines;
+        let line = was
+            .as_ref()
+            .and_then(|key| {
+                self.property_lines
+                    .iter()
+                    .position(|property| property.as_ref() == Some(key))
+            })
+            .or_else(|| {
+                (was.is_some() || self.focus == Focus::Properties)
+                    .then(|| self.property_lines.iter().position(Option::is_some))
+                    .flatten()
+            })
+            .unwrap_or_else(|| self.properties.cursor());
+        if line != self.properties.cursor() {
+            self.properties.place(line);
+        }
+    }
+
+    pub fn property_cursor(&self) -> usize {
+        self.properties.cursor()
+    }
+
+    fn property_here(&self) -> Option<&crate::wire::Property> {
+        if !self.properties.shows(self.properties.cursor()) {
+            return None;
+        }
+        let key = self
+            .property_lines
+            .get(self.properties.cursor())?
+            .as_ref()?;
+        self.schema.iter().find(|property| &property.key == key)
     }
 
     /// Scrolls each list so its cursor is on screen, given how many rows each
@@ -3805,6 +3989,7 @@ impl App {
 
         self.mode = Mode::Entering(Prompt {
             what: Editing::Name,
+            property: None,
             label: "name".to_owned(),
             was: name.clone(),
             value: name,
@@ -3827,11 +4012,34 @@ impl App {
         // unchanged-value check reads off the prompt like every other one.
         self.mode = Mode::Entering(Prompt {
             what: Editing::Destination,
+            property: None,
             label: "output".to_owned(),
             was: value.clone(),
             value,
             caret,
             tracks: Vec::new(),
+        });
+    }
+
+    fn begin_property_prompt(&mut self) {
+        let Some(property) = self.property_here().cloned() else {
+            return;
+        };
+        let Some(track) = self.current_track() else {
+            return;
+        };
+        let value = crate::document::current(track, &property.key);
+        let caret = value.graphemes(true).count();
+        let tracks = self.selected();
+
+        self.mode = Mode::Entering(Prompt {
+            what: Editing::Property,
+            property: Some(property.key),
+            label: property.label.to_lowercase(),
+            was: value.clone(),
+            value,
+            caret,
+            tracks,
         });
     }
 
@@ -3963,9 +4171,15 @@ impl App {
             return None;
         }
 
+        let property = match prompt.what {
+            Editing::Name => "name".to_owned(),
+            Editing::Property => prompt.property?,
+            Editing::Destination => unreachable!("handled above"),
+        };
+
         Some(Request::SetTrack {
             tracks: prompt.tracks,
-            property: "name".to_owned(),
+            property,
             value: serde_json::Value::String(value),
         })
     }
@@ -7730,6 +7944,230 @@ mod tests {
         .expect("the fixture schema should parse")
     }
 
+    fn options_schema() -> Vec<crate::wire::Property> {
+        serde_json::from_str(
+            r#"[{"key":"delay","label":"Delay (ms)","kind":"string","appliesTo":["audio","video","subtitles"]},
+                {"key":"commentary","label":"Commentary","kind":"bool","appliesTo":["audio","video","subtitles"]},
+                {"key":"compression","label":"Compression","kind":"enum","choices":["default","none","zlib"],
+                 "appliesTo":["audio","video","subtitles"]}]"#,
+        )
+        .expect("the options fixture schema should parse")
+    }
+
+    fn on_property(app: &mut App, key: &str) {
+        app.learn_schema(options_schema());
+        app.set_viewport(6, 6, 6, 1);
+        app.set_property_lines(vec![Some(key.to_owned())]);
+        app.act(Action::Focus(Pane::Properties));
+    }
+
+    #[test]
+    fn enter_changes_each_kind_of_option_in_the_properties_pane() {
+        let mut flag = app_with(1, &["video"]);
+        on_property(&mut flag, "commentary");
+        assert_eq!(
+            flag.act(Action::Edit),
+            Some(Request::SetTrack {
+                tracks: vec!["t0".to_owned()],
+                property: "commentary".to_owned(),
+                value: serde_json::Value::Bool(true),
+            })
+        );
+
+        let mut choice = app_with(1, &["video"]);
+        on_property(&mut choice, "compression");
+        assert_eq!(
+            choice.act(Action::Edit),
+            Some(Request::SetTrack {
+                tracks: vec!["t0".to_owned()],
+                property: "compression".to_owned(),
+                value: serde_json::Value::String("default".to_owned()),
+            })
+        );
+
+        let mut text = app_with(1, &["video"]);
+        on_property(&mut text, "delay");
+        assert!(text.act(Action::Edit).is_none());
+        assert_eq!(text.prompt().map(Prompt::what), Some(Editing::Property));
+        text.key_in_prompt(KeyCode::Char('5'), KeyModifiers::NONE);
+        let Some(Request::SetTrack {
+            property, value, ..
+        }) = text.commit_prompt()
+        else {
+            panic!("the delay prompt did not produce a track edit")
+        };
+        assert_eq!(property, "delay");
+        assert_eq!(value, serde_json::Value::String("5".to_owned()));
+    }
+
+    #[test]
+    fn the_properties_cursor_skips_everything_that_is_not_a_value() {
+        let mut app = app_with(1, &["video"]);
+        app.learn_schema(options_schema());
+        app.set_viewport(6, 6, 6, 5);
+        app.set_property_lines(vec![
+            None,
+            Some("delay".to_owned()),
+            None,
+            Some("commentary".to_owned()),
+            None,
+        ]);
+
+        app.act(Action::Focus(Pane::Properties));
+        assert_eq!(app.property_cursor(), 1, "focus lands on the first value");
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(
+            app.property_cursor(),
+            3,
+            "the label/reference line is skipped"
+        );
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(app.property_cursor(), 1);
+    }
+
+    #[test]
+    fn returning_from_the_track_table_restores_the_properties_field() {
+        let mut app = app_with(1, &["video"]);
+        app.learn_schema(options_schema());
+        app.set_viewport(6, 6, 6, 5);
+        app.set_property_lines(vec![
+            None,
+            Some("delay".to_owned()),
+            None,
+            Some("commentary".to_owned()),
+            None,
+        ]);
+
+        app.act(Action::Focus(Pane::Properties));
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.property_cursor(), 3);
+
+        app.act(Action::CrossPane(Side::Left));
+        assert_eq!(app.focus(), Focus::Tracks);
+        app.act(Action::CrossPane(Side::Right));
+
+        assert_eq!(app.focus(), Focus::Properties);
+        assert_eq!(
+            app.property_cursor(),
+            3,
+            "returning to the pane forgot its field"
+        );
+    }
+
+    #[test]
+    fn returning_to_properties_does_not_reset_its_independent_scroll() {
+        let mut app = app_with(1, &["video"]);
+        app.learn_schema(options_schema());
+        app.set_viewport(6, 6, 3, 20);
+        let mut lines = vec![None; 20];
+        lines[1] = Some("delay".to_owned());
+        app.set_property_lines(lines);
+
+        app.act(Action::Focus(Pane::Properties));
+        app.act(Action::ScrollPage(Direction::Down));
+        assert_eq!((app.property_cursor(), app.properties.scroll()), (1, 3));
+
+        app.act(Action::CrossPane(Side::Left));
+        app.act(Action::CrossPane(Side::Right));
+
+        assert_eq!(app.focus(), Focus::Properties);
+        assert_eq!(
+            (app.property_cursor(), app.properties.scroll()),
+            (1, 3),
+            "returning to the pane coupled its field cursor and text viewport"
+        );
+    }
+
+    #[test]
+    fn arrows_scroll_past_the_first_and_last_properties_fields() {
+        let mut app = app_with(1, &["video"]);
+        app.learn_schema(options_schema());
+        app.set_viewport(6, 6, 3, 12);
+        let mut lines = vec![None; 12];
+        lines[2] = Some("delay".to_owned());
+        lines[5] = Some("commentary".to_owned());
+        app.set_property_lines(lines);
+        app.act(Action::Focus(Pane::Properties));
+
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.property_cursor(), 5);
+        let before = app.properties.scroll();
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.property_cursor(), 5, "the last field lost selection");
+        assert_eq!(app.properties.scroll(), before + 1);
+
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(app.property_cursor(), 2);
+        app.act(Action::ScrollPage(Direction::Down));
+        let before = app.properties.scroll();
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(app.property_cursor(), 2, "the first field lost selection");
+        assert_eq!(app.properties.scroll(), before - 1);
+        assert_eq!(app.focus(), Focus::Properties, "an arrow escaped the pane");
+    }
+
+    #[test]
+    fn paging_scrolls_reference_text_without_moving_the_field_cursor() {
+        let mut app = app_with(1, &["video"]);
+        app.learn_schema(options_schema());
+        app.set_viewport(6, 6, 3, 20);
+        let mut lines = vec![None; 20];
+        lines[1] = Some("delay".to_owned());
+        app.set_property_lines(lines);
+        app.act(Action::Focus(Pane::Properties));
+
+        app.act(Action::ScrollPage(Direction::Down));
+        assert_eq!(app.properties.scroll(), 3);
+        assert_eq!(app.property_cursor(), 1, "paging moved the field cursor");
+        assert!(
+            !app.is_available(Action::Edit),
+            "a hidden field stayed active"
+        );
+
+        app.act(Action::ScrollPage(Direction::Up));
+        assert_eq!(app.properties.scroll(), 0);
+        assert!(app.is_available(Action::Edit));
+    }
+
+    #[test]
+    fn ctrl_u_clears_the_value_in_the_properties_pane() {
+        let mut text = app_with(1, &["video"]);
+        text.state.tracks[0].settings.delay = "150".to_owned();
+        on_property(&mut text, "delay");
+        assert_eq!(
+            text.act(Action::ClearCell),
+            Some(Request::SetTrack {
+                tracks: vec!["t0".to_owned()],
+                property: "delay".to_owned(),
+                value: serde_json::Value::String(String::new()),
+            })
+        );
+
+        let mut flag = app_with(1, &["video"]);
+        flag.state.tracks[0].settings.commentary = true;
+        on_property(&mut flag, "commentary");
+        assert_eq!(
+            flag.act(Action::ClearCell),
+            Some(Request::SetTrack {
+                tracks: vec!["t0".to_owned()],
+                property: "commentary".to_owned(),
+                value: serde_json::Value::Bool(false),
+            })
+        );
+
+        let mut choice = app_with(1, &["video"]);
+        choice.state.tracks[0].settings.compression = "zlib".to_owned();
+        on_property(&mut choice, "compression");
+        assert_eq!(
+            choice.act(Action::ClearCell),
+            Some(Request::SetTrack {
+                tracks: vec!["t0".to_owned()],
+                property: "compression".to_owned(),
+                value: serde_json::Value::String("default".to_owned()),
+            })
+        );
+    }
+
     #[test]
     fn a_row_goes_to_the_editor_only_where_there_is_something_to_edit() {
         use crate::command::Target;
@@ -8197,48 +8635,29 @@ mod tests {
     }
 
     #[test]
-    fn the_properties_pane_is_left_upwards_and_returned_to_downwards() {
-        // The files pane spans the full width, so "down from the files" has two
-        // answers. Landing in the table after leaving the properties would be a
-        // move that does not undo itself.
+    fn properties_arrows_do_not_jump_into_the_files_pane() {
         let mut app = app_with(2, &["video", "audio"]);
         app.act(Action::CrossPane(Side::Right));
         assert_eq!(app.focus(), Focus::Properties);
 
-        // Nothing below the fold, so up leaves rather than scrolling.
+        // Nothing above the fold: this is a dead end, not a hidden pane switch.
         app.set_viewport(4, 4, 8, 3);
         app.act(Action::MoveCursor(Direction::Up));
         assert_eq!(
             app.focus(),
-            Focus::Files,
-            "up out of the properties reaches the files"
-        );
-        assert_eq!(app.files.cursor(), 1, "landing on the nearest row");
-
-        app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(
-            app.focus(),
             Focus::Properties,
-            "and down returns to the side it came from"
+            "up out of properties jumped into the files"
         );
 
-        // Whereas leaving sideways puts the cursor back in the left column, and
-        // the round trip follows it there.
+        // Sideways navigation remains the deliberate way back to the table.
         app.act(Action::CrossPane(Side::Left));
-        app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.focus(), Focus::Files);
-        app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(
-            app.focus(),
-            Focus::Tracks,
-            "the column follows the cursor, not the last visit"
-        );
+        assert_eq!(app.focus(), Focus::Tracks);
     }
 
     #[test]
-    fn the_properties_pane_scrolls_before_it_is_left() {
-        // Arrows in that pane move its viewport, because nothing in it is
-        // selectable. Only once there is no more above does up become a move.
+    fn read_only_properties_arrows_scroll_but_do_not_leave_the_pane() {
+        // A pane with no editable fields is reference text. Its arrows scroll,
+        // but reaching the top is not an implicit pane-navigation command.
         let mut app = app_with(1, &["video"]);
         app.act(Action::CrossPane(Side::Right));
         app.set_viewport(4, 4, 3, 9);
@@ -8258,11 +8677,8 @@ mod tests {
         );
 
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(
-            app.focus(),
-            Focus::Files,
-            "only then does up leave the pane"
-        );
+        assert_eq!(app.focus(), Focus::Properties, "up escaped the pane");
+        assert_eq!(app.properties.scroll(), 0, "the dead end moved the text");
     }
 
     fn tagged_app(treatment: crate::layout::TagsTreatment) -> App {
@@ -8747,6 +9163,9 @@ mod tests {
         match app.focus {
             Focus::Tracks => (Focus::Tracks, app.tracks.cursor()),
             Focus::Files => (Focus::Files, app.files.cursor()),
+            Focus::Properties if app.property_lines.iter().any(Option::is_some) => {
+                (Focus::Properties, app.properties.cursor())
+            }
             Focus::Properties => (Focus::Properties, app.properties.scroll()),
         }
     }
@@ -9191,7 +9610,7 @@ mod tests {
     }
 
     #[test]
-    fn arrows_scroll_the_details_rather_than_moving_between_rows() {
+    fn arrows_scroll_read_only_details_without_moving_between_tracks() {
         let mut app = app_with(0, &["video", "audio"]);
         app.act(Action::CrossPane(Side::Right));
         app.set_viewport(10, 0, 4, 9); // nine lines of text in four rows

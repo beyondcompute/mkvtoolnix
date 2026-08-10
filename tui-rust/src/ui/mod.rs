@@ -58,6 +58,7 @@ pub struct Hint {
 /// does not mean changing the signature of every pane.
 pub struct View<'a> {
     pub state: &'a State,
+    pub schema: &'a [crate::wire::Property],
     pub layout: &'a Layout,
     pub theme: &'a Theme,
     pub focus: Focus,
@@ -73,6 +74,8 @@ pub struct View<'a> {
     /// First line of the properties pane to draw. Lines, not fields: the pane is
     /// wrapped text, and a field can be three rows tall.
     pub properties_offset: usize,
+    /// Line under the keyboard cursor in the wrapped Properties pane.
+    pub properties_cursor: usize,
     /// Ids of files a scan is running on and has been for long enough to say so.
     pub measuring: Vec<String>,
     /// What the keyboard is doing. One value rather than a field per mode:

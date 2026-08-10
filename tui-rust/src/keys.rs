@@ -200,6 +200,15 @@ pub fn default_keymap() -> Vec<Binding> {
             Some("arrows"),
         ),
         plain(KeyCode::Down, Action::MoveCursor(Direction::Down), None),
+        // Arrows belong to form fields in the Properties pane. Paging belongs
+        // to the document around them, so long facts and tags remain fully
+        // keyboard-scrollable without making labels pretend to be controls.
+        plain(
+            KeyCode::PageUp,
+            Action::ScrollPage(Direction::Up),
+            Some("pgup/dn"),
+        ),
+        plain(KeyCode::PageDown, Action::ScrollPage(Direction::Down), None),
         // One entry for every way of changing pane: tab cycles, f/t/p jump. Two
         // entries said the same thing twice in a bar that is short of columns.
         //

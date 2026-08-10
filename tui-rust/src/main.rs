@@ -1097,23 +1097,31 @@ fn interactive(
         // offset and the offset is what the view carries. Same function the
         // renderer uses, so "how far can this scroll" and "what is on screen"
         // cannot disagree.
-        let properties_lines = properties
-            .map(|area| {
-                ui::editor::lines_for(
-                    &application.state,
-                    &settings,
-                    &theme,
-                    application.current_track(),
-                    application.selected().len(),
-                    area.width,
-                    false,
-                )
-                .lines
-                .len()
-            })
+        let properties_body = properties.map(|area| {
+            ui::editor::lines_for(
+                &application.state,
+                application.schema(),
+                &settings,
+                &theme,
+                application.current_track(),
+                application.selected().len(),
+                area.width,
+                false,
+            )
+        });
+        let properties_lines = properties_body
+            .as_ref()
+            .map(|body| body.lines.len())
             .unwrap_or(0);
 
         application.set_viewport(track_rows, file_rows, properties_rows, properties_lines);
+        let mut property_lines = vec![None; properties_lines];
+        if let Some(body) = properties_body {
+            for (line, property) in body.properties {
+                property_lines[line] = Some(property);
+            }
+        }
+        application.set_property_lines(property_lines);
 
         // Which cells the arrows can stop on, which depends on which columns fit
         // -- so it is a layout fact and arrives the same way the row counts do.
@@ -1138,6 +1146,7 @@ fn interactive(
 
         let view = ui::View {
             state: &application.state,
+            schema: application.schema(),
             layout: &settings,
             theme: &theme,
             focus: application.focus(),
@@ -1146,6 +1155,7 @@ fn interactive(
             track_offset: application.tracks.offset(),
             file_offset: application.files.offset(),
             properties_offset: application.properties.scroll(),
+            properties_cursor: application.property_cursor(),
             measuring: application.spinning(),
             mode: application.mode(),
             progress: application.progress,
@@ -1397,6 +1407,7 @@ fn interactive(
                 let offsets = mouse::Offsets {
                     tracks: application.tracks.offset(),
                     files: application.files.offset(),
+                    properties: application.properties.scroll(),
                 };
                 let landed = mouse::hit(&settings, area, offsets, mouse.column, mouse.row);
 

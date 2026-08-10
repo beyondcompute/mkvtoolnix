@@ -370,6 +370,31 @@ message it used to carry — "re-read from disk, its tracks are selected again" 
 was accurate, and getting rid of the thing it described was better than wording
 it well.
 
+## Editing track options
+
+The Properties pane puts the less common track controls in an **Options**
+section between the file facts and the read-only tags. Delay comes first, then
+stretch, default duration, compression and the role/accessibility flags that
+apply to that kind of track. Character set is held back until the
+core exposes MKVToolNix's supported charset vocabulary; the Qt control is a
+list, not a free-text field. The list comes from
+`merge.trackSchema`; an audio row therefore cannot acquire a video-only field.
+The tags-file path is deliberately absent—the **Tags** section describes parsed
+metadata, and putting a second, unrelated meaning of “tags” beside it would be
+misleading.
+
+The field cursor stops only on editable values; labels, facts and tag lines are
+not cursor positions. Up and down move between values; leaving for the track
+table and returning restores the same value. At the first or last value, the
+same arrows scroll into the reference text instead of jumping into another
+pane. `enter` toggles a yes/no option, cycles compression or puts a caret in the
+value itself for text such as delay. Enter commits text and Esc cancels it,
+exactly as for a name in the track table. `Ctrl+U` clears the selected value:
+text becomes empty, a flag becomes `no`, and compression returns to `default`.
+The wheel and scrollbar move the surrounding reference text without changing
+which value is selected; `PageUp` and `PageDown` provide the same separation
+from the keyboard.
+
 ## Editing somewhere bigger
 
 `x` hands the row under the cursor to `$EDITOR`; `ctrl+x` hands the column the

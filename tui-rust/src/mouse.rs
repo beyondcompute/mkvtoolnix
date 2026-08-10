@@ -23,6 +23,7 @@ use crate::ui::inner;
 pub struct Offsets {
     pub tracks: usize,
     pub files: usize,
+    pub properties: usize,
 }
 
 /// What is under the pointer.
@@ -55,13 +56,14 @@ pub struct Hit {
 pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Option<Hit> {
     let panes = layout.split(area);
 
-    // The properties pane first: it has no rows to speak of. Its arrows scroll
-    // it, so a click in it says only "work in this pane now".
+    // The properties pane first: its wrapped lines are rows now that some carry
+    // controls, so a click can aim Enter at the value it visibly landed on.
     if let Some(editor) = panes.editor {
         if contains(editor, x, y) {
+            let body = inner(layout, editor);
             return Some(Hit {
                 pane: Pane::Properties,
-                row: None,
+                row: row_in(body, y, 0, offsets.properties),
                 header: false,
                 column: None,
             });
@@ -437,13 +439,13 @@ mod tests {
             let area = Rect { x: 0, y: 0, width, height };
             let panes = layout.split(area);
 
-            let Some(landed) = hit(&layout, area, Offsets { tracks: offset, files: offset }, x, y) else { return Ok(()) };
+            let Some(landed) = hit(&layout, area, Offsets { tracks: offset, files: offset, properties: offset }, x, y) else { return Ok(()) };
             let Some(row) = landed.row else { return Ok(()) };
 
             let (rect, header) = match landed.pane {
                 Pane::Tracks => (panes.tracks, layout.tracks_header.height()),
                 Pane::Files => (panes.files.expect("a hit on a pane that was placed"), 0),
-                Pane::Properties => unreachable!("that pane reports no rows"),
+                Pane::Properties => (panes.editor.expect("a properties hit"), 0),
             };
 
             let body = inner(&layout, rect);
@@ -1129,6 +1131,7 @@ mod tests {
         let offsets = Offsets {
             tracks: 7,
             files: 0,
+            properties: 0,
         };
         assert_eq!(
             hit(&layout, area(), offsets, 5, first).and_then(|hit| hit.row),

@@ -48,7 +48,7 @@ std::vector<TrackProperty> const &properties() {
     { Q("tags"),             Q("Tags file"),         PropKind::Path,     audioVideoSubs, true,  {} },
     { Q("characterSet"),     Q("Character set"),     PropKind::String,   subsChapters,   false, {},
       Q("a character set name (e.g. UTF-8 or ISO-8859-15)") },
-    { Q("delay"),            Q("Delay"),             PropKind::String,   timingTypes,    false, {},
+    { Q("delay"),            Q("Delay (ms)"),        PropKind::String,   timingTypes,    false, {},
       Q("milliseconds, may be negative or fractional (e.g. -200)") },
     { Q("stretchBy"),        Q("Stretch by"),        PropKind::String,   timingTypes,    false, {},
       Q("a factor or a ratio (e.g. 1.0303 or 25/24)") },

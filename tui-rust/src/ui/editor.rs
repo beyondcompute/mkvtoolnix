@@ -158,6 +158,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
 
     let pane = lines_for(
         view.state,
+        view.schema,
         view.layout,
         view.theme,
         on,
@@ -171,7 +172,33 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
         .min(pane.lines.len().saturating_sub(rows));
 
     let block = titled_block(view.layout, view.theme, "Properties", focused);
-    let visible: Vec<Line> = pane.lines.iter().skip(offset).take(rows).cloned().collect();
+    let visible: Vec<Line> = pane
+        .lines
+        .iter()
+        .enumerate()
+        .skip(offset)
+        .take(rows)
+        .map(|(index, line)| {
+            let mut line = line.clone();
+            let property = pane
+                .properties
+                .iter()
+                .find(|(at, _)| *at == index)
+                .map(|(_, key)| key.as_str());
+            if focused && index == view.properties_cursor {
+                if let Some(prompt) = view
+                    .mode
+                    .entering_what(crate::app::Editing::Property)
+                    .filter(|prompt| prompt.property() == property)
+                {
+                    line = editing_value(line, prompt, view.theme);
+                } else if property.is_some() {
+                    line = cursor_on_value(line, view.theme);
+                }
+            }
+            line
+        })
+        .collect();
 
     frame.render_widget(Paragraph::new(visible).block(block), area);
     // No header rows to skip past: this pane's content starts at its border.
@@ -240,6 +267,34 @@ fn tee_headings(
     }
 }
 
+/// Marks the controlled value, never the label that names it.
+fn cursor_on_value(mut line: Line<'static>, theme: &Theme) -> Line<'static> {
+    if let Some(value) = line.spans.last_mut() {
+        value.style = theme.cursor_cell(value.style, false);
+    }
+    line
+}
+
+/// Draws free text in the value it belongs to, using the same caret treatment
+/// as the table's in-place name editor.
+fn editing_value(
+    mut line: Line<'static>,
+    prompt: &crate::app::Prompt,
+    theme: &Theme,
+) -> Line<'static> {
+    let Some(value) = line.spans.pop() else {
+        return line;
+    };
+    let room = display_width(&value.content);
+    line.spans.extend(super::caret_spans(
+        prompt.value(),
+        prompt.caret(),
+        room,
+        value.style.patch(theme.text_entry()),
+    ));
+    line
+}
+
 /// The whole pane as lines, before any of it is clipped.
 ///
 /// Separate from drawing because the caller has to know how many lines there
@@ -256,10 +311,13 @@ pub struct Body {
     /// is for the renderer to spot a heading by its colour, which makes styling
     /// load-bearing and breaks silently the day two things share a colour.
     pub headings: Vec<usize>,
+    /// `(line, merge.setTrack key)` for the controls among those lines.
+    pub properties: Vec<(usize, String)>,
 }
 
 pub fn lines_for(
     state: &State,
+    schema: &[crate::wire::Property],
     _layout: &Layout,
     theme: &Theme,
     track: Option<&crate::model::Track>,
@@ -286,6 +344,7 @@ pub fn lines_for(
 
     let mut lines: Vec<Line> = Vec::new();
     let mut headings: Vec<usize> = Vec::new();
+    let mut properties: Vec<(usize, String)> = Vec::new();
 
     match track {
         None => lines.push(Line::from(Span::styled("(no track)", theme.dim()))),
@@ -462,6 +521,57 @@ pub fn lines_for(
                 fact(&mut lines, label, &value);
             }
 
+            // The fields that do not fit sensibly in the track table. The core's
+            // schema decides applicability; this pane only chooses their order
+            // and deliberately leaves the tags-file path and character-set
+            // vocabulary to controls that can represent them honestly.
+            let table = ["name", "language", "default", "forced", "enabled", "tags"];
+            let order = |key: &str| match key {
+                "delay" => 0,
+                "stretchBy" => 1,
+                "defaultDuration" => 2,
+                "compression" => 3,
+                "original" => 4,
+                "commentary" => 5,
+                "hearingImpaired" => 6,
+                "visualImpaired" => 7,
+                "textDescriptions" => 8,
+                _ => usize::MAX,
+            };
+            let appended = track.stream().is_some_and(|stream| stream.appended());
+            let mut options: Vec<_> = schema
+                .iter()
+                .filter(|property| {
+                    property.applies_to(&track.kind)
+                        && !table.contains(&property.key.as_str())
+                        && !(appended && property.skip_when_appended)
+                        && order(&property.key) != usize::MAX
+                })
+                .collect();
+            options.sort_by_key(|property| order(&property.key));
+
+            if !options.is_empty() {
+                section(&mut lines, &mut headings, "Options");
+                let option_label = (body.width as usize).saturating_sub(8).min(18);
+                let option_value = (body.width as usize).saturating_sub(option_label);
+
+                for property in options {
+                    let mut value = crate::document::current(track, &property.key);
+                    if value.is_empty() {
+                        value = "—".to_owned();
+                    }
+                    let line = lines.len();
+                    lines.push(Line::from(vec![
+                        Span::styled(fit(&property.label, option_label), theme.dim()),
+                        Span::styled(
+                            fit(&value, option_value),
+                            theme.normal().patch(theme.editable_background()),
+                        ),
+                    ]));
+                    properties.push((line, property.key.clone()));
+                }
+            }
+
             // The file's own metadata, under its own heading: these are whatever
             // whoever made the file chose to write, not a fixed set, so they
             // cannot be folded in among the fields above.
@@ -519,14 +629,109 @@ pub fn lines_for(
         }
     }
 
-    Body { lines, headings }
+    Body {
+        lines,
+        headings,
+        properties,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+    use ratatui::style::{Modifier, Style};
+    use ratatui::text::{Line, Span};
 
     use super::{display_width, wrap};
+
+    #[test]
+    fn the_form_cursor_marks_the_value_and_not_its_label() {
+        let label = Style::default().add_modifier(Modifier::DIM);
+        let value = Style::default();
+        let line = Line::from(vec![
+            Span::styled("Delay             ", label),
+            Span::styled("-150 ms ", value),
+        ]);
+
+        let marked = super::cursor_on_value(line, &crate::theme::Theme::dark());
+        assert_eq!(marked.spans[0].style, label, "the label became the control");
+        assert!(
+            marked.spans[1]
+                .style
+                .add_modifier
+                .contains(Modifier::REVERSED),
+            "the value did not receive the cursor"
+        );
+    }
+
+    #[test]
+    fn options_follow_the_useful_order_and_leave_out_the_tags_file() {
+        let state: crate::model::State = serde_json::from_str(
+            r#"{"global":{},"tracks":[{"id":"t0","type":"video","copy":true,
+                 "delay":"-150","commentary":true,"compression":"none","tags":"track.xml"}]}"#,
+        )
+        .expect("the state fixture");
+        let schema: Vec<crate::wire::Property> = serde_json::from_str(
+            r#"[{"key":"commentary","label":"Commentary","kind":"bool","appliesTo":["video"]},
+                {"key":"tags","label":"Tags file","kind":"path","appliesTo":["video"]},
+                {"key":"compression","label":"Compression","kind":"enum","choices":["default","none","zlib"],"appliesTo":["video"]},
+                {"key":"delay","label":"Delay (ms)","kind":"string","appliesTo":["video"]}]"#,
+        )
+        .expect("the schema fixture");
+
+        let body = super::lines_for(
+            &state,
+            &schema,
+            &crate::layout::Layout::default(),
+            &crate::theme::Theme::dark(),
+            state.tracks.first(),
+            1,
+            32,
+            false,
+        );
+        let keys: Vec<&str> = body
+            .properties
+            .iter()
+            .map(|(_, key)| key.as_str())
+            .collect();
+
+        assert_eq!(keys, ["delay", "compression", "commentary"]);
+        assert!(!keys.contains(&"tags"));
+    }
+
+    #[test]
+    fn chapters_offer_their_direct_timing_options() {
+        let state: crate::model::State = serde_json::from_str(
+            r#"{"global":{},"tracks":[{"id":"c0","type":"chapters","copy":true}]}"#,
+        )
+        .expect("the chapters fixture");
+        let schema: Vec<crate::wire::Property> = serde_json::from_str(
+            r#"[{"key":"commentary","label":"Commentary","kind":"bool","appliesTo":["audio","video","subtitles"]},
+                {"key":"characterSet","label":"Character set","kind":"string","appliesTo":["subtitles","chapters"]},
+                {"key":"defaultDuration","label":"Default duration","kind":"string","appliesTo":["video"]},
+                {"key":"stretchBy","label":"Stretch by","kind":"string","appliesTo":["audio","video","subtitles","chapters"]},
+                {"key":"delay","label":"Delay (ms)","kind":"string","appliesTo":["audio","video","subtitles","chapters"]}]"#,
+        )
+        .expect("the schema fixture");
+
+        let body = super::lines_for(
+            &state,
+            &schema,
+            &crate::layout::Layout::default(),
+            &crate::theme::Theme::dark(),
+            state.tracks.first(),
+            1,
+            32,
+            false,
+        );
+        let keys: Vec<&str> = body
+            .properties
+            .iter()
+            .map(|(_, key)| key.as_str())
+            .collect();
+
+        assert_eq!(keys, ["delay", "stretchBy"]);
+    }
 
     #[test]
     fn a_value_of_nothing_but_spaces_still_gets_a_row() {

@@ -146,15 +146,14 @@ ASKED FOR, NOT BUILT YET
 
     Where each editor goes:
       flags       nothing -- enter toggles
-      enum        a short overlay list at the row
+      enum        enter advances the choices in the value cell
       language    the same overlay, filtering as you type
-      strings     a prompt line above the status bar, full width
+      strings     a caret in the value cell; enter commits, esc cancels
 
-    The prompt line is not a fallback, it is the answer to a real constraint: a
-    track name has no length limit -- Matroska's TrackName is a plain UTF-8
-    string, and mkvmerge does not cap it -- so the property people edit most is
-    the one that cannot be edited inside its column. Release names run past 60
-    characters routinely.
+    Text uses the same in-place editor wherever it appears. Long values are
+    windowed around the caret instead of introducing a second prompt location;
+    the full name remains readable in the Properties pane when it is not being
+    edited.
 
     Prerequisite: the cursor is a row and this needs a cell -- a row *and* a
     column. `Column::is_editable` has existed since the first table and nothing
@@ -381,6 +380,24 @@ UNDECIDED
     is a form, not an editor. Fixing it is fields in describeTrack, and it is
     worth doing on its own: the tracks pane cannot show compression or delay
     either.
+
+[x] Edit the non-table schema fields directly in the Properties pane: delay,
+    stretch, default duration, compression and the five
+    role/accessibility flags. The tags-file path stays in the external editor;
+    the pane's Tags section is parsed metadata and should not carry two meanings.
+
+[ ] Give character set a searchable in-place selector. Qt's
+    `CharacterSetComboBox` is a non-editable list of the common/all supported
+    sets plus values found in loaded sources; `merge.trackSchema` currently
+    flattens it to `kind: string` without exposing that vocabulary. Do not ship
+    it as an unconstrained text field.
+
+[ ] Mark values changed in this session with a subtle value-only accent. This
+    needs the core to report changed property keys against a complete baseline;
+    `merge.state` currently exposes only current values, while Track's `WasSet`
+    fields cover flags but not delay, stretch and the other text options. Do not
+    infer this from a value merely being non-default: it may have come from the
+    source file.
 
     THE SECOND PREREQUISITE. A column is twenty tracks with twenty different
     values, and setTrack takes one props map for many tracks -- so it is one call

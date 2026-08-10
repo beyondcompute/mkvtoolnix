@@ -163,6 +163,7 @@ pub fn render_file_dragged(
 
     let view = View {
         state,
+        schema: &[],
         layout,
         theme: &theme,
         focus: Focus::Files,
@@ -171,6 +172,7 @@ pub fn render_file_dragged(
         track_offset: 0,
         file_offset: 0,
         properties_offset: 0,
+        properties_cursor: 0,
         measuring: Vec::new(),
         mode: &crate::app::Mode::Browsing,
         progress: None,
@@ -398,6 +400,7 @@ pub fn render_running(
 
     let view = View {
         state,
+        schema: &[],
         layout,
         theme: &theme,
         focus: Focus::Tracks,
@@ -406,6 +409,7 @@ pub fn render_running(
         track_offset: 0,
         file_offset: 0,
         properties_offset: 0,
+        properties_cursor: 0,
         measuring: Vec::new(),
         mode: &crate::app::Mode::Browsing,
         progress,
@@ -572,6 +576,7 @@ fn render_view_full(
         .unwrap_or_default();
     let view = View {
         state,
+        schema: &[],
         layout,
         theme: &theme,
         focus,
@@ -580,6 +585,7 @@ fn render_view_full(
         track_offset,
         file_offset: 0,
         properties_offset: 0,
+        properties_cursor: 0,
         measuring,
         mode,
         progress: None,
@@ -646,7 +652,8 @@ pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::M
             "─".repeat((pane as usize).saturating_sub(heading.chars().count()))
         ));
 
-        for line in ui::editor::lines_for(state, layout, &theme, Some(track), 1, pane, false).lines
+        for line in
+            ui::editor::lines_for(state, &[], layout, &theme, Some(track), 1, pane, false).lines
         {
             let text: String = line
                 .spans
@@ -1233,6 +1240,7 @@ mod tests {
             .expect("the sample has one");
         let lines = ui::editor::lines_for(
             &state,
+            &[],
             &layout,
             &theme,
             state.tracks.get(chapters),
@@ -1269,6 +1277,7 @@ mod tests {
             .expect("the sample has one");
         let lines = ui::editor::lines_for(
             &state,
+            &[],
             &layout,
             &theme,
             state.tracks.get(global),
@@ -1310,8 +1319,16 @@ mod tests {
             .or_else(|| state.tracks.iter().position(|track| track.is_tags_row()))
             .expect("the sample has a tags row");
 
-        let lines =
-            ui::editor::lines_for(&state, &layout, &theme, state.tracks.get(at), 1, 30, false);
+        let lines = ui::editor::lines_for(
+            &state,
+            &[],
+            &layout,
+            &theme,
+            state.tracks.get(at),
+            1,
+            30,
+            false,
+        );
         let text: Vec<String> = lines
             .lines
             .iter()
@@ -1751,7 +1768,8 @@ mod tests {
                 continue;
             }
 
-            let lines = ui::editor::lines_for(&state, &layout, &theme, Some(track), 1, 40, false);
+            let lines =
+                ui::editor::lines_for(&state, &[], &layout, &theme, Some(track), 1, 40, false);
             let text: Vec<String> = lines
                 .lines
                 .iter()
