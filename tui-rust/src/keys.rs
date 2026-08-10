@@ -43,10 +43,10 @@
 //!
 //! **R4. `ctrl`+letter is the same letter's verb, varied -- never a different
 //! verb.** `a` appends onto a file, `ctrl+a` un-appends one. `x` is this row,
-//! `ctrl+x` this column. `q` quits, `ctrl+q` quits from a cell where `q` is a
-//! letter. One written exception, `ctrl+u`: readline's kill-to-start, which no shell
-//! user reads as undo-with-a-modifier. *Enforced:* `Action::varies_from`, exhaustive,
-//! plus `a_control_binding_is_a_variation_of_its_own_letter`. *Forbids* `ctrl+r` for
+//! `ctrl+x` this column. One written exception, `ctrl+u`: readline's
+//! kill-to-start, which no shell user reads as undo-with-a-modifier. *Enforced:*
+//! `Action::varies_from`, exhaustive, plus
+//! `a_control_binding_is_a_variation_of_its_own_letter`. *Forbids* `ctrl+r` for
 //! reload -- there is no `r` verb for it to vary -- and forbids `ctrl+i` and
 //! `ctrl+m` outright, which the terminal cannot send.
 //!
@@ -129,16 +129,17 @@
 //! `the_bitrate_ladder_holds_its_columns`, the second because a control that
 //! shifts under the hand is its own defect.
 //!
-//! **S4. The escape hatches survive.** `esc` backs out; `ctrl+q` quits. `ctrl+q`
-//! exists solely for surfaces where `q` is a letter (see its binding below) and
-//! reached none of them, so it fired only where the plain key already worked.
-//! *Enforced:* `ENCODE_KEYS` carries it; the other three surfaces do not yet.
+//! **S4. Esc backs out of a surface; `q` quits from normal navigation.** A surface
+//! that owns the keyboard may need to accept `q` as text, and one extra `esc`
+//! before quitting is clearer than a second, hidden quit command. `ctrl+q` is not
+//! a TUI convention and is traditionally terminal flow control, so it is not a
+//! binding here.
 //!
 //! **S5. Bindings live in a table, never in a `match`.** The reason this file
 //! opens with: a binding inside a `match` cannot be listed, dimmed, tested or
 //! changed, and its footer becomes a second list maintained by hand. *Enforced:*
-//! `app::ENCODE_KEYS`, from which the box's footer is generated. The open box,
-//! the prompt and the confirm dialog have not had this treatment.
+//! `app::ENCODE_KEYS`, from which the box's footer is generated, and by the
+//! prompt and confirmation tables. The open box has not had this treatment yet.
 //!
 //! Where the next few go, so they are not decided twice: **attach** is `ctrl+a`
 //! *inside* the open box (R2 says the letter is taken, R8 says it needs a path, R4
@@ -379,20 +380,6 @@ pub fn default_keymap() -> Vec<Binding> {
             Some("ctrl+u"),
         ),
         plain(KeyCode::Char('q'), Action::Quit, Some("q")),
-        // The same, through a modifier, so that quitting survives a cell that is
-        // taking text -- where "q" is a q. No hint of its own: the bar would
-        // carry two entries for one action every moment of every session to
-        // cover the one moment the plain key is a letter, and the plain hint
-        // dims then, which is the signal that something else is going on.
-        //
-        // Bound rather than left to esc-then-q because "I cannot get out" is the
-        // one thing a terminal program must never be.
-        with(
-            KeyModifiers::CONTROL,
-            KeyCode::Char('q'),
-            Action::Quit,
-            None,
-        ),
         // Esc is deliberately NOT bound to quit.
         //
         // With "Option as Meta" enabled -- common on macOS -- alt+up is sent as
@@ -485,9 +472,9 @@ pub fn hints(keymap: &[Binding]) -> Vec<(&'static str, Vec<Action>)> {
 /// -- which is worse than not advertising it, because it is wrong rather than
 /// missing.
 ///
-/// A modifier is what takes a key back out of the text. That is the whole
-/// reason `ctrl+q` is bound beside `q` and `ctrl+u` clears a cell, and this
-/// function used to ignore it: it read `KeyCode::Char('u')` off the `ctrl+u`
+/// A modifier can make a letter a command instead of text. `ctrl+u` clears a
+/// cell, and this function used to ignore the modifier: it read
+/// `KeyCode::Char('u')` off the `ctrl+u`
 /// binding and dimmed a hint for a key that works perfectly well there. The
 /// modifiers are half of what identifies a binding, and every reader has to use
 /// both halves.
@@ -566,7 +553,7 @@ mod tests {
     #[test]
     fn a_control_binding_is_a_variation_of_its_own_letter() {
         // R4. `a` appends and `ctrl+a` un-appends; `x` is this row and `ctrl+x` this
-        // column; `q` quits and `ctrl+q` quits where `q` is a letter. A control key
+        // column. A control key
         // that means an unrelated verb is a second keyspace nobody can predict, so
         // it has to name the plain letter it varies -- or say why it does not.
         let keymap = default_keymap();

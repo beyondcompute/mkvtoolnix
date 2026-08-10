@@ -330,62 +330,6 @@ fn selected_theme(chosen: Option<theme::Mode>) -> (&'static str, theme::Mode) {
     chosen.map_or_else(theme::detected, |mode| ("--theme", mode))
 }
 
-/// A keystroke while the name prompt is open. It takes all of them.
-fn prompt_key(
-    client: &mut Client,
-    encoder: &mut Option<Client>,
-    application: &mut app::App,
-    key: crossterm::event::KeyEvent,
-    reordering: &mut bool,
-) {
-    use crossterm::event::{KeyCode, KeyModifiers};
-
-    match key.code {
-        KeyCode::Esc => application.cancel_prompt(),
-
-        KeyCode::Enter => {
-            if let Some(request) = application.commit_prompt() {
-                apply(client, encoder, application, request, reordering);
-            }
-        }
-
-        // Kill to start, the same key that empties a cell when no prompt is
-        // open -- one meaning, "there is nothing here", in whichever place is
-        // taking keystrokes.
-        KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-            if let Some(prompt) = application.prompt_mut() {
-                prompt.clear();
-            }
-        }
-
-        KeyCode::Backspace => {
-            if let Some(prompt) = application.prompt_mut() {
-                prompt.backspace();
-            }
-        }
-
-        KeyCode::Left | KeyCode::Right => {
-            if let Some(prompt) = application.prompt_mut() {
-                prompt.step(key.code == KeyCode::Right);
-            }
-        }
-
-        KeyCode::Home | KeyCode::End => {
-            if let Some(prompt) = application.prompt_mut() {
-                prompt.jump(key.code == KeyCode::End);
-            }
-        }
-
-        KeyCode::Char(character) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-            if let Some(prompt) = application.prompt_mut() {
-                prompt.insert(character);
-            }
-        }
-
-        _ => {}
-    }
-}
-
 /// A keystroke on the language cell. Returns whether the field took it.
 ///
 /// The field is a search box: what is typed does not have to be a tag, and what
@@ -1285,24 +1229,14 @@ fn interactive(
                 // rather than a cursor: there is nothing to navigate, and a
                 // dialog you can get lost in is worse than one you cannot.
                 if application.mode().confirming().is_some() {
-                    use crossterm::event::KeyCode;
-
-                    let answer = match key.code {
-                        KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => Some(true),
-                        KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => Some(false),
-                        _ => None,
-                    };
-
-                    if let Some(yes) = answer {
-                        if let Some(request) = application.answer(yes) {
-                            apply(
-                                &mut client,
-                                &mut encoder,
-                                &mut application,
-                                request,
-                                &mut reordering,
-                            );
-                        }
+                    if let Some(request) = application.key_in_confirm(key.code, key.modifiers) {
+                        apply(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            request,
+                            &mut reordering,
+                        );
                     }
 
                     continue;
@@ -1346,13 +1280,15 @@ fn interactive(
                 // language cell exists to avoid, and the reason a name does not
                 // get the same treatment.
                 if application.prompt().is_some() {
-                    prompt_key(
-                        &mut client,
-                        &mut encoder,
-                        &mut application,
-                        key,
-                        &mut reordering,
-                    );
+                    if let Some(request) = application.key_in_prompt(key.code, key.modifiers) {
+                        apply(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            request,
+                            &mut reordering,
+                        );
+                    }
                     continue;
                 }
 

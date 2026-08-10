@@ -1,0 +1,36 @@
+Issues — measured against the project's own standards
+
+[x] 1. Prompt and confirmation handling now lives in App behind binding tables, with direct state-machine tests. The event loop only applies the request a handler returns.
+
+[x] 2. A destructive confirmation requires an explicit `y`. Enter is unbound and tested to leave the question open, so a repeated key cannot replace the configuration.
+
+[x] 3. `Ctrl+Q` was removed rather than spread. It is not a TUI quit convention and traditionally means terminal flow control. `Esc` leaves a modal surface; plain `q` quits from normal navigation.
+
+4. mkvmerge warnings are effectively unreadable. Three compounding facts:
+- wire::Line warnings overwrite application.message one at a time (session.rs:868) — three warnings, only the last survives.
+- While the mux runs, the progress row wins the message slot (status.rs:213), so a mid-run warning is never displayed at all.
+- On finish, Finished overwrites the message with just a count: "muxing finished with 3 warnings" — and there is no way anywhere in the program to read what those three warnings said.
+
+A user who sees that count has to re-run the mux in the Qt GUI or on the command line to find out what it warned about.
+
+5. A message dies on the next keypress, with no history. act clears message on every key (by design, and tested). Combined with #4, a warning or error that arrives from a notification while you happen to be navigating is dismissed unread and gone forever. A small message log (even just "the last N messages", viewable on a key) would fix #4 and #5 together.
+
+6. Errors and notices wear the same band. theme.rs provides both notice() and alert_notice(), but status.rs only ever asks for notice() — "muxing failed: …" and "un-appended" look identical. The cause is structural: App.message is Option<String>, so severity is erased before the renderer could ask. This contradicts the project's theme discipline, where every distinction that matters gets a visual carrier. Option<(Severity, String)> is the minimal fix.
+
+7. Undo gives no feedback. Request::Undo refetches state and says nothing (session.rs:453). If the undone edit is off-viewport — a language reverted on a track above the fold — the screen visibly does not change and u appears dead. The core's undo records have labels ("edit", "copy", "move"); surfacing "undid: edit" on the status line would make undo trustworthy. This matters more now that x/ctrl+x sessions fold twenty edits into one step — undoing one keypress can change twenty off-screen cells silently.
+
+Testing-flow gaps
+
+- The frame goldens skip the interactive surfaces. Goldens exist for the default layout, narrow/borderless variants, and the encode box — but not for the open box, the language overlay, the prompt line, the confirm question, the drag band, the tags captions, or the message/notice row. The surfaces with the most hand-rolled rendering are exactly the ones with no recorded picture. Since preview::sample_state and render_to_text already exist, adding a golden per surface is cheap.
+- session.rs has one unit test. It is covered by the integration tests, but functions like refused(), describe()/is_noise(), and drain_notifications' message selection are pure and cheap to pin directly — the integration suite only exercises the happy paths through them.
+- No test drives a resize. The loop refits every pass so it likely works, but nothing pins it, and narrow terminals are where the layout logic is most interesting (the project's own words).
+
+UX improvement suggestions (not already in todo.txt)
+
+1. A help overlay on h. The key is deliberately reserved ("there is no help screen"). But the bar drops hints it has no room for on narrow terminals, and the project's own principle is "a key advertised in neither place is a key nobody finds." At 80 columns several working keys are advertised nowhere. A one-screen overlay generated from the keymap table (the table exists precisely so it can be listed) closes that hole and costs no new data structure.
+2. Show the command line before muxing. The core's buildOptions already produces the exact mkvmerge argv (the todo file uses it for verification). The Qt GUI has "Show command line"; the TUI has nothing between "press m" and "watch it run." For the TUI's audience — people who chose a terminal tool — seeing the argv is both a trust signal and a learning tool. It also gives the message log from issue #4/#5 a natural home: one "output" surface for command, warnings, and mux output.
+3. A / filter for the track table. Multi-select is planned for "the file with thirty subtitle tracks," but the same file needs finding the two tracks to keep before selecting them. A filter that narrows visible rows (by language, type, name) composes with multi-select ("filter to es, select all, drop the rest") and may reduce how much multi-select machinery is needed at all.
+4. Number the marks in the open box. Marks are ordered because appending is ordered ("part two before part three is the whole point") — but the box only shows a count. If order is load-bearing, show ¹ ² ³ beside marked names; otherwise the user can't verify the one thing that matters before pressing enter.
+5. A "changed since last state" flash. State is replaced wholesale after every call, and edits can legally change dependent fields anywhere (destination suffix, appended-children ticks). A brief tint on cells whose value differs from the previous state would show what the core actually did — which is the entire philosophy ("present what the core actually applied") made visible. It would also solve undo feedback (#7) for on-screen rows.
+
+Of the items already in todo.txt, the ones I'd prioritize from a UX standpoint: the destination as a cursor stop (the screen's most-checked value is the one thing the cursor can't reach), drag autoscroll (a silent hard limit on a core gesture), and .mtxcfg save (the whole "start in TUI, finish in GUI" story hangs on it).

@@ -434,22 +434,17 @@ impl Action {
     ///
     /// **`ctrl`+letter is the same letter's verb, varied -- never a different
     /// verb.** `a` appends onto a file and `ctrl+a` un-appends one; `x` edits this
-    /// row and `ctrl+x` this column; `q` quits and `ctrl+q` quits from a cell where
-    /// `q` is a letter. That is the whole legitimate family, and `keys.rs` refuses a
-    /// control binding that does not name one.
+    /// row and `ctrl+x` this column. That is the whole legitimate family, and
+    /// `keys.rs` refuses a control binding that does not name one.
     ///
     /// The rule was written the other way round first -- "ctrl is only for escaping
     /// a text cell" -- which would have made `ctrl+a` and `ctrl+x` wrong and wanted
-    /// them rebound. They are not wrong; the description was. Three of the four
-    /// existing control keys are variations, and the fourth says why it is not.
+    /// them rebound. They are not wrong; the description was. Two of the three
+    /// existing control keys are variations, and the third says why it is not.
     pub fn varies_from(self) -> Option<Action> {
         match self {
             Self::ToggleAppended => Some(Self::Append),
             Self::EditColumn => Some(Self::EditRow),
-
-            // Itself: the same verb, reached where the plain letter is a letter.
-            // "I cannot get out" is the one thing a terminal program must never be.
-            Self::Quit => Some(Self::Quit),
 
             // `ClearCell` is the written exception and the only one. `ctrl+u` is
             // readline's kill-to-start, which every shell has and nobody expects to
@@ -477,7 +472,8 @@ impl Action {
             | Self::Encode
             | Self::Open
             | Self::Append
-            | Self::CloseFile => None,
+            | Self::CloseFile
+            | Self::Quit => None,
         }
     }
 
@@ -1196,7 +1192,6 @@ pub enum EncodeAction {
     /// Run the job. One meaning, from anywhere in the box.
     Start,
     Cancel,
-    Quit,
 }
 
 impl EncodeAction {
@@ -1279,15 +1274,6 @@ pub const ENCODE_KEYS: &[EncodeBinding] = &[
         EncodeAction::Cancel,
         Some(("esc", "cancel")),
     ),
-    EncodeBinding {
-        code: crossterm::event::KeyCode::Char('q'),
-        modifiers: crossterm::event::KeyModifiers::CONTROL,
-        action: EncodeAction::Quit,
-        // No wording, as in `keys.rs`: the bar there carries no entry for it
-        // either, and a footer naming a way out that the box already gives with
-        // `esc` would spend its scarcest columns saying it twice.
-        hint: None,
-    },
 ];
 
 const fn encode_key(
@@ -1354,6 +1340,155 @@ pub fn widest_encode_keys_row() -> String {
         })
         .collect::<Vec<_>>()
         .join("  ")
+}
+
+/// A key on one of the small surfaces that owns the keyboard.
+///
+/// The action is data so the event loop, the renderer and tests do not grow
+/// separate lists of what a surface accepts. Free text is not a binding; the
+/// prompt handles characters after looking here for its commands.
+#[derive(Debug, Clone, Copy)]
+struct SurfaceBinding<Action> {
+    code: crossterm::event::KeyCode,
+    modifiers: crossterm::event::KeyModifiers,
+    action: Action,
+    hint: Option<&'static str>,
+}
+
+const fn surface_key<Action>(
+    code: crossterm::event::KeyCode,
+    modifiers: crossterm::event::KeyModifiers,
+    action: Action,
+) -> SurfaceBinding<Action> {
+    SurfaceBinding {
+        code,
+        modifiers,
+        action,
+        hint: None,
+    }
+}
+
+const fn surface_key_with_hint<Action>(
+    code: crossterm::event::KeyCode,
+    action: Action,
+    hint: &'static str,
+) -> SurfaceBinding<Action> {
+    SurfaceBinding {
+        code,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+        action,
+        hint: Some(hint),
+    }
+}
+
+/// What a key does while a destructive question is on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConfirmAction {
+    Yes,
+    No,
+}
+
+/// Every command key the confirmation surface accepts.
+///
+/// Enter is deliberately absent. The question appears after Enter in the open
+/// box, and accepting another buffered or repeated Enter would make replacing
+/// the whole configuration one habitual double press.
+const CONFIRM_KEYS: &[SurfaceBinding<ConfirmAction>] = &[
+    surface_key_with_hint(
+        crossterm::event::KeyCode::Char('y'),
+        ConfirmAction::Yes,
+        "y",
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Char('Y'),
+        crossterm::event::KeyModifiers::NONE,
+        ConfirmAction::Yes,
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Char('Y'),
+        crossterm::event::KeyModifiers::SHIFT,
+        ConfirmAction::Yes,
+    ),
+    surface_key_with_hint(crossterm::event::KeyCode::Char('n'), ConfirmAction::No, "n"),
+    surface_key(
+        crossterm::event::KeyCode::Char('N'),
+        crossterm::event::KeyModifiers::NONE,
+        ConfirmAction::No,
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Char('N'),
+        crossterm::event::KeyModifiers::SHIFT,
+        ConfirmAction::No,
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Esc,
+        crossterm::event::KeyModifiers::NONE,
+        ConfirmAction::No,
+    ),
+];
+
+/// What a command key does while a free-text prompt is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PromptAction {
+    Cancel,
+    Commit,
+    Clear,
+    Backspace,
+    Step(bool),
+    Jump(bool),
+}
+
+/// Every command key the prompt accepts. Printable characters are inserted
+/// after this table has had the first say.
+const PROMPT_KEYS: &[SurfaceBinding<PromptAction>] = &[
+    surface_key(
+        crossterm::event::KeyCode::Esc,
+        crossterm::event::KeyModifiers::NONE,
+        PromptAction::Cancel,
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
+        PromptAction::Commit,
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Char('u'),
+        crossterm::event::KeyModifiers::CONTROL,
+        PromptAction::Clear,
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Backspace,
+        crossterm::event::KeyModifiers::NONE,
+        PromptAction::Backspace,
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Left,
+        crossterm::event::KeyModifiers::NONE,
+        PromptAction::Step(false),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Right,
+        crossterm::event::KeyModifiers::NONE,
+        PromptAction::Step(true),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Home,
+        crossterm::event::KeyModifiers::NONE,
+        PromptAction::Jump(false),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::End,
+        crossterm::event::KeyModifiers::NONE,
+        PromptAction::Jump(true),
+    ),
+];
+
+pub fn confirm_keys_row() -> String {
+    CONFIRM_KEYS
+        .iter()
+        .filter_map(|binding| binding.hint)
+        .collect::<Vec<_>>()
+        .join(" / ")
 }
 
 /// Something worth asking before doing.
@@ -3709,8 +3844,88 @@ impl App {
         yes.then_some(confirm.then)
     }
 
+    /// A keystroke while a destructive question is on screen.
+    ///
+    /// Kept with the question rather than in the binary's event loop so a test
+    /// can prove both what accepts the change and what must not.
+    pub fn key_in_confirm(
+        &mut self,
+        key: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) -> Option<Request> {
+        self.mode.confirming()?;
+
+        let action = CONFIRM_KEYS
+            .iter()
+            .find(|binding| binding.code == key && binding.modifiers == modifiers)?
+            .action;
+
+        match action {
+            ConfirmAction::Yes => self.answer(true),
+            ConfirmAction::No => self.answer(false),
+        }
+    }
+
     pub fn cancel_prompt(&mut self) {
         self.mode = Mode::Browsing;
+    }
+
+    /// A keystroke while a free-text prompt is open.
+    ///
+    /// Printable text is the one open-ended input; every command is in
+    /// `PROMPT_KEYS` rather than the binary-only handler that used to swallow
+    /// anything it did not recognize.
+    pub fn key_in_prompt(
+        &mut self,
+        key: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) -> Option<Request> {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        self.mode.entering()?;
+
+        if let Some(action) = PROMPT_KEYS
+            .iter()
+            .find(|binding| binding.code == key && binding.modifiers == modifiers)
+            .map(|binding| binding.action)
+        {
+            match action {
+                PromptAction::Cancel => self.cancel_prompt(),
+                PromptAction::Commit => return self.commit_prompt(),
+                PromptAction::Clear => {
+                    if let Some(prompt) = self.prompt_mut() {
+                        prompt.clear();
+                    }
+                }
+                PromptAction::Backspace => {
+                    if let Some(prompt) = self.prompt_mut() {
+                        prompt.backspace();
+                    }
+                }
+                PromptAction::Step(right) => {
+                    if let Some(prompt) = self.prompt_mut() {
+                        prompt.step(right);
+                    }
+                }
+                PromptAction::Jump(end) => {
+                    if let Some(prompt) = self.prompt_mut() {
+                        prompt.jump(end);
+                    }
+                }
+            }
+
+            return None;
+        }
+
+        if let KeyCode::Char(character) = key {
+            if !modifiers.contains(KeyModifiers::CONTROL) {
+                if let Some(prompt) = self.prompt_mut() {
+                    prompt.insert(character);
+                }
+            }
+        }
+
+        None
     }
 
     /// Ends it and reports what to store, if anything changed.
@@ -4544,13 +4759,6 @@ impl App {
                 self.widen_encode();
             }
             EncodeAction::Cancel => self.stop_encoding(),
-            // The one key that must work wherever the keyboard has been taken
-            // over. `q` is not it here -- there is no text to type, but there is
-            // no reason for two answers either -- and `ctrl+q` is bound in
-            // `keys.rs` precisely so that quitting survives a surface that owns
-            // the keys. It reached none of them, which made it a key that fires
-            // only where the plain one already works.
-            EncodeAction::Quit => self.running = false,
             EncodeAction::Start => return self.commit_encode(),
         }
 
@@ -4984,7 +5192,20 @@ mod opening {
         );
 
         assert!(
-            matches!(app.answer(true), Some(Request::OpenConfig { .. })),
+            app.key_in_confirm(KeyCode::Enter, KeyModifiers::NONE)
+                .is_none(),
+            "enter must not accept a destructive question"
+        );
+        assert!(
+            app.mode().confirming().is_some(),
+            "enter dismissed the destructive question"
+        );
+
+        assert!(
+            matches!(
+                app.key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE),
+                Some(Request::OpenConfig { .. })
+            ),
             "answering yes did not open it"
         );
     }
@@ -6060,7 +6281,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shadowed_key_is_dimmed_and_quitting_survives_it() {
+    fn a_shadowed_key_is_dimmed() {
         use crate::keys;
 
         let keymap = keys::default_keymap();
@@ -6094,25 +6315,12 @@ mod tests {
             !keys::shadowed_by_typing(&keymap, "U"),
             "and so must the capital ones"
         );
-        // A modifier takes the key back out of the text, which is the entire
-        // reason these two are bound with one. Reading the character off the
-        // binding and ignoring the modifiers dimmed both of them on the one cell
-        // where they are the way out.
+        // A modifier makes ctrl+u a command rather than text. Reading the
+        // character off the binding and ignoring the modifiers dimmed it on the
+        // one cell where it is used.
         assert!(
             !keys::shadowed_by_typing(&keymap, "ctrl+u"),
             "ctrl+u is not a u"
-        );
-
-        // And there is always a way out, because "I cannot get out" is the one
-        // thing a terminal program must never be.
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-        assert_eq!(
-            keys::action_for(
-                &keymap,
-                KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)
-            ),
-            Some(Action::Quit),
-            "ctrl+q quits even where q is a letter"
         );
     }
 
@@ -6274,6 +6482,42 @@ mod tests {
 
         // Leaving one leaves nothing open.
         app.stop_typing();
+        assert_eq!(app.mode(), &Mode::Browsing);
+    }
+
+    #[test]
+    fn prompt_commands_are_handled_in_the_testable_state_machine() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3"}],
+                    "global":{"destination":"/media/out.mkv"}}"#,
+            )
+            .expect("a state"),
+        );
+        app.set_viewport(10, 10, 10, 10);
+        app.act(Action::EditDestination);
+
+        // Kill-to-start is a command, not the letter u. Printable characters
+        // then go into the prompt, and enter returns the request for the event
+        // loop to apply. All of this used to live in main.rs where no test could
+        // reach it.
+        app.key_in_prompt(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!(app.prompt().expect("the prompt").value(), "");
+
+        for character in "/tmp/out.mkv".chars() {
+            app.key_in_prompt(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+
+        assert_eq!(
+            app.key_in_prompt(KeyCode::Enter, KeyModifiers::NONE),
+            Some(Request::SetGlobal {
+                key: "destination".to_owned(),
+                value: "/tmp/out.mkv".to_owned(),
+            })
+        );
         assert_eq!(app.mode(), &Mode::Browsing);
     }
 

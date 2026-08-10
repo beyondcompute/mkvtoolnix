@@ -648,14 +648,12 @@ ELSEWHERE
 [x] The keyboard policy, now that a cell can take text. Answered by R4 in
     src/keys.rs, and not by any of the three alternatives listed here.
 
-    None of them was needed. The rule is that a modifier is how a command is
-    reached where a letter is a letter -- which is what ctrl+q already was -- and
-    the exception does not widen with each new field, because a new field is a
-    *surface* that owns the keyboard (R8) rather than another cell that shadows
-    letters. Modifiers for every command, a leader key and an explicit edit mode
+    A surface that takes text owns the keyboard until `esc` closes it; plain `q`
+    quits from normal navigation. There is deliberately no second, hidden quit
+    command. Modifiers for every command, a leader key and an explicit edit mode
     were all rejected: the first two spend keystrokes on every press to fix a
-    problem that occurs on one cell, and the third costs the thing in-place editing
-    was for.
+    problem that occurs on one cell, and the third costs the thing in-place
+    editing was for.
 
     What did need fixing was narrower than the policy. The language cell shadowed
     every non-capital character, including punctuation it could never search on --

@@ -208,7 +208,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
         // rather than left to the bar below.
         Some(Line::from(vec![
             Span::styled(format!(" {}", confirm.question()), view.theme.notice()),
-            Span::styled("  y / n", view.theme.dim()),
+            Span::styled(
+                format!("  {}", crate::app::confirm_keys_row()),
+                view.theme.dim(),
+            ),
         ]))
     } else if view.state.muxing {
         Some(progress_row(view, area.width))
