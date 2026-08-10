@@ -536,13 +536,18 @@ Three things make OSC 11 fiddly, and each is a way to get it wrong:
   send. `rgb:f/f/f` and `rgb:ffff/ffff/ffff` are the same white; reading the
   first as 15/65535 calls white black.
 
-**Configurations open and save through one path surface.** `o` opens it in
-"open" mode; `s` opens it as "save configuration". Saving takes the path that is
-typed (Tab deliberately accepts a completion), supplies `.mtxcfg` when omitted,
-and asks for an explicit `y` before replacing an existing file. The core commits
-the new contents atomically and answers an error without removing the old file
-when writing fails. This is the handoff from starting a setup in the TUI to
-finishing it in the Qt GUI.
+**Open and Save use the same path-entry grammar, not the same object list.** `o`
+offers media, directories and configurations because each is something Open can
+act on. `s` has its own "save configuration" surface and offers only directories
+and existing `.mtxcfg` files; a video is not a save target and is absent. The
+directory and filename are separate state and sit above a browser containing
+`..`, subdirectories and existing configurations. A `Save` button sits below the
+browser and is selected initially. Arrows select a browser row or the button and
+Enter activates it: moving through a directory, replacing the named
+configuration, or saving the filename in the shown directory. Saving supplies
+`.mtxcfg` when omitted and asks for an explicit `y` before replacement. The core
+commits atomically and answers an error without removing the old file when
+writing fails.
 
 ## Asked for, not built yet
 

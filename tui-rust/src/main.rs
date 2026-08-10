@@ -1315,6 +1315,20 @@ fn interactive(
                     continue;
                 }
 
+                if application.saving().is_some() {
+                    if let Some(request) = application.key_in_saving(key.code, key.modifiers) {
+                        apply(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            request,
+                            &mut reordering,
+                        );
+                    }
+
+                    continue;
+                }
+
                 if application.encoding().is_some() {
                     if let Some(request) = application.key_in_encode(key.code, key.modifiers) {
                         apply(
@@ -1390,6 +1404,26 @@ fn interactive(
                         }
                         (MouseEventKind::ScrollUp, Some(_)) => {
                             application.step_opening(false);
+                        }
+                        _ => {}
+                    }
+
+                    continue;
+                }
+
+                if let Some(field) = application.mode().saving() {
+                    let landed = ui::save::hit(area, field, mouse.column, mouse.row);
+
+                    use crossterm::event::{MouseButton, MouseEventKind};
+                    match (mouse.kind, landed) {
+                        (MouseEventKind::Down(MouseButton::Left), Some(Some(entry))) => {
+                            application.point_in_saving(entry);
+                        }
+                        (MouseEventKind::ScrollDown, Some(_)) => {
+                            application.step_saving(true);
+                        }
+                        (MouseEventKind::ScrollUp, Some(_)) => {
+                            application.step_saving(false);
                         }
                         _ => {}
                     }
@@ -1981,12 +2015,15 @@ mod tests {
         // is a mouthful, and the name says what the list is for.
         type Opener = fn(&mut app::App);
 
-        let openers: [(&str, Opener); 4] = [
+        let openers: [(&str, Opener); 5] = [
             ("the destination prompt", |application| {
                 application.act(Action::EditDestination);
             }),
             ("the open box", |application| {
                 application.act(Action::Open);
+            }),
+            ("the save box", |application| {
+                application.act(Action::Save);
             }),
             ("the re-encode box", |application| {
                 application.open_encode(app::Source {

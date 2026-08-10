@@ -466,15 +466,11 @@ impl Theme {
             .bg(self.alert_background)
     }
 
-    /// The row of keys along the bottom of a box.
-    ///
-    /// A band rather than a grey foreground on the page. It is the one line in a
-    /// box that is about the box rather than about what is in it, and dim text
-    /// against dim text asked to be read to be told apart -- which is what a
-    /// footer is for not being. The quiet band, not the focused one: it is
-    /// furniture, and the list above it is where the eye belongs.
+    /// The row of keys along the bottom of a box: passive help, not a control.
+    /// It sits directly against the frame, so secondary text is enough to keep
+    /// it attached to the dialog without turning it into a cursor-like band.
     pub fn footer(&self) -> Style {
-        Style::default().fg(self.cursor_text).bg(self.cursor_idle)
+        Style::default().fg(self.secondary)
     }
 
     /// A compact warning glyph on a table row. On the page its red foreground
@@ -869,7 +865,6 @@ mod contrast {
                     theme.editable_cell(CursorState::Focused),
                 ),
                 ("text entry", theme.text_entry()),
-                ("footer", theme.footer()),
                 ("notice", theme.notice()),
                 ("alert notice", theme.alert_notice()),
             ] {

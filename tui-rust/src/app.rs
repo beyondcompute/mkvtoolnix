@@ -557,6 +557,9 @@ pub enum Mode {
     Encoding(Encode),
     /// A path being typed, with what it could become listed under it.
     Opening(Opening),
+    /// A configuration path being written. Separate from `Opening`: its list
+    /// contains places/configurations, not media to add.
+    Saving(Saving),
 }
 
 /// What a surface is about, named when it opened.
@@ -589,7 +592,7 @@ impl Mode {
     /// is on screen, and the cursor is still in them.
     pub fn covers_the_panes(&self) -> bool {
         match self {
-            Self::Encoding(_) | Self::Opening(_) => true,
+            Self::Encoding(_) | Self::Opening(_) | Self::Saving(_) => true,
             Self::Browsing | Self::Choosing(_) | Self::Entering(_) | Self::Confirming(_) => false,
         }
     }
@@ -606,7 +609,11 @@ impl Mode {
     /// question is what let them disagree.
     pub fn owns_the_keyboard(&self) -> bool {
         match self {
-            Self::Confirming(_) | Self::Opening(_) | Self::Encoding(_) | Self::Entering(_) => true,
+            Self::Confirming(_)
+            | Self::Opening(_)
+            | Self::Saving(_)
+            | Self::Encoding(_)
+            | Self::Entering(_) => true,
 
             // The language cell shares the keyboard on purpose: the arrows go on
             // walking rows and cells while it is open, which is what makes
@@ -637,7 +644,7 @@ impl Mode {
             // holds an `Opens`, and `Confirming` holds a whole `Request`. A
             // `Request` names ids, so a surface holding one cannot drift -- which is
             // the general form of the rule and the shape a new surface should copy.
-            Self::Opening(_) | Self::Confirming(_) => Anchor::Configuration,
+            Self::Opening(_) | Self::Saving(_) | Self::Confirming(_) => Anchor::Configuration,
         }
     }
 }
@@ -655,9 +662,6 @@ pub enum Opens {
     /// Beside whatever is already open. A `.mtxcfg` chosen here replaces the
     /// configuration instead, which is why the reply is a confirmation.
     Beside,
-    /// A configuration snapshot, written rather than opened. It deliberately
-    /// reuses the path box: the thing being controlled is still one path.
-    Save,
     /// Concatenated onto the file under the cursor, whose id this holds.
     After(String),
 }
@@ -730,20 +734,13 @@ impl Opening {
     pub fn label(&self) -> &'static str {
         match self.what {
             Opens::Beside => "open",
-            Opens::Save => "save configuration",
             Opens::After(_) => "append to",
         }
     }
 
-    /// Whether this entry is merely traversable/unlikely for this operation.
-    /// Existing configurations are first-class choices while saving, not grey
-    /// "non-media" files.
+    /// Whether this entry is merely traversable/unlikely for opening.
     pub fn dims(&self, entry: &crate::paths::Entry) -> bool {
-        entry.directory || (!matches!(self.what, Opens::Save) && !entry.media)
-    }
-
-    pub fn saves(&self) -> bool {
-        matches!(self.what, Opens::Save)
+        entry.directory || !entry.media
     }
 
     pub fn chosen(&self) -> Option<&crate::paths::Entry> {
@@ -787,6 +784,81 @@ impl Opening {
         self.at = match down {
             true => (self.at + 1).min(self.matches.len() - 1),
             false => self.at.saturating_sub(1),
+        };
+    }
+}
+
+/// The Save surface's path and its filesystem completions.
+///
+/// Not an `Opens::Save`: media files are objects the Open surface can act on,
+/// while Save can act only on a typed new name, a directory to enter, or an
+/// existing configuration to replace. Keeping those sets in separate types
+/// prevents the renderer from presenting a video as a save target again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Saving {
+    directory: String,
+    name: String,
+    matches: Vec<crate::paths::Entry>,
+    at: usize,
+}
+
+impl Saving {
+    pub fn directory(&self) -> &str {
+        &self.directory
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn matches(&self) -> &[crate::paths::Entry] {
+        &self.matches
+    }
+
+    pub fn at(&self) -> usize {
+        self.at
+    }
+
+    pub fn rows(&self) -> usize {
+        self.matches.len() + 2
+    }
+
+    pub fn save_at(&self) -> usize {
+        self.rows() - 1
+    }
+
+    pub fn list_at(&self) -> usize {
+        if self.at < self.save_at() {
+            self.at
+        } else {
+            0
+        }
+    }
+
+    pub fn is_chosen(&self, at: usize) -> bool {
+        self.at == at
+    }
+
+    fn accept(&mut self, character: char) {
+        if character != '/' {
+            self.name.push(character);
+        }
+        self.at = self.save_at();
+    }
+
+    fn relist(&mut self) {
+        self.matches =
+            crate::paths::matching(&self.directory, 200, &std::collections::HashSet::new());
+        self.matches
+            .retain(|entry| entry.directory || crate::paths::is_configuration(&entry.name));
+        self.at = self.save_at();
+    }
+
+    fn step(&mut self, down: bool) {
+        self.at = if down {
+            (self.at + 1).min(self.rows() - 1)
+        } else {
+            self.at.saturating_sub(1)
         };
     }
 }
@@ -1562,6 +1634,13 @@ impl Mode {
     pub fn opening(&self) -> Option<&Opening> {
         match self {
             Self::Opening(field) => Some(field),
+            _ => None,
+        }
+    }
+
+    pub fn saving(&self) -> Option<&Saving> {
+        match self {
+            Self::Saving(field) => Some(field),
             _ => None,
         }
     }
@@ -3736,7 +3815,7 @@ impl App {
                     Action::Encode => self.message = self.encoders.why(),
 
                     Action::Open => self.begin_opening(Opens::Beside),
-                    Action::Save => self.begin_opening(Opens::Save),
+                    Action::Save => self.begin_saving(),
                     Action::Append => {
                         if let Some(file) = self.file_under_cursor().map(|file| file.id.clone()) {
                             self.begin_opening(Opens::After(file));
@@ -4467,7 +4546,7 @@ impl App {
             // and the cursor cannot move while they are open. Named rather than
             // swept up, so that a box which stops covering the panes has to come
             // back here and say what it wants.
-            Mode::Encoding(_) | Mode::Opening(_) => None,
+            Mode::Encoding(_) | Mode::Opening(_) | Mode::Saving(_) => None,
 
             // Neither has rows, so `anchor` answered `Configuration` and the
             // `let else` above already returned.
@@ -4527,6 +4606,198 @@ impl App {
         self.mode.opening()
     }
 
+    fn begin_saving(&mut self) {
+        let directory = self
+            .opened_in
+            .clone()
+            .or_else(|| {
+                self.state.files.last().and_then(|file| {
+                    std::path::Path::new(&file.file_name)
+                        .parent()
+                        .map(|at| format!("{}/", at.display()))
+                })
+            })
+            .unwrap_or_else(|| "./".to_owned());
+        let name = std::path::Path::new(&self.state.global.destination)
+            .file_stem()
+            .or_else(|| {
+                self.state
+                    .files
+                    .last()
+                    .and_then(|file| std::path::Path::new(&file.file_name).file_stem())
+            })
+            .map(|stem| format!("{}.mtxcfg", stem.to_string_lossy()))
+            .unwrap_or_else(|| "configuration.mtxcfg".to_owned());
+
+        let mut field = Saving {
+            directory,
+            name,
+            matches: Vec::new(),
+            at: 0,
+        };
+        field.relist();
+        self.mode = Mode::Saving(field);
+    }
+
+    pub fn saving(&self) -> Option<&Saving> {
+        self.mode.saving()
+    }
+
+    pub fn key_in_saving(
+        &mut self,
+        key: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) -> Option<Request> {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        if modifiers.contains(KeyModifiers::CONTROL) {
+            return match key {
+                KeyCode::Char('u') | KeyCode::Char('w') => {
+                    self.upwards_in_saving();
+                    None
+                }
+                _ => None,
+            };
+        }
+
+        self.mode.saving()?;
+        self.message = None;
+
+        match key {
+            KeyCode::Up => self.step_saving(false),
+            KeyCode::Down => self.step_saving(true),
+            KeyCode::Esc => {
+                self.remember_saving();
+                self.mode = Mode::Browsing;
+                true
+            }
+            KeyCode::Enter => return self.activate_saving(),
+            KeyCode::Backspace => {
+                let Mode::Saving(field) = &mut self.mode else {
+                    return None;
+                };
+                field.name.pop();
+                field.at = field.save_at();
+                true
+            }
+            KeyCode::Char(character) => {
+                let Mode::Saving(field) = &mut self.mode else {
+                    return None;
+                };
+                field.accept(character);
+                true
+            }
+            _ => false,
+        };
+
+        None
+    }
+
+    fn upwards_in_saving(&mut self) -> bool {
+        let Mode::Saving(field) = &mut self.mode else {
+            return false;
+        };
+        let trimmed = field.directory.trim_end_matches('/');
+        let left = std::path::Path::new(trimmed)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        let Some(cut) = trimmed.rfind('/') else {
+            return false;
+        };
+        let above = field.directory[..=cut].to_owned();
+        if above == field.directory {
+            return false;
+        }
+        field.directory = above;
+        field.relist();
+        if let Some(left) = left {
+            if let Some(at) = field
+                .matches
+                .iter()
+                .position(|entry| entry.directory && entry.name == left)
+            {
+                // Row zero is `..`; filesystem entries start immediately after.
+                field.at = at + 1;
+            }
+        }
+        true
+    }
+
+    fn remember_saving(&mut self) {
+        let Some(field) = self.mode.saving() else {
+            return;
+        };
+        self.opened_in = Some(field.directory().to_owned());
+    }
+
+    pub fn point_in_saving(&mut self, entry: usize) -> bool {
+        let Mode::Saving(field) = &mut self.mode else {
+            return false;
+        };
+        field.at = entry.min(field.rows() - 1);
+        true
+    }
+
+    pub fn step_saving(&mut self, down: bool) -> bool {
+        let Mode::Saving(field) = &mut self.mode else {
+            return false;
+        };
+        field.step(down);
+        true
+    }
+
+    fn activate_saving(&mut self) -> Option<Request> {
+        let at = self.mode.saving()?.at();
+        let save_at = self.mode.saving()?.save_at();
+        match at {
+            chosen if chosen == save_at => self.commit_saving(),
+            0 => {
+                self.upwards_in_saving();
+                None
+            }
+            listed => {
+                let Mode::Saving(field) = &mut self.mode else {
+                    return None;
+                };
+                let entry = field.matches.get(listed - 1)?.clone();
+                if entry.directory {
+                    field.directory = crate::paths::taken(&field.directory, &entry);
+                    field.relist();
+                    return None;
+                }
+
+                field.name = entry.name;
+                field.at = field.save_at();
+                self.commit_saving()
+            }
+        }
+    }
+
+    fn commit_saving(&mut self) -> Option<Request> {
+        let field = self.mode.saving()?;
+        if field.name().is_empty() {
+            return None;
+        }
+        let path = std::path::Path::new(&crate::paths::expand(field.directory()))
+            .join(field.name())
+            .to_string_lossy()
+            .into_owned();
+
+        self.remember_saving();
+        self.mode = Mode::Browsing;
+        let path = crate::paths::configuration_name(&path);
+        if std::path::Path::new(&path).exists() {
+            let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+            self.mode = Mode::Confirming(Confirm {
+                question: format!("{name} already exists — replace it?"),
+                then: Request::SaveConfig { path },
+            });
+            return None;
+        }
+
+        Some(Request::SaveConfig { path })
+    }
+
     /// Every key the path field takes, in one place -- the same arrangement the
     /// re-encode box uses, and for the reason that one found out: keys handled
     /// in the event loop are keys no test can press.
@@ -4575,15 +4846,6 @@ impl App {
 
                 self.remember_opening();
                 self.mode = Mode::Browsing;
-                true
-            }
-            // Saving has one path and therefore no marked set. A space is part
-            // of that path, as it is in an ordinary filename field.
-            KeyCode::Char(' ') if self.mode.opening().is_some_and(Opening::saves) => {
-                let Mode::Opening(field) = &mut self.mode else {
-                    return None;
-                };
-                field.accept(' ');
                 true
             }
             KeyCode::Char(' ') => self.mark_in_opening(),
@@ -4752,24 +5014,9 @@ impl App {
         {
             let field = self.mode.opening()?;
 
-            if !field.saves() && field.chosen().is_some_and(|entry| entry.directory) {
+            if field.chosen().is_some_and(|entry| entry.directory) {
                 self.take_completion();
                 return None;
-            }
-
-            // Save acts on what is typed; Tab is the deliberate act that takes
-            // a completion. If the typed path itself is a directory, descend
-            // into it instead of asking the core to write onto a directory.
-            if field.saves() {
-                let path = crate::paths::expand(field.query());
-                if std::path::Path::new(&path).is_dir() {
-                    let Mode::Opening(field) = &mut self.mode else {
-                        return None;
-                    };
-                    field.query = format!("{}/", path.trim_end_matches('/'));
-                    field.relist();
-                    return None;
-                }
             }
         }
 
@@ -4779,32 +5026,13 @@ impl App {
             return None;
         };
 
-        // Open/append take the highlighted completion because the list is their
-        // affordance. Save takes what was typed; Tab is how a completion is
-        // deliberately accepted there.
-        let path = match (field.saves(), field.chosen()) {
-            (true, _) => crate::paths::expand(&field.query),
-            (false, Some(entry)) => crate::paths::taken(&field.query, entry),
-            (false, None) => crate::paths::expand(&field.query),
+        let path = match field.chosen() {
+            Some(entry) => crate::paths::taken(&field.query, entry),
+            None => crate::paths::expand(&field.query),
         };
 
         if path.is_empty() {
             return None;
-        }
-
-        if field.saves() {
-            let path = crate::paths::configuration_name(&path);
-
-            if std::path::Path::new(&path).exists() {
-                let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-                self.mode = Mode::Confirming(Confirm {
-                    question: format!("{name} already exists — replace it?"),
-                    then: Request::SaveConfig { path },
-                });
-                return None;
-            }
-
-            return Some(Request::SaveConfig { path });
         }
 
         // A saved configuration replaces what is open rather than joining it,
@@ -4843,7 +5071,6 @@ impl App {
         Some(match field.what {
             Opens::Beside => Request::AddFiles { paths },
             Opens::After(target) => Request::AppendFiles { paths, target },
-            Opens::Save => unreachable!("saving returned above"),
         })
     }
 
@@ -5157,6 +5384,30 @@ mod opening {
         }
     }
 
+    fn typed_save(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+    }
+
+    fn saving_at(directory: &std::path::Path, stem: &str) -> App {
+        App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": directory.join("movie.mkv")}],
+                "tracks": [],
+                "global": {"destination": directory.join(format!("{stem}.mkv"))}
+            }))
+            .expect("a state"),
+        )
+    }
+
+    fn clear_save_name(app: &mut App) {
+        let count = app.saving().expect("saving").name().chars().count();
+        for _ in 0..count {
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+    }
+
     fn control(app: &mut App, key: char) {
         app.key_in_opening(KeyCode::Char(key), KeyModifiers::CONTROL);
     }
@@ -5449,16 +5700,15 @@ mod opening {
     #[test]
     fn save_uses_the_path_field_and_supplies_the_configuration_extension() {
         let at = scratch("save");
-        let mut app = App::new(crate::preview::sample_state());
+        let mut app = saving_at(&at, "suggested");
 
         assert_ne!(app.effect_of(Action::Save), Effect::Nothing);
         app.act(Action::Save);
-        let field = app.opening().expect("the save field");
-        assert!(field.saves());
-        assert_eq!(field.label(), "save configuration");
+        assert!(app.saving().is_some(), "the save surface did not open");
 
-        typed(&mut app, &format!("{}/new-job", at.display()));
-        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        clear_save_name(&mut app);
+        typed_save(&mut app, "new-job");
+        let request = app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
             matches!(&request, Some(Request::SaveConfig { path }) if path == &format!("{}/new-job.mtxcfg", at.display())),
             "saving produced the wrong request: {request:?}"
@@ -5473,12 +5723,13 @@ mod opening {
         let target = at.join("job.mtxcfg");
         std::fs::write(&target, "the old configuration").expect("an existing configuration");
 
-        let mut app = App::new(crate::preview::sample_state());
+        let mut app = saving_at(&at, "suggested");
         app.act(Action::Save);
-        typed(&mut app, &format!("{}/job", at.display()));
+        clear_save_name(&mut app);
+        typed_save(&mut app, "job");
 
         assert_eq!(
-            app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE),
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
             None,
             "an existing file was replaced without asking"
         );
@@ -5488,6 +5739,95 @@ mod opening {
             Some(Request::SaveConfig {
                 path: target.to_string_lossy().into_owned(),
             })
+        );
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn save_has_a_save_here_action_and_conventional_directory_rows() {
+        let at = scratch("save-list");
+        std::fs::write(at.join("movie.mkv"), "video").expect("a media file");
+        std::fs::write(at.join("old.mtxcfg"), "configuration").expect("a configuration");
+        std::fs::create_dir(at.join("elsewhere")).expect("a directory");
+
+        let mut app = saving_at(&at, "movie");
+        app.act(Action::Save);
+
+        let field = app.saving().expect("the save surface");
+        let names: Vec<&str> = field
+            .matches()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["elsewhere", "old.mtxcfg"]);
+        assert_eq!(
+            field.at(),
+            field.save_at(),
+            "the Save button should be selected by default"
+        );
+
+        // Save does not depend on where the list happens to start: the first,
+        // explicit row is the act and Enter on it saves in the shown directory.
+        assert_eq!(
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
+            Some(Request::SaveConfig {
+                path: at.join("movie.mtxcfg").to_string_lossy().into_owned(),
+            }),
+            "save here did not save in the current directory"
+        );
+
+        // The browser starts at `..`; the directory follows it. Every control
+        // has the same interaction: arrows select and Enter activates.
+        let mut app = saving_at(&at, "movie");
+        app.act(Action::Save);
+        for _ in 0..2 {
+            app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
+        }
+        assert_eq!(app.saving().expect("still saving").at(), 1);
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            app.saving()
+                .expect("the directory was entered")
+                .directory()
+                .ends_with("elsewhere/"),
+            "Enter did not activate the highlighted directory"
+        );
+        assert_eq!(
+            app.saving().expect("still saving").at(),
+            app.saving().expect("still saving").save_at(),
+            "a new directory should return to the Save button"
+        );
+
+        for _ in 0..app.saving().expect("still saving").save_at() {
+            app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
+        }
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            app.saving()
+                .expect("the parent directory was entered")
+                .directory(),
+            format!("{}/", at.display()),
+            "the visible `..` row did not go to the parent"
+        );
+        let field = app.saving().expect("still saving");
+        assert_eq!(
+            field.matches()[field.at() - 1].name,
+            "elsewhere",
+            "the parent listing did not keep the directory just left selected"
+        );
+
+        // An existing configuration is an action too: activating it names the
+        // target and follows the same replacement confirmation as typing it.
+        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
+            None,
+            "an existing configuration was replaced without confirmation"
+        );
+        assert!(
+            app.mode().confirming().is_some(),
+            "activating an existing configuration did not ask to replace it"
         );
 
         let _ = std::fs::remove_dir_all(&at);

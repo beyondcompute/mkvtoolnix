@@ -24,6 +24,8 @@ pub mod editor;
 pub mod encode;
 pub mod files;
 pub mod open;
+mod path_box;
+pub mod save;
 pub mod status;
 pub mod tracks;
 
@@ -262,6 +264,7 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
     // would be lying about which of the two you are talking to.
     encode::render(frame, frame.area(), view);
     open::render(frame, frame.area(), view);
+    save::render(frame, frame.area(), view);
 
     // Nothing behind a box is pressable or draggable, and the boxes have no hints
     // of their own on the frame -- their keys are named inside them, in their own

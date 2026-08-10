@@ -320,6 +320,30 @@ pub fn render_opening(
     .0
 }
 
+pub fn render_saving(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    field: &crate::app::Saving,
+) -> ratatui::buffer::Buffer {
+    render_view_full(
+        state,
+        layout,
+        width,
+        height,
+        0,
+        0,
+        Focus::Tracks,
+        None,
+        None,
+        Vec::new(),
+        &crate::app::Mode::Saving(field.clone()),
+        None,
+    )
+    .0
+}
+
 fn render_view_cell(
     state: &State,
     layout: &Layout,
@@ -3102,12 +3126,12 @@ mod tests {
     }
 
     #[test]
-    fn the_save_box_is_the_path_surface_but_names_its_own_act() {
+    fn the_save_box_has_an_explicit_save_action_and_parent_directory() {
         let state = sample_state();
         let mut application = crate::app::App::new(state.clone());
         application.act(crate::app::Action::Save);
-        let field = application.mode().opening().expect("save is open");
-        let text = characters(&render_opening(&state, &Layout::default(), 80, 24, field));
+        let field = application.mode().saving().expect("save is open");
+        let text = characters(&render_saving(&state, &Layout::default(), 80, 24, field));
 
         assert!(
             text.iter().any(|line| line.contains("save configuration")),
@@ -3115,8 +3139,18 @@ mod tests {
             text.join("\n")
         );
         assert!(
-            text.iter().any(|line| line.contains("enter saves")),
-            "the footer does not say what Enter does:\n{}",
+            text.iter().any(|line| line.contains(" Save ")),
+            "the box has no save action:\n{}",
+            text.join("\n")
+        );
+        assert!(
+            text.iter().any(|line| line.contains("../")),
+            "the box has no parent directory:\n{}",
+            text.join("\n")
+        );
+        assert!(
+            !text.iter().any(|line| line.contains("tab")),
+            "the save box still advertises a second activation model:\n{}",
             text.join("\n")
         );
         assert!(

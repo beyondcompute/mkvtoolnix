@@ -177,10 +177,13 @@ ASKED FOR, NOT BUILT YET
     decision -- and nothing smaller than it justifies the marked set, the second
     cursor state and the undo record that come with it.
 
-[x] Save a .mtxcfg. `s` opens the same path surface as `o`, titled "save
-    configuration"; the extension is supplied when omitted and replacing an
-    existing file needs an explicit `y`. The core writes through `QSaveFile`,
-    reports write failure as an RPC error and leaves an existing target intact.
+[x] Save a .mtxcfg. `s` opens a dedicated "save configuration" path surface:
+    directories and existing configurations only. Directory and filename are
+    independent and sit above a browser of `..`, directories and existing
+    configurations. A `Save` button below it is selected initially. Arrows select
+    and Enter activates. The extension is supplied when omitted and replacement
+    needs an explicit `y`. The core writes through `QSaveFile`, reports failure as
+    an RPC error and leaves an existing target intact.
 
 [ ] The output file name should be a cursor stop. `d` edits it from anywhere,
     which is most of what was wanted, but the cursor still cannot reach it: the
