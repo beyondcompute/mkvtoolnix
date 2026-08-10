@@ -1798,7 +1798,7 @@ mod tests {
             r#"{"files":[{"id":"f0","fileName":"/x/tagged.mkv"}],"tracks":[
                  {"id":"a0","type":"audio","file":"f0","trackId":0,"codec":"FLAC","copy":true,
                   "properties":{"tag_title":"Source title","tag_artist":"Source artist"}},
-                 {"id":"x0","type":"tags","file":"f0","trackId":0,"entries":2,"copy":false,
+                 {"id":"x0","type":"tags","file":"f0","trackId":0,"entries":2,"copy":true,
                   "overridden":true,"replacement":"/x/edited.xml","metadataValues":[
                     {"name":"TITLE","value":"Edited title"},{"name":"ARTIST","value":"Edited artist"}]}]}"#,
         )
@@ -1825,6 +1825,10 @@ mod tests {
         let table_line = (tracks.x..tracks.x + tracks.width)
             .map(|x| buffer[(x, row as u16)].symbol())
             .collect::<String>();
+        assert!(
+            table_line.contains('✓'),
+            "the active edit is visibly unchecked: {table_line}"
+        );
         assert!(
             !table_line.contains("Source title"),
             "the tags table mixes source and edited values: {table_line}"

@@ -87,9 +87,10 @@ interleaves files, and an attachment has no place in that order anyway.
 When an edited chapters or tags file supersedes an embedded row, that row also
 reports `overridden: true`, `replacement`, and the edited file's effective
 `entries` count. Tags rows additionally report `metadataValues` so a table does
-not keep showing the source's stale name/value pairs. `copy` remains false because
-the embedded content is not copied; `overridden` is what distinguishes that state
-from metadata that is simply excluded.
+not keep showing the source's stale name/value pairs. `copy` answers whether the
+effective metadata is included: it stays true for an active edit even though the
+core suppresses the embedded content underneath. `overridden` distinguishes that
+state from the embedded source and lets a deselected edit retain its path.
 
 `merge.state` is the shape every mutating call returns, so a front-end replaces
 its state rather than patching it. Patching means knowing the rules — that
@@ -268,10 +269,11 @@ on the format.
 
 **Tags compose the way chapters do**, which is the part to get right. A source
 file's tags are copied when its row is ticked, and `--global-tags` adds more, so an
-edited file and a ticked source row put both sets in the output. Editing one means
-setting the path *and* unticking the row it came from. Those halves are one core
-operation, so no intermediate duplicate state is observable and one undo restores
-both.
+edited file and a copied embedded row put both sets in the output. Editing one
+means activating the path while suppressing the embedded content underneath. The
+visible row remains selected because the edited metadata is included. Those
+halves are one core operation, so no intermediate duplicate state is observable
+and one undo restores both.
 
 ### Properties
 

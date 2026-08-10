@@ -353,7 +353,8 @@ impl Theme {
     /// column's width, and no label whose meaning has to be learnt. On a cursor
     /// band its checked text colour wins; away from one the pane's accent and
     /// weight are the quiet but unambiguous signal. In either case the value is
-    /// not faded merely because the embedded row it supersedes is unticked.
+    /// not faded when deliberately parked either: the rest of the row carries
+    /// exclusion, while the value keeps saying that an edit still exists.
     pub fn changed_value(&self, style: Style, cursor: CursorState) -> Style {
         let style = match cursor {
             CursorState::None => style.fg(self.accent),

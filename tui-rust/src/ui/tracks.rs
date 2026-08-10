@@ -314,8 +314,8 @@ pub(super) fn row_for<'a>(
             cell_style = cell_style.add_modifier(Modifier::DIM);
         }
 
-        // Edited metadata still contributes even though its embedded row is
-        // unticked. Mark the effective count, not the row or its label: this is
+        // Edited metadata contributes while its embedded contents are
+        // suppressed. Mark the effective count, not the row or its label: this is
         // a changed value, and the same treatment can serve any changed value
         // without inventing a metadata-only symbol.
         let changed = match column {

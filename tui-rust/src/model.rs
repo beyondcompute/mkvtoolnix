@@ -543,8 +543,8 @@ pub struct Track {
     /// [`Settings`] for why they are here and not behind `stream()`.
     pub settings: Settings,
     /// Whether an edited metadata file supersedes this embedded chapters/tags
-    /// row. This is deliberately separate from `copy`: an ordinary unticked row
-    /// is excluded, while this one still contributes its edited contents.
+    /// row. Deliberately separate from `copy`: the edit can be active, parked or
+    /// explicitly restored, and toggling inclusion must not erase it.
     overridden: bool,
     /// The edited file currently supplying this row's contents.
     replacement: String,
@@ -1679,9 +1679,9 @@ mod tests {
 
     #[test]
     fn a_chapters_row_reports_the_effective_replacement() {
-        // The defect this fixes: editing a file's chapters set a global, unticked
-        // the row, and left the source's old count on screen. The replacement is
-        // explicit now, and `entries` is the effective value the table styles.
+        // The defect this fixes: editing a file's chapters changed an internal
+        // embedded-copy bit and left the source's old count on screen. The
+        // replacement is explicit now, and `entries` is the effective value.
         let state: State = serde_json::from_str(
             r#"{"global":{},"files":[{"id":"f0","fileName":"/media/Show.mkv"}],
                 "tracks":[{"id":"c0","type":"chapters","file":"f0","entries":12,"copy":true}]}"#,
@@ -1696,7 +1696,7 @@ mod tests {
 
         let replaced: State = serde_json::from_str(
             r#"{"global":{"chapters":"/tmp/mtx/f0.chapters.txt"},"files":[{"id":"f0","fileName":"/media/Show.mkv"}],
-                "tracks":[{"id":"c0","type":"chapters","file":"f0","entries":3,"copy":false,
+                "tracks":[{"id":"c0","type":"chapters","file":"f0","entries":3,"copy":true,
                            "overridden":true,"replacement":"/tmp/mtx/f0.chapters.txt"}]}"#,
         )
         .expect("the fixture should parse");

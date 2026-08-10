@@ -695,11 +695,13 @@ ELSEWHERE
 
     [x] Chapters, global tags and track tags use one core replacement operation.
         The row identifies the target; the core validates and counts the file,
-        stores its path, unticks the embedded row and records one undo snapshot.
-        State reports `overridden`, `replacement`, the effective count and the
-        edited tags' name/value pairs. The counter is the subtly highlighted
-        value, the tags table follows the active edit, and Ctrl+U restores
-        embedded metadata through the same operation.
+        stores its path, suppresses the embedded contents and records one undo
+        snapshot. State reports effective inclusion separately from
+        `overridden`, `replacement`, the effective count and the edited tags'
+        name/value pairs. The row stays selected after editing; deselect/reselect
+        parks and reactivates the same edit. The counter is the subtly
+        highlighted value, the tags table follows it, and Ctrl+U alone restores
+        embedded metadata.
 
     [ ] Flattening proper, if ever. The case for it is weaker now that the document
         is mostly the tags you wrote. The case against is that it cannot be lossless

@@ -93,32 +93,58 @@ metadataReplacementSlot(Merge::MuxConfig &config,
 }
 
 QString
-metadataReplacementPath(Merge::MuxConfig const &config,
-                        Merge::Track const &row) {
-  QString path;
-
+metadataReplacementTarget(Merge::MuxConfig const &config,
+                          Merge::Track const &row) {
   if (row.isChapters())
-    path = config.m_chapters;
+    return config.m_chapters;
 
-  else if (row.isGlobalTags())
-    path = config.m_globalTags;
+  if (row.isGlobalTags())
+    return config.m_globalTags;
 
-  else if (!row.isTags() || !row.m_file)
+  if (!row.isTags() || !row.m_file)
     return {};
 
-  else
-    for (auto const &track : row.m_file->m_tracks)
-      if (track->isRegular() && (track->m_id == row.m_id)) {
-        path = track->m_tags;
-        break;
-      }
+  for (auto const &track : row.m_file->m_tracks)
+    if (track->isRegular() && (track->m_id == row.m_id))
+      return track->m_tags;
+
+  return {};
+}
+
+QString
+metadataReplacementPath(Merge::Track const &row) {
+  if (!row.isChapters() && !row.isGlobalTags() && !row.isTags())
+    return {};
+
+  // Make sure a track-tags row still names an owner. Chapters/global tags need
+  // no lookup, but this also keeps a detached or malformed tags row from being
+  // presented as a working edit merely because its marker survived.
+  if (row.isTags()) {
+    if (!row.m_file)
+      return {};
+
+    auto hasOwner = std::any_of(row.m_file->m_tracks.begin(), row.m_file->m_tracks.end(), [&row](auto const &track) {
+      return track->isRegular() && (track->m_id == row.m_id);
+    });
+    if (!hasOwner)
+      return {};
+  }
 
   // Chapters and global tags have one configuration-wide path even when
   // several source rows exist. The row's otherwise-unused `m_tags` remembers
-  // which one that path supersedes. It is part of the ordinary track snapshot
-  // and track serialization, so undo, redo and saved configurations keep the
-  // association without a second session-only source of truth.
-  return !path.isEmpty() && (row.m_tags == path) ? path : QString{};
+  // which one owns an edit, whether that edit is currently included or not. It
+  // is part of the ordinary track snapshot and serialization, so deselecting,
+  // undoing and saving do not erase the edited file.
+  return row.m_tags;
+}
+
+bool
+metadataReplacementActive(Merge::MuxConfig const &config,
+                          Merge::Track const &row) {
+  auto replacement = metadataReplacementPath(row);
+  return !replacement.isEmpty()
+      && !row.m_muxThis
+      && (metadataReplacementTarget(config, row) == replacement);
 }
 
 std::optional<uint64_t>
@@ -265,10 +291,14 @@ describeTrack(Session const &session,
   // the embedded copy bit is off are implementation details. Report the state
   // explicitly, and report the edited count rather than leaving the original
   // number on screen in a stronger style.
-  auto replacement = metadataReplacementPath(*session.config, track);
-  if (!track.m_muxThis && !replacement.isEmpty()) {
+  auto replacement = metadataReplacementPath(track);
+  if (!replacement.isEmpty()) {
     object[Q("overridden")]  = true;
     object[Q("replacement")] = replacement;
+    // `copy` is the UI/API question: does this row contribute metadata? The
+    // embedded copy bit is necessarily false while an edit is active, but
+    // exposing that implementation bit made saving an edit visibly untick it.
+    object[Q("copy")] = metadataReplacementActive(*session.config, track);
 
     QString ignored;
     QJsonArray values;
@@ -1534,14 +1564,21 @@ Server::dispatch(QString const &method,
     // assumed otherwise would show a tick the configuration does not have.
     QJsonArray applied;
     for (auto const &track : tracks) {
-      // Selecting an embedded row that an edited file supersedes means going
-      // back to the embedded content, not combining both. The latter is the
-      // one state the replacement operation exists to prevent.
-      if (copy)
-        if (auto slot = metadataReplacementSlot(*m_session.config, *track); slot && (track->m_tags == *slot)) {
+      auto slot = metadataReplacementSlot(*m_session.config, *track);
+      if (slot && !track->m_tags.isEmpty()) {
+        // The marker is the edited value; the target slot is whether it is
+        // active. Toggling copy moves only the latter. The edit itself survives
+        // until the explicit restore operation (Ctrl+U in the TUI) clears it.
+        if (copy)
+          *slot = track->m_tags;
+        else if (*slot == track->m_tags)
           slot->clear();
-          track->m_tags.clear();
-        }
+
+        // Never copy the embedded row beside the edit, active or parked.
+        setMuxThis(*track, false);
+        applied.append(copy);
+        continue;
+      }
 
       applied.append(setMuxThis(*track, copy));
     }

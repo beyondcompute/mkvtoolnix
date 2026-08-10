@@ -436,8 +436,9 @@ The notes are ours and never leave. mkvmerge's simple parser accepts nothing but
 `CHAPTERxx=` and `CHAPTERxxNAME=` lines, so the file you edit and the file it
 reads are two files.
 
-Saving chapters atomically installs the edited file and stops copying the
-embedded row. Both is not a choice: measured, two chapters in the file plus one
+Saving chapters atomically installs the edited file and suppresses the embedded
+contents. The row stays selected because the edited chapters are included. Both
+sources at once is not a choice: measured, two chapters in the file plus one
 edited comes out as three. The count remains visible and is drawn in the changed
 value style; `Ctrl+U` on the row restores the embedded chapters.
 
@@ -591,8 +592,9 @@ newlines, may be binary, and may nest, and a name/value line holds none of those
 
 Tags compose the way chapters do, which is the part that has to be right. A source's
 tags are copied while its row is ticked and the edited file adds more, so editing one
-sets the path *and* unticks the row in one core operation. One press of `u` restores
-both halves.
+activates the path and suppresses the embedded tags in one core operation while the
+row remains visibly selected. Deselect/reselect parks and reactivates the edit; only
+`Ctrl+U` restores embedded tags. One press of `u` restores both storage halves.
 
 **`v` hands an attachment to the desktop**, which is the one-way handover. `x` and `ctrl+x` open a text editor and read the result back;
 this writes the attachment out and calls `open` / `xdg-open` / `start`, and nothing

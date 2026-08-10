@@ -2398,7 +2398,7 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
     [ candidate["file"], candidate["trackId"] ] == [ track["file"], track["trackId"] ] &&
       candidate["type"] == "audio"
   end
-  expect(reported["overridden"] && !reported["copy"], "track tags are not an override")
+  expect(reported["overridden"] && reported["copy"], "saving the edit deselected it")
   expect(reported["entries"] == 1, "the replacement tags were not counted")
   expect(reported["metadataValues"] == [ { "name" => "ARTIST", "value" => "Edited In Place" } ],
          "the replacement tag values are not reported: #{reported['metadataValues'].inspect}")
@@ -2409,9 +2409,20 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   expect(options.each_cons(2).any? { |flag, value| flag == "--tags" && value.end_with?(":#{edited}") },
          "the replacement track tags are not passed: #{options.inspect}")
 
-  # Reselecting the row means returning to its embedded contents, never adding
-  # those contents beside the edit. The path and the visible values go together,
-  # and undo puts the whole override back.
+  # Copy is the visible question: whether this metadata contributes. Parking an
+  # edit keeps its path and values; selecting it again activates that same edit.
+  # Restoring the embedded tags is a different, explicit operation below.
+  c.result("merge.setCopy", "track" => track["id"], "copy" => false)
+  parked   = c.result("merge.state")
+  reported = parked["tracks"].find { |candidate| candidate["id"] == track["id"] }
+  owner    = parked["tracks"].find do |candidate|
+    [ candidate["file"], candidate["trackId"] ] == [ track["file"], track["trackId"] ] &&
+      candidate["type"] == "audio"
+  end
+  expect(reported["overridden"] && !reported["copy"], "deselecting did not park the edit")
+  expect(reported["metadataValues"].first["value"] == "Edited In Place", "parking lost the values")
+  expect(owner["tags"].to_s.empty?, "a parked edit is still passed to mkvmerge")
+
   c.result("merge.setCopy", "track" => track["id"], "copy" => true)
   reselected = c.result("merge.state")
   reported   = reselected["tracks"].find { |candidate| candidate["id"] == track["id"] }
@@ -2419,13 +2430,18 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
     [ candidate["file"], candidate["trackId"] ] == [ track["file"], track["trackId"] ] &&
       candidate["type"] == "audio"
   end
-  expect(reported["copy"] && !reported.key?("overridden"), "reselection left the override active")
-  expect(owner["tags"].to_s.empty?, "reselection left the replacement path on the owner")
+  expect(reported["copy"] && reported["overridden"], "reselection did not reactivate the edit")
+  expect(reported["metadataValues"].first["value"] == "Edited In Place", "reselection lost the values")
+  expect(owner["tags"] == edited, "reselection did not restore the replacement path")
 
   c.result("merge.undo")
   returned = c.result("merge.state")["tracks"].find { |candidate| candidate["id"] == track["id"] }
-  expect(returned["overridden"] && returned["metadataValues"].first["value"] == "Edited In Place",
-         "undo did not restore the replacement and its values together")
+  expect(returned["overridden"] && !returned["copy"] && returned["metadataValues"].first["value"] == "Edited In Place",
+         "undo did not return to the parked edit")
+
+  c.result("merge.redo")
+  returned = c.result("merge.state")["tracks"].find { |candidate| candidate["id"] == track["id"] }
+  expect(returned["overridden"] && returned["copy"], "redo did not reactivate the edit")
 
   restored = c.result("merge.replaceMetadata", "track" => track["id"], "path" => "")
   reported = restored["tracks"].find { |candidate| candidate["id"] == track["id"] }
@@ -2486,6 +2502,7 @@ scenario "edited tags replace the file's own rather than joining them" do |c, tm
   replaced = c.result("merge.replaceMetadata", "track" => global["id"], "path" => writing["path"])
   reported = replaced["tracks"].find { |track| track["id"] == global["id"] }
   expect(reported["overridden"], "the replacement is not explicit in state")
+  expect(reported["copy"], "saving the edit deselected the row")
   expect(reported["replacement"] == writing["path"], "state reports a different replacement")
   expect(reported["entries"] == 1, "state does not report the edited count")
   expect(reported["metadataValues"] == [ { "name" => "TITLE", "value" => "The Edited One" } ],

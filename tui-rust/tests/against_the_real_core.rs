@@ -937,7 +937,7 @@ fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
             .iter()
             .find(|track| track.id == row.id)
             .expect("the row should still be there");
-        assert!(!after.copy, "the chapters row still reads as copied");
+        assert!(after.copy, "saving the chapters deselected them");
         assert!(after.is_overridden(), "the edit is not reported explicitly");
         assert_eq!(after.entries(), Some(2), "the effective count is not shown");
         assert_eq!(after.replacement(), path.to_string_lossy());
@@ -1057,7 +1057,7 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
             .iter()
             .find(|track| track.id == row.id)
             .expect("the row should still be there");
-        assert!(!after.copy, "the tags row still reads as copied");
+        assert!(after.copy, "saving the tags deselected them");
         assert!(after.is_overridden(), "the edit is not reported explicitly");
         assert_eq!(after.entries(), Some(1), "the effective count is not shown");
         assert_eq!(after.replacement(), path.to_string_lossy());
@@ -1065,6 +1065,26 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
             app.state.tags_of(after),
             vec![("Title".to_owned(), "The Edited One".to_owned())],
             "the tags table would still show the source's values"
+        );
+
+        // This is the user-visible contract, through the real core and the same
+        // in-memory renderer the TUI uses. Saving an edit must leave its row
+        // checked; parking it must remove only the check, not the edited value.
+        let rendered_tags_line = |app: &App| {
+            mtx_tui::preview::render_to_text(
+                &app.state,
+                &mtx_tui::layout::Layout::default(),
+                120,
+                20,
+            )
+            .lines()
+            .find(|line| line.contains("The Edited One"))
+            .expect("the edited tags should be visible")
+            .to_owned()
+        };
+        assert!(
+            rendered_tags_line(&app).contains('✓'),
+            "saving the edit visibly unchecked its row"
         );
 
         // One press of `u` takes back the atomic replacement.
@@ -1089,6 +1109,74 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
                 .iter()
                 .any(|option| (option == "--global-tags") || (option == "--no-global-tags")),
             "one undo did not take back the pair: {options:?}"
+        );
+
+        // Put the edit back, then exercise exactly the UI sequence that used to
+        // destroy it: deselect, reselect. The visible copy bit is inclusion of
+        // the effective metadata, not the embedded implementation bit.
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::Redo,
+            &mut reordering,
+        );
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::SetCopy {
+                track: row.id.clone(),
+                copy: false,
+            },
+            &mut reordering,
+        );
+
+        let parked = app
+            .state
+            .tracks
+            .iter()
+            .find(|track| track.id == row.id)
+            .expect("the parked tags row");
+        assert!(!parked.copy, "deselecting did not park the edit");
+        assert!(parked.is_overridden(), "deselecting erased the edit");
+        assert_eq!(parked.replacement(), path.to_string_lossy());
+        assert_eq!(
+            app.state.tags_of(parked),
+            vec![("Title".to_owned(), "The Edited One".to_owned())]
+        );
+        let parked_line = rendered_tags_line(&app);
+        assert!(
+            !parked_line.contains('✓'),
+            "the parked edit is still visibly checked: {parked_line}"
+        );
+
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::SetCopy {
+                track: row.id.clone(),
+                copy: true,
+            },
+            &mut reordering,
+        );
+        let reselected = app
+            .state
+            .tracks
+            .iter()
+            .find(|track| track.id == row.id)
+            .expect("the reselected tags row");
+        assert!(reselected.copy, "reselecting did not activate the edit");
+        assert!(reselected.is_overridden(), "reselecting erased the edit");
+        assert_eq!(reselected.replacement(), path.to_string_lossy());
+        assert_eq!(
+            app.state.tags_of(reselected),
+            vec![("Title".to_owned(), "The Edited One".to_owned())]
+        );
+        assert!(
+            rendered_tags_line(&app).contains('✓'),
+            "reselecting the edit did not visibly restore its check"
         );
     });
 }
