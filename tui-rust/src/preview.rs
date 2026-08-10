@@ -5053,7 +5053,7 @@ mod tests {
         let starts = crate::layout::starts_of(&shown);
 
         // By the count rather than by the word: the pane's own title says
-        // "1 chapters" and comes first.
+        // "1 chapter" and comes first.
         let y = (0..buffer.area.height)
             .find(|&y| {
                 (0..buffer.area.width)

@@ -713,12 +713,13 @@ pub fn tracks_title(theme: &Theme, census: crate::model::Census, width: u16) -> 
     // scroll, because what is being decided is what goes into the output and
     // that is one decision -- so the title is where the kinds get named.
     let mut caveats = String::new();
-    for (count, what) in [
-        (census.chapters, "chapters"),
-        (census.attachments, "attachments"),
-        (census.tags, "tags"),
+    for (count, singular, plural) in [
+        (census.chapters, "chapter", "chapters"),
+        (census.attachments, "attachment", "attachments"),
+        (census.tags, "tag", "tags"),
     ] {
         if count > 0 {
+            let what = if count == 1 { singular } else { plural };
             caveats.push_str(&format!(" · {count} {what}"));
         }
     }
@@ -1144,11 +1145,11 @@ mod tests {
             .collect();
 
         // Each kind named, and the kinds that are not there are not mentioned.
-        assert_eq!(text, "Tracks (27 · 1 chapters · 15 tags)");
+        assert_eq!(text, "Tracks (27 · 1 chapter · 15 tags)");
 
         // The naming is a caveat on the count, so it is subdued -- and refuses
         // the bold a focused title patches over everything.
-        assert_eq!(title.spans[1].content, " · 1 chapters · 15 tags");
+        assert_eq!(title.spans[1].content, " · 1 chapter · 15 tags");
         assert_eq!(
             title.spans[1].style,
             theme.dim().remove_modifier(Modifier::BOLD)
@@ -1194,6 +1195,29 @@ mod tests {
             bare.spans.iter().all(|span| span.content.trim() != "·"),
             "and no stray separator"
         );
+    }
+
+    #[test]
+    fn the_title_uses_singular_labels_for_single_items() {
+        use crate::model::Census;
+
+        let title = tracks_title(
+            &Theme::light(),
+            Census {
+                streams: 5,
+                chapters: 1,
+                attachments: 1,
+                tags: 1,
+            },
+            80,
+        );
+        let text: String = title
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+
+        assert_eq!(text, "Tracks (5 · 1 chapter · 1 attachment · 1 tag)");
     }
 
     fn interesting_text() -> impl Strategy<Value = String> {
