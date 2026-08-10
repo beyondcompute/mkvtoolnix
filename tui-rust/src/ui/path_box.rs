@@ -211,9 +211,7 @@ fn body(surface: &Surface, view: &View, width: u16, most: usize) -> Vec<Line<'st
         let button = format!("[ {} ]", action.shown);
         let inset = (width as usize).saturating_sub(button.len()) / 2;
         let style = if action.chosen {
-            Style::default()
-                .fg(view.theme.destination)
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            view.theme.text_entry()
         } else {
             Style::default().fg(view.theme.text)
         };
