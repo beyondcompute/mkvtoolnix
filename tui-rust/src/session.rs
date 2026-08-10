@@ -728,9 +728,33 @@ pub fn drain_encoder(
 pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> bool {
     let notes = client.take_notifications();
 
+    let refresh = apply_notifications(&notes, application);
+
+    if !refresh {
+        return false;
+    }
+
+    // Nothing is cleared here. The notification says a state worth refetching
+    // exists; the state it fetches is what says which scans are still running,
+    // and a notification lost on the way no longer strands a spinner.
+    if let Ok(state) = client.ask(wire::WholeState {}) {
+        application.adopt(state);
+        return true;
+    }
+
+    false
+}
+
+/// Applies the deterministic half of notification handling and says whether
+/// the core has state worth refetching. Kept apart from the transport so output
+/// selection and progress cleanup can be exercised without a child process.
+fn apply_notifications(
+    notes: &[crate::core::client::Notification],
+    application: &mut app::App,
+) -> bool {
     let mut refresh = false;
 
-    for note in &notes {
+    for note in notes {
         match note.method.as_str() {
             // A scan or a mux ended: something worth refetching exists. The
             // payload names the file and its tracks and nothing here reads
@@ -806,27 +830,18 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
         }
     }
 
-    if !refresh {
-        return false;
-    }
-
-    // Nothing is cleared here. The notification says a state worth refetching
-    // exists; the state it fetches is what says which scans are still running,
-    // and a notification lost on the way no longer strands a spinner.
-    if let Ok(state) = client.ask(wire::WholeState {}) {
-        application.adopt(state);
-        return true;
-    }
-
-    false
+    refresh
 }
 
 /// Adds the core's own explanation to an error. It writes the useful detail --
 /// which file failed to identify, and why -- to stderr, and a front-end that
 /// dropped that would be hiding the answer.
 pub fn describe(client: &Client, error: CallError) -> String {
-    let tail: Vec<String> = client
-        .stderr_tail()
+    describe_with_tail(error, client.stderr_tail())
+}
+
+fn describe_with_tail(error: CallError, stderr: Vec<String>) -> String {
+    let tail: Vec<String> = stderr
         .into_iter()
         .filter(|line| !is_noise(line))
         .rev()
@@ -913,7 +928,88 @@ fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::available_encoded_path;
+    use super::{apply_notifications, available_encoded_path, describe_with_tail, refused};
+    use crate::app::App;
+    use crate::core::client::{CallError, Notification};
+    use crate::model::State;
+    use crate::wire;
+    use crate::wire::Note;
+
+    fn note(method: &str, params: serde_json::Value) -> Notification {
+        Notification {
+            method: method.to_owned(),
+            params,
+        }
+    }
+
+    #[test]
+    fn refused_properties_keep_the_cores_reason_and_explain_known_ones() {
+        let skipped = |reason: &str| wire::Skipped {
+            id: "t0".to_owned(),
+            reason: reason.to_owned(),
+        };
+
+        assert_eq!(refused(&[], "language"), None);
+        assert_eq!(
+            refused(&[skipped("appended")], "language").as_deref(),
+            Some("language not set: an appended track takes its identity from the one it follows")
+        );
+        assert_eq!(
+            refused(
+                &[skipped("type-mismatch"), skipped("type-mismatch")],
+                "character set"
+            )
+            .as_deref(),
+            Some(
+                "character set not set on 2 tracks: that property does not apply to this kind of track"
+            )
+        );
+        assert_eq!(
+            refused(&[skipped("nothing-applicable")], "name").as_deref(),
+            Some("name not set: nothing-applicable")
+        );
+    }
+
+    #[test]
+    fn error_descriptions_drop_chatter_and_keep_the_three_newest_useful_lines() {
+        let described = describe_with_tail(
+            CallError::Disconnected("pipe closed".to_owned()),
+            vec![
+                "oldest useful".to_owned(),
+                "Cache:: hit".to_owned(),
+                "first kept".to_owned(),
+                "FileIdentifier:: probing".to_owned(),
+                "second kept".to_owned(),
+                "newest useful".to_owned(),
+            ],
+        );
+
+        assert_eq!(
+            described,
+            "disconnected: pipe closed\n  core said: newest useful\n  core said: second kept\n  core said: first kept"
+        );
+    }
+
+    #[test]
+    fn notifications_ignore_info_but_keep_useful_output() {
+        let mut application = App::new(State::default());
+        let refresh = apply_notifications(
+            &[
+                note(
+                    wire::Line::NAME,
+                    serde_json::json!({"kind":"info", "text":"opening a.mkv"}),
+                ),
+                note(
+                    wire::Line::NAME,
+                    serde_json::json!({"kind":"warning", "text":"a useful warning"}),
+                ),
+            ],
+            &mut application,
+        );
+
+        assert!(!refresh, "output alone does not change core state");
+        assert_eq!(application.message.as_deref(), Some("a useful warning"));
+    }
 
     #[test]
     fn repeated_encodes_choose_a_new_file() {
