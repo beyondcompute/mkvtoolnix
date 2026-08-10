@@ -169,6 +169,8 @@ pub enum Action {
     /// Open a file: a source file joins the configuration, a `.mtxcfg` replaces
     /// it.
     Open,
+    /// Save the whole configuration for opening later.
+    Save,
     /// Append a file onto the one under the cursor -- concatenation, not
     /// another file beside it.
     Append,
@@ -280,12 +282,12 @@ impl Action {
             | Self::View
             | Self::CloseFile => Scope::Contextual,
 
-            // Opening a file and appending one are the program's, not the row's.
+            // Opening, saving and appending are the program's, not the row's.
             // They had a `Scope` of their own while their hints were drawn in the
             // files pane's border; that border is gone, the bar filtered them
             // identically to `Global` afterwards, and what the variant really held
             // was a rank -- which is now `Rank`.
-            Self::Open | Self::Append => Scope::Global,
+            Self::Open | Self::Save | Self::Append => Scope::Global,
         }
     }
 
@@ -299,11 +301,14 @@ impl Action {
 
             // What the session is rather than what the cursor is on. The
             // destination is what you check before pressing the key that writes it;
-            // the two file keys are how a session starts at all; undo is what makes
-            // everything else safe to try.
-            Self::EditDestination | Self::Open | Self::Append | Self::Undo | Self::Redo => {
-                Rank::Standing
-            }
+            // opening is how a session starts, saving is how it persists, and undo
+            // is what makes everything else safe to try.
+            Self::EditDestination
+            | Self::Open
+            | Self::Save
+            | Self::Append
+            | Self::Undo
+            | Self::Redo => Rank::Standing,
 
             // The row under the cursor. These are the reason the table is on
             // screen, and they are already dropped when they would do nothing --
@@ -359,6 +364,7 @@ impl Action {
             Self::Mux => "mux",
             Self::Encode => "encode",
             Self::Open => "open",
+            Self::Save => "save",
             Self::Append => "append",
             Self::CloseFile => "close",
             // "un-append": the word for undoing the thing the key beside it does.
@@ -428,6 +434,7 @@ impl Action {
             | Self::Mux
             | Self::Encode
             | Self::Open
+            | Self::Save
             | Self::Append
             | Self::CloseFile
             | Self::Quit => None,
@@ -477,6 +484,7 @@ impl Action {
             | Self::Mux
             | Self::Encode
             | Self::Open
+            | Self::Save
             | Self::Append
             | Self::CloseFile
             | Self::Quit => None,
@@ -510,7 +518,7 @@ impl Action {
             // would light each on the other's availability.
             Self::Undo | Self::Redo => None,
             Self::ClearCell | Self::EditDestination | Self::Mux | Self::Encode => None,
-            Self::Open | Self::Append | Self::CloseFile | Self::ToggleAppended => None,
+            Self::Open | Self::Save | Self::Append | Self::CloseFile | Self::ToggleAppended => None,
             Self::EditRow | Self::EditColumn | Self::View => None,
             Self::Point(..)
             | Self::ScrollTo(..)
@@ -647,6 +655,9 @@ pub enum Opens {
     /// Beside whatever is already open. A `.mtxcfg` chosen here replaces the
     /// configuration instead, which is why the reply is a confirmation.
     Beside,
+    /// A configuration snapshot, written rather than opened. It deliberately
+    /// reuses the path box: the thing being controlled is still one path.
+    Save,
     /// Concatenated onto the file under the cursor, whose id this holds.
     After(String),
 }
@@ -719,8 +730,20 @@ impl Opening {
     pub fn label(&self) -> &'static str {
         match self.what {
             Opens::Beside => "open",
+            Opens::Save => "save configuration",
             Opens::After(_) => "append to",
         }
+    }
+
+    /// Whether this entry is merely traversable/unlikely for this operation.
+    /// Existing configurations are first-class choices while saving, not grey
+    /// "non-media" files.
+    pub fn dims(&self, entry: &crate::paths::Entry) -> bool {
+        entry.directory || (!matches!(self.what, Opens::Save) && !entry.media)
+    }
+
+    pub fn saves(&self) -> bool {
+        matches!(self.what, Opens::Save)
     }
 
     pub fn chosen(&self) -> Option<&crate::paths::Entry> {
@@ -3030,6 +3053,7 @@ impl App {
             | Action::Mux
             | Action::Encode
             | Action::Open
+            | Action::Save
             | Action::Append
             | Action::ToggleAppended
             | Action::CloseFile
@@ -3222,6 +3246,14 @@ impl App {
             // Always available: there is always somewhere to open a file into,
             // even when nothing is open yet.
             Action::Open => Effect::Local,
+
+            // A configuration with no source files has nothing this front-end
+            // could usefully hand to another one. Keep the global hint visible
+            // but dim until there is a session to save.
+            Action::Save => match self.state.files.is_empty() {
+                true => Effect::Nothing,
+                false => Effect::Local,
+            },
 
             // Only on a file, and that is the whole of the appending UX.
             //
@@ -3704,6 +3736,7 @@ impl App {
                     Action::Encode => self.message = self.encoders.why(),
 
                     Action::Open => self.begin_opening(Opens::Beside),
+                    Action::Save => self.begin_opening(Opens::Save),
                     Action::Append => {
                         if let Some(file) = self.file_under_cursor().map(|file| file.id.clone()) {
                             self.begin_opening(Opens::After(file));
@@ -4458,7 +4491,7 @@ impl App {
         self.mode.encoding()
     }
 
-    /// Opens the path field, for whichever of the two acts was asked for.
+    /// Opens the path field, for whichever act was asked for.
     fn begin_opening(&mut self, what: Opens) {
         // Starting from the directory the last file came from, because the next
         // one is usually beside it. An empty configuration starts wherever the
@@ -4542,6 +4575,15 @@ impl App {
 
                 self.remember_opening();
                 self.mode = Mode::Browsing;
+                true
+            }
+            // Saving has one path and therefore no marked set. A space is part
+            // of that path, as it is in an ordinary filename field.
+            KeyCode::Char(' ') if self.mode.opening().is_some_and(Opening::saves) => {
+                let Mode::Opening(field) = &mut self.mode else {
+                    return None;
+                };
+                field.accept(' ');
                 true
             }
             KeyCode::Char(' ') => self.mark_in_opening(),
@@ -4710,9 +4752,24 @@ impl App {
         {
             let field = self.mode.opening()?;
 
-            if field.chosen().is_some_and(|entry| entry.directory) {
+            if !field.saves() && field.chosen().is_some_and(|entry| entry.directory) {
                 self.take_completion();
                 return None;
+            }
+
+            // Save acts on what is typed; Tab is the deliberate act that takes
+            // a completion. If the typed path itself is a directory, descend
+            // into it instead of asking the core to write onto a directory.
+            if field.saves() {
+                let path = crate::paths::expand(field.query());
+                if std::path::Path::new(&path).is_dir() {
+                    let Mode::Opening(field) = &mut self.mode else {
+                        return None;
+                    };
+                    field.query = format!("{}/", path.trim_end_matches('/'));
+                    field.relist();
+                    return None;
+                }
             }
         }
 
@@ -4722,15 +4779,32 @@ impl App {
             return None;
         };
 
-        // What was typed, unless something is highlighted -- the list is the
-        // affordance, so what it points at is what enter takes.
-        let path = match field.chosen() {
-            Some(entry) => crate::paths::taken(&field.query, entry),
-            None => crate::paths::expand(&field.query),
+        // Open/append take the highlighted completion because the list is their
+        // affordance. Save takes what was typed; Tab is how a completion is
+        // deliberately accepted there.
+        let path = match (field.saves(), field.chosen()) {
+            (true, _) => crate::paths::expand(&field.query),
+            (false, Some(entry)) => crate::paths::taken(&field.query, entry),
+            (false, None) => crate::paths::expand(&field.query),
         };
 
         if path.is_empty() {
             return None;
+        }
+
+        if field.saves() {
+            let path = crate::paths::configuration_name(&path);
+
+            if std::path::Path::new(&path).exists() {
+                let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+                self.mode = Mode::Confirming(Confirm {
+                    question: format!("{name} already exists — replace it?"),
+                    then: Request::SaveConfig { path },
+                });
+                return None;
+            }
+
+            return Some(Request::SaveConfig { path });
         }
 
         // A saved configuration replaces what is open rather than joining it,
@@ -4769,6 +4843,7 @@ impl App {
         Some(match field.what {
             Opens::Beside => Request::AddFiles { paths },
             Opens::After(target) => Request::AppendFiles { paths, target },
+            Opens::Save => unreachable!("saving returned above"),
         })
     }
 
@@ -5369,6 +5444,53 @@ mod opening {
             matches!(&appended, Some(Request::AppendFiles { target, .. }) if *target == onto),
             "appending did not name its target: {appended:?}"
         );
+    }
+
+    #[test]
+    fn save_uses_the_path_field_and_supplies_the_configuration_extension() {
+        let at = scratch("save");
+        let mut app = App::new(crate::preview::sample_state());
+
+        assert_ne!(app.effect_of(Action::Save), Effect::Nothing);
+        app.act(Action::Save);
+        let field = app.opening().expect("the save field");
+        assert!(field.saves());
+        assert_eq!(field.label(), "save configuration");
+
+        typed(&mut app, &format!("{}/new-job", at.display()));
+        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            matches!(&request, Some(Request::SaveConfig { path }) if path == &format!("{}/new-job.mtxcfg", at.display())),
+            "saving produced the wrong request: {request:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn replacing_a_saved_configuration_is_confirmed() {
+        let at = scratch("save-replace");
+        let target = at.join("job.mtxcfg");
+        std::fs::write(&target, "the old configuration").expect("an existing configuration");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Save);
+        typed(&mut app, &format!("{}/job", at.display()));
+
+        assert_eq!(
+            app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE),
+            None,
+            "an existing file was replaced without asking"
+        );
+        let request = app.key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE);
+        assert_eq!(
+            request,
+            Some(Request::SaveConfig {
+                path: target.to_string_lossy().into_owned(),
+            })
+        );
+
+        let _ = std::fs::remove_dir_all(&at);
     }
 
     #[test]

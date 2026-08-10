@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QIODevice>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QUrl>
 
 #include "common/mime.h"
@@ -161,6 +162,24 @@ saveTextToFile(QString const &fileName,
   auto &cfg = Util::Settings::get();
   cfg.m_lastOpenDir.setPath(QFileInfo{fileName}.path());
   cfg.save();
+}
+
+void
+saveTextToFileAtomically(QString const &fileName,
+                         QString const &content) {
+  qDebug() << "saveTextToFileAtomically" << fileName;
+
+  // Write beside the destination and replace it only after the whole payload
+  // has reached disk. A failed configuration save must not destroy the last
+  // usable configuration merely because the destination already existed.
+  QSaveFile out{fileName};
+
+  if (!out.open(QIODevice::WriteOnly))
+    throw ProcessX{ to_utf8(QY("Saving the file '%1' failed. Error message from the system: %2").arg(fileName).arg(out.errorString())) };
+
+  auto const bytes = content.toUtf8();
+  if ((out.write(bytes) != bytes.size()) || !out.commit())
+    throw ProcessX{ to_utf8(QY("Saving the file '%1' failed. Error message from the system: %2").arg(fileName).arg(out.errorString())) };
 }
 
 }

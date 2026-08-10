@@ -536,6 +536,14 @@ Three things make OSC 11 fiddly, and each is a way to get it wrong:
   send. `rgb:f/f/f` and `rgb:ffff/ffff/ffff` are the same white; reading the
   first as 15/65535 calls white black.
 
+**Configurations open and save through one path surface.** `o` opens it in
+"open" mode; `s` opens it as "save configuration". Saving takes the path that is
+typed (Tab deliberately accepts a completion), supplies `.mtxcfg` when omitted,
+and asks for an explicit `y` before replacing an existing file. The core commits
+the new contents atomically and answers an error without removing the old file
+when writing fails. This is the handoff from starting a setup in the TUI to
+finishing it in the Qt GUI.
+
 ## Asked for, not built yet
 
 Recorded here rather than left in a conversation, since each is a decision
@@ -547,17 +555,10 @@ move between the files and tracks panes only. Note that `App::cursor_destination
 models the screen as two lists; a third stop is a change to that shape, not
 another branch in the same match.
 
-**Save a `.mtxcfg`.** Opening one works — the path field takes a configuration or
-a media file and tells them apart — so this is the half that makes "start in the
-TUI, finish in the Qt GUI" true, and `merge.save` is built and uncalled. It wants
-a core-side fix first: `MuxConfig::save` returns void and removes the target
-before writing, so a failed write destroys the configuration that was there while
-`merge.save` still answers ok.
-
 **Attachments have no key yet, and the keyspace is why.** The mnemonic letter is
 `a`, which appends, and `A` reads as the same word. The scheme worth trying is that
 verbs acting on a file belong to the open box rather than to the keymap -- the box
-already names its act in its own title, so a third one costs no global key. See
+already names its act in its own title, so another one costs no global key. See
 todo.txt; the note is there so the next key spent does not make the scheme
 impossible.
 

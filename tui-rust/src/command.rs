@@ -157,6 +157,10 @@ pub enum Request {
     OpenConfig {
         path: String,
     },
+    /// Save the configuration for opening in this or the Qt front-end later.
+    SaveConfig {
+        path: String,
+    },
     RemoveFiles {
         files: Vec<String>,
     },
@@ -250,6 +254,7 @@ impl Request {
             | Self::View { .. }
             | Self::SetMany { .. }
             | Self::ReplaceMetadata { .. }
+            | Self::SaveConfig { .. }
             | Self::Detach { .. }
             | Self::Reappend { .. }
             | Self::SetCopy { .. }
@@ -285,6 +290,7 @@ mod tests {
         }
         .brings_files());
         assert!(Request::OpenConfig { path: path() }.brings_files());
+        assert!(!Request::SaveConfig { path: path() }.brings_files());
         assert!(Request::StartFrom {
             paths: vec![path()]
         }

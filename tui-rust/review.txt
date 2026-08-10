@@ -35,4 +35,3 @@ UX improvement suggestions (not already in todo.txt)
 Of the items already in todo.txt, the ones I'd prioritize from a UX standpoint:
   - the destination as a cursor stop
   (the screen’s most-checked value is the one thing the cursor can't reach)
-  - .mtxcfg save (the whole "start in TUI, finish in GUI" story hangs on it).

@@ -564,15 +564,16 @@ MuxConfig::save(Util::ConfigFile &settings)
 
 void
 MuxConfig::save(QString const &fileName) {
-  if (!fileName.isEmpty())
-    m_configFileName = fileName;
-  if (m_configFileName.isEmpty())
+  auto const target = !fileName.isEmpty() ? fileName : m_configFileName;
+  if (target.isEmpty())
     return;
 
-  QFile::remove(m_configFileName);
-  auto settings = Util::ConfigFile::create(m_configFileName);
+  auto settings = Util::ConfigFile::create(target, true);
   save(*settings);
   settings->save();
+  // A failed save throws. Remember the new name only after it exists, so a
+  // subsequent parameterless save cannot repeat a failed destination.
+  m_configFileName = target;
 }
 
 QString

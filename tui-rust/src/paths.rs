@@ -187,6 +187,16 @@ pub fn is_configuration(path: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("mtxcfg"))
 }
 
+/// The name the configuration writer uses. A save field should not make the
+/// extension another thing the user has to remember, while preserving the case
+/// of an extension that was supplied explicitly.
+pub fn configuration_name(path: &str) -> String {
+    match is_configuration(path) {
+        true => path.to_owned(),
+        false => format!("{path}.mtxcfg"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +206,13 @@ mod tests {
     /// about what the core reads.
     fn everything() -> std::collections::HashSet<String> {
         std::collections::HashSet::new()
+    }
+
+    #[test]
+    fn a_saved_configuration_gets_its_extension_once() {
+        assert_eq!(configuration_name("job"), "job.mtxcfg");
+        assert_eq!(configuration_name("job.mtxcfg"), "job.mtxcfg");
+        assert_eq!(configuration_name("job.MTXCFG"), "job.MTXCFG");
     }
 
     fn scratch(name: &str) -> PathBuf {

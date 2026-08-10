@@ -3102,6 +3102,31 @@ mod tests {
     }
 
     #[test]
+    fn the_save_box_is_the_path_surface_but_names_its_own_act() {
+        let state = sample_state();
+        let mut application = crate::app::App::new(state.clone());
+        application.act(crate::app::Action::Save);
+        let field = application.mode().opening().expect("save is open");
+        let text = characters(&render_opening(&state, &Layout::default(), 80, 24, field));
+
+        assert!(
+            text.iter().any(|line| line.contains("save configuration")),
+            "the title does not distinguish save from open:\n{}",
+            text.join("\n")
+        );
+        assert!(
+            text.iter().any(|line| line.contains("enter saves")),
+            "the footer does not say what Enter does:\n{}",
+            text.join("\n")
+        );
+        assert!(
+            !text.iter().any(|line| line.contains("space marks")),
+            "saving offered open's multi-file control:\n{}",
+            text.join("\n")
+        );
+    }
+
+    #[test]
     fn a_marked_file_is_ticked_and_counted() {
         // The count is the only place the box says how many enter would take, and
         // the tick is the only place it says which. Both belong to the same

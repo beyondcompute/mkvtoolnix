@@ -823,7 +823,15 @@ Server::dispatch(QString const &method,
     if (path.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.save needs a path"));
 
-    m_session.config->save(path);
+    try {
+      m_session.config->save(path);
+    } catch (std::exception const &ex) {
+      return DispatchResult::error(RpcError::InternalError, Q("saving %1 failed: %2").arg(path).arg(QString::fromUtf8(ex.what())));
+    }
+
+    if (!QFileInfo{path}.isFile())
+      return DispatchResult::error(RpcError::InternalError, Q("saving %1 failed: no file was written").arg(path));
+
     result[Q("path")] = path;
     return DispatchResult::ok(result);
   }

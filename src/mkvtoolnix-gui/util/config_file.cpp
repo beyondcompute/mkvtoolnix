@@ -68,9 +68,9 @@ ConfigFile::openInternal(QString const &fileName) {
 }
 
 ConfigFilePtr
-ConfigFile::create(QString const &fileName) {
-  QFile{fileName}.remove();
-  return ConfigFilePtr{new JsonConfigFile{fileName}};
+ConfigFile::create(QString const &fileName,
+                   bool atomically) {
+  return ConfigFilePtr{new JsonConfigFile{fileName, atomically}};
 }
 
 }

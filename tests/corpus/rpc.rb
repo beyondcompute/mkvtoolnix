@@ -2586,6 +2586,22 @@ scenario "save writes a configuration that loads back identically" do |c, tmp_di
          "the saved configuration does not round-trip")
 end
 
+scenario "a failed save is an error and leaves the session alive" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+
+  # A directory is an unambiguous path the writer cannot replace with a file on
+  # every platform the corpus runs on. The old implementation let the exception
+  # escape dispatch; the caller got no RPC error and the core could disappear.
+  target = File.join(tmp_dir, "not-a-file.mtxcfg")
+  Dir.mkdir(target)
+  reply = c.call("merge.save", "path" => target)
+  expect(reply["error"], "merge.save reported success for a directory")
+  expect(File.directory?(target), "the failed save removed its target")
+
+  state = c.result("merge.state")
+  expect(!state["files"].empty?, "the session did not survive the failed save")
+end
+
 scenario "validate answers both questions the GUI asks before muxing" do |c, tmp_dir|
   # Nothing is open. The object graph is perfectly consistent -- an empty
   # configuration has nothing to be inconsistent about -- but it still cannot

@@ -65,8 +65,10 @@ jsonToGroup(nlohmann::json const &json) {
 
 // ----------------------------------------------------------------------
 
-JsonConfigFile::JsonConfigFile(QString const &fileName)
+JsonConfigFile::JsonConfigFile(QString const &fileName,
+                               bool atomically)
   : ConfigFile{fileName}
+  , m_atomically{atomically}
 {
   reset();
 }
@@ -112,7 +114,10 @@ JsonConfigFile::save() {
   auto json = groupToJson(*m_rootGroup);
   auto dump = mtx::json::dump(json, jsonIndentation());
 
-  Util::saveTextToFile(m_fileName, Q(dump));
+  if (m_atomically)
+    Util::saveTextToFileAtomically(m_fileName, Q(dump));
+  else
+    Util::saveTextToFile(m_fileName, Q(dump));
 }
 
 void

@@ -16,5 +16,5 @@
 │Source file  Show.S01E01.part1.mkv                        │
 │Resolution   1920x1080                                    │
 └──────────────────────────────────────────────────────────┘
- m mux  u undo  U redo  o open  a append  q quit
+ m mux  u undo  U redo  o open  s save  a append  q quit
             d output → /media/archive/Show.S01E01.mkv ≥480MB

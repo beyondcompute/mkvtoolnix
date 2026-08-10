@@ -21,9 +21,10 @@ public:
 protected:
   QStack<Group *> m_currentGroup;
   GroupPtr m_rootGroup;
+  bool m_atomically{};
 
 public:
-  JsonConfigFile(QString const &fileName);
+  JsonConfigFile(QString const &fileName, bool atomically = false);
   virtual ~JsonConfigFile();
 
   virtual void load() override;

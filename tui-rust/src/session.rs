@@ -98,6 +98,10 @@ pub fn apply(
     // declined to do, and applied after the state is adopted so that
     // adopting cannot clear it.
     let mut note: Option<String> = None;
+    // Most calls whose reply is not a state changed the state and need one
+    // fetched. Saving is deliberately the exception: it writes a snapshot and
+    // changes nothing on screen.
+    let mut refetch = true;
 
     // Asked of the request before it is sent, because the reply is a whole state
     // and a whole state does not say what arrived in it. See
@@ -250,6 +254,15 @@ pub fn apply(
         // name objects that stop existing when the configuration is rebuilt.
         // Which is why the front-end asks first.
         Request::OpenConfig { path } => client.ask(wire::OpenConfig { path }).map(Some),
+
+        Request::SaveConfig { path } => {
+            refetch = false;
+            let shown = path.clone();
+            client.ask(wire::SaveConfig { path }).map(|_| {
+                note = Some(format!("saved {shown}"));
+                None
+            })
+        }
 
         Request::RemoveFiles { files } => client.ask(wire::RemoveFiles { files }).map(Some),
 
@@ -427,10 +440,12 @@ pub fn apply(
 
         // setCopy answers with what it applied rather than a state, so
         // re-read it.
-        Ok(None) => match client.ask(wire::WholeState {}) {
+        Ok(None) if refetch => match client.ask(wire::WholeState {}) {
             Ok(state) => application.adopt(state),
             Err(error) => application.message = Some(error.to_string()),
         },
+
+        Ok(None) => {}
 
         Err(error) => application.message = Some(error.to_string()),
     }

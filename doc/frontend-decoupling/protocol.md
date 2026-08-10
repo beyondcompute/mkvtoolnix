@@ -50,7 +50,7 @@ by the protocol number, so a partial implementation can say what it supports:
 |---|---|
 | `merge.new {paths?}` | discards it and starts over, optionally from these files |
 | `merge.open {path}` | loads a `.mtxcfg` |
-| `merge.save {path}` | writes one |
+| `merge.save {path}` | atomically writes one, or answers an error without replacing the previous file |
 | `merge.state` | the whole state, display-shaped |
 | `merge.buildOptions` | the mkvmerge command line it would run |
 | `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |

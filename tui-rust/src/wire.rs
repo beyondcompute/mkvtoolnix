@@ -166,6 +166,11 @@ pub struct OpenConfig {
     pub path: String,
 }
 
+#[derive(Serialize)]
+pub struct SaveConfig {
+    pub path: String,
+}
+
 /// One position, within the list the file is in.
 ///
 /// The core's mover carries an appended file off the end of its parent's band and
@@ -636,6 +641,7 @@ methods! {
     UnappendFiles   => "merge.unappendFiles", State;
     RemoveFiles     => "merge.removeFiles",  State;
     OpenConfig      => "merge.open",         State;
+    SaveConfig      => "merge.save",         Acknowledged;
     MoveFiles       => "merge.moveFiles",    State;
     MoveTracks      => "merge.moveTracks",   State;
     Undo            => "merge.undo",         State;

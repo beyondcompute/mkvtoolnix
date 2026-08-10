@@ -317,6 +317,9 @@ pub fn default_keymap() -> Vec<Binding> {
         // destination: it is where the result is written, and "open" is the
         // more frequent act by far.
         plain(KeyCode::Char('o'), Action::Open, Some("o")),
+        // A configuration snapshot uses the same path box as opening, with its
+        // act named in the title. The key is the verb the screen uses.
+        plain(KeyCode::Char('s'), Action::Save, Some("s")),
         // Beside it, and dark unless the cursor is on a file -- which is the
         // whole of how the two are told apart. Adding puts a file *next to* the
         // others; appending concatenates it *onto* one, and that needs a target.

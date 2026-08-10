@@ -4,10 +4,10 @@
 //! path you type blind is a path you get wrong, and the list is what makes
 //! as-you-type worth having over a tab key.
 //!
-//! It says which of the two acts it is doing in its own title. Adding a file
-//! puts it *beside* what is open; appending concatenates it *onto* a named
-//! file, and a box that did not say which would be a box you have to remember
-//! the key for.
+//! It says which act it is doing in its own title. Adding a file puts it
+//! *beside* what is open; appending concatenates it *onto* a named file; saving
+//! writes the configuration. A box that did not say which would be a box you
+//! have to remember the key for.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -151,6 +151,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // acts and it is chosen by where the cursor happened to be.
     let title = match field.what() {
         Opens::Beside => " open ".to_owned(),
+        Opens::Save => " save configuration ".to_owned(),
         Opens::After(id) => {
             let onto = view
                 .state
@@ -229,7 +230,10 @@ fn body(field: &Opening, view: &View, width: u16, most: usize) -> Vec<Line<'stat
             view.theme.read_only(),
         )));
         lines.push(footer(
-            " enter opens what is typed  esc cancels",
+            match field.saves() {
+                true => " enter saves what is typed  esc cancels",
+                false => " enter opens what is typed  esc cancels",
+            },
             width,
             view,
         ));
@@ -242,7 +246,7 @@ fn body(field: &Opening, view: &View, width: u16, most: usize) -> Vec<Line<'stat
     for (offset, entry) in field.matches().iter().enumerate().skip(from).take(most) {
         let chosen = offset == field.at();
 
-        let style = match (chosen, entry.directory || !entry.media) {
+        let style = match (chosen, field.dims(entry)) {
             // The theme's own "this is what enter would take", shared with the
             // language field so the two pickers mark their answer alike.
             (true, _) => view.theme.text_entry(),
@@ -293,10 +297,14 @@ fn body(field: &Opening, view: &View, width: u16, most: usize) -> Vec<Line<'stat
     // count is the only place the box says how many enter would take, and esc
     // means something else while they exist.
     lines.push(footer(
-        &match field.marked() {
-            0 => " enter opens  space marks  ctrl+u up  tab completes  esc cancels".to_owned(),
-            1 => " 1 marked  enter opens it  space unmarks  esc clears".to_owned(),
-            many => format!(" {many} marked  enter opens them  space marks  esc clears"),
+        &if field.saves() {
+            " enter saves  ctrl+u up  tab completes  esc cancels".to_owned()
+        } else {
+            match field.marked() {
+                0 => " enter opens  space marks  ctrl+u up  tab completes  esc cancels".to_owned(),
+                1 => " 1 marked  enter opens it  space unmarks  esc clears".to_owned(),
+                many => format!(" {many} marked  enter opens them  space marks  esc clears"),
+            }
         },
         width,
         view,

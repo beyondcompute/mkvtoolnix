@@ -177,15 +177,10 @@ ASKED FOR, NOT BUILT YET
     decision -- and nothing smaller than it justifies the marked set, the second
     cursor state and the undo record that come with it.
 
-[ ] Save a .mtxcfg. Opening one is done -- the path field takes a configuration
-    or a media file and tells them apart -- so this is the half that is missing,
-    and it is the half that makes "start in the TUI, finish in the Qt GUI" true.
-    `merge.save` is built but nothing calls it.
-
-    Note before starting: `MuxConfig::save` returns void and removes the target
-    before writing it, so a write that fails destroys the configuration that was
-    there and `merge.save` still answers ok. Whatever calls it wants the core to
-    say whether the file arrived.
+[x] Save a .mtxcfg. `s` opens the same path surface as `o`, titled "save
+    configuration"; the extension is supplied when omitted and replacing an
+    existing file needs an explicit `y`. The core writes through `QSaveFile`,
+    reports write failure as an RPC error and leaves an existing target intact.
 
 [ ] The output file name should be a cursor stop. `d` edits it from anywhere,
     which is most of what was wanted, but the cursor still cannot reach it: the

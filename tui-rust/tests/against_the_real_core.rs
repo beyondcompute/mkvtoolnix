@@ -730,6 +730,43 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
             "the stored value should come back, not the requested one: {:?}",
             app.message
         );
+
+        // And the non-mutating request: it must reach the writer, report
+        // success without disturbing the state on screen, and produce a file
+        // the core itself can open again.
+        let saved = scratch.join("from-the-tui.mtxcfg");
+        let ids_before: Vec<String> = app.state.files.iter().map(|file| file.id.clone()).collect();
+        send(
+            &mut app,
+            Request::SaveConfig {
+                path: saved.to_string_lossy().into_owned(),
+            },
+        );
+        assert!(
+            saved.is_file(),
+            "the application's save request wrote no file"
+        );
+        assert_eq!(
+            app.state
+                .files
+                .iter()
+                .map(|file| file.id.clone())
+                .collect::<Vec<_>>(),
+            ids_before,
+            "saving disturbed the open state"
+        );
+
+        send(
+            &mut app,
+            Request::OpenConfig {
+                path: saved.to_string_lossy().into_owned(),
+            },
+        );
+        assert_eq!(
+            app.state.files.len(),
+            2,
+            "the saved configuration did not carry the open files"
+        );
     });
 }
 

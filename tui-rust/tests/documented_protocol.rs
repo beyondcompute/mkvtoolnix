@@ -124,6 +124,12 @@ fn sent() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            wire::SaveConfig::NAME,
+            as_json(&wire::SaveConfig {
+                path: "job.mtxcfg".to_owned(),
+            }),
+        ),
+        (
             wire::MoveFiles::NAME,
             as_json(&wire::MoveFiles {
                 files: vec!["f0".to_owned()],

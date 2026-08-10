@@ -46,7 +46,7 @@ public:
 
 public:
   static ConfigFilePtr open(QString const &fileName);
-  static ConfigFilePtr create(QString const &fileName);
+  static ConfigFilePtr create(QString const &fileName, bool atomically = false);
 
   static Type determineType(QString const &fileName);
 
