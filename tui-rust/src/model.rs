@@ -512,8 +512,8 @@ pub enum RowKind<'a> {
     TrackTags {
         owner: Option<&'a Track>,
     },
-    /// Tags describing the segment. No owner, and identification reports only
-    /// how many there are.
+    /// Tags describing the segment. No owner; the core reads their values from
+    /// the source because identification reports only how many there are.
     GlobalTags,
     /// The file's chapters. Carries a count, and is not tags.
     Chapters,

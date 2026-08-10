@@ -1003,6 +1003,24 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
             .expect("a global tags row")
             .clone();
 
+        assert_eq!(
+            app.state.tags_of(&row),
+            vec![("Title".to_owned(), "The Original".to_owned())],
+            "embedded global tags are absent before editing"
+        );
+        let original_screen = mtx_tui::preview::render_to_text(
+            &app.state,
+            &mtx_tui::layout::Layout::default(),
+            120,
+            20,
+        );
+        assert!(
+            original_screen
+                .lines()
+                .any(|line| line.contains("The Original")),
+            "the global-tag value is absent from the table:\n{original_screen}"
+        );
+
         // The core writes the XML, because there is nothing this side could build it
         // from -- which is the difference from chapters, where the front-end renders
         // a structured answer.

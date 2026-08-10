@@ -2319,6 +2319,8 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   global = state["tracks"].find { |t| t["type"] == "global-tags" }
   track  = state["tracks"].find { |t| t["type"] == "tags" }
   expect(global && track, "the fixture should have both kinds of tags row")
+  expect(global["metadataValues"] == [ { "name" => "TITLE", "value" => "A Whole Episode" } ],
+         "state hides the embedded global-tag values: #{global['metadataValues'].inspect}")
 
   # The file's own tags: the ones no track claims.
   written = c.result("merge.editTags", "track" => global["id"], "into" => into)

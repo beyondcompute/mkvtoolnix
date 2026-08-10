@@ -32,6 +32,7 @@
 #include "common/common_pch.h"
 
 #include <QHash>
+#include <QJsonArray>
 #include <QSet>
 #include <QString>
 
@@ -130,6 +131,11 @@ public:
   };
 
   std::optional<Identified> identifiedAs(QString const &fileId) const;
+
+  // Embedded global tags are not part of identification's track properties;
+  // only their count is. Read their values once when a source receives its
+  // session id, then let every state snapshot reuse that result.
+  QJsonArray globalTagValues(QString const &fileId) const;
 
   // ---- measurements -------------------------------------------------------
   //
@@ -265,6 +271,7 @@ private:
   bool m_stoppingMux{};
 
   QHash<QString, Identified> m_identified;
+  QHash<QString, QJsonArray> m_globalTagValues;
 
   QHash<Merge::SourceFile const *, QString> m_fileIds;
   QHash<Merge::Track const *, QString>      m_trackIds;

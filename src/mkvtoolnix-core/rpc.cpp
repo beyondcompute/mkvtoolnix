@@ -286,6 +286,13 @@ describeTrack(Session const &session,
   if (track.isChapters() || track.isGlobalTags() || track.isTags())
     object[Q("entries")] = static_cast<qint64>(track.m_size);
 
+  // Identification flattens track-tag values onto their owning stream, but a
+  // global-tags row has no owner and otherwise exposes only its count. The
+  // session reads these once per source file; state carries them so a pure
+  // renderer can show the same values the editor opens.
+  if (track.isGlobalTags() && track.m_file)
+    object[Q("metadataValues")] = session.globalTagValues(session.idFor(track.m_file));
+
   // An edited metadata file supersedes this embedded row. The row remains the
   // thing a front-end points at; the path's storage location and the fact that
   // the embedded copy bit is off are implementation details. Report the state

@@ -607,11 +607,9 @@ pub fn lines_for(
                 kind,
                 crate::model::RowKind::GlobalTags | crate::model::RowKind::TrackTags { .. }
             ) {
-                // A tags row whose contents identification does not report --
-                // global tags, whose targets are the segment rather than a
-                // track, so there is no track to carry them. Saying so is the
-                // honest answer, and better than a heading over empty space
-                // that looks like a failure.
+                // A tags row whose values could not be read. Saying so is the
+                // honest degraded state, and better than a heading over empty
+                // space that looks like a rendering failure.
                 //
                 // Gated on being a tags row, not on carrying a count: chapters
                 // carry one too, and this said "Tags:" over a sentence about
@@ -619,10 +617,7 @@ pub fn lines_for(
                 section(&mut lines, &mut headings, "Tags");
                 // Through `wrap`, like every other value: pushed as one line it
                 // was cut at the pane's edge and read as a truncated error.
-                for chunk in wrap(
-                    "mkvmerge reports only how many there are",
-                    body.width as usize,
-                ) {
+                for chunk in wrap("tag values are unavailable", body.width as usize) {
                     lines.push(Line::from(Span::styled(chunk, theme.dim())));
                 }
             }

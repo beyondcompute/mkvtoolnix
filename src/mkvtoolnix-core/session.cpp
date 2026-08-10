@@ -5,6 +5,7 @@
 #include "common/qt.h"
 #include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/session.h"
+#include "mkvtoolnix-core/tags.h"
 #include "mkvtoolnix-gui/util/file_identifier.h"
 #include "mkvtoolnix-gui/util/settings.h"
 
@@ -92,6 +93,7 @@ Session::reset() {
   m_trackIds.clear();
   m_filesById.clear();
   m_tracksById.clear();
+  m_globalTagValues.clear();
   // Counters are deliberately not reset: an id must not come to mean a
   // different object within one session, even across merge.new.
 }
@@ -117,6 +119,15 @@ Session::refreshIds() {
       // moment to record what it looked like when we identified it.
       auto extent      = measureExtent(file->m_fileName);
       m_identified[id] = Identified{extent.onDisk, extent.modified};
+
+      auto hasGlobalTags = std::any_of(file->m_tracks.begin(), file->m_tracks.end(), [](auto const &track) {
+        return track->isGlobalTags();
+      });
+      if (hasGlobalTags) {
+        QString ignored;
+        if (auto values = readTagValues(file->m_fileName, {}, ignored); values)
+          m_globalTagValues[id] = *values;
+      }
     }
     files[file] = id;
 
@@ -254,6 +265,12 @@ Session::identifiedAs(QString const &fileId)
     return {};
 
   return *found;
+}
+
+QJsonArray
+Session::globalTagValues(QString const &fileId)
+  const {
+  return m_globalTagValues.value(fileId);
 }
 
 void

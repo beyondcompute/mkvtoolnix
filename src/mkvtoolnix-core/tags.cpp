@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonObject>
 
 #include "common/ebml.h"
 #include "common/kax_analyzer.h"
@@ -134,6 +135,87 @@ hideWhatMkvmergeSupplies(libmatroska::KaxTags &tags,
   }
 }
 
+std::shared_ptr<libmatroska::KaxTags>
+readTagsRow(QString const &fileName,
+            std::optional<uint64_t> trackUid,
+            QString &error) {
+  try {
+    auto analyzer = std::make_shared<kax_analyzer_c>(to_utf8(fileName));
+
+    // Tags are a level-1 element reached through the meta seek. Fast mode does
+    // not walk clusters, so showing one row does not read the media payload.
+    auto ok = analyzer->set_parse_mode(kax_analyzer_c::parse_mode_fast)
+                .set_open_mode(libebml::MODE_READ)
+                .set_throw_on_error(true)
+                .process();
+
+    if (!ok) {
+      error = Q("%1 could not be read").arg(fileName);
+      return {};
+    }
+
+    auto element = analyzer->read_all(EBML_INFO(libmatroska::KaxTags));
+    auto tags    = std::dynamic_pointer_cast<libmatroska::KaxTags>(element);
+
+    if (!tags) {
+      error = Q("%1 has no tags").arg(fileName);
+      return {};
+    }
+
+    mtx::tags::convert_old(*tags);
+    auto kept = keepOnly(*tags, trackUid);
+    hideWhatMkvmergeSupplies(*tags, trackUid);
+
+    if (kept == 0) {
+      error = Q("there are no tags for that row in %1").arg(fileName);
+      return {};
+    }
+
+    return tags;
+
+  } catch (mtx::mm_io::exception const &ex) {
+    error = Q("%1 could not be opened: %2").arg(fileName).arg(Q(ex.what()));
+
+  } catch (mtx::kax_analyzer_x const &ex) {
+    error = Q("%1 is not a Matroska file this can read: %2").arg(fileName).arg(Q(ex.what()));
+
+  } catch (std::exception const &ex) {
+    error = Q("%1 could not be read: %2").arg(fileName).arg(Q(ex.what()));
+
+  } catch (...) {
+    error = Q("%1 could not be read").arg(fileName);
+  }
+
+  return {};
+}
+
+}
+
+std::optional<QJsonArray>
+readTagValues(QString const &fileName,
+              std::optional<uint64_t> trackUid,
+              QString &error) {
+  auto tags = readTagsRow(fileName, trackUid, error);
+  if (!tags)
+    return {};
+
+  QJsonArray values;
+  std::function<void(libebml::EbmlMaster &)> appendValues;
+  appendValues = [&values, &appendValues](libebml::EbmlMaster &master) {
+    for (auto child : master) {
+      if (auto simple = dynamic_cast<libmatroska::KaxTagSimple *>(child))
+        values.append(QJsonObject{
+          { Q("name"),  Q(mtx::tags::get_simple_name(*simple))  },
+          { Q("value"), Q(mtx::tags::get_simple_value(*simple)) },
+        });
+
+      if (auto nested = dynamic_cast<libebml::EbmlMaster *>(child))
+        appendValues(*nested);
+    }
+  };
+  appendValues(*tags);
+
+  return values;
 }
 
 // Rewrites the file without the byte order mark and without the DOCTYPE comment.
@@ -185,42 +267,9 @@ writeTagsXml(QString const &fileName,
              QString const &leaf,
              QString &error) {
   try {
-    auto analyzer = std::make_shared<kax_analyzer_c>(to_utf8(fileName));
-
-    // The same three settings readChapters uses, and the fast parse mode for the
-    // same reason: tags are a level-1 element reached through the meta seek, so
-    // there is nothing in the clusters to want and walking them would turn a
-    // keystroke into a pass over gigabytes.
-    auto ok = analyzer->set_parse_mode(kax_analyzer_c::parse_mode_fast)
-                .set_open_mode(libebml::MODE_READ)
-                .set_throw_on_error(true)
-                .process();
-
-    if (!ok) {
-      error = Q("%1 could not be read").arg(fileName);
+    auto tags = readTagsRow(fileName, trackUid, error);
+    if (!tags)
       return {};
-    }
-
-    auto element = analyzer->read_all(EBML_INFO(libmatroska::KaxTags));
-    auto tags    = dynamic_cast<libmatroska::KaxTags *>(element.get());
-
-    if (!tags) {
-      error = Q("%1 has no tags").arg(fileName);
-      return {};
-    }
-
-    // Old-style tags become current ones first, as mkvextract does
-    // (extract/tags.cpp reaches the same converter): a file written by an older
-    // muxer would otherwise come out as XML nothing reads back.
-    mtx::tags::convert_old(*tags);
-
-    auto kept = keepOnly(*tags, trackUid);
-    hideWhatMkvmergeSupplies(*tags, trackUid);
-
-    if (kept == 0) {
-      error = Q("there are no tags for that row in %1").arg(fileName);
-      return {};
-    }
 
     if (!QDir{}.mkpath(into)) {
       error = Q("could not make the directory %1").arg(into);

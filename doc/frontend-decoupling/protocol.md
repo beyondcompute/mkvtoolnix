@@ -87,10 +87,12 @@ interleaves files, and an attachment has no place in that order anyway.
 When an edited chapters or tags file supersedes an embedded row, that row also
 reports `overridden: true`, `replacement`, and the edited file's effective
 `entries` count. Tags rows additionally report `metadataValues` so a table does
-not keep showing the source's stale name/value pairs. `copy` answers whether the
-effective metadata is included: it stays true for an active edit even though the
-core suppresses the embedded content underneath. `overridden` distinguishes that
-state from the embedded source and lets a deselected edit retain its path.
+not keep showing the source's stale name/value pairs. Embedded global tags carry
+the same field: identification reports only their count, so the core reads and
+caches their values once per source file. `copy` answers whether the effective
+metadata is included: it stays true for an active edit even though the core
+suppresses the embedded content underneath. `overridden` distinguishes that state
+from the embedded source and lets a deselected edit retain its path.
 
 `merge.state` is the shape every mutating call returns, so a front-end replaces
 its state rather than patching it. Patching means knowing the rules — that

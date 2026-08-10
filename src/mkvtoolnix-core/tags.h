@@ -3,11 +3,12 @@
 
    Writing one tags row out as XML, to be looked at.
 
-   A tags row in the table reports a count and nothing else, because a count is all
-   muxing needs: mkvmerge either copies the tags or does not. Seeing what is in them
-   means reading the file, which is what mkvextract's tags mode does
+   Identification reports a tags row's count because that is all muxing needs:
+   mkvmerge either copies the tags or does not. A table needs the values too. Seeing
+   them means reading the file, which is what mkvextract's tags mode does
    (extract/tags.cpp) -- and every piece it uses is in mtxcommon, which this binary
-   already links.
+   already links. This module performs that one filtered read for both state and the
+   editor.
 
    ## One row, not the whole file
 
@@ -43,6 +44,7 @@
 
 #include "common/common_pch.h"
 
+#include <QJsonArray>
 #include <QString>
 
 namespace mtx::gui::Core {
@@ -57,6 +59,15 @@ namespace mtx::gui::Core {
 struct Tagged {
   QString path;
 };
+
+/// Reads the displayable name/value pairs belonging to one tags row.
+///
+/// This is the read half shared by state and the editor: state keeps the result
+/// in its per-file cache, while `writeTagsXml` serializes the same filtered row.
+/// Statistics and the TrackUID supplied by mkvmerge are omitted in both cases.
+std::optional<QJsonArray> readTagValues(QString const &fileName,
+                                        std::optional<uint64_t> trackUid,
+                                        QString &error);
 
 /// Writes the tags of one row, or says why not.
 ///
