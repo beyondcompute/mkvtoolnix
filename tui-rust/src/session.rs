@@ -371,83 +371,12 @@ pub fn apply(
             }
         }
 
-        // Two calls that must not come apart. mkvmerge takes chapters from the
-        // source *and* from --chapters, and measured, both sets reach the output:
-        // two chapters in the file plus one edited came out as three. So the row
-        // that supplied them stops being copied in the same breath.
-        //
-        // The order is deliberate. Unticking first would leave a configuration
-        // with no chapters at all if the second call failed, which is worse than
-        // one with two sets: the second is visibly wrong, the first is quietly
-        // missing something.
-        Request::UseChapters { path, instead_of } => {
-            client
-                .ask(wire::SetGlobal {
-                    key: "chapters".to_owned(),
-                    value: path,
-                })
-                .and_then(|_| {
-                    note =
-                        Some("chapters replaced — the file's own are no longer copied".to_owned());
-
-                    // `continues`, so the pair is one press of `u`. The labels differ
-                    // -- a global is an "edit" and a tick is a "copy" -- and the fold
-                    // keeps the first, which is why it no longer insists they match:
-                    // undoing half of this puts both sets of chapters in the output.
-                    client
-                        .ask(wire::SetCopyContinuing {
-                            track: instead_of,
-                            copy: false,
-                            continues: true,
-                        })
-                        .map(|_| None)
-                })
-        }
-
-        // The same shape as `UseChapters`, and for the same reason: a source's tags
-        // are copied while its row is ticked, and the edited file adds more, so the
-        // pair must not come apart. `continues` folds them into one press of `u`.
-        //
-        // Which call sets the path depends on the row, and the row is what the
-        // front-end knows: the file's own tags are the `globalTags` global, a
-        // track's are that track's `tags` property -- both of them paths, which is
-        // why setting one is all that is sent rather than the XML.
-        Request::UseTags {
-            path,
-            instead_of,
-            on,
-        } => {
-            let set = match on {
-                None => client
-                    .ask(wire::SetGlobal {
-                        key: "globalTags".to_owned(),
-                        value: path,
-                    })
-                    .map(|_| ()),
-                Some(track) => {
-                    let mut props = serde_json::Map::new();
-                    props.insert("tags".to_owned(), serde_json::Value::String(path));
-
-                    client
-                        .ask(wire::SetTrack {
-                            tracks: vec![track],
-                            props,
-                        })
-                        .map(|_| ())
-                }
-            };
-
-            set.and_then(|()| {
-                note = Some("tags replaced — the file's own are no longer copied".to_owned());
-
-                client
-                    .ask(wire::SetCopyContinuing {
-                        track: instead_of,
-                        copy: false,
-                        continues: true,
-                    })
-                    .map(|_| None)
-            })
+        // One core operation owns the invariant: the edited file is active if
+        // and only if the embedded row is not copied. The row itself tells the
+        // core whether the path belongs to chapters, global tags or track tags;
+        // keeping that mapping here was merge logic in the front-end.
+        Request::ReplaceMetadata { track, path } => {
+            client.ask(wire::ReplaceMetadata { track, path }).map(Some)
         }
 
         Request::Undo => client.ask(wire::Undo {}).map(|_| None),

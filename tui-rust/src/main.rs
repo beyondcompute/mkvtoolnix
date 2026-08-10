@@ -546,12 +546,34 @@ fn externalise<B: ratatui::backend::Backend>(
                     .unwrap_or_default()
             ));
 
-            let path = match mtx_tui::session::edit_tags(client, row.clone(), &into) {
-                Ok(written) => PathBuf::from(written.path),
-                Err(error) => {
-                    application.message = Some(error);
-                    return None;
+            let active = application
+                .state
+                .tracks
+                .iter()
+                .find(|track| track.id == *row)
+                .filter(|track| track.is_overridden())
+                .map(|track| track.replacement().to_owned());
+
+            let path = match active {
+                // Edit what is active. Extracting from the source again would
+                // silently discard the first edit on the second visit.
+                Some(active) => {
+                    let path = into.join("edited.xml");
+                    if let Err(error) = std::fs::create_dir_all(&into)
+                        .and_then(|()| std::fs::copy(&active, &path).map(|_| ()))
+                    {
+                        application.message = Some(format!("{active}: {error}"));
+                        return None;
+                    }
+                    path
                 }
+                None => match mtx_tui::session::edit_tags(client, row.clone(), &into) {
+                    Ok(written) => PathBuf::from(written.path),
+                    Err(error) => {
+                        application.message = Some(error);
+                        return None;
+                    }
+                },
             };
 
             if !through_editor_in_place(terminal, &path, application)? {
@@ -559,22 +581,9 @@ fn externalise<B: ratatui::backend::Backend>(
                 return None;
             }
 
-            // Which call sets it: the file's own tags are a global, a track's are
-            // that track's property -- and the track is not the row, since a tags
-            // row carries the id of the track it is *about*.
-            let on = application
-                .state
-                .tracks
-                .iter()
-                .find(|track| track.id == *row)
-                .filter(|track| track.kind == "tags")
-                .and_then(|track| application.state.tagged_track(track))
-                .map(|track| track.id.clone());
-
-            return Some(Request::UseTags {
+            return Some(Request::ReplaceMetadata {
+                track: row.clone(),
                 path: path.to_string_lossy().into_owned(),
-                instead_of: row.clone(),
-                on,
             });
         }
 
@@ -582,15 +591,29 @@ fn externalise<B: ratatui::backend::Backend>(
         // is not a set of values: an edited chapter list is a *file*, and what
         // uses it is `--chapters`.
         Target::Chapters(file) => {
-            let answer = match client.ask(wire::ChaptersOf { file: file.clone() }) {
-                Ok(answer) => answer,
-                Err(error) => {
-                    application.message = Some(describe(client, error));
-                    return None;
-                }
-            };
+            let row = application.state.tracks.iter().find(|track| {
+                track.is_chapters() && track.file.as_deref() == Some(file.as_str())
+            })?;
+            let row_id = row.id.clone();
 
-            let text = document::write_chapters(&answer.chapters, answer.editions);
+            let text = if row.is_overridden() {
+                match std::fs::read_to_string(row.replacement()) {
+                    Ok(text) => text,
+                    Err(error) => {
+                        application.message = Some(format!("{}: {error}", row.replacement()));
+                        return None;
+                    }
+                }
+            } else {
+                let answer = match client.ask(wire::ChaptersOf { file: file.clone() }) {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        application.message = Some(describe(client, error));
+                        return None;
+                    }
+                };
+                document::write_chapters(&answer.chapters, answer.editions)
+            };
             let saved = through_editor(terminal, scratch, "chapters", &text, application)?;
 
             // Unchanged is not a change, and an emptied file means leave them
@@ -608,27 +631,30 @@ fn externalise<B: ratatui::backend::Backend>(
                 }
             };
 
-            // Kept, not deleted: this path is what mkvmerge is about to be told to
-            // read, so it has to outlive the edit. Named after the file it came
-            // from, because a session may edit the chapters of several.
-            let path = scratch.join(format!("{file}.chapters.txt"));
+            // A fresh path for every accepted edit. The current configuration
+            // can still point at the preceding one until the atomic replacement
+            // succeeds; overwriting it first would mutate the active job even if
+            // validation then rejected the new contents.
+            let into = scratch.join(format!(
+                "chapters-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|since| since.as_nanos())
+                    .unwrap_or_default()
+            ));
+            let path = into.join("edited.txt");
+            if let Err(error) = std::fs::create_dir_all(&into) {
+                application.message = Some(format!("{}: {error}", into.display()));
+                return None;
+            }
             if let Err(error) = std::fs::write(&path, clean) {
                 application.message = Some(format!("{}: {error}", path.display()));
                 return None;
             }
 
-            // The row that supplied them, so it can stop supplying them.
-            let row = application
-                .state
-                .tracks
-                .iter()
-                .find(|track| track.is_chapters() && track.file.as_deref() == Some(file.as_str()))?
-                .id
-                .clone();
-
-            return Some(Request::UseChapters {
+            return Some(Request::ReplaceMetadata {
+                track: row_id,
                 path: path.to_string_lossy().into_owned(),
-                instead_of: row,
             });
         }
 

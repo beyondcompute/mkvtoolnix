@@ -818,8 +818,8 @@ fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
     // The claim worth testing is the one that was measured rather than assumed:
     // mkvmerge takes chapters from the source *and* from --chapters, so both sets
     // reach the output -- two in the file plus one edited came out as three. The
-    // row that supplied them has to stop being copied, and these two calls are
-    // one request for exactly that reason.
+    // row that supplied them has to stop being copied, and the atomic replacement
+    // request owns both changes for exactly that reason.
     use mtx_tui::app::App;
     use mtx_tui::command::Request;
     use mtx_tui::document;
@@ -902,9 +902,9 @@ fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
             &mut client,
             &mut encoder,
             &mut app,
-            Request::UseChapters {
+            Request::ReplaceMetadata {
+                track: row.id.clone(),
                 path: path.to_string_lossy().into_owned(),
-                instead_of: row.id.clone(),
             },
             &mut reordering,
         );
@@ -938,6 +938,9 @@ fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
             .find(|track| track.id == row.id)
             .expect("the row should still be there");
         assert!(!after.copy, "the chapters row still reads as copied");
+        assert!(after.is_overridden(), "the edit is not reported explicitly");
+        assert_eq!(after.entries(), Some(2), "the effective count is not shown");
+        assert_eq!(after.replacement(), path.to_string_lossy());
     });
 }
 
@@ -949,7 +952,8 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
     with_core!(client, scratch, {
         // The tags half of the same round trip, and the same composition hazard:
         // a source's tags are copied while its row is ticked, and `--global-tags`
-        // adds more. The application's own `UseTags` is what must not come apart.
+        // adds more. The application's metadata replacement is what must not
+        // come apart.
         let wav = generate_inputs(scratch, &["Silence.wav"]);
         let authored = scratch.join("authored.xml");
         std::fs::write(
@@ -1020,11 +1024,9 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
             &mut client,
             &mut encoder,
             &mut app,
-            Request::UseTags {
+            Request::ReplaceMetadata {
+                track: row.id.clone(),
                 path: path.to_string_lossy().into_owned(),
-                instead_of: row.id.clone(),
-                // The file's own tags are a global; a track's would name the stream.
-                on: None,
             },
             &mut reordering,
         );
@@ -1056,8 +1058,16 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
             .find(|track| track.id == row.id)
             .expect("the row should still be there");
         assert!(!after.copy, "the tags row still reads as copied");
+        assert!(after.is_overridden(), "the edit is not reported explicitly");
+        assert_eq!(after.entries(), Some(1), "the effective count is not shown");
+        assert_eq!(after.replacement(), path.to_string_lossy());
+        assert_eq!(
+            app.state.tags_of(after),
+            vec![("Title".to_owned(), "The Edited One".to_owned())],
+            "the tags table would still show the source's values"
+        );
 
-        // One press of `u` takes back the pair, which is what `continues` is for.
+        // One press of `u` takes back the atomic replacement.
         mtx_tui::session::apply(
             &mut client,
             &mut encoder,

@@ -428,10 +428,13 @@ pub(super) fn tags_line<'a>(
             style.patch(view.theme.read_only_cell(cursor_state)),
         ),
         Span::styled(about, style.patch(view.theme.read_only_cell(cursor_state))),
-        Span::styled(
-            format!("{:>3} ", tags_row.entries().unwrap_or(0)),
-            style.patch(view.theme.read_only_cell(cursor_state)),
-        ),
+        Span::styled(format!("{:>3} ", tags_row.entries().unwrap_or(0)), {
+            let count = style.patch(view.theme.read_only_cell(cursor_state));
+            match tags_row.is_overridden() {
+                true => view.theme.changed_value(count, cursor_state),
+                false => count,
+            }
+        }),
     ];
 
     // Keys and values told apart by colour, as the properties pane does it: the
@@ -439,12 +442,7 @@ pub(super) fn tags_line<'a>(
     // one colour made a row of "a=b, c=d" that has to be parsed rather than
     // read.
     let mut room = rest;
-    for (index, (name, value)) in owner
-        .map(|track| track.all_tags())
-        .unwrap_or_default()
-        .into_iter()
-        .enumerate()
-    {
+    for (index, (name, value)) in view.state.tags_of(tags_row).into_iter().enumerate() {
         if room == 0 {
             break;
         }

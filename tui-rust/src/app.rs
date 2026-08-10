@@ -3097,6 +3097,15 @@ impl App {
                 _ => "edit track",
             },
 
+            Action::ClearCell
+                if self.focus == Focus::Tracks
+                    && self
+                        .current_track()
+                        .is_some_and(crate::model::Track::is_overridden) =>
+            {
+                "restore embedded"
+            }
+
             _ => action.label(),
         }
     }
@@ -3435,6 +3444,19 @@ impl App {
             // clear, so the hint dims on a cell that is already empty rather
             // than spending a round trip to set what is already set.
             Action::ClearCell => {
+                // An overridden metadata row is one value despite being stored
+                // as a path plus an excluded embedded row. Ctrl+U clears that
+                // value through the same atomic operation that installed it.
+                if self.focus == Focus::Tracks {
+                    if let Some(track) = self.current_track().filter(|track| track.is_overridden())
+                    {
+                        return Effect::Ask(Request::ReplaceMetadata {
+                            track: track.id.clone(),
+                            path: String::new(),
+                        });
+                    }
+                }
+
                 if self.focus == Focus::Properties {
                     let Some(property) = self.property_here() else {
                         return Effect::Nothing;
@@ -5443,6 +5465,27 @@ mod opening {
             app.effect_of(Action::ClearCell),
             Effect::Ask(Request::RemoveFiles { files: vec![file] }),
             "ctrl+u in the files pane did not close the file"
+        );
+    }
+
+    #[test]
+    fn clear_on_an_override_restores_the_embedded_metadata() {
+        let state = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                "tracks":[{"id":"c0","type":"chapters","file":"f0","entries":2,
+                           "copy":false,"overridden":true,"replacement":"/x/edited.txt"}]}"#,
+        )
+        .expect("a state");
+        let mut app = App::new(state);
+        app.look_at(Focus::Tracks);
+
+        assert_eq!(app.reads_as(Action::ClearCell), ("restore embedded", true));
+        assert_eq!(
+            app.effect_of(Action::ClearCell),
+            Effect::Ask(Request::ReplaceMetadata {
+                track: "c0".to_owned(),
+                path: String::new(),
+            })
         );
     }
 }

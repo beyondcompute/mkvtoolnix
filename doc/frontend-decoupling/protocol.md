@@ -84,6 +84,13 @@ same flag `--attachments` is built from, so excluding one really does take its
 bytes out. They come after the streams: `m_tracks` is in mux order, which
 interleaves files, and an attachment has no place in that order anyway.
 
+When an edited chapters or tags file supersedes an embedded row, that row also
+reports `overridden: true`, `replacement`, and the edited file's effective
+`entries` count. Tags rows additionally report `metadataValues` so a table does
+not keep showing the source's stale name/value pairs. `copy` remains false because
+the embedded content is not copied; `overridden` is what distinguishes that state
+from metadata that is simply excluded.
+
 `merge.state` is the shape every mutating call returns, so a front-end replaces
 its state rather than patching it. Patching means knowing the rules — that
 excluding a parent excludes its appended tracks, that adding a file recomputes
@@ -104,11 +111,9 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.moveTracks {tracks, direction, continues?}` | one position per call |
 | `merge.canDrop {tracks, target}` | a query, so a front-end can refuse before trying |
 
-`continues` folds the edit into the one before it for undo, and every method that
-changes anything takes it. **The first call's label wins**, and the labels do not
-have to match — a gesture made of two different calls is the case that needs
-folding most: replacing a file's chapters is a `merge.set` and a `merge.setCopy`,
-and undoing half of it puts both sets of chapters in the output. A drag crosses one row at a time — that is what makes
+`continues` folds an edit into the one before it for undo, and every method that
+can form a multi-call gesture takes it. **The first call's label wins**, and the
+labels do not have to match. A drag crosses one row at a time — that is what makes
 the row move under the pointer — and the front-end is the only thing that knows
 where the gesture ends. It used to carry un-appending too, when that was a close
 and an open; an operation of its own is a better answer than a flag saying "these
@@ -160,8 +165,9 @@ edit. This answers all of them in timestamp order and says what each one is, so 
 flat list can hold every chapter and a front-end can say what flattening cost —
 the nesting, the second edition, the names in other languages.
 
-Writing them back needs nothing new: mkvmerge reads seven chapter formats, so an
-edited file is handed over through the `chapters` global as `--chapters <path>`.
+Writing them back uses `merge.replaceMetadata`: mkvmerge reads seven chapter
+formats, and the core installs the edited file as `--chapters <path>` while it
+stops copying the embedded row in the same operation.
 Note that its own simple *parser* accepts nothing but `CHAPTERxx=` and
 `CHAPTERxxNAME=` lines — a file with a comment in it is not even recognised as
 simple — so anything a front-end writes for a person to read has to come back out
@@ -254,24 +260,24 @@ No count in the reply, deliberately. The row already carries one, and it counts
 `<Simple>` elements where this would have counted `<Tag>`: two numbers for one row,
 both true and disagreeing.
 
-**Writing back needs nothing new.** The edited file is handed over as
-`--global-tags` for the file's own tags, or as a track's `tags` property for one
-track's — both already settable, and both *paths* (`kind: "path"`), so a front-end
-sets the path rather than sending XML back. Nothing here parses the edit: mkvmerge
-reads that XML and complains about it far better than a second parser would, and a
-front-end that half-understood the format would be worse than one that does not
-understand it at all.
+The edited file is handed back by naming the row it supersedes. The core derives
+whether that means `--chapters`, `--global-tags` or a track's `tags` property;
+front-ends do not duplicate that mapping. Nothing here parses tag content beyond
+the same XML reader used to validate and count it: mkvmerge remains the authority
+on the format.
 
 **Tags compose the way chapters do**, which is the part to get right. A source
 file's tags are copied when its row is ticked, and `--global-tags` adds more, so an
 edited file and a ticked source row put both sets in the output. Editing one means
-setting the path *and* unticking the row it came from — one gesture, two calls,
-folded with `continues` so it is one thing to take back.
+setting the path *and* unticking the row it came from. Those halves are one core
+operation, so no intermediate duplicate state is observable and one undo restores
+both.
 
 ### Properties
 
 | method | answers |
 |---|---|
+| `merge.replaceMetadata {track, path}` | atomically replaces that chapters/tags row; an empty path restores it; returns state |
 | `merge.setCopy {track?, tracks?, copy, continues?}` | `applied` — the *effective* value |
 | `merge.setTrack {tracks, props, continues?}` | `{applied, skipped, state}` |
 | `merge.set {key, value, continues?}` | one global; answers with the stored value |

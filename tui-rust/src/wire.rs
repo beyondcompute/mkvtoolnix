@@ -258,6 +258,14 @@ pub struct SetTrack {
     pub props: serde_json::Map<String, serde_json::Value>,
 }
 
+/// Installs an edited chapters/tags file for the row it supersedes. An empty
+/// path restores the embedded content.
+#[derive(Serialize)]
+pub struct ReplaceMetadata {
+    pub track: String,
+    pub path: String,
+}
+
 /// What `merge.setTrack` answers: what it wrote, what it declined, and the state.
 #[derive(Debug, Deserialize)]
 pub struct Edited {
@@ -640,6 +648,7 @@ methods! {
     ChaptersOf      => "merge.chaptersOf",   Chapters;
     ViewAttachment<'_> => "merge.viewAttachment", Viewable;
     EditTags<'_>    => "merge.editTags",     Tagged;
+    ReplaceMetadata => "merge.replaceMetadata", State;
 
     // Answered with something this front-end does not read. `setCopy` reports the
     // *effective* value, which it then re-reads the state for anyway -- and note

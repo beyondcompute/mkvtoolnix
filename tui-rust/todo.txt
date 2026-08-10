@@ -689,13 +689,17 @@ ELSEWHERE
         statistics by recomputing them. So it is a smaller document rather than a
         lossy one, and a typical track's row is a dozen lines instead of forty.
 
-    [ ] Editing a row twice starts from the source, not from the last edit. Each
-        edit extracts fresh, so the second one shows the file's own tags again
-        rather than what you left. Cancelling is safe -- the edits are in separate
-        directories, which is what stops an extraction landing on a file the
-        configuration is using -- but "resume where I was" is the behaviour somebody
-        will expect. The front-end would have to notice that the row's tags property
-        already points at a file it wrote, and edit that instead of asking again.
+    [x] Editing a row twice starts from the active replacement, not from the
+        source. Each accepted edit still gets a fresh directory, so cancelling
+        cannot overwrite the file the configuration is using.
+
+    [x] Chapters, global tags and track tags use one core replacement operation.
+        The row identifies the target; the core validates and counts the file,
+        stores its path, unticks the embedded row and records one undo snapshot.
+        State reports `overridden`, `replacement`, the effective count and the
+        edited tags' name/value pairs. The counter is the subtly highlighted
+        value, the tags table follows the active edit, and Ctrl+U restores
+        embedded metadata through the same operation.
 
     [ ] Flattening proper, if ever. The case for it is weaker now that the document
         is mostly the tags you wrote. The case against is that it cannot be lossless

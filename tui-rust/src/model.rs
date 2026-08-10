@@ -192,23 +192,6 @@ impl State {
             // the file separates nothing. What separates them is the track they
             // are about.
             self.describe_track(owner)
-        } else if track.is_chapters() && !self.global.chapters.is_empty() {
-            // Superseded. mkvmerge takes chapters from one place, so a chapter
-            // file replaces what every source carries -- and the row is unticked
-            // to stop the two being written together.
-            //
-            // Said here because the alternative is what happened: the row went
-            // quiet, the count stayed, and there was nothing on screen saying
-            // where the chapters had gone. A configuration whose chapters come
-            // from somewhere the table does not mention is a configuration
-            // nobody can check.
-            let name = self
-                .global
-                .chapters
-                .rsplit('/')
-                .next()
-                .unwrap_or(&self.global.chapters);
-            format!("→ {name}")
         } else if track.entries().is_some() {
             // What the row is: a count. The codec column carried it because the
             // table has one column per fact and mkvtoolnix does the same, but a
@@ -286,6 +269,27 @@ impl State {
         self.tracks.iter().find(|row| {
             row.kind == "tags" && row.file.as_deref() == Some(file) && row.track_id() == Some(id)
         })
+    }
+
+    /// The tag values this row currently contributes.
+    ///
+    /// Identification flattens embedded track tags onto their owning stream,
+    /// while an edited replacement is parsed by the core and attached to the
+    /// tags row itself. This is the one place that storage difference is
+    /// resolved, so every tags table and details pane follows the active source.
+    pub fn tags_of(&self, row: &Track) -> Vec<(String, String)> {
+        if let Some(values) = &row.metadata_values {
+            return values.clone();
+        }
+
+        // A replacement that became unreadable must not make the source's tags
+        // look active again. The core will reject the missing path at mux time;
+        // showing no parsed values is the honest degraded state meanwhile.
+        if row.is_overridden() {
+            return Vec::new();
+        }
+
+        self.tagged_track(row).unwrap_or(row).all_tags()
     }
 
     /// How many of each kind of row the file holds.
@@ -538,6 +542,16 @@ pub struct Track {
     /// The eleven `merge.setTrack` writes that are not a stream's five. See
     /// [`Settings`] for why they are here and not behind `stream()`.
     pub settings: Settings,
+    /// Whether an edited metadata file supersedes this embedded chapters/tags
+    /// row. This is deliberately separate from `copy`: an ordinary unticked row
+    /// is excluded, while this one still contributes its edited contents.
+    overridden: bool,
+    /// The edited file currently supplying this row's contents.
+    replacement: String,
+    /// Parsed name/value pairs from an active tags replacement. `None` means
+    /// use the source's identified properties; `Some(empty)` is an edited file
+    /// that truly contains no string-valued tags.
+    metadata_values: Option<Vec<(String, String)>>,
     what: What,
 }
 
@@ -635,6 +649,12 @@ struct Wire {
     file: Option<String>,
     #[serde(default)]
     entries: Option<u64>,
+    #[serde(default)]
+    overridden: bool,
+    #[serde(default)]
+    replacement: String,
+    #[serde(rename = "metadataValues", default)]
+    metadata_values: Option<Vec<WireMetadataValue>>,
     /// An attachment's size. Its own field rather than `entries`, because
     /// mkvmerge keeps both in one member and they mean different things: three
     /// million bytes is not three million tag entries.
@@ -673,6 +693,12 @@ struct Wire {
     character_set: String,
     #[serde(rename = "defaultDuration", default)]
     default_duration: String,
+}
+
+#[derive(Deserialize)]
+struct WireMetadataValue {
+    name: String,
+    value: String,
 }
 
 /// The track properties that are not a stream's.
@@ -758,6 +784,14 @@ impl<'de> Deserialize<'de> for Track {
             file: wire.file,
             properties: wire.properties,
             settings,
+            overridden: wire.overridden,
+            replacement: wire.replacement,
+            metadata_values: wire.metadata_values.map(|values| {
+                values
+                    .into_iter()
+                    .map(|value| (tag_label(&value.name.to_ascii_lowercase()), value.value))
+                    .collect()
+            }),
             what,
         })
     }
@@ -1176,6 +1210,18 @@ impl Track {
             // the codec cell shows its content type and the size cell its bytes.
             What::Stream(_) | What::Attached { .. } | What::Other => None,
         }
+    }
+
+    /// Whether edited contents replace the metadata embedded in the source.
+    pub fn is_overridden(&self) -> bool {
+        self.overridden
+    }
+
+    /// The edited file supplying this row, or an empty string for the embedded
+    /// contents. Exposed so editing an override again starts from the active
+    /// version instead of silently starting over from the source.
+    pub fn replacement(&self) -> &str {
+        &self.replacement
     }
 
     /// mkvmerge's id for the track this row is or is about. A tags row carries
@@ -1632,11 +1678,10 @@ mod tests {
     }
 
     #[test]
-    fn a_chapters_row_says_when_a_file_has_replaced_it() {
+    fn a_chapters_row_reports_the_effective_replacement() {
         // The defect this fixes: editing a file's chapters set a global, unticked
-        // the row, and left nothing on screen saying where the chapters had gone.
-        // The row went quiet and kept its count, which reads as "the chapters
-        // vanished".
+        // the row, and left the source's old count on screen. The replacement is
+        // explicit now, and `entries` is the effective value the table styles.
         let state: State = serde_json::from_str(
             r#"{"global":{},"files":[{"id":"f0","fileName":"/media/Show.mkv"}],
                 "tracks":[{"id":"c0","type":"chapters","file":"f0","entries":12,"copy":true}]}"#,
@@ -1651,15 +1696,18 @@ mod tests {
 
         let replaced: State = serde_json::from_str(
             r#"{"global":{"chapters":"/tmp/mtx/f0.chapters.txt"},"files":[{"id":"f0","fileName":"/media/Show.mkv"}],
-                "tracks":[{"id":"c0","type":"chapters","file":"f0","entries":12,"copy":false}]}"#,
+                "tracks":[{"id":"c0","type":"chapters","file":"f0","entries":3,"copy":false,
+                           "overridden":true,"replacement":"/tmp/mtx/f0.chapters.txt"}]}"#,
         )
         .expect("the fixture should parse");
 
         assert_eq!(
             replaced.detail_of(&replaced.tracks[0]),
-            "→ f0.chapters.txt",
-            "a replaced row should say what replaced it"
+            "3 entries",
+            "a replaced row should show the effective count"
         );
+        assert!(replaced.tracks[0].is_overridden());
+        assert_eq!(replaced.tracks[0].replacement(), "/tmp/mtx/f0.chapters.txt");
     }
 
     #[test]
@@ -2155,9 +2203,33 @@ mod tests {
             .tagged_track(&state.tracks[3])
             .expect("t3 should point at t1");
         assert_eq!(second.id, "t1");
+        assert_eq!(
+            state.tags_of(&state.tracks[2]),
+            vec![
+                ("Artist".to_owned(), "Someone".to_owned()),
+                ("Title".to_owned(), "Track one".to_owned()),
+            ],
+            "an embedded row borrows the source track's values"
+        );
 
         // A real track is not a tags row and points at nothing.
         assert!(state.tagged_track(&state.tracks[0]).is_none());
+
+        let edited = state_from(
+            r#"{"global":{},"files":[{"id":"f0","fileName":"/x/multi.mkv"}],"tracks":[
+                 {"id":"t0","type":"video","file":"f0","trackId":0,"properties":{"tag_title":"Track one"}},
+                 {"id":"t2","type":"tags","file":"f0","trackId":0,"entries":2,"copy":false,
+                  "overridden":true,"replacement":"/x/edited.xml","metadataValues":[
+                    {"name":"TITLE","value":"Edited title"},{"name":"ARTIST","value":"New artist"}]}]}"#,
+        );
+        assert_eq!(
+            edited.tags_of(&edited.tracks[1]),
+            vec![
+                ("Title".to_owned(), "Edited title".to_owned()),
+                ("Artist".to_owned(), "New artist".to_owned()),
+            ],
+            "an override must not show the source's stale values"
+        );
     }
 
     #[test]

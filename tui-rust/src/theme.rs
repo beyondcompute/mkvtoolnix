@@ -347,6 +347,24 @@ impl Theme {
         }
     }
 
+    /// An effective value that comes from an edit rather than from the source.
+    ///
+    /// The value itself carries the distinction: no punctuation that changes a
+    /// column's width, and no label whose meaning has to be learnt. On a cursor
+    /// band its checked text colour wins; away from one the pane's accent and
+    /// weight are the quiet but unambiguous signal. In either case the value is
+    /// not faded merely because the embedded row it supersedes is unticked.
+    pub fn changed_value(&self, style: Style, cursor: CursorState) -> Style {
+        let style = match cursor {
+            CursorState::None => style.fg(self.accent),
+            _ => style,
+        };
+
+        style
+            .add_modifier(Modifier::BOLD)
+            .remove_modifier(Modifier::DIM)
+    }
+
     /// A cell that can be changed, in or out of a cursor row.
     pub fn editable_cell(&self, cursor: CursorState) -> Style {
         match cursor {
@@ -887,6 +905,22 @@ mod contrast {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_value_is_emphasised_without_a_new_symbolic_style() {
+        let theme = Theme::dark();
+        let base = theme.read_only().add_modifier(Modifier::DIM);
+        let changed = theme.changed_value(base, CursorState::None);
+
+        assert_eq!(changed.fg, Some(theme.accent));
+        assert!(changed.add_modifier.contains(Modifier::BOLD));
+        assert!(!changed.add_modifier.contains(Modifier::UNDERLINED));
+        assert!(changed.sub_modifier.contains(Modifier::DIM));
+
+        let cursor = theme.changed_value(theme.row(CursorState::Focused), CursorState::Focused);
+        assert_eq!(cursor.fg, Some(theme.cursor_text));
+        assert!(cursor.add_modifier.contains(Modifier::BOLD));
+    }
 
     #[test]
     fn a_background_colour_becomes_a_theme() {

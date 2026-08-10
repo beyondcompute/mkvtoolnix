@@ -143,39 +143,13 @@ pub enum Request {
     SetMany {
         edits: Vec<crate::document::Edit>,
     },
-    /// Chapters, edited and written to a file, to be used instead of the ones
-    /// inside a source file.
-    ///
-    /// One request rather than two because the halves must not come apart:
-    /// mkvmerge takes chapters from the source *and* from `--chapters`, and
-    /// measured, that puts both sets in the output -- two from the file and one
-    /// from the edit came out as three. So the row that supplied them stops being
-    /// copied in the same breath.
-    UseChapters {
+    /// An edited chapters/tags file and the embedded row it supersedes. The core
+    /// derives the target from the row and changes both halves atomically. An
+    /// empty path restores the embedded content.
+    ReplaceMetadata {
+        /// The chapters, global-tags or track-tags row.
+        track: String,
         path: String,
-        /// The chapters row this replaces.
-        instead_of: String,
-    },
-    /// Tags, edited and written to a file, to be used instead of the ones inside a
-    /// source file.
-    ///
-    /// One request rather than two for the reason `UseChapters` is one: tags compose
-    /// the same way. A source's tags are copied while its row is ticked and the
-    /// edited file adds more, so setting the one without unticking the other puts
-    /// both sets in the output.
-    UseTags {
-        path: String,
-        /// The tags row this replaces, which is the row that stops being copied.
-        instead_of: String,
-        /// The stream whose `tags` property to set, or nothing for the file's own
-        /// tags -- which are a global.
-        ///
-        /// Two calls behind one word, and the front-end picks because the row says
-        /// which it is: a `global-tags` row is `globalTags`, and a `tags` row is the
-        /// `tags` of the track it describes. That track is not the row -- a tags row
-        /// carries the track id it is *about* -- which is what `State::tagged_track`
-        /// is for.
-        on: Option<String>,
     },
     /// A saved configuration, which replaces the one open rather than joining
     /// it. Confirmed before it is sent, because it discards work and the undo
@@ -275,8 +249,7 @@ impl Request {
             Self::Externalise(_)
             | Self::View { .. }
             | Self::SetMany { .. }
-            | Self::UseTags { .. }
-            | Self::UseChapters { .. }
+            | Self::ReplaceMetadata { .. }
             | Self::Detach { .. }
             | Self::Reappend { .. }
             | Self::SetCopy { .. }

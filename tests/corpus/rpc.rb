@@ -2389,6 +2389,48 @@ scenario "a tags row is written out as its own XML, not the whole file's" do |c,
   expect((File.stat(written["path"]).mode & 0o200) != 0,
          "the file to edit is read-only: #{(File.stat(written['path']).mode & 0o777).to_s(8)}")
 
+  # The row is also the complete address for writing it back. The core finds the
+  # regular track it describes and stores the path there; a client does not need
+  # a second tags-row-to-owner mapping.
+  replaced = c.result("merge.replaceMetadata", "track" => track["id"], "path" => edited)
+  reported = replaced["tracks"].find { |candidate| candidate["id"] == track["id"] }
+  owner    = replaced["tracks"].find do |candidate|
+    [ candidate["file"], candidate["trackId"] ] == [ track["file"], track["trackId"] ] &&
+      candidate["type"] == "audio"
+  end
+  expect(reported["overridden"] && !reported["copy"], "track tags are not an override")
+  expect(reported["entries"] == 1, "the replacement tags were not counted")
+  expect(reported["metadataValues"] == [ { "name" => "ARTIST", "value" => "Edited In Place" } ],
+         "the replacement tag values are not reported: #{reported['metadataValues'].inspect}")
+  expect(owner["tags"] == edited, "the path was not stored on the owning track")
+
+  options = c.result("merge.buildOptions")["options"]
+  expect(options.include?("--no-track-tags"), "the embedded track tags are still copied")
+  expect(options.each_cons(2).any? { |flag, value| flag == "--tags" && value.end_with?(":#{edited}") },
+         "the replacement track tags are not passed: #{options.inspect}")
+
+  # Reselecting the row means returning to its embedded contents, never adding
+  # those contents beside the edit. The path and the visible values go together,
+  # and undo puts the whole override back.
+  c.result("merge.setCopy", "track" => track["id"], "copy" => true)
+  reselected = c.result("merge.state")
+  reported   = reselected["tracks"].find { |candidate| candidate["id"] == track["id"] }
+  owner      = reselected["tracks"].find do |candidate|
+    [ candidate["file"], candidate["trackId"] ] == [ track["file"], track["trackId"] ] &&
+      candidate["type"] == "audio"
+  end
+  expect(reported["copy"] && !reported.key?("overridden"), "reselection left the override active")
+  expect(owner["tags"].to_s.empty?, "reselection left the replacement path on the owner")
+
+  c.result("merge.undo")
+  returned = c.result("merge.state")["tracks"].find { |candidate| candidate["id"] == track["id"] }
+  expect(returned["overridden"] && returned["metadataValues"].first["value"] == "Edited In Place",
+         "undo did not restore the replacement and its values together")
+
+  restored = c.result("merge.replaceMetadata", "track" => track["id"], "path" => "")
+  reported = restored["tracks"].find { |candidate| candidate["id"] == track["id"] }
+  expect(reported["copy"] && !reported.key?("overridden"), "empty path did not restore embedded tags")
+
   # A row that is not tags is refused by name rather than by failure.
   stream = state["tracks"].find { |t| t["type"] == "audio" }
   wrong  = c.call("merge.editTags", "track" => stream["id"], "into" => into)["error"]
@@ -2439,10 +2481,15 @@ scenario "edited tags replace the file's own rather than joining them" do |c, tm
   out = File.join(tmp_dir, "Out.mkv")
   c.result("merge.set", "key" => "destination", "value" => out)
 
-  # And handed back, which is two calls that must not come apart: set the path, and
-  # stop copying the row it came from.
-  c.result("merge.set", "key" => "globalTags", "value" => writing["path"])
-  c.result("merge.setCopy", "track" => global["id"], "copy" => false, "continues" => true)
+  # And handed back as one operation: the row tells the core where its path is
+  # stored, and the embedded copy bit changes in the same snapshot.
+  replaced = c.result("merge.replaceMetadata", "track" => global["id"], "path" => writing["path"])
+  reported = replaced["tracks"].find { |track| track["id"] == global["id"] }
+  expect(reported["overridden"], "the replacement is not explicit in state")
+  expect(reported["replacement"] == writing["path"], "state reports a different replacement")
+  expect(reported["entries"] == 1, "state does not report the edited count")
+  expect(reported["metadataValues"] == [ { "name" => "TITLE", "value" => "The Edited One" } ],
+         "state does not report the edited values: #{reported['metadataValues'].inspect}")
 
   # The command line says both halves happened.
   options = c.result("merge.buildOptions")["options"]
@@ -2463,11 +2510,36 @@ scenario "edited tags replace the file's own rather than joining them" do |c, tm
   expect(!written.include?("The Original"), "the file's own tags were copied as well:\n#{written}")
   expect(written.scan("The Edited One").size == 1, "the edit landed twice:\n#{written}")
 
-  # And it is one thing to take back, because the second call folded into the first.
+  # And it is one thing to take back because it was one operation.
   c.result("merge.undo")
   options = c.result("merge.buildOptions")["options"]
   expect(!options.include?("--global-tags"), "one undo did not take back the pair: #{options.inspect}")
   expect(!options.include?("--no-global-tags"), "one undo left the row unticked: #{options.inspect}")
+
+  # A shared global option still supersedes one concrete source row. Excluding
+  # another file's global tags must not make that row look edited, and selecting
+  # it again must not clear the first row's replacement.
+  state   = c.result("merge.addFiles", "paths" => [ source ])
+  globals = state["tracks"].select { |candidate| candidate["type"] == "global-tags" }
+  expect(globals.size == 2, "the two files should expose two global-tags rows")
+
+  c.result("merge.replaceMetadata", "track" => globals[0]["id"], "path" => writing["path"])
+  c.result("merge.setCopy", "track" => globals[1]["id"], "copy" => false)
+  state = c.result("merge.state")
+  first, second = globals.map { |row| state["tracks"].find { |candidate| candidate["id"] == row["id"] } }
+  expect(first["overridden"], "the row actually edited lost its override")
+  expect(!second.key?("overridden"), "an unrelated excluded row looks edited")
+
+  c.result("merge.setCopy", "track" => globals[1]["id"], "copy" => true)
+  first = c.result("merge.state")["tracks"].find { |candidate| candidate["id"] == globals[0]["id"] }
+  expect(first["overridden"], "reselecting another row discarded the edit")
+
+  saved = File.join(tmp_dir, "metadata-override.mtxcfg")
+  c.result("merge.save", "path" => saved)
+  reopened = c.result("merge.open", "path" => saved)
+  overridden = reopened["tracks"].select { |candidate| candidate["overridden"] }
+  expect(overridden.size == 1 && overridden.first["replacement"] == writing["path"],
+         "saving and reopening lost which row owns the override: #{overridden.inspect}")
 end
 
 scenario "new discards the open configuration" do |c, tmp_dir|

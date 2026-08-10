@@ -436,13 +436,14 @@ The notes are ours and never leave. mkvmerge's simple parser accepts nothing but
 `CHAPTERxx=` and `CHAPTERxxNAME=` lines, so the file you edit and the file it
 reads are two files.
 
-Saving chapters unticks the source's chapters row, and the status line says so.
-Both is not a choice: measured, two chapters in the file plus one edited comes out
-as three.
+Saving chapters atomically installs the edited file and stops copying the
+embedded row. Both is not a choice: measured, two chapters in the file plus one
+edited comes out as three. The count remains visible and is drawn in the changed
+value style; `Ctrl+U` on the row restores the embedded chapters.
 
-A tags row is dark. Not for want of a method — `--global-tags` reads XML and
-nothing else, so the file would be Matroska tags XML, and that wants a better
-shape than "here, edit this".
+A tags row uses the same operation. `x` edits its Matroska tags XML, the effective
+counter gets the same changed treatment, and the tags table is rebuilt from the
+active edited values. `Ctrl+U` restores the embedded tags.
 
 ## Deliberate divergences from the rest of mkvtoolnix
 
@@ -590,7 +591,8 @@ newlines, may be binary, and may nest, and a name/value line holds none of those
 
 Tags compose the way chapters do, which is the part that has to be right. A source's
 tags are copied while its row is ticked and the edited file adds more, so editing one
-sets the path *and* unticks the row, folded with `continues` into one press of `u`.
+sets the path *and* unticks the row in one core operation. One press of `u` restores
+both halves.
 
 **`v` hands an attachment to the desktop**, which is the one-way handover. `x` and `ctrl+x` open a text editor and read the result back;
 this writes the attachment out and calls `open` / `xdg-open` / `start`, and nothing

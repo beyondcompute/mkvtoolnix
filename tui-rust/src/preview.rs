@@ -1760,10 +1760,7 @@ mod tests {
         let theme = Theme::dark();
 
         for track in &state.tracks {
-            let expected = match state.classify(track) {
-                crate::model::RowKind::TrackTags { owner: Some(owner) } => owner.all_tags(),
-                _ => track.all_tags(),
-            };
+            let expected = state.tags_of(track);
             if expected.is_empty() {
                 continue;
             }
@@ -1793,6 +1790,62 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_edited_tags_table_draws_the_active_values_and_marks_its_count() {
+        let state: State = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/tagged.mkv"}],"tracks":[
+                 {"id":"a0","type":"audio","file":"f0","trackId":0,"codec":"FLAC","copy":true,
+                  "properties":{"tag_title":"Source title","tag_artist":"Source artist"}},
+                 {"id":"x0","type":"tags","file":"f0","trackId":0,"entries":2,"copy":false,
+                  "overridden":true,"replacement":"/x/edited.xml","metadataValues":[
+                    {"name":"TITLE","value":"Edited title"},{"name":"ARTIST","value":"Edited artist"}]}]}"#,
+        )
+        .expect("a state");
+        let layout = Layout {
+            tags: TagsTreatment::Stacked,
+            ..Layout::default()
+        };
+        let theme = Theme::dark();
+        let buffer = render_to_buffer(&state, &layout, 120, 20);
+        let text = characters(&buffer);
+
+        assert!(
+            text.iter().any(|line| line.contains("Edited title")),
+            "the active edit is absent:\n{}",
+            text.join("\n")
+        );
+        let (row, line) = text
+            .iter()
+            .enumerate()
+            .find(|(_, line)| line.contains("Edited title"))
+            .expect("the edited tags row");
+        let tracks = layout.split(buffer.area).tracks;
+        let table_line = (tracks.x..tracks.x + tracks.width)
+            .map(|x| buffer[(x, row as u16)].symbol())
+            .collect::<String>();
+        assert!(
+            !table_line.contains("Source title"),
+            "the tags table mixes source and edited values: {table_line}"
+        );
+        let count = column_of(line, "2").expect("the effective count") as u16;
+        let style = buffer[(count, row as u16)].style();
+        assert_eq!(style.fg, Some(theme.accent), "the count is not accented");
+        assert!(
+            style.add_modifier.contains(ratatui::style::Modifier::BOLD),
+            "the count is not bold"
+        );
+
+        // And when the tags row itself drives the properties pane, that pane
+        // resolves through the same active-values rule.
+        let on_tags = characters(&render_scrolled(&state, &layout, 120, 20, 2, 0));
+        assert!(on_tags.iter().any(|line| line.contains("Edited title")));
+        assert!(
+            !on_tags.iter().any(|line| line.contains("Source title")),
+            "the tags row's details fell back to the source:\n{}",
+            on_tags.join("\n")
+        );
     }
 
     #[test]

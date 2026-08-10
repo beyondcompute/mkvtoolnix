@@ -18,10 +18,13 @@
 #include <string>
 
 #include "common/at_scope_exit.h"
+#include "common/chapters/chapters.h"
 #include "common/file_types.h"
 #include "common/kax_info.h"
 #include "common/qt.h"
+#include "common/tags/tags.h"
 #include "common/version.h"
+#include "common/xml/ebml_tags_converter.h"
 #include "mkvtoolnix-core/attachments.h"
 #include "mkvtoolnix-core/chapters.h"
 #include "mkvtoolnix-core/destination.h"
@@ -62,6 +65,114 @@ nameForType(Merge::TrackType type) {
     case Merge::TrackType::Attachment: return Q("attachment");
   }
   return Q("unknown");
+}
+
+// The configuration stores edited metadata in three different places because
+// those are the three mkvmerge options: a chapter file is global, global tags
+// are global, and track tags belong to the regular track they target. A
+// front-end points at none of those; it points at the chapters/tags row it is
+// editing. Resolve that row here, once, so clients do not need a copy of the
+// mapping.
+QString *
+metadataReplacementSlot(Merge::MuxConfig &config,
+                        Merge::Track &row) {
+  if (row.isChapters())
+    return &config.m_chapters;
+
+  if (row.isGlobalTags())
+    return &config.m_globalTags;
+
+  if (!row.isTags() || !row.m_file)
+    return nullptr;
+
+  for (auto const &track : row.m_file->m_tracks)
+    if (track->isRegular() && (track->m_id == row.m_id))
+      return &track->m_tags;
+
+  return nullptr;
+}
+
+QString
+metadataReplacementPath(Merge::MuxConfig const &config,
+                        Merge::Track const &row) {
+  QString path;
+
+  if (row.isChapters())
+    path = config.m_chapters;
+
+  else if (row.isGlobalTags())
+    path = config.m_globalTags;
+
+  else if (!row.isTags() || !row.m_file)
+    return {};
+
+  else
+    for (auto const &track : row.m_file->m_tracks)
+      if (track->isRegular() && (track->m_id == row.m_id)) {
+        path = track->m_tags;
+        break;
+      }
+
+  // Chapters and global tags have one configuration-wide path even when
+  // several source rows exist. The row's otherwise-unused `m_tags` remembers
+  // which one that path supersedes. It is part of the ordinary track snapshot
+  // and track serialization, so undo, redo and saved configurations keep the
+  // association without a second session-only source of truth.
+  return !path.isEmpty() && (row.m_tags == path) ? path : QString{};
+}
+
+std::optional<uint64_t>
+metadataEntries(Merge::Track const &row,
+                QString const &path,
+                QString &error,
+                QJsonArray *values = nullptr) {
+  if (path.isEmpty() || !QFileInfo{path}.isFile()) {
+    error = Q("%1 is not a file").arg(path);
+    return {};
+  }
+
+  try {
+    if (row.isChapters()) {
+      auto chapters = mtx::chapters::parse(to_utf8(path), 0, -1, 0, {}, "", true);
+      if (!chapters) {
+        error = Q("%1 contains no chapters").arg(path);
+        return {};
+      }
+
+      return mtx::chapters::count_atoms(*chapters);
+    }
+
+    auto tags = mtx::xml::ebml_tags_converter_c::parse_file(to_utf8(path), true);
+    if (!tags) {
+      error = Q("%1 contains no tags").arg(path);
+      return {};
+    }
+
+    if (values) {
+      std::function<void(libebml::EbmlMaster &)> appendValues;
+      appendValues = [&](libebml::EbmlMaster &master) {
+        for (auto child : master) {
+          if (auto simple = dynamic_cast<libmatroska::KaxTagSimple *>(child)) {
+            values->append(QJsonObject{
+              { Q("name"),  Q(mtx::tags::get_simple_name(*simple))  },
+              { Q("value"), Q(mtx::tags::get_simple_value(*simple)) },
+            });
+          }
+
+          if (auto nested = dynamic_cast<libebml::EbmlMaster *>(child))
+            appendValues(*nested);
+        }
+      };
+      appendValues(*tags);
+    }
+
+    return mtx::tags::count_simple(*tags);
+
+  } catch (...) {
+    error = row.isChapters() ? Q("%1 is not a valid chapters file").arg(path)
+                             : Q("%1 is not a valid tags file").arg(path);
+    return {};
+  }
 }
 
 QJsonObject
@@ -148,6 +259,25 @@ describeTrack(Session const &session,
   // made here.
   if (track.isChapters() || track.isGlobalTags() || track.isTags())
     object[Q("entries")] = static_cast<qint64>(track.m_size);
+
+  // An edited metadata file supersedes this embedded row. The row remains the
+  // thing a front-end points at; the path's storage location and the fact that
+  // the embedded copy bit is off are implementation details. Report the state
+  // explicitly, and report the edited count rather than leaving the original
+  // number on screen in a stronger style.
+  auto replacement = metadataReplacementPath(*session.config, track);
+  if (!track.m_muxThis && !replacement.isEmpty()) {
+    object[Q("overridden")]  = true;
+    object[Q("replacement")] = replacement;
+
+    QString ignored;
+    QJsonArray values;
+    if (auto entries = metadataEntries(track, replacement, ignored, &values); entries) {
+      object[Q("entries")] = static_cast<qint64>(*entries);
+      if (track.isGlobalTags() || track.isTags())
+        object[Q("metadataValues")] = values;
+    }
+  }
 
   // The same field, and for an attachment it holds something else entirely: the
   // number of bytes mkvmerge reported for the attached file
@@ -507,6 +637,7 @@ mutatesMergeConfiguration(QString const &method) {
       || (method == Q("merge.addFiles"))
       || (method == Q("merge.appendFiles"))
       || (method == Q("merge.removeFiles"))
+      || (method == Q("merge.replaceMetadata"))
       || (method == Q("merge.setCopy"))
       || (method == Q("merge.undo"))
       || (method == Q("merge.redo"))
@@ -1312,6 +1443,57 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(stateObject(m_session));
   }
 
+  if (method == Q("merge.replaceMetadata")) {
+    auto id = params[Q("track")].toString();
+    if (id.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.replaceMetadata needs a track"));
+
+    if (!params[Q("path")].isString())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.replaceMetadata needs a path"));
+
+    auto row = m_session.track(id);
+    if (!row)
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
+
+    auto slot = metadataReplacementSlot(*m_session.config, *row);
+    if (!slot)
+      return DispatchResult::error(RpcError::InvalidParams, Q("%1 is not a chapters or tags row").arg(id));
+
+    auto path = params[Q("path")].toString();
+    if (!path.isEmpty()) {
+      QString error;
+      if (!metadataEntries(*row, path, error))
+        return DispatchResult::error(RpcError::InvalidParams, error);
+    }
+
+    auto before = Snapshot::of(*m_session.config);
+
+    if (path.isEmpty()) {
+      // Only the row that owns a shared global path may clear it. Restoring a
+      // second, ordinarily excluded chapters/global-tags row must not discard
+      // the edit associated with the first one.
+      if (row->m_tags == *slot)
+        slot->clear();
+      row->m_tags.clear();
+      setMuxThis(*row, true);
+
+    } else {
+      *slot       = path;
+      row->m_tags = path;
+      setMuxThis(*row, false);
+    }
+
+    // One operation and therefore one undo step. This used to be two client
+    // calls whose order and `continues` flag had to agree: install the path,
+    // then stop copying the embedded row. The invalid state between them was
+    // observable, and every client had to know which global or track property
+    // held which kind of metadata.
+    m_session.undo.record(path.isEmpty() ? Q("restoring metadata") : Q("editing metadata"), before,
+                          *m_session.config);
+
+    return DispatchResult::ok(stateObject(m_session));
+  }
+
   if (method == Q("merge.setCopy")) {
     // One track or many. Many because a front-end's "keep or drop every tags
     // row" is one decision, and sending it as one call is what makes it one
@@ -1351,12 +1533,22 @@ Server::dispatch(QString const &method,
     // track whose parent is excluded yields false, and a front-end that
     // assumed otherwise would show a tick the configuration does not have.
     QJsonArray applied;
-    for (auto const &track : tracks)
-      applied.append(setMuxThis(*track, copy));
+    for (auto const &track : tracks) {
+      // Selecting an embedded row that an edited file supersedes means going
+      // back to the embedded content, not combining both. The latter is the
+      // one state the replacement operation exists to prevent.
+      if (copy)
+        if (auto slot = metadataReplacementSlot(*m_session.config, *track); slot && (track->m_tags == *slot)) {
+          slot->clear();
+          track->m_tags.clear();
+        }
 
-    // `continues` because a tick can be half of a gesture: replacing a file's
-    // chapters sets the `chapters` global and unticks the row that supplied
-    // them, and undoing one without the other puts both sets in the output.
+      applied.append(setMuxThis(*track, copy));
+    }
+
+    // `continues` because a document edit can change copy beside ordinary track
+    // properties. The front-end is the only thing that knows those calls came
+    // from one saved document.
     m_session.undo.record(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config,
                           params[Q("continues")].toBool());
 
@@ -1444,15 +1636,10 @@ Server::dispatch(QString const &method,
     if (!applied)
       return DispatchResult::error(RpcError::InvalidParams, error);
 
-    // Recorded, which it was not: globals were outside undo entirely. It showed
-    // the first time two calls had to happen together -- editing a file's
-    // chapters sets `chapters` and stops copying the ones the source carries,
-    // and only the second was recorded, so undo put the source's chapters back
-    // and left the chapter file in place. Both sets, which is what the pair
-    // exists to prevent.
-    //
-    // `continues` for the same reason every other method has it: the front-end
-    // is the only thing that knows the two calls were one gesture.
+    // Recorded, which globals were not originally. `continues` for the same
+    // reason every other property method has it: a saved document can contain
+    // globals and track properties, and the front-end is the only thing that
+    // knows those calls were one gesture.
     m_session.undo.record(Q("edit"), before, *m_session.config, params[Q("continues")].toBool());
 
     result[Q("key")]   = key;

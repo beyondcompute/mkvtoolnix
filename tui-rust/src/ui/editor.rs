@@ -597,7 +597,7 @@ pub fn lines_for(
             // the file has, differently depending on which row you were on: a
             // track showed one, its own tags row showed two, and the table
             // counted two. One rule now, and the count always matches the list.
-            let tags = owner.unwrap_or(track).all_tags();
+            let tags = state.tags_of(track);
             if !tags.is_empty() {
                 section(&mut lines, &mut headings, "Tags");
                 for (label, value) in &tags {

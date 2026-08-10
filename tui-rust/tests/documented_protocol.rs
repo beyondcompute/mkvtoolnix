@@ -209,6 +209,13 @@ fn sent() -> Vec<(&'static str, Value)> {
                 into: "/tmp/editing",
             }),
         ),
+        (
+            wire::ReplaceMetadata::NAME,
+            as_json(&wire::ReplaceMetadata {
+                track: "t4".to_owned(),
+                path: "/tmp/edited.xml".to_owned(),
+            }),
+        ),
         (wire::Probe::NAME, as_json(&wire::Probe {})),
         (wire::Encoders::NAME, as_json(&wire::Encoders {})),
         (

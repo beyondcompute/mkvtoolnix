@@ -314,6 +314,22 @@ pub(super) fn row_for<'a>(
             cell_style = cell_style.add_modifier(Modifier::DIM);
         }
 
+        // Edited metadata still contributes even though its embedded row is
+        // unticked. Mark the effective count, not the row or its label: this is
+        // a changed value, and the same treatment can serve any changed value
+        // without inventing a metadata-only symbol.
+        let changed = match column {
+            Column::Tags => view
+                .state
+                .tags_row_for(track)
+                .is_some_and(crate::model::Track::is_overridden),
+            Column::Detail => track.is_overridden() && track.kind != "tags",
+            _ => false,
+        };
+        if changed {
+            cell_style = view.theme.changed_value(cell_style, cursor_state);
+        }
+
         // The cell the cursor is on, marked only on the cursor's row and only
         // while the table has focus. Reversed rather than banded: the row
         // already wears a band, and a mark inside it has to be a different
