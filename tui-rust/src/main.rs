@@ -260,8 +260,8 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     // honest answer and the one `encode.probe` exists to give.
     let (encoder, encoders) = mtx_tui::encoder::start(scratch);
 
-    let state: State = if options.files.is_empty() {
-        State::default()
+    let (state, opening_directory): (State, Option<String>) = if options.files.is_empty() {
+        (State::default(), None)
     } else {
         let paths: Vec<String> = options
             .files
@@ -279,9 +279,11 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         // keeps them off the undo stack. Sent through it even though nothing is
         // open yet -- what makes them a starting point is being named here, not
         // the configuration happening to be empty.
-        client
+        let opening_directory = initial_opening_directory(&paths);
+        let state = client
             .ask(wire::NewConfig { paths })
-            .map_err(|e| describe(&client, e))?
+            .map_err(|e| describe(&client, e))?;
+        (state, opening_directory)
     };
 
     let treatment = options.tags;
@@ -315,12 +317,28 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         encoder,
         encoders,
         state,
+        opening_directory,
         mode,
         !options.no_measure,
         treatment,
         scratch,
     );
     outcome.map(|()| None)
+}
+
+/// Where the Open dialog starts after files named on the command line have
+/// established the session. This is captured alongside `merge.new`, whose whole
+/// point is that those paths are the non-undoable starting configuration.
+fn initial_opening_directory(paths: &[String]) -> Option<String> {
+    paths.last().and_then(|path| {
+        let parent = Path::new(path).parent()?;
+        let parent = parent.display().to_string();
+        Some(match parent.as_str() {
+            "" | "." => "./".to_owned(),
+            "/" => "/".to_owned(),
+            _ => format!("{parent}/"),
+        })
+    })
 }
 
 /// Resolves the CLI override in the same place for normal startup and
@@ -963,6 +981,7 @@ fn interactive(
     // no client" has four different reasons and the user is owed the right one.
     encoders: app::Encoders,
     state: State,
+    opening_directory: Option<String>,
     mode: theme::Mode,
     measure: bool,
     tags: layout::TagsTreatment,
@@ -1023,7 +1042,7 @@ fn interactive(
         }
     };
     let keymap = keys::default_keymap();
-    let mut application = App::new(state);
+    let mut application = App::starting_from(state, opening_directory);
     // The one place the arrangement is chosen. The layout below is built from
     // the same value, so the list the cursor counts and the list on screen are
     // the same list -- which is the whole point of App::rows.
@@ -1664,6 +1683,17 @@ fn interactive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_line_opening_remembers_its_last_files_directory() {
+        assert_eq!(
+            initial_opening_directory(
+                &["/one/First.mkv".to_owned(), "/two/Second.mkv".to_owned(),]
+            ),
+            Some("/two/".to_owned())
+        );
+        assert_eq!(initial_opening_directory(&[]), None);
+    }
 
     #[test]
     fn the_scratch_directory_goes_however_the_run_ends() {

@@ -2433,6 +2433,17 @@ impl App {
         }
     }
 
+    /// Builds the application from the files named on the command line.
+    ///
+    /// `merge.new` makes those files the session's non-undoable starting point.
+    /// Their directory is therefore captured with that opening, before later
+    /// close/open edits can change the configuration they came from.
+    pub fn starting_from(state: State, directory: Option<String>) -> Self {
+        let mut app = Self::new(state);
+        app.opened_in = directory;
+        app
+    }
+
     /// Tells the application what a track may carry, once, at startup.
     ///
     /// Empty when the core cannot be asked. Then both editor keys are dark,
@@ -4621,10 +4632,11 @@ impl App {
 
     /// Opens the path field, for whichever act was asked for.
     fn begin_opening(&mut self, what: Opens) {
-        // Starting from the directory the last file came from, because the next
-        // one is usually beside it. An empty configuration starts wherever the
-        // program was started, which is what a shell would have completed
-        // against.
+        // The command-line opening or the last time this dialog was used names
+        // where to start. A close does not: removing a file is not browsing to a
+        // new place. The state fallback keeps the standalone preview/test
+        // constructor useful; the interactive program always sets `opened_in`
+        // when its non-undoable command-line opening succeeds.
         let query = self
             .opened_in
             .clone()
@@ -5664,11 +5676,14 @@ mod opening {
 
     #[test]
     fn a_second_slash_starts_the_path_again() {
-        // The field opens prefilled with the directory of the last file, so
-        // without this an absolute path cannot be typed at all: `/var/x` after
+        // The field opens prefilled from the command-line opening, so without
+        // this an absolute path cannot be typed at all: `/var/x` after
         // `/media/incoming/` becomes `/media/incoming//var/x`. The tests found
         // it before anyone had to.
-        let mut app = App::new(crate::preview::sample_state());
+        let mut app = App::starting_from(
+            crate::preview::sample_state(),
+            Some("/media/incoming/".to_owned()),
+        );
         app.act(Action::Open);
 
         let prefilled = app.opening().expect("the field").query().to_owned();
@@ -5976,6 +5991,32 @@ mod opening {
             app.effect_of(Action::ClearCell),
             Effect::Ask(Request::RemoveFiles { files: vec![file] }),
             "ctrl+u in the files pane did not close the file"
+        );
+    }
+
+    #[test]
+    fn closing_does_not_erase_the_initial_opening_directory() {
+        let state = serde_json::from_str(
+            r#"{"global":{},"files":[
+                {"id":"f0","fileName":"/one/First.mkv"},
+                {"id":"f1","fileName":"/two/Second.mkv"}
+            ],"tracks":[]}"#,
+        )
+        .expect("a state");
+        let mut app = App::starting_from(state, Some("/two/".to_owned()));
+
+        // Closing a different file must not replace the initial command-line
+        // directory with the directory of the file under the cursor.
+        assert!(matches!(
+            app.act(Action::ClearCell),
+            Some(Request::RemoveFiles { .. })
+        ));
+
+        app.act(Action::Open);
+        assert_eq!(
+            app.opening().expect("the open field").query(),
+            "/two/",
+            "closing erased the directory captured at startup"
         );
     }
 
