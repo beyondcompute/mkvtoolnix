@@ -40,7 +40,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     };
 
     let footer = match field.marked() {
-        0 if field.matches().is_empty() => " enter opens what is typed  esc cancels".to_owned(),
+        0 if field.chosen().is_none() => " enter opens what is typed  esc cancels".to_owned(),
         0 => " enter opens  space marks  ctrl+u up  tab completes  esc cancels".to_owned(),
         1 => " 1 marked  enter opens it  space unmarks  esc clears".to_owned(),
         many => format!(" {many} marked  enter opens them  space marks  esc clears"),
@@ -63,7 +63,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 .enumerate()
                 .map(|(at, entry)| path_box::Row {
                     shown: entry.shown(),
-                    chosen: at == field.at(),
+                    chosen: field.is_chosen(at),
                     marked: field.is_marked(entry),
                     dim: field.dims(entry),
                 })

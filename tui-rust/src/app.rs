@@ -688,6 +688,10 @@ pub struct Opening {
     query: String,
     matches: Vec<crate::paths::Entry>,
     at: usize,
+    /// Whether `at` names an active list row. A typed path with no completion
+    /// still leaves `../` visible, but Enter belongs to what was typed rather
+    /// than to an unrelated highlighted parent row.
+    row_chosen: bool,
     what: Opens,
     /// Which extensions the core reads, carried by the field rather than passed to
     /// every listing: the field is the thing that lists, and a set threaded through
@@ -754,7 +758,14 @@ impl Opening {
     }
 
     pub fn chosen(&self) -> Option<&crate::paths::Entry> {
-        self.matches.get(self.at)
+        match self.row_chosen {
+            true => self.matches.get(self.at),
+            false => None,
+        }
+    }
+
+    pub fn is_chosen(&self, at: usize) -> bool {
+        self.row_chosen && self.at == at
     }
 
     /// Takes a character, with the one rule every path field has.
@@ -783,12 +794,8 @@ impl Opening {
 
     fn relist(&mut self) {
         self.matches = crate::paths::matching(&self.query, 200, &self.media);
-
-        // A path field is also a directory browser while its last component is
-        // empty. Put the conventional parent row there, but not while a name is
-        // being typed: after `Episode`, Enter must still mean the matching file,
-        // not "go up" because a synthetic row silently became selection zero.
-        if self.query.is_empty() || self.query.ends_with('/') {
+        let has_parent = crate::paths::parent_directory(&self.query).is_some();
+        if has_parent {
             self.matches.insert(
                 0,
                 crate::paths::Entry {
@@ -798,11 +805,33 @@ impl Opening {
                 },
             );
         }
-        self.at = 0;
+
+        let browsing = self.query.is_empty() || self.query.ends_with('/');
+        let first_match = usize::from(has_parent);
+        if browsing && !self.matches.is_empty() {
+            self.at = 0;
+            self.row_chosen = true;
+        } else if first_match < self.matches.len() {
+            // A prefix selects its first completion while the parent remains a
+            // stable row above it.
+            self.at = first_match;
+            self.row_chosen = true;
+        } else {
+            // No completion: Enter accepts the path itself. `at` remains a safe
+            // viewport anchor, but no row is painted as the thing Enter controls.
+            self.at = 0;
+            self.row_chosen = false;
+        }
     }
 
     fn step(&mut self, down: bool) {
         if self.matches.is_empty() {
+            return;
+        }
+
+        if !self.row_chosen {
+            self.at = if down { 0 } else { self.matches.len() - 1 };
+            self.row_chosen = true;
             return;
         }
 
@@ -4649,25 +4678,18 @@ impl App {
     fn begin_opening(&mut self, what: Opens) {
         // The command-line opening or the last time this dialog was used names
         // where to start. A close does not: removing a file is not browsing to a
-        // new place. The state fallback keeps the standalone preview/test
-        // constructor useful; the interactive program always sets `opened_in`
-        // when its non-undoable command-line opening succeeds.
+        // new place. With neither, the browser owns an explicit current-directory
+        // path so its parent row works like every other parent row.
         let query = self
             .opened_in
             .clone()
-            .or_else(|| {
-                self.state.files.last().and_then(|file| {
-                    std::path::Path::new(&file.file_name)
-                        .parent()
-                        .map(|at| format!("{}/", at.display()))
-                })
-            })
-            .unwrap_or_default();
+            .unwrap_or_else(crate::paths::current_directory);
 
         let mut field = Opening {
             query,
             matches: Vec::new(),
             at: 0,
+            row_chosen: false,
             what,
             media: self.media.clone(),
             marked: Vec::new(),
@@ -4686,14 +4708,7 @@ impl App {
         let directory = self
             .opened_in
             .clone()
-            .or_else(|| {
-                self.state.files.last().and_then(|file| {
-                    std::path::Path::new(&file.file_name)
-                        .parent()
-                        .map(|at| format!("{}/", at.display()))
-                })
-            })
-            .unwrap_or_else(|| "./".to_owned());
+            .unwrap_or_else(crate::paths::current_directory);
         let name = std::path::Path::new(&self.state.global.destination)
             .file_stem()
             .or_else(|| {
@@ -4961,11 +4976,11 @@ impl App {
         let Mode::Opening(field) = &mut self.mode else {
             return false;
         };
-        let Some(entry) = field.matches.get(field.at) else {
+        let Some(entry) = field.chosen().cloned() else {
             return false;
         };
 
-        if let Some(path) = field.absolute(entry) {
+        if let Some(path) = field.absolute(&entry) {
             match field.marked.iter().position(|marked| *marked == path) {
                 Some(at) => {
                     field.marked.remove(at);
@@ -5045,6 +5060,29 @@ impl App {
         true
     }
 
+    /// Activates the visible `../` row. Unlike ctrl+u, this is about the
+    /// directory being listed rather than removing a partly typed component.
+    fn parent_in_opening(&mut self) -> bool {
+        let Mode::Opening(field) = &mut self.mode else {
+            return false;
+        };
+        let Some((parent, left)) = crate::paths::parent_directory(&field.query) else {
+            return false;
+        };
+
+        field.query = parent;
+        field.relist();
+        if let Some(at) = field
+            .matches
+            .iter()
+            .position(|entry| entry.directory && entry.name == left)
+        {
+            field.at = at;
+            field.row_chosen = true;
+        }
+        true
+    }
+
     /// Puts the box's cursor on the entry that was clicked.
     ///
     /// Selecting, not opening: enter is what opens, and the footer says so. A
@@ -5066,6 +5104,7 @@ impl App {
         }
 
         field.at = entry.min(field.matches.len() - 1);
+        field.row_chosen = true;
         true
     }
 
@@ -5083,7 +5122,7 @@ impl App {
         let Mode::Opening(field) = &mut self.mode else {
             return false;
         };
-        let Some(entry) = field.matches.get(field.at).cloned() else {
+        let Some(entry) = field.chosen().cloned() else {
             return false;
         };
 
@@ -5106,7 +5145,7 @@ impl App {
                 .is_some_and(|entry| entry.directory && entry.name == "..")
         };
         if upwards {
-            self.upwards_in_opening();
+            self.parent_in_opening();
             return None;
         }
 
@@ -5490,13 +5529,14 @@ mod opening {
     }
 
     fn saving_at(directory: &std::path::Path, stem: &str) -> App {
-        App::new(
+        App::starting_from(
             serde_json::from_value(serde_json::json!({
                 "files": [{"id": "f0", "fileName": directory.join("movie.mkv")}],
                 "tracks": [],
                 "global": {"destination": directory.join(format!("{stem}.mkv"))}
             }))
             .expect("a state"),
+            Some(format!("{}/", directory.display())),
         )
     }
 
@@ -5526,9 +5566,14 @@ mod opening {
         typed(&mut app, &format!("{}/Show", directory.display()));
 
         assert_eq!(
-            app.opening().expect("the field").matches().len(),
+            app.opening()
+                .expect("the field")
+                .matches()
+                .iter()
+                .filter(|entry| !entry.directory)
+                .count(),
             3,
-            "the fixture should list three"
+            "the fixture should list three files"
         );
 
         // Space marks and steps, so a run of files is one press each.
@@ -6000,6 +6045,69 @@ mod opening {
                 "the parent list forgot which directory was just left"
             );
         }
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn a_fresh_open_browser_can_leave_the_working_directory() {
+        let working = crate::paths::current_directory();
+        let (parent, left) = crate::paths::parent_directory(&working)
+            .expect("the test working directory should have a parent");
+        let mut app = App::new(crate::preview::sample_state());
+
+        app.act(Action::Open);
+        assert_eq!(app.opening().expect("the open field").query(), working);
+        assert_eq!(
+            app.opening()
+                .expect("the open field")
+                .chosen()
+                .map(|entry| entry.shown()),
+            Some("../".to_owned())
+        );
+
+        assert_eq!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
+        let field = app.opening().expect("still opening");
+        assert_eq!(field.query(), parent);
+        assert_eq!(
+            field.chosen().map(|entry| entry.name.as_str()),
+            Some(left.as_str()),
+            "the parent list forgot the working directory just left"
+        );
+    }
+
+    #[test]
+    fn the_parent_row_remains_while_a_new_name_is_typed_but_does_not_steal_enter() {
+        let at = scratch("open-typed-parent");
+        let mut app = App::starting_from(
+            crate::preview::sample_state(),
+            Some(format!("{}/", at.display())),
+        );
+        app.act(Action::Open);
+        typed(&mut app, "not-there.mkv");
+
+        let field = app.opening().expect("the open field");
+        assert_eq!(
+            field.matches().first().map(|entry| entry.shown()),
+            Some("../".to_owned()),
+            "typing made the parent row disappear"
+        );
+        assert_eq!(field.chosen(), None, "the parent row stole the typed path");
+
+        app.key_in_opening(KeyCode::Tab, KeyModifiers::NONE);
+        assert!(
+            app.opening()
+                .expect("the open field")
+                .query()
+                .ends_with("not-there.mkv"),
+            "tab completed the unselected parent row"
+        );
+
+        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            matches!(&request, Some(Request::AddFiles { paths }) if paths == &[at.join("not-there.mkv").to_string_lossy()]),
+            "enter did not take the typed path: {request:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&at);
     }

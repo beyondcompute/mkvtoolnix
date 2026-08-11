@@ -75,6 +75,35 @@ fn split(typed: &str) -> (PathBuf, String) {
     }
 }
 
+/// The working directory written as a directory path for an initially empty
+/// browser. Keeping that context in the field makes `../` an ordinary parent
+/// operation instead of a special case for an empty string.
+pub fn current_directory() -> String {
+    let directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    with_separator(&directory)
+}
+
+/// The parent of the directory currently being listed, and the name of the
+/// directory being left. The listing directory is made absolute because a
+/// relative query still has a perfectly real parent even though
+/// `Path::parent()` on `.` does not express it. This deliberately does not
+/// canonicalize: following a symlink must not rewrite the path on screen.
+pub fn parent_directory(typed: &str) -> Option<(String, String)> {
+    let (directory, _) = split(typed);
+    let directory = std::path::absolute(directory).ok()?;
+    let left = directory.file_name()?.to_string_lossy().into_owned();
+    let parent = directory.parent()?;
+    Some((with_separator(parent), left))
+}
+
+fn with_separator(path: &Path) -> String {
+    let shown = path.to_string_lossy();
+    match shown.as_ref() {
+        "/" => "/".to_owned(),
+        _ => format!("{shown}/"),
+    }
+}
+
 /// `~` for the home directory, because a path field that does not take it is one
 /// people type into and then correct.
 pub fn expand(typed: &str) -> String {
@@ -359,6 +388,22 @@ mod tests {
             1,
             "a dotfile stayed hidden when asked for"
         );
+    }
+
+    #[test]
+    fn the_listing_directory_has_a_parent_even_when_the_query_is_relative() {
+        let (parent, left) = parent_directory("").expect("the working directory has a parent");
+        let working = std::env::current_dir().expect("a working directory");
+
+        assert_eq!(
+            left,
+            working.file_name().expect("its name").to_string_lossy()
+        );
+        assert_eq!(
+            parent,
+            with_separator(working.parent().expect("its parent"))
+        );
+        assert_eq!(parent_directory("/").map(|pair| pair.0), None);
     }
 
     #[test]

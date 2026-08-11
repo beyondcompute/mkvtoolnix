@@ -3061,7 +3061,10 @@ mod tests {
         ))
         .expect("the fixture should parse");
 
-        let mut application = crate::app::App::new(state.clone());
+        let mut application = crate::app::App::starting_from(
+            state.clone(),
+            Some(format!("{}/", directory.display())),
+        );
         application.knows_media(media);
         application.act(crate::app::Action::Open);
         let field = application
@@ -3093,7 +3096,12 @@ mod tests {
 
         // And the same field with nothing to list, typed until it matches nothing.
         let empty = {
-            let mut application = crate::app::App::new(state.clone());
+            let mut application = crate::app::App::starting_from(
+                state.clone(),
+                // Root is the one listing with no parent row, so an unmatched
+                // prefix still exercises the renderer's genuinely empty shape.
+                Some("/".to_owned()),
+            );
             application.act(crate::app::Action::Open);
             for character in "zzzz-not-here".chars() {
                 application.key_in_opening(
@@ -3179,7 +3187,10 @@ mod tests {
         ))
         .expect("the fixture should parse");
 
-        let mut application = crate::app::App::new(state.clone());
+        let mut application = crate::app::App::starting_from(
+            state.clone(),
+            Some(format!("{}/", directory.display())),
+        );
         application.act(crate::app::Action::Open);
 
         // Nothing marked: no ticks, and the footer offers the key instead of a
