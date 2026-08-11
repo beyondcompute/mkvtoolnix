@@ -31,7 +31,3 @@ UX improvement suggestions (not already in todo.txt)
 3. A / filter for the track table. Multi-select is planned for "the file with thirty subtitle tracks," but the same file needs finding the two tracks to keep before selecting them. A filter that narrows visible rows (by language, type, name) composes with multi-select ("filter to es, select all, drop the rest") and may reduce how much multi-select machinery is needed at all.
 4. Number the marks in the open box. Marks are ordered because appending is ordered ("part two before part three is the whole point") — but the box only shows a count. If order is load-bearing, show ¹ ² ³ beside marked names; otherwise the user can't verify the one thing that matters before pressing enter.
 5. A "changed since last state" flash. State is replaced wholesale after every call, and edits can legally change dependent fields anywhere (destination suffix, appended-children ticks). A brief tint on cells whose value differs from the previous state would show what the core actually did — which is the entire philosophy ("present what the core actually applied") made visible. It would also solve undo feedback (#7) for on-screen rows.
-
-Of the items already in todo.txt, the ones I'd prioritize from a UX standpoint:
-  - the destination as a cursor stop
-  (the screen’s most-checked value is the one thing the cursor can't reach)
