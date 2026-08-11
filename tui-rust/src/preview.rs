@@ -3675,9 +3675,9 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_about_files_stay_in_the_bar_with_every_other_key() {
-        // They were in the files pane's bottom border for a while: free furniture,
-        // and two columns back for the bar. Taken out again, because the eye does
+    fn the_open_key_stays_in_the_bar_with_every_other_key() {
+        // It was in the files pane's bottom border for a while: free furniture,
+        // and columns back for the bar. Taken out again, because the eye does
         // not go to a border for keys -- the bar is where every other one is, and a
         // reader who has not been told looks there and concludes the program cannot
         // open a file. One list, in one place, is the only thing the bar is for.
@@ -3689,10 +3689,6 @@ mod tests {
             bar.contains("o open"),
             "the open key is not in the bar:\n{bar}"
         );
-        assert!(
-            bar.contains("a append"),
-            "the append key is not in the bar:\n{bar}"
-        );
 
         let files = text
             .iter()
@@ -3703,18 +3699,13 @@ mod tests {
             "the open key is in both places:\n{}",
             text[files]
         );
-        assert!(
-            !text[files].contains("a append"),
-            "the append key is in both places:\n{}",
-            text[files]
-        );
     }
 
     #[test]
-    fn with_no_border_to_draw_them_in_the_keys_stay_in_the_bar() {
-        // The one layout with nowhere to put them. A key advertised in neither
-        // place is a key nobody finds, so the bar keeps them -- which means the
-        // pane and the bar must agree about which of them is drawing, from one
+    fn with_no_border_to_draw_it_in_the_open_key_stays_in_the_bar() {
+        // The one layout with nowhere else to put it. A key advertised in neither
+        // place is a key nobody finds, so the bar keeps it -- which means the
+        // pane and the bar must agree about which one is drawing, from one
         // answer rather than two.
         let bare = Layout {
             borders: BorderStyle::None,
@@ -3728,11 +3719,6 @@ mod tests {
         assert!(
             bar.contains("o open"),
             "the open key is nowhere:\n{}",
-            text.join("\n")
-        );
-        assert!(
-            bar.contains("a append"),
-            "the append key is nowhere:\n{}",
             text.join("\n")
         );
     }

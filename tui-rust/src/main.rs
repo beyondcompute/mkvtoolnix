@@ -1783,6 +1783,37 @@ mod tests {
     }
 
     #[test]
+    fn append_is_contextual_to_the_files_pane() {
+        let mut application = app::App::new(preview::sample_state());
+        let keymap = keys::default_keymap();
+        let append = |application: &app::App| {
+            bar_hints(application, &keymap)
+                .into_iter()
+                .find(|hint| hint.action == Some(app::Action::Append))
+                .expect("the append hint")
+        };
+
+        let hint = append(&application);
+        assert_eq!(hint.scope, app::Scope::Contextual);
+        assert!(
+            !hint.available,
+            "append was offered while the tracks pane had focus"
+        );
+
+        application.act(app::Action::Focus(app::Pane::Files));
+        assert!(
+            append(&application).available,
+            "append disappeared from the files pane"
+        );
+
+        application.act(app::Action::Focus(app::Pane::Properties));
+        assert!(
+            !append(&application).available,
+            "append was offered while the properties pane had focus"
+        );
+    }
+
+    #[test]
     fn a_hint_that_names_a_pair_still_carries_its_rank() {
         // `Hint.action` is `None` for a hint naming two keys -- the arrows, tab,
         // `< >` -- because a click cannot say which was meant. Rank was being read

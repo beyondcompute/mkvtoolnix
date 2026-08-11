@@ -86,9 +86,9 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
                 .iter()
                 .filter(|hint| (hint.scope == Scope::Global) && !writes_the_file(hint)),
         )
-        // Greyed rather than dropped when it would do nothing, like the global
-        // ones: a files key is always part of the program, and `a` dark is how
-        // "there is nothing to append onto" is said.
+        // Contextual hints exist only where their target does. In particular,
+        // append belongs to the file under the cursor; outside the files pane
+        // there is no target and no useful hint to grey out.
         .chain(
             hints
                 .iter()

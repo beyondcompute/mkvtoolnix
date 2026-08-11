@@ -285,14 +285,13 @@ impl Action {
             | Self::EditRow
             | Self::EditColumn
             | Self::View
-            | Self::CloseFile => Scope::Contextual,
+            | Self::CloseFile
+            | Self::Append => Scope::Contextual,
 
-            // Opening, saving and appending are the program's, not the row's.
-            // They had a `Scope` of their own while their hints were drawn in the
-            // files pane's border; that border is gone, the bar filtered them
-            // identically to `Global` afterwards, and what the variant really held
-            // was a rank -- which is now `Rank`.
-            Self::Open | Self::Save | Self::Append => Scope::Global,
+            // Opening and saving belong to the whole configuration. Appending
+            // does not: it needs the file under the cursor as its target, so it
+            // lives with the row actions above and leaves with them elsewhere.
+            Self::Open | Self::Save => Scope::Global,
         }
     }
 

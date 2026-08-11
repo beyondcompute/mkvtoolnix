@@ -320,11 +320,11 @@ pub fn default_keymap() -> Vec<Binding> {
         // A configuration snapshot uses the same path box as opening, with its
         // act named in the title. The key is the verb the screen uses.
         plain(KeyCode::Char('s'), Action::Save, Some("s")),
-        // Beside it, and dark unless the cursor is on a file -- which is the
-        // whole of how the two are told apart. Adding puts a file *next to* the
+        // Beside it, and present only while the cursor is on a file -- which is
+        // the whole of how the two are told apart. Adding puts a file *next to* the
         // others; appending concatenates it *onto* one, and that needs a target.
-        // A key that is live only where a target exists cannot be aimed at
-        // nothing, and the box it opens names what it will append to rather
+        // A key whose target exists only in one pane has nothing to say in the
+        // other panes, and the box it opens names what it will append to rather
         // than leaving it to be inferred.
         plain(KeyCode::Char('a'), Action::Append, Some("a")),
         // In the files pane, beside `a`: `a` appends something onto this file, and
