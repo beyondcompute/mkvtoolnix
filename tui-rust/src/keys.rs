@@ -209,7 +209,7 @@ pub fn default_keymap() -> Vec<Binding> {
             Some("pgup/dn"),
         ),
         plain(KeyCode::PageDown, Action::ScrollPage(Direction::Down), None),
-        // One entry for every way of changing pane: tab cycles, f/t/p jump. Two
+        // One entry for every way of changing focus: tab cycles, f/t/p/d jump. Two
         // entries said the same thing twice in a bar that is short of columns.
         //
         // The text lives on *this* binding rather than being shared with the three
@@ -222,7 +222,7 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(
             KeyCode::Tab,
             Action::CyclePane(Direction::Down),
-            Some("tab, f/t/p"),
+            Some("tab, f/t/p/d"),
         ),
         plain(KeyCode::BackTab, Action::CyclePane(Direction::Up), None),
         // Reorder, on unmodified punctuation.
@@ -276,17 +276,14 @@ pub fn default_keymap() -> Vec<Binding> {
         // terminology table in the README says that is the word. A key named after
         // a word nothing on screen uses is a key you have to be told about.
         //
-        // `o` for the output and `h` for help are deliberately not bound yet:
-        // there is no output pane and no help screen, and a key that answers
-        // nothing is worse than no key.
-        //
-        // No hint of their own: `tab, f/t/p pane` above names them. Unhinted is
+        // No hint of their own: `tab, f/t/p/d focus` above names them. Unhinted is
         // not undocumented -- the same arrangement Left/Right and BackTab have,
         // where a visible hint spells the key out even though the binding carries
         // nothing.
         plain(KeyCode::Char('f'), Action::Focus(Pane::Files), None),
         plain(KeyCode::Char('t'), Action::Focus(Pane::Tracks), None),
         plain(KeyCode::Char('p'), Action::Focus(Pane::Properties), None),
+        plain(KeyCode::Char('d'), Action::FocusDestination, None),
         // No binding for keeping or dropping every tags row at once, though the
         // action exists: `space` on the tags captions row does it, because the
         // tick under the cursor there *is* the keep-or-drop-all tick. A second
@@ -313,7 +310,7 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Left, Action::CrossPane(Side::Left), None),
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
         plain(KeyCode::Enter, Action::Edit, Some("enter")),
-        // `o` is open, as every editor has it. The output moved to `d` for
+        // `o` is open, as every editor has it. The output uses `d` for
         // destination: it is where the result is written, and "open" is the
         // more frequent act by far.
         plain(KeyCode::Char('o'), Action::Open, Some("o")),
@@ -369,7 +366,6 @@ pub fn default_keymap() -> Vec<Binding> {
         // is no desktop to hand a file to: over SSH the launcher would open it on
         // the machine running this and report success.
         plain(KeyCode::Char('v'), Action::View, Some("v")),
-        plain(KeyCode::Char('d'), Action::EditDestination, Some("d")),
         plain(KeyCode::Char('m'), Action::Mux, Some("m")),
         // Beside it, because it is the other thing that runs a process and
         // writes a file. Dark on every row but an audio one, and dark
@@ -523,11 +519,6 @@ mod tests {
             "no word to be the first letter of. `e` is encode and `r` reads as \
              reload; `x` was taken because it is free, short and confusable with \
              nothing -- see the binding",
-        ),
-        (
-            "d",
-            "labelled \"output\" because `o` is spent on the more frequent act, and \
-             `destination` costs four columns on the row that carries the path",
         ),
         (
             "ctrl+u",
@@ -911,8 +902,8 @@ mod tests {
     }
 
     #[test]
-    fn one_hint_stands_for_every_way_of_changing_pane() {
-        // Both directions of tab, and nothing else: the three letters ride along in
+    fn one_hint_stands_for_every_way_of_changing_focus() {
+        // Both directions of tab, and nothing else: the four letters ride along in
         // the *text* rather than in the group.
         //
         // That is deliberate and it is what keeps the entry honest. A hint is
@@ -924,7 +915,7 @@ mod tests {
         let hints = hints(&keymap);
         let panes: Vec<_> = hints
             .iter()
-            .filter(|(hint, _)| *hint == "tab, f/t/p")
+            .filter(|(hint, _)| *hint == "tab, f/t/p/d")
             .collect();
 
         assert_eq!(panes.len(), 1, "one grouped hint, not one copy per binding");
@@ -937,7 +928,7 @@ mod tests {
             "the hint omitted shift+tab"
         );
         assert!(
-            !shadowed_by_typing(&keymap, "tab, f/t/p"),
+            !shadowed_by_typing(&keymap, "tab, f/t/p/d"),
             "it must survive a cell taking text, because tab does"
         );
 
@@ -951,5 +942,8 @@ mod tests {
                 "{pane:?} should be bound and carry no hint of its own"
             );
         }
+        assert!(keymap.iter().any(|binding| {
+            binding.action == Action::FocusDestination && binding.hint.is_none()
+        }));
     }
 }

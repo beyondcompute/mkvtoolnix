@@ -19,12 +19,10 @@ use unicode_segmentation::UnicodeSegmentation;
 pub enum Focus {
     Files,
     Tracks,
-    /// The properties pane. Not a peer of the other two: it describes whichever
-    /// track the table's cursor is on, so it is reached by stepping right out of
-    /// the table rather than by a jump key. `f` and `t` mean "go to that pane
-    /// instead", and this pane cannot be instead of the table -- leaving the
-    /// table would leave it describing nothing.
     Properties,
+    /// The output path on the status row. It has no list cursor of its own: focus
+    /// makes Enter edit the value and lets vertical navigation include the row.
+    Destination,
 }
 
 /// Up or down. Modelled as data rather than as two unrelated variants, because
@@ -70,6 +68,11 @@ pub enum Side {
 enum Movement {
     /// Move the right pane as reference text without changing its form field.
     Scroll(Direction, usize),
+    /// Focus a control that has no row cursor of its own.
+    Focus(Focus),
+    /// Enter the Properties form at the edge adjacent to the row being left.
+    /// Direct focus preserves its field; vertical crossing is geometric.
+    PropertiesEdge(Direction),
     /// Put a list's cursor on a row. `take_focus` is what separates a click or
     /// an arrow -- which mean "work here" -- from a turn of the wheel, which
     /// means "show me more of that" about a pane you may not be working in.
@@ -88,10 +91,6 @@ pub enum Pane {
 }
 
 impl Pane {
-    /// The panes in the order Tab walks them, which is the order they appear on
-    /// screen.
-    pub const RING: [Pane; 3] = [Pane::Files, Pane::Tracks, Pane::Properties];
-
     fn focus(self) -> Focus {
         match self {
             Self::Files => Focus::Files,
@@ -105,6 +104,7 @@ impl Pane {
             Focus::Files => Self::Files,
             Focus::Tracks => Self::Tracks,
             Focus::Properties => Self::Properties,
+            Focus::Destination => unreachable!("the output field is not a pane"),
         }
     }
 }
@@ -130,6 +130,8 @@ pub enum Action {
     CrossPane(Side),
     /// Jump straight to a named pane.
     Focus(Pane),
+    /// Jump straight to the output field.
+    FocusDestination,
     /// Put the cursor where the pointer is: a pane, and a row of it when the
     /// pointer was on one. `None` for a click that named a pane but no row --
     /// its border, its header, the blank under a short list -- which still says
@@ -261,6 +263,7 @@ impl Action {
             | Self::CyclePane(_)
             | Self::CrossPane(_)
             | Self::Focus(_)
+            | Self::FocusDestination
             | Self::Point(..)
             | Self::PointCell(..)
             | Self::Wheel(..)
@@ -333,9 +336,11 @@ impl Action {
             // tab. A reader who does not know that is not helped by four columns,
             // and the arrows are the one control no cell can shadow -- so this is
             // the cheapest thing to stop spelling out when the row is full.
-            Self::MoveCursor(_) | Self::CyclePane(_) | Self::CrossPane(_) | Self::Focus(_) => {
-                Rank::Spellable
-            }
+            Self::MoveCursor(_)
+            | Self::CyclePane(_)
+            | Self::CrossPane(_)
+            | Self::Focus(_)
+            | Self::FocusDestination => Rank::Spellable,
 
             // Never on the bar: there is no key to name. A pointer gesture is
             // discovered by pointing.
@@ -353,12 +358,12 @@ impl Action {
         match self {
             Self::MoveCursor(_) => "move",
             Self::Reorder(_) => "reorder",
-            Self::CyclePane(_) => "pane",
+            Self::CyclePane(_) => "focus",
             Self::CrossPane(_) => "details",
-            // One label for all three, because they share one hint: naming the
+            // One label for all four, because they share one hint: naming the
             // first of them would say "files" over a key that also goes to two
             // other places.
-            Self::Focus(_) => "pane",
+            Self::Focus(_) | Self::FocusDestination => "focus",
             Self::Point(..) | Self::PointCell(..) => "point",
             Self::Wheel(..) | Self::ScrollPage(..) | Self::ScrollTo(..) => "scroll",
             Self::ToggleCopy => "copy",
@@ -366,7 +371,7 @@ impl Action {
             Self::Undo => "undo",
             Self::Redo => "redo",
             Self::ClearCell => "clear",
-            Self::EditDestination => "output",
+            Self::EditDestination => "destination",
             Self::Mux => "mux",
             Self::Encode => "encode",
             Self::Open => "open",
@@ -424,6 +429,7 @@ impl Action {
             | Self::CyclePane(_)
             | Self::CrossPane(_)
             | Self::Focus(_)
+            | Self::FocusDestination
             | Self::Point(..)
             | Self::PointCell(..)
             | Self::Wheel(..)
@@ -476,6 +482,7 @@ impl Action {
             | Self::CyclePane(_)
             | Self::CrossPane(_)
             | Self::Focus(_)
+            | Self::FocusDestination
             | Self::Point(..)
             | Self::PointCell(..)
             | Self::Wheel(..)
@@ -518,6 +525,7 @@ impl Action {
             Self::Focus(Pane::Files) => Some(Self::Focus(Pane::Tracks)),
             Self::Focus(Pane::Tracks) => Some(Self::Focus(Pane::Files)),
             Self::Focus(Pane::Properties) => None,
+            Self::FocusDestination => None,
             Self::Wheel(pane, d) => Some(Self::Wheel(pane, flip(d))),
             Self::ScrollPage(d) => Some(Self::ScrollPage(flip(d))),
             // A click has no opposite, and neither of these appears in the hint
@@ -2294,6 +2302,10 @@ pub struct App {
     /// seven places used to write it, each with its own `if` in front. Now
     /// `look_at` is the only writer and the precondition is checked there.
     focus: Focus,
+    /// Which lower column vertical navigation last deliberately occupied.
+    /// Files and the output span both columns, so they preserve this geometric
+    /// coordinate and use it when Down or Up has two equally local answers.
+    column: Side,
     /// Where the cursor is in each list, and how far each is scrolled.
     ///
     /// One value each, not two: the cursor and the offset were separate numbers
@@ -2445,6 +2457,7 @@ impl App {
         Self {
             state,
             focus,
+            column: Side::Left,
             tracks: Viewport::default(),
             files: Viewport::default(),
             properties: Extent::default(),
@@ -2677,7 +2690,7 @@ impl App {
     /// table's cursor is on and so has nothing to describe when there are no
     /// tracks, was the one most often left off.
     fn look_at(&mut self, focus: Focus) {
-        if self.has_content(Pane::of(focus)) {
+        if self.focus_has_content(focus) {
             if focus == Focus::Properties && self.focus != Focus::Properties {
                 let still_a_field = self
                     .property_lines
@@ -2690,6 +2703,11 @@ impl App {
                 }
             }
             self.focus = focus;
+            match focus {
+                Focus::Tracks => self.column = Side::Left,
+                Focus::Properties => self.column = Side::Right,
+                Focus::Files | Focus::Destination => {}
+            }
         }
     }
 
@@ -2704,6 +2722,13 @@ impl App {
             Focus::Tracks if self.rows().is_empty() && !self.state.files.is_empty() => Focus::Files,
             Focus::Properties if self.current_track().is_none() => {
                 if self.rows().is_empty() && !self.state.files.is_empty() {
+                    Focus::Files
+                } else {
+                    Focus::Tracks
+                }
+            }
+            Focus::Destination if self.state.files.is_empty() => {
+                if self.rows().is_empty() {
                     Focus::Files
                 } else {
                     Focus::Tracks
@@ -2862,18 +2887,30 @@ impl App {
         }
     }
 
+    fn focus_has_content(&self, focus: Focus) -> bool {
+        match focus {
+            Focus::Destination => !self.state.files.is_empty(),
+            _ => self.has_content(Pane::of(focus)),
+        }
+    }
+
     /// The next pane Tab would reach, skipping empty ones, or nothing when there
     /// is no other pane worth landing in.
-    fn next_pane(&self, direction: Direction) -> Option<Pane> {
-        let ring = Pane::RING;
-        let here = ring.iter().position(|&pane| pane == Pane::of(self.focus))?;
+    fn next_focus(&self, direction: Direction) -> Option<Focus> {
+        let ring = [
+            Focus::Files,
+            Focus::Tracks,
+            Focus::Properties,
+            Focus::Destination,
+        ];
+        let here = ring.iter().position(|&focus| focus == self.focus)?;
 
         (1..ring.len())
             .map(|step| match direction {
                 Direction::Down => ring[(here + step) % ring.len()],
                 Direction::Up => ring[(here + ring.len() - step) % ring.len()],
             })
-            .find(|&pane| self.has_content(pane))
+            .find(|&focus| self.focus_has_content(focus))
     }
 
     /// How far the properties pane can scroll, given what it last measured.
@@ -2905,6 +2942,13 @@ impl App {
                     .or_else(|| {
                         (self.properties.scroll() > 0).then_some(Movement::Scroll(direction, 1))
                     })
+                    .or_else(|| {
+                        (!self.state.files.is_empty()).then(|| Movement::To {
+                            focus: Focus::Files,
+                            index: self.state.files.len() - 1,
+                            take_focus: true,
+                        })
+                    })
             }
             (Focus::Properties, Direction::Down)
                 if self.property_lines.iter().any(Option::is_some) =>
@@ -2923,6 +2967,10 @@ impl App {
                         (self.properties.scroll() < self.properties_limit())
                             .then_some(Movement::Scroll(direction, 1))
                     })
+                    .or_else(|| {
+                        self.focus_has_content(Focus::Destination)
+                            .then_some(Movement::Focus(Focus::Destination))
+                    })
             }
 
             // Rows with no options (tags and attachments, for example) remain
@@ -2930,10 +2978,20 @@ impl App {
             (Focus::Properties, Direction::Up) if self.properties.scroll() > 0 => {
                 Some(Movement::Scroll(direction, 1))
             }
-            (Focus::Properties, Direction::Up) => None,
+            (Focus::Properties, Direction::Up) => {
+                (!self.state.files.is_empty()).then(|| Movement::To {
+                    focus: Focus::Files,
+                    index: self.state.files.len() - 1,
+                    take_focus: true,
+                })
+            }
             (Focus::Properties, Direction::Down) => (self.properties.scroll()
                 < self.properties_limit())
-            .then_some(Movement::Scroll(direction, 1)),
+            .then_some(Movement::Scroll(direction, 1))
+            .or_else(|| {
+                self.focus_has_content(Focus::Destination)
+                    .then_some(Movement::Focus(Focus::Destination))
+            }),
 
             // Up from the first track crosses into the files, landing on the
             // nearest row -- the last one.
@@ -2955,6 +3013,10 @@ impl App {
                     focus: Focus::Tracks,
                     index: self.tracks.cursor() + 1,
                     take_focus: true,
+                })
+                .or_else(|| {
+                    self.focus_has_content(Focus::Destination)
+                        .then_some(Movement::Focus(Focus::Destination))
                 }),
 
             // Vertical arrows follow the left-hand stack: files to tracks.
@@ -2963,11 +3025,26 @@ impl App {
             (Focus::Files, Direction::Down)
                 if self.files.cursor() + 1 >= self.state.files.len() =>
             {
-                (!self.rows().is_empty()).then_some(Movement::To {
-                    focus: Focus::Tracks,
-                    index: 0,
-                    take_focus: true,
-                })
+                match self.column {
+                    Side::Left => (!self.rows().is_empty())
+                        .then_some(Movement::To {
+                            focus: Focus::Tracks,
+                            index: 0,
+                            take_focus: true,
+                        })
+                        .or_else(|| {
+                            self.focus_has_content(Focus::Destination)
+                                .then_some(Movement::Focus(Focus::Destination))
+                        }),
+                    Side::Right => self
+                        .current_track()
+                        .is_some()
+                        .then_some(Movement::PropertiesEdge(Direction::Up))
+                        .or_else(|| {
+                            self.focus_has_content(Focus::Destination)
+                                .then_some(Movement::Focus(Focus::Destination))
+                        }),
+                }
             }
             (Focus::Files, Direction::Down) => Some(Movement::To {
                 focus: Focus::Files,
@@ -2980,6 +3057,34 @@ impl App {
                 index: self.files.cursor() - 1,
                 take_focus: true,
             }),
+
+            (Focus::Destination, Direction::Up) => match self.column {
+                Side::Left => (!self.rows().is_empty())
+                    .then(|| Movement::To {
+                        focus: Focus::Tracks,
+                        index: self.rows().len() - 1,
+                        take_focus: true,
+                    })
+                    .or_else(|| {
+                        (!self.state.files.is_empty()).then(|| Movement::To {
+                            focus: Focus::Files,
+                            index: self.state.files.len() - 1,
+                            take_focus: true,
+                        })
+                    }),
+                Side::Right => self
+                    .current_track()
+                    .is_some()
+                    .then_some(Movement::PropertiesEdge(Direction::Down))
+                    .or_else(|| {
+                        (!self.state.files.is_empty()).then(|| Movement::To {
+                            focus: Focus::Files,
+                            index: self.state.files.len() - 1,
+                            take_focus: true,
+                        })
+                    }),
+            },
+            (Focus::Destination, Direction::Down) => None,
         }
     }
 
@@ -3130,6 +3235,27 @@ impl App {
         match movement {
             Movement::Scroll(Direction::Up, lines) => self.properties.scroll_by(-(lines as isize)),
             Movement::Scroll(Direction::Down, lines) => self.properties.scroll_by(lines as isize),
+            Movement::Focus(focus) => self.look_at(focus),
+            Movement::PropertiesEdge(Direction::Up) => {
+                self.properties.scroll_to(0);
+                let top = self
+                    .property_lines
+                    .iter()
+                    .position(Option::is_some)
+                    .unwrap_or(0);
+                self.properties.place(top);
+                self.look_at(Focus::Properties);
+            }
+            Movement::PropertiesEdge(Direction::Down) => {
+                self.properties.scroll_to(self.properties_limit());
+                let bottom = self
+                    .property_lines
+                    .iter()
+                    .rposition(Option::is_some)
+                    .unwrap_or_else(|| self.properties.scroll());
+                self.properties.place(bottom);
+                self.look_at(Focus::Properties);
+            }
             Movement::To {
                 focus,
                 index,
@@ -3154,6 +3280,7 @@ impl App {
                     Focus::Tracks => self.tracks.place(index, self.rows().len()),
                     Focus::Files => self.files.place(index, self.state.files.len()),
                     Focus::Properties => self.properties.place(index),
+                    Focus::Destination => unreachable!("the output has no row cursor"),
                 }
 
                 self.settle_focus();
@@ -3213,6 +3340,7 @@ impl App {
             | Action::CyclePane(_)
             | Action::CrossPane(_)
             | Action::Focus(_)
+            | Action::FocusDestination
             | Action::Point(..)
             | Action::PointCell(..)
             | Action::Wheel(..)
@@ -3322,7 +3450,7 @@ impl App {
 
             // Cycling into an empty pane is a dead end: nothing to point at, and
             // no way back if the pane you left is empty too.
-            Action::CyclePane(direction) => match self.next_pane(direction) {
+            Action::CyclePane(direction) => match self.next_focus(direction) {
                 Some(_) => Effect::Local,
                 None => Effect::Nothing,
             },
@@ -3361,6 +3489,13 @@ impl App {
             }
             Action::Focus(Pane::Properties) => {
                 if !self.has_content(Pane::Properties) || self.focus == Focus::Properties {
+                    Effect::Nothing
+                } else {
+                    Effect::Local
+                }
+            }
+            Action::FocusDestination => {
+                if !self.focus_has_content(Focus::Destination) || self.focus == Focus::Destination {
                     Effect::Nothing
                 } else {
                     Effect::Local
@@ -3766,6 +3901,19 @@ impl App {
             // needs the core for the list of matches and so cannot be decided
             // by a pure function of the state.
             Action::Edit => {
+                if self.focus == Focus::Destination {
+                    if self
+                        .prompt()
+                        .is_some_and(|prompt| prompt.what() == Editing::Destination)
+                    {
+                        return Effect::Nothing;
+                    }
+                    return if self.state.files.is_empty() {
+                        Effect::Nothing
+                    } else {
+                        Effect::Local
+                    };
+                }
                 if self.focus == Focus::Properties {
                     let Some(property) = self.property_here() else {
                         return Effect::Nothing;
@@ -3877,6 +4025,7 @@ impl App {
                 },
 
                 Focus::Properties => Effect::Nothing,
+                Focus::Destination => Effect::Nothing,
             },
         }
     }
@@ -3961,8 +4110,8 @@ impl App {
                     }
 
                     Action::CyclePane(direction) => {
-                        if let Some(pane) = self.next_pane(direction) {
-                            self.look_at(pane.focus());
+                        if let Some(focus) = self.next_focus(direction) {
+                            self.look_at(focus);
                         }
                     }
 
@@ -3978,11 +4127,13 @@ impl App {
                     Action::Focus(Pane::Files) => self.look_at(Focus::Files),
                     Action::Focus(Pane::Tracks) => self.look_at(Focus::Tracks),
                     Action::Focus(Pane::Properties) => self.look_at(Focus::Properties),
+                    Action::FocusDestination => self.look_at(Focus::Destination),
 
                     // Free text reaches here; flags and choices resolve to Ask
                     // above and never get this far.
                     Action::Edit => match self.focus {
                         Focus::Properties => self.begin_property_prompt(),
+                        Focus::Destination => self.begin_destination(),
                         _ => self.begin_prompt(),
                     },
                     Action::EditDestination => self.begin_destination(),
@@ -4250,7 +4401,7 @@ impl App {
         self.mode = Mode::Entering(Prompt {
             what: Editing::Destination,
             property: None,
-            label: "output".to_owned(),
+            label: "destination".to_owned(),
             was: value.clone(),
             value,
             caret,
@@ -7316,10 +7467,10 @@ mod tests {
         // These are not: no letter is involved, or it is a capital.
         assert!(!keys::shadowed_by_typing(&keymap, "arrows"));
         // The pane entry survives, because the key it answers for is tab. The
-        // three letters it also names do not work there, which is the compromise
+        // four letters it also names do not all work there, which is the compromise
         // recorded beside the binding -- one entry for one idea, answering for the
         // key that always works.
-        assert!(!keys::shadowed_by_typing(&keymap, "tab, f/t/p"));
+        assert!(!keys::shadowed_by_typing(&keymap, "tab, f/t/p/d"));
         assert!(
             !keys::shadowed_by_typing(&keymap, "< >"),
             "reordering must survive a field"
@@ -9261,6 +9412,20 @@ mod tests {
     }
 
     #[test]
+    fn d_focuses_output_and_enter_edits_it() {
+        let mut app = app_with(1, &["video"]);
+        app.state.global.destination = "/media/out.mkv".to_owned();
+
+        app.act(Action::FocusDestination);
+        assert_eq!(app.focus(), Focus::Destination);
+        assert!(app.prompt().is_none(), "focusing started an edit");
+
+        app.act(Action::Edit);
+        assert_eq!(app.prompt().map(Prompt::what), Some(Editing::Destination));
+        assert_eq!(app.prompt().map(Prompt::value), Some("/media/out.mkv"));
+    }
+
+    #[test]
     fn the_keyboard_never_lands_in_a_pane_with_nothing_in_it() {
         // The properties pane describes whichever track the table's cursor is
         // on, so with no tracks it has nothing to describe -- and seven places
@@ -9453,29 +9618,36 @@ mod tests {
     }
 
     #[test]
-    fn properties_arrows_do_not_jump_into_the_files_pane() {
+    fn properties_up_crosses_to_files_only_after_reaching_the_top() {
         let mut app = app_with(2, &["video", "audio"]);
         app.act(Action::CrossPane(Side::Right));
         assert_eq!(app.focus(), Focus::Properties);
 
-        // Nothing above the fold: this is a dead end, not a hidden pane switch.
-        app.set_viewport(4, 4, 8, 3);
+        app.set_viewport(4, 4, 3, 9);
+        app.properties.scroll_to(2);
         app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(
+            (app.focus(), app.properties.scroll()),
+            (Focus::Properties, 1),
+            "the pane must consume its remaining scroll first"
+        );
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(
+            (app.focus(), app.properties.scroll()),
+            (Focus::Properties, 0)
+        );
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!((app.focus(), app.files.cursor()), (Focus::Files, 1));
+        app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(
             app.focus(),
             Focus::Properties,
-            "up out of properties jumped into the files"
+            "the remembered right lane was lost"
         );
-
-        // Sideways navigation remains the deliberate way back to the table.
-        app.act(Action::CrossPane(Side::Left));
-        assert_eq!(app.focus(), Focus::Tracks);
     }
 
     #[test]
-    fn read_only_properties_arrows_scroll_but_do_not_leave_the_pane() {
-        // A pane with no editable fields is reference text. Its arrows scroll,
-        // but reaching the top is not an implicit pane-navigation command.
+    fn read_only_properties_scroll_then_cross_at_both_edges() {
         let mut app = app_with(1, &["video"]);
         app.act(Action::CrossPane(Side::Right));
         app.set_viewport(4, 4, 3, 9);
@@ -9495,8 +9667,24 @@ mod tests {
         );
 
         app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.focus(), Focus::Properties, "up escaped the pane");
-        assert_eq!(app.properties.scroll(), 0, "the dead end moved the text");
+        assert_eq!(
+            app.focus(),
+            Focus::Files,
+            "up did not leave at the true top"
+        );
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.focus(), Focus::Properties);
+
+        app.properties.scroll_to(app.properties_limit());
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(
+            app.focus(),
+            Focus::Destination,
+            "down did not leave at the true bottom"
+        );
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(app.focus(), Focus::Properties, "up forgot the right lane");
+        assert_eq!(app.properties.scroll(), app.properties_limit());
     }
 
     fn tagged_app(treatment: crate::layout::TagsTreatment) -> App {
@@ -9647,8 +9835,8 @@ mod tests {
         app.act(Action::CyclePane(Direction::Down));
         assert_eq!(
             app.focus(),
-            Focus::Files,
-            "Tab skips the empty details pane"
+            Focus::Destination,
+            "Tab skips empty details but keeps the output stop"
         );
 
         // The tick belongs to the table, not to whichever pane happens to have
@@ -9822,14 +10010,20 @@ mod tests {
 
     #[test]
     fn the_outer_edges_are_dead_ends_rather_than_wrapping() {
-        // Wrapping from the last track to the first file would make holding an
-        // arrow key cycle forever, which hides where the list ends.
+        // The output is below the lower panes; it is the bottom edge and does
+        // not wrap back to the first file.
         let mut app = app_with(1, &["video", "audio"]);
         app.tracks.place(1, app.rows().len());
 
         app.act(Action::MoveCursor(Direction::Down));
         assert_eq!(app.tracks.cursor(), 1, "the bottom should stay put");
-        assert_eq!(app.focus(), Focus::Tracks);
+        assert_eq!(app.focus(), Focus::Destination);
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(
+            app.focus(),
+            Focus::Destination,
+            "the bottom should stay put"
+        );
 
         app.focus = Focus::Files;
         app.files.place(0, app.state.files.len());
@@ -9985,6 +10179,7 @@ mod tests {
                 (Focus::Properties, app.properties.cursor())
             }
             Focus::Properties => (Focus::Properties, app.properties.scroll()),
+            Focus::Destination => (Focus::Destination, 0),
         }
     }
 
@@ -10033,6 +10228,7 @@ mod tests {
                 Just(Action::Focus(Pane::Files)),
                 Just(Action::Focus(Pane::Tracks)),
                 Just(Action::Focus(Pane::Properties)),
+                Just(Action::FocusDestination),
             ],
             2 => prop_oneof![Just(Action::CrossPane(Side::Left)), Just(Action::CrossPane(Side::Right))],
             1 => Just(Action::ToggleCopy),
@@ -10300,7 +10496,9 @@ mod tests {
         #[test]
         fn pressing_down_from_the_top_visits_every_row_once(mut app in any_app(), treatment in any_treatment()) {
             app.tags = treatment;
-            let rows = app.state.files.len() + app.rows().len();
+            let rows = app.state.files.len()
+                + app.rows().len()
+                + usize::from(!app.state.files.is_empty());
             prop_assume!(rows > 0);
 
             let mut guard = 0;
@@ -10411,17 +10609,22 @@ mod tests {
         app.act(Action::CyclePane(Direction::Down));
         assert_eq!(
             app.focus(),
-            Focus::Files,
-            "the only pane with anything in it"
+            Focus::Destination,
+            "details are skipped, but output remains a focus stop"
         );
     }
 
     #[test]
-    fn tab_walks_all_three_panes_in_screen_order() {
+    fn tab_walks_all_focus_stops_in_screen_order() {
         let mut app = app_with(1, &["video"]);
         app.focus = Focus::Files;
 
-        for expected in [Focus::Tracks, Focus::Properties, Focus::Files] {
+        for expected in [
+            Focus::Tracks,
+            Focus::Properties,
+            Focus::Destination,
+            Focus::Files,
+        ] {
             app.act(Action::CyclePane(Direction::Down));
             assert_eq!(app.focus(), expected);
         }

@@ -128,6 +128,14 @@ loses directories from the front to keep its basename. Ordinary prose loses its
 end. The files pane and picker candidate lists use the basename rule; typed paths
 and the destination use the full-path rule.
 
+Arrows walk the screen vertically through **Files**, one of the two lower
+columns, and the **destination**. The last lower column is remembered while the
+cursor is on a full-width row: Files ↔ Tracks ↔ destination on the left, and
+Files ↔ Properties ↔ destination on the right. Properties consumes Up/Down for
+its fields and scrolling first, and crosses out only at its true top or bottom.
+`Tab` cycles every focus stop; `f`, `t`, `p` and `d` focus one directly. `Enter`
+changes the focused value, including the destination.
+
 Captions are laid out over the columns rather than by them, so a cell three
 columns wide can carry the word "def". A caption leans into slack, shortens when
 leaning is not enough, and never leaves the column it names.
@@ -364,13 +372,11 @@ and they do not have to match.** An action called `Detach` whose hint says
 | **row** | line, entry | a line of the track table, which may be a stream, chapters, tags or an attachment |
 | **track** | stream | a row that plays: video, audio, subtitles, buttons |
 | **file** | source, input | what the files pane lists; the thing being written is the destination |
-| **destination** | output, target | except the key hint, which says `output` because the bar is short of columns |
+| **destination** | output, target | the file written by the mux |
 | **open** | add, import | the key is `o`; the core calls it `addFiles` and the screen does not |
 
 "Selection" was free because nothing else on screen claims it: the open box
-**marks**, the cursor is a **cursor**. The `output`/`destination` split is a real
-inconsistency, kept because eight columns in the hint bar are worth more than the
-word — if the bar ever has room, the hint should say destination.
+**marks**, the cursor is a **cursor**.
 
 A message says what happened, then what it cost, in one line:
 
@@ -569,12 +575,6 @@ writing fails.
 
 Recorded here rather than left in a conversation, since each is a decision
 already taken and only the work is outstanding.
-
-**The output file name should be a cursor stop.** `d` edits it from anywhere,
-which is most of what was wanted, but the cursor still cannot reach it — arrows
-move between the files and tracks panes only. Note that `App::cursor_destination`
-models the screen as two lists; a third stop is a change to that shape, not
-another branch in the same match.
 
 **Attachments have no key yet, and the keyspace is why.** The mnemonic letter is
 `a`, which appends, and `A` reads as the same word. The scheme worth trying is that

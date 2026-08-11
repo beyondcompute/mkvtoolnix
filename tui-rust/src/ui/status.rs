@@ -52,16 +52,6 @@ pub(crate) fn cost_of(hint: &crate::ui::Hint) -> usize {
     display_width(hint.key) + display_width(hint.label) + 3
 }
 
-/// The same hint drawn beside the destination rather than in the flow.
-///
-/// Two cells narrower, and said as a difference from `cost_of` rather than
-/// measured again: a hint in the flow carries the gap to the next one, and this
-/// one's neighbour is the `→` the output block brings its own space for. Three
-/// spaces between "output" and the arrow read as two separate things.
-pub(crate) fn cost_beside_the_path(hint: &crate::ui::Hint) -> usize {
-    cost_of(hint) - 2
-}
-
 pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     use crate::app::Scope;
 
@@ -258,36 +248,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     // The files pane draws its own two when it has a border to draw them in.
     let all = arranged(&view.hints);
 
-    // The key that changes the destination travels with the destination, at the
-    // right of the last row, rather than taking its turn in the flow.
-    //
-    // A hint and the thing it acts on being ten columns apart is a hint you have
-    // to hunt for -- and this one had the further oddity of sitting among the
-    // program's keys while naming something the bar was already showing. Beside
-    // the path it reads as a label on it.
-    //
-    // Only when the path is there to travel with. On a terminal too narrow for
-    // even a tail of it the hint goes back into the flow, because a key with no
-    // hint anywhere is worse than a hint in a surprising place.
-    let travelling = (!view.state.global.destination.is_empty() && editing.is_none())
-        .then(|| {
-            all.iter()
-                .position(|hint| hint.action == Some(crate::app::Action::EditDestination))
-        })
-        .flatten();
-
-    let beside_the_path = travelling.map(|at| all[at]);
-    let shown: Vec<&crate::ui::Hint> = all
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| Some(*at) != travelling)
-        .map(|(_, hint)| *hint)
-        .collect();
-
-    // Asked for with the path's room rather than after it, so the hints yield to
-    // the pair instead of to the path alone and then finding the hint has nowhere
-    // to go.
-    let output_cost = output_cost + beside_the_path.map(cost_beside_the_path).unwrap_or(0);
+    let shown = all;
 
     // Which hints survive is decided *before* any of them is placed, and by rank
     // rather than by position -- then they are drawn in display order, skipping the
@@ -402,42 +363,27 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
         if let Some(prompt) = editing {
             *last = destination_prompt(view, prompt, area.width);
         } else {
-            // The hint's room comes off the top, so the path is fitted to what is
-            // left rather than the two competing for the same columns.
-            let travelling = beside_the_path.map(cost_beside_the_path).unwrap_or(0);
-            let output = output_block(view, estimate, width.saturating_sub(used + travelling));
+            let output = output_block(view, estimate, width.saturating_sub(used));
             let cost: usize = output.iter().map(|span| display_width(&span.content)).sum();
 
             if cost > 0 {
-                let together = cost + travelling;
                 last.spans
-                    .push(Span::raw(" ".repeat(width.saturating_sub(used + together))));
+                    .push(Span::raw(" ".repeat(width.saturating_sub(used + cost))));
 
-                if let Some(hint) = beside_the_path {
-                    // Where it ended up, recorded as it is placed -- the same rule
-                    // the hints in the flow follow, and for the same reason:
-                    // working the position out again elsewhere would be a second
-                    // implementation of this layout.
-                    spots.push(crate::ui::Spot {
-                        area: Rect {
-                            x: area.x + (width - together) as u16,
-                            y: area.y + last_row as u16,
-                            width: cost_beside_the_path(hint) as u16,
-                            height: 1,
-                        },
-                        action: hint.action.expect("the destination hint names one action"),
-                    });
-
-                    let (key_style, label_style) = if hint.available {
-                        (view.theme.heading(), view.theme.normal())
-                    } else {
-                        (view.theme.dim(), view.theme.dim())
-                    };
-
-                    last.spans.push(Span::styled(hint.key, key_style));
-                    last.spans
-                        .push(Span::styled(format!(" {}", hint.label), label_style));
-                }
+                // The output is a real focus stop, not merely coloured status
+                // text. Its whole compact block is a pointer target, just as a
+                // table row is, while Enter remains the single editing gesture.
+                let path_offset = display_width(&output[0].content);
+                let path_width = display_width(&output[1].content);
+                spots.push(crate::ui::Spot {
+                    area: Rect {
+                        x: area.x + (width - cost + path_offset) as u16,
+                        y: area.y + last_row as u16,
+                        width: path_width as u16,
+                        height: 1,
+                    },
+                    action: crate::app::Action::FocusDestination,
+                });
 
                 last.spans.extend(output);
             }
@@ -581,8 +527,7 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
 /// name to recognise it by.
 ///
 /// Below this the row is better off without it. An arrow pointing at "…v" says
-/// only that there is an output somewhere, which the destination key already
-/// says, and it would be bought with a hint.
+/// only that there is an output somewhere, and it would be bought with a hint.
 const LEAST_PATH: usize = 12;
 
 /// What the output would take if nothing were in its way, which is what the
@@ -590,7 +535,11 @@ const LEAST_PATH: usize = 12;
 fn wanted_room(view: &View, estimate: Option<&str>) -> usize {
     let destination = &view.state.global.destination;
     if destination.is_empty() {
-        return 0;
+        return if view.focus == crate::app::Focus::Destination {
+            3 + LEAST_PATH
+        } else {
+            0
+        };
     }
 
     3 + display_width(destination) + estimate.map_or(0, display_width)
@@ -608,9 +557,15 @@ fn wanted_room(view: &View, estimate: Option<&str>) -> usize {
 /// row could not hold the least of one.
 fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<'static>> {
     let destination = &view.state.global.destination;
-    if destination.is_empty() {
+    let empty_focused = destination.is_empty() && view.focus == crate::app::Focus::Destination;
+    if destination.is_empty() && !empty_focused {
         return Vec::new();
     }
+    let shown = if empty_focused {
+        "output"
+    } else {
+        destination.as_str()
+    };
 
     let estimate = estimate.filter(|text| room >= 3 + LEAST_PATH + display_width(text));
     let for_path = room.saturating_sub(3 + estimate.as_ref().map_or(0, |text| display_width(text)));
@@ -627,10 +582,14 @@ fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<
         // Its own hue, not the frame's: this is what you check before pressing
         // the key that writes a file, and sharing a colour with "which pane am I
         // in" made it read as more of that.
-        Span::styled(
-            elide_start(destination, for_path),
-            Style::default().fg(view.theme.destination),
-        ),
+        Span::styled(elide_start(shown, for_path), {
+            let path = Style::default().fg(view.theme.destination);
+            if view.focus == crate::app::Focus::Destination {
+                view.theme.cursor_cell(path, false)
+            } else {
+                path
+            }
+        }),
     ];
 
     // Grey, where the path is coloured. They are not the same kind of fact: the
@@ -691,17 +650,15 @@ fn projected(view: &View) -> Option<String> {
 /// goes with the path it is an estimate of: the number belongs to the destination
 /// that is set, and half a typed path is not one.
 fn destination_prompt(view: &View, prompt: &crate::app::Prompt, width: u16) -> Line<'static> {
-    let room = (width as usize).saturating_sub(10);
+    let prefix = format!(" {}  ", prompt.label());
+    let room = (width as usize).saturating_sub(display_width(&prefix) + 1);
 
     // The path's own colour, the caret included. Built here from four spans, of
     // which the caret was `Style::default()` reversed -- so the character under
     // it came out in the terminal's colours instead of the destination's, and
     // reverted as the caret moved on. `caret_spans` derives it from the text.
     let path = Style::default().fg(view.theme.destination);
-    let mut spans = vec![Span::styled(
-        format!(" {}  ", prompt.label()),
-        view.theme.heading(),
-    )];
+    let mut spans = vec![Span::styled(prefix, view.theme.heading())];
     spans.extend(super::caret_spans(
         prompt.value(),
         prompt.caret(),
@@ -1091,57 +1048,6 @@ mod tests {
             (after.symbol(), after.style().bg),
             (" ", ground),
             "no space after the words, on the band"
-        );
-    }
-
-    #[test]
-    fn the_destination_key_sits_beside_the_destination() {
-        // The key that changes it travels with it, at the right of the last row,
-        // rather than taking its turn ten columns away among the program's keys --
-        // where it named something the bar was already showing and you had to hunt
-        // for the connection.
-        for width in [80, 100, 130] {
-            let bar = bar(
-                &bound_for(
-                    "/media/archive/Show.S01E01.mkv",
-                    false,
-                    &[(true, Some(500_000_000))],
-                ),
-                width,
-            );
-
-            let at = bar
-                .find("d output")
-                .unwrap_or_else(|| panic!("no destination hint at {width} columns:\n{bar}"));
-            let arrow = bar
-                .find('→')
-                .unwrap_or_else(|| panic!("no destination at {width} columns:\n{bar}"));
-
-            assert!(
-                at < arrow,
-                "the hint is not before the path at {width} columns:\n{bar}"
-            );
-            assert_eq!(
-                &bar[at..arrow],
-                "d output ",
-                "something came between the hint and the path at {width} columns:\n{bar}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_destination_key_goes_back_into_the_flow_when_there_is_no_path() {
-        // Nothing to travel with. A key named nowhere is worse than a key named in
-        // a surprising place, so it rejoins the program's keys.
-        let bar = whole_bar(&bound_for("", false, &[(true, Some(500_000_000))]), 100);
-
-        assert!(
-            bar.contains("d output"),
-            "the key lost its hint entirely:\n{bar}"
-        );
-        assert!(
-            !bar.contains('→'),
-            "this fixture is supposed to have no destination:\n{bar}"
         );
     }
 
