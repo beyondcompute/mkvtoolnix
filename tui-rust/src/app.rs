@@ -5119,6 +5119,15 @@ impl App {
     }
 
     fn take_completion(&mut self) -> bool {
+        let upwards = self
+            .mode
+            .opening()
+            .and_then(Opening::chosen)
+            .is_some_and(|entry| entry.directory && entry.name == "..");
+        if upwards {
+            return self.parent_in_opening();
+        }
+
         let Mode::Opening(field) = &mut self.mode else {
             return false;
         };
@@ -6017,7 +6026,12 @@ mod opening {
         let child = at.join("season-1");
         std::fs::create_dir_all(&child).expect("a directory");
 
-        for action in [Action::Open, Action::Append] {
+        for (action, key) in [
+            (Action::Open, KeyCode::Enter),
+            (Action::Open, KeyCode::Tab),
+            (Action::Append, KeyCode::Enter),
+            (Action::Append, KeyCode::Tab),
+        ] {
             let mut app = App::starting_from(
                 crate::preview::sample_state(),
                 Some(format!("{}/", child.display())),
@@ -6033,12 +6047,16 @@ mod opening {
                 "{action:?} did not show a parent row"
             );
 
-            // Enter on the visible parent row goes up rather than leaving a
-            // literal `/../` in the field, then leaves the directory we came
-            // from selected.
-            assert_eq!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
+            // Either advertised activation on the visible parent row goes up
+            // rather than leaving a literal `/../` in the field, then leaves
+            // the directory we came from selected.
+            assert_eq!(app.key_in_opening(key, KeyModifiers::NONE), None);
             let field = app.opening().expect("still opening");
             assert_eq!(field.query(), format!("{}/", at.display()));
+            assert!(
+                !field.query().contains("/../"),
+                "{key:?} completed the parent row as a literal component"
+            );
             assert_eq!(
                 field.matches()[field.at()].name,
                 "season-1",
