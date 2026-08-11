@@ -226,11 +226,14 @@ direction is refused. The overflow run at that edge strengthens to `↑↑↑↑
 `↓↓↓↓`, or `××××` when blocked, so the feedback sits beside the
 pointer rather than relying on the grip at the other end of a wide row.
 
-**A track-table cell takes focus on mouse-up.** The button-down selects its row;
+**A track-table cell acts on mouse-up.** The button-down selects its row;
 if a drag event follows, the gesture reorders and release does nothing else. If
 the button comes up on the same row and column without a drag, that editable cell
-becomes the cell cursor (and a copy tick toggles). This uses the terminal's own
-down/drag/up distinction rather than a timing guess.
+becomes the cell cursor and does what Enter does there: a flag toggles, Name
+opens its prompt, and Language takes inline typing. The row and column are one
+atomic action, so refusing a nonexistent cell cannot accidentally edit the cell
+that was selected before the click. This uses the terminal's own down/drag/up
+distinction rather than a timing guess.
 
 A bar is drawn *in* the pane's border, so its cells are the pane's cells too — which
 is why pressing one used to select the row beside it. Bars are asked before panes

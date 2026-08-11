@@ -358,10 +358,6 @@ impl Pointer {
         if covered {
             return Vec::new();
         }
-        let on_track = |landed: &Hit, column| {
-            landed.pane == Pane::Tracks && landed.row.is_some() && landed.column == Some(column)
-        };
-
         if kind == MouseEventKind::Down(MouseButton::Left) {
             self.pressed = landed;
             self.moved = false;
@@ -455,19 +451,12 @@ impl Pointer {
                 self.moved = false;
 
                 match clicked {
-                    Some(landed) if on_track(&landed, Column::Copy) => vec![
-                        Action::PointCell(
-                            landed.row.expect("a track cell has a row"),
-                            Column::Copy,
-                        ),
-                        Action::ToggleCopy,
-                    ],
                     Some(landed)
                         if landed.pane == Pane::Tracks
                             && landed.row.is_some()
                             && landed.column.is_some() =>
                     {
-                        vec![Action::PointCell(
+                        vec![Action::ActivateCell(
                             landed.row.expect("checked above"),
                             landed.column.expect("checked above"),
                         )]
@@ -662,7 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn clicking_a_tick_places_the_cursor_and_then_toggles_it() {
+    fn clicking_a_cell_activates_that_exact_cell_on_release() {
         // The press places the row immediately, but the cell only acts on
         // release: until then this may still become a drag.
         let mut pointer = Pointer::default();
@@ -684,12 +673,10 @@ mod tests {
             on(Pane::Tracks, Some(4), Some(Column::Copy)),
             Under::default(),
         );
-        assert_eq!(
-            released,
-            vec![Action::PointCell(4, Column::Copy), Action::ToggleCopy]
-        );
+        assert_eq!(released, vec![Action::ActivateCell(4, Column::Copy)]);
 
-        // Any other editable cell focuses that column without activating it.
+        // Text cells go through the same activation path. The app decides that
+        // Name opens a prompt while Language becomes the inline typing cell.
         let pressed = pointer.actions(
             MouseEventKind::Down(MouseButton::Left),
             on(Pane::Tracks, Some(4), Some(Column::Name)),
@@ -708,7 +695,7 @@ mod tests {
                 on(Pane::Tracks, Some(4), Some(Column::Name)),
                 Under::default(),
             ),
-            vec![Action::PointCell(4, Column::Name)]
+            vec![Action::ActivateCell(4, Column::Name)]
         );
     }
 

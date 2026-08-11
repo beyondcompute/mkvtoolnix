@@ -141,6 +141,10 @@ pub enum Action {
     /// both coordinates at once; treating it as only a row click left the cell
     /// cursor walking whichever column the keyboard had last visited.
     PointCell(usize, crate::layout::Column),
+    /// Act on the exact editable cell the pointer clicked. This is atomic rather
+    /// than `PointCell` followed by `Edit`: if the first action were refused, the
+    /// second could otherwise act on the previously selected cell.
+    ActivateCell(usize, crate::layout::Column),
     /// Turn the wheel over a pane. Not `MoveCursor`, which crosses into the
     /// neighbouring pane at an edge: a wheel that jumped panes would scroll one
     /// list and continue into another, which is not what turning it means.
@@ -266,6 +270,7 @@ impl Action {
             | Self::FocusDestination
             | Self::Point(..)
             | Self::PointCell(..)
+            | Self::ActivateCell(..)
             | Self::Wheel(..)
             | Self::Undo
             | Self::Redo
@@ -346,6 +351,7 @@ impl Action {
             // discovered by pointing.
             Self::Point(..)
             | Self::PointCell(..)
+            | Self::ActivateCell(..)
             | Self::Wheel(..)
             | Self::ScrollPage(..)
             | Self::ScrollTo(..) => Rank::Spellable,
@@ -364,7 +370,7 @@ impl Action {
             // first of them would say "files" over a key that also goes to two
             // other places.
             Self::Focus(_) | Self::FocusDestination => "focus",
-            Self::Point(..) | Self::PointCell(..) => "point",
+            Self::Point(..) | Self::PointCell(..) | Self::ActivateCell(..) => "point",
             Self::Wheel(..) | Self::ScrollPage(..) | Self::ScrollTo(..) => "scroll",
             Self::ToggleCopy => "copy",
             Self::ToggleAllTags => "all tags",
@@ -432,6 +438,7 @@ impl Action {
             | Self::FocusDestination
             | Self::Point(..)
             | Self::PointCell(..)
+            | Self::ActivateCell(..)
             | Self::Wheel(..)
             | Self::ScrollPage(..)
             | Self::ScrollTo(..)
@@ -485,6 +492,7 @@ impl Action {
             | Self::FocusDestination
             | Self::Point(..)
             | Self::PointCell(..)
+            | Self::ActivateCell(..)
             | Self::Wheel(..)
             | Self::ScrollPage(..)
             | Self::ScrollTo(..)
@@ -538,6 +546,7 @@ impl Action {
             Self::EditRow | Self::EditColumn | Self::View => None,
             Self::Point(..)
             | Self::PointCell(..)
+            | Self::ActivateCell(..)
             | Self::ScrollTo(..)
             | Self::ToggleCopy
             | Self::ToggleAllTags
@@ -3218,18 +3227,23 @@ impl App {
     /// chapters only have their copy tick, while stream rows expose the columns
     /// the layout shows for them.
     fn can_point_cell(&self, row: usize, column: crate::layout::Column) -> bool {
-        let editable = match self.rows().get(row).copied() {
+        self.can_activate_cell(row, column)
+            && (self.focus != Focus::Tracks
+                || self.tracks.cursor() != row
+                || self.cell.map(Cell::column) != Some(column))
+    }
+
+    /// Whether this row really owns this editable cell. Unlike `can_point_cell`,
+    /// this remains true when the cell is already selected: a second click is an
+    /// activation, just as a second press of Enter is.
+    fn can_activate_cell(&self, row: usize, column: crate::layout::Column) -> bool {
+        match self.rows().get(row).copied() {
             Some(Row::TagsCaptions) => column == crate::layout::Column::Copy,
             Some(Row::Stream(_) | Row::Tags(_)) => self
                 .track_at_row(row)
                 .is_some_and(|track| column.is_editable_for(track)),
             None => false,
-        };
-
-        editable
-            && (self.focus != Focus::Tracks
-                || self.tracks.cursor() != row
-                || self.cell.map(Cell::column) != Some(column))
+        }
     }
 
     /// Places both coordinates named by a table click. `can_point_cell` has
@@ -3419,6 +3433,7 @@ impl App {
             | Action::FocusDestination
             | Action::Point(..)
             | Action::PointCell(..)
+            | Action::ActivateCell(..)
             | Action::Wheel(..)
             | Action::ScrollPage(..)
             | Action::ScrollTo(..)
@@ -3592,6 +3607,11 @@ impl App {
             },
 
             Action::PointCell(row, column) => match self.can_point_cell(row, column) {
+                true => Effect::Local,
+                false => Effect::Nothing,
+            },
+
+            Action::ActivateCell(row, column) => match self.can_activate_cell(row, column) {
                 true => Effect::Local,
                 false => Effect::Nothing,
             },
@@ -4124,6 +4144,11 @@ impl App {
                     }
 
                     Action::PointCell(row, column) => self.point_cell(row, column),
+
+                    Action::ActivateCell(row, column) => {
+                        self.point_cell(row, column);
+                        return self.act(Action::Edit);
+                    }
 
                     // Only reached when there is nothing to encode with: the
                     // other case is a request, because the box needs the
@@ -9742,6 +9767,55 @@ mod tests {
         app.act(Action::PointCell(1, Copy));
         assert_eq!(app.tracks.cursor(), 1);
         assert_eq!(app.cell().map(Cell::column), Some(Copy));
+    }
+
+    #[test]
+    fn a_pointer_click_uses_enters_action_on_the_exact_cell() {
+        use crate::layout::Column::*;
+
+        let columns = vec![Copy, Language, Default, Forced, Enabled, Name];
+        let mut app = app_with(1, &["subtitles", "subtitles", "chapters"]);
+        app.set_editable_columns(columns);
+
+        assert_eq!(
+            app.act(Action::ActivateCell(1, Copy)),
+            Some(Request::SetCopy {
+                track: "t1".to_owned(),
+                copy: false,
+            })
+        );
+
+        for (column, property, value) in [
+            (Default, "default", true),
+            (Forced, "forced", true),
+            (Enabled, "enabled", false),
+        ] {
+            assert_eq!(
+                app.act(Action::ActivateCell(1, column)),
+                Some(Request::SetTrack {
+                    tracks: vec!["t1".to_owned()],
+                    property: property.to_owned(),
+                    value: serde_json::Value::Bool(value),
+                }),
+                "{column:?} did not toggle the clicked track"
+            );
+        }
+
+        assert_eq!(app.act(Action::ActivateCell(1, Name)), None);
+        let prompt = app.prompt().expect("clicking Name should open its prompt");
+        assert_eq!(prompt.what(), Editing::Name);
+        assert_eq!(prompt.tracks, ["t1".to_owned()]);
+
+        app.cancel_prompt();
+        assert_eq!(app.act(Action::ActivateCell(0, Language)), None);
+        assert!(app.cell_takes_text(), "Language should take inline typing");
+
+        // A chapters row has no Name cell. Refusing that exact click must not
+        // fall through to Edit and reopen Name on the previously selected row.
+        assert_eq!(app.act(Action::ActivateCell(2, Name)), None);
+        assert!(app.prompt().is_none());
+        assert_eq!(app.tracks.cursor(), 0);
+        assert_eq!(app.cell().map(Cell::column), Some(Language));
     }
 
     #[test]

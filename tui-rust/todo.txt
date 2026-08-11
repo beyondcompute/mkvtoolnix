@@ -329,10 +329,11 @@ POINTER
     cursor, moving away or releasing stops it, and the whole gesture remains one
     undo step.
 
-[x] Clicking an editable track-table cell focuses that cell. Selection begins on
-    button-down; focus/toggle happens on button-up only if no drag occurred and
-    the pointer still names the same row and column, so the gesture cannot both
-    reorder and activate a control.
+[x] Clicking an editable track-table cell activates that cell. Selection begins
+    on button-down; the cell does what Enter does on button-up only if no drag
+    occurred and the pointer still names the same row and column, so the gesture
+    cannot both reorder and activate a control. The placement and activation are
+    atomic, so an invalid cell cannot fall through and act on the old one.
 
 [x] A held row has its own band and marks. At an autoscroll edge those marks
     become ↑/↓ while it can move and × when the requested move is refused,
@@ -343,8 +344,8 @@ POINTER
     independent scrolling -- see the cursor/offset item above -- the wheel should
     stop moving the cursor.
 
-[ ] Clicking the tags captions row places the cursor but does not toggle. Space
-    there does, and the row is a cursor stop, so the pointer is the odd one out.
+[x] Clicking the tags captions row's tick toggles it, like Space and every other
+    tick. Clicking its captions still only places the row cursor.
 
 
 [ ] The properties pane could expand when focused. Navigating into it is a
