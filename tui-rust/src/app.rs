@@ -783,6 +783,21 @@ impl Opening {
 
     fn relist(&mut self) {
         self.matches = crate::paths::matching(&self.query, 200, &self.media);
+
+        // A path field is also a directory browser while its last component is
+        // empty. Put the conventional parent row there, but not while a name is
+        // being typed: after `Episode`, Enter must still mean the matching file,
+        // not "go up" because a synthetic row silently became selection zero.
+        if self.query.is_empty() || self.query.ends_with('/') {
+            self.matches.insert(
+                0,
+                crate::paths::Entry {
+                    name: "..".to_owned(),
+                    directory: true,
+                    media: false,
+                },
+            );
+        }
         self.at = 0;
     }
 
@@ -5001,6 +5016,9 @@ impl App {
         };
 
         let trimmed = field.query.trim_end_matches('/');
+        let left = std::path::Path::new(trimmed)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
         let Some(cut) = trimmed.rfind('/') else {
             // No separator left: whatever was typed was one bare component, so
             // there is nothing above it that this field can name.
@@ -5014,6 +5032,15 @@ impl App {
 
         field.query = above;
         field.relist();
+        if let Some(left) = left {
+            if let Some(at) = field
+                .matches
+                .iter()
+                .position(|entry| entry.directory && entry.name == left)
+            {
+                field.at = at;
+            }
+        }
 
         true
     }
@@ -5072,6 +5099,17 @@ impl App {
     /// which it means is decided by what is under the cursor rather than by a
     /// second key.
     fn commit_opening(&mut self) -> Option<Request> {
+        let upwards = {
+            let field = self.mode.opening()?;
+            field
+                .chosen()
+                .is_some_and(|entry| entry.directory && entry.name == "..")
+        };
+        if upwards {
+            self.upwards_in_opening();
+            return None;
+        }
+
         {
             let field = self.mode.opening()?;
 
@@ -5922,7 +5960,48 @@ mod opening {
             "the field did not descend: {}",
             field.query()
         );
-        assert_eq!(field.matches().len(), 1, "it did not list what is inside");
+        assert!(
+            field.matches().iter().any(|entry| entry.name == "ep1.mkv"),
+            "it did not list what is inside"
+        );
+    }
+
+    #[test]
+    fn open_and_append_browsers_have_a_parent_row_that_returns_to_the_directory_left() {
+        let at = scratch("open-parent");
+        let child = at.join("season-1");
+        std::fs::create_dir_all(&child).expect("a directory");
+
+        for action in [Action::Open, Action::Append] {
+            let mut app = App::starting_from(
+                crate::preview::sample_state(),
+                Some(format!("{}/", child.display())),
+            );
+            if action == Action::Append {
+                app.look_at(Focus::Files);
+            }
+            app.act(action);
+            let field = app.opening().expect("the open field");
+            assert_eq!(
+                field.matches().first().map(|entry| entry.shown()),
+                Some("../".to_owned()),
+                "{action:?} did not show a parent row"
+            );
+
+            // Enter on the visible parent row goes up rather than leaving a
+            // literal `/../` in the field, then leaves the directory we came
+            // from selected.
+            assert_eq!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
+            let field = app.opening().expect("still opening");
+            assert_eq!(field.query(), format!("{}/", at.display()));
+            assert_eq!(
+                field.matches()[field.at()].name,
+                "season-1",
+                "the parent list forgot which directory was just left"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&at);
     }
 
     #[test]

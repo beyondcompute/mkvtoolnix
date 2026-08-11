@@ -3195,6 +3195,9 @@ mod tests {
             "something is ticked already"
         );
 
+        // The parent-directory row is first. Move to the first actual file;
+        // space on a directory deliberately does not mark it.
+        application.step_opening(true);
         application.key_in_opening(
             crossterm::event::KeyCode::Char(' '),
             crossterm::event::KeyModifiers::NONE,
@@ -3748,7 +3751,7 @@ mod tests {
             &field,
         ));
 
-        for wanted in ["A.mkv", "B.mka", "C.srt"] {
+        for wanted in ["../", "A.mkv", "B.mka", "C.srt"] {
             // The last one: `A.mkv` is also the file already open, listed in the
             // pane the box is drawn over.
             let y = text
@@ -3763,7 +3766,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{wanted} is on a row the box says is not an entry"));
 
             assert_eq!(
-                field.matches()[entry].shown().trim_end_matches('/'),
+                field.matches()[entry].shown(),
                 wanted,
                 "the click landed on {:?} rather than {wanted}",
                 field.matches()[entry].shown()
@@ -3777,7 +3780,7 @@ mod tests {
         let names: Vec<u16> = (0..area.height)
             .filter(|y| {
                 let line = &text[*y as usize];
-                ["A.mkv", "B.mka", "C.srt", "GROUP.eng.forced.srt"]
+                ["../", "A.mkv", "B.mka", "C.srt", "GROUP.eng.forced.srt"]
                     .iter()
                     .any(|name| line.contains(name))
             })
