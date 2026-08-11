@@ -718,6 +718,14 @@ pub struct Opening {
     marked: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpeningTarget {
+    TypedPath,
+    Parent,
+    Directory,
+    File,
+}
+
 impl Opening {
     pub fn query(&self) -> &str {
         &self.query
@@ -773,6 +781,15 @@ impl Opening {
 
     pub fn is_chosen(&self, at: usize) -> bool {
         self.row_chosen && self.at == at
+    }
+
+    fn target(&self) -> OpeningTarget {
+        match self.chosen() {
+            None => OpeningTarget::TypedPath,
+            Some(entry) if entry.directory && entry.name == ".." => OpeningTarget::Parent,
+            Some(entry) if entry.directory => OpeningTarget::Directory,
+            Some(_) => OpeningTarget::File,
+        }
     }
 
     /// Takes a character, with the one rule every path field has.
@@ -847,6 +864,33 @@ impl Opening {
             false => self.at.saturating_sub(1),
         };
     }
+
+    fn point(&mut self, entry: usize) -> bool {
+        if self.matches.is_empty() {
+            return false;
+        }
+        self.at = entry.min(self.matches.len() - 1);
+        self.row_chosen = true;
+        true
+    }
+
+    /// Selects a directory in a freshly replaced listing.
+    ///
+    /// Parent navigation uses the name of the directory just left. Keeping the
+    /// row arithmetic here lets production navigation and the pure state-machine
+    /// tests share the part that previously differed between Open and Save.
+    fn select_directory(&mut self, name: &str) -> bool {
+        let Some(at) = self
+            .matches
+            .iter()
+            .position(|entry| entry.directory && entry.name == name)
+        else {
+            return false;
+        };
+        self.at = at;
+        self.row_chosen = true;
+        true
+    }
 }
 
 /// The Save surface's path and its filesystem completions.
@@ -861,6 +905,13 @@ pub struct Saving {
     name: String,
     matches: Vec<crate::paths::Entry>,
     at: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SavingTarget {
+    Parent,
+    Entry(usize),
+    Save,
 }
 
 impl Saving {
@@ -900,6 +951,14 @@ impl Saving {
         self.at == at
     }
 
+    fn target(&self) -> SavingTarget {
+        match self.at {
+            0 => SavingTarget::Parent,
+            at if at == self.save_at() => SavingTarget::Save,
+            at => SavingTarget::Entry(at - 1),
+        }
+    }
+
     fn accept(&mut self, character: char) {
         if character != '/' {
             self.name.push(character);
@@ -921,6 +980,24 @@ impl Saving {
         } else {
             self.at.saturating_sub(1)
         };
+    }
+
+    fn point(&mut self, row: usize) {
+        self.at = row.min(self.rows() - 1);
+    }
+
+    /// Save has an explicit parent row before its filesystem entries, hence the
+    /// offset from the matching entry to the selected screen row.
+    fn select_directory(&mut self, name: &str) -> bool {
+        let Some(at) = self
+            .matches
+            .iter()
+            .position(|entry| entry.directory && entry.name == name)
+        else {
+            return false;
+        };
+        self.at = at + 1;
+        true
     }
 }
 
@@ -4952,14 +5029,7 @@ impl App {
         field.directory = above;
         field.relist();
         if let Some(left) = left {
-            if let Some(at) = field
-                .matches
-                .iter()
-                .position(|entry| entry.directory && entry.name == left)
-            {
-                // Row zero is `..`; filesystem entries start immediately after.
-                field.at = at + 1;
-            }
+            field.select_directory(&left);
         }
         true
     }
@@ -4975,7 +5045,7 @@ impl App {
         let Mode::Saving(field) = &mut self.mode else {
             return false;
         };
-        field.at = entry.min(field.rows() - 1);
+        field.point(entry);
         true
     }
 
@@ -4988,19 +5058,17 @@ impl App {
     }
 
     fn activate_saving(&mut self) -> Option<Request> {
-        let at = self.mode.saving()?.at();
-        let save_at = self.mode.saving()?.save_at();
-        match at {
-            chosen if chosen == save_at => self.commit_saving(),
-            0 => {
+        match self.mode.saving()?.target() {
+            SavingTarget::Save => self.commit_saving(),
+            SavingTarget::Parent => {
                 self.upwards_in_saving();
                 None
             }
-            listed => {
+            SavingTarget::Entry(listed) => {
                 let Mode::Saving(field) = &mut self.mode else {
                     return None;
                 };
-                let entry = field.matches.get(listed - 1)?.clone();
+                let entry = field.matches.get(listed)?.clone();
                 if entry.directory {
                     field.directory = crate::paths::taken(&field.directory, &entry);
                     field.relist();
@@ -5198,13 +5266,7 @@ impl App {
         field.query = above;
         field.relist();
         if let Some(left) = left {
-            if let Some(at) = field
-                .matches
-                .iter()
-                .position(|entry| entry.directory && entry.name == left)
-            {
-                field.at = at;
-            }
+            field.select_directory(&left);
         }
 
         true
@@ -5222,14 +5284,7 @@ impl App {
 
         field.query = parent;
         field.relist();
-        if let Some(at) = field
-            .matches
-            .iter()
-            .position(|entry| entry.directory && entry.name == left)
-        {
-            field.at = at;
-            field.row_chosen = true;
-        }
+        field.select_directory(&left);
         true
     }
 
@@ -5249,13 +5304,7 @@ impl App {
             return false;
         };
 
-        if field.matches.is_empty() {
-            return false;
-        }
-
-        field.at = entry.min(field.matches.len() - 1);
-        field.row_chosen = true;
-        true
+        field.point(entry)
     }
 
     pub fn step_opening(&mut self, down: bool) -> bool {
@@ -5272,8 +5321,7 @@ impl App {
         let upwards = self
             .mode
             .opening()
-            .and_then(Opening::chosen)
-            .is_some_and(|entry| entry.directory && entry.name == "..");
+            .is_some_and(|field| field.target() == OpeningTarget::Parent);
         if upwards {
             return self.parent_in_opening();
         }
@@ -5297,24 +5345,16 @@ impl App {
     /// which it means is decided by what is under the cursor rather than by a
     /// second key.
     fn commit_opening(&mut self) -> Option<Request> {
-        let upwards = {
-            let field = self.mode.opening()?;
-            field
-                .chosen()
-                .is_some_and(|entry| entry.directory && entry.name == "..")
-        };
+        let target = self.mode.opening()?.target();
+        let upwards = target == OpeningTarget::Parent;
         if upwards {
             self.parent_in_opening();
             return None;
         }
 
-        {
-            let field = self.mode.opening()?;
-
-            if field.chosen().is_some_and(|entry| entry.directory) {
-                self.take_completion();
-                return None;
-            }
+        if target == OpeningTarget::Directory {
+            self.take_completion();
+            return None;
         }
 
         self.remember_opening();
@@ -5667,6 +5707,161 @@ impl App {
 mod opening {
     use super::*;
     use crossterm::event::{KeyCode, KeyModifiers};
+    use proptest::prelude::*;
+
+    #[derive(Debug, Clone)]
+    enum Nav {
+        Up,
+        Down,
+        Point(usize),
+    }
+
+    fn nav() -> impl Strategy<Value = Nav> {
+        prop_oneof![
+            Just(Nav::Up),
+            Just(Nav::Down),
+            (0usize..40).prop_map(Nav::Point)
+        ]
+    }
+
+    fn entries(count: usize) -> Vec<crate::paths::Entry> {
+        (0..count)
+            .map(|at| crate::paths::Entry {
+                name: format!("entry-{at}"),
+                directory: at % 2 == 0,
+                media: at % 2 == 1,
+            })
+            .collect()
+    }
+
+    fn pure_opening(matches: Vec<crate::paths::Entry>) -> Opening {
+        Opening {
+            query: "/synthetic/".to_owned(),
+            matches,
+            at: 0,
+            row_chosen: false,
+            what: Opens::Beside,
+            media: std::collections::HashSet::new(),
+            marked: Vec::new(),
+        }
+    }
+
+    fn pure_saving(matches: Vec<crate::paths::Entry>) -> Saving {
+        let mut field = Saving {
+            directory: "/synthetic/".to_owned(),
+            name: "job.mtxcfg".to_owned(),
+            matches,
+            at: 0,
+        };
+        field.at = field.save_at();
+        field
+    }
+
+    proptest! {
+        /// Pure cursor arithmetic over synthetic listings. Filesystem discovery
+        /// has separate examples; repeating read_dir for generated sequences
+        /// would make this property slow without testing another transition.
+        #[test]
+        fn dialog_navigation_never_points_outside_what_is_drawn(
+            count in 0usize..24,
+            has_parent in any::<bool>(),
+            actions in proptest::collection::vec(nav(), 0..80),
+        ) {
+            let mut open_entries = entries(count);
+            if has_parent {
+                open_entries.insert(0, crate::paths::Entry {
+                    name: "..".to_owned(),
+                    directory: true,
+                    media: false,
+                });
+            }
+            let mut opening = pure_opening(open_entries);
+            let mut saving = pure_saving(entries(count));
+
+            for action in actions {
+                match action {
+                    Nav::Up => {
+                        opening.step(false);
+                        saving.step(false);
+                    }
+                    Nav::Down => {
+                        opening.step(true);
+                        saving.step(true);
+                    }
+                    Nav::Point(at) => {
+                        opening.point(at);
+                        saving.point(at);
+                    }
+                }
+
+                let chosen_is_visible = opening
+                    .chosen()
+                    .is_none_or(|chosen| opening.matches.get(opening.at) == Some(chosen));
+                prop_assert!(chosen_is_visible);
+                prop_assert!(!opening.row_chosen || opening.at < opening.matches.len());
+                match opening.target() {
+                    OpeningTarget::TypedPath => prop_assert!(opening.chosen().is_none()),
+                    OpeningTarget::Parent => {
+                        let chosen = opening.chosen().expect("a parent target names a row");
+                        prop_assert!(chosen.directory && chosen.name == "..");
+                    }
+                    OpeningTarget::Directory => {
+                        let chosen = opening.chosen().expect("a directory target names a row");
+                        prop_assert!(chosen.directory && chosen.name != "..");
+                    }
+                    OpeningTarget::File => {
+                        prop_assert!(!opening.chosen().expect("a file target names a row").directory);
+                    }
+                }
+
+                prop_assert!(saving.at < saving.rows());
+                prop_assert_eq!(saving.save_at(), saving.matches.len() + 1);
+                match saving.target() {
+                    SavingTarget::Parent => prop_assert_eq!(saving.at, 0),
+                    SavingTarget::Save => prop_assert_eq!(saving.at, saving.save_at()),
+                    SavingTarget::Entry(entry) => {
+                        prop_assert_eq!(saving.at, entry + 1);
+                        prop_assert!(saving.matches.get(entry).is_some());
+                    }
+                }
+            }
+        }
+
+        /// Ascending must select the directory just left in both dialogs. Open
+        /// stores `..` in its listing while Save draws it as a separate row, so
+        /// this property pins the easy-to-miss one-row difference.
+        #[test]
+        fn both_dialogs_select_the_directory_just_left(
+            count in 1usize..24,
+            left in 0usize..24,
+        ) {
+            let directories: Vec<crate::paths::Entry> = (0..count)
+                .map(|at| crate::paths::Entry {
+                    name: format!("dir-{at}"),
+                    directory: true,
+                    media: false,
+                })
+                .collect();
+            let left = left % count;
+            let name = directories[left].name.clone();
+
+            let mut open_entries = vec![crate::paths::Entry {
+                name: "..".to_owned(),
+                directory: true,
+                media: false,
+            }];
+            open_entries.extend(directories.clone());
+
+            let mut opening = pure_opening(open_entries);
+            let mut saving = pure_saving(directories);
+            prop_assert!(opening.select_directory(&name));
+            prop_assert!(saving.select_directory(&name));
+
+            prop_assert_eq!(opening.chosen().map(|entry| entry.name.as_str()), Some(name.as_str()));
+            prop_assert_eq!(saving.at, left + 1, "Save forgot its synthetic parent row");
+            prop_assert_eq!(saving.matches[saving.at - 1].name.as_str(), name.as_str());
+        }
+    }
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("mtx-open-{name}-{}", std::process::id()));
