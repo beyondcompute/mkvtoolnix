@@ -2813,6 +2813,17 @@ impl App {
             }
             focus => focus,
         };
+
+        // The lane is part of focus state, not an independent preference.
+        // `look_at` maintains this when a key changes focus deliberately; this
+        // path maintains it when a wheel or refreshed row forces focus out of
+        // Properties. Leaving Right behind on Tracks made Up enter Files and
+        // the inverse Down follow the stale right lane to Destination.
+        match self.focus {
+            Focus::Tracks => self.column = Side::Left,
+            Focus::Properties => self.column = Side::Right,
+            Focus::Files | Focus::Destination => {}
+        }
     }
 
     /// The rows of the track pane, in the order they are drawn.
@@ -2939,18 +2950,6 @@ impl App {
     /// the point: a hint cannot claim something the key will not do.
     pub fn is_available(&self, action: Action) -> bool {
         self.effect_of(action) != Effect::Nothing
-    }
-
-    /// Reordering only means something for tracks that have a position in the
-    /// track order. Chapters, tags and attachments do not.
-    ///
-    /// This is the one place a track *type* is interpreted on this side, and it
-    /// is a presentation decision -- whether to offer the key -- not a merge
-    /// rule. The core is still the authority: it declines the move regardless of
-    /// what the hint bar showed.
-    fn track_has_a_position(&self) -> bool {
-        self.current_track()
-            .is_some_and(crate::model::Track::has_a_place_in_the_order)
     }
 
     /// Whether a pane has anything to show. The properties pane describes the
@@ -4074,24 +4073,13 @@ impl App {
             }
 
             Action::Reorder(direction) => match self.focus {
-                Focus::Tracks => {
-                    if !self.track_has_a_position() {
-                        return Effect::Nothing;
-                    }
-
-                    let room = match direction {
-                        Direction::Up => self.tracks.cursor() > 0,
-                        Direction::Down => self.tracks.cursor() + 1 < self.rows().len(),
-                    };
-
-                    match (room, self.current_track()) {
-                        (true, Some(track)) => Effect::Ask(Request::MoveTracks {
-                            tracks: vec![track.id.clone()],
-                            up: direction == Direction::Up,
-                        }),
-                        _ => Effect::Nothing,
-                    }
-                }
+                Focus::Tracks => match self.track_step(direction) {
+                    Some(track) => Effect::Ask(Request::MoveTracks {
+                        tracks: vec![track],
+                        up: direction == Direction::Up,
+                    }),
+                    None => Effect::Nothing,
+                },
 
                 Focus::Files => match self.file_step(direction) {
                     Some(file) => Effect::Ask(Request::MoveFiles {
@@ -5409,6 +5397,30 @@ impl App {
             Opens::Beside => Request::AddFiles { paths },
             Opens::After(target) => Request::AppendFiles { paths, target },
         })
+    }
+
+    /// The track to move, when another ordered track exists in that direction.
+    ///
+    /// The rendered table contains chapters, attachments, tags and (in the
+    /// stacked treatment) a synthetic tags caption. None has a position in the
+    /// track order. Counting table rows therefore made the last stream claim it
+    /// could move down into the tags section, and the core quite correctly did
+    /// nothing. Availability, the key and drag feedback all use this one answer.
+    fn track_step(&self, direction: Direction) -> Option<String> {
+        let track = self.current_track()?;
+        let ordered: Vec<&crate::model::Track> = self
+            .state
+            .tracks
+            .iter()
+            .filter(|track| track.has_a_place_in_the_order())
+            .collect();
+        let at = ordered.iter().position(|other| other.id == track.id)?;
+
+        match direction {
+            Direction::Up if at > 0 => Some(track.id.clone()),
+            Direction::Down if at + 1 < ordered.len() => Some(track.id.clone()),
+            Direction::Up | Direction::Down => None,
+        }
     }
 
     /// The file to move, when a step in that direction would only reorder it.
@@ -10247,22 +10259,57 @@ mod tests {
 
     #[test]
     fn reordering_is_offered_only_for_tracks_that_have_a_position() {
-        // Chapters have no place in the track order, so offering the key would
-        // be offering something that does nothing.
-        let mut app = app_with(0, &["video", "chapters"]);
+        // Chapters have no place in the track order. They are neither movable
+        // nor room for a stream to move into: the legal neighbours are counted
+        // in the core's track order, not in rows the table happens to draw.
+        let mut app = app_with(0, &["video", "audio", "chapters"]);
 
         app.tracks.place(0, app.rows().len());
+        assert!(!app.is_available(Action::Reorder(Direction::Up)));
         assert!(
             app.is_available(Action::Reorder(Direction::Down)),
-            "a video track can be reordered"
+            "the audio track is below the video in the track order"
         );
 
         app.tracks.place(1, app.rows().len());
+        assert!(app.is_available(Action::Reorder(Direction::Up)));
+        assert!(
+            !app.is_available(Action::Reorder(Direction::Down)),
+            "chapters below the last stream are not room to reorder into"
+        );
+
+        app.tracks.place(2, app.rows().len());
         assert!(
             !app.is_available(Action::Reorder(Direction::Up)),
             "a chapters track cannot"
         );
         assert!(!app.is_available(Action::Reorder(Direction::Down)));
+    }
+
+    #[test]
+    fn a_tags_section_is_a_hard_edge_of_the_track_order() {
+        use crate::layout::TagsTreatment::{Rows, Stacked, Sub};
+
+        for treatment in [Rows, Sub, Stacked] {
+            let mut app = app_with(0, &["video", "audio", "tags"]);
+            app.tags = treatment;
+            let audio = app
+                .rows()
+                .iter()
+                .position(|row| {
+                    row.track()
+                        .and_then(|at| app.state.track(at))
+                        .is_some_and(|track| track.id == "t1")
+                })
+                .expect("the audio row");
+            app.tracks.place(audio, app.rows().len());
+
+            assert!(
+                !app.is_available(Action::Reorder(Direction::Down)),
+                "{treatment:?} offered a move from the last stream into tags"
+            );
+            assert_eq!(app.act(Action::Reorder(Direction::Down)), None);
+        }
     }
 
     #[test]

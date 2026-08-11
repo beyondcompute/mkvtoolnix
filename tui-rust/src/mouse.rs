@@ -238,20 +238,14 @@ impl Pointer {
         self.held.is_some()
     }
 
-    /// Which pane is holding a row, when one is.
+    /// The pane holding a row and the edge it is asking to move through.
     ///
-    /// What a renderer must ask, and the reason it is not `is_dragging`. Both
-    /// lists mark their held row, so a bool answers "is anything being dragged"
-    /// where the only useful question is "is it mine" -- and each pane then had
-    /// to re-add the qualifier by hand. The files pane did; the track table did
-    /// not, so dragging a *file* banded the track under the tracks cursor and
-    /// put the held arrows on it, in a pane that was not focused and had nothing
-    /// in the hand.
-    ///
-    /// The pane is right here in `held` and was being thrown away. Handing it
-    /// over instead means a renderer cannot ask the useless question.
-    pub fn dragging_in(&self) -> Option<Pane> {
-        self.held
+    /// Mouse handling can report the request, but cannot say whether it is
+    /// legal: that answer belongs to `App`. Keeping the two parts separate lets
+    /// the live loop turn them into honest render feedback without teaching
+    /// pointer geometry about track or file ordering.
+    pub fn drag_request(&self) -> Option<(Pane, Option<Direction>)> {
+        self.held.map(|pane| (pane, self.edge))
     }
 
     /// Remembers where the latest drag motion left the pointer.
@@ -592,6 +586,27 @@ mod tests {
             // Trailing space beyond the last column is no column either.
             expected.resize(seen.len(), None);
             prop_assert_eq!(seen, expected);
+        }
+
+        /// Edge feedback must never promise scrolling where the viewport has
+        /// nothing hidden. This is the geometry half of drag feedback; whether
+        /// the held row may legally reorder is the application's separate half.
+        #[test]
+        fn a_drag_edge_exists_exactly_where_content_continues(
+            pane in prop_oneof![Just(Pane::Tracks), Just(Pane::Files)],
+            offset in 0usize..80,
+            shown in 0usize..40,
+            len in 0usize..120,
+        ) {
+            let up = drag_edge(pane, Some(Direction::Up), offset, shown, len);
+            let down = drag_edge(pane, Some(Direction::Down), offset, shown, len);
+
+            prop_assert_eq!(up, (shown > 0 && offset > 0).then_some((pane, Direction::Up)));
+            prop_assert_eq!(
+                down,
+                (shown > 0 && offset + shown < len).then_some((pane, Direction::Down))
+            );
+            prop_assert_eq!(drag_edge(pane, None, offset, shown, len), None);
         }
     }
 
@@ -1055,12 +1070,17 @@ mod tests {
         let bottom = drag_edge(Pane::Tracks, Some(Direction::Down), 0, 5, 12);
         assert_eq!(bottom, Some((Pane::Tracks, Direction::Down)));
         pointer.dragged_to(bottom);
+        assert_eq!(
+            pointer.drag_request(),
+            Some((Pane::Tracks, Some(Direction::Down)))
+        );
         assert_eq!(pointer.autoscroll(), Some(Action::Reorder(Direction::Down)));
         assert_eq!(pointer.autoscroll(), Some(Action::Reorder(Direction::Down)));
 
         // Moving off the edge stops the clock, and an edge with no hidden rows
         // beyond it never starts one.
         pointer.dragged_to(drag_edge(Pane::Tracks, None, 0, 5, 12));
+        assert_eq!(pointer.drag_request(), Some((Pane::Tracks, None)));
         assert_eq!(pointer.autoscroll(), None);
         assert_eq!(
             drag_edge(Pane::Tracks, Some(Direction::Down), 0, 5, 5),
@@ -1074,12 +1094,14 @@ mod tests {
         // A held track cannot start autoscrolling the files pane it wandered
         // into, and release forgets the edge entirely.
         pointer.dragged_to(Some((Pane::Files, Direction::Down)));
+        assert_eq!(pointer.drag_request(), Some((Pane::Tracks, None)));
         assert_eq!(pointer.autoscroll(), None);
         pointer.actions(
             MouseEventKind::Up(MouseButton::Left),
             None,
             Under::default(),
         );
+        assert_eq!(pointer.drag_request(), None);
         assert_eq!(pointer.autoscroll(), None);
     }
 

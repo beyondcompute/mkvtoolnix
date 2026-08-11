@@ -140,7 +140,7 @@ pub fn render_dragged(
         row_cursor,
         0,
         Focus::Tracks,
-        Some(crate::app::Pane::Tracks),
+        Some(ui::DragFeedback::Held(crate::app::Pane::Tracks)),
     )
 }
 
@@ -155,6 +155,24 @@ pub fn render_file_dragged(
     width: u16,
     height: u16,
     file_cursor: usize,
+) -> ratatui::buffer::Buffer {
+    render_file_drag_feedback(
+        state,
+        layout,
+        width,
+        height,
+        file_cursor,
+        ui::DragFeedback::Held(crate::app::Pane::Files),
+    )
+}
+
+fn render_file_drag_feedback(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    file_cursor: usize,
+    dragging: ui::DragFeedback,
 ) -> ratatui::buffer::Buffer {
     let layout = &layout.fitted(state);
     let mut terminal =
@@ -179,7 +197,7 @@ pub fn render_file_dragged(
         encoding: crate::app::Encoding::Idle,
         mux_pace: None,
         cell_takes_text: false,
-        dragging: Some(crate::app::Pane::Files),
+        dragging: Some(dragging),
         elapsed_ms: 0,
         cell: None,
         selected: Vec::new(),
@@ -221,7 +239,7 @@ fn render_view(
     row_cursor: usize,
     track_offset: usize,
     focus: Focus,
-    dragging: Option<crate::app::Pane>,
+    dragging: Option<ui::DragFeedback>,
 ) -> ratatui::buffer::Buffer {
     render_view_cell(
         state,
@@ -352,7 +370,7 @@ fn render_view_cell(
     row_cursor: usize,
     track_offset: usize,
     focus: Focus,
-    dragging: Option<crate::app::Pane>,
+    dragging: Option<ui::DragFeedback>,
     cell: Option<crate::layout::Column>,
 ) -> ratatui::buffer::Buffer {
     render_view_measuring(
@@ -379,7 +397,7 @@ fn render_view_measuring(
     row_cursor: usize,
     track_offset: usize,
     focus: Focus,
-    dragging: Option<crate::app::Pane>,
+    dragging: Option<ui::DragFeedback>,
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
 ) -> ratatui::buffer::Buffer {
@@ -573,7 +591,7 @@ fn render_view_full(
     row_cursor: usize,
     track_offset: usize,
     focus: Focus,
-    dragging: Option<crate::app::Pane>,
+    dragging: Option<ui::DragFeedback>,
     cell: Option<crate::layout::Column>,
     measuring: Vec<String>,
     mode: &crate::app::Mode,
@@ -1539,7 +1557,7 @@ mod tests {
             4,
             0,
             Focus::Tracks,
-            Some(crate::app::Pane::Tracks),
+            Some(ui::DragFeedback::Held(crate::app::Pane::Tracks)),
         );
         let text = characters(&dragged);
         let row = text
@@ -2247,6 +2265,78 @@ mod tests {
             !still.iter().any(|line| line.contains('↕')),
             "no drag, no marks"
         );
+    }
+
+    #[test]
+    fn edge_drag_feedback_uses_the_same_marks_in_both_lists() {
+        // The row already has a held band. Only its existing mark changes, so
+        // entering the edge zone does not introduce another control treatment.
+        let state = sample_state();
+        let layout = Layout::default();
+        let text_of = |buffer: ratatui::buffer::Buffer| -> String {
+            (0..buffer.area.height)
+                .map(|y| {
+                    (0..buffer.area.width)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        for (direction, mark) in [
+            (crate::app::Direction::Up, '↑'),
+            (crate::app::Direction::Down, '↓'),
+        ] {
+            let tracks = text_of(render_view(
+                &state,
+                &layout,
+                100,
+                24,
+                2,
+                0,
+                Focus::Tracks,
+                Some(ui::DragFeedback::Scrolling(
+                    crate::app::Pane::Tracks,
+                    direction,
+                )),
+            ));
+            assert_eq!(tracks.matches(mark).count(), 2, "track edge feedback");
+
+            let files = text_of(render_file_drag_feedback(
+                &state,
+                &layout,
+                100,
+                24,
+                0,
+                ui::DragFeedback::Scrolling(crate::app::Pane::Files, direction),
+            ));
+            assert_eq!(files.matches(mark).count(), 1, "file edge feedback");
+        }
+
+        let tracks = text_of(render_view(
+            &state,
+            &layout,
+            100,
+            24,
+            2,
+            0,
+            Focus::Tracks,
+            Some(ui::DragFeedback::Blocked(
+                crate::app::Pane::Tracks,
+                crate::app::Direction::Down,
+            )),
+        ));
+        let files = text_of(render_file_drag_feedback(
+            &state,
+            &layout,
+            100,
+            24,
+            0,
+            ui::DragFeedback::Blocked(crate::app::Pane::Files, crate::app::Direction::Down),
+        ));
+        assert_eq!(tracks.matches('×').count(), 2, "blocked track drag");
+        assert_eq!(files.matches('×').count(), 1, "blocked file drag");
     }
 
     /// The golden frames record symbols and discard styling, so this is the only

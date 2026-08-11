@@ -1189,6 +1189,14 @@ fn interactive(
         // not.
         let hints = bar_hints(&application, &keymap);
 
+        let dragging = pointer.drag_request().map(|(pane, edge)| match edge {
+            None => ui::DragFeedback::Held(pane),
+            Some(direction) if application.is_available(app::Action::Reorder(direction)) => {
+                ui::DragFeedback::Scrolling(pane, direction)
+            }
+            Some(direction) => ui::DragFeedback::Blocked(pane, direction),
+        });
+
         let view = ui::View {
             state: &application.state,
             schema: application.schema(),
@@ -1207,7 +1215,7 @@ fn interactive(
             encoding: application.encoding,
             mux_pace: application.mux_pace,
             cell_takes_text: application.cell_takes_text(),
-            dragging: pointer.dragging_in(),
+            dragging,
             elapsed_ms: started_at.elapsed().as_millis(),
             cell: application.cell().map(|cell| cell.column()),
             selected: application.selected(),

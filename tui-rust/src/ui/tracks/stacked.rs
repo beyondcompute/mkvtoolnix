@@ -150,7 +150,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
                     &shown,
                     view,
                     cursor,
-                    view.dragging == Some(crate::app::Pane::Tracks),
+                    view.dragging
+                        .filter(|drag| drag.pane() == crate::app::Pane::Tracks),
                 )
             }
             crate::app::Row::Tags(at) => {
@@ -251,6 +252,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
         offset,
         height,
         listed.len(),
+        view.dragging
+            .filter(|drag| drag.pane() == crate::app::Pane::Tracks),
     );
 
     // Last, over the rows: it is a list of what the next keystroke chooses

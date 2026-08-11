@@ -29,8 +29,6 @@ const MARK_WIDTH: usize = 2;
 /// the pane's own gutter, which is blank every other moment. Without it a drag here
 /// had no sign at all -- the row moves under the pointer, which is feedback of a
 /// sort, and a refused move looks identical to no movement.
-const HELD: &str = "↕";
-
 /// Marks the file the row under the tracks cursor came from.
 ///
 /// In the column of air at the left edge, which is the one position on the row
@@ -163,10 +161,13 @@ pub fn render(
 
         // Held only where the cursor is: a dragged row keeps the cursor, so there
         // is no second position to carry and no way for the two to disagree.
-        let held = view.dragging == Some(crate::app::Pane::Files) && index == view.file_cursor;
+        let drag = view
+            .dragging
+            .filter(|drag| drag.pane() == crate::app::Pane::Files);
+        let held = drag.filter(|_| index == view.file_cursor);
 
         let cursor_state = CursorState::for_row(index == view.file_cursor && focused, focused);
-        let mut row = match held {
+        let mut row = match held.is_some() {
             // In the hand: a band of its own across the whole row, because a
             // dragged row is also the cursor row -- the cursor goes with what it
             // carries -- so the cursor's own band says nothing about the drag. It
@@ -175,7 +176,7 @@ pub fn render(
             true => view.theme.held_row(),
             false => view.theme.row(cursor_state),
         };
-        if file.appended && !held {
+        if file.appended && held.is_none() {
             row = row.add_modifier(Modifier::DIM);
         }
 
@@ -211,9 +212,9 @@ pub fn render(
             // pane, and it comes back the moment the button does.
             Span::styled(
                 match (held, from_here) {
-                    (true, _) => format!("{HELD} "),
-                    (false, true) => format!("{SOURCE} "),
-                    (false, false) => " ".repeat(GUTTER),
+                    (Some(drag), _) => format!("{} ", drag.mark()),
+                    (None, true) => format!("{SOURCE} "),
+                    (None, false) => " ".repeat(GUTTER),
                 },
                 marked,
             ),
@@ -296,7 +297,17 @@ pub fn render(
     );
     // No captions rule of its own -- the captions live in the border -- so an
     // up-mark has nowhere to go but the border it shares with them.
-    super::overflow_marks(frame, view.layout, area, None, offset, rows, total);
+    super::overflow_marks(
+        frame,
+        view.layout,
+        area,
+        None,
+        offset,
+        rows,
+        total,
+        view.dragging
+            .filter(|drag| drag.pane() == crate::app::Pane::Files),
+    );
     // No keys in this border. `o open  a append` lived here for a while -- free
     // furniture, and two columns back for the bar -- and were taken out again: the
     // eye does not go to a border for keys, and one list in one place is what the

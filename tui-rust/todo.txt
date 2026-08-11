@@ -334,9 +334,9 @@ POINTER
     the pointer still names the same row and column, so the gesture cannot both
     reorder and activate a control.
 
-[ ] Nothing shows that a drag is in progress. The row moves under the pointer,
-    which is feedback of a sort, but a refused move looks identical to no
-    movement at all.
+[x] A held row has its own band and marks. At an autoscroll edge those marks
+    become ↑/↓ while it can move and × when the requested move is refused,
+    so a stopped gesture no longer looks like one the terminal has forgotten.
 
 [ ] The wheel moves a cursor rather than a viewport, because in the lists those
     are the same thing: the offset follows the cursor. If the panes ever gain

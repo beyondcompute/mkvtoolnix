@@ -29,6 +29,37 @@ pub mod save;
 pub mod status;
 pub mod tracks;
 
+/// What the pointer-held row should say about the gesture in progress.
+///
+/// Kept as render input rather than inferred here: whether a requested reorder
+/// is legal belongs to the application, while the edge under the pointer
+/// belongs to mouse handling. The renderer should know neither rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragFeedback {
+    Held(crate::app::Pane),
+    Scrolling(crate::app::Pane, crate::app::Direction),
+    Blocked(crate::app::Pane, crate::app::Direction),
+}
+
+impl DragFeedback {
+    pub fn pane(self) -> crate::app::Pane {
+        match self {
+            Self::Held(pane) | Self::Scrolling(pane, _) | Self::Blocked(pane, _) => pane,
+        }
+    }
+
+    /// A stable mark for a held row, and directional feedback only while the
+    /// pointer is asking the idle clock to move it past an edge.
+    pub fn mark(self) -> char {
+        match self {
+            Self::Held(_) => '↕',
+            Self::Scrolling(_, crate::app::Direction::Up) => '↑',
+            Self::Scrolling(_, crate::app::Direction::Down) => '↓',
+            Self::Blocked(_, _) => '×',
+        }
+    }
+}
+
 /// One entry in the hint bar.
 ///
 /// A struct rather than a tuple because it grew a fourth field, and
@@ -98,14 +129,10 @@ pub struct View<'a> {
     /// Whether the cell under the cursor would take a letter as text. From the
     /// application: the renderer says what is true, it does not work out what is.
     pub cell_takes_text: bool,
-    /// Which pane is holding a row by the pointer, when one is. The row it marks
-    /// is that pane's cursor row: a dragged row keeps the cursor, so there is no
-    /// second position to carry and no way for the two to disagree.
-    ///
-    /// The pane and not a bool. Both lists can be dragged, so "something is being
-    /// dragged" is never the question a renderer wants -- see
-    /// `Pointer::dragging_in`.
-    pub dragging: Option<crate::app::Pane>,
+    /// The pointer-held row and what its current edge gesture is doing. The row
+    /// it marks is that pane's cursor row: a dragged row keeps the cursor, so
+    /// there is no second position to carry and no way for the two to disagree.
+    pub dragging: Option<DragFeedback>,
     /// Milliseconds since the application started, for anything that animates.
     /// Passed in rather than read here, so a frame stays a pure function of its
     /// inputs and a snapshot test still means something.
@@ -962,6 +989,7 @@ pub fn overflow_marks(
     offset: usize,
     rows: usize,
     total: usize,
+    dragging: Option<DragFeedback>,
 ) {
     // Arrowheads rather than dots: a dotted run says "something continues" and
     // leaves you to work out which way from where it sits. These say it. Four is
@@ -969,6 +997,9 @@ pub fn overflow_marks(
     // happened to land in the border.
     const UP: &str = "⌃⌃⌃⌃";
     const DOWN: &str = "⌄⌄⌄⌄";
+    const MOVING_UP: &str = "↑↑↑↑";
+    const MOVING_DOWN: &str = "↓↓↓↓";
+    const BLOCKED: &str = "××××";
 
     let width = UP.chars().count() as u16;
     if layout.borders == BorderStyle::None || rows == 0 || total <= rows || area.width < width + 4 {
@@ -977,12 +1008,27 @@ pub fn overflow_marks(
 
     let x = area.x + (area.width - width) / 2;
 
+    let mark = |direction, ordinary| match dragging {
+        Some(DragFeedback::Scrolling(_, active)) if active == direction => match direction {
+            crate::app::Direction::Up => MOVING_UP,
+            crate::app::Direction::Down => MOVING_DOWN,
+        },
+        Some(DragFeedback::Blocked(_, active)) if active == direction => BLOCKED,
+        _ => ordinary,
+    };
+
     let mut edges: Vec<(u16, &str)> = Vec::new();
     if offset > 0 {
-        edges.push((rule_row.unwrap_or(area.y), UP));
+        edges.push((
+            rule_row.unwrap_or(area.y),
+            mark(crate::app::Direction::Up, UP),
+        ));
     }
     if offset + rows < total {
-        edges.push((area.y + area.height - 1, DOWN));
+        edges.push((
+            area.y + area.height - 1,
+            mark(crate::app::Direction::Down, DOWN),
+        ));
     }
 
     for (y, mark) in edges {
@@ -1008,8 +1054,40 @@ pub fn inner(layout: &Layout, area: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
 
     use super::*;
+
+    #[test]
+    fn autoscroll_strengthens_the_existing_edge_mark() {
+        let at_bottom = |dragging| {
+            let mut terminal = Terminal::new(TestBackend::new(20, 5)).unwrap();
+            terminal
+                .draw(|frame| {
+                    let area = frame.area();
+                    frame.render_widget(Block::bordered(), area);
+                    overflow_marks(frame, &Layout::default(), area, None, 0, 3, 8, dragging);
+                })
+                .unwrap();
+
+            (0..20)
+                .map(|x| terminal.backend().buffer()[(x, 4)].symbol())
+                .collect::<String>()
+        };
+
+        assert!(at_bottom(None).contains("⌄⌄⌄⌄"));
+        assert!(at_bottom(Some(DragFeedback::Scrolling(
+            crate::app::Pane::Tracks,
+            crate::app::Direction::Down,
+        )))
+        .contains("↓↓↓↓"));
+        assert!(at_bottom(Some(DragFeedback::Blocked(
+            crate::app::Pane::Tracks,
+            crate::app::Direction::Down,
+        )))
+        .contains("××××"));
+    }
 
     /// Dragging the thumb to a row and reading the thumb back gives that row.
     ///

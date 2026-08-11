@@ -16,9 +16,6 @@ use super::{colour_for_kind, display_width, fit, inner, titled_block, Focus, Vie
 /// What a held row shows in place of its grip, and again at its right edge.
 /// Two of them, at the two ends, because the row is wide and a single mark at
 /// the left is easy to lose while looking at the name on the right.
-const HELD: &str = "↕";
-const HELD_END: char = '↕';
-
 /// The captions of the track table, joined and ready to draw.
 ///
 /// Extracted so the stacked treatment draws exactly the same header as the
@@ -37,7 +34,7 @@ pub(super) fn row_for<'a>(
     // Whether *this* table is the one holding a row. Not "is anything being
     // dragged": the caller answers that against its own pane, because a drag in
     // the files pane used to band a track here too.
-    dragging: bool,
+    dragging: Option<super::DragFeedback>,
 ) -> Line<'a> {
     let selected = view.selected.contains(&track.id);
     let reorderable = track.has_a_place_in_the_order();
@@ -204,15 +201,16 @@ pub(super) fn row_for<'a>(
     // cell's final column, overwriting a character rather than claiming one,
     // because a column reserved for a state that exists only while a button
     // is held would be blank every other moment.
-    if cursor && dragging {
+    if let Some(dragging) = dragging.filter(|_| cursor) {
+        let mark = dragging.mark();
         if let Some(position) = shown.iter().position(|(column, _)| *column == Column::Grip) {
-            cells[position] = fit(HELD, shown[position].1 as usize);
+            cells[position] = fit(&mark.to_string(), shown[position].1 as usize);
         }
 
         if let Some(last) = cells.last_mut() {
             let mut characters: Vec<char> = last.chars().collect();
             if let Some(end) = characters.last_mut() {
-                *end = HELD_END;
+                *end = mark;
                 *last = characters.into_iter().collect();
             }
         }
@@ -228,7 +226,7 @@ pub(super) fn row_for<'a>(
     // row -- the cursor goes with what it carries -- so the cursor's band
     // cannot be what says it is being dragged, and what said it before was
     // two glyphs at the ends of a row that looked like every other one.
-    let held = cursor && dragging;
+    let held = cursor && dragging.is_some();
     let mut row = match held {
         true => view.theme.held_row(),
         false => view.theme.row(cursor_state),
@@ -930,7 +928,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
                 &shown,
                 view,
                 cursor,
-                view.dragging == Some(crate::app::Pane::Tracks),
+                view.dragging
+                    .filter(|drag| drag.pane() == crate::app::Pane::Tracks),
             )),
         }
     }
@@ -961,7 +960,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
         crate::layout::HeaderStyle::Rule => Some(area.y + view.layout.tracks_header.height()),
         _ => None,
     };
-    super::overflow_marks(frame, view.layout, area, rule_row, offset, rows, total);
+    super::overflow_marks(
+        frame,
+        view.layout,
+        area,
+        rule_row,
+        offset,
+        rows,
+        total,
+        view.dragging
+            .filter(|drag| drag.pane() == crate::app::Pane::Tracks),
+    );
 
     // The selector belongs to the language cell in every tags arrangement.
     // Keeping this only in the stacked renderer made --tags=rows and --tags=sub

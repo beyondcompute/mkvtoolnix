@@ -221,6 +221,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
         offset,
         rows,
         pane.lines.len(),
+        None,
     );
     tee_headings(frame, view, area, &pane.headings, offset, rows);
 

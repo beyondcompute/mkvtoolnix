@@ -108,7 +108,7 @@ a slab. A terminal-defined or remappable colour cannot silently skip the test.
 | grey cell | you can act on it -- the lane says which cells take a keystroke |
 | `²` after the type glyph | the row came from the second file, `³` the third, `⁺` the tenth or later |
 | `+` before a file name | joined onto the file above rather than muxed beside it; `ctrl+a` turns it either way |
-| `↕` before a file name | the pointer is holding this row |
+| `↕` on a row | the pointer is holding it; `↑` / `↓` means it is autoscrolling, `×` means it cannot move farther |
 | `▸` before a file name | the row under the cursor came from this file; shown only when there is more than one |
 | `⣾` after a file name | this file is being read, to size its tracks |
 | `≠` beside a file name | the file on disk is no longer the one that was identified |
@@ -220,7 +220,11 @@ drag that wanders off the bar goes on scrolling until the button comes up.
 
 A held row autoscrolls in a forgiving edge zone: the pane border and its nearest
 two rows. A terminal reports mouse positions in whole cells, and making the
-gesture depend on one exact row left only a very narrow band that worked.
+gesture depend on one exact row left only a very narrow band that worked. Its
+held mark becomes `↑` or `↓` while the edge is moving it and `×` if that
+direction is refused. The overflow run at that edge strengthens to `↑↑↑↑` /
+`↓↓↓↓`, or `××××` when blocked, so the feedback sits beside the
+pointer rather than relying on the grip at the other end of a wide row.
 
 **A track-table cell takes focus on mouse-up.** The button-down selects its row;
 if a drag event follows, the gesture reorders and release does nothing else. If
