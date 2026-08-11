@@ -135,6 +135,10 @@ pub enum Action {
     /// its border, its header, the blank under a short list -- which still says
     /// "work here" and should not move a cursor that is already somewhere.
     Point(Pane, Option<usize>),
+    /// Put the track cursor on a particular editable cell. A pointer click names
+    /// both coordinates at once; treating it as only a row click left the cell
+    /// cursor walking whichever column the keyboard had last visited.
+    PointCell(usize, crate::layout::Column),
     /// Turn the wheel over a pane. Not `MoveCursor`, which crosses into the
     /// neighbouring pane at an edge: a wheel that jumped panes would scroll one
     /// list and continue into another, which is not what turning it means.
@@ -258,6 +262,7 @@ impl Action {
             | Self::CrossPane(_)
             | Self::Focus(_)
             | Self::Point(..)
+            | Self::PointCell(..)
             | Self::Wheel(..)
             | Self::Undo
             | Self::Redo
@@ -335,9 +340,11 @@ impl Action {
 
             // Never on the bar: there is no key to name. A pointer gesture is
             // discovered by pointing.
-            Self::Point(..) | Self::Wheel(..) | Self::ScrollPage(..) | Self::ScrollTo(..) => {
-                Rank::Spellable
-            }
+            Self::Point(..)
+            | Self::PointCell(..)
+            | Self::Wheel(..)
+            | Self::ScrollPage(..)
+            | Self::ScrollTo(..) => Rank::Spellable,
         }
     }
 
@@ -353,7 +360,7 @@ impl Action {
             // first of them would say "files" over a key that also goes to two
             // other places.
             Self::Focus(_) => "pane",
-            Self::Point(..) => "point",
+            Self::Point(..) | Self::PointCell(..) => "point",
             Self::Wheel(..) | Self::ScrollPage(..) | Self::ScrollTo(..) => "scroll",
             Self::ToggleCopy => "copy",
             Self::ToggleAllTags => "all tags",
@@ -419,6 +426,7 @@ impl Action {
             | Self::CrossPane(_)
             | Self::Focus(_)
             | Self::Point(..)
+            | Self::PointCell(..)
             | Self::Wheel(..)
             | Self::ScrollPage(..)
             | Self::ScrollTo(..)
@@ -470,6 +478,7 @@ impl Action {
             | Self::CrossPane(_)
             | Self::Focus(_)
             | Self::Point(..)
+            | Self::PointCell(..)
             | Self::Wheel(..)
             | Self::ScrollPage(..)
             | Self::ScrollTo(..)
@@ -521,6 +530,7 @@ impl Action {
             Self::Open | Self::Save | Self::Append | Self::CloseFile | Self::ToggleAppended => None,
             Self::EditRow | Self::EditColumn | Self::View => None,
             Self::Point(..)
+            | Self::PointCell(..)
             | Self::ScrollTo(..)
             | Self::ToggleCopy
             | Self::ToggleAllTags
@@ -2968,6 +2978,37 @@ impl App {
         })
     }
 
+    /// Whether a table click can place the cursor in this exact cell and would
+    /// visibly change where it is. The row decides editability: tags and
+    /// chapters only have their copy tick, while stream rows expose the columns
+    /// the layout shows for them.
+    fn can_point_cell(&self, row: usize, column: crate::layout::Column) -> bool {
+        let editable = match self.rows().get(row).copied() {
+            Some(Row::TagsCaptions) => column == crate::layout::Column::Copy,
+            Some(Row::Stream(_) | Row::Tags(_)) => self
+                .track_at_row(row)
+                .is_some_and(|track| column.is_editable_for(track)),
+            None => false,
+        };
+
+        editable
+            && (self.focus != Focus::Tracks
+                || self.tracks.cursor() != row
+                || self.cell.map(Cell::column) != Some(column))
+    }
+
+    /// Places both coordinates named by a table click. `can_point_cell` has
+    /// already checked the row/column pairing; keeping the preferred column in
+    /// step also makes vertical keyboard navigation return to this cell when a
+    /// row temporarily does not carry it.
+    fn point_cell(&mut self, row: usize, column: crate::layout::Column) {
+        if let Some(movement) = self.pointing(Pane::Tracks, Some(row)) {
+            self.apply(movement);
+        }
+        self.cell = Some(Cell(column));
+        self.preferred = Some(column);
+    }
+
     /// What a notch of the wheel over `pane` resolves to.
     ///
     /// It does not change focus. Turning the wheel over a pane is a statement
@@ -3119,6 +3160,7 @@ impl App {
             | Action::CrossPane(_)
             | Action::Focus(_)
             | Action::Point(..)
+            | Action::PointCell(..)
             | Action::Wheel(..)
             | Action::ScrollPage(..)
             | Action::ScrollTo(..)
@@ -3282,6 +3324,11 @@ impl App {
             Action::Point(pane, row) => match self.pointing(pane, row) {
                 Some(_) => Effect::Local,
                 None => Effect::Nothing,
+            },
+
+            Action::PointCell(row, column) => match self.can_point_cell(row, column) {
+                true => Effect::Local,
+                false => Effect::Nothing,
             },
 
             Action::Wheel(pane, direction) => match self.wheeling(pane, direction) {
@@ -3807,6 +3854,8 @@ impl App {
                             self.apply(movement);
                         }
                     }
+
+                    Action::PointCell(row, column) => self.point_cell(row, column),
 
                     // Only reached when there is nothing to encode with: the
                     // other case is a request, because the box needs the
@@ -9057,6 +9106,25 @@ mod tests {
             app.effect_of(Action::CrossPane(Side::Left)),
             Effect::Nothing
         );
+    }
+
+    #[test]
+    fn a_pointer_can_name_an_editable_cell_directly() {
+        use crate::layout::Column::*;
+
+        let mut app = app_with(1, &["subtitles", "chapters"]);
+        app.set_editable_columns(columns());
+
+        app.act(Action::PointCell(0, Name));
+        assert_eq!(app.tracks.cursor(), 0);
+        assert_eq!(app.cell().map(Cell::column), Some(Name));
+
+        // Chapters only expose their copy tick; a click in a visually adjacent
+        // table column must not create a cell that row cannot edit.
+        assert_eq!(app.effect_of(Action::PointCell(1, Name)), Effect::Nothing);
+        app.act(Action::PointCell(1, Copy));
+        assert_eq!(app.tracks.cursor(), 1);
+        assert_eq!(app.cell().map(Cell::column), Some(Copy));
     }
 
     #[test]

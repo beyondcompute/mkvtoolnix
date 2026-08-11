@@ -8,7 +8,7 @@ use ratatui::Frame;
 
 use crate::theme::CursorState;
 
-use super::{display_width, elide_start, fit, inner, titled_block, Focus, View};
+use super::{display_width, elide_middle, fit, inner, titled_block, Focus, View};
 
 /// Marks a row whose file is not all there, right after its name.
 const MARK: &str = "▲";
@@ -143,19 +143,18 @@ pub fn render(
         let prefix = if file.appended { " + " } else { "" };
 
         // The mark is not part of the name and does not take part in the elision.
-        // It used to: the label was built first and cut from the front, which
-        // keeps the tail of a long name and eats the `+` -- so on a narrow
-        // terminal the one thing that says this file is joined onto the one above
-        // quietly went missing, and two very different things looked identical
-        // again.
+        // It used to: the label was built first and elided with the name, which
+        // could eat the `+` on a narrow terminal. The one thing that says this
+        // file is joined onto the one above quietly went missing, and two very
+        // different things looked identical again.
         //
         // Unless there is no room for both, where the old behaviour is the only
         // one available and a truncated name is worth more than a mark with
         // nothing after it.
         let room = name_width.saturating_sub(display_width(prefix));
         let shown = match room {
-            0 => elide_start(&format!("{prefix}{}", file.base_name()), name_width),
-            room => format!("{prefix}{}", elide_start(file.base_name(), room)),
+            0 => elide_middle(&format!("{prefix}{}", file.base_name()), name_width),
+            room => format!("{prefix}{}", elide_middle(file.base_name(), room)),
         };
 
         // The size is right-aligned: sizes are compared against each other, and

@@ -122,6 +122,12 @@ widest, since `zh-Hans-CN` elides to `zh-H…`), the type column is as wide as t
 longest word a stream carries, and `chapters` -- which is longer than any of them
 -- runs on into its own empty codec cell.
 
+Elision follows the kind of value. A basename keeps both ends and loses its
+middle: the title remains at the front and the extension at the back. A full path
+loses directories from the front to keep its basename. Ordinary prose loses its
+end. The files pane and picker candidate lists use the basename rule; typed paths
+and the destination use the full-path rule.
+
 Captions are laid out over the columns rather than by them, so a cell three
 columns wide can carry the word "def". A caption leans into slack, shortens when
 leaning is not enough, and never leaves the column it names.
@@ -203,6 +209,16 @@ never sit on, and the file went back and forth over the gap.
 the list follows the pointer; press the track and the thumb comes to you. Taking
 the thumb by its middle keeps it there instead of snapping it under the pointer. A
 drag that wanders off the bar goes on scrolling until the button comes up.
+
+A held row autoscrolls in a forgiving edge zone: the pane border and its nearest
+two rows. A terminal reports mouse positions in whole cells, and making the
+gesture depend on one exact row left only a very narrow band that worked.
+
+**A track-table cell takes focus on mouse-up.** The button-down selects its row;
+if a drag event follows, the gesture reorders and release does nothing else. If
+the button comes up on the same row and column without a drag, that editable cell
+becomes the cell cursor (and a copy tick toggles). This uses the terminal's own
+down/drag/up distinction rather than a timing guess.
 
 A bar is drawn *in* the pane's border, so its cells are the pane's cells too — which
 is why pressing one used to select the row beside it. Bars are asked before panes

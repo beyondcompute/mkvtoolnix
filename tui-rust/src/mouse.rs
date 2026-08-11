@@ -47,6 +47,10 @@ pub struct Hit {
     /// Which column of the track table. `None` outside it, and for a pointer
     /// resting in the gap between two columns.
     pub column: Option<Column>,
+    /// Whether the pointer is in the list's autoscroll zone. Two terminal rows
+    /// plus the border: terminal mouse coordinates are cells, so one row is the
+    /// narrowest reliable target and proved too easy to fall out of.
+    pub edge: Option<Direction>,
 }
 
 /// Which pane, row and column the given screen position falls in.
@@ -66,6 +70,7 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
                 row: row_in(body, y, 0, offsets.properties),
                 header: false,
                 column: None,
+                edge: None,
             });
         }
     }
@@ -79,6 +84,7 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
                 row: row_in(body, y, 0, offsets.files),
                 header: false,
                 column: None,
+                edge: edge_in(body, y, 0),
             });
         }
     }
@@ -92,6 +98,7 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
             row: row_in(body, y, header, offsets.tracks),
             header: (header > 0) && (y == body.y),
             column: column_in(layout, body, x),
+            edge: edge_in(body, y, header),
         });
     }
 
@@ -107,6 +114,26 @@ fn contains(area: Rect, x: u16, y: u16) -> bool {
 fn row_in(body: Rect, y: u16, header: u16, offset: usize) -> Option<usize> {
     let first = body.y + header;
     (y >= first && y < body.y + body.height).then(|| (y - first) as usize + offset)
+}
+
+/// The forgiving zone that keeps a held row moving past a viewport edge.
+/// Includes the pane border and the nearest two list rows. The caller still
+/// checks whether content is actually hidden in that direction.
+fn edge_in(body: Rect, y: u16, header: u16) -> Option<Direction> {
+    const ROWS: u16 = 2;
+
+    let first = body.y.saturating_add(header);
+    let last = body.y.saturating_add(body.height.saturating_sub(1));
+    let from_top = y.saturating_sub(first);
+    let from_bottom = last.saturating_sub(y);
+
+    if from_top < ROWS && from_top <= from_bottom {
+        Some(Direction::Up)
+    } else if from_bottom < ROWS {
+        Some(Direction::Down)
+    } else {
+        None
+    }
 }
 
 /// Which column of the track table a screen column falls in.
@@ -194,6 +221,14 @@ pub struct Pointer {
     /// Motion events set this; the event loop's idle poll repeats the ordinary
     /// reorder step until the pointer moves away or the button comes up.
     edge: Option<Direction>,
+    /// Where the left button went down. A click is completed on button-up so a
+    /// press can still become a row drag without also activating the cell it
+    /// started on.
+    pressed: Option<Hit>,
+    /// Whether a drag event occurred since `pressed`. The terminal supplies the
+    /// distinction; remembering it is what lets button-up mean click only when
+    /// the gesture really was one.
+    moved: bool,
 }
 
 impl Pointer {
@@ -304,12 +339,6 @@ impl Pointer {
 }
 
 impl Pointer {
-    /// What an event means, as actions to carry out in order.
-    ///
-    /// A list because one event can mean more than one thing: clicking a tick
-    /// both places the cursor and toggles it, and a drag that crosses three rows
-    /// is three moves. `track_cursor` is where the table's cursor is now, which
-    /// is what a drag is measured from.
     /// What a mouse event means, as actions the keyboard could also have produced.
     ///
     /// `under` carries what the caller knows and this deliberately does not:
@@ -339,6 +368,13 @@ impl Pointer {
             landed.pane == Pane::Tracks && landed.row.is_some() && landed.column == Some(column)
         };
 
+        if kind == MouseEventKind::Down(MouseButton::Left) {
+            self.pressed = landed;
+            self.moved = false;
+        } else if kind == MouseEventKind::Drag(MouseButton::Left) {
+            self.moved = true;
+        }
+
         match (kind, landed) {
             (MouseEventKind::Down(MouseButton::Left), Some(landed)) => {
                 // Any *movable* row can be picked up, not only its grip: the
@@ -350,8 +386,8 @@ impl Pointer {
                 //
                 // Nothing is lost by being generous about *where* on the row,
                 // because a press that does not move produces no motion events
-                // at all -- which is also what will separate a tap from a hold
-                // when tapping a cell starts editing it.
+                // at all -- which is also what separates a cell click from a
+                // row drag on button-up.
                 // Either list. The files pane got this when dragging one file past
                 // another became a thing you would try -- and the pane it was
                 // picked up in is remembered, so a drag that wanders into the other
@@ -360,14 +396,6 @@ impl Pointer {
                 self.held = (list && landed.row.is_some() && movable).then_some(landed.pane);
 
                 let mut actions = vec![Action::Point(landed.pane, landed.row)];
-
-                // The cell that is a control. The cursor is placed first and the
-                // toggle applied second, in that order, because the toggle acts
-                // on the track under the cursor -- the same path a keypress
-                // takes, rather than a second way of saying it.
-                if on_track(&landed, Column::Copy) {
-                    actions.push(Action::ToggleCopy);
-                }
 
                 // The tags captions, in the header, where they go once the
                 // section has scrolled past them. The tick there is the same
@@ -414,11 +442,44 @@ impl Pointer {
                 }
             }
 
-            (MouseEventKind::Up(MouseButton::Left), _) => {
+            (MouseEventKind::Up(MouseButton::Left), landed) => {
+                let clicked = (!self.moved)
+                    .then_some(self.pressed)
+                    .flatten()
+                    .zip(landed)
+                    .filter(|(pressed, released)| {
+                        pressed.pane == released.pane
+                            && pressed.row == released.row
+                            && pressed.column == released.column
+                    })
+                    .map(|(_, released)| released);
+
                 self.held = None;
                 self.bar = None;
                 self.edge = None;
-                Vec::new()
+                self.pressed = None;
+                self.moved = false;
+
+                match clicked {
+                    Some(landed) if on_track(&landed, Column::Copy) => vec![
+                        Action::PointCell(
+                            landed.row.expect("a track cell has a row"),
+                            Column::Copy,
+                        ),
+                        Action::ToggleCopy,
+                    ],
+                    Some(landed)
+                        if landed.pane == Pane::Tracks
+                            && landed.row.is_some()
+                            && landed.column.is_some() =>
+                    {
+                        vec![Action::PointCell(
+                            landed.row.expect("checked above"),
+                            landed.column.expect("checked above"),
+                        )]
+                    }
+                    _ => Vec::new(),
+                }
             }
 
             (MouseEventKind::ScrollUp, Some(landed)) => {
@@ -433,12 +494,12 @@ impl Pointer {
     }
 }
 
-/// Whether a displayed row is the viewport edge in a direction with hidden
-/// content. A last item above blank space is not an edge, and neither is the
-/// bottom row when the list already ends there.
+/// Whether a pointer zone borders hidden content in its direction. The hit test
+/// deliberately makes that zone wider than one row; this function prevents it
+/// from scrolling when the list already ends there.
 pub fn drag_edge(
     pane: Pane,
-    row: usize,
+    edge: Option<Direction>,
     offset: usize,
     shown: usize,
     len: usize,
@@ -447,12 +508,10 @@ pub fn drag_edge(
         return None;
     }
 
-    if (row == offset) && (offset > 0) {
-        Some((pane, Direction::Up))
-    } else if (row + 1 == offset + shown) && (offset + shown < len) {
-        Some((pane, Direction::Down))
-    } else {
-        None
+    match edge {
+        Some(Direction::Up) if offset > 0 => Some((pane, Direction::Up)),
+        Some(Direction::Down) if offset + shown < len => Some((pane, Direction::Down)),
+        _ => None,
     }
 }
 
@@ -545,12 +604,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_autoscroll_zone_includes_the_border_and_two_nearest_rows() {
+        let body = Rect {
+            x: 4,
+            y: 10,
+            width: 20,
+            height: 10,
+        };
+
+        // A one-row table header ends at y=10; list rows begin at 11. The outer
+        // borders sit immediately beyond this body at 9 and 20.
+        assert_eq!(edge_in(body, 9, 1), Some(Direction::Up));
+        assert_eq!(edge_in(body, 11, 1), Some(Direction::Up));
+        assert_eq!(edge_in(body, 12, 1), Some(Direction::Up));
+        assert_eq!(edge_in(body, 13, 1), None);
+        assert_eq!(edge_in(body, 17, 1), None);
+        assert_eq!(edge_in(body, 18, 1), Some(Direction::Down));
+        assert_eq!(edge_in(body, 19, 1), Some(Direction::Down));
+        assert_eq!(edge_in(body, 20, 1), Some(Direction::Down));
+    }
+
     fn on(pane: Pane, row: Option<usize>, column: Option<Column>) -> Option<Hit> {
         Some(Hit {
             pane,
             row,
             header: false,
             column,
+            edge: None,
         })
     }
 
@@ -561,15 +642,16 @@ mod tests {
             row: None,
             header: true,
             column,
+            edge: Some(Direction::Up),
         })
     }
 
     #[test]
     fn clicking_a_tick_places_the_cursor_and_then_toggles_it() {
-        // In that order, and as two actions rather than one: the toggle acts on
-        // the track under the cursor, which is the path a keypress takes too.
+        // The press places the row immediately, but the cell only acts on
+        // release: until then this may still become a drag.
         let mut pointer = Pointer::default();
-        let actions = pointer.actions(
+        let pressed = pointer.actions(
             MouseEventKind::Down(MouseButton::Left),
             on(Pane::Tracks, Some(4), Some(Column::Copy)),
             Under {
@@ -580,14 +662,20 @@ mod tests {
                 covered: false,
             },
         );
+        assert_eq!(pressed, vec![Action::Point(Pane::Tracks, Some(4))]);
 
+        let released = pointer.actions(
+            MouseEventKind::Up(MouseButton::Left),
+            on(Pane::Tracks, Some(4), Some(Column::Copy)),
+            Under::default(),
+        );
         assert_eq!(
-            actions,
-            vec![Action::Point(Pane::Tracks, Some(4)), Action::ToggleCopy]
+            released,
+            vec![Action::PointCell(4, Column::Copy), Action::ToggleCopy]
         );
 
-        // Any other cell of the same row places the cursor and nothing more.
-        let actions = pointer.actions(
+        // Any other editable cell focuses that column without activating it.
+        let pressed = pointer.actions(
             MouseEventKind::Down(MouseButton::Left),
             on(Pane::Tracks, Some(4), Some(Column::Name)),
             Under {
@@ -598,7 +686,52 @@ mod tests {
                 covered: false,
             },
         );
-        assert_eq!(actions, vec![Action::Point(Pane::Tracks, Some(4))]);
+        assert_eq!(pressed, vec![Action::Point(Pane::Tracks, Some(4))]);
+        assert_eq!(
+            pointer.actions(
+                MouseEventKind::Up(MouseButton::Left),
+                on(Pane::Tracks, Some(4), Some(Column::Name)),
+                Under::default(),
+            ),
+            vec![Action::PointCell(4, Column::Name)]
+        );
+    }
+
+    #[test]
+    fn dragging_a_cell_does_not_click_it_on_release() {
+        let mut pointer = Pointer::default();
+        let cell = on(Pane::Tracks, Some(4), Some(Column::Copy));
+        pointer.actions(
+            MouseEventKind::Down(MouseButton::Left),
+            cell,
+            Under {
+                cursor: 4,
+                target: Some(4),
+                movable: true,
+                sticky_tags: false,
+                covered: false,
+            },
+        );
+        pointer.actions(
+            MouseEventKind::Drag(MouseButton::Left),
+            cell,
+            Under {
+                cursor: 4,
+                target: Some(4),
+                movable: true,
+                sticky_tags: false,
+                covered: false,
+            },
+        );
+
+        assert_eq!(
+            pointer.actions(
+                MouseEventKind::Up(MouseButton::Left),
+                cell,
+                Under::default(),
+            ),
+            Vec::<Action>::new()
+        );
     }
 
     #[test]
@@ -919,7 +1052,7 @@ mod tests {
             },
         );
 
-        let bottom = drag_edge(Pane::Tracks, 4, 0, 5, 12);
+        let bottom = drag_edge(Pane::Tracks, Some(Direction::Down), 0, 5, 12);
         assert_eq!(bottom, Some((Pane::Tracks, Direction::Down)));
         pointer.dragged_to(bottom);
         assert_eq!(pointer.autoscroll(), Some(Action::Reorder(Direction::Down)));
@@ -927,11 +1060,14 @@ mod tests {
 
         // Moving off the edge stops the clock, and an edge with no hidden rows
         // beyond it never starts one.
-        pointer.dragged_to(drag_edge(Pane::Tracks, 3, 0, 5, 12));
+        pointer.dragged_to(drag_edge(Pane::Tracks, None, 0, 5, 12));
         assert_eq!(pointer.autoscroll(), None);
-        assert_eq!(drag_edge(Pane::Tracks, 4, 0, 5, 5), None);
         assert_eq!(
-            drag_edge(Pane::Tracks, 3, 3, 5, 12),
+            drag_edge(Pane::Tracks, Some(Direction::Down), 0, 5, 5),
+            None
+        );
+        assert_eq!(
+            drag_edge(Pane::Tracks, Some(Direction::Up), 3, 5, 12),
             Some((Pane::Tracks, Direction::Up))
         );
 

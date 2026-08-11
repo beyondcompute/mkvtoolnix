@@ -323,10 +323,16 @@ ASKED FOR, NOT BUILT YET
 POINTER
 -------
 
-[x] Autoscroll while dragging. A row held at the first or last visible list row
-    keeps taking one ordinary reorder step on each idle poll while content is
-    hidden beyond that edge. The viewport follows the held cursor, moving away
-    or releasing stops it, and the whole gesture remains one undo step.
+[x] Autoscroll while dragging. A row held in the nearest two visible list rows
+    or on their border keeps taking one ordinary reorder step on each idle poll
+    while content is hidden beyond that edge. The viewport follows the held
+    cursor, moving away or releasing stops it, and the whole gesture remains one
+    undo step.
+
+[x] Clicking an editable track-table cell focuses that cell. Selection begins on
+    button-down; focus/toggle happens on button-up only if no drag occurred and
+    the pointer still names the same row and column, so the gesture cannot both
+    reorder and activate a control.
 
 [ ] Nothing shows that a drag is in progress. The row moves under the pointer,
     which is feedback of a sort, but a refused move looks identical to no

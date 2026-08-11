@@ -379,9 +379,8 @@ pub fn titled_block(
     }
 }
 
-/// Shortens to fit, keeping the end. File names differ at the end far more often
-/// than at the start, so cutting the front is what preserves the distinguishing
-/// part.
+/// Shortens to fit, keeping the end. Full paths spend their front on directories;
+/// cutting those is what preserves the basename where paths usually differ.
 pub fn elide_start(text: &str, width: usize) -> String {
     if display_width(text) <= width {
         return text.to_owned();
@@ -1264,9 +1263,8 @@ mod tests {
             prop_assert_eq!(elide_middle(&text, width), text);
         }
 
-        /// The direction each one exists for: `elide_start` keeps the end, where
-        /// file names differ, and `elide_end` keeps the start, for anything read
-        /// left to right.
+        /// The direction each one exists for: `elide_start` keeps the end of a
+        /// full path, and `elide_end` keeps the start of ordinary prose.
         #[test]
         fn eliding_keeps_the_end_it_promises(text in interesting_text(), width in 2usize..40) {
             let from_start = elide_start(&text, width);
@@ -1292,7 +1290,7 @@ mod tests {
     }
 
     #[test]
-    fn eliding_a_path_keeps_the_end_where_names_differ() {
+    fn eliding_a_full_path_keeps_the_basename_where_paths_differ() {
         // "Show.S01E01.mkv" and "Show.S01E02.mkv" share every character but one,
         // near the end. Cutting the start is what keeps them distinguishable.
         let first = elide_start("/media/archive/Show.S01E01.mkv", 20);

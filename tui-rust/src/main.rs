@@ -1532,17 +1532,17 @@ fn interactive(
 
                 let covered = application.mode().covers_the_panes();
 
-                let edge = over.and_then(|(pane, row)| match pane {
+                let edge = landed.and_then(|landed| match landed.pane {
                     app::Pane::Tracks => mouse::drag_edge(
-                        pane,
-                        row,
+                        landed.pane,
+                        landed.edge,
                         application.tracks.offset(),
                         track_rows,
                         application.rows().len(),
                     ),
                     app::Pane::Files => mouse::drag_edge(
-                        pane,
-                        row,
+                        landed.pane,
+                        landed.edge,
                         application.files.offset(),
                         file_rows,
                         application.state.files.len(),

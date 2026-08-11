@@ -1558,8 +1558,9 @@ mod tests {
     fn an_appended_file_keeps_its_mark_however_narrow_the_pane() {
         // The `+` is the whole of what tells a file joined onto the one above
         // from a file muxed beside it. It was part of the label being elided, and
-        // elision keeps the tail -- so a long name at a narrow width ate the mark
-        // and left two very different things looking identical.
+        // a long name at a narrow width ate the mark and left two very different
+        // things looking identical. A basename now keeps its meaningful front
+        // and extension as well as keeping the separate mark.
         let state: State = serde_json::from_str(
             r#"{
               "global": {"destination":"/x/out.mkv"},
@@ -1577,7 +1578,7 @@ mod tests {
             let text = characters(&render_to_buffer(&state, &Layout::default(), width, 12));
             let row = text
                 .iter()
-                .find(|line| line.contains("part2.mkv"))
+                .find(|line| line.contains('+'))
                 .unwrap_or_else(|| panic!("{width}: no row"));
 
             assert!(
@@ -1585,8 +1586,8 @@ mod tests {
                 "at {width} the appended file lost its mark: {row}"
             );
             assert!(
-                row.contains("part2.mkv"),
-                "at {width} it lost the end of the name: {row}"
+                row.contains("Show") && row.contains(".mkv"),
+                "at {width} it did not keep both ends of the basename: {row}"
             );
         }
     }
