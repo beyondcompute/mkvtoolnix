@@ -2200,6 +2200,17 @@ const OPENING_KEYS: &[OpeningBinding] = &[
         action: OpeningAction::Upwards,
         hint: None,
     },
+    // And `alt+backspace`, which is what a readline field binds to "rub out the
+    // word behind the caret" -- and a path component is a word. It is the one of
+    // the three a reader is likely to try without being told, since it is the
+    // same key they already use to erase, held with the same modifier they
+    // already use to mean "more of that".
+    OpeningBinding {
+        code: crossterm::event::KeyCode::Backspace,
+        modifiers: crossterm::event::KeyModifiers::ALT,
+        action: OpeningAction::Upwards,
+        hint: None,
+    },
     opening_key(
         crossterm::event::KeyCode::Tab,
         OpeningAction::Complete,
@@ -2441,6 +2452,17 @@ const SAVING_KEYS: &[SavingBinding] = &[
     SavingBinding {
         code: crossterm::event::KeyCode::Char('w'),
         modifiers: crossterm::event::KeyModifiers::CONTROL,
+        action: SavingAction::Upwards,
+        hint: None,
+    },
+    // And `alt+backspace`, which is what a readline field binds to "rub out the
+    // word behind the caret" -- and a path component is a word. It is the one of
+    // the three a reader is likely to try without being told, since it is the
+    // same key they already use to erase, held with the same modifier they
+    // already use to mean "more of that".
+    SavingBinding {
+        code: crossterm::event::KeyCode::Backspace,
+        modifiers: crossterm::event::KeyModifiers::ALT,
         action: SavingAction::Upwards,
         hint: None,
     },
@@ -9315,6 +9337,66 @@ mod tests {
         app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
         app.act(Action::Save);
         measure(app.saving().expect("a save box"), "save-configuration");
+    }
+
+    /// `alt+backspace` walks up a directory in both path boxes.
+    ///
+    /// A readline field binds it to "rub out the word behind the caret", and a
+    /// path component is a word -- so it is the one of these three keys a reader
+    /// is likely to try without being told. It does exactly what `ctrl+u` does,
+    /// through the same action, so the two cannot come to differ.
+    #[test]
+    fn alt_backspace_goes_up_a_directory_in_both_boxes() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        let inner = root.path().join("inner");
+        std::fs::create_dir(&inner).expect("a directory to start in");
+
+        let state = || {
+            serde_json::from_value::<State>(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                "global": {"destination": inner.join("out.mkv").to_string_lossy()},
+            }))
+            .expect("a state")
+        };
+
+        // The destination box: up a directory, and the file name is not the
+        // component that gets erased.
+        let mut app = App::new(state());
+        app.act(Action::EditDestination);
+        app.key_in_saving(KeyCode::Backspace, KeyModifiers::ALT);
+
+        let field = app.saving().expect("still open");
+        assert_eq!(
+            field.directory(),
+            format!("{}/", root.path().display()),
+            "alt+backspace did not go up a directory"
+        );
+        assert_eq!(field.name(), "out.mkv", "it erased the file name");
+
+        // And the open box, where it drops the last component of what is typed.
+        let mut app = App::new(state());
+        app.act(Action::Open);
+        app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        for character in inner.to_string_lossy().chars() {
+            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.key_in_opening(KeyCode::Backspace, KeyModifiers::ALT);
+
+        assert_eq!(
+            app.opening().expect("still open").query(),
+            format!("{}/", root.path().display()),
+            "alt+backspace did not drop the last component"
+        );
+
+        // Plain backspace still removes one character, in both.
+        app.key_in_opening(KeyCode::Backspace, KeyModifiers::NONE);
+        assert!(
+            !app.opening().expect("still open").query().ends_with('/'),
+            "plain backspace was taken for the modified one"
+        );
     }
 
     /// `ctrl+u` walks up a directory here as it does in the open box, and never
