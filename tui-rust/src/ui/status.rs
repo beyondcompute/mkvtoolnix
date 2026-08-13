@@ -236,9 +236,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
                 // so a key that has just become possible is seen becoming
                 // possible -- and the bar never changes width for it.
                 true => {
-                    let arriving = view
-                        .theme
-                        .handover_arriving(crate::theme::Theme::handover_step(entry.age_ms));
+                    let arriving = view.theme.handover_arriving(entry.age_ms);
 
                     (arriving, arriving)
                 }
@@ -960,48 +958,52 @@ mod tests {
     /// The words are there from the first frame -- only the ground eases in --
     /// so the bar never changes width for it and nothing moves. What a reader
     /// sees is a key becoming possible, at the moment it becomes possible.
+    ///
+    /// Both themes, and not with the same number of stops: a light page is
+    /// `255` and a band subtle enough to sit on it is `253`, so there is one
+    /// grey in between. The arrival is coarser there and the terminal's palette
+    /// is why -- no amount of time buys past it.
     #[test]
     fn a_band_eases_in_and_then_stops_changing() {
         use crate::theme::Theme;
 
-        let theme = Theme::dark();
-        let grounds: Vec<Option<ratatui::style::Color>> = (0..=Theme::HANDOVER_STEPS + 2)
-            .map(|step| theme.handover_arriving(step).bg)
-            .collect();
+        for (which, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+            let at = |age| theme.handover_arriving(age).bg;
 
-        // It starts on the page -- no ground at all -- so the first frame after
-        // a key becomes possible looks exactly like the bar around it.
-        assert_eq!(grounds[0], None, "the band is there on the first frame");
+            // It starts on the page -- no ground at all -- so the first frame
+            // after a key becomes possible looks like the bar around it.
+            assert_eq!(at(0), None, "{which}: the band is there on the first frame");
 
-        // Then every step differs from the one before, until it settles.
-        for step in 1..Theme::HANDOVER_STEPS {
-            assert_ne!(grounds[step], grounds[step - 1], "step {step} did not move");
+            // It settles on the band proper and stays, however long it has
+            // been: something that never stops is an alert, not a hint.
+            let settled = theme.handover().bg;
+            for age in [Theme::ARRIVAL_MS, Theme::ARRIVAL_MS * 4, u128::MAX] {
+                assert_eq!(at(age), settled, "{which}: still moving at {age}");
+            }
+
+            // And it gets there through at least one stop that is neither the
+            // page nor the end, or it is a pop rather than an arrival.
+            let between: Vec<Option<ratatui::style::Color>> = (1..20)
+                .map(|n| at(Theme::ARRIVAL_MS * n / 20))
+                .filter(|ground| ground.is_some() && *ground != settled)
+                .collect();
+
+            assert!(
+                !between.is_empty(),
+                "{which}: the band appears whole rather than arriving"
+            );
+
+            // Monotonic in time: a stop never comes back once it is passed.
+            let walked: Vec<Option<ratatui::style::Color>> =
+                (0..=20).map(|n| at(Theme::ARRIVAL_MS * n / 20)).collect();
+            let mut seen = Vec::new();
+            for ground in walked {
+                if seen.last() != Some(&ground) {
+                    assert!(!seen.contains(&ground), "{which}: {ground:?} came back");
+                    seen.push(ground);
+                }
+            }
         }
-
-        // And it settles on the band proper, and stays there however long it
-        // has been -- an animation that never stops is an alert, not a hint.
-        let settled = theme.handover().bg;
-        for (step, ground) in grounds.iter().enumerate().skip(Theme::HANDOVER_STEPS) {
-            assert_eq!(*ground, settled, "step {step} is still moving");
-        }
-
-        // The clock reaches the end in well under a second, and a hint that has
-        // been there all along is drawn settled rather than arriving.
-        assert_eq!(Theme::handover_step(0), 0);
-        assert!(Theme::handover_step(1_000) >= Theme::HANDOVER_STEPS);
-        assert!(
-            Theme::handover_step(300) < Theme::HANDOVER_STEPS,
-            "it is over before it can be watched"
-        );
-        assert_eq!(Theme::handover_step(u128::MAX), Theme::HANDOVER_STEPS);
-
-        // Both themes ease in; a light terminal would otherwise jump straight to
-        // the band while a dark one faded.
-        assert_eq!(Theme::light().handover_arriving(0).bg, None);
-        assert_ne!(
-            Theme::light().handover_arriving(1).bg,
-            Theme::light().handover().bg
-        );
     }
 
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {

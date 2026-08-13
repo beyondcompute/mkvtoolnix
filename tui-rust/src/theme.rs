@@ -85,6 +85,15 @@ pub struct Theme {
     /// kinder signal than greying what is not: the greyed cells still carry the
     /// values you came to read.
     editable_ground: Color,
+    /// The band under a bar hint that opens a surface.
+    ///
+    /// Its own colour rather than the editable lane's, which it borrowed at
+    /// first: the lane is a ground under a table of values and is deliberately
+    /// one step off the page, while this has to be found in a row of small grey
+    /// words. Measured against `editable_text`, which is what it carries --
+    /// there is room to go lighter still on the dark theme, and 243 is where
+    /// the 4.5 floor stops it.
+    handover_ground: Color,
     /// The bar between two editable cells, drawn on the lane rather than in a
     /// column of its own.
     ///
@@ -207,6 +216,7 @@ impl Theme {
             text: Color::Reset,
             read_only: Color::Indexed(245),
             editable_ground: Color::Indexed(237),
+            handover_ground: Color::Indexed(241),
             editable_text: Color::Indexed(231),
             divider: Color::Indexed(231),
             // Light enough to carry on a dark ground. 19 is navy: on black it is
@@ -260,6 +270,7 @@ impl Theme {
             // has to be found before what it labels.
             read_only: Color::Indexed(241),
             editable_ground: Color::Indexed(252),
+            handover_ground: Color::Indexed(253),
             editable_text: Color::Indexed(232),
             divider: Color::Indexed(231),
             glyph_blue: Color::Indexed(19),
@@ -453,49 +464,58 @@ impl Theme {
     pub fn handover(&self) -> Style {
         Style::default()
             .fg(self.editable_text)
-            .bg(self.editable_ground)
+            .bg(self.handover_ground)
     }
 
     /// The same band, arriving.
     ///
     /// The words are there from the first frame and the ground eases in behind
     /// them, so a key that has just become possible catches the eye without the
-    /// bar rearranging itself. `0` is no ground at all -- the page -- and the
-    /// last step is `handover` proper.
+    /// bar rearranging itself. It starts on the page -- no ground at all -- and
+    /// ends on `handover` proper.
     ///
-    /// Steps rather than a ramp: a terminal has a palette, and between the page
-    /// and a grey four shades away there are three usable stops. Naming them is
-    /// honest about that; interpolating would round to the same three and read
-    /// as a fade that stutters.
-    pub fn handover_arriving(&self, step: usize) -> Style {
-        let ground = match (self.mode, step) {
-            (_, 0) => return Style::default().fg(self.editable_text),
-            (Mode::Dark, 1) => Color::Indexed(234),
-            (Mode::Dark, 2) => Color::Indexed(235),
-            (Mode::Dark, 3) => Color::Indexed(236),
-            (Mode::Light, 1) => Color::Indexed(255),
-            (Mode::Light, 2) => Color::Indexed(254),
-            (Mode::Light, 3) => Color::Indexed(253),
-            _ => self.editable_ground,
-        };
-
-        Style::default().fg(self.editable_text).bg(ground)
+    /// How many stops there are is the palette's answer, not a number chosen
+    /// here, and the two themes get different ones. A dark page is `234` and the
+    /// band `241`, which leaves room for four; a light page is `255` and a band
+    /// subtle enough to belong there is `253`, which leaves room for one. So the
+    /// light theme's arrival is two steps and cannot be smoother without making
+    /// the band heavier than it should be -- the limit is the terminal's greys,
+    /// and no amount of time buys past it.
+    fn arrival(&self) -> &'static [Color] {
+        match self.mode {
+            Mode::Dark => &[
+                Color::Indexed(235),
+                Color::Indexed(237),
+                Color::Indexed(239),
+                Color::Indexed(241),
+            ],
+            Mode::Light => &[Color::Indexed(254), Color::Indexed(253)],
+        }
     }
 
-    /// How far into its arrival a band that appeared `age` ago is.
-    ///
-    /// Slow enough to be watched rather than merely noticed: four steps of
-    /// 150 ms, so the ground takes about six tenths of a second to settle.
+    /// Where a band that appeared `age_ms` ago has got to.
     ///
     /// Read from the real elapsed time rather than counted per frame, so the
-    /// pace does not depend on how often the loop happens to wake. The idle
-    /// poll is 120 ms, so a step spans a frame or two and the arrival is
-    /// smoother for being slower -- which is what the extra stops are for.
-    pub fn handover_step(age_ms: u128) -> usize {
-        ((age_ms / 150) as usize).min(Self::HANDOVER_STEPS)
+    /// pace does not depend on how often the loop happens to wake -- and so a
+    /// theme with fewer stops takes the same two seconds over fewer of them
+    /// rather than finishing early.
+    pub fn handover_arriving(&self, age_ms: u128) -> Style {
+        let text = Style::default().fg(self.editable_text);
+        let ramp = self.arrival();
+
+        // One slice for the page, then one per stop.
+        let slices = ramp.len() as u128 + 1;
+        let at = (age_ms.min(Self::ARRIVAL_MS) * slices / Self::ARRIVAL_MS) as usize;
+
+        match at.checked_sub(1) {
+            None => text,
+            Some(stop) => text.bg(ramp[stop.min(ramp.len() - 1)]),
+        }
     }
 
-    pub const HANDOVER_STEPS: usize = 4;
+    /// About two seconds, which is slow enough to be watched rather than merely
+    /// noticed and over before anyone waits for it.
+    pub const ARRIVAL_MS: u128 = 2_000;
 
     pub fn divider(&self) -> Style {
         Style::default()
@@ -923,6 +943,18 @@ mod contrast {
                     theme.editable_cell(CursorState::Focused),
                 ),
                 ("text entry", theme.text_entry()),
+                ("handover band", theme.handover()),
+                // Past the page on both themes, which have different numbers of
+                // stops: a third of the way in is still the page on the light
+                // one, and a style with no ground is not a pair to check.
+                (
+                    "handover arriving, early",
+                    theme.handover_arriving(Theme::ARRIVAL_MS / 2),
+                ),
+                (
+                    "handover arriving, late",
+                    theme.handover_arriving(Theme::ARRIVAL_MS * 3 / 4),
+                ),
                 ("notice", theme.notice()),
                 ("alert notice", theme.alert_notice()),
             ] {
