@@ -1413,6 +1413,34 @@ fn interactive(
                 // the keyboard. Its list is its own, so it answers for itself --
                 // and a click *beside* the box is neither its business nor the
                 // table's, which is why `hit` distinguishes the two.
+                // A question owns the pointer as it owns the keyboard. Its
+                // buttons are pressable though Enter is not bound: a click is a
+                // deliberate gesture, where a repeated Enter is the accident
+                // that binding one would invite.
+                if let Some(question) = application
+                    .mode()
+                    .confirming()
+                    .map(|c| c.question().to_owned())
+                {
+                    use crossterm::event::{MouseButton, MouseEventKind};
+                    if let (MouseEventKind::Down(MouseButton::Left), Some(Some(answer))) = (
+                        mouse.kind,
+                        ui::confirm::hit(area, &question, mouse.column, mouse.row),
+                    ) {
+                        if let Some(request) = application.answer(answer) {
+                            apply(
+                                &mut client,
+                                &mut encoder,
+                                &mut application,
+                                request,
+                                &mut reordering,
+                            );
+                        }
+                    }
+
+                    continue;
+                }
+
                 if let Some(field) = application.mode().opening() {
                     let landed =
                         ui::open::hit(area, field, &application.state, mouse.column, mouse.row);

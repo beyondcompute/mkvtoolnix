@@ -45,7 +45,7 @@ pub struct Action {
     pub at: usize,
 }
 
-fn box_width(area: Rect) -> u16 {
+pub(super) fn box_width(area: Rect) -> u16 {
     area.width.saturating_sub(8).clamp(20, 72)
 }
 
@@ -279,7 +279,7 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
 /// anyway, the terminal clipped whatever crossed the border, and the second
 /// button became invisible *and* unclickable -- `hit` rejected the click for
 /// being outside the box it had itself pushed the button out of.
-fn button_positions(width: usize, actions: &[Action]) -> Vec<(usize, usize, usize)> {
+pub(super) fn button_positions(width: usize, actions: &[Action]) -> Vec<(usize, usize, usize)> {
     let gaps = actions.len().saturating_sub(1);
     let wanted: Vec<usize> = actions
         .iter()
@@ -313,7 +313,7 @@ fn button_positions(width: usize, actions: &[Action]) -> Vec<(usize, usize, usiz
 }
 
 /// One button, drawn to exactly the room it was given.
-fn button(shown: &str, width: usize) -> String {
+pub(super) fn button(shown: &str, width: usize) -> String {
     if width < 2 {
         return String::new();
     }

@@ -63,7 +63,7 @@ fn segments(text: &str) -> Vec<String> {
 /// Splits a value into lines of at most `width`, breaking at a space or a
 /// separator where there is one and mid-token only when a single piece is wider
 /// than the column.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return vec![String::new()];
     }

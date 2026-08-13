@@ -192,18 +192,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     // A running mux takes the message row. It is the only thing happening, it
     // is minutes long, and the keys that matter while it runs are on the row
     // below.
-    let message = if let Some(confirm) = view.mode.confirming() {
-        // On the message row, where anything else that just happened would be:
-        // it is the newest fact, and the keys that answer it are named in it
-        // rather than left to the bar below.
-        Some(Line::from(vec![
-            Span::styled(format!(" {}", confirm.question()), view.theme.notice()),
-            Span::styled(
-                format!("  {}", crate::app::confirm_keys_row()),
-                view.theme.dim(),
-            ),
-        ]))
-    } else if view.state.muxing {
+    // A question is a box of its own now -- see `ui::confirm`. It used to be
+    // drawn here, on the row where things that have already happened are
+    // reported, which is the wrong tense for asking one.
+    let message = if view.state.muxing {
         Some(progress_row(view, area.width))
     } else if view.encoding.running() {
         Some(encoding_row(

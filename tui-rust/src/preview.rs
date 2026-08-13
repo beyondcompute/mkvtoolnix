@@ -340,6 +340,30 @@ pub fn render_opening(
     .0
 }
 
+pub fn render_confirm(
+    state: &State,
+    layout: &Layout,
+    width: u16,
+    height: u16,
+    confirm: &crate::app::Confirm,
+) -> ratatui::buffer::Buffer {
+    render_view_full(
+        state,
+        layout,
+        width,
+        height,
+        0,
+        0,
+        Focus::Tracks,
+        None,
+        None,
+        Vec::new(),
+        &crate::app::Mode::Confirming(confirm.clone()),
+        None,
+    )
+    .0
+}
+
 pub fn render_saving(
     state: &State,
     layout: &Layout,
@@ -3228,6 +3252,91 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A question is a box, where the thing it is about was.
+    ///
+    /// It was a row in the status bar -- the row that reports what has already
+    /// happened -- and it appeared at the moment the box that raised it closed,
+    /// so a question about something not yet done read as a report of something
+    /// done. It replaces that box rather than stacking on it: `Mode` holds one
+    /// surface at a time.
+    #[test]
+    fn a_question_is_asked_in_a_box_of_its_own() {
+        let state = sample_state();
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(20, 20, 20, 20);
+        let root = tempfile::tempdir().expect("a temporary parent");
+        std::fs::write(root.path().join("done.mkv"), "x").expect("an existing output");
+        let mut state = state.clone();
+        state.global.destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(20, 20, 20, 20);
+        app.act(crate::app::Action::EditDestination);
+        for _ in 0.."out.mkv".chars().count() {
+            app.key_in_saving(
+                crossterm::event::KeyCode::Backspace,
+                crossterm::event::KeyModifiers::NONE,
+            );
+        }
+        for c in "done.mkv".chars() {
+            app.key_in_saving(
+                crossterm::event::KeyCode::Char(c),
+                crossterm::event::KeyModifiers::NONE,
+            );
+        }
+        app.key_in_saving(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        );
+        let confirm = app.mode().confirming().expect("a question").clone();
+        assert!(
+            app.mode().saving().is_none(),
+            "the box that raised the question is still open under it"
+        );
+
+        let text = characters(&render_confirm(
+            &state,
+            &Layout::default(),
+            100,
+            26,
+            &confirm,
+        ));
+        let box_line = |wanted: &str| {
+            text.iter()
+                .find(|line| line.contains(wanted))
+                .unwrap_or_else(|| panic!("no {wanted} in:\n{}", text.join("\n")))
+                .clone()
+        };
+
+        box_line("confirm");
+        box_line("already exists");
+
+        // The answers are drawn as buttons that name their keys. Enter is not
+        // one of them and deliberately never will be -- the question arrives
+        // after an Enter, so binding a second would make replacing a whole
+        // configuration one habitual double press.
+        let buttons = box_line("[ y  yes ]");
+        assert!(buttons.contains("[ n  no ]"), "{buttons}");
+        // The box's own rows, not the whole frame: the bar behind it says
+        // "enter change" about the table, which is not this box offering one.
+        let top = text
+            .iter()
+            .position(|line| line.contains(" confirm "))
+            .expect("the box");
+        let inside: Vec<&String> = text[top..]
+            .iter()
+            .take_while(|line| !line.contains('\u{2514}'))
+            .collect();
+        assert!(
+            !inside.iter().any(|line| line.contains("enter")),
+            "the question offers enter:\n{}",
+            text.join("\n")
+        );
+
+        // And the bar no longer carries it.
+        let bar = text.last().expect("a bar");
+        assert!(!bar.contains("already exists"), "{bar}");
     }
 
     #[test]

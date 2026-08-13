@@ -20,6 +20,7 @@ use crate::theme::Theme;
 pub use crate::app::Focus;
 pub(crate) use crate::layout::display_width;
 
+pub mod confirm;
 pub mod editor;
 pub mod encode;
 pub mod files;
@@ -297,6 +298,9 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
     encode::render(frame, frame.area(), view);
     open::render(frame, frame.area(), view);
     save::render(frame, frame.area(), view);
+    // Last, so a question is over whatever raised it -- though `Mode` holds one
+    // surface at a time, so in practice the box it replaces is already gone.
+    confirm::render(frame, frame.area(), view);
 
     // Nothing behind a box is pressable or draggable, and the boxes have no hints
     // of their own on the frame -- their keys are named inside them, in their own
