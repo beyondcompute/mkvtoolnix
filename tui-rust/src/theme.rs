@@ -513,9 +513,15 @@ impl Theme {
         }
     }
 
-    /// About two seconds, which is slow enough to be watched rather than merely
-    /// noticed and over before anyone waits for it.
-    pub const ARRIVAL_MS: u128 = 2_000;
+    /// Four tenths of a second: long enough to be seen arriving, short enough
+    /// that it is finished by the time the eye reaches it.
+    ///
+    /// Near the floor of what the loop can draw. It polls on a 120 ms timeout,
+    /// so an arrival this long is three or four frames however many stops the
+    /// theme has -- the light theme's two land on separate frames, while the
+    /// dark theme's four share them and some are skipped. Shorter than this and
+    /// the fade is one frame, which is a pop.
+    pub const ARRIVAL_MS: u128 = 400;
 
     pub fn divider(&self) -> Style {
         Style::default()
