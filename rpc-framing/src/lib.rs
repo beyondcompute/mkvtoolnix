@@ -38,7 +38,10 @@ pub enum FramingError {
     /// A declared length past the cap.
     TooLarge(usize),
     /// The stream ended part-way through a body.
-    Truncated { expected: usize, got: usize },
+    Truncated {
+        expected: usize,
+        got: usize,
+    },
 }
 
 impl std::fmt::Display for FramingError {
@@ -47,7 +50,10 @@ impl std::fmt::Display for FramingError {
             Self::Closed => write!(f, "the connection was closed"),
             Self::Io(e) => write!(f, "io error: {e}"),
             Self::BadHeader(h) => write!(f, "malformed header: {h}"),
-            Self::TooLarge(n) => write!(f, "declared length {n} exceeds the {MAXIMUM_MESSAGE} byte cap"),
+            Self::TooLarge(n) => write!(
+                f,
+                "declared length {n} exceeds the {MAXIMUM_MESSAGE} byte cap"
+            ),
             Self::Truncated { expected, got } => {
                 write!(f, "body truncated: expected {expected} bytes, read {got}")
             }
@@ -76,7 +82,10 @@ pub fn read_frame<R: BufRead>(input: &mut R) -> Result<Vec<u8>, FramingError> {
             // End of stream. Mid-header this is a truncation, but with nothing
             // read at all it is simply the end of the conversation.
             return Err(if saw_any_header {
-                FramingError::Truncated { expected: 0, got: 0 }
+                FramingError::Truncated {
+                    expected: 0,
+                    got: 0,
+                }
             } else {
                 FramingError::Closed
             });
@@ -120,7 +129,12 @@ pub fn read_frame<R: BufRead>(input: &mut R) -> Result<Vec<u8>, FramingError> {
     // framing is out of step" when reading a bug report.
     while filled < length {
         match input.read(&mut body[filled..])? {
-            0 => return Err(FramingError::Truncated { expected: length, got: filled }),
+            0 => {
+                return Err(FramingError::Truncated {
+                    expected: length,
+                    got: filled,
+                })
+            }
             n => filled += n,
         }
     }
@@ -155,12 +169,12 @@ mod tests {
         // Each of these is something the C++ side tolerates, so refusing any of
         // them would make this client stricter than the protocol.
         for input in [
-            "content-length: 2\r\n\r\n{}",                              // lowercase
-            "CONTENT-LENGTH: 2\r\n\r\n{}",                              // uppercase
-            "Content-Length:2\r\n\r\n{}",                               // no space
+            "content-length: 2\r\n\r\n{}", // lowercase
+            "CONTENT-LENGTH: 2\r\n\r\n{}", // uppercase
+            "Content-Length:2\r\n\r\n{}",  // no space
             "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}", // unknown header first
             "Content-Length: 2\r\nContent-Type: application/json\r\n\r\n{}", // and after
-            "Content-Length: 2\n\n{}",                                  // bare LF
+            "Content-Length: 2\n\n{}",     // bare LF
         ] {
             assert_eq!(read(input).unwrap(), b"{}", "failed on {input:?}");
         }
@@ -187,7 +201,10 @@ mod tests {
         let body = "line one\nline two\r\nline three";
         let mut framed = Vec::new();
         write_frame(&mut framed, body.as_bytes()).unwrap();
-        assert_eq!(read_frame(&mut Cursor::new(framed)).unwrap(), body.as_bytes());
+        assert_eq!(
+            read_frame(&mut Cursor::new(framed)).unwrap(),
+            body.as_bytes()
+        );
     }
 
     #[test]
@@ -210,18 +227,25 @@ mod tests {
     fn reports_a_truncated_body_with_what_arrived() {
         assert!(matches!(
             read("Content-Length: 10\r\n\r\nshort"),
-            Err(FramingError::Truncated { expected: 10, got: 5 })
+            Err(FramingError::Truncated {
+                expected: 10,
+                got: 5
+            })
         ));
     }
 
     #[test]
     fn refuses_a_frame_with_no_length() {
-        assert!(matches!(read("Content-Type: x\r\n\r\n{}"), Err(FramingError::BadHeader(_))));
+        assert!(matches!(
+            read("Content-Type: x\r\n\r\n{}"),
+            Err(FramingError::BadHeader(_))
+        ));
     }
 
     #[test]
     fn reads_two_frames_back_to_back() {
-        let mut stream = Cursor::new(b"Content-Length: 2\r\n\r\n{}Content-Length: 4\r\n\r\n[1,2]".to_vec());
+        let mut stream =
+            Cursor::new(b"Content-Length: 2\r\n\r\n{}Content-Length: 4\r\n\r\n[1,2]".to_vec());
         assert_eq!(read_frame(&mut stream).unwrap(), b"{}");
         // Deliberately wrong length in the second frame: it declares 4 and the
         // body is 5, so a reader that trusted the delimiter rather than the

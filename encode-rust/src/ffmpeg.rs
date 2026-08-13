@@ -23,10 +23,22 @@ impl Ffmpeg {
     pub fn find() -> Option<Self> {
         let path = which("ffmpeg")?;
 
-        let output = Command::new(&path).arg("-version").stdout(Stdio::piped()).stderr(Stdio::null()).output().ok()?;
-        let first = String::from_utf8_lossy(&output.stdout).lines().next().unwrap_or_default().to_owned();
+        let output = Command::new(&path)
+            .arg("-version")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        let first = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
 
-        Some(Self { path, version: first })
+        Some(Self {
+            path,
+            version: first,
+        })
     }
 
     /// The channel layouts an encoder will accept, as it declares them.
@@ -59,7 +71,11 @@ impl Ffmpeg {
 
         String::from_utf8_lossy(&output.stdout)
             .lines()
-            .find_map(|line| line.trim().strip_prefix("Supported channel layouts:").map(str::to_owned))
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix("Supported channel layouts:")
+                    .map(str::to_owned)
+            })
             .map(|listed| {
                 listed
                     .split_whitespace()
@@ -67,7 +83,9 @@ impl Ffmpeg {
                     // channels (FC+LFE)", which is prose rather than something
                     // `aformat` accepts. Three tokens, none of them a layout.
                     .filter(|token| {
-                        (*token != "channels") && !token.starts_with('(') && token.parse::<u32>().is_err()
+                        (*token != "channels")
+                            && !token.starts_with('(')
+                            && token.parse::<u32>().is_err()
                     })
                     .map(str::to_owned)
                     .collect()
@@ -84,8 +102,11 @@ impl Ffmpeg {
     /// on the machine, and a front-end offering a bitrate for FLAC is a
     /// front-end that never asked.
     pub fn lossless_encoders(&self) -> std::collections::HashSet<String> {
-        let Ok(output) =
-            Command::new(&self.path).args(["-hide_banner", "-codecs"]).stdout(Stdio::piped()).stderr(Stdio::null()).output()
+        let Ok(output) = Command::new(&self.path)
+            .args(["-hide_banner", "-codecs"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
         else {
             return std::collections::HashSet::new();
         };
@@ -97,7 +118,10 @@ impl Ffmpeg {
                 let (flags, rest) = line.split_once(' ')?;
 
                 // Six flags: D E type I L S. Audio, and lossless.
-                if (flags.len() != 6) || (flags.as_bytes()[2] != b'A') || (flags.as_bytes()[5] != b'S') {
+                if (flags.len() != 6)
+                    || (flags.as_bytes()[2] != b'A')
+                    || (flags.as_bytes()[5] != b'S')
+                {
                     return None;
                 }
 
@@ -109,7 +133,12 @@ impl Ffmpeg {
                 let named = description
                     .split_once("(encoders:")
                     .and_then(|(_, tail)| tail.split_once(')'))
-                    .map(|(names, _)| names.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+                    .map(|(names, _)| {
+                        names
+                            .split_whitespace()
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    })
                     .unwrap_or_else(|| vec![codec.to_owned()]);
 
                 Some(named)
@@ -143,7 +172,10 @@ impl Ffmpeg {
         // in hand -- this used to call `duration_ms`, which ran `-i` again for
         // the same description, on a path the front-end waits on before it can
         // open a box.
-        let mut found = Source { duration_ms: duration_in(&text), ..Source::default() };
+        let mut found = Source {
+            duration_ms: duration_in(&text),
+            ..Source::default()
+        };
 
         // "  Stream #0:1[0x2](jpn): Audio: dts (DTS-HD MA) (...), 48000 Hz,
         //   5.1(side), fltp, 4523 kb/s"
@@ -169,7 +201,10 @@ impl Ffmpeg {
                 "5.1" | "6.0" | "hexagonal" => Some(6),
                 "6.1" | "7.0" => Some(7),
                 "7.1" | "octagonal" => Some(8),
-                other => match other.strip_suffix(" channels").and_then(|count| count.parse().ok()) {
+                other => match other
+                    .strip_suffix(" channels")
+                    .and_then(|count| count.parse().ok())
+                {
                     Some(count) => Some(count),
                     None => found.channels,
                 },
@@ -380,9 +415,16 @@ impl Job {
                 // that libopus does accept.
                 const CANONICAL: &str = "7.1|5.1|5.0|quad|4.0|3.0|stereo|mono";
 
-                let accepted = if self.layouts.is_empty() { CANONICAL.to_owned() } else { self.layouts.join("|") };
+                let accepted = if self.layouts.is_empty() {
+                    CANONICAL.to_owned()
+                } else {
+                    self.layouts.join("|")
+                };
 
-                arguments.extend(["-af".to_owned(), format!("aformat=channel_layouts={accepted}")]);
+                arguments.extend([
+                    "-af".to_owned(),
+                    format!("aformat=channel_layouts={accepted}"),
+                ]);
                 arguments.extend(["-c:a".to_owned(), codec.clone()]);
 
                 // The source's statistics tags describe the source. ffmpeg
@@ -444,7 +486,8 @@ impl Running {
 fn stream_line(text: &str, track: u64) -> Option<&str> {
     let wanted = format!("Stream #0:{track}");
 
-    text.lines().find(|line| line.trim_start().starts_with(&wanted))
+    text.lines()
+        .find(|line| line.trim_start().starts_with(&wanted))
 }
 
 /// What ffmpeg called that stream: "Audio", "Video", "Subtitle".
@@ -522,7 +565,6 @@ pub fn percent_from(microseconds: u64, duration_ms: u64) -> u8 {
 
     ((microseconds / 1_000 * 100 / duration_ms).min(100)) as u8
 }
-
 
 /// The first executable of that name on the PATH.
 ///
@@ -609,7 +651,11 @@ Input #0, matroska,webm, from 'a.mkv':
         let kind = |track| stream_line(DESCRIBED, track).and_then(kind_in);
 
         assert_eq!(kind(0).as_deref(), Some("Video"));
-        assert_eq!(kind(1).as_deref(), Some("Audio"), "a hex id and a language before the kind");
+        assert_eq!(
+            kind(1).as_deref(),
+            Some("Audio"),
+            "a hex id and a language before the kind"
+        );
         assert_eq!(kind(2).as_deref(), Some("Audio"), "a fourcc after it");
         assert_eq!(kind(3).as_deref(), Some("Audio"), "and neither");
         assert_eq!(kind(4).as_deref(), Some("Subtitle"));
@@ -624,16 +670,25 @@ Input #0, matroska,webm, from 'a.mkv':
         // a zero that would read as a known length and divide into a percentage.
         assert_eq!(duration_in("  Duration: N/A, bitrate: N/A\n"), None);
         assert_eq!(duration_in("no description at all"), None);
-        assert_eq!(duration_in("  Duration: 00:00:00.00, start: 0.0\n"), None, "zero is not a length");
+        assert_eq!(
+            duration_in("  Duration: 00:00:00.00, start: 0.0\n"),
+            None,
+            "zero is not a length"
+        );
     }
 
     #[test]
     fn a_stream_index_is_matched_not_counted() {
         // `#0:1` is a prefix of `#0:10`, which is safe only because ffmpeg
         // numbers contiguously -- the ten-stream case is what says so.
-        let many: String = (0..12).map(|n| format!("  Stream #0:{n}: Audio: flac, 48000 Hz\n")).collect();
+        let many: String = (0..12)
+            .map(|n| format!("  Stream #0:{n}: Audio: flac, 48000 Hz\n"))
+            .collect();
 
-        assert!(stream_line(&many, 1).is_some_and(|line| line.contains("#0:1:")), "matched #0:10 for #0:1");
+        assert!(
+            stream_line(&many, 1).is_some_and(|line| line.contains("#0:1:")),
+            "matched #0:10 for #0:1"
+        );
         assert!(stream_line(&many, 10).is_some_and(|line| line.contains("#0:10:")));
     }
 
@@ -646,17 +701,22 @@ Input #0, matroska,webm, from 'a.mkv':
         let names: Vec<String> = parsed(LISTING).into_iter().map(|(name, _)| name).collect();
 
         assert_eq!(names, vec!["aac".to_owned(), "libopus".to_owned()]);
-        assert!(!names.iter().any(|name| name == "="), "the legend came through as an encoder");
+        assert!(
+            !names.iter().any(|name| name == "="),
+            "the legend came through as an encoder"
+        );
     }
 
     #[test]
     fn a_listing_with_no_separator_is_still_read() {
         // An ffmpeg that formats differently should cost the odd bad entry, not
         // the whole list: an empty list is indistinguishable from "no ffmpeg".
-        let names: Vec<String> = parsed(" A....D aac                  AAC\n").into_iter().map(|(name, _)| name).collect();
+        let names: Vec<String> = parsed(" A....D aac                  AAC\n")
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
         assert_eq!(names, vec!["aac".to_owned()]);
     }
-
 
     fn job(codec: Option<&str>) -> Job {
         Job {
@@ -673,7 +733,11 @@ Input #0, matroska,webm, from 'a.mkv':
     /// The pair either side of a flag, so an assertion says "this value, for
     /// this flag" rather than "this string appears somewhere".
     fn value_of(arguments: &[String], flag: &str) -> Option<String> {
-        arguments.iter().position(|argument| argument == flag).and_then(|at| arguments.get(at + 1)).cloned()
+        arguments
+            .iter()
+            .position(|argument| argument == flag)
+            .and_then(|at| arguments.get(at + 1))
+            .cloned()
     }
 
     #[test]
@@ -690,8 +754,16 @@ Input #0, matroska,webm, from 'a.mkv':
             let arguments = job(codec).arguments();
             let what = codec.unwrap_or("a pass-through");
 
-            assert_eq!(value_of(&arguments, "-map_chapters").as_deref(), Some("-1"), "{what} carries chapters");
-            assert_eq!(value_of(&arguments, "-map_metadata:g").as_deref(), Some("-1"), "{what} carries the title");
+            assert_eq!(
+                value_of(&arguments, "-map_chapters").as_deref(),
+                Some("-1"),
+                "{what} carries chapters"
+            );
+            assert_eq!(
+                value_of(&arguments, "-map_metadata:g").as_deref(),
+                Some("-1"),
+                "{what} carries the title"
+            );
 
             // And not the blunt version of the second one. `-map_metadata -1`
             // takes the stream's language and name with it -- ffmpeg 8.1 returns
@@ -713,7 +785,15 @@ Input #0, matroska,webm, from 'a.mkv':
         let copied = job(None).arguments();
         let encoded = job(Some("libopus")).arguments();
 
-        assert!(!copied.iter().any(|argument| argument == "NUMBER_OF_BYTES="), "a copy cleared what is still true");
-        assert!(encoded.iter().any(|argument| argument == "NUMBER_OF_BYTES="), "a re-encode kept a stale size");
+        assert!(
+            !copied.iter().any(|argument| argument == "NUMBER_OF_BYTES="),
+            "a copy cleared what is still true"
+        );
+        assert!(
+            encoded
+                .iter()
+                .any(|argument| argument == "NUMBER_OF_BYTES="),
+            "a re-encode kept a stale size"
+        );
     }
 }

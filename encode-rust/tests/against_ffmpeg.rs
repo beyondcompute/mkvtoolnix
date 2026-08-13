@@ -33,12 +33,17 @@ impl Sidecar {
         std::fs::write(&scripted, script).expect("writing the script");
 
         let fake = directory.join("ffmpeg");
-        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/fake-ffmpeg"), &fake).expect("copying the fake");
+        std::fs::copy(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/fake-ffmpeg"),
+            &fake,
+        )
+        .expect("copying the fake");
 
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("making it runnable");
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
+                .expect("making it runnable");
         }
 
         Self::with_ffmpeg(Some((directory.to_path_buf(), scripted)))
@@ -64,14 +69,23 @@ impl Sidecar {
         let input = child.stdin.take().expect("stdin");
         let output = BufReader::new(child.stdout.take().expect("stdout"));
 
-        Self { child, input, output, id: 0, notifications: Vec::new() }
+        Self {
+            child,
+            input,
+            output,
+            id: 0,
+            notifications: Vec::new(),
+        }
     }
 
     /// Sends, then reads until the *reply* arrives, keeping whatever
     /// notifications overtake it. That is the case a naive client gets wrong.
     fn call(&mut self, method: &str, params: Value) -> Value {
         self.id += 1;
-        let body = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": self.id, "method": method, "params": params })).unwrap();
+        let body = serde_json::to_vec(
+            &json!({ "jsonrpc": "2.0", "id": self.id, "method": method, "params": params }),
+        )
+        .unwrap();
 
         rpc_framing::write_frame(&mut self.input, &body).expect("writing");
         self.input.flush().expect("flushing");
@@ -112,7 +126,11 @@ impl Sidecar {
 
     /// Reads until the named notification arrives, or gives up.
     fn wait_for(&mut self, method: &str) -> Value {
-        if let Some(found) = self.notifications.iter().find(|note| note["method"] == method) {
+        if let Some(found) = self
+            .notifications
+            .iter()
+            .find(|note| note["method"] == method)
+        {
             return found.clone();
         }
 
@@ -139,7 +157,9 @@ impl Drop for Sidecar {
 }
 
 fn have_ffmpeg(sidecar: &mut Sidecar) -> bool {
-    sidecar.call("encode.probe", json!({}))["result"]["available"].as_bool().unwrap_or(false)
+    sidecar.call("encode.probe", json!({}))["result"]["available"]
+        .as_bool()
+        .unwrap_or(false)
 }
 
 /// A few seconds of silence, muxed by ffmpeg itself -- so the fixture needs
@@ -149,7 +169,16 @@ fn a_source(directory: &std::path::Path) -> String {
 
     let made = Command::new("ffmpeg")
         .args(["-y", "-hide_banner", "-loglevel", "error"])
-        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "3", "-c:a", "flac"])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-t",
+            "3",
+            "-c:a",
+            "flac",
+        ])
         .arg(&path)
         .status()
         .expect("ffmpeg should run");
@@ -167,7 +196,16 @@ fn a_source_with_video(directory: &std::path::Path) -> String {
 
     let made = Command::new("ffmpeg")
         .args(["-y", "-hide_banner", "-loglevel", "error"])
-        .args(["-f", "lavfi", "-i", "testsrc=size=32x32:rate=5", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=32x32:rate=5",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+        ])
         .args(["-t", "1", "-c:v", "libx264", "-c:a", "flac", "-shortest"])
         .arg(&path)
         .status()
@@ -191,16 +229,29 @@ fn it_announces_what_it_can_do() {
 
     assert_eq!(hello["result"]["protocol"], 1);
 
-    let capabilities = hello["result"]["capabilities"].as_array().expect("capabilities").clone();
+    let capabilities = hello["result"]["capabilities"]
+        .as_array()
+        .expect("capabilities")
+        .clone();
     assert!(capabilities.contains(&json!("encode")), "{capabilities:?}");
 
     // A build that can copy a stream but has no encoders is still useful, so
     // the two are announced separately.
-    assert!(capabilities.contains(&json!("passthrough")), "{capabilities:?}");
+    assert!(
+        capabilities.contains(&json!("passthrough")),
+        "{capabilities:?}"
+    );
 
     // An unknown method is an error the session survives.
-    assert_eq!(sidecar.call("encode.nonsense", json!({}))["error"]["code"], -32601);
-    assert_eq!(sidecar.call("core.hello", json!({}))["result"]["protocol"], 1, "and it still answers");
+    assert_eq!(
+        sidecar.call("encode.nonsense", json!({}))["error"]["code"],
+        -32601
+    );
+    assert_eq!(
+        sidecar.call("core.hello", json!({}))["result"]["protocol"],
+        1,
+        "and it still answers"
+    );
 }
 
 #[test]
@@ -225,7 +276,9 @@ fn a_pass_through_copies_the_stream() {
 
     assert_eq!(started["result"]["started"], true, "{started}");
     assert!(
-        started["result"]["arguments"].as_array().is_some_and(|args| args.contains(&json!("copy"))),
+        started["result"]["arguments"]
+            .as_array()
+            .is_some_and(|args| args.contains(&json!("copy"))),
         "a pass-through should copy: {started}"
     );
 
@@ -233,7 +286,10 @@ fn a_pass_through_copies_the_stream() {
     assert_eq!(finished["params"]["status"], "ok", "{finished}");
 
     assert!(output.exists(), "it should have produced a file");
-    assert!(finished["params"]["bytes"].as_u64().unwrap_or(0) > 0, "and said how big it is: {finished}");
+    assert!(
+        finished["params"]["bytes"].as_u64().unwrap_or(0) > 0,
+        "and said how big it is: {finished}"
+    );
 
     // Progress is a fraction of a duration the caller supplied. Without one
     // there is no fraction, which is a thing to say rather than to guess.
@@ -244,7 +300,10 @@ fn a_pass_through_copies_the_stream() {
         .filter_map(|note| note["params"]["percent"].as_i64())
         .collect();
 
-    assert!(progress.windows(2).all(|pair| pair[0] <= pair[1]), "progress went backwards: {progress:?}");
+    assert!(
+        progress.windows(2).all(|pair| pair[0] <= pair[1]),
+        "progress went backwards: {progress:?}"
+    );
 
     let _ = std::fs::remove_dir_all(&directory);
 }
@@ -273,7 +332,12 @@ fn a_source_that_is_a_film(directory: &std::path::Path) -> String {
         // input option belonging to the metadata file, and the silence stays
         // infinite -- which is a fixture that never finishes being built.
         .args(["-t", "3", "-map_metadata", "1", "-c:a", "flac"])
-        .args(["-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "title=Surround"])
+        .args([
+            "-metadata:s:a:0",
+            "language=eng",
+            "-metadata:s:a:0",
+            "title=Surround",
+        ])
         .arg(&path)
         .status()
         .expect("ffmpeg should run");
@@ -320,14 +384,24 @@ fn a_re_encoded_track_comes_out_as_a_track() {
     let finished = sidecar.wait_for("encode.finished");
     assert_eq!(finished["params"]["status"], "ok", "{finished}");
 
-    let chapters = probed(&output, "chapter").get("chapters").cloned().unwrap_or(json!([]));
-    assert_eq!(chapters, json!([]), "the film's chapters came with the track");
+    let chapters = probed(&output, "chapter")
+        .get("chapters")
+        .cloned()
+        .unwrap_or(json!([]));
+    assert_eq!(
+        chapters,
+        json!([]),
+        "the film's chapters came with the track"
+    );
 
     // Nor the film's title. A file claiming to be "A Film" is one the front-end
     // will offer as the title of the mux.
     let format = probed(&output, "format_tags");
     let title = format["format"]["tags"]["title"].as_str();
-    assert_eq!(title, None, "the film's title came with the track: {format}");
+    assert_eq!(
+        title, None,
+        "the film's title came with the track: {format}"
+    );
 
     // And what should survive did. The new track stands in for the old one, so
     // it has to be the same track in every respect but its bytes -- which is why
@@ -335,15 +409,31 @@ fn a_re_encoded_track_comes_out_as_a_track() {
     // `-map_metadata -1`, which takes these two with it.
     let streams = probed(&output, "stream_tags");
     let tags = &streams["streams"][0]["tags"];
-    assert_eq!(tags["language"].as_str(), Some("eng"), "the language was lost: {streams}");
-    assert_eq!(tags["title"].as_str(), Some("Surround"), "the track's name was lost: {streams}");
+    assert_eq!(
+        tags["language"].as_str(),
+        Some("eng"),
+        "the language was lost: {streams}"
+    );
+    assert_eq!(
+        tags["title"].as_str(),
+        Some("Surround"),
+        "the track's name was lost: {streams}"
+    );
 
     // The statistics the source stated describe the source. A re-encode that
     // kept them has a 2.7 kB file claiming a gigabyte, and a front-end believes
     // it, because a file stating its own size is normally the cheapest truth
     // there is.
-    assert_eq!(tags["NUMBER_OF_BYTES"].as_str(), None, "a stale size came through: {streams}");
-    assert_eq!(tags["BPS"].as_str(), None, "a stale bitrate came through: {streams}");
+    assert_eq!(
+        tags["NUMBER_OF_BYTES"].as_str(),
+        None,
+        "a stale size came through: {streams}"
+    );
+    assert_eq!(
+        tags["BPS"].as_str(),
+        None,
+        "a stale bitrate came through: {streams}"
+    );
 
     let _ = std::fs::remove_dir_all(&directory);
 }
@@ -371,11 +461,17 @@ fn a_failure_leaves_nothing_behind() {
         "encode.run",
         json!({ "source": directory.join("absent.mka").to_string_lossy(), "track": 0, "output": output.to_string_lossy() }),
     );
-    assert_eq!(started["result"]["started"], true, "it starts, and fails: {started}");
+    assert_eq!(
+        started["result"]["started"], true,
+        "it starts, and fails: {started}"
+    );
 
     let finished = sidecar.wait_for("encode.finished");
     assert_eq!(finished["params"]["status"], "failed", "{finished}");
-    assert!(!output.exists(), "nothing should be left at the output path");
+    assert!(
+        !output.exists(),
+        "nothing should be left at the output path"
+    );
 
     // And the reason is passed on rather than swallowed: it is the only thing
     // anyone can act on.
@@ -383,7 +479,10 @@ fn a_failure_leaves_nothing_behind() {
     assert!(!error.is_empty(), "the failure should say why: {finished}");
 
     // The session survives it, and will take another.
-    assert_eq!(sidecar.call("encode.state", json!({}))["result"]["encoding"], false);
+    assert_eq!(
+        sidecar.call("encode.state", json!({}))["result"]["encoding"],
+        false
+    );
 
     let _ = std::fs::remove_dir_all(&directory);
 }
@@ -414,7 +513,10 @@ fn a_stopped_encode_leaves_nothing_behind() {
     // Waited until it is really working, so there is a partial file to be left
     // behind if nothing removes it.
     sidecar.wait_for("encode.progress");
-    assert!(output.exists(), "the fixture should have written something to stop");
+    assert!(
+        output.exists(),
+        "the fixture should have written something to stop"
+    );
 
     let stopping = sidecar.call("encode.abort", json!({}));
     assert_eq!(stopping["result"]["stopping"], true, "{stopping}");
@@ -425,9 +527,17 @@ fn a_stopped_encode_leaves_nothing_behind() {
     // The point. An encode is abandoned rather than paused -- nothing resumes
     // it -- and a partial file at the path a front-end is about to be told is a
     // result is litter that looks like one.
-    assert!(!output.exists(), "a stopped encode must leave nothing at {}", output.display());
+    assert!(
+        !output.exists(),
+        "a stopped encode must leave nothing at {}",
+        output.display()
+    );
 
-    assert_eq!(sidecar.call("encode.state", json!({}))["result"]["encoding"], false, "nothing left running");
+    assert_eq!(
+        sidecar.call("encode.state", json!({}))["result"]["encoding"],
+        false,
+        "nothing left running"
+    );
 
     let _ = std::fs::remove_dir_all(&directory);
 }
@@ -454,9 +564,15 @@ fn a_failure_after_the_output_exists_still_leaves_nothing() {
 
     let finished = sidecar.wait_for("encode.finished");
     assert_eq!(finished["params"]["status"], "failed", "{finished}");
-    assert_eq!(finished["params"]["exitCode"], 3, "the code it failed with: {finished}");
+    assert_eq!(
+        finished["params"]["exitCode"], 3,
+        "the code it failed with: {finished}"
+    );
 
-    assert!(!output.exists(), "what a failed encode wrote must not survive it");
+    assert!(
+        !output.exists(),
+        "what a failed encode wrote must not survive it"
+    );
 
     let _ = std::fs::remove_dir_all(&directory);
 }
@@ -480,7 +596,10 @@ fn a_preexisting_output_is_refused_and_preserved() {
 
     assert_eq!(refused["error"]["code"], -32013, "{refused}");
     assert_eq!(std::fs::read_to_string(&output).unwrap(), "keep this");
-    assert_eq!(sidecar.call("encode.state", json!({}))["result"]["encoding"], false);
+    assert_eq!(
+        sidecar.call("encode.state", json!({}))["result"]["encoding"],
+        false
+    );
 
     let _ = std::fs::remove_dir_all(&directory);
 }
@@ -501,7 +620,10 @@ fn shutdown_stops_the_child_and_cleans_its_output() {
         }),
     );
     sidecar.wait_for("encode.progress");
-    assert!(output.exists(), "the fixture should have written a partial output");
+    assert!(
+        output.exists(),
+        "the fixture should have written a partial output"
+    );
 
     let began = std::time::Instant::now();
     let stopped = sidecar.call("core.shutdown", json!({}));
@@ -515,7 +637,10 @@ fn shutdown_stops_the_child_and_cleans_its_output() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 
-    assert!(sidecar.child.try_wait().ok().flatten().is_some(), "the sidecar did not stop promptly");
+    assert!(
+        sidecar.child.try_wait().ok().flatten().is_some(),
+        "the sidecar did not stop promptly"
+    );
     assert!(!output.exists(), "shutdown left the partial output behind");
 
     let _ = std::fs::remove_dir_all(&directory);
@@ -530,15 +655,27 @@ fn the_encoder_list_comes_from_the_build() {
     }
 
     let encoders = sidecar.call("encode.encoders", json!({}));
-    let list = encoders["result"]["encoders"].as_array().expect("a list").clone();
+    let list = encoders["result"]["encoders"]
+        .as_array()
+        .expect("a list")
+        .clone();
 
     assert!(!list.is_empty(), "a build with ffmpeg has audio encoders");
-    assert!(list.iter().all(|entry| entry["name"].as_str().is_some_and(|name| !name.is_empty())));
+    assert!(list
+        .iter()
+        .all(|entry| entry["name"].as_str().is_some_and(|name| !name.is_empty())));
 
     // Whatever this build has, rather than a table written here -- but every
     // ffmpeg has this one, so a parse that returned nonsense would show.
-    let names: Vec<&str> = list.iter().filter_map(|entry| entry["name"].as_str()).collect();
-    assert!(names.contains(&"flac"), "expected flac among {} encoders", names.len());
+    let names: Vec<&str> = list
+        .iter()
+        .filter_map(|entry| entry["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"flac"),
+        "expected flac among {} encoders",
+        names.len()
+    );
 }
 
 /// A surround track whose layout libopus refuses by name.
@@ -565,7 +702,20 @@ fn a_side_surround_source_encodes_rather_than_being_refused() {
     let target = directory.join("side.opus.mka");
 
     let made = std::process::Command::new("ffmpeg")
-        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=5.1(side)", "-t", "1", "-c:a", "flac"])
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=5.1(side)",
+            "-t",
+            "1",
+            "-c:a",
+            "flac",
+        ])
         .arg(&source)
         .status();
 
@@ -586,20 +736,33 @@ fn a_side_surround_source_encodes_rather_than_being_refused() {
     );
 
     let finished = sidecar.wait_for("encode.finished")["params"].clone();
-    assert_eq!(finished["status"], "ok", "a 5.1(side) source was refused: {finished}");
+    assert_eq!(
+        finished["status"], "ok",
+        "a 5.1(side) source was refused: {finished}"
+    );
     assert!(target.is_file(), "it reported ok and produced nothing");
 
     // Six channels still. The conversion is a rename of the layout, not a
     // downmix: losing the surround channels would be a worse answer than the
     // error was.
     let probed = std::process::Command::new("ffprobe")
-        .args(["-v", "error", "-show_entries", "stream=channels", "-of", "default=nw=1"])
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=channels",
+            "-of",
+            "default=nw=1",
+        ])
         .arg(&target)
         .output();
 
     if let Ok(probed) = probed {
         let text = String::from_utf8_lossy(&probed.stdout);
-        assert!(text.contains("channels=6"), "the surround channels were lost: {text}");
+        assert!(
+            text.contains("channels=6"),
+            "the surround channels were lost: {text}"
+        );
     }
 }
 
@@ -626,12 +789,24 @@ fn an_encoded_track_does_not_inherit_the_sources_size() {
 
     let made = std::process::Command::new("ffmpeg")
         .args([
-            "-y", "-hide_banner", "-loglevel", "error",
-            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1", "-c:a", "flac",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-t",
+            "1",
+            "-c:a",
+            "flac",
             // What mkvmerge would have written, and a number nothing could
             // mistake for this file's own.
-            "-metadata:s:a:0", "BPS=4000000",
-            "-metadata:s:a:0", "NUMBER_OF_BYTES=999999999",
+            "-metadata:s:a:0",
+            "BPS=4000000",
+            "-metadata:s:a:0",
+            "NUMBER_OF_BYTES=999999999",
         ])
         .arg(&source)
         .status();
@@ -656,15 +831,28 @@ fn an_encoded_track_does_not_inherit_the_sources_size() {
     assert_eq!(finished["status"], "ok", "the encode failed: {finished}");
 
     let probed = std::process::Command::new("ffprobe")
-        .args(["-v", "error", "-show_entries", "stream_tags", "-of", "default=nw=1"])
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream_tags",
+            "-of",
+            "default=nw=1",
+        ])
         .arg(&target)
         .output();
 
     let Ok(probed) = probed else { return };
     let tags = String::from_utf8_lossy(&probed.stdout);
 
-    assert!(!tags.contains("999999999"), "the original's byte count came across: {tags}");
-    assert!(!tags.contains("4000000"), "the original's bitrate came across: {tags}");
+    assert!(
+        !tags.contains("999999999"),
+        "the original's byte count came across: {tags}"
+    );
+    assert!(
+        !tags.contains("4000000"),
+        "the original's bitrate came across: {tags}"
+    );
 }
 
 #[test]
@@ -690,9 +878,14 @@ fn an_index_that_names_a_video_stream_is_refused() {
         json!({ "source": source, "track": 0, "output": output.to_string_lossy() }),
     );
 
-    assert_eq!(refused["error"]["code"], -32602, "stream 0 is the video: {refused}");
+    assert_eq!(
+        refused["error"]["code"], -32602,
+        "stream 0 is the video: {refused}"
+    );
     assert!(
-        refused["error"]["message"].as_str().is_some_and(|why| why.contains("not audio")),
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|why| why.contains("not audio")),
         "the message should say what it found: {refused}"
     );
     assert!(!output.exists(), "a refused run reserved an output anyway");
@@ -704,7 +897,10 @@ fn an_index_that_names_a_video_stream_is_refused() {
         json!({ "source": source, "track": 1, "output": output.to_string_lossy(), "codec": "libopus", "bitrate": "64k" }),
     );
 
-    assert!(started["result"]["started"].as_bool().unwrap_or(false), "the audio track should start: {started}");
+    assert!(
+        started["result"]["started"].as_bool().unwrap_or(false),
+        "the audio track should start: {started}"
+    );
 
     let _ = std::fs::remove_dir_all(&directory);
 }

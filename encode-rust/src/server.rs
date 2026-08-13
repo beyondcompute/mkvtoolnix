@@ -5,8 +5,8 @@
 //! inherited. That is the same rule `mkvtoolnix-core`'s main.cpp keeps by
 //! redirecting `g_mm_stdio` to stderr, and for the same reason.
 
-use std::io::{BufReader, Write};
 use std::fs::OpenOptions;
+use std::io::{BufReader, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -90,7 +90,9 @@ impl State {
 }
 
 pub fn serve() {
-    let output = Arc::new(Output { lock: Mutex::new(()) });
+    let output = Arc::new(Output {
+        lock: Mutex::new(()),
+    });
     let state = Arc::new(State::default());
 
     let mut input = BufReader::new(std::io::stdin());
@@ -103,7 +105,11 @@ pub fn serve() {
         };
 
         let id = message.get("id").cloned().unwrap_or(Value::Null);
-        let method = message.get("method").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let method = message
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
 
         // A notification -- no id -- is answered with nothing at all, including
@@ -111,7 +117,9 @@ pub fn serve() {
         let answering = !id.is_null();
 
         match dispatch(&method, &params, &output, &state) {
-            Ok(result) if answering => output.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result })),
+            Ok(result) if answering => {
+                output.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+            }
             Err((code, message)) if answering => output.send(&error(id, code, &message)),
             _ => {}
         }
@@ -159,7 +167,9 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
             // "passthrough" is announced separately from "encode": a build that
             // can copy a stream but has no encoders is still useful, and a
             // front-end should be able to tell.
-            capabilities: ["encode", "passthrough", "notifications"].map(str::to_owned).to_vec(),
+            capabilities: ["encode", "passthrough", "notifications"]
+                .map(str::to_owned)
+                .to_vec(),
         }),
 
         wire::method::SHUTDOWN => {
@@ -171,7 +181,11 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
         // A front-end should be able to say "install ffmpeg" rather than fail at
         // the moment somebody asks for an encode.
         wire::method::PROBE => answered(match Ffmpeg::find() {
-            None => wire::Probe { available: false, version: None, path: None },
+            None => wire::Probe {
+                available: false,
+                version: None,
+                path: None,
+            },
             Some(found) => wire::Probe {
                 available: true,
                 version: Some(found.version),
@@ -255,7 +269,9 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
             answered(wire::Stopping { stopping: true })
         }
 
-        wire::method::STATE => answered(wire::Encoding { encoding: state.encoding.load(Ordering::SeqCst) }),
+        wire::method::STATE => answered(wire::Encoding {
+            encoding: state.encoding.load(Ordering::SeqCst),
+        }),
 
         _ => Err((-32601, format!("no such method: {method}"))),
     }
@@ -287,10 +303,17 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
     // file, or there is no such stream -- and ffmpeg says both of those better
     // than a guess from here would ("Stream map '0:9' matches no streams").
     let about = found.source(std::path::Path::new(source), asked.track);
-    if let Some(kind) = about.kind.as_deref().filter(|kind| !kind.eq_ignore_ascii_case("audio")) {
+    if let Some(kind) = about
+        .kind
+        .as_deref()
+        .filter(|kind| !kind.eq_ignore_ascii_case("audio"))
+    {
         return Err((
             -32602,
-            format!("track {} of that file is {kind}, not audio -- the numbering does not match", asked.track),
+            format!(
+                "track {} of that file is {kind}, not audio -- the numbering does not match",
+                asked.track
+            ),
         ));
     }
 
@@ -322,7 +345,10 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
 
     let job = Job {
         source: source.into(),
-        layouts: codec.as_deref().map(|codec| found.channel_layouts(codec)).unwrap_or_default(),
+        layouts: codec
+            .as_deref()
+            .map(|codec| found.channel_layouts(codec))
+            .unwrap_or_default(),
         // From the request, and required there: this was `unwrap_or(0)`, so a
         // caller whose field name did not match encoded the first track instead
         // and was told it worked.
@@ -353,12 +379,21 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         // Last, and always. A front-end that never hears this shows a bar for
         // ever -- which is why `encode.state` exists as well, so a lost
         // notification is a missed refresh rather than a stuck screen.
-        output.notify(wire::note::FINISHED, serde_json::to_value(outcome).unwrap_or_default());
+        output.notify(
+            wire::note::FINISHED,
+            serde_json::to_value(outcome).unwrap_or_default(),
+        );
     });
 
-    *state.worker.lock().unwrap_or_else(|error| error.into_inner()) = Some(worker);
+    *state
+        .worker
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(worker);
 
-    answered(wire::Started { started: true, arguments })
+    answered(wire::Started {
+        started: true,
+        arguments,
+    })
 }
 
 fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> wire::Finished {
@@ -405,11 +440,16 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> w
             // which is exactly what an unknown duration used to look like.
             if let Some(microseconds) = ffmpeg::out_time_of(&line) {
                 let progress = wire::Progress {
-                    percent: job.duration_ms.map(|total| ffmpeg::percent_from(microseconds, total)),
+                    percent: job
+                        .duration_ms
+                        .map(|total| ffmpeg::percent_from(microseconds, total)),
                     out_time_ms: Some(microseconds / 1000),
                 };
 
-                output.notify(wire::note::PROGRESS, serde_json::to_value(progress).unwrap_or_default());
+                output.notify(
+                    wire::note::PROGRESS,
+                    serde_json::to_value(progress).unwrap_or_default(),
+                );
             }
         }
     }
@@ -431,7 +471,13 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> w
         let _ = std::fs::remove_file(&job.output);
         let _ = complaints.join();
 
-        return wire::Finished { status: wire::Outcome::Aborted, output: None, bytes: None, exit_code: None, error: None };
+        return wire::Finished {
+            status: wire::Outcome::Aborted,
+            output: None,
+            bytes: None,
+            exit_code: None,
+            error: None,
+        };
     }
 
     let status = match child.as_mut() {
@@ -445,7 +491,11 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> w
         Ok(status) if status.success() => wire::Finished {
             status: wire::Outcome::Ok,
             output: Some(job.output.to_string_lossy().into_owned()),
-            bytes: Some(std::fs::metadata(&job.output).map(|meta| meta.len()).unwrap_or(0)),
+            bytes: Some(
+                std::fs::metadata(&job.output)
+                    .map(|meta| meta.len())
+                    .unwrap_or(0),
+            ),
             exit_code: None,
             error: None,
         },
@@ -461,7 +511,11 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> w
                 output: None,
                 bytes: None,
                 exit_code: status.code(),
-                error: Some(if complaints.is_empty() { "ffmpeg failed".to_owned() } else { complaints }),
+                error: Some(if complaints.is_empty() {
+                    "ffmpeg failed".to_owned()
+                } else {
+                    complaints
+                }),
             }
         }
 
@@ -474,5 +528,11 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> w
 
 /// An ending that says why, with the fields the other paths fill in left empty.
 fn failed(why: String) -> wire::Finished {
-    wire::Finished { status: wire::Outcome::Failed, output: None, bytes: None, exit_code: None, error: Some(why) }
+    wire::Finished {
+        status: wire::Outcome::Failed,
+        output: None,
+        bytes: None,
+        exit_code: None,
+        error: Some(why),
+    }
 }

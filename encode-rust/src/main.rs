@@ -16,7 +16,9 @@ mod server;
 fn main() {
     // One mode, for now. The argument is accepted because the core takes it and
     // a driver that spawns both should not have to remember which is which.
-    let serving = std::env::args().nth(1).is_none_or(|argument| argument == "serve");
+    let serving = std::env::args()
+        .nth(1)
+        .is_none_or(|argument| argument == "serve");
 
     if !serving {
         eprintln!("usage: mtx-encode [serve]");

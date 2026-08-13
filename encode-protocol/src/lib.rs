@@ -83,7 +83,11 @@ pub struct Run {
     pub bitrate: Option<String>,
     /// What the caller already knows, so the sidecar need not ask ffmpeg. Absent
     /// is the usual case.
-    #[serde(default, rename = "durationMs", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "durationMs",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub duration_ms: Option<u64>,
 }
 
@@ -238,7 +242,10 @@ mod tests {
     fn a_request_with_nothing_in_it_is_still_an_object() {
         // A unit struct would serialise to `null`, and the far side reads params
         // as an object.
-        assert_eq!(serde_json::to_value(Nothing {}).unwrap(), serde_json::json!({}));
+        assert_eq!(
+            serde_json::to_value(Nothing {}).unwrap(),
+            serde_json::json!({})
+        );
     }
 
     #[test]
@@ -247,19 +254,29 @@ mod tests {
         // `params.get("track")…unwrap_or(0)`, so a caller that named the field
         // anything else encoded the first track and was told it worked.
         let missing = serde_json::json!({ "source": "a.mkv", "output": "b.mka" });
-        let error = serde_json::from_value::<Run>(missing).expect_err("a run with no track must not parse");
-        assert!(error.to_string().contains("track"), "the error should name the field: {error}");
+        let error =
+            serde_json::from_value::<Run>(missing).expect_err("a run with no track must not parse");
+        assert!(
+            error.to_string().contains("track"),
+            "the error should name the field: {error}"
+        );
 
         let named = serde_json::json!({ "source": "a.mkv", "output": "b.mka", "track": 3 });
-        assert_eq!(serde_json::from_value::<Run>(named).expect("a complete run").track, 3);
+        assert_eq!(
+            serde_json::from_value::<Run>(named)
+                .expect("a complete run")
+                .track,
+            3
+        );
     }
 
     #[test]
     fn what_the_sidecar_may_leave_out_it_may_leave_out() {
         // Optional means optional in both directions: absent on the way in, and
         // absent rather than null on the way out.
-        let run: Run = serde_json::from_value(serde_json::json!({ "source": "a", "track": 0, "output": "b" }))
-            .expect("the pass-through form");
+        let run: Run =
+            serde_json::from_value(serde_json::json!({ "source": "a", "track": 0, "output": "b" }))
+                .expect("the pass-through form");
         assert!(run.codec.is_none() && run.bitrate.is_none() && run.duration_ms.is_none());
         assert_eq!(
             serde_json::to_value(&run).unwrap(),
@@ -270,18 +287,35 @@ mod tests {
 
     #[test]
     fn an_ending_is_one_of_three_words() {
-        assert_eq!(serde_json::to_value(Outcome::Ok).unwrap(), serde_json::json!("ok"));
-        assert_eq!(serde_json::to_value(Outcome::Aborted).unwrap(), serde_json::json!("aborted"));
-        assert_eq!(serde_json::to_value(Outcome::Failed).unwrap(), serde_json::json!("failed"));
+        assert_eq!(
+            serde_json::to_value(Outcome::Ok).unwrap(),
+            serde_json::json!("ok")
+        );
+        assert_eq!(
+            serde_json::to_value(Outcome::Aborted).unwrap(),
+            serde_json::json!("aborted")
+        );
+        assert_eq!(
+            serde_json::to_value(Outcome::Failed).unwrap(),
+            serde_json::json!("failed")
+        );
 
         let finished: Finished =
-            serde_json::from_value(serde_json::json!({ "status": "failed", "error": "no ffmpeg" })).expect("a failure");
-        assert_eq!((finished.status, finished.error.as_deref()), (Outcome::Failed, Some("no ffmpeg")));
+            serde_json::from_value(serde_json::json!({ "status": "failed", "error": "no ffmpeg" }))
+                .expect("a failure");
+        assert_eq!(
+            (finished.status, finished.error.as_deref()),
+            (Outcome::Failed, Some("no ffmpeg"))
+        );
     }
 
     #[test]
     fn progress_survives_having_no_percentage() {
-        let quiet: Progress = serde_json::from_value(serde_json::json!({})).expect("a bare progress note");
-        assert!(quiet.percent.is_none(), "the arrival is the fact; the fraction is the extra");
+        let quiet: Progress =
+            serde_json::from_value(serde_json::json!({})).expect("a bare progress note");
+        assert!(
+            quiet.percent.is_none(),
+            "the arrival is the fact; the fraction is the extra"
+        );
     }
 }
