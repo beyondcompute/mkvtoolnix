@@ -851,6 +851,56 @@ pub fn sample_state() -> State {
 #[cfg(test)]
 mod tests {
 
+    /// The chosen row is a band of one length, whatever name it lands on.
+    ///
+    /// The highlight was as wide as the row's text, so moving the cursor down a
+    /// listing of mixed names changed its width on every step -- which reads as
+    /// the rows changing rather than the cursor moving.
+    #[test]
+    fn the_chosen_row_is_the_same_width_wherever_it_is() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        for name in ["A.mkv", "a-considerably-longer-name.mkv"] {
+            std::fs::write(directory.path().join(name), "x").expect("a file");
+        }
+
+        let state = sample_state();
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(20, 20, 20, 20);
+        app.act(crate::app::Action::Open);
+        app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        for character in format!("{}/", directory.path().display()).chars() {
+            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+
+        // How many cells the highlighted row paints, wherever the cursor is.
+        let band = |app: &crate::app::App| -> usize {
+            let field = app.mode().opening().expect("the open box").clone();
+            let buffer = render_opening(&state, &Layout::default(), 62, 15, &field);
+            (0..buffer.area.height)
+                .map(|y| {
+                    (0..buffer.area.width)
+                        .filter(|x| buffer[(*x, y)].bg != ratatui::style::Color::Reset)
+                        .count()
+                })
+                .max()
+                .unwrap_or_default()
+        };
+
+        let mut widths = vec![band(&app)];
+        for _ in 0..2 {
+            app.key_in_opening(KeyCode::Down, KeyModifiers::NONE);
+            widths.push(band(&app));
+        }
+
+        assert!(widths[0] > 0, "no row is highlighted at all");
+        assert!(
+            widths.iter().all(|width| *width == widths[0]),
+            "the highlight changes width as the cursor moves: {widths:?}"
+        );
+    }
+
     /// A configuration is drawn apart from the media beside it.
     ///
     /// Opening one replaces everything open rather than joining it, which is why
@@ -924,8 +974,9 @@ mod tests {
             app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
         }
 
-        // The two cells before the name: the tick, then the position.
-        let marks = |app: &crate::app::App| -> Vec<(String, char, char)> {
+        // The three cells before the name, whole: the pair steps left when there
+        // is an order to show, so a fixed offset would describe one state only.
+        let marks = |app: &crate::app::App| -> Vec<(String, String)> {
             let field = app.mode().opening().expect("the open box").clone();
             characters(&render_opening(&state, &Layout::default(), 70, 16, &field))
                 .iter()
@@ -936,7 +987,7 @@ mod tests {
                         .find(|name| line.contains(name))?;
                     let at = line.split(name).next()?.chars().count();
 
-                    Some((name.to_owned(), cells[at - 2], cells[at - 1]))
+                    Some((name.to_owned(), cells[at - 3..at].iter().collect()))
                 })
                 .collect()
         };
@@ -952,21 +1003,22 @@ mod tests {
         assert_eq!(
             marks(&app),
             vec![
-                ("A.mkv".to_owned(), '\u{2713}', ' '),
-                ("B.mkv".to_owned(), ' ', ' '),
-                ("C.mkv".to_owned(), ' ', ' '),
+                ("A.mkv".to_owned(), " \u{2713} ".to_owned()),
+                ("B.mkv".to_owned(), "   ".to_owned()),
+                ("C.mkv".to_owned(), "   ".to_owned()),
             ]
         );
 
-        // A second and third keep every tick and add the position to each.
+        // A second and third keep every tick where it is and put the position
+        // to its left, in the blank the column already had.
         space(&mut app);
         space(&mut app);
         assert_eq!(
             marks(&app),
             vec![
-                ("A.mkv".to_owned(), '\u{2713}', '\u{b9}'),
-                ("B.mkv".to_owned(), '\u{2713}', '\u{b2}'),
-                ("C.mkv".to_owned(), '\u{2713}', '\u{b3}'),
+                ("A.mkv".to_owned(), "\u{b9}\u{2713} ".to_owned()),
+                ("B.mkv".to_owned(), "\u{b2}\u{2713} ".to_owned()),
+                ("C.mkv".to_owned(), "\u{b3}\u{2713} ".to_owned()),
             ]
         );
 
@@ -985,9 +1037,9 @@ mod tests {
         assert_eq!(
             marks(&app),
             vec![
-                ("A.mkv".to_owned(), ' ', ' '),
-                ("B.mkv".to_owned(), '\u{2713}', '\u{b9}'),
-                ("C.mkv".to_owned(), '\u{2713}', '\u{b2}'),
+                ("A.mkv".to_owned(), "   ".to_owned()),
+                ("B.mkv".to_owned(), "\u{b9}\u{2713} ".to_owned()),
+                ("C.mkv".to_owned(), "\u{b2}\u{2713} ".to_owned()),
             ]
         );
     }

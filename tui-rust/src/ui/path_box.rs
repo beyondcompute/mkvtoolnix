@@ -241,12 +241,29 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
             } else {
                 Style::default().fg(view.theme.text)
             };
-            let mark = if row.marked { "\u{2713}" } else { " " };
-            let order = row.order.unwrap_or(" ");
+            // Three cells, however much is in them, so the names line up in
+            // every state -- and the tick keeps its own column in all of them.
+            // The order goes in the leading blank, to the tick's left: the tick
+            // is the thing you scan the column for, so it is the thing that
+            // should not move, and a superscript pushed against the name reads
+            // as part of it.
+            let tick = if row.marked { "\u{2713}" } else { " " };
+            let marks = match row.order {
+                Some(order) => format!("{order}{tick} "),
+                None => format!(" {tick} "),
+            };
+
             let shown = super::elide_middle(&row.shown, room.saturating_sub(2));
+
+            // Padded to the box's width, so the chosen row is a band of one
+            // length rather than one that measures whatever name it landed on.
+            // A highlight that changes width as the cursor moves reads as the
+            // rows changing rather than the cursor.
+            let used = super::display_width(&marks) + super::display_width(&shown);
             lines.push(Line::from(vec![
-                Span::styled(format!(" {mark}{order}"), style),
+                Span::styled(marks, style),
                 Span::styled(shown, style),
+                Span::styled(" ".repeat((width as usize).saturating_sub(used)), style),
             ]));
         }
     }
