@@ -795,7 +795,17 @@ fn through_editor<B: ratatui::backend::Backend>(
 /// which is `None` for a hint that names a pair -- and every pair on this bar is
 /// navigation, the cheapest thing on it. They ranked as though they were about the
 /// row, so the bar dropped `x edit track` and kept `arrows move`.
-fn bar_hints(application: &app::App, keymap: &[keys::Binding]) -> Vec<ui::Hint> {
+/// The hints, and how long each has been available.
+///
+/// `since` is the caller's, and outlives one frame on purpose: a hint that has
+/// just become possible is drawn arriving, and nothing inside a frame can know
+/// that a hint was absent from the frame before it.
+fn bar_hints(
+    application: &app::App,
+    keymap: &[keys::Binding],
+    since: &mut std::collections::HashMap<&'static str, u128>,
+    now: u128,
+) -> Vec<ui::Hint> {
     keys::hints(keymap)
         .into_iter()
         .map(|(hint, actions)| {
@@ -814,10 +824,21 @@ fn bar_hints(application: &app::App, keymap: &[keys::Binding]) -> Vec<ui::Hint> 
                 .map(|action| action.rank())
                 .unwrap_or(app::Rank::Working);
 
+            // Noted when it arrives and forgotten when it goes, so a key that
+            // comes back is new again rather than resuming an old age.
+            let age_ms = match available {
+                true => now.saturating_sub(*since.entry(hint).or_insert(now)),
+                false => {
+                    since.remove(hint);
+                    0
+                }
+            };
+
             ui::Hint {
                 key: hint,
                 label,
                 available,
+                age_ms,
                 scope,
                 rank,
                 // Only when it names one thing. A hint covering a pair -- the
@@ -1080,6 +1101,12 @@ fn interactive(
     // One clock for everything that animates, so two spinners turn together.
     let started_at = std::time::Instant::now();
 
+    // When each hint became available, so a band can be drawn arriving. Outside
+    // the loop because that is the whole of what it is for: a frame cannot know
+    // that a hint was absent from the one before it.
+    let mut hint_since: std::collections::HashMap<&'static str, u128> =
+        std::collections::HashMap::new();
+
     // Started here rather than before the application exists, because the reply
     // says which files it began on and that list is what the spinners are drawn
     // from. Not waited for: the numbers arrive later, as notifications.
@@ -1187,7 +1214,12 @@ fn interactive(
         // A hint is live when *any* action it labels is: "reorder" should not
         // grey out at the top of the list, where up is impossible but down is
         // not.
-        let hints = bar_hints(&application, &keymap);
+        let hints = bar_hints(
+            &application,
+            &keymap,
+            &mut hint_since,
+            started_at.elapsed().as_millis(),
+        );
 
         let dragging = pointer.drag_request().map(|(pane, edge)| match edge {
             None => ui::DragFeedback::Held(pane),
@@ -1844,10 +1876,15 @@ mod tests {
         let mut application = app::App::new(preview::sample_state());
         let keymap = keys::default_keymap();
         let append = |application: &app::App| {
-            bar_hints(application, &keymap)
-                .into_iter()
-                .find(|hint| hint.action == Some(app::Action::Append))
-                .expect("the append hint")
+            bar_hints(
+                application,
+                &keymap,
+                &mut std::collections::HashMap::new(),
+                0,
+            )
+            .into_iter()
+            .find(|hint| hint.action == Some(app::Action::Append))
+            .expect("the append hint")
         };
 
         let hint = append(&application);
@@ -1870,6 +1907,45 @@ mod tests {
         );
     }
 
+    /// A hint's age starts when it becomes available and resets when it goes.
+    ///
+    /// The band is drawn arriving, so a key that comes back after being absent
+    /// has to arrive again rather than resuming an age it accrued last time it
+    /// was on screen.
+    #[test]
+    fn a_hint_that_comes_back_arrives_again() {
+        let application = app::App::new(preview::sample_state());
+        let keymap = keys::default_keymap();
+        let mut since = std::collections::HashMap::new();
+
+        let age_of = |hints: &[ui::Hint], key: &str| {
+            hints
+                .iter()
+                .find(|hint| hint.key == key)
+                .map(|hint| (hint.available, hint.age_ms))
+        };
+
+        // First seen now, so no age at all: the band starts on the page.
+        let hints = bar_hints(&application, &keymap, &mut since, 1_000);
+        assert_eq!(age_of(&hints, "q"), Some((true, 0)));
+
+        // Still there a moment later, and older by exactly that moment.
+        let hints = bar_hints(&application, &keymap, &mut since, 1_250);
+        assert_eq!(age_of(&hints, "q"), Some((true, 250)));
+
+        // An unavailable hint keeps no age, and forgets what it had -- so the
+        // clock cannot run on while a key is off the bar.
+        let empty = app::App::new(
+            serde_json::from_str(r#"{"global":{},"files":[],"tracks":[]}"#).expect("a state"),
+        );
+        let hints = bar_hints(&empty, &keymap, &mut since, 9_000);
+        assert_eq!(age_of(&hints, "s"), Some((false, 0)));
+
+        // And when it returns it is new, rather than nine seconds old.
+        let hints = bar_hints(&application, &keymap, &mut since, 9_100);
+        assert_eq!(age_of(&hints, "s"), Some((true, 0)));
+    }
+
     #[test]
     fn a_hint_that_names_a_pair_still_carries_its_rank() {
         // `Hint.action` is `None` for a hint naming two keys -- the arrows, tab,
@@ -1884,7 +1960,12 @@ mod tests {
         // gets re-recorded rather than read.
         let application = app::App::new(preview::sample_state());
         let keymap = keys::default_keymap();
-        let hints = bar_hints(&application, &keymap);
+        let hints = bar_hints(
+            &application,
+            &keymap,
+            &mut std::collections::HashMap::new(),
+            0,
+        );
 
         // Every hint, pair or not, carries the rank of the action it names. Stated
         // over the whole keymap rather than for the three pairs, because "the pairs

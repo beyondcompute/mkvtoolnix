@@ -231,7 +231,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
             match opens_a_surface {
                 // No bold on the band. Every key on the bar is bold, so it
                 // says nothing here, and the ground is already the difference.
-                true => (view.theme.handover(), view.theme.handover()),
+                //
+                // The words arrive whole and the ground eases in behind them,
+                // so a key that has just become possible is seen becoming
+                // possible -- and the bar never changes width for it.
+                true => {
+                    let arriving = view
+                        .theme
+                        .handover_arriving(crate::theme::Theme::handover_step(entry.age_ms));
+
+                    (arriving, arriving)
+                }
                 false => (view.theme.heading(), view.theme.normal()),
             }
         } else {
@@ -677,6 +687,7 @@ mod tests {
         // of every width bug this program has had.
         let wide = Hint {
             key: "x",
+            age_ms: u128::MAX,
             label: "日本語音声",
             available: true,
             scope: Scope::Global,
@@ -685,6 +696,7 @@ mod tests {
         };
         let plain = Hint {
             key: "x",
+            age_ms: u128::MAX,
             label: "abcde",
             available: true,
             scope: Scope::Global,
@@ -943,9 +955,55 @@ mod tests {
         );
     }
 
+    /// A band arrives rather than appearing whole, and settles.
+    ///
+    /// The words are there from the first frame -- only the ground eases in --
+    /// so the bar never changes width for it and nothing moves. What a reader
+    /// sees is a key becoming possible, at the moment it becomes possible.
+    #[test]
+    fn a_band_eases_in_and_then_stops_changing() {
+        use crate::theme::Theme;
+
+        let theme = Theme::dark();
+        let grounds: Vec<Option<ratatui::style::Color>> = (0..=Theme::HANDOVER_STEPS + 2)
+            .map(|step| theme.handover_arriving(step).bg)
+            .collect();
+
+        // It starts on the page -- no ground at all -- so the first frame after
+        // a key becomes possible looks exactly like the bar around it.
+        assert_eq!(grounds[0], None, "the band is there on the first frame");
+
+        // Then every step differs from the one before, until it settles.
+        for step in 1..Theme::HANDOVER_STEPS {
+            assert_ne!(grounds[step], grounds[step - 1], "step {step} did not move");
+        }
+
+        // And it settles on the band proper, and stays there however long it
+        // has been -- an animation that never stops is an alert, not a hint.
+        let settled = theme.handover().bg;
+        for (step, ground) in grounds.iter().enumerate().skip(Theme::HANDOVER_STEPS) {
+            assert_eq!(*ground, settled, "step {step} is still moving");
+        }
+
+        // The clock reaches the end in well under a second, and a hint that has
+        // been there all along is drawn settled rather than arriving.
+        assert_eq!(Theme::handover_step(0), 0);
+        assert!(Theme::handover_step(500) >= Theme::HANDOVER_STEPS);
+        assert_eq!(Theme::handover_step(u128::MAX), Theme::HANDOVER_STEPS);
+
+        // Both themes ease in; a light terminal would otherwise jump straight to
+        // the band while a dark one faded.
+        assert_eq!(Theme::light().handover_arriving(0).bg, None);
+        assert_ne!(
+            Theme::light().handover_arriving(1).bg,
+            Theme::light().handover().bg
+        );
+    }
+
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
         Hint {
             key,
+            age_ms: u128::MAX,
             label: "does",
             available,
             scope,

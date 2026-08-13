@@ -71,6 +71,13 @@ pub struct Hint {
     pub label: &'static str,
     /// Whether pressing it right now would do anything.
     pub available: bool,
+    /// How long this hint has been available, for the ones drawn on a band.
+    ///
+    /// The band eases in rather than appearing whole, so a key that has just
+    /// become possible catches the eye. Measured by the caller, which is the
+    /// only place that knows what "just" means -- a view is rebuilt from
+    /// scratch every frame and remembers nothing between two of them.
+    pub age_ms: u128,
     pub scope: crate::app::Scope,
     /// How hard it fights for its columns when the bar is full.
     ///

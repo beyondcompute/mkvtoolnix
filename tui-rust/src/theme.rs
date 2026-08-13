@@ -456,6 +456,41 @@ impl Theme {
             .bg(self.editable_ground)
     }
 
+    /// The same band, arriving.
+    ///
+    /// The words are there from the first frame and the ground eases in behind
+    /// them, so a key that has just become possible catches the eye without the
+    /// bar rearranging itself. `0` is no ground at all -- the page -- and the
+    /// last step is `handover` proper.
+    ///
+    /// Steps rather than a ramp: a terminal has a palette, and between the page
+    /// and a grey four shades away there are three usable stops. Naming them is
+    /// honest about that; interpolating would round to the same three and read
+    /// as a fade that stutters.
+    pub fn handover_arriving(&self, step: usize) -> Style {
+        let ground = match (self.mode, step) {
+            (_, 0) => return Style::default().fg(self.editable_text),
+            (Mode::Dark, 1) => Color::Indexed(235),
+            (Mode::Dark, 2) => Color::Indexed(236),
+            (Mode::Light, 1) => Color::Indexed(254),
+            (Mode::Light, 2) => Color::Indexed(253),
+            _ => self.editable_ground,
+        };
+
+        Style::default().fg(self.editable_text).bg(ground)
+    }
+
+    /// How far into its arrival a band that appeared `age` ago is.
+    ///
+    /// The event loop polls on a 120 ms timeout, so a step per 100 ms lands one
+    /// on each idle frame and settles inside half a second -- long enough to be
+    /// seen arriving, short enough that it is over before anyone waits for it.
+    pub fn handover_step(age_ms: u128) -> usize {
+        ((age_ms / 100) as usize).min(Self::HANDOVER_STEPS)
+    }
+
+    pub const HANDOVER_STEPS: usize = 3;
+
     pub fn divider(&self) -> Style {
         Style::default()
             .fg(self.divider)

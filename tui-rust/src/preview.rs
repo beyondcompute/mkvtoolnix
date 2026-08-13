@@ -683,6 +683,9 @@ fn render_view_full(
         hints: crate::keys::hints(&crate::keys::default_keymap())
             .into_iter()
             .map(|(hint, actions)| ui::Hint {
+                // Settled, not arriving: a golden frame that caught a band
+                // mid-fade would differ by when it was taken.
+                age_ms: u128::MAX,
                 key: hint,
                 label: actions[0].label(),
                 available: true,
