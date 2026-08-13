@@ -383,7 +383,13 @@ impl State {
         let id = track.file.as_deref()?;
         let at = self.files.iter().position(|file| file.id == id)?;
 
-        (at > 0).then_some(at + 1)
+        // Every file is numbered once there is more than one, the first
+        // included. It used to be unmarked while the others were numbered, so
+        // "no mark" was the first file -- a rule you have to be told, against
+        // `1` and `2`, which nobody has to be. With one file open nothing is
+        // marked at all, which is what kept the ordinary case clean and still
+        // does.
+        (self.files.len() > 1).then_some(at + 1)
     }
 
     /// The nearest top-level file above this one -- what appending it would join.
@@ -426,15 +432,18 @@ impl State {
 /// counts, channels and sample rates reads as data, and this is a reference --
 /// small, high, and shaped like the footnote it is.
 ///
-/// One cell, because it goes in the blank the table already has between the glyph
-/// and the type word, so it costs no column and moves nothing. That is also why
-/// the tenth file and beyond share `⁺`: two digits would not fit, and the
+/// One cell, because it goes in the blank each list already has -- between the
+/// glyph and the type word in the track table, and between the gutter and the
+/// name in the files pane -- so it costs no column and moves nothing in either.
+/// That is also why the tenth file and beyond share `⁺`: two digits would not
+/// fit, and the
 /// alternatives were worse -- a truncated number is a wrong number, and widening
 /// every row for a case that arrives with twenty appended parts is paying for it
 /// on every file that has two. The properties pane names the file exactly, which
 /// is one keypress from the row.
 pub fn file_mark(number: usize) -> &'static str {
     match number {
+        1 => "\u{b9}",
         2 => "\u{b2}",
         3 => "\u{b3}",
         4 => "\u{2074}",
@@ -443,8 +452,9 @@ pub fn file_mark(number: usize) -> &'static str {
         7 => "\u{2077}",
         8 => "\u{2078}",
         9 => "\u{2079}",
-        // The first file has no mark at all; `file_number` never offers 1.
-        0 | 1 => "",
+        // Not a file: `file_number` gives nothing when only one is open, and
+        // then no row carries a mark.
+        0 => "",
         _ => "\u{207a}",
     }
 }
@@ -2415,7 +2425,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_from_the_first_file_is_the_row_with_no_mark() {
+    fn every_file_is_numbered_once_there_is_more_than_one() {
         let state: State = serde_json::from_str(
             r#"{"global":{},"files":[{"id":"f0"},{"id":"f1"},{"id":"f2"}],"tracks":[
                  {"id":"t0","type":"audio","file":"f0"},
@@ -2425,9 +2435,9 @@ mod tests {
         )
         .expect("the fixture should parse");
 
-        // Nothing for the first file, which is what keeps the table quiet when
-        // there is one -- and nothing for a row whose file the core did not name.
-        assert_eq!(state.file_number(&state.tracks[0]), None);
+        // The first file included. "No mark" used to mean "the first one", which
+        // is a rule you have to be told; `1` against `2` is not.
+        assert_eq!(state.file_number(&state.tracks[0]), Some(1));
         assert_eq!(state.file_number(&state.tracks[1]), Some(2));
         assert_eq!(state.file_number(&state.tracks[2]), Some(3));
         assert_eq!(
@@ -2436,8 +2446,21 @@ mod tests {
             "a row with no file has nothing to point at"
         );
 
+        // With one file open nothing is numbered at all, which is what keeps the
+        // ordinary case quiet.
+        let alone: State = serde_json::from_str(
+            r#"{"global":{},"files":[{"id":"f0"}],"tracks":[
+                 {"id":"t0","type":"audio","file":"f0"}]}"#,
+        )
+        .expect("the fixture should parse");
+        assert_eq!(
+            alone.file_number(&alone.tracks[0]),
+            None,
+            "one file is not a list to point into"
+        );
+
         // One cell each, because the mark goes in a blank the table already has.
-        for number in 2..=9 {
+        for number in 1..=9 {
             assert_eq!(
                 super::file_mark(number).chars().count(),
                 1,
@@ -2452,8 +2475,8 @@ mod tests {
         assert_eq!(file_mark(10).chars().count(), 1);
         assert_ne!(file_mark(10), file_mark(9));
         assert!(
-            file_mark(1).is_empty(),
-            "the first file has no mark to draw"
+            file_mark(0).is_empty(),
+            "a row with no file has nothing to draw"
         );
     }
 

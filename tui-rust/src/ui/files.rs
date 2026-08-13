@@ -166,6 +166,23 @@ pub fn render(
             .filter(|drag| drag.pane() == crate::app::Pane::Files);
         let held = drag.filter(|_| index == view.file_cursor);
 
+        // Which file this is, in the blank the gutter already ends with -- the
+        // same mark the track table puts beside a row's glyph, so a row and the
+        // file it came from carry the same character and matching them is
+        // reading rather than counting.
+        //
+        // One cell, and blank while a single file is open: `file_mark` gives
+        // nothing for a list of one, so the ordinary case looks exactly as it
+        // did.
+        let number = match view.state.files.len() > 1 {
+            true => crate::model::file_mark(index + 1),
+            false => " ",
+        };
+        let number = match number.is_empty() {
+            true => " ",
+            false => number,
+        };
+
         let cursor_state = CursorState::for_row(index == view.file_cursor && focused, focused);
         let mut row = match held.is_some() {
             // In the hand: a band of its own across the whole row, because a
@@ -212,9 +229,9 @@ pub fn render(
             // pane, and it comes back the moment the button does.
             Span::styled(
                 match (held, from_here) {
-                    (Some(drag), _) => format!("{} ", drag.mark()),
-                    (None, true) => format!("{SOURCE} "),
-                    (None, false) => " ".repeat(GUTTER),
+                    (Some(drag), _) => format!("{}{number}", drag.mark()),
+                    (None, true) => format!("{SOURCE}{number}"),
+                    (None, false) => format!(" {number}"),
                 },
                 marked,
             ),

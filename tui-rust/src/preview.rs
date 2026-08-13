@@ -3601,8 +3601,10 @@ mod tests {
         let tags: Vec<&String> = text.iter().filter(|line| line.contains("global")).collect();
         assert_eq!(tags.len(), 2, "expected two global-tags rows: {tags:#?}");
 
-        // Beside the glyph, in the blank after it, exactly as the rows above carry
-        // it -- and only on the row that is not from the first file.
+        // Beside the glyph, in the blank after it, exactly as the rows above
+        // carry it -- on every row, the first file's included, so that the two
+        // are told apart by which number they carry rather than by one of them
+        // carrying nothing.
         let after_the_glyph = |line: &str| -> Option<char> {
             let at = line.chars().position(|character| character == '\u{2317}')?;
 
@@ -3611,8 +3613,8 @@ mod tests {
 
         assert_eq!(
             after_the_glyph(tags[0]),
-            Some(' '),
-            "the first file's tags row is marked: {}",
+            Some('\u{b9}'),
+            "the first file's tags row is not numbered: {}",
             tags[0]
         );
         assert_eq!(
@@ -3656,9 +3658,10 @@ mod tests {
             "the commentary is the third"
         );
 
-        // And a row from the first file leaves that blank alone, which is what
-        // keeps the ordinary case -- one file, or every row from the top one --
-        // free of marks entirely.
+        // The first file is numbered too. "No mark" used to mean "the first
+        // one", which is a rule a reader has to be told; `1` beside `2` is not.
+        // What keeps the ordinary case free of marks is having one file, not
+        // being the first of several.
         let first = text
             .iter()
             .find(|line| line.contains("1920x1080") && !line.contains('\u{21b3}'))
@@ -3669,8 +3672,8 @@ mod tests {
             .expect("its glyph");
         assert_eq!(
             first.chars().nth(at + 1),
-            Some(' '),
-            "the first file was marked: {first}"
+            Some('\u{b9}'),
+            "the first file was not numbered: {first}"
         );
     }
 
