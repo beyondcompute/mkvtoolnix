@@ -650,8 +650,9 @@ ELSEWHERE
 [ ] Unit coverage is thin where we changed upstream's code. avc/ and hevc/ now
     have tests/unit/common/bit_depth.cpp; nothing else we touched does.
 
-[ ] Tag values for containers that are not Matroska. The row says why it has
-    none now; reading them is a separate question and it is upstream's.
+[x] Tag values for containers that are not Matroska. Done, and upstream is
+    where it had to happen -- the note below is kept because it is the argument
+    for the shape it took.
 
     Where they are: mkvmerge's readers build real tags from a container's own
     metadata -- `r_qtmp4.cpp:2187` constructs a `KaxTags` from an MP4's atoms --
@@ -672,8 +673,21 @@ ELSEWHERE
     published schema and upstream's identification goldens would all shift, the
     same objection recorded against `video_bit_depth` above.
 
-    Not worth carrying as a local patch: it touches files upstream owns, so it
-    is a change to send there or not to make.
+    What was built: `mtx::tags::collect_simple` beside `count_simple`,
+    `id_result_t::simple_tags`, an `entries` key beside `num_entries`, and the
+    three readers that synthesise tags passing them along -- qtmp4, ogm, flac.
+    36 code lines across 8 files, plus 12 in the GUI's identifier to carry them
+    onto the track.
+
+    Matroska deliberately does not pass them. Its tags are in the file and
+    `kax_analyzer_c` reads them, so emitting them here would be a second copy of
+    a fact that already has an owner -- and it leaves every Matroska
+    identification byte-identical, which is where upstream's goldens are. Only
+    the containers that had no other way out are affected, so the goldens that
+    move are the ones for files whose tags nothing could read before.
+
+    Still to send upstream. It touches `src/common`, `src/merge`, `src/input`
+    and the GUI's identifier, so it is a patch to submit rather than to carry.
 
 [ ] The job queue has no locking, in either the core or the GUI. Out of scope
     while nothing queues, but it must be fixed before any queue screen or two
