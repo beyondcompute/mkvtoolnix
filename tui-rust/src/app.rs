@@ -265,21 +265,23 @@ pub enum Scope {
 }
 
 impl Action {
-    /// Whether this key hands the row to another program.
+    /// Whether this key puts another surface in front of you.
     ///
     /// `x` and `ctrl+x` open `$EDITOR`, `v` hands an attachment to the desktop,
-    /// and `e` asks the encoder sidecar. Four keys that leave this program
-    /// rather than changing something in it, which is worth seeing before
-    /// pressing rather than after -- the others act on the table in front of
-    /// you and are undoable there.
+    /// `e` opens the re-encode box and `a` the open box. Every other key about
+    /// the row under the cursor changes the table you are looking at -- a tick,
+    /// a cell, an order -- and you see the result where you already are. These
+    /// take you somewhere, which is worth knowing before pressing rather than
+    /// after.
     ///
-    /// Not "opens a surface": `o`, `s` and `a` open boxes of this program's own,
-    /// and those are the same kind of thing as the table. The line is whether
-    /// something else takes over.
-    pub fn hands_over(self) -> bool {
+    /// Contextual only. `o` and `s` open boxes too and do not carry this: they
+    /// are on the bar whatever the cursor is on, so a reader meets them once and
+    /// keeps them, while the contextual set changes underneath and is where
+    /// "what does this one do to this row" is actually asked.
+    pub fn opens_a_surface(self) -> bool {
         matches!(
             self,
-            Self::EditRow | Self::EditColumn | Self::View | Self::Encode
+            Self::EditRow | Self::EditColumn | Self::View | Self::Encode | Self::Append
         )
     }
 

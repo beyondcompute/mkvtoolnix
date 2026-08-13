@@ -439,7 +439,7 @@ impl Theme {
         Style::default().bg(self.editable_ground)
     }
 
-    /// A hint on the bar that hands the row to another program.
+    /// A hint on the bar that puts another surface in front of you.
     ///
     /// A ground rather than a hue: the bar already spends its colours on the
     /// keys and their words, and a sixteenth colour among fifteen read as a
@@ -448,9 +448,8 @@ impl Theme {
     ///
     /// The lane's own pair, because painting a background means owning both
     /// halves of the contrast, and this is the pair already checked against
-    /// both grounds. Bold is kept, since the key carries it everywhere else and
-    /// losing it here would make these entries lighter than their neighbours
-    /// while being the ones worth noticing.
+    /// both grounds. No bold: every key on the bar carries it, so it
+    /// distinguishes nothing here, and the ground is already the difference.
     pub fn handover(&self) -> Style {
         Style::default()
             .fg(self.editable_text)

@@ -219,18 +219,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
         // so a third use of it made the bar read as having something happening on it,
         // and one coloured entry among fifteen grey ones looked like a fault rather
         // than an emphasis. Position is the emphasis.
-        let hands_over = entry.action.is_some_and(crate::app::Action::hands_over);
+        let opens_a_surface = entry
+            .action
+            .is_some_and(crate::app::Action::opens_a_surface);
 
         let (key_style, label_style) = if available {
             // A key that hands the row to another program sits on a band of its
             // own. Emphasis on a different axis from the bar's colours, which
             // are already spent on the keys and their words -- see
             // `Theme::handover`.
-            match hands_over {
-                true => (
-                    view.theme.handover().add_modifier(Modifier::BOLD),
-                    view.theme.handover(),
-                ),
+            match opens_a_surface {
+                // No bold on the band. Every key on the bar is bold, so it
+                // says nothing here, and the ground is already the difference.
+                true => (view.theme.handover(), view.theme.handover()),
                 false => (view.theme.heading(), view.theme.normal()),
             }
         } else {
@@ -878,9 +879,10 @@ mod tests {
     /// A key that hands the row to another program says so before it is
     /// pressed, by wearing the key's own emphasis across its whole entry.
     ///
-    /// `x` and `ctrl+x` open `$EDITOR`, `v` hands an attachment to the desktop
-    /// and `e` asks the encoder sidecar. Those four leave this program; the rest
-    /// of the bar acts on the table in front of you and is undoable there.
+    /// `x` and `ctrl+x` open `$EDITOR`, `v` hands an attachment to the desktop,
+    /// `e` opens the re-encode box and `a` the open box. The rest of the
+    /// contextual set changes the table you are looking at, where you see the
+    /// result without going anywhere.
     ///
     /// A band rather than a hue: the bar's colours are spent on the keys and
     /// their words, and a sixteenth among fifteen read as a fault when it was
@@ -908,12 +910,12 @@ mod tests {
             })
         };
 
-        for label in ["edit track", "edit column", "view", "encode"] {
+        for label in ["edit track", "edit column", "view", "encode", "append"] {
             assert!(emphasised(label), "{label} is not emphasised");
         }
 
         // And the ordinary ones are not, or the emphasis would say nothing.
-        for label in ["mux", "copy", "change", "append", "clear"] {
+        for label in ["mux", "copy", "change", "un-append", "clear"] {
             assert!(!emphasised(label), "{label} is emphasised too");
         }
 
