@@ -45,6 +45,12 @@ public:
   QString m_projectionType, m_projectionSpecificData, m_yawRotation, m_pitchRotation, m_rollRotation;
 
   int64_t m_size{};
+  /// The tag entries `m_size` counts, when identification supplied them.
+  ///
+  /// Only the containers whose tags cannot be read back out of the file do:
+  /// Matroska keeps its tags as an element any caller can read for itself,
+  /// while an MP4's or an Ogg's are metadata only a reader knows how to find.
+  QList<std::pair<QString, QString>> m_simpleTags;
   QString m_attachmentDescription;
 
   int m_colorIndex{};

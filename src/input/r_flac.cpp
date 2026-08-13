@@ -431,7 +431,7 @@ flac_reader_c::identify() {
   for (auto &attachment : g_attachments)
     id_result_attachment(attachment->ui_id, attachment->mime_type, attachment->data->get_size(), attachment->name, attachment->description, attachment->id);
   if (m_tags)
-    id_result_tags(0, mtx::tags::count_simple(*m_tags));
+    id_result_tags(0, mtx::tags::count_simple(*m_tags), mtx::tags::collect_simple(*m_tags));
 }
 
 #else  // HAVE_FLAC_FORMAT_H

@@ -41,6 +41,9 @@ struct id_result_t {
   std::string type, info, description;
   mtx::id::verbose_info_t verbose_info;
   int64_t size;
+  /// For a tags result: what the count is a count of. Empty for every other
+  /// kind, and for a reader that has not been taught to supply them.
+  std::vector<std::pair<std::string, std::string>> simple_tags;
 
   id_result_t() {
   };
@@ -65,6 +68,7 @@ struct id_result_t {
     , description{src.description}
     , verbose_info{src.verbose_info}
     , size{src.size}
+    , simple_tags{src.simple_tags}
   {
   }
 };

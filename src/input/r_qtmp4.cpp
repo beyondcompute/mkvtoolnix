@@ -2241,7 +2241,7 @@ qtmp4_reader_c::identify() {
   id_result_container(info.get());
 
   if (m_tags)
-    id_result_tags(ID_RESULT_GLOBAL_TAGS_ID, mtx::tags::count_simple(*m_tags));
+    id_result_tags(ID_RESULT_GLOBAL_TAGS_ID, mtx::tags::count_simple(*m_tags), mtx::tags::collect_simple(*m_tags));
 
   for (i = 0; i < m_demuxers.size(); ++i) {
     auto &dmx = *m_demuxers[i];

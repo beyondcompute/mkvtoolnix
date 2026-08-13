@@ -299,8 +299,20 @@ describeTrack(Session const &session,
     // through a Matroska parser, so a source that is not Matroska reports a
     // number and yields nothing. Saying so is the difference between a row that
     // looks broken and one that has told you what it can.
+    // Identification's own entries, for the containers whose tags cannot be
+    // read back out of the file. The count and the values then come from one
+    // place -- the reader that will also do the muxing -- rather than from a
+    // second parser of ours that could disagree with it.
+    if (!track.m_simpleTags.isEmpty()) {
+      QJsonArray values;
+      for (auto const &[name, value] : track.m_simpleTags)
+        values.append(QJsonObject{ { Q("name"), name }, { Q("value"), value } });
+
+      object[Q("metadataValues")] = values;
+    }
+
     auto why = session.globalTagError(fileId);
-    if (!why.isEmpty()) {
+    if (!why.isEmpty() && track.m_simpleTags.isEmpty()) {
       // Without the file name it leads with. The reason is attached to one
       // file's row, which already says which file it is, and a path repeated
       // into a details pane wraps over several lines and buries the sentence

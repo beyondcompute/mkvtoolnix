@@ -138,7 +138,7 @@ protected:
   virtual void id_result_attachment(int64_t attachment_id, std::string const &type, int size, std::string const &file_name = {}, std::string const &description = {},
                                     std::optional<uint64_t> id = std::optional<uint64_t>{});
   virtual void id_result_chapters(int num_entries);
-  virtual void id_result_tags(int64_t track_id, int num_entries);
+  virtual void id_result_tags(int64_t track_id, int num_entries, std::vector<std::pair<std::string, std::string>> const &simple_tags = {});
 
   virtual mm_io_c *get_underlying_input(mm_io_c *actual_in = nullptr) const;
 

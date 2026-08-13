@@ -230,6 +230,22 @@ count_simple(libebml::EbmlMaster &master) {
   return count;
 }
 
+std::vector<std::pair<std::string, std::string>>
+collect_simple(libebml::EbmlMaster &master) {
+  std::vector<std::pair<std::string, std::string>> collected;
+
+  for (auto child : master)
+    if (auto simple = dynamic_cast<libmatroska::KaxTagSimple *>(child); simple)
+      collected.emplace_back(get_simple_name(*simple), get_simple_value(*simple));
+
+    else if (auto nested = dynamic_cast<libebml::EbmlMaster *>(child); nested) {
+      auto below = collect_simple(*nested);
+      collected.insert(collected.end(), below.begin(), below.end());
+    }
+
+  return collected;
+}
+
 void
 remove_track_uid_targets(libebml::EbmlMaster *tag) {
   for (auto el : *tag) {

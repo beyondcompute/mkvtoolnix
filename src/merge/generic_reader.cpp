@@ -260,8 +260,10 @@ generic_reader_c::id_result_chapters(int num_entries) {
 
 void
 generic_reader_c::id_result_tags(int64_t track_id,
-                                 int num_entries) {
+                                 int num_entries,
+                                 std::vector<std::pair<std::string, std::string>> const &simple_tags) {
   id_result_t result(track_id, ID_RESULT_TAGS, {}, {}, num_entries);
+  result.simple_tags = simple_tags;
   m_id_results_tags.push_back(result);
 }
 
@@ -361,15 +363,28 @@ generic_reader_c::display_identification_results_as_json() {
     };
 
   for (auto const &result : m_id_results_tags) {
+    // The entries behind the count, when the reader supplied them. Matroska
+    // does not: its tags are in the file as an element a caller can read for
+    // itself, while an MP4's or an Ogg's are metadata only a reader knows how
+    // to find -- so for those containers this is the only way out.
+    auto entries = nlohmann::json::array();
+    for (auto const &[name, value] : result.simple_tags)
+      entries += nlohmann::json{
+        { "name",  name  },
+        { "value", value },
+      };
+
+    auto object = nlohmann::json{ { "num_entries", result.size } };
+    if (!entries.empty())
+      object["entries"] = entries;
+
     if (ID_RESULT_GLOBAL_TAGS_ID == result.id)
-      json["global_tags"] += nlohmann::json{
-        { "num_entries", result.size },
-      };
-    else
-      json["track_tags"] += nlohmann::json{
-        { "track_id",    result.id   },
-        { "num_entries", result.size },
-      };
+      json["global_tags"] += object;
+
+    else {
+      object["track_id"]     = result.id;
+      json["track_tags"]    += object;
+    }
   }
 
   display_json_output(json);

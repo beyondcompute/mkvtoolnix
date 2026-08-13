@@ -265,12 +265,27 @@ FileIdentifier::parseContainer(QVariantMap const &obj) {
   }
 }
 
+// The entries behind a tag count, when identification supplied them. See
+// `Track::m_simpleTags`.
+static QList<std::pair<QString, QString>>
+parseSimpleTags(QVariantMap const &obj) {
+  QList<std::pair<QString, QString>> entries;
+
+  for (auto const &entry : obj.value("entries").toList()) {
+    auto map = entry.toMap();
+    entries << std::make_pair(map.value("name").toString(), map.value("value").toString());
+  }
+
+  return entries;
+}
+
 // "num_entries": 5
 void
 FileIdentifier::parseGlobalTags(QVariantMap const &obj) {
   auto p        = p_func();
   auto track    = std::make_shared<Merge::Track>(p->m_file.get(), Merge::TrackType::GlobalTags);
   track->m_size = obj.value("num_entries").toULongLong();
+  track->m_simpleTags = parseSimpleTags(obj);
 
   p->m_file->m_tracks << track;
 }
@@ -283,6 +298,7 @@ FileIdentifier::parseTrackTags(QVariantMap const &obj) {
   auto track    = std::make_shared<Merge::Track>(p->m_file.get(), Merge::TrackType::Tags);
   track->m_id   = obj.value("track_id").toULongLong();
   track->m_size = obj.value("num_entries").toULongLong();
+  track->m_simpleTags = parseSimpleTags(obj);
 
   p->m_file->m_tracks << track;
 }

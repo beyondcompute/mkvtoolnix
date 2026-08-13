@@ -59,6 +59,11 @@ void set_simple(libmatroska::KaxTag &tag, std::string const &name, std::string c
 void set_target_type(libmatroska::KaxTag &tag, target_type_e target_type_value, std::string const &target_type);
 
 int count_simple(libebml::EbmlMaster &master);
+/// The name and value of every SimpleTag `count_simple` would count, in the
+/// order they appear. Identification reports the count; this is what is behind
+/// it, for the containers whose tags a caller cannot read back out of the file
+/// -- MP4 and Ogg carry metadata that only a reader knows how to find.
+std::vector<std::pair<std::string, std::string>> collect_simple(libebml::EbmlMaster &master);
 
 void convert_old(libmatroska::KaxTags &tags);
 
