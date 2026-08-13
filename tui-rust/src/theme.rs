@@ -470,10 +470,12 @@ impl Theme {
     pub fn handover_arriving(&self, step: usize) -> Style {
         let ground = match (self.mode, step) {
             (_, 0) => return Style::default().fg(self.editable_text),
-            (Mode::Dark, 1) => Color::Indexed(235),
-            (Mode::Dark, 2) => Color::Indexed(236),
-            (Mode::Light, 1) => Color::Indexed(254),
-            (Mode::Light, 2) => Color::Indexed(253),
+            (Mode::Dark, 1) => Color::Indexed(234),
+            (Mode::Dark, 2) => Color::Indexed(235),
+            (Mode::Dark, 3) => Color::Indexed(236),
+            (Mode::Light, 1) => Color::Indexed(255),
+            (Mode::Light, 2) => Color::Indexed(254),
+            (Mode::Light, 3) => Color::Indexed(253),
             _ => self.editable_ground,
         };
 
@@ -482,14 +484,18 @@ impl Theme {
 
     /// How far into its arrival a band that appeared `age` ago is.
     ///
-    /// The event loop polls on a 120 ms timeout, so a step per 100 ms lands one
-    /// on each idle frame and settles inside half a second -- long enough to be
-    /// seen arriving, short enough that it is over before anyone waits for it.
+    /// Slow enough to be watched rather than merely noticed: four steps of
+    /// 150 ms, so the ground takes about six tenths of a second to settle.
+    ///
+    /// Read from the real elapsed time rather than counted per frame, so the
+    /// pace does not depend on how often the loop happens to wake. The idle
+    /// poll is 120 ms, so a step spans a frame or two and the arrival is
+    /// smoother for being slower -- which is what the extra stops are for.
     pub fn handover_step(age_ms: u128) -> usize {
-        ((age_ms / 100) as usize).min(Self::HANDOVER_STEPS)
+        ((age_ms / 150) as usize).min(Self::HANDOVER_STEPS)
     }
 
-    pub const HANDOVER_STEPS: usize = 3;
+    pub const HANDOVER_STEPS: usize = 4;
 
     pub fn divider(&self) -> Style {
         Style::default()

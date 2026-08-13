@@ -988,7 +988,11 @@ mod tests {
         // The clock reaches the end in well under a second, and a hint that has
         // been there all along is drawn settled rather than arriving.
         assert_eq!(Theme::handover_step(0), 0);
-        assert!(Theme::handover_step(500) >= Theme::HANDOVER_STEPS);
+        assert!(Theme::handover_step(1_000) >= Theme::HANDOVER_STEPS);
+        assert!(
+            Theme::handover_step(300) < Theme::HANDOVER_STEPS,
+            "it is over before it can be watched"
+        );
         assert_eq!(Theme::handover_step(u128::MAX), Theme::HANDOVER_STEPS);
 
         // Both themes ease in; a light terminal would otherwise jump straight to
