@@ -2129,6 +2129,10 @@ const fn surface_key_with_hint<Action>(
 enum ConfirmAction {
     Yes,
     No,
+    /// Between the two answers. Reaching one is what makes Enter mean
+    /// something; until then it means nothing at all.
+    Step(bool),
+    Activate,
 }
 
 /// Every command key the confirmation surface accepts.
@@ -2167,6 +2171,39 @@ const CONFIRM_KEYS: &[SurfaceBinding<ConfirmAction>] = &[
         crossterm::event::KeyCode::Esc,
         crossterm::event::KeyModifiers::NONE,
         ConfirmAction::No,
+    ),
+    // The arrows reach the answers, and Enter takes the one they reached.
+    //
+    // Enter is bound now and was deliberately not before, which is the same
+    // decision rather than a reversal of it: a question appears *after* an
+    // Enter, so a second one must not answer it. Nothing is chosen until an
+    // arrow chooses, so the dangerous keystroke -- Enter arriving on its own --
+    // still does nothing, and the safe one only works once you have said which
+    // answer you mean.
+    surface_key(
+        crossterm::event::KeyCode::Left,
+        crossterm::event::KeyModifiers::NONE,
+        ConfirmAction::Step(false),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Right,
+        crossterm::event::KeyModifiers::NONE,
+        ConfirmAction::Step(true),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Tab,
+        crossterm::event::KeyModifiers::NONE,
+        ConfirmAction::Step(true),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::BackTab,
+        crossterm::event::KeyModifiers::NONE,
+        ConfirmAction::Step(false),
+    ),
+    surface_key(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
+        ConfirmAction::Activate,
     ),
 ];
 
@@ -2620,11 +2657,36 @@ pub fn confirm_keys_row() -> String {
 pub struct Confirm {
     question: String,
     then: Request,
+    /// Which answer the arrows have landed on, and `None` until they have
+    /// landed anywhere.
+    ///
+    /// A question arrives *after* an Enter -- it is what pressing Enter in a
+    /// box produced -- so a second, buffered or repeated one must not answer
+    /// it. Nothing being chosen is what makes that safe while still letting the
+    /// arrows reach both answers: Enter does nothing at all until a deliberate
+    /// move has picked one, and there is no default sitting under the finger.
+    chosen: Option<bool>,
 }
 
 impl Confirm {
     pub fn question(&self) -> &str {
         &self.question
+    }
+
+    /// Which answer is selected, if the arrows have chosen one.
+    pub fn chosen(&self) -> Option<bool> {
+        self.chosen
+    }
+
+    /// Moves between the two answers, entering from whichever end the arrow
+    /// points from: the first thing rightwards is `yes`, the first thing
+    /// leftwards is `no`, which is where a form with nothing focused puts you.
+    fn step(&mut self, right: bool) {
+        self.chosen = Some(match (self.chosen, right) {
+            (None, true) => true,
+            (None, false) => false,
+            (Some(_), right) => !right,
+        });
     }
 }
 
@@ -5217,6 +5279,7 @@ impl App {
                         self.mode = Mode::Confirming(Confirm {
                             question: format!("{name} exists — overwrite it?"),
                             then: Request::Mux,
+                            chosen: None,
                         });
                     }
 
@@ -5549,6 +5612,20 @@ impl App {
         match action {
             ConfirmAction::Yes => self.answer(true),
             ConfirmAction::No => self.answer(false),
+
+            ConfirmAction::Step(right) => {
+                if let Mode::Confirming(confirm) = &mut self.mode {
+                    confirm.step(right);
+                }
+                None
+            }
+
+            // Only once an arrow has picked one. A question raised by Enter
+            // must not be answerable by the Enter that raised it.
+            ConfirmAction::Activate => match self.mode.confirming().and_then(Confirm::chosen) {
+                Some(yes) => self.answer(yes),
+                None => None,
+            },
         }
     }
 
@@ -6201,7 +6278,11 @@ impl App {
                 true => format!("{name} already exists — overwrite it when muxing?"),
                 false => format!("{name} already exists — replace it?"),
             };
-            self.mode = Mode::Confirming(Confirm { question, then });
+            self.mode = Mode::Confirming(Confirm {
+                question,
+                then,
+                chosen: None,
+            });
             return None;
         }
 
@@ -6533,6 +6614,7 @@ impl App {
             self.mode = Mode::Confirming(Confirm {
                 question: format!("{name} replaces everything open — continue?"),
                 then: Request::OpenConfig { path },
+                chosen: None,
             });
 
             return None;
@@ -9350,6 +9432,107 @@ mod tests {
         app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
         app.act(Action::Save);
         measure(app.saving().expect("a save box"), "save-configuration");
+    }
+
+    /// A question opens with neither answer chosen, so a second Enter cannot
+    /// answer it -- and the arrows can still reach both.
+    ///
+    /// The question is what pressing Enter produced. Binding Enter to a default
+    /// would make replacing a whole configuration one habitual double press, so
+    /// there is no default: an arrow has to say which answer is meant first.
+    #[test]
+    fn a_question_needs_an_arrow_before_enter_means_anything() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let scratch = tempfile::tempdir().expect("a temporary directory");
+        let existing = scratch.path().join("taken.mtxcfg");
+        std::fs::write(&existing, "{}").expect("a configuration to replace");
+
+        let opened = || {
+            let mut app = App::new(
+                serde_json::from_str(
+                    r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                        "tracks":[{"id":"t0","type":"audio","file":"f0"}],
+                        "global":{"destination":"/tmp/out.mkv"}}"#,
+                )
+                .expect("a state"),
+            );
+            app.set_viewport(20, 20, 20, 20);
+            app.act(Action::EditDestination);
+            for _ in 0.."/tmp/out.mkv".chars().count() {
+                app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+            }
+            for character in existing.to_string_lossy().chars() {
+                app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+            }
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+            app
+        };
+
+        // The question is up, and nothing is chosen.
+        let mut app = opened();
+        assert_eq!(
+            app.mode().confirming().and_then(Confirm::chosen),
+            None,
+            "the box opened with an answer under the finger"
+        );
+
+        // A second Enter -- buffered, or leant on -- does nothing at all.
+        for _ in 0..3 {
+            assert_eq!(app.key_in_confirm(KeyCode::Enter, KeyModifiers::NONE), None);
+            assert!(
+                app.mode().confirming().is_some(),
+                "a repeated Enter answered the question it raised"
+            );
+        }
+
+        // Rightwards from nothing reaches the first answer, and the arrows then
+        // walk between the two and stop at each end.
+        app.key_in_confirm(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(
+            app.mode().confirming().and_then(Confirm::chosen),
+            Some(true)
+        );
+        app.key_in_confirm(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(
+            app.mode().confirming().and_then(Confirm::chosen),
+            Some(false)
+        );
+        app.key_in_confirm(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(
+            app.mode().confirming().and_then(Confirm::chosen),
+            Some(false),
+            "right ran off the end"
+        );
+        app.key_in_confirm(KeyCode::Left, KeyModifiers::NONE);
+        assert_eq!(
+            app.mode().confirming().and_then(Confirm::chosen),
+            Some(true)
+        );
+
+        // And now Enter takes the one that was reached.
+        assert!(
+            app.key_in_confirm(KeyCode::Enter, KeyModifiers::NONE)
+                .is_some(),
+            "enter did nothing after an arrow had chosen"
+        );
+        assert!(app.mode().confirming().is_none());
+
+        // Leftwards from nothing reaches the other end, as a form with nothing
+        // focused does.
+        let mut app = opened();
+        app.key_in_confirm(KeyCode::Left, KeyModifiers::NONE);
+        assert_eq!(
+            app.mode().confirming().and_then(Confirm::chosen),
+            Some(false)
+        );
+
+        // `y` and `n` go on answering outright, with or without a selection.
+        let mut app = opened();
+        assert!(app
+            .key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE)
+            .is_some());
+        assert!(app.mode().confirming().is_none());
     }
 
     /// `alt+backspace` walks up a directory in both path boxes.

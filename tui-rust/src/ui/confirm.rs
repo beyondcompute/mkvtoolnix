@@ -10,11 +10,15 @@
 //! surface at a time, so answering returns to the table rather than to a box
 //! that is still open behind this one.
 //!
-//! The buttons name their keys instead of being a cursor. `y` and `n` are the
-//! answer, deliberately with no Enter -- see `CONFIRM_KEYS`: the question
-//! arrives *after* an Enter, and a second buffered or repeated one would make
-//! replacing a whole configuration a habitual double press. Nothing here is
-//! selected, so nothing here can be activated by leaning on a key.
+//! The buttons name their keys as well as being reachable: `y` and `n` answer
+//! outright, and the arrows walk between them for a reader who would rather
+//! point than recall.
+//!
+//! Neither is selected when the box opens, which is the whole of how Enter is
+//! safe here. A question arrives *after* an Enter -- it is what pressing Enter
+//! produced -- so a second, buffered or repeated one must not answer it. With
+//! nothing chosen there is no answer under the finger, and Enter does nothing
+//! until an arrow has said which one is meant.
 
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -25,17 +29,20 @@ use ratatui::Frame;
 use super::{fit, path_box, View};
 
 /// The two answers, in the order they are drawn. `at` is what `hit` reports.
-fn answers() -> Vec<path_box::Action> {
+///
+/// `chosen` is what the arrows have reached, and nothing until they have
+/// reached anything -- so the box opens with neither answer under the finger.
+fn answers(chosen: Option<bool>) -> Vec<path_box::Action> {
     vec![
         path_box::Action {
             shown: "y  yes",
-            chosen: false,
+            chosen: chosen == Some(true),
             available: true,
             at: 1,
         },
         path_box::Action {
             shown: "n  no",
-            chosen: false,
+            chosen: chosen == Some(false),
             available: true,
             at: 0,
         },
@@ -88,9 +95,9 @@ impl Placement {
 /// What a click means: `None` for a click outside the box, `Some(None)` for one
 /// inside it that answers nothing, and `Some(Some(answer))` on a button.
 ///
-/// A click is not a buffered keystroke, so the buttons are pressable even though
-/// Enter is not bound: the gesture that would make a double press dangerous is
-/// the one this surface deliberately does not accept.
+/// A click names its answer outright, so it needs no selection first: pointing
+/// at one of two buttons is already the deliberate act that Enter has to wait
+/// for an arrow to become.
 pub fn hit(area: Rect, question: &str, x: u16, y: u16) -> Option<Option<bool>> {
     let placement = Placement::of(area, question);
     if !placement.holds(x, y) {
@@ -102,7 +109,7 @@ pub fn hit(area: Rect, question: &str, x: u16, y: u16) -> Option<Option<bool>> {
 
     let relative = x.saturating_sub(placement.area.x + 1) as usize;
     Some(
-        path_box::button_positions(placement.inner(), &answers())
+        path_box::button_positions(placement.inner(), &answers(None))
             .into_iter()
             .find_map(|(from, to, at)| (relative >= from && relative < to).then_some(at == 1)),
     )
@@ -123,7 +130,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .collect();
     lines.push(Line::from(""));
 
-    let actions = answers();
+    let actions = answers(confirm.chosen());
     let mut spans = Vec::new();
     let mut used = 0;
     for ((from, to, _), action) in path_box::button_positions(width, &actions)
@@ -131,17 +138,29 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .zip(&actions)
     {
         spans.push(Span::raw(" ".repeat(from.saturating_sub(used))));
+        // The reached one wears the same highlight a chosen row does, so the
+        // two boxes agree about what "this is what Enter will take" looks like.
+        let style = match action.chosen {
+            true => view.theme.text_entry(),
+            false => Style::default().fg(view.theme.text),
+        };
         spans.push(Span::styled(
             path_box::button(action.shown, to - from),
-            Style::default().fg(view.theme.text),
+            style,
         ));
         used = to;
     }
     lines.push(Line::from(spans));
 
-    // Escape answers no, and is the one key here the buttons do not name.
+    // The keys the buttons do not name themselves. Enter is named only once an
+    // arrow has given it something to do, so the row never offers a key that
+    // would do nothing.
+    let footer = match confirm.chosen().is_some() {
+        true => " arrows choose  enter answers  esc cancel",
+        false => " arrows choose  esc cancel",
+    };
     lines.push(Line::from(Span::styled(
-        fit(" esc cancel", width),
+        fit(footer, width),
         view.theme.footer(),
     )));
 

@@ -851,6 +851,66 @@ pub fn sample_state() -> State {
 #[cfg(test)]
 mod tests {
 
+    /// The chosen answer is highlighted, and neither is when the box opens.
+    ///
+    /// The footer follows: Enter is named only once an arrow has given it
+    /// something to do, so the row never offers a key that would do nothing.
+    #[test]
+    fn the_reached_answer_is_the_highlighted_one() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        std::fs::write(root.path().join("done.mkv"), "x").expect("an existing output");
+        let mut state = sample_state();
+        state.global.destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(20, 20, 20, 20);
+        app.act(crate::app::Action::EditDestination);
+        for _ in 0.."out.mkv".chars().count() {
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        for character in "done.mkv".chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+
+        // The background behind each answer, and what the footer offers.
+        let look = |app: &crate::app::App| -> (bool, bool, bool) {
+            let confirm = app.mode().confirming().expect("a question").clone();
+            let buffer = render_confirm(&state, &Layout::default(), 90, 20, &confirm);
+            let banded = |needle: &str| {
+                (0..buffer.area.height).any(|y| {
+                    let line: String = (0..buffer.area.width)
+                        .map(|x| buffer[(x, y)].symbol().to_owned())
+                        .collect();
+                    line.contains("yes") && {
+                        let col = line.split(needle).next().unwrap().chars().count() as u16;
+                        buffer[(col, y)].bg != ratatui::style::Color::Reset
+                    }
+                })
+            };
+            let (yes, no) = (banded("yes"), banded("no"));
+            let offers_enter = characters(&buffer)
+                .iter()
+                .any(|line| line.contains("enter answers"));
+
+            (yes, no, offers_enter)
+        };
+
+        assert_eq!(
+            look(&app),
+            (false, false, false),
+            "the box opened with an answer already highlighted"
+        );
+
+        app.key_in_confirm(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(look(&app), (true, false, true));
+
+        app.key_in_confirm(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(look(&app), (false, true, true));
+    }
+
     /// A tags row whose values could not be read says why.
     ///
     /// The count and the values come from different places: mkvmerge counts the
