@@ -238,21 +238,29 @@ pub enum Rank {
     Spellable,
 }
 
-/// Whether a hint is about the program or about what is under the cursor.
+/// What a hint is about, which decides what the bar does when it cannot act.
 ///
-/// Two kinds, and they earn different treatment in the bar. A global key is
-/// always part of the program -- quitting, opening, moving between panes -- so
-/// it stays on screen and greys when it would do nothing: its absence would
-/// read as the program having lost a capability. A contextual key is about the
-/// row you are on, and there is nothing to say about it when you are somewhere
-/// else, so it leaves rather than sitting there greyed.
+/// Three kinds, and they earn different treatment. A global key is always part
+/// of the program -- quitting, muxing, opening, moving between panes -- so it
+/// stays on screen and greys: its absence would read as the program having lost
+/// a capability. A contextual key is about the row you are on, and there is
+/// nothing to say about it when you are somewhere else, so it leaves rather
+/// than sitting there greyed.
 ///
 /// The distinction is what stops the bar being a wall of grey: on a chapters row
 /// most of the editing keys mean nothing, and eight dim entries say less than
 /// three bright ones.
+///
+/// A session key is the third: not about a row, but about there being a
+/// configuration at all. Saving one when nothing is open is not a capability
+/// that has gone missing, it is an act with no subject -- so it leaves too, and
+/// comes back with the first file. It keeps the globals' place in the row while
+/// it is there, because it belongs with them and moving it as well as showing
+/// it would be two changes to notice instead of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     Global,
+    Session,
     Contextual,
 }
 
@@ -299,7 +307,12 @@ impl Action {
             // Opening and saving belong to the whole configuration. Appending
             // does not: it needs the file under the cursor as its target, so it
             // lives with the row actions above and leaves with them elsewhere.
-            Self::Open | Self::Save => Scope::Global,
+            Self::Open => Scope::Global,
+
+            // Saving is the one key here whose subject can be absent. Muxing
+            // looks like it too and is not: it is what the program is for, so it
+            // greys rather than leaving -- see `Rank::Vital`.
+            Self::Save => Scope::Session,
         }
     }
 

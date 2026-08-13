@@ -78,14 +78,19 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     // the files pane's bottom border for a while and are not any more: a border is
     // not where anyone looks for a key, and a reader who has not been told looks at
     // the bar and concludes the program cannot open a file. One list, in one place.
+    // A session key sits with the globals rather than after them -- it is about
+    // the configuration, not the row -- but leaves when there is no
+    // configuration for it to be about. See `Scope::Session`.
+    let standing = |hint: &&crate::ui::Hint| match hint.scope {
+        Scope::Global => true,
+        Scope::Session => hint.available,
+        Scope::Contextual => false,
+    };
+
     hints
         .iter()
-        .filter(|hint| (hint.scope == Scope::Global) && leads(hint))
-        .chain(
-            hints
-                .iter()
-                .filter(|hint| (hint.scope == Scope::Global) && !leads(hint)),
-        )
+        .filter(|hint| standing(hint) && leads(hint))
+        .chain(hints.iter().filter(|hint| standing(hint) && !leads(hint)))
         // Contextual hints exist only where their target does. In particular,
         // append belongs to the file under the cursor; outside the files pane
         // there is no target and no useful hint to grey out.
@@ -821,6 +826,38 @@ mod tests {
     /// closed. Every other part of the program reads "is there an output" off
     /// the file list -- the focus ring skips it, the edit key is dark -- and the
     /// bar alone read it off the string, so it went on pointing at a file this
+    /// A session key leaves when there is no session, and keeps its place when
+    /// there is.
+    ///
+    /// Saving a configuration with nothing open is an act with no subject, not
+    /// a capability that has gone missing -- so it goes rather than greying.
+    /// Muxing looks like the same case and is not: it is what the program is
+    /// for, so it stays and greys. See `Scope::Session`.
+    #[test]
+    fn a_session_key_leaves_when_there_is_no_session() {
+        let keys =
+            |shown: &[&Hint]| -> Vec<&'static str> { shown.iter().map(|hint| hint.key).collect() };
+
+        // Nothing open: the global greys and stays, the session key and the
+        // contextual one both leave.
+        let empty = [
+            hint("o", Scope::Global, false),
+            hint("s", Scope::Session, false),
+            hint("x", Scope::Contextual, false),
+        ];
+        assert_eq!(keys(&arranged(&empty)), vec!["o"]);
+
+        // A session, and it is back -- among the globals, where it was, rather
+        // than after the row keys. Moving as well as appearing would be two
+        // changes to notice instead of one.
+        let open = [
+            hint("o", Scope::Global, true),
+            hint("s", Scope::Session, true),
+            hint("x", Scope::Contextual, true),
+        ];
+        assert_eq!(keys(&arranged(&open)), vec!["o", "s", "x"]);
+    }
+
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
         Hint {
             key,
