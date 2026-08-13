@@ -29,23 +29,23 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     path_box::render(frame, area, view, surface(field, view.state));
 }
 
-/// What a marked row wears.
+/// Which position a marked row has, beside its tick.
 ///
-/// A tick while one file is marked, and its position in the set once there is
-/// more than one -- because then the order is a fact about what will happen: the
-/// files are added in the order they were marked, and a tick cannot say which
-/// came first. With one marked there is no order to show, so it stays the tick
-/// it has always been.
+/// The tick says it is in the set and the number says where in it, in the blank
+/// the mark column already leaves before the name -- so the order costs no
+/// column and the thing that has always meant "marked" goes on meaning it.
 ///
-/// Unmarking renumbers the rest, which is the rule the mark column has always
+/// The order is worth showing because it is a fact about what will happen: the
+/// files are added in the order they were marked, so it decides which is
+/// appended onto which. With one marked there is no order, and the tick stands
+/// alone as it always did.
+///
+/// Unmarking renumbers the rest, which is the rule the column has always
 /// followed: it describes the set as it is now, not as it was built.
-fn mark_for(field: &Opening, entry: &crate::paths::Entry) -> Option<&'static str> {
+fn order_of(field: &Opening, entry: &crate::paths::Entry) -> Option<&'static str> {
     let at = field.mark_of(entry)?;
 
-    Some(match field.marked() > 1 {
-        true => crate::model::superscript(at),
-        false => "\u{2713}",
-    })
+    (field.marked() > 1).then(|| crate::model::superscript(at))
 }
 
 /// What the box holds. One description, drawn by `render` and measured by
@@ -88,7 +88,8 @@ fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
             .map(|(at, entry)| path_box::Row {
                 shown: entry.shown(),
                 chosen: field.is_chosen(at),
-                mark: mark_for(field, entry),
+                marked: field.is_marked(entry),
+                order: order_of(field, entry),
                 dim: field.dims(entry),
             })
             .collect(),

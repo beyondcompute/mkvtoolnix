@@ -137,7 +137,8 @@ fn surface(field: &Saving) -> path_box::Surface {
         rows: std::iter::once(path_box::Row {
             shown: "../".to_owned(),
             chosen: field.is_chosen(0),
-            mark: None,
+            marked: false,
+            order: None,
             dim: true,
         })
         .chain(
@@ -148,7 +149,8 @@ fn surface(field: &Saving) -> path_box::Surface {
                 .map(|(at, entry)| path_box::Row {
                     shown: entry.shown(),
                     chosen: field.is_chosen(at + 1),
-                    mark: None,
+                    marked: false,
+                    order: None,
                     dim: entry.directory,
                 }),
         )

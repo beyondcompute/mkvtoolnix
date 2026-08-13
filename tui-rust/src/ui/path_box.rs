@@ -16,9 +16,11 @@ const MOST: usize = 14;
 pub struct Row {
     pub shown: String,
     pub chosen: bool,
-    /// What this row wears in its mark column, if anything: a tick, or which
-    /// number it is in an ordered set. One cell either way.
-    pub mark: Option<&'static str>,
+    pub marked: bool,
+    /// Which position this row has in an ordered set, drawn in the blank the
+    /// mark column already leaves between the tick and the name. `None` leaves
+    /// that blank alone, which is every row of a box with no order to show.
+    pub order: Option<&'static str>,
     pub dim: bool,
 }
 
@@ -227,10 +229,11 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
             } else {
                 Style::default().fg(view.theme.text)
             };
-            let mark = row.mark.unwrap_or(" ");
+            let mark = if row.marked { "\u{2713}" } else { " " };
+            let order = row.order.unwrap_or(" ");
             let shown = super::elide_middle(&row.shown, room.saturating_sub(2));
             lines.push(Line::from(vec![
-                Span::styled(format!(" {mark} "), style),
+                Span::styled(format!(" {mark}{order}"), style),
                 Span::styled(shown, style),
             ]));
         }

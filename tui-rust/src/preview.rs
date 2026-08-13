@@ -875,18 +875,20 @@ mod tests {
             app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
         }
 
-        let marks = |app: &crate::app::App| -> Vec<(String, char)> {
+        // The two cells before the name: the tick, then the position.
+        let marks = |app: &crate::app::App| -> Vec<(String, char, char)> {
             let field = app.mode().opening().expect("the open box").clone();
             characters(&render_opening(&state, &Layout::default(), 70, 16, &field))
                 .iter()
                 .filter_map(|line| {
-                    let at = line.find(".mkv")?;
-                    let name = line[..at].rsplit(' ').next()?.to_owned();
-                    // The mark column sits three cells before the name.
-                    let mark = line[..at].chars().rev().nth(name.chars().count() + 1)?;
-                    Some((format!("{name}.mkv"), mark))
+                    let cells: Vec<char> = line.chars().collect();
+                    let name = ["A.mkv", "B.mkv", "C.mkv"]
+                        .into_iter()
+                        .find(|name| line.contains(name))?;
+                    let at = line.split(name).next()?.chars().count();
+
+                    Some((name.to_owned(), cells[at - 2], cells[at - 1]))
                 })
-                .filter(|(name, _)| name.len() == 5)
                 .collect()
         };
 
@@ -896,26 +898,26 @@ mod tests {
         };
         space(&mut app);
 
-        // One marked is a tick: there is no order in a set of one.
+        // One marked is a tick and nothing beside it: a set of one has no order.
         space(&mut app);
         assert_eq!(
             marks(&app),
             vec![
-                ("A.mkv".to_owned(), '\u{2713}'),
-                ("B.mkv".to_owned(), ' '),
-                ("C.mkv".to_owned(), ' '),
+                ("A.mkv".to_owned(), '\u{2713}', ' '),
+                ("B.mkv".to_owned(), ' ', ' '),
+                ("C.mkv".to_owned(), ' ', ' '),
             ]
         );
 
-        // A second and third turn the ticks into positions.
+        // A second and third keep every tick and add the position to each.
         space(&mut app);
         space(&mut app);
         assert_eq!(
             marks(&app),
             vec![
-                ("A.mkv".to_owned(), '\u{b9}'),
-                ("B.mkv".to_owned(), '\u{b2}'),
-                ("C.mkv".to_owned(), '\u{b3}'),
+                ("A.mkv".to_owned(), '\u{2713}', '\u{b9}'),
+                ("B.mkv".to_owned(), '\u{2713}', '\u{b2}'),
+                ("C.mkv".to_owned(), '\u{2713}', '\u{b3}'),
             ]
         );
 
@@ -934,9 +936,9 @@ mod tests {
         assert_eq!(
             marks(&app),
             vec![
-                ("A.mkv".to_owned(), ' '),
-                ("B.mkv".to_owned(), '\u{b9}'),
-                ("C.mkv".to_owned(), '\u{b2}'),
+                ("A.mkv".to_owned(), ' ', ' '),
+                ("B.mkv".to_owned(), '\u{2713}', '\u{b9}'),
+                ("C.mkv".to_owned(), '\u{2713}', '\u{b2}'),
             ]
         );
     }
@@ -3691,10 +3693,8 @@ mod tests {
         let tags: Vec<&String> = text.iter().filter(|line| line.contains("global")).collect();
         assert_eq!(tags.len(), 2, "expected two global-tags rows: {tags:#?}");
 
-        // Beside the glyph, in the blank after it, exactly as the rows above
-        // carry it -- on every row, the first file's included, so that the two
-        // are told apart by which number they carry rather than by one of them
-        // carrying nothing.
+        // Beside the glyph, in the blank after it, exactly as the rows above carry
+        // it -- and only on the row that is not from the first file.
         let after_the_glyph = |line: &str| -> Option<char> {
             let at = line.chars().position(|character| character == '\u{2317}')?;
 
@@ -3703,8 +3703,8 @@ mod tests {
 
         assert_eq!(
             after_the_glyph(tags[0]),
-            Some('\u{b9}'),
-            "the first file's tags row is not numbered: {}",
+            Some(' '),
+            "the first file's tags row is marked: {}",
             tags[0]
         );
         assert_eq!(
@@ -3748,10 +3748,9 @@ mod tests {
             "the commentary is the third"
         );
 
-        // The first file is numbered too. "No mark" used to mean "the first
-        // one", which is a rule a reader has to be told; `1` beside `2` is not.
-        // What keeps the ordinary case free of marks is having one file, not
-        // being the first of several.
+        // And a row from the first file leaves that blank alone, which is what
+        // keeps the ordinary case -- one file, or every row from the top one --
+        // free of marks entirely.
         let first = text
             .iter()
             .find(|line| line.contains("1920x1080") && !line.contains('\u{21b3}'))
@@ -3762,8 +3761,8 @@ mod tests {
             .expect("its glyph");
         assert_eq!(
             first.chars().nth(at + 1),
-            Some('\u{b9}'),
-            "the first file was not numbered: {first}"
+            Some(' '),
+            "the first file was marked: {first}"
         );
     }
 
