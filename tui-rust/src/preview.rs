@@ -3913,7 +3913,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no row for {wanted}"));
             let x = column_of(&text[y], wanted).expect("the name's column") as u16;
 
-            let landed = crate::ui::open::hit(area, &field, x, y as u16)
+            let landed = crate::ui::open::hit(area, &field, &state, x, y as u16)
                 .unwrap_or_else(|| panic!("{wanted} is on a row the box says is outside it"));
             let entry = landed
                 .unwrap_or_else(|| panic!("{wanted} is on a row the box says is not an entry"));
@@ -3941,7 +3941,12 @@ mod tests {
             .collect();
 
         let entries: Vec<u16> = (0..area.height)
-            .filter(|y| matches!(crate::ui::open::hit(area, &field, 40, *y), Some(Some(_))))
+            .filter(|y| {
+                matches!(
+                    crate::ui::open::hit(area, &field, &state, 40, *y),
+                    Some(Some(_))
+                )
+            })
             .collect();
 
         assert_eq!(
@@ -3952,7 +3957,7 @@ mod tests {
         // And outside is outside: a click beside the box is not a click on its
         // first entry, and it is not one on the table behind it either.
         assert_eq!(
-            crate::ui::open::hit(area, &field, 0, 0),
+            crate::ui::open::hit(area, &field, &state, 0, 0),
             None,
             "the corner of the screen was inside the box"
         );
@@ -4013,7 +4018,7 @@ mod tests {
             .expect("the chosen row") as u16;
 
         assert_eq!(
-            crate::ui::open::hit(area, &field, 40, y),
+            crate::ui::open::hit(area, &field, &state, 40, y),
             Some(Some(field.at())),
             "a click on the chosen row named a different entry:\n{}",
             text.join("\n")
@@ -4021,7 +4026,7 @@ mod tests {
 
         // And the row above it is the one above it in the list, not entry zero.
         assert_eq!(
-            crate::ui::open::hit(area, &field, 40, y - 1),
+            crate::ui::open::hit(area, &field, &state, 40, y - 1),
             Some(Some(field.at() - 1))
         );
 

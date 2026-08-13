@@ -45,43 +45,8 @@ pub struct Action {
     pub at: usize,
 }
 
-fn most_in(area: Rect, before: usize, after: usize, action: bool) -> usize {
-    let lower = after > 0 || action;
-    let action_lines = usize::from(action) + usize::from(action && after > 0);
-    let furniture = 4usize + before + after + usize::from(lower) + action_lines;
-    (area.height as usize)
-        .saturating_sub(furniture)
-        .clamp(1, MOST)
-}
-
 fn box_width(area: Rect) -> u16 {
     area.width.saturating_sub(8).clamp(20, 72)
-}
-
-fn shown_in(total: usize, area: Rect, before: usize, after: usize, action: bool) -> usize {
-    total.min(most_in(area, before, after, action))
-}
-
-fn lines_in(total: usize, area: Rect, before: usize, after: usize, action: bool) -> usize {
-    let lower = after > 0 || action;
-    let action_lines = usize::from(action) + usize::from(action && after > 0);
-    before
-        + after
-        + 2
-        + shown_in(total, area, before, after, action).max(1)
-        + usize::from(lower)
-        + action_lines
-}
-
-fn placed(area: Rect, height: u16) -> Rect {
-    let width = box_width(area);
-    let height = height.min(area.height);
-    Rect {
-        x: area.x + area.width.saturating_sub(width) / 2,
-        y: area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    }
 }
 
 fn window(at: usize, total: usize, most: usize) -> usize {
@@ -90,81 +55,121 @@ fn window(at: usize, total: usize, most: usize) -> usize {
         .min(total.saturating_sub(listed))
 }
 
-pub fn hit(
+/// Where every part of the box lands, worked out once from what is in it.
+///
+/// This was three functions over the same four loose parameters, each
+/// recomputing the others, plus a fourth copy of the arithmetic inline in `hit`
+/// -- and the drawing and the hit-testing each rebuilt the whole box from
+/// scratch. A `debug_assert_eq!` in `render` compared two of the four, which is
+/// the shape of a duplication somebody had already noticed.
+///
+/// Both callers take the surface and ask this, so a box is now hit-tested where
+/// it is drawn by construction rather than by agreement.
+struct Placement {
     area: Rect,
-    before: usize,
-    after: usize,
-    total: usize,
-    at: usize,
-    actions: &[Action],
-    x: u16,
-    y: u16,
-) -> Option<Option<usize>> {
-    let box_area = placed(
-        area,
-        lines_in(total, area, before, after, !actions.is_empty()) as u16 + 2,
-    );
-    let inside = x >= box_area.x
-        && x < box_area.x + box_area.width
-        && y >= box_area.y
-        && y < box_area.y + box_area.height;
-    if !inside {
+    /// Listing rows there is room for, and how many of them there are.
+    most: usize,
+    shown: usize,
+    /// The first listing row drawn, which the selection has to stay inside.
+    from: usize,
+    /// Screen rows of the first listed entry and of the button line.
+    rows_y: u16,
+    actions_y: u16,
+}
+
+impl Placement {
+    fn of(area: Rect, surface: &Surface) -> Self {
+        let before = surface.fields_before.len();
+        let after = surface.fields_after.len();
+        let actions = !surface.actions.is_empty();
+
+        // A blank line separates the listing from whatever is under it, and a
+        // second one separates trailing fields from the buttons.
+        let lower = usize::from(after > 0 || actions);
+        let action_lines = usize::from(actions) + usize::from(actions && after > 0);
+        let furniture = 4 + before + after + lower + action_lines;
+
+        let most = (area.height as usize)
+            .saturating_sub(furniture)
+            .clamp(1, MOST);
+        let shown = surface.rows.len().min(most);
+
+        // An empty listing still draws its one "nothing here" line, so what is
+        // below it sits where it would with a single row.
+        let drawn = shown.max(1);
+        let lines = before + 1 + drawn + lower + after + action_lines + 1;
+
+        let width = box_width(area);
+        let height = (lines as u16 + 2).min(area.height);
+        let area = Rect {
+            x: area.x + area.width.saturating_sub(width) / 2,
+            y: area.y + area.height.saturating_sub(height) / 2,
+            width,
+            height,
+        };
+
+        // One border and one field row per `fields_before`, then the blank.
+        let rows_y = area.y + 1 + before as u16 + 1;
+
+        Self {
+            area,
+            most,
+            shown,
+            from: window(surface.at, surface.rows.len(), most),
+            rows_y,
+            actions_y: rows_y
+                + drawn as u16
+                + lower as u16
+                + after as u16
+                + u16::from(actions && after > 0),
+        }
+    }
+
+    fn holds(&self, x: u16, y: u16) -> bool {
+        x >= self.area.x
+            && x < self.area.x + self.area.width
+            && y >= self.area.y
+            && y < self.area.y + self.area.height
+    }
+
+    /// The width the block's contents are drawn into.
+    fn inner(&self) -> usize {
+        self.area.width.saturating_sub(2) as usize
+    }
+}
+
+pub fn hit(area: Rect, surface: &Surface, x: u16, y: u16) -> Option<Option<usize>> {
+    let placement = Placement::of(area, surface);
+    if !placement.holds(x, y) {
         return None;
     }
-    if total == 0 {
-        return Some(None);
+
+    if y >= placement.rows_y && y < placement.rows_y + placement.shown as u16 {
+        return Some(Some(placement.from + (y - placement.rows_y) as usize));
     }
 
-    let first = box_area.y + 2 + before as u16;
-    let shown = shown_in(total, area, before, after, !actions.is_empty()) as u16;
-    let from = window(at, total, most_in(area, before, after, !actions.is_empty()));
-    if (y >= first) && (y < first + shown) {
-        return Some(Some(from + (y - first) as usize));
-    }
-
-    let action_y = first + shown + 1 + after as u16 + u16::from(!actions.is_empty() && after > 0);
-    if y != action_y {
+    if y != placement.actions_y {
         return Some(None);
     }
-    let width = box_area.width.saturating_sub(2) as usize;
-    let relative = x.saturating_sub(box_area.x + 1) as usize;
+    let width = placement.inner();
+    let relative = x.saturating_sub(placement.area.x + 1) as usize;
     // Dimmed buttons included. The arrows can land on one and Enter then says
     // why it will not act, so a pointer that ignored the same button would be
     // the quieter of two answers to the same question -- and silence is what
     // reads as a broken program. Availability styles the button; activating it
     // is what explains it.
     Some(
-        button_positions(width, actions)
+        button_positions(width, &surface.actions)
             .into_iter()
             .find_map(|(from, to, at)| (relative >= from && relative < to).then_some(at)),
     )
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View, surface: Surface) {
-    let lines = body(
-        &surface,
-        view,
-        box_width(area).saturating_sub(2),
-        most_in(
-            area,
-            surface.fields_before.len(),
-            surface.fields_after.len(),
-            !surface.actions.is_empty(),
-        ),
-    );
-    let box_area = placed(area, lines.len() as u16 + 2);
-    debug_assert_eq!(
-        lines.len(),
-        lines_in(
-            surface.rows.len(),
-            area,
-            surface.fields_before.len(),
-            surface.fields_after.len(),
-            !surface.actions.is_empty(),
-        )
-    );
+    let placement = Placement::of(area, &surface);
+    let lines = body(&surface, view, &placement);
 
-    frame.render_widget(Clear, box_area);
+    frame.render_widget(Clear, placement.area);
     frame.render_widget(
         Paragraph::new(lines).block(super::titled_block(
             view.layout,
@@ -172,11 +177,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View, surface: Surface) {
             Line::from(Span::styled(surface.title, view.theme.heading())),
             true,
         )),
-        box_area,
+        placement.area,
     );
 }
 
-fn body(surface: &Surface, view: &View, width: u16, most: usize) -> Vec<Line<'static>> {
+fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'static>> {
+    let width = placement.inner() as u16;
     let path = Style::default().fg(view.theme.destination);
 
     // One column for every value in the box, taken from the widest label rather
@@ -206,8 +212,12 @@ fn body(surface: &Surface, view: &View, width: u16, most: usize) -> Vec<Line<'st
             view.theme.read_only(),
         )));
     } else {
-        let from = window(surface.at, surface.rows.len(), most);
-        for row in surface.rows.iter().skip(from).take(most) {
+        for row in surface
+            .rows
+            .iter()
+            .skip(placement.from)
+            .take(placement.most)
+        {
             let style = if row.chosen {
                 view.theme.text_entry()
             } else if row.dim {

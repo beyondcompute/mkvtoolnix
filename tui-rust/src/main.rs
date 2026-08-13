@@ -1414,7 +1414,8 @@ fn interactive(
                 // and a click *beside* the box is neither its business nor the
                 // table's, which is why `hit` distinguishes the two.
                 if let Some(field) = application.mode().opening() {
-                    let landed = ui::open::hit(area, field, mouse.column, mouse.row);
+                    let landed =
+                        ui::open::hit(area, field, &application.state, mouse.column, mouse.row);
 
                     use crossterm::event::{MouseButton, MouseEventKind};
 

@@ -11,8 +11,14 @@ use crate::app::{Opening, Opens};
 
 use super::{path_box, View};
 
-pub fn hit(area: Rect, field: &Opening, x: u16, y: u16) -> Option<Option<usize>> {
-    path_box::hit(area, 1, 0, field.matches().len(), field.at(), &[], x, y)
+pub fn hit(
+    area: Rect,
+    field: &Opening,
+    state: &crate::model::State,
+    x: u16,
+    y: u16,
+) -> Option<Option<usize>> {
+    path_box::hit(area, &surface(field, state), x, y)
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
@@ -20,11 +26,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         return;
     };
 
+    path_box::render(frame, area, view, surface(field, view.state));
+}
+
+/// What the box holds. One description, drawn by `render` and measured by
+/// `hit`, so the two cannot disagree about where anything is.
+fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
     let title = match field.what() {
         Opens::Beside => " open ".to_owned(),
         Opens::After(id) => {
-            let onto = view
-                .state
+            let onto = state
                 .files
                 .iter()
                 .find(|file| file.id == *id)
@@ -44,34 +55,29 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     // answer to or stay silent about one it does.
     let footer = format!(" {}", crate::app::opening_keys_row(field));
 
-    path_box::render(
-        frame,
-        area,
-        view,
-        path_box::Surface {
-            fields_before: vec![path_box::Field {
-                label: None,
-                value: field.query().to_owned(),
-                caret: Some(field.query().graphemes(true).count()),
-                dim: false,
-            }],
-            rows: field
-                .matches()
-                .iter()
-                .enumerate()
-                .map(|(at, entry)| path_box::Row {
-                    shown: entry.shown(),
-                    chosen: field.is_chosen(at),
-                    marked: field.is_marked(entry),
-                    dim: field.dims(entry),
-                })
-                .collect(),
-            at: field.at(),
-            fields_after: Vec::new(),
-            actions: Vec::new(),
-            title,
-            empty: " nothing here by that name".to_owned(),
-            footer,
-        },
-    );
+    path_box::Surface {
+        fields_before: vec![path_box::Field {
+            label: None,
+            value: field.query().to_owned(),
+            caret: Some(field.query().graphemes(true).count()),
+            dim: false,
+        }],
+        rows: field
+            .matches()
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| path_box::Row {
+                shown: entry.shown(),
+                chosen: field.is_chosen(at),
+                marked: field.is_marked(entry),
+                dim: field.dims(entry),
+            })
+            .collect(),
+        at: field.at(),
+        fields_after: Vec::new(),
+        actions: Vec::new(),
+        title,
+        empty: " nothing here by that name".to_owned(),
+        footer,
+    }
 }
