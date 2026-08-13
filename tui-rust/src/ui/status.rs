@@ -219,8 +219,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
         // so a third use of it made the bar read as having something happening on it,
         // and one coloured entry among fifteen grey ones looked like a fault rather
         // than an emphasis. Position is the emphasis.
+        let hands_over = entry.action.is_some_and(crate::app::Action::hands_over);
+
         let (key_style, label_style) = if available {
-            (view.theme.heading(), view.theme.normal())
+            // A key that hands the row to another program wears its own colour
+            // across the whole entry rather than only on the key. No new hue:
+            // colouring one entry differently from fifteen was tried on `m` and
+            // read as a fault rather than an emphasis, so this is the emphasis
+            // the row already has, extended by one word.
+            match hands_over {
+                true => (view.theme.heading(), view.theme.heading()),
+                false => (view.theme.heading(), view.theme.normal()),
+            }
         } else {
             // Dimmed, not hidden: the key still exists, it just would not do
             // anything here, and a hint that vanishes and reappears is harder to
@@ -856,6 +866,50 @@ mod tests {
             hint("x", Scope::Contextual, true),
         ];
         assert_eq!(keys(&arranged(&open)), vec!["o", "s", "x"]);
+    }
+
+    /// A key that hands the row to another program says so before it is
+    /// pressed, by wearing the key's own emphasis across its whole entry.
+    ///
+    /// `x` and `ctrl+x` open `$EDITOR`, `v` hands an attachment to the desktop
+    /// and `e` asks the encoder sidecar. Those four leave this program; the rest
+    /// of the bar acts on the table in front of you and is undoable there.
+    ///
+    /// No new colour. Colouring one entry differently from fifteen was tried on
+    /// `m` and read as a fault rather than an emphasis, so this is the emphasis
+    /// the row already has, extended by one word.
+    #[test]
+    fn the_keys_that_hand_the_row_elsewhere_are_the_emphasised_ones() {
+        use ratatui::style::Modifier;
+
+        let state = bound_for("/media/out.mkv", false, &[(true, Some(1_000))]);
+        let buffer =
+            crate::preview::render_to_buffer(&state, &crate::layout::Layout::default(), 200, 14);
+
+        // Whether a hint's *label* is emphasised, found by its own words so the
+        // check does not depend on where the bar wrapped.
+        let emphasised = |label: &str| -> bool {
+            (0..buffer.area.height).any(|y| {
+                let line: String = (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol().to_owned())
+                    .collect();
+                let Some(before) = line.split(label).next().filter(|_| line.contains(label)) else {
+                    return false;
+                };
+                let at = before.chars().count() as u16;
+
+                buffer[(at, y)].modifier.contains(Modifier::BOLD)
+            })
+        };
+
+        for label in ["edit track", "edit column", "view", "encode"] {
+            assert!(emphasised(label), "{label} is not emphasised");
+        }
+
+        // And the ordinary ones are not, or the emphasis would say nothing.
+        for label in ["mux", "copy", "change", "append", "clear"] {
+            assert!(!emphasised(label), "{label} is emphasised too");
+        }
     }
 
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {

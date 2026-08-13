@@ -265,6 +265,24 @@ pub enum Scope {
 }
 
 impl Action {
+    /// Whether this key hands the row to another program.
+    ///
+    /// `x` and `ctrl+x` open `$EDITOR`, `v` hands an attachment to the desktop,
+    /// and `e` asks the encoder sidecar. Four keys that leave this program
+    /// rather than changing something in it, which is worth seeing before
+    /// pressing rather than after -- the others act on the table in front of
+    /// you and are undoable there.
+    ///
+    /// Not "opens a surface": `o`, `s` and `a` open boxes of this program's own,
+    /// and those are the same kind of thing as the table. The line is whether
+    /// something else takes over.
+    pub fn hands_over(self) -> bool {
+        matches!(
+            self,
+            Self::EditRow | Self::EditColumn | Self::View | Self::Encode
+        )
+    }
+
     /// Whether this is a key the program always has, or one about what is under
     /// the cursor.
     pub fn scope(self) -> Scope {
