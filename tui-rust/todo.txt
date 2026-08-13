@@ -650,6 +650,31 @@ ELSEWHERE
 [ ] Unit coverage is thin where we changed upstream's code. avc/ and hevc/ now
     have tests/unit/common/bit_depth.cpp; nothing else we touched does.
 
+[ ] Tag values for containers that are not Matroska. The row says why it has
+    none now; reading them is a separate question and it is upstream's.
+
+    Where they are: mkvmerge's readers build real tags from a container's own
+    metadata -- `r_qtmp4.cpp:2187` constructs a `KaxTags` from an MP4's atoms --
+    and identification counts them, `id_result_tags(GLOBAL_TAGS_ID,
+    count_simple(*m_tags))` at :2244. So the values exist, in hand, at the
+    moment the number is produced.
+
+    Why they do not arrive: `id_result_t` carries a count and no content, the
+    identification JSON emits `num_entries` alone, and `r_qtmp4.cpp:2202`
+    returns early while `g_identifying` so the tags are never handed on. Our
+    side then reads values back with `kax_analyzer_c`, which is EBML and cannot
+    open an MP4 at all.
+
+    What it would cost: a field on `id_result_t`, a key in
+    `display_identification_results_as_json`, and the five readers that call
+    `id_result_tags` -- each of which already holds the tags. Small in itself.
+    The reason to weigh it rather than do it is that identification JSON is a
+    published schema and upstream's identification goldens would all shift, the
+    same objection recorded against `video_bit_depth` above.
+
+    Not worth carrying as a local patch: it touches files upstream owns, so it
+    is a change to send there or not to make.
+
 [ ] The job queue has no locking, in either the core or the GUI. Out of scope
     while nothing queues, but it must be fixed before any queue screen or two
     programs will corrupt one queue directory.
