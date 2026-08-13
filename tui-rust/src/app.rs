@@ -8964,7 +8964,7 @@ mod tests {
         // four letters it also names do not all work there, which is the compromise
         // recorded beside the binding -- one entry for one idea, answering for the
         // key that always works.
-        assert!(!keys::shadowed_by_typing(&keymap, "tab, f/t/p/d"));
+        assert!(!keys::shadowed_by_typing(&keymap, "f/t/p/d"));
         assert!(
             !keys::shadowed_by_typing(&keymap, "< >"),
             "reordering must survive a field"

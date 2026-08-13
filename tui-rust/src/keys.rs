@@ -209,20 +209,23 @@ pub fn default_keymap() -> Vec<Binding> {
             Some("pgup/dn"),
         ),
         plain(KeyCode::PageDown, Action::ScrollPage(Direction::Down), None),
-        // One entry for every way of changing focus: tab cycles, f/t/p/d jump. Two
-        // entries said the same thing twice in a bar that is short of columns.
+        // One entry for every way of changing focus, and it names the letters
+        // rather than tab. Two entries said the same thing twice in a bar that is
+        // short of columns, and of the two ways to say it the letters are worth
+        // the room: tab is the key a reader tries unprompted in any program with
+        // panes, while `f`/`t`/`p`/`d` are this program's and are guessed by
+        // nobody. Tab still cycles, unadvertised, as backtab always has.
         //
-        // The text lives on *this* binding rather than being shared with the three
-        // letters, and that is what keeps it honest. A shared hint is dimmed when
-        // any bare letter it names is shadowed by a cell taking text -- so it would
-        // go dark while tab still cycled, which is the mirror of the defect that
-        // split `u/U` in two: a hint standing for two answers gives neither. Here
-        // the entry answers for tab, which is the key that works everywhere, and
-        // the letters ride along in the text.
+        // The hint still hangs on *this* binding rather than on the three
+        // letters, and that is what keeps it lit. A hint is dimmed when a bare
+        // letter carrying it is shadowed by a cell taking text -- so hung on the
+        // letters it would go dark while all four keys still worked. `shadowed_by_typing`
+        // asks which binding carries the text, not what the text says, so tab
+        // holding it is what makes the entry honest about being available.
         plain(
             KeyCode::Tab,
             Action::CyclePane(Direction::Down),
-            Some("tab, f/t/p/d"),
+            Some("f/t/p/d"),
         ),
         plain(KeyCode::BackTab, Action::CyclePane(Direction::Up), None),
         // Reorder, on unmodified punctuation.
@@ -276,7 +279,7 @@ pub fn default_keymap() -> Vec<Binding> {
         // terminology table in the README says that is the word. A key named after
         // a word nothing on screen uses is a key you have to be told about.
         //
-        // No hint of their own: `tab, f/t/p/d focus` above names them. Unhinted is
+        // No hint of their own: `f/t/p/d focus` above names them. Unhinted is
         // not undocumented -- the same arrangement Left/Right and BackTab have,
         // where a visible hint spells the key out even though the binding carries
         // nothing.
@@ -915,7 +918,7 @@ mod tests {
         let hints = hints(&keymap);
         let panes: Vec<_> = hints
             .iter()
-            .filter(|(hint, _)| *hint == "tab, f/t/p/d")
+            .filter(|(hint, _)| *hint == "f/t/p/d")
             .collect();
 
         assert_eq!(panes.len(), 1, "one grouped hint, not one copy per binding");
@@ -928,7 +931,7 @@ mod tests {
             "the hint omitted shift+tab"
         );
         assert!(
-            !shadowed_by_typing(&keymap, "tab, f/t/p/d"),
+            !shadowed_by_typing(&keymap, "f/t/p/d"),
             "it must survive a cell taking text, because tab does"
         );
 

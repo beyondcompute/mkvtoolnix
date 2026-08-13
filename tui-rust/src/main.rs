@@ -1835,7 +1835,7 @@ mod tests {
 
     #[test]
     fn the_focus_hint_answers_for_tab_and_names_the_letters() {
-        // One entry for every direct focus key -- `tab, f/t/p/d focus` -- and its
+        // One entry for every direct focus key -- `f/t/p/d focus` -- and its
         // availability is tab's, not the group's. The letters are named in the
         // text and carry no hint of their own.
         //
@@ -1853,7 +1853,7 @@ mod tests {
         let keymap = keys::default_keymap();
         let (hint, actions) = keys::hints(&keymap)
             .into_iter()
-            .find(|(hint, _)| *hint == "tab, f/t/p/d")
+            .find(|(hint, _)| *hint == "f/t/p/d")
             .expect("the focus hint");
 
         assert!(
@@ -1995,7 +1995,7 @@ mod tests {
 
         // And not vacuous: the two that were wrong are the two the bar can afford
         // to drop, and they name no single action to have read it from.
-        for pair in ["arrows", "tab, f/t/p/d"] {
+        for pair in ["arrows", "f/t/p/d"] {
             assert!(
                 named(pair).action.is_none(),
                 "{pair} names one action, so it is not the case this is about"
