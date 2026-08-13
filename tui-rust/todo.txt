@@ -4,6 +4,12 @@ TODO
 Things noticed and not done. Ordered by how likely they are to bite, not by
 effort.
 
+[ ] outstanding   [x] done   [-] decided against, or parked indefinitely
+
+A `[-]` is kept rather than deleted, and says why it was refused. Deleting one
+loses the argument, and an entry that has been proposed and declined twice will
+be proposed a third time by whoever has not seen the reasoning.
+
 
 STATES THAT SHOULD NOT BE REPRESENTABLE
 ---------------------------------------
@@ -89,14 +95,20 @@ was 91% of the time and is gone, sampling was measured and declined, and doing
 the walk in-process (no mkvinfo, no 317 MB of prose to regex) is the recommended
 next step if it is ever felt to be slow again. Do not re-derive any of that here.
 
-[ ] Results arrive all at once. `mkvinfo --track-info` accumulates and prints its
-    statistics at the very end -- line 227 of 228 on a real file -- so there is
-    nothing to stream from it. Numbers that appear early and firm up need our own
-    scan loop in the core, emitting running per-track byte counts every N
-    clusters. Worth doing if the wait proves annoying; the wrapper works now.
+[-] Results arrive all at once, and there is no progress percentage. Both are
+    true and neither is a gap on screen today, which is why they are parked.
 
-[ ] No progress percentage. The core knows how far mkvinfo has got only by
-    reading its output, which says nothing until the end. Same fix as above.
+    A scan already announces itself: `View::measuring` names the files being
+    scanned once one has run long enough to be worth saying so, and the size
+    column and the `≥` mark say which numbers are still missing. So the screen
+    never claims to know something it does not, and the only thing a percentage
+    would add is knowing how much longer.
+
+    Neither is cheap. `mkvinfo --track-info` accumulates and prints its
+    statistics at the very end -- line 227 of 228 on a real file -- so there is
+    nothing to stream from it, and running numbers need our own scan loop in the
+    core emitting per-track byte counts every N clusters. Worth building only if
+    a real file makes the wait annoying rather than merely silent.
 
 [ ] Measuring cannot be cancelled *on purpose*. Closing the file now stops it --
     `Session::stopMeasuringGone`, from `refreshIds`, which is where a file stops
@@ -107,8 +119,10 @@ next step if it is ever felt to be slow again. Do not re-derive any of that here
     yet": the size column cannot tell them apart today, and `≥` beside the
     destination would go on promising a number that is never coming.
 
-[ ] `--no-measure` is a flag, not a setting. Turning measuring off should persist,
-    which wants the config file that lab mode needs anyway.
+[ ] `--no-measure` is a flag, not a setting. Turning measuring off should
+    persist, which wants a config file. It used to be filed behind lab mode's;
+    lab mode is parked, so this now needs a small settings file of its own, or
+    it stays a flag.
 
 
 ASKED FOR, NOT BUILT YET
@@ -164,18 +178,42 @@ ASKED FOR, NOT BUILT YET
 [x] Muxing, and stopping one. Written up under ELSEWHERE, with the core side of
     it.
 
-[ ] Multi-select. `App::selected` returns one track. `merge.setTrack` takes a
-    list precisely so the core does the filtering, so this is a front-end change
-    only, and the properties pane already says "editing N tracks" when it is
-    given more than one.
+[-] Multi-select. Declined, and this entry is kept so it stops being proposed
+    again -- it is the single most frequently re-suggested feature here, always
+    by analogy with a GUI's track list rather than from anything this program
+    cannot do.
 
-    Worth being honest about who it is for, since space is already one press per
-    row and a three-track file needs none of this. It is for the files that
-    arrive with a dozen audio tracks and thirty subtitle tracks: dropping all but
-    two is thirty presses today, and setting one language across a group is the
-    same edit typed out once per row. That is the case -- a long list and one
-    decision -- and nothing smaller than it justifies the marked set, the second
-    cursor state and the undo record that come with it.
+    The case for it was: a file with a dozen audio and thirty subtitle tracks,
+    where dropping all but two is thirty presses and setting one language across
+    a group is the same edit typed once per row.
+
+    Both halves are already answered by keys that exist. `ctrl+x` edits a whole
+    column -- `rows_for` gives it every track the property applies to, filtered
+    by the schema, so "set language on every subtitle track" is one edit today.
+    `space` toggles copy per row for the cases too irregular for that. What
+    multi-select would add is a marked set, a second cursor state, its own
+    rendering and an undo record, in order to reach a third way of expressing an
+    edit the column editor already expresses better.
+
+    It would become worth revisiting only if a bulk edit appears that is neither
+    "this column, these applicable rows" nor "this one row".
+
+[ ] Confirmations should be a dialog, not a row in the status bar. Asking
+    "replace it?" in the bar under a box that has just closed makes the question
+    look like a report about something that already happened; the two surfaces
+    that raise it -- replacing a configuration, overwriting an output -- are
+    both boxes, and the answer belongs where the question was asked. It replaces
+    the box rather than sitting on top of one: `Mode` already holds one surface
+    at a time, so this is a rendering change plus the hit-testing that comes
+    with a box.
+
+[ ] The open box draws a caret it cannot move. Left, right, home and end do
+    nothing there, while the save and destination boxes edit their path with all
+    four. Deferred deliberately: the open box's behaviour is liked as it is, and
+    the question is whether a caret it does not use should be drawn at all.
+    Related, and the same decision: `tab` completes a path in the open box and
+    moves between zones in the save box -- one key, two meanings, in two
+    surfaces drawn by the same code.
 
 [x] Save a .mtxcfg. `s` opens a dedicated "save configuration" path surface:
     directories and existing configurations only. Directory and filename are
@@ -185,10 +223,10 @@ ASKED FOR, NOT BUILT YET
     needs an explicit `y`. The core writes through `QSaveFile`, reports failure as
     an RPC error and leaves an existing target intact.
 
-[ ] The output file name should be a cursor stop. `d` edits it from anywhere,
-    which is most of what was wanted, but the cursor still cannot reach it: the
-    screen is `App::rows` plus the files list, so a third stop is a third thing
-    that list can hold rather than a branch in a match.
+[x] The output file name is a cursor stop. `Focus::Destination` is a focus of
+    its own rather than a row in a list, since it belongs to no pane; whether it
+    can hold the cursor is one question -- `Facts::destination` -- asked by the
+    focus ring, the key that edits it and the bar that draws it.
 
 [x] A projected size for the output, bottom right, beside the destination.
     `State::projection` sums the streams that go in and says how complete the sum
@@ -232,14 +270,14 @@ ASKED FOR, NOT BUILT YET
     reservation still keeping hints out of the space it then did not use. The path
     now elides from the front and the estimate is dropped whole rather than cut.
 
-[ ] Lab mode proper: layout.toml as the source of truth with hot reload, live
-    knobs that write back, named presets. Two details that each cost an
-    afternoon -- watch the config file's *directory*, since editors save by
-    rename and an inode watch misses every external edit; and write with
-    toml_edit, or the first knob you touch destroys the comments and key order.
-    ~ A lab that allows picking color for each element!!!!!!!!!!!
-      including glyphs. maybe a storybook at this point
-      but with realistic display window
+[-] Lab mode proper: layout.toml with hot reload, live knobs, named presets.
+    Delayed indefinitely -- it is tooling for building the program rather than
+    the program, and nothing on the list is waiting on it.
+
+    Two findings kept because they are what the next attempt would spend an
+    afternoon rediscovering: watch the config file's *directory*, since editors
+    save by rename and an inode watch misses every external edit; and write with
+    toml_edit, or the first knob written destroys the comments and key order.
 
 [x] Standing an appended file on its own. ctrl+a in the files pane, on a file that
     is appended: the core moves it, and the state that comes back is the answer --
@@ -373,17 +411,17 @@ UNDECIDED
     inverts the obvious framing -- writing back is the half that already works,
     reading the current values out is the half that does not.
 
-    THE BLOCKER, and it sits under everything below. `merge.setTrack` writes
-    sixteen properties. `merge.state` reports five of them: name, language,
-    default, forced, enabled. Missing: compression, delay, stretchBy,
-    characterSet, defaultDuration, tags, hearingImpaired, visualImpaired,
-    textDescriptions, original, commentary. They are stored -- setting delay and
-    reading buildOptions gives `--sync 0:…` -- just never described. Nobody has
-    noticed because no front-end can see them, so none offers them, and this one
-    edits exactly those five. A file you cannot read your current values out of
-    is a form, not an editor. Fixing it is fields in describeTrack, and it is
-    worth doing on its own: the tracks pane cannot show compression or delay
-    either.
+    THE BLOCKER IS GONE, and this note is kept because the claim outlived it.
+    `merge.state` reported five of the sixteen properties `merge.setTrack`
+    writes, so the pane offered fields whose current values it could not read --
+    a form, not an editor. `rpc.cpp` sends all of them now, `Track::Settings`
+    carries them, and the Properties pane edits them.
+
+    Two ways to be misled when checking this, both of which have caught someone:
+    `state.cpp` has a `describeTrack` that still emits the short set and is not
+    the one on this path, and `Settings` is filled by the hand-written
+    `Deserialize` in model.rs rather than by a derive, so grepping for the
+    struct's field name finds only its declaration.
 
 [x] Edit the non-table schema fields directly in the Properties pane: delay,
     stretch, default duration, compression and the five
