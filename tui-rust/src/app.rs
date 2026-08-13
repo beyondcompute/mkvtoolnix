@@ -3528,8 +3528,12 @@ impl App {
             Some(Row::TagsCaptions)
         );
 
-        self.editable = columns
-            .into_iter()
+        // Kept before filtering: the fallback below needs the display order of
+        // every column on screen, not just the ones this row can stop on.
+        let shown = columns;
+        self.editable = shown
+            .iter()
+            .copied()
             .filter(|column| match column {
                 crate::layout::Column::Copy if all_tags => true,
                 column => here.is_some_and(|track| column.is_editable_for(track)),
@@ -3547,9 +3551,29 @@ impl App {
             }
             // Still shown: stay where you were.
             Some(cell) if self.editable.contains(&cell.column()) => Some(cell),
-            // The column the cursor was on has gone. The first is a better guess
-            // than none, since the row is still there and still editable.
-            _ => self.editable.first().copied().map(Cell),
+            // The column the cursor was on is not on this row. The nearest stop
+            // to its left is where the eye already is -- going back to the first
+            // column instead threw away the whole horizontal position, so
+            // stepping down a table from `forced` restarted at `copy` on every
+            // row that has no forced flag.
+            //
+            // Leftwards rather than nearest-either-way: the columns to the left
+            // are the ones already passed over to get here, so falling back onto
+            // one is retreating along the path taken rather than jumping ahead
+            // to a cell that was never asked for.
+            _ => self
+                .preferred
+                .or_else(|| self.cell.map(Cell::column))
+                .and_then(|column| shown.iter().position(|seen| *seen == column))
+                .and_then(|at| {
+                    shown[..=at]
+                        .iter()
+                        .rev()
+                        .find(|column| self.editable.contains(column))
+                        .copied()
+                })
+                .or_else(|| self.editable.first().copied())
+                .map(Cell),
         };
     }
 
@@ -9405,6 +9429,68 @@ mod tests {
         let field = app.opening().expect("an open box");
         assert!(field.chosen().is_none(), "the fixture found a completion");
         assert_eq!(agrees(field), "enter open what is typed  esc cancel");
+    }
+
+    /// Leaving a column a row cannot hold retreats to the nearest stop on its
+    /// left, not to the first column.
+    ///
+    /// Stepping down a table from `forced` -- which only subtitle rows offer --
+    /// used to restart at `copy` on every row without one, throwing away the
+    /// horizontal position rather than keeping as much of it as the row allows.
+    /// Leftwards because those columns are the ones already walked past to get
+    /// here; the nearest stop either way would jump to a cell never asked for.
+    #[test]
+    fn a_column_a_row_cannot_hold_falls_back_to_the_one_before_it() {
+        use crate::layout::Column;
+
+        let state: State = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                "tracks":[
+                    {"id":"t0","type":"subtitles","file":"f0","codec":"SubRip"},
+                    {"id":"t1","type":"video","file":"f0","codec":"AVC"}
+                ],
+                "global":{"destination":"/tmp/out.mkv"}}"#,
+        )
+        .expect("a state");
+
+        // Display order, with `forced` between `default` and `language`.
+        let columns = vec![
+            Column::Copy,
+            Column::Default,
+            Column::Forced,
+            Column::Language,
+            Column::Name,
+        ];
+
+        let mut app = App::new(state);
+        app.set_viewport(40, 40, 40, 40);
+        app.act(Action::Focus(Pane::Tracks));
+
+        let at = |app: &mut App, row: usize| {
+            app.act(Action::Point(Pane::Tracks, Some(row)));
+            app.set_editable_columns(columns.clone());
+        };
+
+        // Walk to `forced` on the subtitle row, which is the only kind that has
+        // one.
+        at(&mut app, 0);
+        while app.cell().map(Cell::column) != Some(Column::Forced) {
+            app.act(Action::CrossPane(Side::Right));
+            app.set_editable_columns(columns.clone());
+        }
+
+        // Down onto video, which has no forced flag: back one column, to
+        // `default`, rather than all the way to `copy`.
+        at(&mut app, 1);
+        assert_eq!(
+            app.cell().map(Cell::column),
+            Some(Column::Default),
+            "leaving `forced` threw the cursor back to the first column"
+        );
+
+        // And back up gives the column that was asked for.
+        at(&mut app, 0);
+        assert_eq!(app.cell().map(Cell::column), Some(Column::Forced));
     }
 
     /// The facts always describe the state they sit beside.
