@@ -94,6 +94,7 @@ Session::reset() {
   m_filesById.clear();
   m_tracksById.clear();
   m_globalTagValues.clear();
+  m_globalTagErrors.clear();
   // Counters are deliberately not reset: an id must not come to mean a
   // different object within one session, even across merge.new.
 }
@@ -124,9 +125,18 @@ Session::refreshIds() {
         return track->isGlobalTags();
       });
       if (hasGlobalTags) {
-        QString ignored;
-        if (auto values = readTagValues(file->m_fileName, {}, ignored); values)
+        // The reason is kept when there is one. mkvmerge counts the tags of
+        // every container it can read, while the values come back through a
+        // Matroska parser -- so an MP4 reports a count and yields nothing, and
+        // a front-end told only "no values" cannot tell that from a file whose
+        // tags really are empty. It was discarded here, which is why that
+        // looked like a fault in one file rather than a limit on a whole
+        // container.
+        QString why;
+        if (auto values = readTagValues(file->m_fileName, {}, why); values)
           m_globalTagValues[id] = *values;
+        else if (!why.isEmpty())
+          m_globalTagErrors[id] = why;
       }
     }
     files[file] = id;
@@ -271,6 +281,11 @@ QJsonArray
 Session::globalTagValues(QString const &fileId)
   const {
   return m_globalTagValues.value(fileId);
+}
+
+QString
+Session::globalTagError(QString const &fileId) const {
+  return m_globalTagErrors.value(fileId);
 }
 
 void

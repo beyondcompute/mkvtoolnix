@@ -290,8 +290,28 @@ describeTrack(Session const &session,
   // global-tags row has no owner and otherwise exposes only its count. The
   // session reads these once per source file; state carries them so a pure
   // renderer can show the same values the editor opens.
-  if (track.isGlobalTags() && track.m_file)
-    object[Q("metadataValues")] = session.globalTagValues(session.idFor(track.m_file));
+  if (track.isGlobalTags() && track.m_file) {
+    auto fileId = session.idFor(track.m_file);
+    object[Q("metadataValues")] = session.globalTagValues(fileId);
+
+    // And why there are none, when there are none to be had. The count comes
+    // from mkvmerge, which reads every container it knows; the values come back
+    // through a Matroska parser, so a source that is not Matroska reports a
+    // number and yields nothing. Saying so is the difference between a row that
+    // looks broken and one that has told you what it can.
+    auto why = session.globalTagError(fileId);
+    if (!why.isEmpty()) {
+      // Without the file name it leads with. The reason is attached to one
+      // file's row, which already says which file it is, and a path repeated
+      // into a details pane wraps over several lines and buries the sentence
+      // that matters.
+      auto name = track.m_file->m_fileName;
+      if (why.startsWith(name + Q(" ")))
+        why = why.mid(name.length() + 1);
+
+      object[Q("metadataUnread")] = why;
+    }
+  }
 
   // An edited metadata file supersedes this embedded row. The row remains the
   // thing a front-end points at; the path's storage location and the fact that

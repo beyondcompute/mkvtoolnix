@@ -851,6 +851,50 @@ pub fn sample_state() -> State {
 #[cfg(test)]
 mod tests {
 
+    /// A tags row whose values could not be read says why.
+    ///
+    /// The count and the values come from different places: mkvmerge counts the
+    /// tags of every container it understands, while the core reads the values
+    /// back with a Matroska parser. So an MP4 reports a number and yields
+    /// nothing -- and the reason for that was discarded, which made a whole
+    /// category of container look like a fault in one file.
+    #[test]
+    fn a_tags_row_that_could_not_be_read_says_why() {
+        let state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "global": {},
+            "files": [{"id": "f0", "fileName": "/x/film.mp4"}],
+            "tracks": [{
+                "id": "t0",
+                "type": "global-tags",
+                "file": "f0",
+                "entries": 1,
+                "metadataValues": [],
+                "metadataUnread": "is not a Matroska file this can read",
+            }],
+        }))
+        .expect("a state");
+
+        // The row itself, not the captions above it: the pane describes what the
+        // cursor is on, and a captions row belongs to no track.
+        let layout = Layout::default();
+        let at = crate::app::rows_of(&state, layout.tags)
+            .iter()
+            .position(|row| matches!(row, crate::app::Row::Tags(_)))
+            .expect("a tags row");
+
+        let text = characters(&render_scrolled(&state, &layout, 120, 24, at, 0));
+        let joined = text.join("\n");
+
+        assert!(
+            joined.contains("not a Matroska file"),
+            "the row does not say why its values are missing:\n{joined}"
+        );
+        assert!(
+            !joined.contains("tag values are unavailable"),
+            "it fell back to the reasonless wording:\n{joined}"
+        );
+    }
+
     /// The chosen row is a band of one length, whatever name it lands on.
     ///
     /// The highlight was as wide as the row's text, so moving the cursor down a

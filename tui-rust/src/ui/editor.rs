@@ -616,9 +616,18 @@ pub fn lines_for(
                 // carry one too, and this said "Tags:" over a sentence about
                 // tags on a row that has none and never could.
                 section(&mut lines, &mut headings, "Tags");
+                // Why, when the core said why. It counts the tags of every
+                // container it understands and reads the values back with a
+                // Matroska parser, so an MP4 reports a number and yields
+                // nothing -- and "unavailable" alone reads as a fault in that
+                // file rather than a limit on the whole container.
+                let reason = track
+                    .metadata_unread()
+                    .unwrap_or("tag values are unavailable");
+
                 // Through `wrap`, like every other value: pushed as one line it
                 // was cut at the pane's edge and read as a truncated error.
-                for chunk in wrap("tag values are unavailable", body.width as usize) {
+                for chunk in wrap(reason, body.width as usize) {
                     lines.push(Line::from(Span::styled(chunk, theme.dim())));
                 }
             }

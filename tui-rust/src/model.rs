@@ -577,6 +577,14 @@ pub struct Track {
     /// use the source's identified properties; `Some(empty)` is an edited file
     /// that truly contains no string-valued tags.
     metadata_values: Option<Vec<(String, String)>>,
+    /// Why this row's values could not be read, when the core could not read
+    /// them.
+    ///
+    /// The count and the values come from different places: mkvmerge counts the
+    /// tags of every container it understands, while the values are read back
+    /// with a Matroska parser. So an MP4 reports a count and yields nothing, and
+    /// without this the row cannot tell that from tags that are genuinely empty.
+    metadata_unread: Option<String>,
     what: What,
 }
 
@@ -680,6 +688,8 @@ struct Wire {
     replacement: String,
     #[serde(rename = "metadataValues", default)]
     metadata_values: Option<Vec<WireMetadataValue>>,
+    #[serde(rename = "metadataUnread", default)]
+    metadata_unread: Option<String>,
     /// An attachment's size. Its own field rather than `entries`, because
     /// mkvmerge keeps both in one member and they mean different things: three
     /// million bytes is not three million tag entries.
@@ -811,6 +821,7 @@ impl<'de> Deserialize<'de> for Track {
             settings,
             overridden: wire.overridden,
             replacement: wire.replacement,
+            metadata_unread: wire.metadata_unread,
             metadata_values: wire.metadata_values.map(|values| {
                 values
                     .into_iter()
@@ -1121,6 +1132,14 @@ impl Track {
     /// leaving one out makes the count disagree with the list. mkvmerge counts
     /// every SimpleTag (`count_simple`, common/tags/tags.cpp:220), so a filtered
     /// list beside that number is a subtraction the reader has to guess at.
+    /// Why this row's values are missing, when the core said why.
+    ///
+    /// `None` covers both "they were read" and "there was nothing to read": a
+    /// reason exists only when reading was attempted and failed.
+    pub fn metadata_unread(&self) -> Option<&str> {
+        self.metadata_unread.as_deref()
+    }
+
     pub fn all_tags(&self) -> Vec<(String, String)> {
         self.tags_filtered(false)
     }
