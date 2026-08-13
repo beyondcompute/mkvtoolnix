@@ -851,6 +851,55 @@ pub fn sample_state() -> State {
 #[cfg(test)]
 mod tests {
 
+    /// A configuration is drawn apart from the media beside it.
+    ///
+    /// Opening one replaces everything open rather than joining it, which is why
+    /// it asks first -- but it looked exactly like the files around it, so the
+    /// one row in the list whose Enter means something else said so only after
+    /// it had been pressed.
+    #[test]
+    fn a_configuration_is_not_drawn_like_the_media_beside_it() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        for name in ["movie.mkv", "job.mtxcfg"] {
+            std::fs::write(directory.path().join(name), "x").expect("a file");
+        }
+
+        let state = sample_state();
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(20, 20, 20, 20);
+        app.act(crate::app::Action::Open);
+        app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        for character in format!("{}/", directory.path().display()).chars() {
+            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+
+        let field = app.mode().opening().expect("the open box").clone();
+        let buffer = render_opening(&state, &Layout::default(), 70, 16, &field);
+
+        // The colour of the first cell of each name, counted in cells: the box
+        // border is multi-byte, so a byte offset is not a column.
+        let hue = |wanted: &str| {
+            (0..buffer.area.height).find_map(|y| {
+                let line: String = (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol().to_owned())
+                    .collect();
+                let before = line.split(wanted).next()?;
+                line.contains(wanted)
+                    .then(|| buffer[(before.chars().count() as u16, y)].fg)
+            })
+        };
+
+        let media = hue("movie.mkv").expect("the media row");
+        let configuration = hue("job.mtxcfg").expect("the configuration row");
+
+        assert_ne!(
+            configuration, media,
+            "a configuration is drawn like the media beside it"
+        );
+    }
+
     /// Marked files say what order they will be added in.
     ///
     /// The order is a fact about what will happen -- the files are added in the

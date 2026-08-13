@@ -89,6 +89,11 @@ fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
                 shown: entry.shown(),
                 chosen: field.is_chosen(at),
                 marked: field.is_marked(entry),
+                // A configuration is not a file to add: opening one replaces
+                // everything open, which is why it asks first. It looked exactly
+                // like the media beside it, so the one row in the list whose
+                // Enter means something else said so only after you pressed it.
+                apart: crate::paths::is_configuration(&entry.name),
                 order: order_of(field, entry),
                 dim: field.dims(entry),
             })

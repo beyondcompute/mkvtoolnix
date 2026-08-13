@@ -17,6 +17,11 @@ pub struct Row {
     pub shown: String,
     pub chosen: bool,
     pub marked: bool,
+    /// Drawn in a hue of its own, because it is a different kind of thing from
+    /// the rows around it. What kind is the caller's business -- this only says
+    /// that it is not one of its neighbours, the way `dim` only says that it is
+    /// not what the list is for.
+    pub apart: bool,
     /// Which position this row has in an ordered set, drawn in the blank the
     /// mark column already leaves between the tick and the name. `None` leaves
     /// that blank alone, which is every row of a box with no order to show.
@@ -226,6 +231,13 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
                 view.theme.text_entry()
             } else if row.dim {
                 view.theme.dim()
+            } else if row.apart {
+                // The theme's blue, which is the one hue the sixteen ANSI
+                // colours do not give in a form that survives both grounds --
+                // see `Theme::glyph_blue`. It carries chapters and tags in the
+                // table, which is the same kind of statement: this row is
+                // metadata, not material.
+                Style::default().fg(view.theme.glyph_blue)
             } else {
                 Style::default().fg(view.theme.text)
             };

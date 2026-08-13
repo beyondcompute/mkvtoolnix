@@ -138,6 +138,7 @@ fn surface(field: &Saving) -> path_box::Surface {
             shown: "../".to_owned(),
             chosen: field.is_chosen(0),
             marked: false,
+            apart: false,
             order: None,
             dim: true,
         })
@@ -150,6 +151,7 @@ fn surface(field: &Saving) -> path_box::Surface {
                     shown: entry.shown(),
                     chosen: field.is_chosen(at + 1),
                     marked: false,
+                    apart: false,
                     order: None,
                     dim: entry.directory,
                 }),
