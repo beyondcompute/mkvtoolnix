@@ -3207,7 +3207,7 @@ mod tests {
 
             let footer = text
                 .iter()
-                .position(|line| line.contains("esc cancels"))
+                .position(|line| line.contains("esc cancel"))
                 .unwrap_or_else(|| {
                     panic!("{what}: the box names no keys at all:\n{}", text.join("\n"))
                 });
@@ -3247,13 +3247,73 @@ mod tests {
             "the box has no parent directory:\n{}",
             text.join("\n")
         );
+        // One activation model. `tab` appears in the footer now, but as movement
+        // between the field, the list and the buttons -- it is not a second way
+        // to activate, which is the thing this has always been guarding.
+        let footer = text
+            .iter()
+            .find(|line| line.contains("enter activate"))
+            .unwrap_or_else(|| panic!("the box names no activation key:\n{}", text.join("\n")));
         assert!(
-            !text.iter().any(|line| line.contains("tab")),
-            "the save box still advertises a second activation model:\n{}",
+            footer.contains("arrows, tab move"),
+            "tab is offered without saying it only moves:\n{footer}"
+        );
+    }
+
+    /// Labelled values share one column, taken from the widest label.
+    ///
+    /// Indenting each value by its own label put the new-directory sub-box's
+    /// pair -- `in` and `directory name` -- eleven cells apart, so the directory
+    /// you were creating in and the name you were typing did not line up.
+    #[test]
+    fn the_new_directory_box_lines_its_two_values_up() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        // A directory that exists: creating one inside a directory that does not
+        // is refused, and the sub-box this is about would never open.
+        let root = tempfile::tempdir().expect("a temporary parent");
+        let mut state = sample_state();
+        state.global.destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(20, 20, 20, 20);
+        app.act(crate::app::Action::EditDestination);
+        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        for character in "finished".chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+
+        let field = app.saving().expect("the new-directory sub-box");
+        let text = characters(&render_saving(&state, &Layout::default(), 100, 30, field));
+
+        // Counted in characters throughout: the frame behind the box is full of
+        // multi-byte glyphs, so a byte offset into one of these lines is not the
+        // column the eye sees.
+        let column = |label: &str| {
+            let anchor = format!("│ {label}");
+            let line = text
+                .iter()
+                .find(|line| line.contains(&anchor))
+                .unwrap_or_else(|| panic!("no {label} row:\n{}", text.join("\n")));
+            let cells: Vec<char> = line.chars().collect();
+            let after = line
+                .char_indices()
+                .position(|(at, _)| line[at..].starts_with(&anchor))
+                .expect("the label")
+                + anchor.chars().count();
+            (after..cells.len())
+                .find(|at| !cells[*at].is_whitespace())
+                .expect("a value after the label")
+        };
+
+        assert_eq!(
+            column("in"),
+            column("directory name"),
+            "the two values start in different columns:\n{}",
             text.join("\n")
         );
         assert!(
-            !text.iter().any(|line| line.contains("space marks")),
+            !text.iter().any(|line| line.contains("space mark")),
             "saving offered open's multi-file control:\n{}",
             text.join("\n")
         );
@@ -3288,7 +3348,7 @@ mod tests {
         let field = application.mode().opening().expect("open").clone();
         let text = characters(&render_opening(&state, &Layout::default(), 80, 24, &field));
         assert!(
-            text.iter().any(|line| line.contains("space marks")),
+            text.iter().any(|line| line.contains("space mark")),
             "the key is not offered"
         );
         assert!(
@@ -3320,7 +3380,7 @@ mod tests {
 
         assert!(
             text.iter()
-                .any(|line| line.contains("1 marked") && line.contains("esc clears")),
+                .any(|line| line.contains("1 marked") && line.contains("esc clear")),
             "the count and what esc now means are not both said:\n{}",
             text.join("\n")
         );
@@ -5398,12 +5458,7 @@ mod tests {
     }
 
     #[test]
-    fn one_prompt_is_drawn_in_one_place() {
-        // The name cell asked only whether *a* prompt was open, so opening the
-        // output prompt typed the path into the first track's name. Nothing
-        // wrong was ever stored -- committing has always branched on what is
-        // being edited -- but the screen said otherwise, which is the worse
-        // failure: a value you can see is a value you believe.
+    fn the_destination_is_drawn_in_its_own_box() {
         let mut state = sample_state();
         // Distinctive, and non-empty: `contains("")` is true of everything, so
         // an empty destination would make this pass by accident in one direction
@@ -5419,27 +5474,11 @@ mod tests {
         app.set_viewport(20, 20, 20, 20);
         app.act(crate::app::Action::EditDestination);
 
-        let prompt = app.prompt().expect("a prompt");
-        assert_eq!(prompt.what(), crate::app::Editing::Destination);
-
-        let buffer = render_prompt(&state, &layout, 100, 24, 0, prompt);
-        let body = crate::ui::inner(&layout, layout.split(buffer.area).tracks);
-
-        // The pane's own rows as well as its columns: the status bar shares the
-        // columns and is exactly where the path is supposed to be.
-        let table: String = (body.y..body.y + body.height)
-            .map(|y| {
-                (body.x..body.x + body.width)
-                    .map(|x| buffer[(x, y)].symbol().to_owned())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        assert!(
-            !table.contains("ZZZQ"),
-            "the output path must not appear in the track table:\n{table}"
-        );
+        let field = app.saving().expect("a destination box");
+        assert!(field.is_destination());
+        let text = characters(&render_saving(&state, &layout, 100, 24, field));
+        assert!(text.iter().any(|line| line.contains("destination")));
+        assert!(text.iter().any(|line| line.contains("ZZZQ.mkv")));
     }
 
     /// A caret is the text it sits on, inverted -- not an inversion of its own.
@@ -5470,12 +5509,14 @@ mod tests {
 
         // Into the middle, so the caret is on a character rather than the blank
         // past the end -- which is the case that cannot show the bug.
-        let mut prompt = app.prompt().expect("a prompt").clone();
         for _ in 0..4 {
-            prompt.step(false);
+            app.key_in_saving(
+                crossterm::event::KeyCode::Left,
+                crossterm::event::KeyModifiers::NONE,
+            );
         }
-
-        let buffer = render_prompt(&state, &layout, 100, 24, 0, &prompt);
+        let field = app.saving().expect("a destination box");
+        let buffer = render_saving(&state, &layout, 100, 24, field);
 
         // The row carrying the path -- the cursor cell in the table above is
         // reversed too, and searching the whole frame finds that one first.

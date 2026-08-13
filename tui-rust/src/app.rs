@@ -573,8 +573,8 @@ pub enum Mode {
     /// The language cell's search box. Short enough to need no caret, so the
     /// arrows go on walking rows and cells.
     Choosing(Typing),
-    /// A free-text field -- a track name or the output path -- which takes the
-    /// arrows for a caret and so is entered and left deliberately.
+    /// A free-text track field which takes the arrows for a caret and so is
+    /// entered and left deliberately.
     Entering(Prompt),
     /// A question with two answers, and what to do with the yes.
     Confirming(Confirm),
@@ -583,8 +583,9 @@ pub enum Mode {
     Encoding(Encode),
     /// A path being typed, with what it could become listed under it.
     Opening(Opening),
-    /// A configuration path being written. Separate from `Opening`: its list
-    /// contains places/configurations, not media to add.
+    /// A path being written: either the merge destination or a configuration.
+    /// Separate from `Opening`: choosing a file here names output rather than
+    /// bringing that file into the session.
     Saving(Saving),
 }
 
@@ -657,12 +658,7 @@ impl Mode {
 
             Self::Choosing(field) => Anchor::Rows(field.tracks().to_vec()),
 
-            // A destination is a global and carries no rows, which is exactly why
-            // that half of this surface was safe while the name half was not.
-            Self::Entering(prompt) => match prompt.tracks.is_empty() {
-                true => Anchor::Configuration,
-                false => Anchor::Rows(prompt.tracks.clone()),
-            },
+            Self::Entering(prompt) => Anchor::Rows(prompt.tracks.clone()),
 
             Self::Encoding(setup) => Anchor::Rows(vec![setup.track().to_owned()]),
 
@@ -825,6 +821,18 @@ impl Opening {
         self.relist();
     }
 
+    /// Removes the last grapheme, not the last `char`.
+    ///
+    /// `String::pop` takes a scalar value, which is one keypress' worth of text
+    /// only when nothing is combined: a `é` typed as `e` plus an accent, or any
+    /// emoji joined with a zero-width joiner, took two presses to remove and
+    /// showed a broken cluster in between. The save box counts the same way.
+    fn backspace(&mut self) {
+        let mut caret = self.query.graphemes(true).count();
+        backspace_at(&mut self.query, &mut caret);
+        self.relist();
+    }
+
     fn relist(&mut self) {
         self.matches = crate::paths::matching(&self.query, 200, &self.media);
         let has_parent = crate::paths::parent_directory(&self.query).is_some();
@@ -910,10 +918,68 @@ impl Opening {
 /// prevents the renderer from presenting a video as a save target again.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Saving {
+    purpose: SavingPurpose,
     directory: String,
     name: String,
+    caret: usize,
     matches: Vec<crate::paths::Entry>,
-    at: usize,
+    directory_error: Option<String>,
+    creating: Option<DirectoryName>,
+    /// Whether the name half has been edited since the listing last changed.
+    ///
+    /// The listing narrows to what has been typed, and both boxes open with a
+    /// name already in the field -- derived from the first source file. Filtering
+    /// on that would open Save onto an empty list and hide the very
+    /// configurations it exists to let you replace. So the filter starts when the
+    /// typing does, and a directory that is walked into shows its contents whole.
+    typed: bool,
+    spot: Spot,
+}
+
+/// Where the box's attention is.
+///
+/// This was one `usize` over a flat row count, and the flat count is what made
+/// the new-directory sub-box wrong: nothing stopped the index naming a list row
+/// while that sub-box was open, so the arrows walked a listing the sub-box had
+/// taken over, no button drew as chosen, and Enter created the directory
+/// anyway. Three zones that behave differently are three variants, and the
+/// substate's invariant -- only the buttons exist -- is then something
+/// `confine` can state once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spot {
+    /// The path being typed. The caret lives here and Enter commits.
+    Field,
+    /// A row of the listing: 0 is the drawn `../`, n the (n-1)th match.
+    Row(usize),
+    /// A button under the list, indexed into the set currently drawn.
+    Button(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DirectoryName {
+    value: String,
+    caret: usize,
+    error: Option<String>,
+}
+
+impl DirectoryName {
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+
+    pub fn caret(&self) -> usize {
+        self.caret
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SavingPurpose {
+    Configuration,
+    Destination,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -921,9 +987,16 @@ enum SavingTarget {
     Parent,
     Entry(usize),
     Save,
+    NewDirectory,
+    CreateDirectory,
+    CancelDirectory,
 }
 
 impl Saving {
+    pub fn is_destination(&self) -> bool {
+        self.purpose == SavingPurpose::Destination
+    }
+
     pub fn directory(&self) -> &str {
         &self.directory
     }
@@ -932,67 +1005,405 @@ impl Saving {
         &self.name
     }
 
+    pub fn value(&self) -> String {
+        match self.purpose {
+            SavingPurpose::Configuration => self.name.clone(),
+            SavingPurpose::Destination => format!("{}{}", self.directory, self.name),
+        }
+    }
+
+    pub fn caret(&self) -> usize {
+        self.caret
+    }
+
     pub fn matches(&self) -> &[crate::paths::Entry] {
         &self.matches
     }
 
-    pub fn at(&self) -> usize {
-        self.at
+    pub fn directory_error(&self) -> Option<&str> {
+        self.directory_error.as_deref()
     }
 
+    pub fn creating_directory(&self) -> Option<&DirectoryName> {
+        self.creating.as_ref()
+    }
+
+    /// The row count the pointer and the renderer share: the listing followed by
+    /// the buttons. The field is not in it -- it is drawn above the list and has
+    /// no row of its own -- which is why `point` takes an index into this and
+    /// `Spot::Field` is unreachable by clicking.
     pub fn rows(&self) -> usize {
-        self.matches.len() + 2
+        self.list_rows() + self.actions()
     }
 
     pub fn save_at(&self) -> usize {
-        self.rows() - 1
+        self.list_rows()
     }
 
+    pub fn new_directory_at(&self) -> Option<usize> {
+        self.is_destination().then(|| self.save_at() + 1)
+    }
+
+    pub fn can_save(&self) -> bool {
+        self.directory_error.is_none() && !self.name.is_empty()
+    }
+
+    /// Whether the caret is what is selected. The renderer draws a caret only
+    /// then, so that a highlighted button and a blinking field are never both
+    /// claiming to be where Enter will land.
+    pub fn on_field(&self) -> bool {
+        self.spot == Spot::Field
+    }
+
+    /// Which listing row the scroll window must contain. The buttons and the
+    /// field leave the window where it was rather than snapping it to the top.
     pub fn list_at(&self) -> usize {
-        if self.at < self.save_at() {
-            self.at
-        } else {
-            0
+        match self.spot {
+            Spot::Row(row) => row,
+            Spot::Field | Spot::Button(_) => 0,
         }
     }
 
     pub fn is_chosen(&self, at: usize) -> bool {
-        self.at == at
+        self.spot == self.spot_of(at)
+    }
+
+    /// The zone a shared row index names, for the renderer and the hit-tester,
+    /// which both count rows rather than knowing about zones.
+    fn spot_of(&self, at: usize) -> Spot {
+        match at.checked_sub(self.list_rows()) {
+            Some(button) => Spot::Button(button),
+            None => Spot::Row(at),
+        }
     }
 
     fn target(&self) -> SavingTarget {
-        match self.at {
-            0 => SavingTarget::Parent,
-            at if at == self.save_at() => SavingTarget::Save,
-            at => SavingTarget::Entry(at - 1),
+        // The sub-box owns the surface while it is open, and `confine` keeps the
+        // spot on its two buttons, so there is no row here to fall through to.
+        if self.creating.is_some() {
+            return match self.spot {
+                Spot::Button(1) => SavingTarget::CancelDirectory,
+                // The name and the Create button do the same thing, exactly as
+                // the path field and Save do on the surface below.
+                _ => SavingTarget::CreateDirectory,
+            };
+        }
+
+        match self.spot {
+            // Typing and then pressing Enter is the common way through this box,
+            // so the field's own action is the one the Save button performs.
+            Spot::Field | Spot::Button(0) => SavingTarget::Save,
+            Spot::Row(0) => SavingTarget::Parent,
+            Spot::Row(row) => SavingTarget::Entry(row - 1),
+            Spot::Button(_) => SavingTarget::NewDirectory,
         }
     }
 
     fn accept(&mut self, character: char) {
-        if character != '/' {
-            self.name.push(character);
+        if let Some(field) = &mut self.creating {
+            if character != '/' {
+                insert_at(&mut field.value, &mut field.caret, character);
+                field.error = None;
+            }
+            self.spot = Spot::Field;
+            return;
         }
-        self.at = self.save_at();
+
+        if self.purpose == SavingPurpose::Configuration && character == '/' {
+            return;
+        }
+
+        let mut value = self.value();
+        insert_at(&mut value, &mut self.caret, character);
+        self.adopt_value(value);
+    }
+
+    fn backspace(&mut self) {
+        if let Some(field) = &mut self.creating {
+            backspace_at(&mut field.value, &mut field.caret);
+            field.error = None;
+            self.spot = Spot::Field;
+            return;
+        }
+
+        let mut value = self.value();
+        backspace_at(&mut value, &mut self.caret);
+        self.adopt_value(value);
+    }
+
+    fn delete(&mut self) {
+        if let Some(field) = &mut self.creating {
+            delete_at(&mut field.value, field.caret);
+            field.error = None;
+            self.spot = Spot::Field;
+            return;
+        }
+
+        let mut value = self.value();
+        delete_at(&mut value, self.caret);
+        self.adopt_value(value);
+    }
+
+    /// Empties the directory name being typed in the sub-box.
+    ///
+    /// Only ever that: the path field out here is reached by a chord that means
+    /// "up one directory", and there is deliberately no key that throws a whole
+    /// destination away in one press.
+    fn clear(&mut self) {
+        if let Some(field) = &mut self.creating {
+            field.value.clear();
+            field.caret = 0;
+            field.error = None;
+            self.spot = Spot::Field;
+        }
+    }
+
+    /// Takes what the field now holds and re-lists from it.
+    ///
+    /// Every edit re-lists, not only the ones that changed the directory: the
+    /// listing narrows to what has been typed, so the name half moves it too.
+    fn adopt_value(&mut self, value: String) {
+        match self.purpose {
+            SavingPurpose::Configuration => self.name = value,
+            SavingPurpose::Destination => {
+                let (directory, name) = value.rfind('/').map_or_else(
+                    || (String::new(), value.clone()),
+                    |slash| (value[..=slash].to_owned(), value[slash + 1..].to_owned()),
+                );
+                self.directory = directory;
+                self.name = name;
+            }
+        }
+        self.typed = true;
+        self.relist();
+    }
+
+    /// Re-lists a directory arrived at by walking rather than by typing, which
+    /// shows its contents whole: the name in the field is one carried along, not
+    /// a filter the person browsing has asked for.
+    fn walk_to(&mut self, directory: String) {
+        self.directory = directory;
+        self.typed = false;
+        self.relist();
+        self.caret = self.value().graphemes(true).count();
+    }
+
+    /// Left and right: between the buttons when a button is selected, and the
+    /// caret otherwise.
+    ///
+    /// The two readings never overlap, because a caret is only drawn while
+    /// `Spot::Field` is the selection. Buttons sit side by side, so reaching the
+    /// second one with Down alone -- the only way this box had -- was asking the
+    /// arrow that means "further down the list" to mean "further right".
+    fn sideways(&mut self, right: bool) {
+        if let Spot::Button(button) = self.spot {
+            let last = self.actions().saturating_sub(1);
+            self.spot = Spot::Button(if right {
+                (button + 1).min(last)
+            } else {
+                button.saturating_sub(1)
+            });
+            return;
+        }
+
+        self.move_caret(right);
+    }
+
+    fn move_caret(&mut self, right: bool) {
+        if let Some(field) = &mut self.creating {
+            let length = field.value.graphemes(true).count();
+            field.caret = if right {
+                (field.caret + 1).min(length)
+            } else {
+                field.caret.saturating_sub(1)
+            };
+        } else {
+            let length = self.value().graphemes(true).count();
+            self.caret = if right {
+                (self.caret + 1).min(length)
+            } else {
+                self.caret.saturating_sub(1)
+            };
+        }
+    }
+
+    fn jump_caret(&mut self, end: bool) {
+        if let Some(field) = &mut self.creating {
+            field.caret = if end {
+                field.value.graphemes(true).count()
+            } else {
+                0
+            };
+        } else {
+            self.caret = if end {
+                self.value().graphemes(true).count()
+            } else {
+                0
+            };
+        }
+    }
+
+    /// The directory to list, with an empty field standing for the working
+    /// directory. Written out rather than left empty so that `../` and "create
+    /// here" are ordinary operations on a real path instead of special cases.
+    fn listing(&self) -> &str {
+        match self.directory.is_empty() {
+            true => "./",
+            false => &self.directory,
+        }
     }
 
     fn relist(&mut self) {
-        self.matches =
-            crate::paths::matching(&self.directory, 200, &std::collections::HashSet::new());
-        self.matches
-            .retain(|entry| entry.directory || crate::paths::is_configuration(&entry.name));
-        self.at = self.save_at();
+        let directory = self.listing().to_owned();
+        let expanded = crate::paths::expand(&directory);
+        self.directory_error = std::fs::read_dir(&expanded).err().map(|error| {
+            use std::io::ErrorKind;
+            match error.kind() {
+                ErrorKind::NotFound => "directory does not exist".to_owned(),
+                ErrorKind::NotADirectory => "directory portion is not a directory".to_owned(),
+                ErrorKind::PermissionDenied => "directory cannot be read".to_owned(),
+                _ => format!("cannot read directory: {error}"),
+            }
+        });
+        if self.directory_error.is_some() {
+            self.matches.clear();
+            self.spot = Spot::Field;
+            return;
+        }
+
+        // The directory whole, then filtered here rather than by handing the
+        // typed name to `matching` as its prefix: a directory is how you reach
+        // the place you are saving into, and filtering those by the output's
+        // file name would hide the one you are on your way to.
+        self.matches = crate::paths::matching(&directory, 200, &std::collections::HashSet::new());
+        let prefix = match self.typed {
+            true => self.name.clone(),
+            false => String::new(),
+        };
+        let purpose = self.purpose;
+        self.matches.retain(|entry| {
+            if entry.directory {
+                return true;
+            }
+            let worth_replacing = match purpose {
+                SavingPurpose::Configuration => crate::paths::is_configuration(&entry.name),
+                SavingPurpose::Destination => crate::paths::is_output_container(&entry.name),
+            };
+            worth_replacing && crate::paths::starts_with_prefix(&entry.name, &prefix)
+        });
+        self.spot = Spot::Field;
     }
 
+    /// Up and down, over what is actually stacked vertically.
+    ///
+    /// The buttons are one stop between them, however many there are: they sit
+    /// side by side on a single row, so down from `Use destination` must not
+    /// land on `New directory…` -- the arrow that points at the second one is
+    /// the one that reaches it. Up off that row goes back to the listing, at the
+    /// last entry, which is the row directly above it on screen.
     fn step(&mut self, down: bool) {
-        self.at = if down {
-            (self.at + 1).min(self.rows() - 1)
-        } else {
-            self.at.saturating_sub(1)
+        let last_row = self.list_rows().saturating_sub(1);
+        self.spot = match (self.spot, down) {
+            (Spot::Field, true) => self.below_the_field(),
+            (Spot::Field, false) => Spot::Field,
+
+            (Spot::Row(row), true) if row < last_row => Spot::Row(row + 1),
+            (Spot::Row(_), true) => Spot::Button(0),
+            (Spot::Row(0), false) => Spot::Field,
+            (Spot::Row(row), false) => Spot::Row(row - 1),
+
+            (Spot::Button(button), true) => Spot::Button(button),
+            (Spot::Button(_), false) => self.above_the_buttons(),
+        };
+    }
+
+    /// What the field sits on top of: the listing, or -- while the sub-box has
+    /// taken the listing over -- its own two buttons.
+    fn below_the_field(&self) -> Spot {
+        match self.creating.is_some() {
+            true => Spot::Button(0),
+            false => Spot::Row(0),
+        }
+    }
+
+    fn above_the_buttons(&self) -> Spot {
+        match self.creating.is_some() {
+            true => Spot::Field,
+            false => Spot::Row(self.list_rows().saturating_sub(1)),
+        }
+    }
+
+    /// Tab: to the head of the next zone rather than the next row, which is the
+    /// point of having it alongside the arrows -- a directory of two hundred
+    /// entries put the buttons two hundred presses away.
+    fn cycle(&mut self, forwards: bool) {
+        // Two zones in the sub-box, so the direction cannot distinguish them.
+        if self.creating.is_some() {
+            self.spot = match self.spot {
+                Spot::Button(_) => Spot::Field,
+                Spot::Field | Spot::Row(_) => Spot::Button(0),
+            };
+            return;
+        }
+
+        self.spot = match (self.spot, forwards) {
+            (Spot::Field, true) => Spot::Row(0),
+            (Spot::Row(_), true) => Spot::Button(0),
+            (Spot::Button(_), true) => Spot::Field,
+            (Spot::Field, false) => Spot::Button(0),
+            (Spot::Row(_), false) => Spot::Field,
+            (Spot::Button(_), false) => Spot::Row(0),
         };
     }
 
     fn point(&mut self, row: usize) {
-        self.at = row.min(self.rows() - 1);
+        let spot = self.spot_of(row.min(self.rows().saturating_sub(1)));
+
+        // A click on the listing while the sub-box is open is a click on
+        // something that sub-box has taken over. Ignored rather than followed:
+        // moving the selection there would leave Enter meaning "create" with the
+        // highlight somewhere else entirely.
+        if self.creating.is_some() && !matches!(spot, Spot::Button(_)) {
+            return;
+        }
+        self.spot = spot;
+    }
+
+    fn begin_creating_directory(&mut self) -> bool {
+        // Already open: F7 a second time must not throw away a half-typed name.
+        if self.creating.is_some() || !self.is_destination() || self.directory_error.is_some() {
+            return false;
+        }
+        self.creating = Some(DirectoryName {
+            value: String::new(),
+            caret: 0,
+            error: None,
+        });
+        // On the name, which is what you opened this to type.
+        self.spot = Spot::Field;
+        true
+    }
+
+    /// The sub-box's invariant: while it is open, the listing below it is not
+    /// live -- only the name being typed and the two buttons under it. Stated
+    /// once here so that every way in leaves the spot somewhere `target` can act
+    /// on.
+    fn confine(&mut self) {
+        if self.creating.is_some() && matches!(self.spot, Spot::Row(_)) {
+            self.spot = Spot::Field;
+        }
+    }
+
+    fn actions(&self) -> usize {
+        if self.is_destination() {
+            2
+        } else {
+            1
+        }
+    }
+
+    fn list_rows(&self) -> usize {
+        self.matches.len() + 1
     }
 
     /// Save has an explicit parent row before its filesystem entries, hence the
@@ -1005,9 +1416,63 @@ impl Saving {
         else {
             return false;
         };
-        self.at = at + 1;
+        self.spot = Spot::Row(at + 1);
         true
     }
+}
+
+fn insert_at(value: &mut String, caret: &mut usize, character: char) {
+    let at = value
+        .grapheme_indices(true)
+        .nth(*caret)
+        .map_or(value.len(), |(at, _)| at);
+    value.insert(at, character);
+
+    // Counted from the text rather than incremented, because one character is
+    // not always one grapheme: a combining accent joins the cluster before it
+    // instead of starting its own. `*caret += 1` then put the caret one past the
+    // end, where `backspace_at` read "no grapheme there" as byte zero and
+    // deleted the entire field.
+    let after = at + character.len_utf8();
+    *caret = graphemes_before(value, after);
+}
+
+/// How many whole graphemes end at or before a byte offset -- which is the caret
+/// position that offset corresponds to.
+fn graphemes_before(value: &str, byte: usize) -> usize {
+    value
+        .grapheme_indices(true)
+        .filter(|(from, grapheme)| from + grapheme.len() <= byte)
+        .count()
+}
+
+fn backspace_at(value: &mut String, caret: &mut usize) {
+    // Clamped rather than trusted. `map_or(0, ..)` on a caret past the end used
+    // to mean "start of the string", so one stale index emptied the whole field
+    // instead of removing one grapheme from it.
+    *caret = (*caret).min(value.graphemes(true).count());
+    if *caret == 0 {
+        return;
+    }
+    let from = value
+        .grapheme_indices(true)
+        .nth(*caret - 1)
+        .map_or(0, |(at, _)| at);
+    let to = value
+        .grapheme_indices(true)
+        .nth(*caret)
+        .map_or(value.len(), |(at, _)| at);
+    value.replace_range(from..to, "");
+    *caret -= 1;
+}
+
+/// Forward delete: the grapheme the caret sits on, which stays where it is.
+fn delete_at(value: &mut String, caret: usize) {
+    let Some((from, grapheme)) = value.grapheme_indices(true).nth(caret) else {
+        return;
+    };
+    let to = from + grapheme.len();
+    value.replace_range(from..to, "");
 }
 
 /// Why there is or is not an encoder, and never which of those by inference.
@@ -1676,6 +2141,362 @@ const CONFIRM_KEYS: &[SurfaceBinding<ConfirmAction>] = &[
     ),
 ];
 
+/// What a key does while the open box is on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpeningAction {
+    /// Escape: drops the marks if there are any, closes the box otherwise.
+    Leave,
+    Commit,
+    Mark,
+    /// Tab: fills the field from the highlighted row rather than opening it.
+    Complete,
+    Step(bool),
+    Upwards,
+    Backspace,
+}
+
+/// Every key the open box answers to.
+///
+/// Deliberately every key, including the ones the footer does not name: the row
+/// is built from this table, and a key that is missing from the table is a key
+/// the row cannot mention even by accident.
+const OPENING_KEYS: &[OpeningBinding] = &[
+    opening_key(
+        crossterm::event::KeyCode::Enter,
+        OpeningAction::Commit,
+        Some("enter"),
+    ),
+    opening_key(
+        crossterm::event::KeyCode::Char(' '),
+        OpeningAction::Mark,
+        Some("space"),
+    ),
+    OpeningBinding {
+        code: crossterm::event::KeyCode::Char('u'),
+        modifiers: crossterm::event::KeyModifiers::CONTROL,
+        action: OpeningAction::Upwards,
+        hint: Some("ctrl+u"),
+    },
+    // A path component is a word, and that is what every shell binds this to.
+    OpeningBinding {
+        code: crossterm::event::KeyCode::Char('w'),
+        modifiers: crossterm::event::KeyModifiers::CONTROL,
+        action: OpeningAction::Upwards,
+        hint: None,
+    },
+    opening_key(
+        crossterm::event::KeyCode::Tab,
+        OpeningAction::Complete,
+        Some("tab"),
+    ),
+    opening_key(
+        crossterm::event::KeyCode::Esc,
+        OpeningAction::Leave,
+        Some("esc"),
+    ),
+    opening_key(
+        crossterm::event::KeyCode::Up,
+        OpeningAction::Step(false),
+        None,
+    ),
+    opening_key(
+        crossterm::event::KeyCode::Down,
+        OpeningAction::Step(true),
+        None,
+    ),
+    opening_key(
+        crossterm::event::KeyCode::Backspace,
+        OpeningAction::Backspace,
+        None,
+    ),
+];
+
+struct OpeningBinding {
+    code: crossterm::event::KeyCode,
+    modifiers: crossterm::event::KeyModifiers,
+    action: OpeningAction,
+    hint: Option<&'static str>,
+}
+
+const fn opening_key(
+    code: crossterm::event::KeyCode,
+    action: OpeningAction,
+    hint: Option<&'static str>,
+) -> OpeningBinding {
+    OpeningBinding {
+        code,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+        action,
+        hint,
+    }
+}
+
+/// What each key is called in the footer, in the state the box is in.
+///
+/// `None` drops the key from the row without unbinding it, which is how the
+/// marked states stay about the marks: `ctrl+u` and `tab` go on working there,
+/// but a row that has just said "3 marked" has more useful things to spend its
+/// columns on than browsing keys.
+fn opening_label(action: OpeningAction, field: &Opening) -> Option<&'static str> {
+    // Imperative, like the main key bar, the encode box and the save box. This
+    // row was the one place in the program that spoke in the third person --
+    // "enter opens", "esc cancels" -- against `Action`'s own "open" and "save".
+    let marked = field.marked();
+    Some(match action {
+        // Enter takes the marks when there are any and what is under the cursor
+        // otherwise, and says which -- that difference is the whole reason
+        // marking is worth having.
+        OpeningAction::Commit if marked == 1 => "open it",
+        OpeningAction::Commit if marked > 1 => "open them",
+        OpeningAction::Commit if field.chosen().is_none() => "open what is typed",
+        OpeningAction::Commit => "open",
+
+        // Escape empties the marks before it closes anything.
+        OpeningAction::Leave if marked > 0 => "clear",
+        OpeningAction::Leave => "cancel",
+
+        OpeningAction::Mark if marked == 1 => "unmark",
+        OpeningAction::Mark if marked > 0 => "mark",
+        // Nothing under the cursor to mark, and nothing typed that marking
+        // would apply to.
+        OpeningAction::Mark if field.chosen().is_none() => return None,
+        OpeningAction::Mark => "mark",
+
+        OpeningAction::Upwards | OpeningAction::Complete if marked > 0 => return None,
+        OpeningAction::Upwards if field.chosen().is_none() => return None,
+        OpeningAction::Upwards => "up",
+        OpeningAction::Complete if field.chosen().is_none() => return None,
+        OpeningAction::Complete => "complete",
+
+        OpeningAction::Step(_) | OpeningAction::Backspace => return None,
+    })
+}
+
+/// The footer, built from the table above so the keys and the row naming them
+/// cannot disagree.
+pub fn opening_keys_row(field: &Opening) -> String {
+    let keys = OPENING_KEYS
+        .iter()
+        .filter_map(|binding| {
+            let keys = binding.hint?;
+            let label = opening_label(binding.action, field)?;
+            Some(format!("{keys} {label}"))
+        })
+        .collect::<Vec<_>>()
+        .join("  ");
+
+    // The count is not a key, so it is not in the table -- but it is the first
+    // thing the row has to say once there is one.
+    match field.marked() {
+        0 => keys,
+        many => format!("{many} marked  {keys}"),
+    }
+}
+
+/// What a key does while a save or destination box is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SavingAction {
+    /// Escape: out of the new-directory sub-box if it is open, out of the box
+    /// otherwise. One key, two depths, which is what makes it safe to press.
+    Leave,
+    Activate,
+    Step(bool),
+    /// Between the buttons, or the caret. See `Saving::sideways`.
+    Sideways(bool),
+    Cycle(bool),
+    Jump(bool),
+    Upwards,
+    NewDirectory,
+    Clear,
+    Backspace,
+    Delete,
+}
+
+impl SavingAction {
+    /// Whether this key does anything in the state the box is currently in, so
+    /// that the footer offers only what would work.
+    fn available(self, field: &Saving) -> bool {
+        let creating = field.creating.is_some();
+        match self {
+            Self::NewDirectory => field.is_destination() && !creating,
+            // Acts on the listing, which the sub-box has taken over.
+            Self::Upwards => !creating,
+            // Only in the sub-box. Out here the same chord walks up a directory,
+            // and a path field that empties itself on a chord meant for
+            // navigating is a field you have to retype.
+            Self::Clear => creating,
+            _ => true,
+        }
+    }
+}
+
+/// Every key the save and destination boxes answer to.
+///
+/// A table rather than a `match`, for the reason the encode box already found:
+/// the footer is built from this list, so a key that moves and a footer that
+/// names it cannot drift apart. They had: the destination's footer advertised
+/// `F7` and `esc` and said nothing about the arrows, while the configuration's
+/// promised `←/→ edit` -- and neither was checked against the handler.
+const SAVING_KEYS: &[SavingBinding] = &[
+    saving_key(
+        crossterm::event::KeyCode::Enter,
+        SavingAction::Activate,
+        Some("enter"),
+    ),
+    // Second, not last. The row is elided to fit the box, so its order decides
+    // what survives in a narrow terminal: the way in and the way out first, then
+    // movement, and the conveniences where they can be dropped without stranding
+    // anybody -- F7 has a button saying the same thing directly above it.
+    saving_key(
+        crossterm::event::KeyCode::Esc,
+        SavingAction::Leave,
+        Some("esc"),
+    ),
+    // One wording for every key that only moves the selection. Which of the two
+    // things a horizontal arrow does is decided by where the selection already
+    // is, and tab is the same idea at a coarser step -- spelling those out cost
+    // the row more columns than it had, and the row is what has to fit.
+    saving_key(
+        crossterm::event::KeyCode::Up,
+        SavingAction::Step(false),
+        Some("arrows, tab"),
+    ),
+    saving_key(
+        crossterm::event::KeyCode::Down,
+        SavingAction::Step(true),
+        None,
+    ),
+    saving_key(
+        crossterm::event::KeyCode::Left,
+        SavingAction::Sideways(false),
+        None,
+    ),
+    saving_key(
+        crossterm::event::KeyCode::Right,
+        SavingAction::Sideways(true),
+        None,
+    ),
+    saving_key(
+        crossterm::event::KeyCode::Tab,
+        SavingAction::Cycle(true),
+        None,
+    ),
+    saving_key(
+        crossterm::event::KeyCode::BackTab,
+        SavingAction::Cycle(false),
+        None,
+    ),
+    saving_key(
+        crossterm::event::KeyCode::Home,
+        SavingAction::Jump(false),
+        None,
+    ),
+    saving_key(
+        crossterm::event::KeyCode::End,
+        SavingAction::Jump(true),
+        None,
+    ),
+    saving_key(
+        crossterm::event::KeyCode::F(7),
+        SavingAction::NewDirectory,
+        Some("F7"),
+    ),
+    saving_key(
+        crossterm::event::KeyCode::Backspace,
+        SavingAction::Backspace,
+        None,
+    ),
+    saving_key(
+        crossterm::event::KeyCode::Delete,
+        SavingAction::Delete,
+        None,
+    ),
+    // Up one directory, spelled the way the open box spells it -- these are two
+    // views of the same filesystem and a key that walks it in one must walk it in
+    // the other. `ctrl+w` as well, because a path component is a word and that is
+    // what every shell binds it to; unhinted, because one wording for one act is
+    // enough and the footer has a box to fit inside.
+    SavingBinding {
+        code: crossterm::event::KeyCode::Char('u'),
+        modifiers: crossterm::event::KeyModifiers::CONTROL,
+        action: SavingAction::Upwards,
+        hint: Some("ctrl+u"),
+    },
+    SavingBinding {
+        code: crossterm::event::KeyCode::Char('w'),
+        modifiers: crossterm::event::KeyModifiers::CONTROL,
+        action: SavingAction::Upwards,
+        hint: None,
+    },
+    // The same chord inside the sub-box, where there is no listing to walk and
+    // so nothing for "up" to mean. It empties the name being typed, which is the
+    // only text there is in there.
+    SavingBinding {
+        code: crossterm::event::KeyCode::Char('u'),
+        modifiers: crossterm::event::KeyModifiers::CONTROL,
+        action: SavingAction::Clear,
+        hint: Some("ctrl+u"),
+    },
+];
+
+struct SavingBinding {
+    code: crossterm::event::KeyCode,
+    modifiers: crossterm::event::KeyModifiers,
+    action: SavingAction,
+    hint: Option<&'static str>,
+}
+
+const fn saving_key(
+    code: crossterm::event::KeyCode,
+    action: SavingAction,
+    hint: Option<&'static str>,
+) -> SavingBinding {
+    SavingBinding {
+        code,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+        action,
+        hint,
+    }
+}
+
+/// What each key is called in the footer, in the state the box is in.
+///
+/// The wording is here and the keys are in the table, joined by the action, so
+/// that adding a key without a word for it shows up as a footer that stops
+/// mentioning it rather than as a footer that quietly lies.
+fn saving_label(action: SavingAction, field: &Saving) -> Option<&'static str> {
+    let creating = field.creating.is_some();
+    // Imperative, as the main key bar and the encode box both are -- `Action`'s
+    // own labels are "mux", "open", "save", "undo". Every row in this program
+    // names what a key does, and they should all name it the same way.
+    Some(match action {
+        SavingAction::Leave if creating => "back",
+        SavingAction::Leave => "cancel",
+        SavingAction::Activate if creating => "create",
+        SavingAction::Activate => "activate",
+        // Covers the arrows and tab alike -- see the table.
+        SavingAction::Step(_) => "move",
+        SavingAction::NewDirectory => "new dir",
+        SavingAction::Clear => "clear",
+        SavingAction::Upwards => "up",
+        _ => return None,
+    })
+}
+
+/// The footer, built from the table above.
+pub fn saving_keys_row(field: &Saving) -> String {
+    SAVING_KEYS
+        .iter()
+        .filter(|binding| binding.action.available(field))
+        .filter_map(|binding| {
+            let keys = binding.hint?;
+            let label = saving_label(binding.action, field)?;
+            Some(format!("{keys} {label}"))
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
 /// What a command key does while a free-text prompt is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PromptAction {
@@ -1820,9 +2641,6 @@ impl Mode {
 pub enum Editing {
     #[default]
     Name,
-    /// The output path. Edited whole -- a destination is a path, and renaming
-    /// the file without being able to move it is half an answer.
-    Destination,
     /// A free-text field in the right-hand Options section.
     Property,
 }
@@ -1830,8 +2648,8 @@ pub enum Editing {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Prompt {
     what: Editing,
-    /// The `merge.setTrack` key. Present only for `Editing::Property`; name and
-    /// destination keep their dedicated identities above.
+    /// The `merge.setTrack` key. Present only for `Editing::Property`; a name
+    /// keeps its dedicated identity above.
     property: Option<String>,
     label: String,
     value: String,
@@ -2813,7 +3631,7 @@ impl App {
                     Focus::Tracks
                 }
             }
-            Focus::Destination if self.state.files.is_empty() => {
+            Focus::Destination if destination_of(&self.state).is_none() => {
                 if self.rows().is_empty() {
                     Focus::Files
                 } else {
@@ -2849,6 +3667,30 @@ impl App {
     }
 }
 
+/// The output this session is going to write, if it is going to write one.
+///
+/// Free-standing for the reason `rows_of` is: the renderer, the focus ring and
+/// the key that edits it must give the same answer, and three implementations
+/// of "is there an output" is exactly the disagreement this exists to end.
+///
+/// There were three. Two asked the file list and one asked whether
+/// `global.destination` was empty -- and those are not the same question,
+/// because the core derives a destination when files are added and never unsets
+/// it. Close the last file and the string still holds the old path, so the bar
+/// went on pointing at a file the session was no longer about, while the focus
+/// ring skipped it and the edit key stayed dark: shown, wrong, and unreachable
+/// to correct.
+///
+/// `Option` rather than the string, so that "nothing to write" is a case every
+/// caller has to answer for rather than a value one of them might not recognise.
+/// The inner string may still be empty -- that is a session with files whose
+/// destination has not been derived yet, which the bar labels rather than hides.
+pub fn destination_of(state: &State) -> Option<&str> {
+    match state.files.is_empty() {
+        true => None,
+        false => Some(&state.global.destination),
+    }
+}
 /// The rows of the track pane, in the order they are drawn.
 ///
 /// Free-standing because the renderer needs the same answer as the cursor, and
@@ -2974,7 +3816,7 @@ impl App {
 
     fn focus_has_content(&self, focus: Focus) -> bool {
         match focus {
-            Focus::Destination => !self.state.files.is_empty(),
+            Focus::Destination => destination_of(&self.state).is_some(),
             _ => self.has_content(Pane::of(focus)),
         }
     }
@@ -3857,8 +4699,9 @@ impl App {
             Action::Mux if self.state.muxing => Effect::Ask(Request::Abort),
             Action::Mux => {
                 let anything = self.state.tracks.iter().any(|track| track.copy);
+                let somewhere = destination_of(&self.state).is_some_and(|path| !path.is_empty());
 
-                if !anything || self.state.global.destination.is_empty() {
+                if !anything || !somewhere {
                     return Effect::Nothing;
                 }
 
@@ -3998,10 +4841,7 @@ impl App {
             // by a pure function of the state.
             Action::Edit => {
                 if self.focus == Focus::Destination {
-                    if self
-                        .prompt()
-                        .is_some_and(|prompt| prompt.what() == Editing::Destination)
-                    {
+                    if self.saving().is_some_and(Saving::is_destination) {
                         return Effect::Nothing;
                     }
                     return if self.state.files.is_empty() {
@@ -4482,21 +5322,40 @@ impl App {
     /// renaming it, and a field that only renames makes you leave the program to
     /// do the other half.
     fn begin_destination(&mut self) {
-        let value = self.state.global.destination.clone();
-        let caret = value.graphemes(true).count();
-
-        // No rows: the destination is a global, which is why this surface was safe
-        // when the name prompt was not. `was` is what it holds, so the
-        // unchanged-value check reads off the prompt like every other one.
-        self.mode = Mode::Entering(Prompt {
-            what: Editing::Destination,
-            property: None,
-            label: "destination".to_owned(),
-            was: value.clone(),
-            value,
+        // Split as written, not as expanded: a destination stored as `~/out.mkv`
+        // is shown that way, because rewriting somebody's path into its absolute
+        // form the moment they look at it is an edit they did not make. `relist`
+        // and the commit expand it; only the display keeps the tilde.
+        let shown = self.state.global.destination.clone();
+        let path = std::path::Path::new(&shown);
+        let directory = path
+            .parent()
+            .map_or_else(crate::paths::current_directory, |parent| {
+                let parent = parent.to_string_lossy();
+                match parent.as_ref() {
+                    "" | "." => crate::paths::current_directory(),
+                    "/" => "/".to_owned(),
+                    _ => format!("{parent}/"),
+                }
+            });
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "output.mkv".to_owned());
+        let caret = format!("{directory}{name}").graphemes(true).count();
+        let mut field = Saving {
+            purpose: SavingPurpose::Destination,
+            directory,
+            name,
             caret,
-            tracks: Vec::new(),
-        });
+            matches: Vec::new(),
+            directory_error: None,
+            creating: None,
+            typed: false,
+            spot: Spot::Field,
+        };
+        field.relist();
+        self.mode = Mode::Saving(field);
     }
 
     fn begin_property_prompt(&mut self) {
@@ -4620,22 +5479,6 @@ impl App {
             return None;
         };
 
-        if prompt.what == Editing::Destination {
-            let value = prompt.value.trim().to_owned();
-
-            // An empty destination is not a destination. Refusing here rather
-            // than sending it keeps the core from having to have an opinion
-            // about a front-end's blank field.
-            if value.is_empty() || value == prompt.was {
-                return None;
-            }
-
-            return Some(Request::SetGlobal {
-                key: "destination".to_owned(),
-                value,
-            });
-        }
-
         // Trimmed at the ends. A name with a leading or trailing space is a
         // typo every time -- it sorts oddly, it is invisible in the cell it came
         // from, and nothing downstream trims it. Runs *inside* the name are left
@@ -4652,7 +5495,6 @@ impl App {
         let property = match prompt.what {
             Editing::Name => "name".to_owned(),
             Editing::Property => prompt.property?,
-            Editing::Destination => unreachable!("handled above"),
         };
 
         Some(Request::SetTrack {
@@ -4961,10 +5803,15 @@ impl App {
             .unwrap_or_else(|| "configuration.mtxcfg".to_owned());
 
         let mut field = Saving {
+            purpose: SavingPurpose::Configuration,
             directory,
+            caret: name.graphemes(true).count(),
             name,
             matches: Vec::new(),
-            at: 0,
+            directory_error: None,
+            creating: None,
+            typed: false,
+            spot: Spot::Field,
         };
         field.relist();
         self.mode = Mode::Saving(field);
@@ -4981,69 +5828,103 @@ impl App {
     ) -> Option<Request> {
         use crossterm::event::{KeyCode, KeyModifiers};
 
-        if modifiers.contains(KeyModifiers::CONTROL) {
-            return match key {
-                KeyCode::Char('u') | KeyCode::Char('w') => {
-                    self.upwards_in_saving();
-                    None
-                }
-                _ => None,
-            };
-        }
-
-        self.mode.saving()?;
+        let field = self.mode.saving()?;
         self.message = None;
 
-        match key {
-            KeyCode::Up => self.step_saving(false),
-            KeyCode::Down => self.step_saving(true),
-            KeyCode::Esc => {
-                self.remember_saving();
-                self.mode = Mode::Browsing;
-                true
+        // Availability is part of the match, not a filter after it: `ctrl+u` is
+        // two bindings -- up a directory out here, clear the name inside the
+        // sub-box that has no directories to walk -- and picking the first by key
+        // alone would find the wrong one and then discard it.
+        let Some(action) = SAVING_KEYS
+            .iter()
+            .find(|binding| {
+                binding.code == key
+                    && binding.modifiers == modifiers
+                    && binding.action.available(field)
+            })
+            .map(|binding| binding.action)
+        else {
+            // Printable characters, once the table has had the first say. A
+            // control chord that named nothing above is not one of them.
+            if let (KeyCode::Char(character), false) =
+                (key, modifiers.contains(KeyModifiers::CONTROL))
+            {
+                if let Mode::Saving(field) = &mut self.mode {
+                    field.accept(character);
+                }
             }
-            KeyCode::Enter => return self.activate_saving(),
-            KeyCode::Backspace => {
-                let Mode::Saving(field) = &mut self.mode else {
-                    return None;
-                };
-                field.name.pop();
-                field.at = field.save_at();
-                true
-            }
-            KeyCode::Char(character) => {
-                let Mode::Saving(field) = &mut self.mode else {
-                    return None;
-                };
-                field.accept(character);
-                true
-            }
-            _ => false,
+            return None;
         };
 
+        match action {
+            SavingAction::Activate => return self.activate_saving(),
+            SavingAction::Upwards => {
+                self.upwards_in_saving();
+            }
+            SavingAction::NewDirectory => self.open_new_directory(),
+            SavingAction::Leave => {
+                if let Mode::Saving(field) = &mut self.mode {
+                    if field.creating.take().is_some() {
+                        field.spot = Spot::Field;
+                        return None;
+                    }
+                }
+                self.remember_saving();
+                self.mode = Mode::Browsing;
+            }
+            other => {
+                let Mode::Saving(field) = &mut self.mode else {
+                    return None;
+                };
+                match other {
+                    SavingAction::Step(down) => field.step(down),
+                    SavingAction::Sideways(right) => field.sideways(right),
+                    SavingAction::Cycle(forwards) => field.cycle(forwards),
+                    SavingAction::Jump(end) => field.jump_caret(end),
+                    SavingAction::Clear => field.clear(),
+                    SavingAction::Backspace => field.backspace(),
+                    SavingAction::Delete => field.delete(),
+                    SavingAction::Activate
+                    | SavingAction::Upwards
+                    | SavingAction::NewDirectory
+                    | SavingAction::Leave => unreachable!("handled above"),
+                }
+                field.confine();
+            }
+        }
+
         None
+    }
+
+    /// Opens the new-directory sub-box, saying why when it will not open.
+    ///
+    /// A refusal used to be a discarded `bool`: pressing F7 in a directory that
+    /// cannot be read did nothing at all, which reads as a broken key rather
+    /// than as an answer.
+    fn open_new_directory(&mut self) {
+        let Mode::Saving(field) = &mut self.mode else {
+            return;
+        };
+        if field.begin_creating_directory() {
+            return;
+        }
+        if field.directory_error.is_some() {
+            self.message = Some("there is no directory here to create one in".to_owned());
+        }
     }
 
     fn upwards_in_saving(&mut self) -> bool {
         let Mode::Saving(field) = &mut self.mode else {
             return false;
         };
-        let trimmed = field.directory.trim_end_matches('/');
-        let left = std::path::Path::new(trimmed)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        let Some(cut) = trimmed.rfind('/') else {
+        let Some((above, left)) = crate::paths::parent_directory(field.listing()) else {
             return false;
         };
-        let above = field.directory[..=cut].to_owned();
         if above == field.directory {
             return false;
         }
-        field.directory = above;
-        field.relist();
-        if let Some(left) = left {
-            field.select_directory(&left);
-        }
+        field.walk_to(above);
+        field.select_directory(&left);
         true
     }
 
@@ -5051,7 +5932,15 @@ impl App {
         let Some(field) = self.mode.saving() else {
             return;
         };
-        self.opened_in = Some(field.directory().to_owned());
+        // Never the empty string. A destination typed as a bare name leaves the
+        // directory half empty -- the listing reads that as the working
+        // directory, but `opened_in` is consumed with `unwrap_or_else`, which
+        // does not fire for a `Some("")`. The next Open and Save then started
+        // with a blank path field, which is the one thing owning an explicit
+        // current directory was for.
+        if field.directory_error().is_none() && !field.directory().is_empty() {
+            self.opened_in = Some(field.directory().to_owned());
+        }
     }
 
     pub fn point_in_saving(&mut self, entry: usize) -> bool {
@@ -5073,6 +5962,21 @@ impl App {
     fn activate_saving(&mut self) -> Option<Request> {
         match self.mode.saving()?.target() {
             SavingTarget::Save => self.commit_saving(),
+            SavingTarget::NewDirectory => {
+                self.open_new_directory();
+                None
+            }
+            SavingTarget::CreateDirectory => {
+                self.create_directory();
+                None
+            }
+            SavingTarget::CancelDirectory => {
+                if let Mode::Saving(field) = &mut self.mode {
+                    field.creating = None;
+                    field.spot = Spot::Field;
+                }
+                None
+            }
             SavingTarget::Parent => {
                 self.upwards_in_saving();
                 None
@@ -5083,13 +5987,14 @@ impl App {
                 };
                 let entry = field.matches.get(listed)?.clone();
                 if entry.directory {
-                    field.directory = crate::paths::taken(&field.directory, &entry);
-                    field.relist();
+                    let into = crate::paths::taken(field.listing(), &entry);
+                    field.walk_to(into);
                     return None;
                 }
 
                 field.name = entry.name;
-                field.at = field.save_at();
+                field.caret = field.value().graphemes(true).count();
+                field.spot = Spot::Field;
                 self.commit_saving()
             }
         }
@@ -5097,27 +6002,114 @@ impl App {
 
     fn commit_saving(&mut self) -> Option<Request> {
         let field = self.mode.saving()?;
-        if field.name().is_empty() {
+
+        // Refusing silently leaves a box that looks broken. It says why and
+        // stays open, because the thing to correct is in it.
+        if let Some(error) = field.directory_error() {
+            self.message = Some(error.to_owned());
             return None;
         }
-        let path = std::path::Path::new(&crate::paths::expand(field.directory()))
+        if !field.can_save() {
+            self.message = Some(match field.is_destination() {
+                true => "give the output a file name".to_owned(),
+                false => "give the configuration a file name".to_owned(),
+            });
+            return None;
+        }
+
+        let destination = field.is_destination();
+
+        // The listing directory, so that a bare name commits into the directory
+        // whose contents are on screen rather than into wherever the program was
+        // started. Those were the same path until the field learned to hold a
+        // whole path, and are not once the directory half can be emptied.
+        let path = std::path::Path::new(&crate::paths::expand(field.listing()))
             .join(field.name())
             .to_string_lossy()
             .into_owned();
 
         self.remember_saving();
         self.mode = Mode::Browsing;
-        let path = crate::paths::configuration_name(&path);
+
+        let (then, path) = match destination {
+            true => {
+                if path == self.state.global.destination {
+                    return None;
+                }
+                (
+                    Request::SetGlobal {
+                        key: "destination".to_owned(),
+                        value: path.clone(),
+                    },
+                    path,
+                )
+            }
+            false => {
+                let path = crate::paths::configuration_name(&path);
+                (Request::SaveConfig { path: path.clone() }, path)
+            }
+        };
+
+        // Both kinds ask before writing over something. The destination did not:
+        // choosing a file from the list -- which is a list of things worth
+        // replacing -- pointed the mux at it with nothing said, and the warning
+        // then came from mkvmerge at the end of a long job or not at all.
         if std::path::Path::new(&path).exists() {
             let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-            self.mode = Mode::Confirming(Confirm {
-                question: format!("{name} already exists — replace it?"),
-                then: Request::SaveConfig { path },
-            });
+            let question = match destination {
+                true => format!("{name} already exists — overwrite it when muxing?"),
+                false => format!("{name} already exists — replace it?"),
+            };
+            self.mode = Mode::Confirming(Confirm { question, then });
             return None;
         }
 
-        Some(Request::SaveConfig { path })
+        Some(then)
+    }
+
+    fn create_directory(&mut self) -> bool {
+        let Mode::Saving(field) = &mut self.mode else {
+            return false;
+        };
+        let Some(creating) = &field.creating else {
+            return false;
+        };
+        let name = creating.value.trim().to_owned();
+
+        let refuse = |field: &mut Saving, why: &str| {
+            if let Some(creating) = &mut field.creating {
+                creating.error = Some(why.to_owned());
+            }
+            false
+        };
+
+        if name.is_empty() || matches!(name.as_str(), "." | "..") || name.contains('/') {
+            return refuse(field, "enter one directory name");
+        }
+
+        let target = std::path::Path::new(&crate::paths::expand(field.listing())).join(&name);
+        match std::fs::create_dir(&target) {
+            Ok(()) => {
+                // Written out from the listing directory rather than appended to
+                // `directory`, which is empty whenever the field holds a bare
+                // name -- and appending to that produced a relative path the
+                // listing above it had never been showing.
+                let into = format!("{}{name}/", field.listing());
+                field.creating = None;
+                field.walk_to(into);
+                true
+            }
+            Err(error) => refuse(
+                field,
+                &match error.kind() {
+                    std::io::ErrorKind::AlreadyExists => "that name already exists".to_owned(),
+                    std::io::ErrorKind::PermissionDenied => {
+                        "cannot create a directory here".to_owned()
+                    }
+                    _ => format!("could not create directory: {error}"),
+                },
+            ),
+        }
     }
 
     /// Every key the path field takes, in one place -- the same arrangement the
@@ -5130,69 +6122,71 @@ impl App {
     ) -> Option<Request> {
         use crossterm::event::{KeyCode, KeyModifiers};
 
-        // Modifiers reach the field now. They did not, and the field takes every
-        // letter as text -- so ctrl+u typed a `u` into the path, which is a
-        // keystroke doing the one thing it certainly did not mean.
-        if modifiers.contains(KeyModifiers::CONTROL) {
-            let changed = match key {
-                // Up one directory: drop the last component of what is typed,
-                // whatever it is. A partial name goes first and then the
-                // directories, so holding it walks up rather than stalling on the
-                // half-typed thing at the end.
-                //
-                // `ctrl+w` as well, because a path component is a word and that is
-                // what every shell binds it to.
-                KeyCode::Char('u') | KeyCode::Char('w') => self.upwards_in_opening(),
-                // Nothing else, and not as text: a control combination this field
-                // has no meaning for should do nothing rather than type a letter.
-                _ => false,
-            };
-
-            return changed.then_some(()).and(None);
-        }
-
         self.mode.opening()?;
         self.message = None;
 
-        match key {
-            KeyCode::Up => self.step_opening(false),
-            KeyCode::Down => self.step_opening(true),
+        let Some(action) = OPENING_KEYS
+            .iter()
+            .find(|binding| binding.code == key && binding.modifiers == modifiers)
+            .map(|binding| binding.action)
+        else {
+            // Printable characters, once the table has had the first say --
+            // which is what keeps `space` a mark rather than a space.
+            //
+            // Modifiers reach the field now. They did not, and the field takes
+            // every letter as text, so `ctrl+u` typed a `u` into the path: a
+            // keystroke doing the one thing it certainly did not mean. A control
+            // combination this field has no meaning for does nothing instead.
+            if let (KeyCode::Char(character), false) =
+                (key, modifiers.contains(KeyModifiers::CONTROL))
+            {
+                if let Mode::Opening(field) = &mut self.mode {
+                    field.accept(character);
+                }
+            }
+            return None;
+        };
+
+        match action {
+            OpeningAction::Commit => return self.commit_opening(),
+            OpeningAction::Step(down) => {
+                self.step_opening(down);
+            }
+            OpeningAction::Mark => {
+                self.mark_in_opening();
+            }
+            // Completes rather than commits: taking the entry under the cursor
+            // fills the field with it, and a directory gains its slash so the
+            // next listing is its contents. Enter would have opened it.
+            OpeningAction::Complete => {
+                self.take_completion();
+            }
+            // Up one directory: drop the last component of what is typed,
+            // whatever it is. A partial name goes first and then the
+            // directories, so holding it walks up rather than stalling on the
+            // half-typed thing at the end.
+            OpeningAction::Upwards => {
+                self.upwards_in_opening();
+            }
             // Clears the marks first, and closes when there are none. Two stages
-            // rather than a key of its own: esc already means "undo the state I am
-            // in", marking is a state, and a box that shut on the first press
+            // rather than a key of its own: esc already means "undo the state I
+            // am in", marking is a state, and a box that shut on the first press
             // after eight marks would be a box you stop marking in.
-            KeyCode::Esc => {
+            OpeningAction::Leave => {
                 if self.unmark_all_in_opening() {
                     return None;
                 }
 
                 self.remember_opening();
                 self.mode = Mode::Browsing;
-                true
             }
-            KeyCode::Char(' ') => self.mark_in_opening(),
-            KeyCode::Enter => return self.commit_opening(),
-            // Completes rather than commits: taking the entry under the cursor
-            // fills the field with it, and a directory gains its slash so the
-            // next listing is its contents. Enter would have opened it.
-            KeyCode::Tab => self.take_completion(),
-            KeyCode::Backspace => {
+            OpeningAction::Backspace => {
                 let Mode::Opening(field) = &mut self.mode else {
                     return None;
                 };
-                field.query.pop();
-                field.relist();
-                true
+                field.backspace();
             }
-            KeyCode::Char(character) => {
-                let Mode::Opening(field) = &mut self.mode else {
-                    return None;
-                };
-                field.accept(character);
-                true
-            }
-            _ => false,
-        };
+        }
 
         None
     }
@@ -5751,13 +6745,18 @@ mod opening {
         Up,
         Down,
         Point(usize),
+        /// Save's own two, which Open has no equivalent of.
+        Sideways(bool),
+        Cycle(bool),
     }
 
     fn nav() -> impl Strategy<Value = Nav> {
         prop_oneof![
             Just(Nav::Up),
             Just(Nav::Down),
-            (0usize..40).prop_map(Nav::Point)
+            (0usize..40).prop_map(Nav::Point),
+            any::<bool>().prop_map(Nav::Sideways),
+            any::<bool>().prop_map(Nav::Cycle),
         ]
     }
 
@@ -5785,12 +6784,17 @@ mod opening {
 
     fn pure_saving(matches: Vec<crate::paths::Entry>) -> Saving {
         let mut field = Saving {
+            purpose: SavingPurpose::Configuration,
             directory: "/synthetic/".to_owned(),
             name: "job.mtxcfg".to_owned(),
+            caret: "job.mtxcfg".graphemes(true).count(),
             matches,
-            at: 0,
+            directory_error: None,
+            creating: None,
+            typed: false,
+            spot: Spot::Field,
         };
-        field.at = field.save_at();
+        field.spot = Spot::Button(0);
         field
     }
 
@@ -5829,6 +6833,10 @@ mod opening {
                         opening.point(at);
                         saving.point(at);
                     }
+                    // Open has neither; its arrows are one axis and it has no
+                    // buttons to move between.
+                    Nav::Sideways(right) => saving.sideways(right),
+                    Nav::Cycle(forwards) => saving.cycle(forwards),
                 }
 
                 let chosen_is_visible = opening
@@ -5851,14 +6859,28 @@ mod opening {
                     }
                 }
 
-                prop_assert!(saving.at < saving.rows());
+                // Every zone the selection can be in is one the box draws: a row
+                // within the listing, or a button within the set beside it.
                 prop_assert_eq!(saving.save_at(), saving.matches.len() + 1);
+                match saving.spot {
+                    Spot::Field => {}
+                    Spot::Row(row) => prop_assert!(row < saving.list_rows()),
+                    Spot::Button(button) => prop_assert!(button < saving.actions()),
+                }
+
                 match saving.target() {
-                    SavingTarget::Parent => prop_assert_eq!(saving.at, 0),
-                    SavingTarget::Save => prop_assert_eq!(saving.at, saving.save_at()),
+                    SavingTarget::Parent => prop_assert_eq!(saving.spot, Spot::Row(0)),
+                    SavingTarget::Save => prop_assert!(
+                        matches!(saving.spot, Spot::Field | Spot::Button(0))
+                    ),
                     SavingTarget::Entry(entry) => {
-                        prop_assert_eq!(saving.at, entry + 1);
+                        prop_assert_eq!(saving.spot, Spot::Row(entry + 1));
                         prop_assert!(saving.matches.get(entry).is_some());
+                    }
+                    SavingTarget::NewDirectory
+                    | SavingTarget::CreateDirectory
+                    | SavingTarget::CancelDirectory => {
+                        prop_assert!(false, "configuration saving grew a destination action")
                     }
                 }
             }
@@ -5895,8 +6917,8 @@ mod opening {
             prop_assert!(saving.select_directory(&name));
 
             prop_assert_eq!(opening.chosen().map(|entry| entry.name.as_str()), Some(name.as_str()));
-            prop_assert_eq!(saving.at, left + 1, "Save forgot its synthetic parent row");
-            prop_assert_eq!(saving.matches[saving.at - 1].name.as_str(), name.as_str());
+            prop_assert_eq!(saving.spot, Spot::Row(left + 1), "Save forgot its synthetic parent row");
+            prop_assert_eq!(saving.matches[saving.list_at() - 1].name.as_str(), name.as_str());
         }
     }
 
@@ -6299,10 +7321,9 @@ mod opening {
             .map(|entry| entry.name.as_str())
             .collect();
         assert_eq!(names, vec!["elsewhere", "old.mtxcfg"]);
-        assert_eq!(
-            field.at(),
-            field.save_at(),
-            "the Save button should be selected by default"
+        assert!(
+            field.on_field(),
+            "the box should open on the name, ready to be typed over"
         );
 
         // Save does not depend on where the list happens to start: the first,
@@ -6316,13 +7337,14 @@ mod opening {
         );
 
         // The browser starts at `..`; the directory follows it. Every control
-        // has the same interaction: arrows select and Enter activates.
+        // has the same interaction: arrows select and Enter activates. The field
+        // is the first stop, so the listing begins one row down from it.
         let mut app = saving_at(&at, "movie");
         app.act(Action::Save);
         for _ in 0..2 {
-            app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
+            app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
         }
-        assert_eq!(app.saving().expect("still saving").at(), 1);
+        assert_eq!(app.saving().expect("still saving").list_at(), 1);
         app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
         assert!(
             app.saving()
@@ -6331,15 +7353,12 @@ mod opening {
                 .ends_with("elsewhere/"),
             "Enter did not activate the highlighted directory"
         );
-        assert_eq!(
-            app.saving().expect("still saving").at(),
-            app.saving().expect("still saving").save_at(),
-            "a new directory should return to the Save button"
+        assert!(
+            app.saving().expect("still saving").on_field(),
+            "a new directory should return to the name, where Enter saves"
         );
 
-        for _ in 0..app.saving().expect("still saving").save_at() {
-            app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
-        }
+        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
         app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
         assert_eq!(
             app.saving()
@@ -6350,7 +7369,7 @@ mod opening {
         );
         let field = app.saving().expect("still saving");
         assert_eq!(
-            field.matches()[field.at() - 1].name,
+            field.matches()[field.list_at() - 1].name,
             "elsewhere",
             "the parent listing did not keep the directory just left selected"
         );
@@ -7831,7 +8850,7 @@ mod tests {
             serde_json::from_str(
                 r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
                     "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3","language":"en","name":"Surround"}],
-                    "global":{"destination":"/media/out.mkv"}}"#,
+                    "global":{"destination":"/tmp/out.mkv"}}"#,
             )
             .expect("a state"),
         );
@@ -7852,8 +8871,11 @@ mod tests {
         assert!(app.typing().is_some());
 
         app.act(Action::EditDestination);
-        assert!(app.typing().is_none(), "opening a prompt closes the field");
-        assert_eq!(app.prompt().map(Prompt::what), Some(Editing::Destination));
+        assert!(app.typing().is_none(), "opening the box closes the field");
+        assert!(
+            app.saving().is_some_and(Saving::is_destination),
+            "the destination box did not open"
+        );
 
         // And the other way, including between the two kinds of prompt.
         app.act(Action::Edit);
@@ -7882,51 +8904,110 @@ mod tests {
     }
 
     #[test]
-    fn prompt_commands_are_handled_in_the_testable_state_machine() {
+    fn destination_commands_are_handled_in_the_testable_state_machine() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
         let mut app = App::new(
             serde_json::from_str(
                 r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
                     "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3"}],
-                    "global":{"destination":"/media/out.mkv"}}"#,
+                    "global":{"destination":"/tmp/out.mkv"}}"#,
             )
             .expect("a state"),
         );
         app.set_viewport(10, 10, 10, 10);
         app.act(Action::EditDestination);
 
-        // Kill-to-start is a command, not the letter u. Printable characters
-        // then go into the prompt, and enter returns the request for the event
-        // loop to apply. All of this used to live in main.rs where no test could
-        // reach it.
-        app.key_in_prompt(KeyCode::Char('u'), KeyModifiers::CONTROL);
-        assert_eq!(app.prompt().expect("the prompt").value(), "");
-
-        for character in "/tmp/out.mkv".chars() {
-            app.key_in_prompt(KeyCode::Char(character), KeyModifiers::NONE);
+        // The filename starts ready for typing while the directory remains a
+        // navigable list. Home and Delete-like backspacing are handled here,
+        // not in the terminal loop.
+        for _ in 0.."/tmp/out.mkv".chars().count() {
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        for character in "/tmp/new.mkv".chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
         }
 
         assert_eq!(
-            app.key_in_prompt(KeyCode::Enter, KeyModifiers::NONE),
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
             Some(Request::SetGlobal {
                 key: "destination".to_owned(),
-                value: "/tmp/out.mkv".to_owned(),
+                value: "/tmp/new.mkv".to_owned(),
             })
         );
         assert_eq!(app.mode(), &Mode::Browsing);
     }
 
     #[test]
-    fn the_output_path_is_edited_whole() {
-        // The path, not the file name: moving the output is the same edit as
-        // renaming it, and a field that only renames sends you elsewhere to do
-        // the other half.
+    fn destination_can_create_and_enter_a_directory_without_losing_its_filename() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        let destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+        let mut app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                "global": {"destination": destination},
+            }))
+            .expect("a state"),
+        );
+        app.act(Action::EditDestination);
+
+        // The right-hand button and F7 enter the same contained substate. Tab
+        // reaches the buttons in one press whatever the directory holds, and
+        // right moves along them -- the pair sit side by side, so the arrow that
+        // points at the second one is the one that selects it.
+        app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.saving().and_then(Saving::creating_directory).is_some());
+
+        // Escape leaves the sub-box and not the surface under it.
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(
+            app.saving().is_some(),
+            "escape closed the whole destination box"
+        );
+        assert!(app.saving().and_then(Saving::creating_directory).is_none());
+        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+
+        // A second F7 must not throw away a half-typed name.
+        for character in "fin".chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        assert_eq!(
+            app.saving()
+                .and_then(Saving::creating_directory)
+                .map(DirectoryName::value),
+            Some("fin"),
+            "F7 restarted a sub-box that was already open"
+        );
+        for _ in 0..3 {
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+
+        for character in "finished".chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+
+        let field = app.saving().expect("the destination box remains open");
+        assert!(field.creating_directory().is_none());
+        assert_eq!(field.name(), "out.mkv");
+        assert!(field.directory().ends_with("finished/"));
+        assert!(root.path().join("finished").is_dir());
+    }
+
+    #[test]
+    fn the_output_dialog_separates_the_typing_from_directory_navigation() {
         let mut app = App::new(
             serde_json::from_str(
                 r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
                     "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3"}],
-                    "global":{"destination":"/media/out.mkv"}}"#,
+                    "global":{"destination":"/tmp/out.mkv"}}"#,
             )
             .expect("a state"),
         );
@@ -7940,36 +9021,800 @@ mod tests {
             "opening it asks the core for nothing"
         );
 
-        let prompt = app.prompt().expect("a prompt");
-        assert_eq!(prompt.what(), Editing::Destination);
-        assert_eq!(prompt.value(), "/media/out.mkv", "the whole path");
+        let field = app.saving().expect("a destination box");
+        assert!(field.is_destination());
+        assert_eq!(field.directory(), "/tmp/");
+        assert_eq!(field.name(), "out.mkv");
+        assert_eq!(field.caret(), "/tmp/out.mkv".graphemes(true).count());
+    }
 
-        let field = app.prompt_mut().expect("a prompt");
-        field.jump(false);
-        for character in "/archive".chars() {
-            field.insert(character);
+    /// The sub-box owns the surface while it is open.
+    ///
+    /// It did not: the listing stayed live under it, so the arrows and the
+    /// pointer moved a highlight onto a file row while neither button drew as
+    /// chosen -- and Enter, which fell through a `_` arm, created the directory
+    /// regardless of where the selection had gone.
+    #[test]
+    fn the_new_directory_sub_box_takes_the_surface_with_it() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        std::fs::create_dir(root.path().join("inner")).expect("a directory to be tempted by");
+        let destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+        let mut app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                "global": {"destination": destination},
+            }))
+            .expect("a state"),
+        );
+        app.act(Action::EditDestination);
+        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+
+        // Neither the arrows nor a click can put the selection on the listing,
+        // so Enter cannot mean "create" while something else looks selected.
+        for _ in 0..6 {
+            app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+            app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
+        }
+        app.point_in_saving(0);
+        app.point_in_saving(1);
+
+        let field = app.saving().expect("still creating");
+        assert!(field.creating_directory().is_some());
+        assert!(
+            (0..field.save_at()).all(|row| !field.is_chosen(row)),
+            "the listing under the sub-box took the selection"
+        );
+        assert!(
+            !matches!(field.spot, Spot::Row(_)),
+            "the selection is on a listing row the sub-box has taken over"
+        );
+
+        // Whatever the arrows did, Enter still acts on the sub-box and only on
+        // the sub-box -- which is the guarantee the `_` arm used to fake.
+        assert!(matches!(
+            field.target(),
+            SavingTarget::CreateDirectory | SavingTarget::CancelDirectory
+        ));
+
+        // And its Cancel returns to the surface rather than closing the box.
+        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        let field = app.saving().expect("cancel closed the destination box");
+        assert!(field.creating_directory().is_none());
+        assert!(!root.path().join("inner").join("inner").exists());
+    }
+
+    /// The footer names the keys the box actually answers to, in the state it is
+    /// actually in.
+    ///
+    /// It was a hand-written string a hundred lines from the handler: the
+    /// destination advertised `F7` and `esc` and said nothing about the arrows,
+    /// while the configuration promised `←/→ edit`. Both are generated from the
+    /// key table now, and this checks the join rather than the wording.
+    #[test]
+    fn the_footer_names_only_keys_that_are_live() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        let destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+        let mut app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                "global": {"destination": destination},
+            }))
+            .expect("a state"),
+        );
+
+        // Every hint in the row belongs to a binding that is live right now, and
+        // every live hinted binding is in the row. That is the property; the
+        // wording is free to change under it.
+        let agrees = |field: &Saving| {
+            let row = saving_keys_row(field);
+            for binding in SAVING_KEYS {
+                let Some(keys) = binding.hint else { continue };
+
+                // Key *and* wording: `ctrl+u` is two bindings with two meanings,
+                // and the whole point is that the footer shows the one that is
+                // live rather than merely mentioning the chord.
+                let label = saving_label(binding.action, field);
+                let named = label.is_some_and(|label| row.contains(&format!("{keys} {label}")));
+                let live = binding.action.available(field) && label.is_some();
+                assert_eq!(
+                    named,
+                    live,
+                    "{keys:?} ({:?}) is {} the footer but {} live:\n{row}",
+                    label.unwrap_or("no wording"),
+                    if named { "in" } else { "missing from" },
+                    if live { "is" } else { "is not" },
+                );
+            }
+            row
+        };
+
+        app.act(Action::EditDestination);
+        let row = agrees(app.saving().expect("a destination box"));
+        assert!(row.contains("ctrl+u up"), "{row}");
+        assert!(row.contains("F7 new dir"), "{row}");
+        assert!(row.contains("arrows, tab move"), "{row}");
+        assert!(!row.contains("clear"), "{row}");
+
+        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        let row = agrees(app.saving().expect("the sub-box"));
+        assert!(row.contains("ctrl+u clear"), "{row}");
+        assert!(row.contains("enter create"), "{row}");
+        assert!(row.contains("esc back"), "{row}");
+        assert!(
+            !row.contains("F7"),
+            "the sub-box offers a key it has taken over:\n{row}"
+        );
+
+        // And the configuration box, which has no second button to reach.
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+        app.act(Action::Save);
+        let row = agrees(app.saving().expect("a save box"));
+        assert!(
+            !row.contains("F7"),
+            "saving a configuration offered F7:\n{row}"
+        );
+    }
+
+    /// The row fits the box it is drawn in.
+    ///
+    /// The footer is elided to the width it is given, so a row that outgrows the
+    /// box does not overflow -- it quietly loses its tail, and the keys at the
+    /// end stop being mentioned at all. That is invisible unless something
+    /// measures it, so this does.
+    #[test]
+    fn the_footer_fits_the_box_it_is_drawn_in() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        // The widest the box ever is: `box_width` clamps to 72 and the block
+        // takes a column of border on each side.
+        const ROOM: usize = 70;
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        let destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+        let mut app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                "global": {"destination": destination},
+            }))
+            .expect("a state"),
+        );
+
+        // The leading space the renderer adds is part of what has to fit.
+        let measure = |field: &Saving, what: &str| {
+            let row = format!(" {}", saving_keys_row(field));
+            let width = crate::ui::display_width(&row);
+            assert!(
+                width <= ROOM,
+                "the {what} footer is {width} cells and the box holds {ROOM}:\n{row}"
+            );
+        };
+
+        app.act(Action::EditDestination);
+        measure(app.saving().expect("a destination box"), "destination");
+
+        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        measure(app.saving().expect("the sub-box"), "new-directory");
+
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+        app.act(Action::Save);
+        measure(app.saving().expect("a save box"), "save-configuration");
+    }
+
+    /// `ctrl+u` walks up a directory here as it does in the open box, and never
+    /// empties the path on the way.
+    ///
+    /// These are two views of one filesystem, so a chord that walks it in one
+    /// must walk it in the other. Inside the new-directory sub-box there is no
+    /// listing to walk, and the same chord empties the name being typed -- the
+    /// only text in there.
+    #[test]
+    fn ctrl_u_goes_up_a_directory_and_keeps_the_file_name() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        let inner = root.path().join("inner");
+        std::fs::create_dir(&inner).expect("a directory to start in");
+        let destination = inner.join("out.mkv").to_string_lossy().into_owned();
+        let mut app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                "global": {"destination": destination},
+            }))
+            .expect("a state"),
+        );
+        app.act(Action::EditDestination);
+        app.key_in_saving(KeyCode::Char('u'), KeyModifiers::CONTROL);
+
+        let field = app.saving().expect("still open");
+        assert_eq!(
+            field.directory(),
+            format!("{}/", root.path().display()),
+            "ctrl+u did not go up a directory"
+        );
+        assert_eq!(field.name(), "out.mkv", "going up erased the file name");
+        assert_eq!(
+            field.caret(),
+            field.value().graphemes(true).count(),
+            "the caret was left in the middle of the new path"
+        );
+
+        // And the directory just left is the highlighted row, so the way back is
+        // one Enter.
+        assert_eq!(
+            field.matches().get(field.list_at().saturating_sub(1)),
+            field.matches().iter().find(|entry| entry.name == "inner"),
+            "the directory just left was not selected"
+        );
+
+        // Inside the sub-box the same chord clears, because there is nothing
+        // there to walk up from.
+        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        for character in "half-typed".chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.key_in_saving(KeyCode::Char('u'), KeyModifiers::CONTROL);
+
+        let field = app.saving().expect("still open");
+        assert_eq!(
+            field.creating_directory().map(DirectoryName::value),
+            Some(""),
+            "ctrl+u did not clear the directory name"
+        );
+        assert_eq!(
+            field.directory(),
+            format!("{}/", root.path().display()),
+            "ctrl+u walked the listing out from under the sub-box"
+        );
+    }
+
+    /// The open box's footer is generated too, and says the same kind of thing
+    /// the save box's does.
+    ///
+    /// It was a hand-written `match` on the mark count -- the same arrangement
+    /// the save box had, and the same way for a row and a handler to drift
+    /// apart. The wordings below are the ones it always used; what is new is
+    /// that they now come from the table the keys come from.
+    #[test]
+    fn the_open_footer_is_built_from_its_key_table() {
+        let root = tempfile::tempdir().expect("a temporary parent");
+        let directory = root.path();
+        std::fs::write(directory.join("one.mkv"), "a").expect("a file");
+        std::fs::write(directory.join("two.mkv"), "b").expect("another");
+
+        let mut app = App::new(serde_json::from_str(r#"{"files":[],"tracks":[]}"#).expect("state"));
+        app.opened_in = Some(format!("{}/", directory.display()));
+        app.act(Action::Open);
+
+        let agrees = |field: &Opening| {
+            let row = opening_keys_row(field);
+            for binding in OPENING_KEYS {
+                let Some(keys) = binding.hint else { continue };
+                let label = opening_label(binding.action, field);
+                let named = label.is_some_and(|label| row.contains(&format!("{keys} {label}")));
+                assert_eq!(
+                    named,
+                    label.is_some(),
+                    "{keys:?} disagrees with the row:\n{row}"
+                );
+            }
+            row
+        };
+
+        // Browsing a listing: every browsing key is offered.
+        let row = agrees(app.opening().expect("an open box"));
+        assert_eq!(
+            row,
+            "enter open  space mark  ctrl+u up  tab complete  esc cancel"
+        );
+
+        // Marking changes what enter, space and esc are called, and drops the
+        // browsing keys the row no longer has room to be about. The first press
+        // lands on `..`, which is walked into rather than marked, so it steps.
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        let row = agrees(app.opening().expect("an open box"));
+        assert_eq!(row, "1 marked  enter open it  space unmark  esc clear");
+
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        let row = agrees(app.opening().expect("an open box"));
+        assert_eq!(row, "2 marked  enter open them  space mark  esc clear");
+
+        // And a typed path with no completion under it opens what is typed.
+        app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
+        for character in "zzz-no-such-thing".chars() {
+            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        let field = app.opening().expect("an open box");
+        assert!(field.chosen().is_none(), "the fixture found a completion");
+        assert_eq!(agrees(field), "enter open what is typed  esc cancel");
+    }
+
+    /// Closing the last file leaves nothing that still refers to an output.
+    ///
+    /// One answer, asked by everything: the bar, the focus ring, the key that
+    /// edits it and the key that muxes. They disagreed, and the disagreement was
+    /// invisible because the core never unsets `global.destination` -- it only
+    /// ever writes a path there. So a state with no files and a destination is
+    /// one the core really sends, and only the readers that asked the file list
+    /// got it right.
+    #[test]
+    fn closing_the_last_file_leaves_no_output_anywhere() {
+        let open: State = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                "tracks":[{"id":"t0","type":"audio","file":"f0","copy":true}],
+                "global":{"destination":"/media/archive/gone.mkv"}}"#,
+        )
+        .expect("a state");
+
+        let mut app = App::new(open.clone());
+        app.set_viewport(20, 20, 20, 20);
+        app.act(Action::FocusDestination);
+        assert_eq!(app.focus(), Focus::Destination);
+        assert!(destination_of(&app.state).is_some());
+
+        // What the core really sends once the last file is closed: the files are
+        // gone and the derived path is not.
+        let closed: State = serde_json::from_str(
+            r#"{"files":[],"tracks":[],
+                "global":{"destination":"/media/archive/gone.mkv"}}"#,
+        )
+        .expect("a state");
+        assert!(
+            !closed.global.destination.is_empty(),
+            "this fixture only tests anything while the stale path is still there"
+        );
+        app.adopt(closed);
+
+        assert!(
+            destination_of(&app.state).is_none(),
+            "a session with nothing open still claims an output"
+        );
+        assert_ne!(
+            app.focus(),
+            Focus::Destination,
+            "the focus stayed on an output that is no longer there"
+        );
+        assert!(!app.is_available(Action::FocusDestination));
+        assert!(!app.is_available(Action::EditDestination));
+        assert!(
+            !app.is_available(Action::Mux),
+            "muxing was offered with nothing open"
+        );
+
+        // And opening something puts it back rather than leaving it off.
+        app.adopt(open);
+        assert!(destination_of(&app.state).is_some());
+        assert!(app.is_available(Action::FocusDestination));
+    }
+
+    /// The caret is counted in graphemes, so typing one can never put it past
+    /// the end of the text it indexes.
+    ///
+    /// `insert_at` incremented it once per character. A combining accent joins
+    /// the cluster before it rather than starting its own, so two keypresses
+    /// made one grapheme and left the caret one beyond the last -- where
+    /// `backspace_at` read "no grapheme at that index" as byte zero and removed
+    /// the entire field.
+    #[test]
+    fn a_typed_combining_mark_leaves_the_caret_inside_the_text() {
+        let mut value = String::new();
+        let mut caret = 0;
+
+        for character in "e\u{301}f".chars() {
+            insert_at(&mut value, &mut caret, character);
+            assert!(
+                caret <= value.graphemes(true).count(),
+                "the caret ran past the end at {value:?}: {caret}"
+            );
         }
 
-        let Some(Request::SetGlobal { key, value }) = app.commit_prompt() else {
-            panic!("committing should set a global")
-        };
+        assert_eq!(value, "e\u{301}f");
+        assert_eq!(caret, 2, "two graphemes were typed, not three");
+
+        // And each backspace now removes exactly one of them.
+        backspace_at(&mut value, &mut caret);
+        assert_eq!((value.as_str(), caret), ("e\u{301}", 1));
+        backspace_at(&mut value, &mut caret);
+        assert_eq!((value.as_str(), caret), ("", 0));
+
+        // A stale caret is clamped rather than treated as byte zero.
+        let mut value = "keep".to_owned();
+        let mut caret = 99;
+        backspace_at(&mut value, &mut caret);
+        assert_eq!((value.as_str(), caret), ("kee", 3));
+    }
+
+    /// Backspace removes one keypress' worth of text in both path boxes.
+    ///
+    /// The open box used `String::pop`, which takes a scalar value: an `é`
+    /// typed as `e` plus a combining accent needed two presses and showed a
+    /// broken cluster in between. The save box already counted graphemes.
+    #[test]
+    fn backspace_removes_a_whole_grapheme_in_both_path_boxes() {
+        // `e` + U+0301, which is one cluster and two scalars.
+        const COMBINED: &str = "e\u{301}";
+
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0"}],
+                    "global":{"destination":"/tmp/out.mkv"}}"#,
+            )
+            .expect("a state"),
+        );
+
+        app.act(Action::Open);
+        let before = app.opening().expect("an open box").query().to_owned();
+        for character in COMBINED.chars() {
+            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.key_in_opening(KeyCode::Backspace, KeyModifiers::NONE);
         assert_eq!(
-            (key.as_str(), value.as_str()),
-            ("destination", "/archive/media/out.mkv")
+            app.opening().expect("an open box").query(),
+            before,
+            "one backspace left half of a cluster behind"
         );
 
-        // An empty destination is not a destination, and is refused here rather
-        // than making the core have an opinion about a blank field.
+        app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
         app.act(Action::EditDestination);
-        app.prompt_mut().expect("a prompt").clear();
+        let before = app.saving().expect("a destination box").value();
+        for character in COMBINED.chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        assert_eq!(app.saving().expect("a destination box").value(), before);
+    }
+
+    /// Closing a box never leaves the next one with a blank path.
+    ///
+    /// A destination typed as a bare name empties the directory half, which the
+    /// listing reads as the working directory. `opened_in` was then remembered
+    /// as `Some("")` -- and it is consumed with `unwrap_or_else`, which does not
+    /// fire for a present-but-empty string. The next Open and the next Save both
+    /// came up on an empty field, one dialog away from the cause.
+    #[test]
+    fn an_emptied_directory_is_not_remembered_as_where_to_start() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0"}],
+                    "global":{"destination":"/tmp/out.mkv"}}"#,
+            )
+            .expect("a state"),
+        );
+
+        // Cut the path back to a bare name, which leaves no directory half.
+        app.act(Action::EditDestination);
+        for _ in 0.."/tmp/".chars().count() {
+            app.key_in_saving(KeyCode::Home, KeyModifiers::NONE);
+            app.key_in_saving(KeyCode::Delete, KeyModifiers::NONE);
+        }
+        assert_eq!(app.saving().expect("open").directory(), "");
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+
+        // Both boxes that resume from it come up somewhere real.
+        app.act(Action::Save);
         assert!(
-            app.commit_prompt().is_none(),
-            "an emptied output asks nothing"
+            !app.saving().expect("a save box").directory().is_empty(),
+            "the save box resumed on a blank directory"
+        );
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+
+        app.act(Action::Open);
+        assert!(
+            !app.opening().expect("an open box").query().is_empty(),
+            "the open box resumed on a blank path"
+        );
+    }
+
+    /// Typing selects the thing being typed into, in the sub-box as on the
+    /// surface below it.
+    ///
+    /// It did not: the sub-box's text edits left the selection wherever it was,
+    /// so typing with `Cancel` highlighted filled a field that drew no caret --
+    /// and Enter, still meaning Cancel, threw the name away. The same shape as
+    /// the `_` arm this box started with, one level down.
+    #[test]
+    fn typing_in_the_sub_box_selects_the_name_being_typed() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        let destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+        let mut app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                "global": {"destination": destination},
+            }))
+            .expect("a state"),
+        );
+        app.act(Action::EditDestination);
+        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+
+        // Onto Cancel, then type. Every edit brings the selection back.
+        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(app.saving().expect("open").spot, Spot::Button(1));
+
+        for character in "wanted".chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        assert!(
+            app.saving().expect("open").on_field(),
+            "typing left the selection on a button"
         );
 
-        // Unchanged asks nothing either.
+        // So Enter creates what was typed rather than cancelling it.
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            root.path().join("wanted").is_dir(),
+            "enter after typing did not create the directory"
+        );
+
+        // Backspace brings it back too.
+        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        for character in "abc".chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        assert!(
+            app.saving().expect("open").on_field(),
+            "backspace left the selection on a button"
+        );
+    }
+
+    /// The buttons are one stop for the vertical arrows and two for the
+    /// horizontal ones, because that is how they are drawn.
+    ///
+    /// Walking down from `Use destination` onto `New directory…` treated a row
+    /// of side-by-side buttons as if it were a list: down moved right, and the
+    /// row below the buttons -- there is none -- was the second one along.
+    #[test]
+    fn down_does_not_walk_along_the_buttons_and_up_returns_to_the_listing() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        std::fs::create_dir(root.path().join("archive")).expect("a directory");
+        std::fs::create_dir(root.path().join("backup")).expect("another");
+        let destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+        let mut app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                "global": {"destination": destination},
+            }))
+            .expect("a state"),
+        );
         app.act(Action::EditDestination);
-        assert!(app.commit_prompt().is_none());
+
+        let spot = |app: &App| app.saving().expect("still open").spot;
+        let down = |app: &mut App| app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        let up = |app: &mut App| app.key_in_saving(KeyCode::Up, KeyModifiers::NONE);
+
+        // Field, then every listing row, then the buttons -- and there it stops.
+        assert_eq!(spot(&app), Spot::Field);
+        let rows = app.saving().expect("still open").list_rows();
+        for row in 0..rows {
+            down(&mut app);
+            assert_eq!(spot(&app), Spot::Row(row));
+        }
+        down(&mut app);
+        assert_eq!(
+            spot(&app),
+            Spot::Button(0),
+            "down did not reach the buttons"
+        );
+
+        // However long it is held, it never walks along them.
+        for _ in 0..5 {
+            down(&mut app);
+            assert_eq!(
+                spot(&app),
+                Spot::Button(0),
+                "down walked along the button row"
+            );
+        }
+
+        // Right does, and left comes back.
+        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(spot(&app), Spot::Button(1));
+        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(spot(&app), Spot::Button(1), "right ran off the end");
+        app.key_in_saving(KeyCode::Left, KeyModifiers::NONE);
+        assert_eq!(spot(&app), Spot::Button(0));
+
+        // Up off the buttons returns to the listing, at the row drawn directly
+        // above them -- the last one, not the first.
+        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
+        up(&mut app);
+        assert_eq!(
+            spot(&app),
+            Spot::Row(rows - 1),
+            "up from a button did not return to the listing"
+        );
+
+        // And back out of the listing to the field, which is above it.
+        for _ in 0..rows {
+            up(&mut app);
+        }
+        assert_eq!(spot(&app), Spot::Field);
+        up(&mut app);
+        assert_eq!(spot(&app), Spot::Field, "up ran off the top");
+    }
+
+    /// Every refusal in this box says why. They were silent: an empty name, an
+    /// unreadable directory and a dimmed button all did exactly nothing, which
+    /// is what a broken key looks like.
+    #[test]
+    fn the_destination_box_says_why_it_will_not_act() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut app = App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0"}],
+                    "global":{"destination":"/tmp/out.mkv"}}"#,
+            )
+            .expect("a state"),
+        );
+
+        // An emptied name: still no request, but now with a reason.
+        app.act(Action::EditDestination);
+        for _ in 0.."out.mkv".chars().count() {
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        assert_eq!(
+            app.saving().map(|field| field.name().to_owned()),
+            Some(String::new())
+        );
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        assert!(app.saving().is_some(), "a refusal closed the box");
+        assert!(
+            app.message.is_some(),
+            "an empty destination was refused in silence"
+        );
+
+        // A directory that does not exist: the box says so and offers no
+        // sub-box to create a directory inside a directory that is not there.
+        app.act(Action::EditDestination);
+        for character in "/nowhere-at-all-38f1/out.mkv".chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        let field = app.saving().expect("still open");
+        assert!(field.directory_error().is_some());
+        assert!(!field.can_save());
+
+        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        assert!(
+            app.saving().and_then(Saving::creating_directory).is_none(),
+            "a new directory was offered inside a directory that does not exist"
+        );
+        assert!(app.message.is_some(), "F7 refused in silence");
+    }
+
+    /// Choosing an existing output asks first. It did not: the destination
+    /// committed straight past the confirmation the configuration path has
+    /// always used, so pointing the mux at a finished file said nothing at all.
+    #[test]
+    fn an_existing_destination_is_confirmed_before_it_is_taken() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        std::fs::write(root.path().join("done.mkv"), "a finished mux").expect("an existing output");
+        let destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+        let existing = root.path().join("done.mkv").to_string_lossy().into_owned();
+        let mut app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                "global": {"destination": destination},
+            }))
+            .expect("a state"),
+        );
+        app.act(Action::EditDestination);
+
+        // The listing offers outputs worth replacing, so `done.mkv` is in it.
+        let field = app.saving().expect("a destination box");
+        assert!(
+            field.matches().iter().any(|entry| entry.name == "done.mkv"),
+            "the destination list dropped an existing output"
+        );
+
+        // Enter on it asks rather than sets.
+        app.key_in_saving(KeyCode::Tab, KeyModifiers::NONE);
+        let at = app
+            .saving()
+            .expect("a destination box")
+            .matches()
+            .iter()
+            .position(|entry| entry.name == "done.mkv")
+            .expect("the existing output");
+        for _ in 0..=at {
+            app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        }
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        assert!(
+            app.mode().confirming().is_some(),
+            "an existing output was taken without asking"
+        );
+
+        // And yes still sets it, so the question costs one key and not the act.
+        assert_eq!(
+            app.key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE),
+            Some(Request::SetGlobal {
+                key: "destination".to_owned(),
+                value: existing,
+            })
+        );
+    }
+
+    /// The listing narrows to what is typed, and only to what is typed: a
+    /// directory is how you reach the place you are saving into, so filtering
+    /// those by the output's file name would hide the way there.
+    #[test]
+    fn the_destination_list_narrows_as_the_name_is_typed() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let root = tempfile::tempdir().expect("a temporary parent");
+        std::fs::create_dir(root.path().join("archive")).expect("a directory");
+        std::fs::write(root.path().join("alpha.mkv"), "one").expect("a file");
+        std::fs::write(root.path().join("beta.mkv"), "two").expect("another");
+        std::fs::write(root.path().join("notes.txt"), "not an output").expect("a stray file");
+        let destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+        let mut app = App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
+                "global": {"destination": destination},
+            }))
+            .expect("a state"),
+        );
+        app.act(Action::EditDestination);
+
+        let names = |app: &App| -> Vec<String> {
+            app.saving()
+                .expect("a destination box")
+                .matches()
+                .iter()
+                .map(|entry| entry.name.clone())
+                .collect()
+        };
+
+        // Opening shows the directory: the name in the field was suggested, not
+        // typed, and filtering on it would open onto a list of nothing.
+        assert_eq!(names(&app), vec!["archive", "alpha.mkv", "beta.mkv"]);
+
+        // Typing narrows the files and never the directories. The caret opens at
+        // the end of the path, so backspacing takes the name and leaves the
+        // directory whose contents are on screen.
+        for _ in 0.."out.mkv".chars().count() {
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        for character in "al".chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        assert_eq!(names(&app), vec!["archive", "alpha.mkv"]);
+        assert_eq!(
+            app.saving().expect("a destination box").directory(),
+            format!("{}/", root.path().display()),
+            "editing the name moved the directory"
+        );
     }
 
     #[test]
@@ -9628,7 +11473,7 @@ mod tests {
             None,
             "and it sends nothing"
         );
-        assert_eq!(empty.prompt().map(Prompt::what), None, "and opens nothing");
+        assert!(empty.saving().is_none(), "and opens nothing");
 
         // And the moment there is a file, it is back.
         let mut opened = app_with(1, &["audio"]);
@@ -9637,24 +11482,30 @@ mod tests {
             "not offered with a file open"
         );
         opened.act(Action::EditDestination);
-        assert_eq!(
-            opened.prompt().map(Prompt::what),
-            Some(Editing::Destination)
-        );
+        assert!(opened.saving().is_some_and(Saving::is_destination));
     }
 
     #[test]
     fn d_focuses_output_and_enter_edits_it() {
         let mut app = app_with(1, &["video"]);
-        app.state.global.destination = "/media/out.mkv".to_owned();
+
+        // Through `adopt`, because that is the only way a state arrives and
+        // therefore the only place the facts derived from it are worked out.
+        // Assigning into `state` behind its back is how a cache goes stale.
+        let mut state = app.state.clone();
+        state.global.destination = "/media/out.mkv".to_owned();
+        app.adopt(state);
 
         app.act(Action::FocusDestination);
         assert_eq!(app.focus(), Focus::Destination);
         assert!(app.prompt().is_none(), "focusing started an edit");
 
         app.act(Action::Edit);
-        assert_eq!(app.prompt().map(Prompt::what), Some(Editing::Destination));
-        assert_eq!(app.prompt().map(Prompt::value), Some("/media/out.mkv"));
+        let field = app
+            .saving()
+            .expect("enter did not open the destination box");
+        assert!(field.is_destination());
+        assert_eq!((field.directory(), field.name()), ("/media/", "out.mkv"));
     }
 
     #[test]
@@ -10512,7 +12363,7 @@ mod tests {
             app.tracks.cursor(),
             app.files.cursor(),
             app.running,
-            app.prompt().is_some(),
+            app.mode().owns_the_keyboard(),
         )
     }
 

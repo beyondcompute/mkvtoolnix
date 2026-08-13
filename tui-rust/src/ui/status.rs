@@ -233,13 +233,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     // the bar entirely -- the opposite of what reserving anything was for. Now it
     // shortens instead, from the front, and only stops being shown when what is
     // left could not hold a recognisable tail of it.
-    let editing = view.mode.entering_what(crate::app::Editing::Destination);
     let estimate = projected(view);
-    let output_cost = if editing.is_some() {
-        width
-    } else {
-        wanted_room(view, estimate.as_deref())
-    };
+    let output_cost = wanted_room(view, estimate.as_deref());
 
     let for_hints = rows;
     let mut row: Vec<Span> = vec![Span::raw(" ")];
@@ -360,33 +355,29 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
             .map(|span| display_width(&span.content))
             .sum();
 
-        if let Some(prompt) = editing {
-            *last = destination_prompt(view, prompt, area.width);
-        } else {
-            let output = output_block(view, estimate, width.saturating_sub(used));
-            let cost: usize = output.iter().map(|span| display_width(&span.content)).sum();
+        let output = output_block(view, estimate, width.saturating_sub(used));
+        let cost: usize = output.iter().map(|span| display_width(&span.content)).sum();
 
-            if cost > 0 {
-                last.spans
-                    .push(Span::raw(" ".repeat(width.saturating_sub(used + cost))));
+        if cost > 0 {
+            last.spans
+                .push(Span::raw(" ".repeat(width.saturating_sub(used + cost))));
 
-                // The output is a real focus stop, not merely coloured status
-                // text. Its whole compact block is a pointer target, just as a
-                // table row is, while Enter remains the single editing gesture.
-                let path_offset = display_width(&output[0].content);
-                let path_width = display_width(&output[1].content);
-                spots.push(crate::ui::Spot {
-                    area: Rect {
-                        x: area.x + (width - cost + path_offset) as u16,
-                        y: area.y + last_row as u16,
-                        width: path_width as u16,
-                        height: 1,
-                    },
-                    action: crate::app::Action::FocusDestination,
-                });
+            // The output is a real focus stop, not merely coloured status
+            // text. Its whole compact block is a pointer target, just as a
+            // table row is, while Enter remains the single editing gesture.
+            let path_offset = display_width(&output[0].content);
+            let path_width = display_width(&output[1].content);
+            spots.push(crate::ui::Spot {
+                area: Rect {
+                    x: area.x + (width - cost + path_offset) as u16,
+                    y: area.y + last_row as u16,
+                    width: path_width as u16,
+                    height: 1,
+                },
+                action: crate::app::Action::FocusDestination,
+            });
 
-                last.spans.extend(output);
-            }
+            last.spans.extend(output);
         }
     }
 
@@ -533,7 +524,12 @@ const LEAST_PATH: usize = 12;
 /// What the output would take if nothing were in its way, which is what the
 /// hints are asked to leave clear.
 fn wanted_room(view: &View, estimate: Option<&str>) -> usize {
-    let destination = &view.state.global.destination;
+    // The same answer `output_block` draws from. Reserving room off the string
+    // while the block was drawn off the file list would have the hints shorten
+    // to clear space for an output that is never put there.
+    let Some(destination) = crate::app::destination_of(view.state) else {
+        return 0;
+    };
     if destination.is_empty() {
         return if view.focus == crate::app::Focus::Destination {
             3 + LEAST_PATH
@@ -556,16 +552,17 @@ fn wanted_room(view: &View, estimate: Option<&str>) -> usize {
 /// Empty when there is no destination to point at, or when what is left of the
 /// row could not hold the least of one.
 fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<'static>> {
-    let destination = &view.state.global.destination;
+    // The one answer the focus ring and the edit key also use. Asking the string
+    // instead is what left this pointing at the output of a session with nothing
+    // open -- see `destination_of`.
+    let Some(destination) = crate::app::destination_of(view.state) else {
+        return Vec::new();
+    };
     let empty_focused = destination.is_empty() && view.focus == crate::app::Focus::Destination;
     if destination.is_empty() && !empty_focused {
         return Vec::new();
     }
-    let shown = if empty_focused {
-        "output"
-    } else {
-        destination.as_str()
-    };
+    let shown = if empty_focused { "output" } else { destination };
 
     let estimate = estimate.filter(|text| room >= 3 + LEAST_PATH + display_width(text));
     let for_path = room.saturating_sub(3 + estimate.as_ref().map_or(0, |text| display_width(text)));
@@ -644,31 +641,6 @@ fn projected(view: &View) -> Option<String> {
     Some(format!(" {mark}{size}{across}"))
 }
 
-/// The output path being typed, with the caret in it.
-///
-/// The row is its own while this is open -- it takes the width, and the estimate
-/// goes with the path it is an estimate of: the number belongs to the destination
-/// that is set, and half a typed path is not one.
-fn destination_prompt(view: &View, prompt: &crate::app::Prompt, width: u16) -> Line<'static> {
-    let prefix = format!(" {}  ", prompt.label());
-    let room = (width as usize).saturating_sub(display_width(&prefix) + 1);
-
-    // The path's own colour, the caret included. Built here from four spans, of
-    // which the caret was `Style::default()` reversed -- so the character under
-    // it came out in the terminal's colours instead of the destination's, and
-    // reverted as the caret moved on. `caret_spans` derives it from the text.
-    let path = Style::default().fg(view.theme.destination);
-    let mut spans = vec![Span::styled(prefix, view.theme.heading())];
-    spans.extend(super::caret_spans(
-        prompt.value(),
-        prompt.caret(),
-        room,
-        path,
-    ));
-
-    Line::from(spans)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,9 +667,12 @@ mod tests {
             })
             .collect();
 
+        // With a file, because a track without one is a state no core sends --
+        // and because "is there an output" is answered off the file list, so a
+        // fixture with none was quietly testing the closed-session case.
         serde_json::from_str(&format!(
             r#"{{"global":{{"destination":"{destination}","splitting":{splitting}}},
-                 "files":[],"tracks":[{}]}}"#,
+                 "files":[{{"id":"f0","fileName":"/x/a.mkv"}}],"tracks":[{}]}}"#,
             tracks.join(",")
         ))
         .expect("the fixture should deserialise")
@@ -915,6 +890,34 @@ mod tests {
         assert!(
             bar.ends_with("~1.86GB total"),
             "the parts are unaccounted for:\n{bar}"
+        );
+    }
+
+    /// With nothing open there is no output, whatever the last one was called.
+    ///
+    /// The core derives a destination when files are added and never unsets it,
+    /// so `global.destination` still holds the old path after the last file is
+    /// closed. Every other part of the program reads "is there an output" off
+    /// the file list -- the focus ring skips it, the edit key is dark -- and the
+    /// bar alone read it off the string, so it went on pointing at a file this
+    /// session was no longer about, and could not be reached to correct.
+    #[test]
+    fn a_closed_session_has_no_output_to_point_at() {
+        let mut state = bound_for("/media/archive/gone.mkv", false, &[(true, Some(1_000))]);
+        assert!(
+            bar(&state, 100).contains("gone.mkv"),
+            "the fixture never showed an output to begin with"
+        );
+
+        state.files.clear();
+        let bar = bar(&state, 100);
+        assert!(
+            !bar.contains("gone.mkv"),
+            "the bar points at the output of a session with nothing open:\n{bar}"
+        );
+        assert!(
+            !bar.contains('\u{2192}'),
+            "the arrow is still there with nothing for it to point at:\n{bar}"
         );
     }
 

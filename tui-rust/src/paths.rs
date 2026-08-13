@@ -216,6 +216,31 @@ pub fn is_configuration(path: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("mtxcfg"))
 }
 
+/// Whether this names something mkvmerge could have written.
+///
+/// The destination list exists to be navigated and to offer names worth
+/// replacing, so it shows the containers the muxer produces rather than every
+/// file in the directory. A hint about the *listing* only: an output the muxer
+/// would refuse is the core's answer to give, and a path typed in full is still
+/// sent as typed.
+pub fn is_output_container(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|extension| {
+        ["mkv", "mka", "mks", "mk3d", "webm"]
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    })
+}
+
+/// Whether an entry's name begins with what has been typed, case-insensitively.
+///
+/// The same rule `matching` applies to a query, applied a second time because
+/// the save surfaces list a directory whole and filter the files within it: the
+/// prefix there is the output's name, which must never hide a directory that
+/// only exists to be walked through.
+pub fn starts_with_prefix(name: &str, prefix: &str) -> bool {
+    name.to_lowercase().starts_with(&prefix.to_lowercase())
+}
+
 /// The name the configuration writer uses. A save field should not make the
 /// extension another thing the user has to remember, while preserving the case
 /// of an extension that was supplied explicitly.

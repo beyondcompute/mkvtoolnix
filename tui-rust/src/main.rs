@@ -1444,7 +1444,26 @@ fn interactive(
                     use crossterm::event::{MouseButton, MouseEventKind};
                     match (mouse.kind, landed) {
                         (MouseEventKind::Down(MouseButton::Left), Some(Some(entry))) => {
+                            // A button is pressed by clicking it; a list row is
+                            // only selected, as it is in the open box. `save_at`
+                            // is the first row past the listing, so this asks the
+                            // field where its buttons start rather than counting.
+                            let action = entry >= field.save_at();
                             application.point_in_saving(entry);
+                            if action {
+                                if let Some(request) = application.key_in_saving(
+                                    crossterm::event::KeyCode::Enter,
+                                    crossterm::event::KeyModifiers::NONE,
+                                ) {
+                                    apply(
+                                        &mut client,
+                                        &mut encoder,
+                                        &mut application,
+                                        request,
+                                        &mut reordering,
+                                    );
+                                }
+                            }
                         }
                         (MouseEventKind::ScrollDown, Some(_)) => {
                             application.step_saving(true);
@@ -1990,7 +2009,7 @@ mod tests {
     fn language_and_modal_modes_report_the_keys_that_really_receive_events() {
         use app::{Action, Direction};
 
-        // With a file, because the destination prompt below needs one: the core
+        // With a file, because the destination box below needs one: the core
         // derives a destination from the files, so the key that edits it is dark
         // on an empty configuration. The fixture had a track and no file, which no
         // core sends.
@@ -2085,7 +2104,7 @@ mod tests {
         type Opener = fn(&mut app::App);
 
         let openers: [(&str, Opener); 5] = [
-            ("the destination prompt", |application| {
+            ("the destination box", |application| {
                 application.act(Action::EditDestination);
             }),
             ("the open box", |application| {

@@ -5,13 +5,14 @@
 
 use ratatui::layout::Rect;
 use ratatui::Frame;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::{Opening, Opens};
 
 use super::{path_box, View};
 
 pub fn hit(area: Rect, field: &Opening, x: u16, y: u16) -> Option<Option<usize>> {
-    path_box::hit(area, 1, 0, field.matches().len(), field.at(), None, x, y)
+    path_box::hit(area, 1, 0, field.matches().len(), field.at(), &[], x, y)
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
@@ -39,12 +40,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         }
     };
 
-    let footer = match field.marked() {
-        0 if field.chosen().is_none() => " enter opens what is typed  esc cancels".to_owned(),
-        0 => " enter opens  space marks  ctrl+u up  tab completes  esc cancels".to_owned(),
-        1 => " 1 marked  enter opens it  space unmarks  esc clears".to_owned(),
-        many => format!(" {many} marked  enter opens them  space marks  esc clears"),
-    };
+    // Built from the key table, so the row cannot name a key the box does not
+    // answer to or stay silent about one it does.
+    let footer = format!(" {}", crate::app::opening_keys_row(field));
 
     path_box::render(
         frame,
@@ -54,7 +52,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             fields_before: vec![path_box::Field {
                 label: None,
                 value: field.query().to_owned(),
-                caret: true,
+                caret: Some(field.query().graphemes(true).count()),
                 dim: false,
             }],
             rows: field
@@ -70,9 +68,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
                 .collect(),
             at: field.at(),
             fields_after: Vec::new(),
-            action: None,
+            actions: Vec::new(),
             title,
-            empty: " nothing here by that name",
+            empty: " nothing here by that name".to_owned(),
             footer,
         },
     );
