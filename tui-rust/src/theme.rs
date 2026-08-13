@@ -439,6 +439,24 @@ impl Theme {
         Style::default().bg(self.editable_ground)
     }
 
+    /// A hint on the bar that hands the row to another program.
+    ///
+    /// A ground rather than a hue: the bar already spends its colours on the
+    /// keys and their words, and a sixteenth colour among fifteen read as a
+    /// fault rather than an emphasis when it was tried on `m`. A band behind
+    /// the entry is a different axis, so it emphasises without competing.
+    ///
+    /// The lane's own pair, because painting a background means owning both
+    /// halves of the contrast, and this is the pair already checked against
+    /// both grounds. Bold is kept, since the key carries it everywhere else and
+    /// losing it here would make these entries lighter than their neighbours
+    /// while being the ones worth noticing.
+    pub fn handover(&self) -> Style {
+        Style::default()
+            .fg(self.editable_text)
+            .bg(self.editable_ground)
+    }
+
     pub fn divider(&self) -> Style {
         Style::default()
             .fg(self.divider)

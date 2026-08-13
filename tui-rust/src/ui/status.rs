@@ -222,13 +222,15 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
         let hands_over = entry.action.is_some_and(crate::app::Action::hands_over);
 
         let (key_style, label_style) = if available {
-            // A key that hands the row to another program wears its own colour
-            // across the whole entry rather than only on the key. No new hue:
-            // colouring one entry differently from fifteen was tried on `m` and
-            // read as a fault rather than an emphasis, so this is the emphasis
-            // the row already has, extended by one word.
+            // A key that hands the row to another program sits on a band of its
+            // own. Emphasis on a different axis from the bar's colours, which
+            // are already spent on the keys and their words -- see
+            // `Theme::handover`.
             match hands_over {
-                true => (view.theme.heading(), view.theme.heading()),
+                true => (
+                    view.theme.handover().add_modifier(Modifier::BOLD),
+                    view.theme.handover(),
+                ),
                 false => (view.theme.heading(), view.theme.normal()),
             }
         } else {
@@ -254,8 +256,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
             });
         }
 
+        // The gap to the next hint is its own span, unstyled, so that a band
+        // ends with the words it is behind. These four are consecutive in the
+        // bar, and a band carried through the gaps ran them into one stripe --
+        // which says "this region" where the point is "each of these keys".
         row.push(Span::styled(*hint, key_style));
-        row.push(Span::styled(format!(" {label}  "), label_style));
+        row.push(Span::styled(format!(" {label}"), label_style));
+        row.push(Span::raw("  "));
         used += cost;
     }
 
@@ -875,18 +882,17 @@ mod tests {
     /// and `e` asks the encoder sidecar. Those four leave this program; the rest
     /// of the bar acts on the table in front of you and is undoable there.
     ///
-    /// No new colour. Colouring one entry differently from fifteen was tried on
-    /// `m` and read as a fault rather than an emphasis, so this is the emphasis
-    /// the row already has, extended by one word.
+    /// A band rather than a hue: the bar's colours are spent on the keys and
+    /// their words, and a sixteenth among fifteen read as a fault when it was
+    /// tried on `m`. A ground is a different axis, so it emphasises without
+    /// competing.
     #[test]
     fn the_keys_that_hand_the_row_elsewhere_are_the_emphasised_ones() {
-        use ratatui::style::Modifier;
-
         let state = bound_for("/media/out.mkv", false, &[(true, Some(1_000))]);
         let buffer =
             crate::preview::render_to_buffer(&state, &crate::layout::Layout::default(), 200, 14);
 
-        // Whether a hint's *label* is emphasised, found by its own words so the
+        // Whether a hint's *label* sits on a band, found by its own words so the
         // check does not depend on where the bar wrapped.
         let emphasised = |label: &str| -> bool {
             (0..buffer.area.height).any(|y| {
@@ -898,7 +904,7 @@ mod tests {
                 };
                 let at = before.chars().count() as u16;
 
-                buffer[(at, y)].modifier.contains(Modifier::BOLD)
+                buffer[(at, y)].bg != ratatui::style::Color::Reset
             })
         };
 
@@ -910,6 +916,29 @@ mod tests {
         for label in ["mux", "copy", "change", "append", "clear"] {
             assert!(!emphasised(label), "{label} is emphasised too");
         }
+
+        // The band stops with the words. These four are consecutive, and one
+        // carried through the gaps between them would be a single stripe --
+        // which says "this region" where the point is "each of these keys".
+        // The bar's own rows only: the table above it has an editable lane, which
+        // is banded for its own reasons and is not what this is about.
+        let banded_run = (buffer.area.height.saturating_sub(2)..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].bg != ratatui::style::Color::Reset)
+                    .fold((0usize, 0usize), |(longest, run), banded| match banded {
+                        true => (longest.max(run + 1), run + 1),
+                        false => (longest, 0),
+                    })
+                    .0
+            })
+            .max()
+            .unwrap_or_default();
+
+        assert!(
+            banded_run < "ctrl+x edit column".len() + 2,
+            "the bands ran into one another: {banded_run} cells"
+        );
     }
 
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
