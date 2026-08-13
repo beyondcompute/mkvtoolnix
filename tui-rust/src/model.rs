@@ -442,6 +442,17 @@ impl State {
 /// on every file that has two. The properties pane names the file exactly, which
 /// is one keypress from the row.
 pub fn file_mark(number: usize) -> &'static str {
+    superscript(number)
+}
+
+/// A small raised ordinal, in one cell.
+///
+/// Shared by the two places that number a list without spending a column on it:
+/// which file a track came from, and the order files were marked in the open
+/// box. The same shape means the same kind of thing in both -- a reference to a
+/// position, not a value -- and the ceiling at nine is the same trade in both:
+/// two digits do not fit in one cell.
+pub fn superscript(number: usize) -> &'static str {
     match number {
         1 => "\u{b9}",
         2 => "\u{b2}",

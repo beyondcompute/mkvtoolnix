@@ -746,8 +746,21 @@ impl Opening {
 
     /// Whether this entry of the listing is one of them.
     pub fn is_marked(&self, entry: &crate::paths::Entry) -> bool {
-        self.absolute(entry)
-            .is_some_and(|path| self.marked.contains(&path))
+        self.mark_of(entry).is_some()
+    }
+
+    /// Where this entry sits in the marked set, counting from one.
+    ///
+    /// The order is the order they will be added in, which is why marking keeps
+    /// a list rather than a set -- so it is worth showing, and unmarking one
+    /// renumbers the rest because the list is what moved.
+    pub fn mark_of(&self, entry: &crate::paths::Entry) -> Option<usize> {
+        let path = self.absolute(entry)?;
+
+        self.marked
+            .iter()
+            .position(|marked| *marked == path)
+            .map(|at| at + 1)
     }
 
     /// An entry's absolute path, which is what a mark is.

@@ -29,6 +29,25 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     path_box::render(frame, area, view, surface(field, view.state));
 }
 
+/// What a marked row wears.
+///
+/// A tick while one file is marked, and its position in the set once there is
+/// more than one -- because then the order is a fact about what will happen: the
+/// files are added in the order they were marked, and a tick cannot say which
+/// came first. With one marked there is no order to show, so it stays the tick
+/// it has always been.
+///
+/// Unmarking renumbers the rest, which is the rule the mark column has always
+/// followed: it describes the set as it is now, not as it was built.
+fn mark_for(field: &Opening, entry: &crate::paths::Entry) -> Option<&'static str> {
+    let at = field.mark_of(entry)?;
+
+    Some(match field.marked() > 1 {
+        true => crate::model::superscript(at),
+        false => "\u{2713}",
+    })
+}
+
 /// What the box holds. One description, drawn by `render` and measured by
 /// `hit`, so the two cannot disagree about where anything is.
 fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
@@ -69,7 +88,7 @@ fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
             .map(|(at, entry)| path_box::Row {
                 shown: entry.shown(),
                 chosen: field.is_chosen(at),
-                marked: field.is_marked(entry),
+                mark: mark_for(field, entry),
                 dim: field.dims(entry),
             })
             .collect(),

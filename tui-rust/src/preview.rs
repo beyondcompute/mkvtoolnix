@@ -850,6 +850,96 @@ pub fn sample_state() -> State {
 
 #[cfg(test)]
 mod tests {
+
+    /// Marked files say what order they will be added in.
+    ///
+    /// The order is a fact about what will happen -- the files are added in the
+    /// order they were marked -- and a tick cannot say which came first. With
+    /// one marked there is no order to show, so it stays a tick; unmarking one
+    /// renumbers the rest, because the mark describes the set as it is now.
+    #[test]
+    fn marks_in_the_open_box_number_themselves_and_renumber() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        for name in ["A.mkv", "B.mkv", "C.mkv"] {
+            std::fs::write(directory.path().join(name), "x").expect("a file");
+        }
+
+        let state = sample_state();
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(20, 20, 20, 20);
+        app.act(crate::app::Action::Open);
+        app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        for character in format!("{}/", directory.path().display()).chars() {
+            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+
+        let marks = |app: &crate::app::App| -> Vec<(String, char)> {
+            let field = app.mode().opening().expect("the open box").clone();
+            characters(&render_opening(&state, &Layout::default(), 70, 16, &field))
+                .iter()
+                .filter_map(|line| {
+                    let at = line.find(".mkv")?;
+                    let name = line[..at].rsplit(' ').next()?.to_owned();
+                    // The mark column sits three cells before the name.
+                    let mark = line[..at].chars().rev().nth(name.chars().count() + 1)?;
+                    Some((format!("{name}.mkv"), mark))
+                })
+                .filter(|(name, _)| name.len() == 5)
+                .collect()
+        };
+
+        // Space steps past `..`, which is walked into rather than marked.
+        let space = |app: &mut crate::app::App| {
+            app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        };
+        space(&mut app);
+
+        // One marked is a tick: there is no order in a set of one.
+        space(&mut app);
+        assert_eq!(
+            marks(&app),
+            vec![
+                ("A.mkv".to_owned(), '\u{2713}'),
+                ("B.mkv".to_owned(), ' '),
+                ("C.mkv".to_owned(), ' '),
+            ]
+        );
+
+        // A second and third turn the ticks into positions.
+        space(&mut app);
+        space(&mut app);
+        assert_eq!(
+            marks(&app),
+            vec![
+                ("A.mkv".to_owned(), '\u{b9}'),
+                ("B.mkv".to_owned(), '\u{b2}'),
+                ("C.mkv".to_owned(), '\u{b3}'),
+            ]
+        );
+
+        // Back onto `A`, which marking stepped away from, to unmark it.
+        while app
+            .mode()
+            .opening()
+            .and_then(crate::app::Opening::chosen)
+            .is_some_and(|entry| entry.name != "A.mkv")
+        {
+            app.key_in_opening(KeyCode::Up, KeyModifiers::NONE);
+        }
+
+        // Unmarking the first renumbers what is left rather than leaving a gap.
+        space(&mut app);
+        assert_eq!(
+            marks(&app),
+            vec![
+                ("A.mkv".to_owned(), ' '),
+                ("B.mkv".to_owned(), '\u{b9}'),
+                ("C.mkv".to_owned(), '\u{b2}'),
+            ]
+        );
+    }
     use proptest::prelude::*;
 
     use super::*;
