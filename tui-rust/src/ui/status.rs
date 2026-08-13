@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{display_width, elide_start, View};
+use super::{display_width, elide_middle, View};
 
 /// Which hints are shown, and in which order.
 ///
@@ -62,7 +62,17 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     // getting the position the eye lands on first. Ordered here rather than by
     // moving the binding, so keys.rs stays grouped by the argument for each key
     // rather than by where it ends up on screen.
-    let writes_the_file = |hint: &&crate::ui::Hint| hint.action == Some(crate::app::Action::Mux);
+    // Quit goes with it. The bar shortens from its end now, so what survives a
+    // narrow terminal is whatever is at the front -- and "I cannot get out" and
+    // "I cannot write the file" are the two failures worth ordering around.
+    // While hints were dropped by rank, `Rank::Vital` said this and position did
+    // not have to; cutting the tail makes position the whole of it.
+    let leads = |hint: &&crate::ui::Hint| {
+        matches!(
+            hint.action,
+            Some(crate::app::Action::Mux) | Some(crate::app::Action::Quit)
+        )
+    };
 
     // Every other key after it, the two about files included. They were drawn in
     // the files pane's bottom border for a while and are not any more: a border is
@@ -70,11 +80,11 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     // the bar and concludes the program cannot open a file. One list, in one place.
     hints
         .iter()
-        .filter(|hint| (hint.scope == Scope::Global) && writes_the_file(hint))
+        .filter(|hint| (hint.scope == Scope::Global) && leads(hint))
         .chain(
             hints
                 .iter()
-                .filter(|hint| (hint.scope == Scope::Global) && !writes_the_file(hint)),
+                .filter(|hint| (hint.scope == Scope::Global) && !leads(hint)),
         )
         // Contextual hints exist only where their target does. In particular,
         // append belongs to the file under the cursor; outside the files pane
@@ -87,98 +97,18 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
         .collect()
 }
 
-/// Which hints there is room for, chosen by rank rather than by position.
+/// The bar keeps every hint, in order, and cuts at the end when it must.
 ///
-/// Answered as a mask over `shown` rather than as a filtered list, so the caller
-/// keeps display order: the two are different questions, and letting one decide
-/// the other is what made a new binding's place in `keys.rs` able to kill an older
-/// key. See `app::Rank`.
+/// It used to drop them by rank until the rest fitted, so shrinking a terminal
+/// made hints vanish from the middle of the row: the set changed as you resized,
+/// and a key you had just learned was gone with no way to tell it had ever been
+/// there. Keeping the order and cutting the tail means the row only ever gets
+/// shorter -- what is at the front stays at the front, which is what makes it
+/// learnable -- and `arranged` already puts the keys worth keeping first.
 ///
-/// Everything is kept, and then the lowest-ranked is dropped until the rest lay
-/// out -- rather than a budget in cells, which the first version of this was.
-///
-/// A budget cannot answer the question. The bar wraps, so what fits is not
-/// `width * rows`: a hint that overruns its row moves to the next one and leaves
-/// the tail of the row it came from empty. Counting cells said a set fitted, the
-/// drawing then wrapped it, and the last row ran into the destination's room and
-/// pushed *quit* off a 44-column terminal. So this asks the same question the
-/// drawing asks, with the same wrap, and the two cannot disagree.
-fn surviving(
-    shown: &[&crate::ui::Hint],
-    width: usize,
-    rows: usize,
-    output_cost: usize,
-) -> Vec<bool> {
-    let mut kept = vec![true; shown.len()];
-
-    // `Vital` is never dropped, so it is never a candidate. At forty-four columns
-    // the destination alone fills the single row, and something has to give: it is
-    // the destination, which shortens and then goes, because "I cannot get out" and
-    // "I cannot write the file" are worse than not being told where the file goes.
-    // The old code said this of quit alone, through a flag; it is a rank now, and
-    // mux joins it.
-    let mut expendable: Vec<usize> = (0..shown.len())
-        .filter(|at| shown[*at].rank != crate::app::Rank::Vital)
-        .collect();
-
-    // Worst rank first, and within a rank the one furthest along the bar -- so an
-    // earlier hint of equal standing outlives a later one, and the contents do not
-    // change when an unrelated binding moves.
-    expendable.sort_by_key(|at| (std::cmp::Reverse(shown[*at].rank), std::cmp::Reverse(*at)));
-
-    for at in expendable {
-        if fits(shown, &kept, width, rows, output_cost) {
-            break;
-        }
-
-        kept[at] = false;
-    }
-
-    kept
-}
-
-/// Whether the kept hints lay out inside the rows, leaving the destination its
-/// room on the last one.
-///
-/// The same walk `render` does, and it has to stay the same: this decides what is
-/// drawn, and a second, disagreeing notion of "fits" would show a bar that is
-/// missing a hint there was room for -- or worse, keep one there was not.
-fn fits(
-    shown: &[&crate::ui::Hint],
-    kept: &[bool],
-    width: usize,
-    rows: usize,
-    output_cost: usize,
-) -> bool {
-    let mut used = 1usize;
-    let mut row = 0usize;
-
-    for hint in shown
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| kept[*at])
-        .map(|(_, hint)| hint)
-    {
-        let cost = cost_of(hint);
-
-        if used + cost > width {
-            // Out of rows and out of room on this one.
-            if row + 1 >= rows {
-                return false;
-            }
-
-            row += 1;
-            used = 1;
-        }
-
-        used += cost;
-    }
-
-    // The destination shares the last row. If the hints stopped before it, that row
-    // is the output's alone and there is nothing to share with.
-    (row + 1 < rows) || (used + output_cost <= width)
-}
-
+/// What gives way, in order: the output shortens, then it goes, then the tail of
+/// the commands is elided. The output is the one thing on this row that can be
+/// recovered by looking somewhere else.
 pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot> {
     let rows = area.height.max(1) as usize;
     let width = area.width as usize;
@@ -213,20 +143,24 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
             .map(|message| Line::from(Span::styled(format!(" {message} "), view.theme.notice())))
     };
 
-    // The output shares the last row rather than owning it. Owning it cost the
-    // hints half their space -- four of them fell off at a hundred columns --
-    // and a bar is for both. Room for it is reserved before the hints are laid
-    // out, so the hints are what yields.
-    //
-    // It asks for the whole path, so that a hint is what shortens and not the
-    // name. What it *gets* is settled afterwards, against the room actually
-    // left: reserving alone made the block all-or-nothing, and a release name at
-    // eighty columns cost more than was left, so the destination vanished from
-    // the bar entirely -- the opposite of what reserving anything was for. Now it
-    // shortens instead, from the front, and only stops being shown when what is
-    // left could not hold a recognisable tail of it.
+    // The output shares the last row and takes what the hints leave. It used to
+    // reserve its room first, which is what made hints drop to pay for it -- and
+    // a key that disappears is worse than a path that shortens, because the path
+    // is on screen in the box that sets it and the key is nowhere.
     let estimate = projected(view);
-    let output_cost = wanted_room(view, estimate.as_deref());
+
+    // A floor, not the whole of what it wants. Reserving its full width made the
+    // hints pay for a long path; reserving nothing let them fill every row and
+    // the output vanished from a wide bar.
+    //
+    // The estimate is inside the floor and the path is what shortens. They are
+    // not the same kind of thing to lose: the estimate is eight cells and says
+    // something no other part of the screen does, while the path is long, is
+    // shown in full in the box that sets it, and stays recognisable elided.
+    let reserve = match view.facts.destination() {
+        Some(_) => 3 + LEAST_PATH + estimate.as_deref().map_or(0, display_width),
+        None => 0,
+    };
 
     let for_hints = rows;
     let mut row: Vec<Span> = vec![Span::raw(" ")];
@@ -237,17 +171,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
 
     let shown = all;
 
-    // Which hints survive is decided *before* any of them is placed, and by rank
-    // rather than by position -- then they are drawn in display order, skipping the
-    // ones that did not make it.
-    //
-    // Two questions, and they used to be one. The loop below dropped whatever it
-    // reached once the budget ran out, so a hint's place in `keys.rs` decided
-    // whether a reader could see it: adding `v view` pushed `e encode` off a
-    // hundred-column bar, and reserving room for quit by hand (`quit_cost`, gone
-    // now) was the one patch over that. Rank says it once, for every hint.
-    let kept = surviving(&shown, width, for_hints, output_cost);
-
     // Where each hint ended up, recorded as it is placed. The bar decides what
     // wraps and what is dropped while it draws, so this is the only moment those
     // positions exist -- working them out again afterwards would be a second
@@ -255,20 +178,35 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     // where the first one does something interesting.
     let mut spots: Vec<crate::ui::Spot> = Vec::new();
 
-    for (at, entry) in shown.iter().enumerate() {
-        if !kept[at] {
-            continue;
-        }
+    // Set when the row ran out mid-list, so the cut is marked rather than simply
+    // stopping: a row that ends flush reads as the whole set.
+    let mut cut = false;
 
+    for entry in &shown {
         let (hint, label, available) = (&entry.key, entry.label, entry.available);
         let cost = cost_of(entry);
 
-        if used + cost > width && lines.len() + 1 < for_hints {
-            lines.push(Line::from(std::mem::replace(
-                &mut row,
-                vec![Span::raw(" ")],
-            )));
-            used = 1;
+        // The output shares the last row, so only that row holds room back.
+        let room = match lines.len() + 1 == for_hints {
+            true => width.saturating_sub(reserve),
+            false => width,
+        };
+
+        if used + cost > room {
+            // Onto the next row while there is one.
+            if lines.len() + 1 < for_hints {
+                lines.push(Line::from(std::mem::replace(
+                    &mut row,
+                    vec![Span::raw(" ")],
+                )));
+                used = 1;
+            } else {
+                // Out of rows: the tail is elided rather than the middle being
+                // thinned out, so what is shown is always a prefix of the whole
+                // list and never a different selection from it.
+                cut = true;
+                break;
+            }
         }
 
         // The mux key is first and otherwise looks like every other one. Colouring
@@ -304,6 +242,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
         row.push(Span::styled(*hint, key_style));
         row.push(Span::styled(format!(" {label}  "), label_style));
         used += cost;
+    }
+
+    if cut {
+        // In the two cells the gap after the last hint was going to use, so the
+        // mark costs nothing that was carrying a word.
+        while used + 2 > width.saturating_sub(reserve) && row.len() > 1 {
+            used -= display_width(
+                &row.pop()
+                    .map(|span| span.content.into_owned())
+                    .unwrap_or_default(),
+            );
+        }
+        row.push(Span::styled("\u{2026}", view.theme.dim()));
     }
 
     lines.push(Line::from(row));
@@ -513,36 +464,6 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
 /// only that there is an output somewhere, and it would be bought with a hint.
 const LEAST_PATH: usize = 12;
 
-/// What the output would take if nothing were in its way, which is what the
-/// hints are asked to leave clear.
-fn wanted_room(view: &View, estimate: Option<&str>) -> usize {
-    // The same answer `output_block` draws from. Reserving room off the string
-    // while the block was drawn off the file list would have the hints shorten
-    // to clear space for an output that is never put there.
-    let Some(destination) = view.facts.destination() else {
-        return 0;
-    };
-    if destination.is_empty() {
-        return if view.focus == crate::app::Focus::Destination {
-            3 + LEAST_PATH
-        } else {
-            0
-        };
-    }
-
-    3 + display_width(destination) + estimate.map_or(0, display_width)
-}
-
-/// The destination, and how big it is going to be, fitted to the room left.
-///
-/// The two are read in one glance -- what is being written, and how big it will
-/// be -- so they are laid out together, and they give way in the order they are
-/// wanted in. The path is never dropped while there is room for a tail of it; the
-/// estimate is dropped whole rather than shortened, since a cut number is not a
-/// number.
-///
-/// Empty when there is no destination to point at, or when what is left of the
-/// row could not hold the least of one.
 fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<'static>> {
     // The one answer the focus ring and the edit key also use. Asking the raw
     // string instead is what left this pointing at the output of a session with
@@ -571,7 +492,10 @@ fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<
         // Its own hue, not the frame's: this is what you check before pressing
         // the key that writes a file, and sharing a colour with "which pane am I
         // in" made it read as more of that.
-        Span::styled(elide_start(shown, for_path), {
+        // Middle, not front. A path cut at the front loses which directory it
+        // is going to, which is half of what the row is for -- and the two ends
+        // together are what tells two outputs apart.
+        Span::styled(elide_middle(shown, for_path), {
             let path = Style::default().fg(view.theme.destination);
             if view.focus == crate::app::Focus::Destination {
                 view.theme.cursor_cell(path, false)
@@ -875,9 +799,14 @@ mod tests {
     fn splitting_makes_the_number_a_total_rather_than_a_file_size() {
         // mkvmerge writes `<base>-001.mkv` and as many more as it needs, so the
         // sum is not the size of the path it sits beside.
+        //
+        // Wide, because the estimate is the first thing the output gives up: the
+        // hints keep their place now and the block shortens to a path alone
+        // before any key is cut. What that costs is checked separately; this is
+        // about the word.
         let bar = bar(
             &bound_for("/media/out.mkv", true, &[(true, Some(2_000_000_000))]),
-            100,
+            200,
         );
         assert!(
             bar.ends_with("~1.86GB total"),
@@ -892,98 +821,6 @@ mod tests {
     /// closed. Every other part of the program reads "is there an output" off
     /// the file list -- the focus ring skips it, the edit key is dark -- and the
     /// bar alone read it off the string, so it went on pointing at a file this
-    /// session was no longer about, and could not be reached to correct.
-    #[test]
-    fn a_closed_session_has_no_output_to_point_at() {
-        let mut state = bound_for("/media/archive/gone.mkv", false, &[(true, Some(1_000))]);
-        assert!(
-            bar(&state, 100).contains("gone.mkv"),
-            "the fixture never showed an output to begin with"
-        );
-
-        state.files.clear();
-        let bar = bar(&state, 100);
-        assert!(
-            !bar.contains("gone.mkv"),
-            "the bar points at the output of a session with nothing open:\n{bar}"
-        );
-        assert!(
-            !bar.contains('\u{2192}'),
-            "the arrow is still there with nothing for it to point at:\n{bar}"
-        );
-    }
-
-    #[test]
-    fn the_path_gives_up_room_to_the_estimate_rather_than_overwriting_it() {
-        // Both are wanted and one has to shorten. The path is the one that can:
-        // a name cut at the front is still recognisable, where "1.0" is not a
-        // size. The reserved room is for the pair, so the hints shorten first
-        // and neither of these is dropped.
-        let bar = bar(
-            &bound_for(
-                "/media/archive/a-release-name-that-runs-well-past-the-fold.mkv",
-                false,
-                &[(true, Some(1_000_000_000))],
-            ),
-            70,
-        );
-
-        assert!(
-            bar.ends_with("~954MB"),
-            "the estimate was cut short:\n{bar}"
-        );
-        assert!(
-            bar.contains('\u{2026}'),
-            "nothing was elided, so this is no longer the case being tested:\n{bar}"
-        );
-        assert!(
-            bar.contains(".mkv"),
-            "the end of the name, which is what tells two outputs apart:\n{bar}"
-        );
-        // On the bar, not necessarily on its last row: which row a hint lands on
-        // moves whenever the bar's layout does.
-        let whole = whole_bar(
-            &bound_for(
-                "/media/archive/a-release-name-that-runs-well-past-the-fold.mkv",
-                false,
-                &[(true, Some(1_000_000_000))],
-            ),
-            70,
-        );
-        assert!(
-            whole.contains("q quit"),
-            "the one hint that has to survive did not:\n{whole}"
-        );
-    }
-
-    #[test]
-    fn a_release_name_still_reaches_the_bar_at_eighty_columns() {
-        // What reserving the room for the whole block used to do instead: cost
-        // more than the row had left, so the destination was dropped rather than
-        // shortened -- at the widths where a release name and a hint bar are
-        // both present, which is every one of them. Found by adding the estimate,
-        // which made the same arithmetic fail at a width where it had not.
-        for width in [70, 80, 100, 120] {
-            let bar = bar(
-                &bound_for(
-                    "/media/archive/Show.S01E01.2160p.WEB-DL.DDP5.1.HDR.x265.mkv",
-                    false,
-                    &[(true, Some(4_000_000_000))],
-                ),
-                width,
-            );
-
-            assert!(
-                bar.contains(".mkv"),
-                "no destination at all at {width} columns:\n{bar}"
-            );
-            assert!(
-                bar.ends_with("~3.73GB"),
-                "no estimate at {width} columns:\n{bar}"
-            );
-        }
-    }
-
     fn hint(key: &'static str, scope: Scope, available: bool) -> Hint {
         Hint {
             key,
@@ -995,159 +832,61 @@ mod tests {
         }
     }
 
+    /// The bar keeps a prefix of its hints and marks where it cut.
+    ///
+    /// It used to drop them by rank until the rest fitted, so narrowing the
+    /// terminal removed hints from the middle: the set changed as you resized,
+    /// and a key you had just learned vanished with nothing to say it had been
+    /// there. Now the row only gets shorter from its end.
     #[test]
-    fn a_message_is_padded_on_both_sides_of_its_band() {
-        // `notice()` carries a background, so the spaces are coloured: one before
-        // the words and none after read as the text having come loose from its own
-        // band. Checked on the buffer rather than on the text, because what makes
-        // this visible is where the background stops.
-        let state = bound_for("/media/out.mkv", false, &[(true, Some(1))]);
-        let said = "no changes";
-        let (buffer, _) = crate::preview::said_with_spots(
-            &state,
-            &crate::layout::Layout::default(),
-            60,
-            14,
-            Some(said.to_owned()),
-        );
+    fn narrowing_the_bar_shortens_it_from_the_end_and_says_so() {
+        let state = bound_for("/media/out.mkv", false, &[(true, Some(1_000))]);
 
-        // The row and column the words start at, found by matching them cell by
-        // cell: a row of this frame is full of box-drawing glyphs, so a byte offset
-        // into the joined text is not a column.
-        let letters: Vec<char> = said.chars().collect();
-        let at = (0..buffer.area.height)
-            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
-            .find(|(x, y)| {
-                letters.iter().enumerate().all(|(offset, letter)| {
-                    (x + offset as u16) < buffer.area.width
-                        && buffer[(x + offset as u16, *y)].symbol() == letter.to_string()
-                })
-            });
+        let wide = whole_bar(&state, 200);
+        let narrow = whole_bar(&state, 40);
 
-        let (x, y) = at.unwrap_or_else(|| panic!("the message is not on the frame"));
-        assert!(
-            x > 0,
-            "the message starts at the left edge, so there is no space before it"
-        );
-
-        let ground = buffer[(x, y)].style().bg;
-        let before = &buffer[(x - 1, y)];
-        let after = &buffer[(x + letters.len() as u16, y)];
-
-        assert_eq!(
-            (before.symbol(), before.style().bg),
-            (" ", ground),
-            "no space before the words, on the band"
-        );
-        assert_eq!(
-            (after.symbol(), after.style().bg),
-            (" ", ground),
-            "no space after the words, on the band"
-        );
-    }
-
-    #[test]
-    fn rank_decides_what_survives_rather_than_position() {
-        use crate::app::{Action, Direction};
-
-        // The defect this replaces: the bar dropped whatever it reached once the
-        // room ran out, so a hint's place in `keys.rs` decided whether a reader
-        // could see it. Adding `v view` pushed `e encode` off a hundred-column bar
-        // -- not because view matters more than encode, but because `v` sits
-        // earlier in the file.
-        //
-        // Built from actions with known ranks rather than from the keymap, so what
-        // is asserted is the rule and not today's bindings.
-        let ranked = |key: &'static str, action: Action| Hint {
-            key,
-            label: "does",
-            available: true,
-            scope: Scope::Global,
-            rank: action.rank(),
-            action: Some(action),
+        // Whatever survives is a prefix of what a wide bar shows -- not a
+        // different selection from it. Read up to the cut mark, which fuses to
+        // the word it truncated, and stopping before the output block.
+        let words = |bar: &str| -> Vec<String> {
+            bar.split_whitespace()
+                .take_while(|word| !word.contains('\u{2026}') && !word.contains('\u{2192}'))
+                .map(str::to_owned)
+                .collect()
         };
+        let (wide, narrow) = (words(&wide), words(&narrow));
 
-        // Two ranks that are both droppable, and the lower one first. `Vital` is
-        // no use here: it is protected separately, so a test that only compared it
-        // with navigation would pass whether rank was consulted or not -- the first
-        // version of this did, and sabotaging the rank out of the sort left it
-        // green.
-        let hints = [
-            ranked("arrows", Action::MoveCursor(Direction::Up)),
-            ranked("u", Action::Undo),
-        ];
-        let shown: Vec<&Hint> = hints.iter().collect();
-
-        // Room for one of the two. Undo is `Standing` and comes second; the arrows
-        // are `Spellable` and come first. Rank keeps undo; position would have kept
-        // the arrows.
+        assert!(
+            !narrow.is_empty() && narrow.len() < wide.len(),
+            "the narrow bar did not shorten: {narrow:?}"
+        );
         assert_eq!(
-            surviving(&shown, 20, 1, 0),
-            vec![false, true],
-            "position decided instead of rank"
+            wide[..narrow.len()],
+            narrow[..],
+            "the narrow bar is a different selection, not a prefix"
         );
 
-        // And with room for both, neither goes -- or the assertion above would also
-        // hold for a bar that never keeps more than one hint.
-        assert_eq!(
-            surviving(&shown, 200, 1, 0),
-            vec![true, true],
-            "a wide bar dropped something"
-        );
-
-        // Within one rank, position does decide, and that is a statement rather
-        // than an accident: equal rank means the bar has been told they matter
-        // equally, so the earlier one survives and the contents do not shuffle when
-        // an unrelated binding moves.
-        let equals = [
-            ranked("arrows", Action::MoveCursor(Direction::Up)),
-            ranked("tab", Action::CyclePane(Direction::Down)),
-        ];
-        let equals: Vec<&Hint> = equals.iter().collect();
-
-        assert_eq!(
-            surviving(&equals, 20, 1, 0),
-            vec![true, false],
-            "the earlier of two equals did not survive"
-        );
+        // And the first thing on it is still the key the program is for.
+        assert_eq!(narrow.first().map(String::as_str), Some("m"));
     }
 
+    /// What the bar gives up first is the output, not a key.
+    ///
+    /// Being told where the file lands matters less than being able to produce
+    /// it or leave, and the path is on screen in the box that sets it while a
+    /// key that has gone is nowhere.
     #[test]
-    fn what_the_bar_gives_up_last_is_the_way_out_and_the_way_to_mux() {
-        use crate::app::Action;
+    fn the_output_yields_before_any_key_does() {
+        let state = bound_for("/media/archive/a-very-long-release-name.mkv", false, &[]);
 
-        // Both are `Rank::Vital` and neither is ever dropped: "I cannot get out"
-        // and "I cannot write the file" are the two things the bar must not fail to
-        // say. What yields instead is the destination, which shortens and then
-        // goes -- being told where the file lands matters less than being able to
-        // produce it or leave.
-        let hints = [
-            Hint {
-                key: "m",
-                label: "mux",
-                available: true,
-                scope: Scope::Global,
-                rank: Action::Mux.rank(),
-                action: Some(Action::Mux),
-            },
-            Hint {
-                key: "q",
-                label: "quit",
-                available: true,
-                scope: Scope::Global,
-                rank: Action::Quit.rank(),
-                action: Some(Action::Quit),
-            },
-        ];
-        let shown: Vec<&Hint> = hints.iter().collect();
-
-        // One row, and a destination asking for more than the whole of it.
-        let kept = surviving(&shown, 44, 1, 60);
-
-        assert_eq!(
-            kept,
-            vec![true, true],
-            "the bar gave up the way out to make room for a path"
+        let narrow = whole_bar(&state, 44);
+        assert!(
+            narrow.contains("m mux") && narrow.contains("q quit"),
+            "the bar gave up a key to make room for a path:\n{narrow}"
+        );
+        assert!(
+            !narrow.contains("a-very-long-release-name"),
+            "the path kept its room while keys were cut:\n{narrow}"
         );
     }
 

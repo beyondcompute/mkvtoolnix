@@ -381,7 +381,10 @@ impl Action {
             Self::Mux => "mux",
             Self::Encode => "encode",
             Self::Open => "open",
-            Self::Save => "save",
+            // "save cfg", not "save": `m` writes the file this program is for,
+            // and a bare "save" beside it reads as the same act rather than as
+            // storing the configuration that produces it.
+            Self::Save => "save cfg",
             Self::Append => "append",
             Self::CloseFile => "close",
             // "un-append": the word for undoing the thing the key beside it does.
