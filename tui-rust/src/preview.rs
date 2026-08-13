@@ -179,8 +179,10 @@ fn render_file_drag_feedback(
         Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
     let theme = Theme::dark();
 
+    let facts = crate::app::Facts::of(state);
     let view = View {
         state,
+        facts: &facts,
         schema: &[],
         layout,
         theme: &theme,
@@ -440,8 +442,10 @@ pub fn render_running(
         Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
     let theme = Theme::dark();
 
+    let facts = crate::app::Facts::of(state);
     let view = View {
         state,
+        facts: &facts,
         schema: &[],
         layout,
         theme: &theme,
@@ -616,8 +620,10 @@ fn render_view_full(
     let selected = cursor_track
         .map(|track| vec![track.id.clone()])
         .unwrap_or_default();
+    let facts = crate::app::Facts::of(state);
     let view = View {
         state,
+        facts: &facts,
         schema: &[],
         layout,
         theme: &theme,

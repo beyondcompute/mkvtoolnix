@@ -3201,6 +3201,10 @@ impl Row {
 #[derive(Debug)]
 pub struct App {
     pub state: State,
+    /// What that state means. Recomputed wherever `state` is written, which is
+    /// `new` and `adopt` and nowhere else -- so it cannot drift from the state
+    /// it describes. See `Facts`.
+    facts: Facts,
     /// Which pane the keyboard is in. Private, because it is the one field with
     /// a precondition -- a pane with nothing in it cannot hold a cursor -- and
     /// seven places used to write it, each with its own `if` in front. Now
@@ -3359,6 +3363,7 @@ impl App {
         };
 
         Self {
+            facts: Facts::of(&state),
             state,
             focus,
             column: Side::Left,
@@ -3423,6 +3428,12 @@ impl App {
     /// What a track may carry, for whoever builds the file the editor sees.
     pub fn schema(&self) -> &[crate::wire::Property] {
         &self.schema
+    }
+
+    /// What the current state means. Handed to the renderer so that it reads the
+    /// same answers the keys were decided from -- see `Facts`.
+    pub fn facts(&self) -> &Facts {
+        &self.facts
     }
 
     /// The rows a column applies to, for the same reason. Public where
@@ -3622,16 +3633,16 @@ impl App {
     /// details pane to focus.
     fn settle_focus(&mut self) {
         self.focus = match self.focus {
-            Focus::Files if self.state.files.is_empty() => Focus::Tracks,
-            Focus::Tracks if self.rows().is_empty() && !self.state.files.is_empty() => Focus::Files,
+            Focus::Files if !self.facts.open() => Focus::Tracks,
+            Focus::Tracks if self.rows().is_empty() && self.facts.open() => Focus::Files,
             Focus::Properties if self.current_track().is_none() => {
-                if self.rows().is_empty() && !self.state.files.is_empty() {
+                if self.rows().is_empty() && self.facts.open() {
                     Focus::Files
                 } else {
                     Focus::Tracks
                 }
             }
-            Focus::Destination if destination_of(&self.state).is_none() => {
+            Focus::Destination if self.facts.destination().is_none() => {
                 if self.rows().is_empty() {
                     Focus::Files
                 } else {
@@ -3667,30 +3678,86 @@ impl App {
     }
 }
 
-/// The output this session is going to write, if it is going to write one.
+/// What the state means, worked out once when it arrives.
 ///
-/// Free-standing for the reason `rows_of` is: the renderer, the focus ring and
-/// the key that edits it must give the same answer, and three implementations
-/// of "is there an output" is exactly the disagreement this exists to end.
+/// The tier between the core's wire `State` and anything drawn from it. Every
+/// fact here needs the state and nothing else -- no cursor, no focus, no
+/// terminal width -- so each has exactly one answer, and every reader gets that
+/// one instead of working out its own.
 ///
-/// There were three. Two asked the file list and one asked whether
-/// `global.destination` was empty -- and those are not the same question,
-/// because the core derives a destination when files are added and never unsets
-/// it. Close the last file and the string still holds the old path, so the bar
-/// went on pointing at a file the session was no longer about, while the focus
-/// ring skipped it and the edit key stayed dark: shown, wrong, and unreachable
-/// to correct.
+/// It exists because "is there an output" had four answers and two of them were
+/// wrong. A wire type says what was *sent*, not what it means:
+/// `global.destination` is a `String` whose empty value has to stand in for
+/// "there is none", and the core never writes that value back -- it derives a
+/// path when files are added and never unsets it. So each reader invented its
+/// own test for a case the type could not carry, the focus ring and the edit key
+/// asked the file list, the status bar asked the string, and closing the last
+/// file left the bar pointing at an output that was shown, wrong, and
+/// unreachable to correct.
 ///
-/// `Option` rather than the string, so that "nothing to write" is a case every
-/// caller has to answer for rather than a value one of them might not recognise.
-/// The inner string may still be empty -- that is a session with files whose
-/// destination has not been derived yet, which the bar labels rather than hides.
-pub fn destination_of(state: &State) -> Option<&str> {
-    match state.files.is_empty() {
-        true => None,
-        false => Some(&state.global.destination),
+/// Only what the state alone decides. A question that also needs the cursor, the
+/// focus or the width is a question about the screen, and belongs where the
+/// screen is: keeping that line is what makes this a pure function of `State`
+/// and therefore incapable of being stale.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Facts {
+    open: bool,
+    destination: Option<String>,
+    overwrites: bool,
+    copying: bool,
+    projection: crate::model::Projection,
+}
+
+impl Facts {
+    pub fn of(state: &State) -> Self {
+        let open = !state.files.is_empty();
+        Self {
+            open,
+            // Nothing open is nothing to write, whatever the core last derived.
+            destination: open.then(|| state.global.destination.clone()),
+            overwrites: open && state.global.destination_exists,
+            copying: state.tracks.iter().any(|track| track.copy),
+            projection: state.projection(),
+        }
+    }
+
+    /// Whether this session has anything in it. Files rather than tracks: a
+    /// track without a file is a state no core sends.
+    pub fn open(&self) -> bool {
+        self.open
+    }
+
+    /// The output about to be written, when there is one to speak of.
+    ///
+    /// The inner string may still be empty: that is a session with files whose
+    /// destination the core has not derived yet, which the bar labels rather
+    /// than hides. `None` is the different case -- nothing to write at all.
+    pub fn destination(&self) -> Option<&str> {
+        self.destination.as_deref()
+    }
+
+    /// Whether muxing would write over something already there.
+    pub fn overwrites(&self) -> bool {
+        self.overwrites
+    }
+
+    /// Whether any stream is set to be copied, without which a mux writes an
+    /// empty file.
+    pub fn copying(&self) -> bool {
+        self.copying
+    }
+
+    pub fn projection(&self) -> crate::model::Projection {
+        self.projection
+    }
+
+    /// Whether a mux would produce something: streams to copy, and somewhere to
+    /// put them.
+    pub fn can_mux(&self) -> bool {
+        self.copying && self.destination().is_some_and(|path| !path.is_empty())
     }
 }
+
 /// The rows of the track pane, in the order they are drawn.
 ///
 /// Free-standing because the renderer needs the same answer as the cursor, and
@@ -3808,7 +3875,7 @@ impl App {
     /// content merely because other tracks exist elsewhere in the table.
     fn has_content(&self, pane: Pane) -> bool {
         match pane {
-            Pane::Files => !self.state.files.is_empty(),
+            Pane::Files => self.facts.open(),
             Pane::Tracks => !self.rows().is_empty(),
             Pane::Properties => self.current_track().is_some(),
         }
@@ -3816,7 +3883,7 @@ impl App {
 
     fn focus_has_content(&self, focus: Focus) -> bool {
         match focus {
-            Focus::Destination => destination_of(&self.state).is_some(),
+            Focus::Destination => self.facts.destination().is_some(),
             _ => self.has_content(Pane::of(focus)),
         }
     }
@@ -3870,7 +3937,7 @@ impl App {
                         (self.properties.scroll() > 0).then_some(Movement::Scroll(direction, 1))
                     })
                     .or_else(|| {
-                        (!self.state.files.is_empty()).then(|| Movement::To {
+                        self.facts.open().then(|| Movement::To {
                             focus: Focus::Files,
                             index: self.state.files.len() - 1,
                             take_focus: true,
@@ -3905,13 +3972,11 @@ impl App {
             (Focus::Properties, Direction::Up) if self.properties.scroll() > 0 => {
                 Some(Movement::Scroll(direction, 1))
             }
-            (Focus::Properties, Direction::Up) => {
-                (!self.state.files.is_empty()).then(|| Movement::To {
-                    focus: Focus::Files,
-                    index: self.state.files.len() - 1,
-                    take_focus: true,
-                })
-            }
+            (Focus::Properties, Direction::Up) => self.facts.open().then(|| Movement::To {
+                focus: Focus::Files,
+                index: self.state.files.len() - 1,
+                take_focus: true,
+            }),
             (Focus::Properties, Direction::Down) => (self.properties.scroll()
                 < self.properties_limit())
             .then_some(Movement::Scroll(direction, 1))
@@ -3923,7 +3988,7 @@ impl App {
             // Up from the first track crosses into the files, landing on the
             // nearest row -- the last one.
             (Focus::Tracks, Direction::Up) if self.tracks.cursor() == 0 => {
-                (!self.state.files.is_empty()).then(|| Movement::To {
+                self.facts.open().then(|| Movement::To {
                     focus: Focus::Files,
                     index: self.state.files.len() - 1,
                     take_focus: true,
@@ -3993,7 +4058,7 @@ impl App {
                         take_focus: true,
                     })
                     .or_else(|| {
-                        (!self.state.files.is_empty()).then(|| Movement::To {
+                        self.facts.open().then(|| Movement::To {
                             focus: Focus::Files,
                             index: self.state.files.len() - 1,
                             take_focus: true,
@@ -4004,7 +4069,7 @@ impl App {
                     .is_some()
                     .then_some(Movement::PropertiesEdge(Direction::Down))
                     .or_else(|| {
-                        (!self.state.files.is_empty()).then(|| Movement::To {
+                        self.facts.open().then(|| Movement::To {
                             focus: Focus::Files,
                             index: self.state.files.len() - 1,
                             take_focus: true,
@@ -4503,9 +4568,9 @@ impl App {
             // A configuration with no source files has nothing this front-end
             // could usefully hand to another one. Keep the global hint visible
             // but dim until there is a session to save.
-            Action::Save => match self.state.files.is_empty() {
-                true => Effect::Nothing,
-                false => Effect::Local,
+            Action::Save => match self.facts.open() {
+                false => Effect::Nothing,
+                true => Effect::Local,
             },
 
             // Only on a file, and that is the whole of the appending UX.
@@ -4698,10 +4763,7 @@ impl App {
             // have been dim.
             Action::Mux if self.state.muxing => Effect::Ask(Request::Abort),
             Action::Mux => {
-                let anything = self.state.tracks.iter().any(|track| track.copy);
-                let somewhere = destination_of(&self.state).is_some_and(|path| !path.is_empty());
-
-                if !anything || !somewhere {
+                if !self.facts.can_mux() {
                     return Effect::Nothing;
                 }
 
@@ -4709,7 +4771,7 @@ impl App {
                 // overwrites without comment, and the destination is usually
                 // derived from an input file's name -- so the file about to be
                 // replaced is often one you meant to keep.
-                if self.state.global.destination_exists {
+                if self.facts.overwrites() {
                     Effect::Local
                 } else {
                     Effect::Ask(Request::Mux)
@@ -4722,7 +4784,7 @@ impl App {
             // with none there is nothing to derive it from and nothing the path
             // would name. The key offered a prompt that could only set a
             // destination for a mux that cannot run.
-            Action::EditDestination if self.state.files.is_empty() => Effect::Nothing,
+            Action::EditDestination if !self.facts.open() => Effect::Nothing,
             Action::EditDestination => Effect::Local,
 
             // One key, one meaning -- "there is nothing here" -- said in whatever
@@ -4844,10 +4906,10 @@ impl App {
                     if self.saving().is_some_and(Saving::is_destination) {
                         return Effect::Nothing;
                     }
-                    return if self.state.files.is_empty() {
-                        Effect::Nothing
-                    } else {
+                    return if self.facts.open() {
                         Effect::Local
+                    } else {
+                        Effect::Nothing
                     };
                 }
                 if self.focus == Focus::Properties {
@@ -5235,6 +5297,10 @@ impl App {
             .map(|file| file.id.clone());
 
         self.state = state;
+        // Beside the assignment, not somewhere downstream of it: these two are
+        // one write, and the whole value of working the facts out once is lost
+        // if a state can be adopted without them.
+        self.facts = Facts::of(&self.state);
         self.note_scans();
 
         // Back to the *row* the track is on, not to its index in state.tracks.
@@ -6384,7 +6450,7 @@ impl App {
         // that stop existing. So it is asked about, and appending a
         // configuration is not a thing that could be meant.
         if crate::paths::is_configuration(&path) && matches!(field.what, Opens::Beside) {
-            if self.state.files.is_empty() {
+            if !self.facts.open() {
                 return Some(Request::OpenConfig { path });
             }
 
@@ -9341,6 +9407,48 @@ mod tests {
         assert_eq!(agrees(field), "enter open what is typed  esc cancel");
     }
 
+    /// The facts always describe the state they sit beside.
+    ///
+    /// They are worked out once, where the state is written, so this is really a
+    /// check that no other write was added: a second assignment to `state`
+    /// somewhere else is the one way this tier can be wrong, and it would be
+    /// wrong silently and everywhere at once.
+    #[test]
+    fn the_facts_never_drift_from_the_state_they_describe() {
+        let states = [
+            r#"{"files":[],"tracks":[],"global":{}}"#,
+            r#"{"files":[],"tracks":[],"global":{"destination":"/left/over.mkv"}}"#,
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[],"global":{}}"#,
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                "tracks":[{"id":"t0","type":"audio","file":"f0","copy":true}],
+                "global":{"destination":"/out.mkv","destination_exists":true}}"#,
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                "tracks":[{"id":"t0","type":"audio","file":"f0","copy":false}],
+                "global":{"destination":"/out.mkv"}}"#,
+        ];
+
+        // Fresh, and then adopted in every order, because a stale cache shows up
+        // as "right when built, wrong after a change".
+        let mut app = App::new(serde_json::from_str(states[0]).expect("a state"));
+        for text in states.iter().cycle().take(states.len() * 3) {
+            let state: State = serde_json::from_str(text).expect("a state");
+            app.adopt(state.clone());
+            assert_eq!(
+                app.facts(),
+                &Facts::of(&state),
+                "the facts stopped describing the state after adopting {text}"
+            );
+        }
+
+        // And a fresh application agrees with an adopted one on the same state.
+        for text in states {
+            let state: State = serde_json::from_str(text).expect("a state");
+            let fresh = App::new(state.clone());
+            app.adopt(state);
+            assert_eq!(fresh.facts(), app.facts(), "new and adopt disagree: {text}");
+        }
+    }
+
     /// Closing the last file leaves nothing that still refers to an output.
     ///
     /// One answer, asked by everything: the bar, the focus ring, the key that
@@ -9362,7 +9470,7 @@ mod tests {
         app.set_viewport(20, 20, 20, 20);
         app.act(Action::FocusDestination);
         assert_eq!(app.focus(), Focus::Destination);
-        assert!(destination_of(&app.state).is_some());
+        assert!(app.facts().destination().is_some());
 
         // What the core really sends once the last file is closed: the files are
         // gone and the derived path is not.
@@ -9378,7 +9486,7 @@ mod tests {
         app.adopt(closed);
 
         assert!(
-            destination_of(&app.state).is_none(),
+            app.facts().destination().is_none(),
             "a session with nothing open still claims an output"
         );
         assert_ne!(
@@ -9395,7 +9503,7 @@ mod tests {
 
         // And opening something puts it back rather than leaving it off.
         app.adopt(open);
-        assert!(destination_of(&app.state).is_some());
+        assert!(app.facts().destination().is_some());
         assert!(app.is_available(Action::FocusDestination));
     }
 

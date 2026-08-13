@@ -1199,6 +1199,7 @@ fn interactive(
 
         let view = ui::View {
             state: &application.state,
+            facts: application.facts(),
             schema: application.schema(),
             layout: &settings,
             theme: &theme,

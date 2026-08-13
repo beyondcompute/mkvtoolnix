@@ -91,6 +91,11 @@ pub struct Hint {
 /// does not mean changing the signature of every pane.
 pub struct View<'a> {
     pub state: &'a State,
+    /// What that state means, worked out once by the application rather than
+    /// per pane. `state` is still here for the raw material a pane draws -- a
+    /// file's name, a track's codec -- but anything the state *decides* is
+    /// answered here, so two panes cannot decide it differently.
+    pub facts: &'a crate::app::Facts,
     pub schema: &'a [crate::wire::Property],
     pub layout: &'a Layout,
     pub theme: &'a Theme,

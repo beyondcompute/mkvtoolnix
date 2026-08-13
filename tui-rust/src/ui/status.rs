@@ -527,7 +527,7 @@ fn wanted_room(view: &View, estimate: Option<&str>) -> usize {
     // The same answer `output_block` draws from. Reserving room off the string
     // while the block was drawn off the file list would have the hints shorten
     // to clear space for an output that is never put there.
-    let Some(destination) = crate::app::destination_of(view.state) else {
+    let Some(destination) = view.facts.destination() else {
         return 0;
     };
     if destination.is_empty() {
@@ -552,10 +552,10 @@ fn wanted_room(view: &View, estimate: Option<&str>) -> usize {
 /// Empty when there is no destination to point at, or when what is left of the
 /// row could not hold the least of one.
 fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<'static>> {
-    // The one answer the focus ring and the edit key also use. Asking the string
-    // instead is what left this pointing at the output of a session with nothing
-    // open -- see `destination_of`.
-    let Some(destination) = crate::app::destination_of(view.state) else {
+    // The one answer the focus ring and the edit key also use. Asking the raw
+    // string instead is what left this pointing at the output of a session with
+    // nothing open -- see `Facts`.
+    let Some(destination) = view.facts.destination() else {
         return Vec::new();
     };
     let empty_focused = destination.is_empty() && view.focus == crate::app::Focus::Destination;
@@ -615,7 +615,7 @@ fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<
 fn projected(view: &View) -> Option<String> {
     use crate::model::Projection;
 
-    let (mark, bytes) = match view.state.projection() {
+    let (mark, bytes) = match view.facts.projection() {
         Projection::Unknown => return None,
         Projection::Whole { bytes } => ("~", bytes),
         Projection::Floor { bytes, .. } => ("\u{2265}", bytes),
