@@ -9,7 +9,7 @@
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders};
 use ratatui::Frame;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -24,6 +24,7 @@ pub mod confirm;
 pub mod editor;
 pub mod encode;
 pub mod files;
+pub mod log;
 pub mod open;
 mod path_box;
 pub mod save;
@@ -159,8 +160,18 @@ pub struct View<'a> {
     /// on is the application's business, and this renderer already has two
     /// numbering schemes not to confuse.
     pub source_file: Option<&'a str>,
-    /// A transient message for the status bar.
+    /// A transient message for the status bar: gone by the next keystroke, and
+    /// nowhere afterwards. The log's own line is not one of these -- see `log`.
     pub message: Option<String>,
+    /// The message log, oldest first.
+    pub messages: &'a [crate::app::Message],
+    /// Where the log is showing itself. The bar reads this to know whether the
+    /// last of `messages` is currently its own row, rather than being handed a
+    /// copy of that text -- one fact, in one place.
+    pub log: crate::app::Log,
+    /// Unix milliseconds, for ageing the log. Passed in like every other clock
+    /// here, so a frame stays a pure function of its inputs.
+    pub now_ms: u128,
     /// Key hints. Passed in rather than derived here, because availability
     /// depends on application
     /// state and the renderer is not allowed to reach for it.
@@ -267,6 +278,8 @@ pub struct Drawn {
     pub hints: Vec<Spot>,
     /// The scrollbars, which can be dragged.
     pub bars: Vec<Bar>,
+    /// The page visible in the message log.
+    pub log: Option<log::Page>,
 }
 
 /// Draws a frame, and reports what on it can be pressed or dragged.
@@ -286,13 +299,8 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
         drawn.bars.extend(editor::render(frame, area, view));
     }
 
-    if let Some(area) = panes.log {
-        // Deliberately a placeholder until there is something to log: an empty
-        // bordered box is more honest than a pane that pretends to work.
-        frame.render_widget(
-            Paragraph::new("").block(titled_block(view.layout, view.theme, "Messages", false)),
-            area,
-        );
+    if let (Some(area), crate::app::Log::Viewer { position }) = (panes.log, view.log) {
+        drawn.log = Some(log::render(frame, area, view, position));
     }
 
     drawn

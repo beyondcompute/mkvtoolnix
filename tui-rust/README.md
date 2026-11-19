@@ -399,6 +399,17 @@ message it used to carry — "re-read from disk, its tracks are selected again" 
 was accurate, and getting rid of the thing it described was better than wording
 it well.
 
+## Mux diagnostics
+
+Press `l` to open the message log during or after a mux. While the mux runs,
+the progress bar stays visible. When it finishes with warnings, the status
+bar reports the warning count. Press `l` again to close the log.
+
+The log keeps mux warnings and errors for the terminal session, with the newest
+entry at the bottom. Use Page Up, Page Down, or the mouse wheel over the log to
+read older entries. Incoming messages leave a scrolled page in place. Press End
+to return to the newest entry and follow incoming messages again.
+
 ## Editing track options
 
 The Properties pane puts the less common track controls in an **Options**

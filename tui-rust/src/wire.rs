@@ -544,8 +544,7 @@ pub struct Progress {
 #[derive(Debug, Deserialize)]
 pub struct Line {
     pub text: String,
-    /// `info`, `warning` or `error`. Info is dropped: one line per file on a
-    /// fifty-file job would push everything else off a bar two rows tall.
+    /// `info`, `warning` or `error`.
     pub kind: String,
 }
 

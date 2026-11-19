@@ -455,9 +455,9 @@ No id, no reply expected.
 | notification | when |
 |---|---|
 | `merge.progress` | during a mux |
-| `merge.line` | a line of mkvmerge's output |
+| `merge.line` | a line of mkvmerge's output, with `text` and `kind` (`info`, `warning`, or `error`) |
 | `merge.measured` | a scan finished |
-| `merge.finished` | a mux finished, with its status |
+| `merge.finished` | a mux finished, with `status` and either `exitCode`, `warnings`, and `errors`, or an `error` string if running the mux threw an exception |
 | `jobs.progress` | |
 | `jobs.line` | |
 

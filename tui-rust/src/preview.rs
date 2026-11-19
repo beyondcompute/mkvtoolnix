@@ -181,6 +181,9 @@ fn render_file_drag_feedback(
 
     let facts = crate::app::Facts::of(state);
     let view = View {
+        messages: &[],
+        log: crate::app::Log::Hidden,
+        now_ms: 0,
         state,
         facts: &facts,
         schema: &[],
@@ -468,6 +471,9 @@ pub fn render_running(
 
     let facts = crate::app::Facts::of(state);
     let view = View {
+        messages: &[],
+        log: crate::app::Log::Hidden,
+        now_ms: 0,
         state,
         facts: &facts,
         schema: &[],
@@ -646,6 +652,9 @@ fn render_view_full(
         .unwrap_or_default();
     let facts = crate::app::Facts::of(state);
     let view = View {
+        messages: &[],
+        log: crate::app::Log::Hidden,
+        now_ms: 0,
         state,
         facts: &facts,
         schema: &[],
@@ -682,6 +691,7 @@ fn render_view_full(
         // layout golden is for.
         hints: crate::keys::hints(&crate::keys::default_keymap())
             .into_iter()
+            .filter(|(_, actions)| actions != &[crate::app::Action::CycleLog])
             .map(|(hint, actions)| ui::Hint {
                 // Settled, not arriving: a golden frame that caught a band
                 // mid-fade would differ by when it was taken.

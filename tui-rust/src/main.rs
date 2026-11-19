@@ -57,6 +57,12 @@ struct Options {
     #[arg(long, value_enum)]
     theme: Option<theme::Mode>,
 
+    /// Seed the message log with fictional entries: three in history and a
+    /// fourth posted, so the pane has something to show while its design is
+    /// being looked at. Changes nothing else.
+    #[arg(long)]
+    demo_log: bool,
+
     /// Print which theme was chosen and what decided it, then exit.
     #[arg(long)]
     theme_probe: bool,
@@ -322,6 +328,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         !options.no_measure,
         treatment,
         scratch,
+        options.demo_log,
     );
     outcome.map(|()| None)
 }
@@ -1009,6 +1016,9 @@ fn interactive(
     // Where a file handed to $EDITOR is written. The run's own directory, so it
     // goes when the run does.
     scratch: &Path,
+    // Fictional messages, for looking at the log pane's design against a real
+    // file. Off by default and touches nothing else.
+    demo_log: bool,
 ) -> Result<(), String> {
     use crossterm::event::{self, Event};
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
@@ -1070,6 +1080,39 @@ fn interactive(
     application.tags = tags;
 
     application.learn_encoders(encoders);
+
+    if demo_log {
+        // Three behind and one posted, so the pane opens on a line and the
+        // history has something in it when `l` opens the viewer. The ages are
+        // spread across the boundaries the pane groups on.
+        let hour = 60 * 60 * 1_000u128;
+        let now = app::Message::now();
+        for (ago, severity, text) in [
+            (
+                29 * hour,
+                app::Severity::Refused,
+                "cannot append to Show.S01E01.part2.mkv: it is already appended to another file",
+            ),
+            (
+                2 * hour,
+                app::Severity::Failed,
+                "mux failed: no space left on device",
+            ),
+            (
+                90 * 60 * 1_000,
+                app::Severity::Refused,
+                "give the output a file name",
+            ),
+        ] {
+            application.post(severity, text, now.saturating_sub(ago));
+        }
+
+        application.post(
+            app::Severity::Refused,
+            "could not read tags: not a Matroska file",
+            now,
+        );
+    }
 
     // Asked once, here rather than per keystroke: it is a fact about the build, and
     // the open box would otherwise spend a round trip to dim a file name.
@@ -1139,6 +1182,17 @@ fn interactive(
         // are sized to the tracks on screen, and the tracks on screen change
         // when a file is added. One binding, so the renderer and the hit-testing
         // below cannot disagree about how wide anything is.
+        // The log takes rows only while it is showing, so a session that says
+        // nothing looks exactly as it did before there was a log.
+        let base = crate::layout::Layout {
+            // The posted line is the bar's own row, which costs no pane and no
+            // border. Only the history takes rows.
+            log_height: match application.log() {
+                app::Log::Hidden | app::Log::Line => 0,
+                app::Log::Viewer { .. } => 12,
+            },
+            ..base.clone()
+        };
         let settings = base.fitted(&application.state);
 
         // The gesture is over the moment the button is: a keyboard reorder after
@@ -1230,6 +1284,8 @@ fn interactive(
         });
 
         let view = ui::View {
+            messages: application.messages(),
+            now_ms: app::Message::now(),
             state: &application.state,
             facts: application.facts(),
             schema: application.schema(),
@@ -1254,6 +1310,7 @@ fn interactive(
             selected: application.selected(),
             source_file: application.source_file(),
             message: application.message.clone(),
+            log: application.log(),
             hints,
         };
 
@@ -1432,6 +1489,22 @@ fn interactive(
                     continue;
                 }
 
+                if let Some(page) = drawn.log.filter(|_| key.modifiers.is_empty()) {
+                    use app::Direction;
+                    use crossterm::event::KeyCode;
+
+                    let scroll = match key.code {
+                        KeyCode::PageUp => Some((Direction::Up, page.older_rows)),
+                        KeyCode::PageDown => Some((Direction::Down, page.rows)),
+                        KeyCode::End => Some((Direction::Down, usize::MAX)),
+                        _ => None,
+                    };
+                    if let Some((direction, rows)) = scroll {
+                        application.scroll_log(direction, page.through, rows);
+                        continue;
+                    }
+                }
+
                 keys::action_for(&keymap, key).into_iter().collect()
             }
 
@@ -1537,6 +1610,24 @@ fn interactive(
                     }
 
                     continue;
+                }
+
+                if let Some(page) = drawn
+                    .log
+                    .filter(|page| page.area.contains((mouse.column, mouse.row).into()))
+                {
+                    use app::Direction;
+                    use crossterm::event::MouseEventKind;
+
+                    let scroll = match mouse.kind {
+                        MouseEventKind::ScrollUp => Some((Direction::Up, page.older_rows.min(3))),
+                        MouseEventKind::ScrollDown => Some((Direction::Down, page.rows.min(3))),
+                        _ => None,
+                    };
+                    if let Some((direction, rows)) = scroll {
+                        application.scroll_log(direction, page.through, rows);
+                        continue;
+                    }
                 }
 
                 // A hint is a button. Pressed before the panes are consulted,
@@ -1680,6 +1771,12 @@ fn interactive(
                     },
                 );
                 actions
+            }
+
+            Event::Resize(..) => {
+                // Wrapped rows are measured at the old width.
+                application.scroll_log(app::Direction::Down, 0, usize::MAX);
+                Vec::new()
             }
 
             _ => Vec::new(),

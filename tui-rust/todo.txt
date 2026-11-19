@@ -10,6 +10,11 @@ A `[-]` is kept rather than deleted, and says why it was refused. Deleting one
 loses the argument, and an entry that has been proposed and declined twice will
 be proposed a third time by whoever has not seen the reasoning.
 
+[x] Use “m stop” during muxing.
+
+[x] Read mux warnings and errors while a mux runs and after it finishes.
+    `l` opens the session log. Page Up, Page Down, and the wheel scroll.
+    The log retains the entire warning burst, including the 3069-warning case.
 
 STATES THAT SHOULD NOT BE REPRESENTABLE
 ---------------------------------------
@@ -328,7 +333,10 @@ ASKED FOR, NOT BUILT YET
     reloading is not free to take: R4 says a control key varies its own letter's
     verb, and there is no `r` verb for it to vary -- reload is plain `r`. And
     h/j/k/l were promised free while `shift+K/J` was spending two of them; reorder
-    has moved to `<`/`>` and now they really are.
+    has moved to `<`/`>` and freed all four. `l` has since gone to the message
+    log -- deliberately, and with this promise amended rather than quietly
+    broken. h/j/k are the three a motion scheme cannot do without and are still
+    free; `lowercase_j_and_k_do_nothing` holds them.
 
 [ ] `i` reads better if the files pane is titled "Input" -- mkvtoolnix's own
     word for it. It currently says "Files", so the mnemonic does not match the

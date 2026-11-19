@@ -768,6 +768,7 @@ fn apply_notifications(
     application: &mut app::App,
 ) -> bool {
     let mut refresh = false;
+    let now = app::Message::now();
 
     for note in notes {
         match note.method.as_str() {
@@ -785,10 +786,15 @@ fn apply_notifications(
                 application.mux_pace = None;
                 refresh = true;
                 application.progress = None;
-                application.message = Some(match finished.status {
+                let summary = match finished.status {
                     wire::Outcome::Ok => "muxing finished".to_owned(),
                     wire::Outcome::Warnings => {
-                        format!("muxing finished with {} warnings", finished.warnings)
+                        let unit = if finished.warnings == 1 {
+                            "warning"
+                        } else {
+                            "warnings"
+                        };
+                        format!("muxing finished with {} {unit}", finished.warnings)
                     }
                     // Named, because a stopped mux can leave a short file at
                     // the destination with an ordinary name -- mkvmerge
@@ -807,9 +813,13 @@ fn apply_notifications(
                         finished
                             .error
                             .as_deref()
-                            .unwrap_or("mkvmerge reported an error")
+                            .unwrap_or("mkvmerge reported an error"),
                     ),
-                });
+                };
+                if finished.status == wire::Outcome::Failed && finished.error.is_some() {
+                    application.post(app::Severity::Failed, summary.clone(), now);
+                }
+                application.message = Some(summary);
             }
 
             // Drawn from, not remembered: the state says whether a mux is
@@ -830,15 +840,17 @@ fn apply_notifications(
                 refresh = true;
             }
 
-            // The output, kept only when it is worth reading. An info line per
-            // file on a fifty-file job would push everything else off a bar two
-            // rows tall.
             wire::Line::NAME => {
-                if let Some(line) =
-                    wire::payload::<wire::Line>(note).filter(|line| line.kind != "info")
-                {
-                    application.message = Some(line.text);
-                }
+                let Some(line) = wire::payload::<wire::Line>(note) else {
+                    continue;
+                };
+
+                let severity = match line.kind.as_str() {
+                    "warning" => app::Severity::Warning,
+                    "error" => app::Severity::Failed,
+                    _ => continue,
+                };
+                application.post(severity, line.text, now);
             }
 
             _ => {}
@@ -944,7 +956,7 @@ fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<
 #[cfg(test)]
 mod tests {
     use super::{apply_notifications, available_encoded_path, describe_with_tail, refused};
-    use crate::app::App;
+    use crate::app::{self, App};
     use crate::core::client::{CallError, Notification};
     use crate::model::State;
     use crate::wire;
@@ -1006,24 +1018,41 @@ mod tests {
     }
 
     #[test]
-    fn notifications_ignore_info_but_keep_useful_output() {
+    fn mux_diagnostics_survive_a_large_warning_burst_and_completion() {
         let mut application = App::new(State::default());
-        let refresh = apply_notifications(
-            &[
-                note(
-                    wire::Line::NAME,
-                    serde_json::json!({"kind":"info", "text":"opening a.mkv"}),
-                ),
-                note(
-                    wire::Line::NAME,
-                    serde_json::json!({"kind":"warning", "text":"a useful warning"}),
-                ),
-            ],
-            &mut application,
-        );
+        let mut notes = vec![note(
+            wire::Line::NAME,
+            serde_json::json!({"kind":"info", "text":"opening a.mkv"}),
+        )];
+        notes.extend((1..=3069).map(|number| {
+            note(
+                wire::Line::NAME,
+                serde_json::json!({"kind":"warning", "text":format!("warning {number}")}),
+            )
+        }));
 
-        assert!(!refresh, "output alone does not change core state");
-        assert_eq!(application.message.as_deref(), Some("a useful warning"));
+        assert!(!apply_notifications(&notes, &mut application));
+        assert_eq!(application.log(), app::Log::Line);
+        assert_eq!(application.messages().len(), 3069);
+        assert_eq!(application.messages()[0].text, "warning 1");
+
+        assert!(application.act(app::Action::CycleLog).is_none());
+        assert_eq!(application.log(), app::Log::Viewer { position: None });
+        assert!(apply_notifications(
+            &[note(
+                wire::Finished::NAME,
+                serde_json::json!({"status":"warnings", "warnings":3069}),
+            )],
+            &mut application,
+        ));
+        assert_eq!(application.log(), app::Log::Viewer { position: None });
+        assert_eq!(
+            application.message.as_deref(),
+            Some("muxing finished with 3069 warnings"),
+        );
+        let last = application.messages().last().unwrap();
+        assert_eq!(last.text, "warning 3069");
+        assert_eq!(last.severity, app::Severity::Warning);
     }
 
     #[test]

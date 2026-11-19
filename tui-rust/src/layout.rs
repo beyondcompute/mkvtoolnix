@@ -892,9 +892,21 @@ impl Layout {
 
         let mut remaining = body;
 
-        // Files, then the log, then whatever is left goes to tracks and editor.
-        let files = self.take_from_top(&mut remaining, self.files_height, MINIMUM_TRACKS_HEIGHT);
-        let log = self.take_from_bottom(&mut remaining, self.log_height, MINIMUM_TRACKS_HEIGHT);
+        // Give the open log room for at least one line inside its borders.
+        const MINIMUM_LOG_HEIGHT: u16 = 3;
+        let keep =
+            MINIMUM_TRACKS_HEIGHT + self.with_gutter(self.log_height.min(MINIMUM_LOG_HEIGHT));
+        let files = self.take_from_top(&mut remaining, self.files_height, keep);
+        let log_height = self.log_height.min(
+            remaining
+                .height
+                .saturating_sub(MINIMUM_TRACKS_HEIGHT + self.gutter),
+        );
+        let log = if log_height >= MINIMUM_LOG_HEIGHT {
+            self.take_from_bottom(&mut remaining, log_height, MINIMUM_TRACKS_HEIGHT)
+        } else {
+            None
+        };
 
         let (tracks, editor) = match self.editor_position {
             EditorPosition::Hidden => (remaining, None),

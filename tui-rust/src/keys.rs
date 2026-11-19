@@ -30,7 +30,9 @@
 //!
 //! **R2. A key is the first letter of the word the screen uses, or the departure is
 //! written down.** Non-letter keys -- space, enter, the arrows, tab, `<`, `>` -- are
-//! gestures and need no mnemonic. *Enforced:* `a_hinted_letter_is_the_first_letter_of_what_the_bar_calls_it`,
+//! gestures and need no mnemonic. The letter must begin some word of the label, not
+//! necessarily the first: `l` for `show log` / `hide log` names the noun, and the
+//! other word is which way the key is about to go. *Enforced:* `a_hinted_letter_is_the_first_letter_of_what_the_bar_calls_it`,
 //! against a `DEPARTURES` list that must carry a reason. Three departures exist.
 //! *Forbids* `i` for a pane labelled Files, and a second-choice letter taken because
 //! the first was gone.
@@ -391,6 +393,8 @@ pub fn default_keymap() -> Vec<Binding> {
             Some("ctrl+u"),
         ),
         plain(KeyCode::Char('q'), Action::Quit, Some("q")),
+        // `l` opens the log and closes it again.
+        plain(KeyCode::Char('l'), Action::CycleLog, Some("l")),
         // Esc is deliberately NOT bound to quit.
         //
         // With "Option as Meta" enabled -- common on macOS -- alt+up is sent as
@@ -663,11 +667,20 @@ mod tests {
                 continue;
             }
 
+            // Any word of the label, not only the first. A two-word label whose
+            // first word is the direction -- `show log`, `hide log` -- still
+            // names the key after something on screen, which is the whole of
+            // what R2 asks. It stays a real constraint: `i` for a pane called
+            // Files matches no word of it either.
             let label = binding.action.label();
-            assert_eq!(
-                character.to_ascii_lowercase(),
-                label.chars().next().expect("a label is not empty").to_ascii_lowercase(),
-                "`{character}` is labelled {label:?}, which does not start with it, and is not in DEPARTURES"
+            assert!(
+                label
+                    .split(|divider: char| !divider.is_alphanumeric())
+                    .any(|word| word
+                        .chars()
+                        .next()
+                        .is_some_and(|first| first.eq_ignore_ascii_case(&character))),
+                "`{character}` is labelled {label:?}, no word of which starts with it, and it is not in DEPARTURES"
             );
         }
     }
@@ -809,13 +822,14 @@ mod tests {
 
     #[test]
     fn lowercase_j_and_k_do_nothing() {
-        // Reorder moved to `<`/`>`, which frees all four of `h j k l` -- the letters
-        // motions would want, and which `todo.txt` had promised to keep free while
-        // `shift+K/J` was spending two of them. Nothing is bound to any of them, and
-        // this is the promise being kept rather than merely restated.
+        // Reorder moved to `<`/`>`, which freed `h j k l` -- the letters motions
+        // would want, and which `todo.txt` had promised to keep free while
+        // `shift+K/J` was spending two of them. `l` has since gone to the log, on
+        // purpose and with the promise amended to match. The other three are the
+        // ones a motion scheme cannot do without, and they are still free.
         let keymap = default_keymap();
 
-        for character in ['h', 'j', 'k', 'l', 'J', 'K'] {
+        for character in ['h', 'j', 'k', 'J', 'K'] {
             assert_eq!(
                 action_for(
                     &keymap,

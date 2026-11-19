@@ -201,6 +201,8 @@ pub enum Action {
     /// it. The other thing the table is worst at, and the one a text editor is
     /// unarguably better at: twenty names, changed in one pass.
     EditColumn,
+    /// Puts the message log away, or brings the history back.
+    CycleLog,
     /// Hand this attachment to whatever the desktop opens it with.
     ///
     /// A view rather than an edit, and the only key here that reaches outside the
@@ -332,7 +334,10 @@ impl Action {
             // Saving is the one key here whose subject can be absent. Muxing
             // looks like it too and is not: it is what the program is for, so it
             // greys rather than leaving -- see `Rank::Vital`.
-            Self::Save => Scope::Session,
+            //
+            // The log is the same shape: with nothing said there is nothing to
+            // read, and a key for an empty list is a key that teaches nothing.
+            Self::Save | Self::CycleLog => Scope::Session,
         }
     }
 
@@ -368,6 +373,7 @@ impl Action {
             | Self::Encode
             | Self::EditRow
             | Self::EditColumn
+            | Self::CycleLog
             | Self::View => Rank::Working,
 
             // Every terminal program moves with the arrows and changes pane with
@@ -440,6 +446,9 @@ impl Action {
             // object is settled per row by `App::names`; this is the default.
             Self::EditRow => "edit track",
             Self::EditColumn => "edit column",
+            // Overridden per state by `App::names`, which knows whether the key
+            // is about to open the history or put it away.
+            Self::CycleLog => "show log",
             Self::View => "view",
             Self::Quit => "quit",
         }
@@ -486,6 +495,7 @@ impl Action {
             | Self::EditDestination
             | Self::EditRow
             | Self::EditColumn
+            | Self::CycleLog
             | Self::View
             | Self::Mux
             | Self::Encode
@@ -513,6 +523,8 @@ impl Action {
         match self {
             Self::ToggleAppended => Some(Self::Append),
             Self::EditColumn => Some(Self::EditRow),
+
+            Self::CycleLog => None,
 
             // `ClearCell` is the written exception and the only one. `ctrl+u` is
             // readline's kill-to-start, which every shell has and nobody expects to
@@ -561,6 +573,7 @@ impl Action {
         };
 
         match self {
+            Self::CycleLog => None,
             Self::MoveCursor(d) => Some(Self::MoveCursor(flip(d))),
             Self::Reorder(d) => Some(Self::Reorder(flip(d))),
             Self::CyclePane(d) => Some(Self::CyclePane(flip(d))),
@@ -3334,6 +3347,10 @@ impl Row {
 #[derive(Debug)]
 pub struct App {
     pub state: State,
+    /// Everything worth saying, oldest first. The bar shows the newest and then
+    /// loses it; this is where the rest are.
+    messages: Vec<Message>,
+    log: Log,
     /// What that state means. Recomputed wherever `state` is written, which is
     /// `new` and `adopt` and nowhere else -- so it cannot drift from the state
     /// it describes. See `Facts`.
@@ -3496,6 +3513,8 @@ impl App {
         };
 
         Self {
+            messages: Vec::new(),
+            log: Log::default(),
             facts: Facts::of(&state),
             state,
             focus,
@@ -3567,6 +3586,47 @@ impl App {
     /// same answers the keys were decided from -- see `Facts`.
     pub fn facts(&self) -> &Facts {
         &self.facts
+    }
+
+    pub fn messages(&self) -> &[Message] {
+        &self.messages
+    }
+
+    pub fn log(&self) -> Log {
+        self.log
+    }
+
+    /// Records a diagnostic for the lifetime of the session.
+    pub fn post(&mut self, severity: Severity, text: impl Into<String>, at: u128) {
+        self.messages.push(Message {
+            text: text.into(),
+            severity,
+            at,
+        });
+
+        if !matches!(self.log, Log::Viewer { .. }) {
+            self.log = Log::Line;
+        }
+    }
+
+    fn cycle_log(&mut self) {
+        self.log = match self.log {
+            Log::Viewer { .. } => Log::Hidden,
+            Log::Hidden | Log::Line if !self.messages.is_empty() => Log::Viewer { position: None },
+            _ => Log::Hidden,
+        };
+    }
+
+    /// Scrolls relative to the last rendered page, even if more lines have arrived.
+    pub fn scroll_log(&mut self, direction: Direction, through: usize, rows: usize) {
+        if let Log::Viewer { position } = &mut self.log {
+            let offset = position.map_or(0, |position| position.offset);
+            let offset = match direction {
+                Direction::Up => offset.saturating_add(rows),
+                Direction::Down => offset.saturating_sub(rows),
+            };
+            *position = (offset != 0).then_some(LogPosition { through, offset });
+        }
     }
 
     /// The rows a column applies to, for the same reason. Public where
@@ -3832,6 +3892,48 @@ impl App {
     /// Which track a row of the pane is, if it is one.
     pub fn track_at_row(&self, row: usize) -> Option<&crate::model::Track> {
         self.track_at(row)
+    }
+}
+
+/// How much of the message log is on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Log {
+    #[default]
+    Hidden,
+    Line,
+    /// Without a position, the pane follows the newest message.
+    Viewer {
+        position: Option<LogPosition>,
+    },
+}
+
+/// A page held in place while newer diagnostics arrive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogPosition {
+    pub through: usize,
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Refused,
+    Warning,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub text: String,
+    pub severity: Severity,
+    /// Unix milliseconds.
+    pub at: u128,
+}
+
+impl Message {
+    pub fn now() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis())
     }
 }
 
@@ -4507,6 +4609,7 @@ impl App {
             | Action::EditDestination
             | Action::EditRow
             | Action::EditColumn
+            | Action::CycleLog
             | Action::View
             | Action::Mux
             | Action::Encode
@@ -4570,6 +4673,11 @@ impl App {
                     false => "append",
                 }
             }
+
+            Action::CycleLog => match self.log {
+                Log::Viewer { .. } => "hide log",
+                Log::Hidden | Log::Line => "show log",
+            },
 
             // What `x` hands to the editor depends on the row it is on. Tags will
             // join these when they are editable.
@@ -4941,6 +5049,11 @@ impl App {
             // with none there is nothing to derive it from and nothing the path
             // would name. The key offered a prompt that could only set a
             // destination for a mux that cannot run.
+            // Nothing said, nothing to read. The hint leaves with it, so the
+            // key never sits there offering an empty list.
+            Action::CycleLog if self.messages.is_empty() => Effect::Nothing,
+            Action::CycleLog => Effect::Local,
+
             Action::EditDestination if !self.facts.open() => Effect::Nothing,
             Action::EditDestination => Effect::Local,
 
@@ -5276,6 +5389,8 @@ impl App {
                     Action::Focus(Pane::Files) => self.look_at(Focus::Files),
                     Action::Focus(Pane::Tracks) => self.look_at(Focus::Tracks),
                     Action::Focus(Pane::Properties) => self.look_at(Focus::Properties),
+                    Action::CycleLog => self.cycle_log(),
+
                     Action::FocusDestination => self.look_at(Focus::Destination),
 
                     // Free text reaches here; flags and choices resolve to Ask

@@ -70,7 +70,7 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     let leads = |hint: &&crate::ui::Hint| {
         matches!(
             hint.action,
-            Some(crate::app::Action::Mux) | Some(crate::app::Action::Quit)
+            Some(crate::app::Action::Mux | crate::app::Action::Quit | crate::app::Action::CycleLog)
         )
     };
 
@@ -102,18 +102,18 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
         .collect()
 }
 
-/// The bar keeps every hint, in order, and cuts at the end when it must.
-///
-/// It used to drop them by rank until the rest fitted, so shrinking a terminal
-/// made hints vanish from the middle of the row: the set changed as you resized,
-/// and a key you had just learned was gone with no way to tell it had ever been
-/// there. Keeping the order and cutting the tail means the row only ever gets
-/// shorter -- what is at the front stays at the front, which is what makes it
-/// learnable -- and `arranged` already puts the keys worth keeping first.
-///
-/// What gives way, in order: the output shortens, then it goes, then the tail of
-/// the commands is elided. The output is the one thing on this row that can be
-/// recovered by looking somewhere else.
+/// Shows the latest diagnostic while the log is closed.
+fn posted(view: &View, message: &crate::app::Message, width: u16) -> Line<'static> {
+    let severity = match message.severity {
+        crate::app::Severity::Failed => view.theme.alert_notice(),
+        crate::app::Severity::Refused | crate::app::Severity::Warning => view.theme.notice(),
+    };
+
+    let first = message.text.lines().next().unwrap_or_default();
+    let text = super::fit(first, (width as usize).saturating_sub(2));
+    Line::from(Span::styled(format!(" {text} "), severity))
+}
+
 pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot> {
     let rows = area.height.max(1) as usize;
     let width = area.width as usize;
@@ -131,7 +131,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     // drawn here, on the row where things that have already happened are
     // reported, which is the wrong tense for asking one.
     let message = if view.state.muxing {
-        Some(progress_row(view, area.width))
+        Some(progress_row(view, area.width, rows == 1))
     } else if view.encoding.running() {
         Some(encoding_row(
             view,
@@ -139,13 +139,17 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
             view.encoding.percent(),
             view.elapsed_ms,
         ))
+    } else if let Some(message) = &view.message {
+        Some(Line::from(Span::styled(
+            format!(" {message} "),
+            view.theme.notice(),
+        )))
+    } else if view.log == crate::app::Log::Line {
+        view.messages
+            .last()
+            .map(|message| posted(view, message, area.width))
     } else {
-        // A space each side, because `notice()` carries a background: one space of
-        // colour before the words and none after made the band look shunted left,
-        // as though the text had come loose from it.
-        view.message
-            .as_ref()
-            .map(|message| Line::from(Span::styled(format!(" {message} "), view.theme.notice())))
+        None
     };
 
     // The output shares the last row and takes what the hints leave. It used to
@@ -365,7 +369,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
 /// Filled with spaces on the accent rather than drawn with block characters:
 /// the blocks tile badly between cells in plenty of fonts, which is the same
 /// reason the scrollbar's thumb is a box-drawing character rather than a block.
-fn progress_row(view: &View, width: u16) -> Line<'static> {
+fn progress_row(view: &View, width: u16, single_row: bool) -> Line<'static> {
     let percent = view.progress.unwrap_or(0).min(100);
     let label = format!(" muxing {percent:>3}%  ");
 
@@ -375,8 +379,17 @@ fn progress_row(view: &View, width: u16) -> Line<'static> {
     // The bar gives up the room rather than the estimate being squeezed in
     // after it: a bar is a shape and reads at any width, where a time that has
     // been elided is a time you cannot use.
+    let stop = "  m stop";
+    let log = if single_row
+        && !view.messages.is_empty()
+        && !matches!(view.log, crate::app::Log::Viewer { .. })
+    {
+        "  l show log"
+    } else {
+        ""
+    };
     let room =
-        (width as usize).saturating_sub(label.chars().count() + 14 + estimate.chars().count());
+        (width as usize).saturating_sub(label.len() + 5 + stop.len() + log.len() + estimate.len());
     let filled = room * percent as usize / 100;
 
     Line::from(vec![
@@ -387,7 +400,8 @@ fn progress_row(view: &View, width: u16) -> Line<'static> {
             view.theme.editable_background(),
         ),
         Span::styled(estimate, Style::default().fg(view.theme.accent)),
-        Span::styled("  m stops", view.theme.dim()),
+        Span::styled(stop, view.theme.dim()),
+        Span::styled(log, view.theme.dim()),
     ])
 }
 
