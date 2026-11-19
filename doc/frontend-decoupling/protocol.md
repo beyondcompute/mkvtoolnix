@@ -277,6 +277,14 @@ visible row remains selected because the edited metadata is included. Those
 halves are one core operation, so no intermediate duplicate state is observable
 and one undo restores both.
 
+A tag with several track UIDs appears in each applicable track's row. A track UID
+of zero applies to all tracks in the source segment.
+[Matroska specification](https://www.rfc-editor.org/rfc/rfc9559.html#section-5.1.8.1.1.3)
+
+During muxing, each selected track gets its own copy of a shared tag with the
+output track's UID. When tracks are appended, selected tags from each contributing
+source track use the UID of the joined output track.
+
 ### Properties
 
 | method | answers |

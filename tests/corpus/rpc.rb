@@ -2275,6 +2275,91 @@ scenario "an attachment is written out under a name of our own making" do |c, tm
   expect(wrong["message"].include?("not an attachment"), "unexpected error: #{wrong['message']}")
 end
 
+def tag_test_audio(tmp_dir)
+  wav = File.join(tmp_dir, "Silence.wav")
+  File.binwrite(wav, [ "RIFF", 36 + 4_800, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 4_800 ]
+                      .pack("a4Va8VvvVVvva4V") + ("\0" * 4_800))
+  wav
+end
+
+def mux_and_extract_tags(client, output)
+  client.result("merge.set", "key" => "destination", "value" => output)
+  client.result("merge.run")
+  outcome = client.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "ok", "mux failed: #{outcome.inspect}")
+
+  xml, status = Open3.capture2(File.join(ROOT_DIR, "src", "mkvextract"), output, "tags")
+  expect(status.success?, "could not extract tags from #{output}")
+  xml
+end
+
+def targets_for_tag_value(xml, value)
+  xml.scan(%r{<Tag>(.*?)</Tag>}m).flatten
+    .select { |tag| tag.include?("<String>#{value}</String>") }
+    .flat_map { |tag| tag.scan(%r{<TrackUID>(\d+)</TrackUID>}).flatten.map(&:to_i) }
+end
+
+scenario "tags targeting several tracks survive when only a later target's tags are selected" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir)
+  source = File.join(tmp_dir, "source.mka")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", source, wav, wav), "could not create two tracks")
+  uids = JSON.parse(Open3.capture2(MKVMERGE, "-J", source).first)["tracks"].map { |track| track["properties"]["uid"] }
+
+  tags = File.join(tmp_dir, "shared.xml")
+  File.write(tags, <<~XML)
+    <Tags>
+      <Tag><Targets><TrackUID>#{uids[0]}</TrackUID><TrackUID>#{uids[1]}</TrackUID></Targets>
+        <Simple><Name>ARTIST</Name><String>Shared tag</String></Simple></Tag>
+      <Tag><Targets><TrackUID>0</TrackUID></Targets>
+        <Simple><Name>ARTIST</Name><String>All tracks tag</String></Simple></Tag>
+    </Tags>
+  XML
+
+  tagged = File.join(tmp_dir, "tagged.mka")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", tagged, "--global-tags", tags, source),
+         "could not create shared tags")
+  state = c.result("merge.addFiles", "paths" => [ tagged ])
+  tag_rows = state["tracks"].select { |track| track["type"] == "tags" }.sort_by { |track| track["trackId"] }
+  expect(tag_rows.map { |row| row["entries"] } == [ 2, 2 ], "both tracks should report both tags: #{tag_rows.inspect}")
+
+  editable = c.result("merge.editTags", "track" => tag_rows[1]["id"], "into" => tmp_dir)
+  xml = File.read(editable["path"])
+  expect(xml.include?("Shared tag") && xml.include?("All tracks tag"), "the second track's editor omitted a shared tag")
+
+  c.result("merge.setCopy", "track" => tag_rows[0]["id"], "copy" => false)
+  output = mux_and_extract_tags(c, File.join(tmp_dir, "filtered.mka"))
+  [ "Shared tag", "All tracks tag" ].each do |value|
+    expect(targets_for_tag_value(output, value) == [ uids[1] ], "#{value.inspect} should target only the second track:\n#{output}")
+  end
+end
+
+scenario "selected tags from appended files target the merged output track" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir)
+  parts = %w[Main Excluded Appended].map do |value|
+    tags = File.join(tmp_dir, "#{value}.xml")
+    File.write(tags, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>#{value}</String></Simple></Tag></Tags>")
+    path = File.join(tmp_dir, "#{value}.mka")
+    expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", path, "--tags", "0:#{tags}", wav),
+           "could not create #{value}")
+    path
+  end
+
+  state = c.result("merge.addFiles", "paths" => [ parts.first ])
+  state = c.result("merge.appendFiles", "target" => state["files"].first["id"], "paths" => parts.drop(1))
+  excluded = state["files"].find { |file| File.basename(file["fileName"]) == "Excluded.mka" }
+  row = state["tracks"].find { |track| track["file"] == excluded["id"] && track["type"] == "tags" }
+  c.result("merge.setCopy", "track" => row["id"], "copy" => false)
+
+  path = File.join(tmp_dir, "joined.mka")
+  xml = mux_and_extract_tags(c, path)
+  tracks = JSON.parse(Open3.capture2(MKVMERGE, "-J", path).first)["tracks"]
+  expect(tracks.size == 1, "expected one concatenated track")
+  uid = tracks.first["properties"]["uid"]
+  expect(targets_for_tag_value(xml, "Main") == [ uid ], "the starting file's tag is missing:\n#{xml}")
+  expect(targets_for_tag_value(xml, "Appended") == [ uid ], "the appended tag did not target the joined track:\n#{xml}")
+  expect(!xml.include?("<String>Excluded</String>"), "the deselected tag was carried over:\n#{xml}")
+end
+
 scenario "a tags row is written out as its own XML, not the whole file's" do |c, tmp_dir|
   # A tags row reports a count; what the tags say is only in the file. mkvextract
   # writes every tag in one document -- the file's own and each track's, under one

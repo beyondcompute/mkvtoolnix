@@ -16,6 +16,12 @@ be proposed a third time by whoever has not seen the reasoning.
     `l` opens the session log. Page Up, Page Down, and the wheel scroll.
     The log retains the entire warning burst, including the 3069-warning case.
 
+Muxing bugs?
+
+[x] Preserve selected track tags from appended files and from tags shared by
+    multiple tracks, including the all-tracks target. Tests through the real core
+    extract the muxed tags and check their output track UIDs and selection.
+
 STATES THAT SHOULD NOT BE REPRESENTABLE
 ---------------------------------------
 

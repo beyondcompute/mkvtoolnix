@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <map>
 #if defined(SYS_UNIX) || defined(SYS_APPLE)
 # include <signal.h>
 #endif
@@ -571,6 +572,27 @@ sort_tracks_by_track_number() {
   });
 }
 
+static void
+add_appended_track_tags() {
+  using SourceTrack = std::pair<size_t, size_t>;
+  std::map<SourceTrack, SourceTrack> appended;
+  for (auto const &mapping : g_append_mapping)
+    appended.emplace(SourceTrack{mapping.dst_file_id, mapping.dst_track_id},
+                     SourceTrack{mapping.src_file_id, mapping.src_track_id});
+
+  for (auto first = appended.begin(); first != appended.end(); ++first) {
+    auto const &[root_file, root_track] = first->first;
+    if (g_files[root_file]->appending)
+      continue;
+
+    auto uid = g_files[root_file]->reader->find_packetizer_by_id(root_track)->get_uid();
+    for (auto next = first; next != appended.end(); next = appended.find(next->second)) {
+      auto const &[file_id, track_id] = next->second;
+      g_files[file_id]->reader->find_packetizer_by_id(track_id)->add_track_tags(uid);
+    }
+  }
+}
+
 /** \brief Render the basic EBML and Matroska headers
 
    Renders the segment information and track headers. Also reserves
@@ -694,6 +716,9 @@ render_headers(mm_io_c *out) {
       for (auto const &file : g_files)
         if (!file->appending)
           file->reader->set_headers();
+
+      // Use the UID of each chain's output track for all its input tags.
+      add_appended_track_tags();
 
       set_timestamp_scale();
 

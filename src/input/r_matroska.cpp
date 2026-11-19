@@ -1006,54 +1006,51 @@ kax_reader_c::handle_tags(mm_io_c *io,
     remap_uids<libmatroska::KaxTagTrackUID>(*tags, m_track_uid_mapping);
 
   while (tags->ListSize() > 0) {
-    if (!is_type<libmatroska::KaxTag>((*tags)[0])) {
-      delete (*tags)[0];
-      tags->Remove(0);
+    std::unique_ptr<libebml::EbmlElement> element{(*tags)[0]};
+    tags->Remove(0);
+
+    auto tag = dynamic_cast<libmatroska::KaxTag *>(element.get());
+    if (!tag)
+      continue;
+
+    auto uids = mtx::tags::track_uid_targets(*tag);
+    if (uids.empty()) {
+      if (!m_tags)
+        m_tags = std::make_shared<libmatroska::KaxTags>();
+
+      m_tags->PushElement(*element.release());
       continue;
     }
 
-    bool delete_tag = true;
-    bool is_global  = true;
-    auto tag        = static_cast<libmatroska::KaxTag *>((*tags)[0]);
-    auto target     = find_child<libmatroska::KaxTagTargets>(tag);
+    if (!find_child<libmatroska::KaxTagSimple>(*tag))
+      continue;
 
-    if (target) {
-      auto tuid = find_child<libmatroska::KaxTagTrackUID>(target);
+    std::vector<kax_track_t *> tracks;
+    auto all_tracks = mtx::includes(uids, uint64_t{0});
+    if (all_tracks) {
+      for (auto const &track : m_tracks)
+        tracks.push_back(track.get());
 
-      if (tuid) {
-        is_global  = false;
-        auto track = find_track_by_uid(tuid->GetValue());
-
-        if (track) {
-          bool contains_tag = false;
-
-          size_t i;
-          for (i = 0; i < tag->ListSize(); i++)
-            if (dynamic_cast<libmatroska::KaxTagSimple *>((*tag)[i])) {
-              contains_tag = true;
-              break;
-            }
-
-          if (contains_tag) {
-            if (!track->tags)
-              track->tags.reset(new libmatroska::KaxTags);
-            track->tags->PushElement(*tag);
-
-            delete_tag = false;
-          }
-        }
-      }
+    } else {
+      for (auto uid : uids)
+        if (auto track = find_track_by_uid(uid); track && !mtx::includes(tracks, track))
+          tracks.push_back(track);
     }
 
-    if (is_global) {
-      if (!m_tags)
-        m_tags = std::shared_ptr<libmatroska::KaxTags>(new libmatroska::KaxTags);
-      m_tags->PushElement(*tag);
+    // Normalize each copy to its own track before track statistics and tag
+    // selection run. A zero UID targets every track in this source segment.
+    for (auto track : tracks) {
+      auto track_tag = track == tracks.back() ? static_cast<libmatroska::KaxTag *>(element.release())
+                                             : static_cast<libmatroska::KaxTag *>(tag->Clone());
 
-    } else if (delete_tag)
-      delete tag;
+      if (all_tracks || (uids.size() > 1))
+        mtx::tags::set_track_uid_target(*track_tag, track->track_uid);
 
-    tags->Remove(0);
+      if (!track->tags)
+        track->tags = std::make_shared<libmatroska::KaxTags>();
+
+      track->tags->PushElement(*track_tag);
+    }
   }
 }
 

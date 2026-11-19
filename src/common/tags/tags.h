@@ -36,7 +36,9 @@ namespace libebml {
 
 namespace mtx::tags {
 
+std::vector<uint64_t> track_uid_targets(libmatroska::KaxTag const &tag);
 void remove_track_uid_targets(libebml::EbmlMaster *tag);
+void set_track_uid_target(libmatroska::KaxTag &tag, uint64_t uid);
 void remove_elements_unsupported_by_webm(libebml::EbmlMaster &master);
 bool remove_track_statistics(libmatroska::KaxTags *tags, std::optional<uint64_t> track_uid);
 bool remove_track_tags(libmatroska::KaxTags *tags, std::optional<uint64_t> track_uid_to_remove = std::nullopt);

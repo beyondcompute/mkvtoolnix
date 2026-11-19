@@ -246,6 +246,24 @@ collect_simple(libebml::EbmlMaster &master) {
   return collected;
 }
 
+std::vector<uint64_t>
+track_uid_targets(libmatroska::KaxTag const &tag) {
+  std::vector<uint64_t> uids;
+  if (auto targets = find_child<libmatroska::KaxTagTargets>(tag); targets)
+    for (auto child : *targets)
+      if (auto uid = dynamic_cast<libmatroska::KaxTagTrackUID const *>(child); uid)
+        uids.push_back(uid->GetValue());
+
+  return uids;
+}
+
+void
+set_track_uid_target(libmatroska::KaxTag &tag,
+                     uint64_t uid) {
+  remove_track_uid_targets(&tag);
+  get_child<libmatroska::KaxTagTrackUID>(get_child<libmatroska::KaxTagTargets>(tag)).SetValue(uid);
+}
+
 void
 remove_track_uid_targets(libebml::EbmlMaster *tag) {
   for (auto el : *tag) {

@@ -353,24 +353,23 @@ generic_packetizer_c::~generic_packetizer_c() {
 }
 
 void
-generic_packetizer_c::set_tag_track_uid() {
+generic_packetizer_c::add_track_tags(uint64_t track_uid) {
   if (!m_ti.m_tags)
     return;
 
   mtx::tags::convert_old(*m_ti.m_tags);
-  size_t idx_tags;
-  for (idx_tags = 0; m_ti.m_tags->ListSize() > idx_tags; ++idx_tags) {
-    libmatroska::KaxTag *tag = (libmatroska::KaxTag *)(*m_ti.m_tags)[idx_tags];
+  while (m_ti.m_tags->ListSize()) {
+    auto &tag = *static_cast<libmatroska::KaxTag *>((*m_ti.m_tags)[0]);
+    mtx::tags::set_track_uid_target(tag, track_uid);
 
-    mtx::tags::remove_track_uid_targets(tag);
+    fix_mandatory_elements(&tag);
 
-    get_child<libmatroska::KaxTagTrackUID>(get_child<libmatroska::KaxTagTargets>(tag)).SetValue(m_huid);
-
-    fix_mandatory_elements(tag);
-
-    if (!tag->CheckMandatory())
+    if (!tag.CheckMandatory())
       mxerror(fmt::format(FY("The tags in '{0}' could not be parsed: some mandatory elements are missing.\n"),
                           m_ti.m_tags_file_name != "" ? m_ti.m_tags_file_name : m_ti.m_fname));
+
+    m_ti.m_tags->Remove(0);
+    add_tags(tag);
   }
 }
 
@@ -1360,13 +1359,7 @@ generic_packetizer_c::set_headers() {
   if (g_no_lacing)
     m_track_entry->EnableLacing(false);
 
-  set_tag_track_uid();
-  if (m_ti.m_tags) {
-    while (m_ti.m_tags->ListSize() != 0) {
-      add_tags(static_cast<libmatroska::KaxTag &>(*(*m_ti.m_tags)[0]));
-      m_ti.m_tags->Remove(0);
-    }
-  }
+  add_track_tags(m_huid);
 }
 
 void

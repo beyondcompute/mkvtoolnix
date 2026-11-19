@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QJsonObject>
 
+#include "common/container.h"
 #include "common/ebml.h"
 #include "common/kax_analyzer.h"
 #include "common/mm_io_x.h"
@@ -41,13 +42,14 @@ keepOnly(libmatroska::KaxTags &tags,
     auto tag     = dynamic_cast<libmatroska::KaxTag *>(element);
 
     if (tag) {
-      std::optional<uint64_t> targeted;
+      auto uids = mtx::tags::track_uid_targets(*tag);
+      auto all_tracks = mtx::includes(uids, uint64_t{0});
+      auto matches = wanted ? all_tracks || mtx::includes(uids, *wanted) : uids.empty();
 
-      if (auto targets = find_child<libmatroska::KaxTagTargets>(tag); targets)
-        if (auto uid = find_child<libmatroska::KaxTagTrackUID>(targets); uid)
-          targeted = uid->GetValue();
+      if (matches) {
+        if (wanted && (all_tracks || (uids.size() > 1)))
+          mtx::tags::set_track_uid_target(*tag, *wanted);
 
-      if (targeted == wanted) {
         ++kept;
         ++idx;
         continue;

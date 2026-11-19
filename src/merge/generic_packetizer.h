@@ -255,7 +255,7 @@ public:
   virtual void update_max_block_addition_id();
   virtual bool have_block_addition_mapping_type(uint64_t type) const;
 
-  virtual void set_tag_track_uid();
+  void add_track_tags(uint64_t track_uid);
 
   virtual void set_track_name(const std::string &name);
 
