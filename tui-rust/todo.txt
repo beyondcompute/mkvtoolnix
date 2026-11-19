@@ -351,7 +351,7 @@ ASKED FOR, NOT BUILT YET
       both mkctcfg files (or whatever they are called) and media files alike
       Input is nice for media but for config it’s awkward.
 
-[ ] Decide whether the title should name the kinds at all. It reads
+[x] Decide whether the title should name the kinds at all. It reads
     "Tracks (26 · 1 chapters · 27 tags)" now, which is exact and long; the
     alternative is one number and letting each kind speak for itself in the
     list. Revisit when attachments arrive, which is when the long form gets
