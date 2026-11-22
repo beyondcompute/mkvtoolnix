@@ -2371,12 +2371,8 @@ mod tests {
         assert_eq!(audio.codec(), "AC-3");
         assert_eq!(audio.language(), "en");
 
-        for at in 1..4 {
-            assert!(
-                state.tracks[at].stream().is_none(),
-                "{} is not a stream",
-                state.tracks[at].kind
-            );
+        for track in &state.tracks[1..4] {
+            assert!(track.stream().is_none(), "{} is not a stream", track.kind);
         }
     }
 
