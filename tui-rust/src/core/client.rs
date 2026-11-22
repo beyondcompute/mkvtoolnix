@@ -2,10 +2,8 @@
 //!
 //! One child process, one conversation. The design choice worth explaining is
 //! that this uses **threads, not async**: there is exactly one pipe to talk to
-//! and one request outstanding at a time, and the only call that takes longer
-//! than a millisecond is `merge.run`, which streams for the duration of a mux.
-//! An executor exists to interleave many I/O operations; here there is one, so
-//! it would be machinery without a job.
+//! and one request outstanding at a time. A writer thread keeps a full input
+//! pipe from blocking the caller past its reply deadline.
 //!
 //! A reader thread owns the child's stdout and sorts every frame into one of
 //! two channels by whether it carries an `id`. That sorting is the whole trick:
@@ -20,16 +18,19 @@
 //! scribble over the display; undrained, the child eventually blocks on a full
 //! pipe.
 
-use std::collections::HashMap;
-use std::io::{BufReader, BufWriter, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver};
+use std::io::{BufReader, BufWriter};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use super::framing::{read_frame, write_frame, FramingError};
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The error object of a reply, whose two fields both carry meaning.
 #[derive(Debug, serde::Deserialize)]
@@ -94,6 +95,7 @@ pub enum CallError {
     /// else, and separate from a timeout because a closed connection and a
     /// server gone quiet call for different responses.
     Disconnected(String),
+    Timeout(String),
     Io(String),
     /// A reply that does not match the request, or is not shaped like a reply.
     Protocol(String),
@@ -104,6 +106,9 @@ impl std::fmt::Display for CallError {
         match self {
             Self::Rpc(e) => write!(f, "{e}"),
             Self::Disconnected(m) => write!(f, "disconnected: {m}"),
+            Self::Timeout(method) => {
+                write!(f, "timed out waiting for {method}; the request may have run")
+            }
             Self::Io(m) => write!(f, "io error: {m}"),
             Self::Protocol(m) => write!(f, "protocol error: {m}"),
         }
@@ -160,14 +165,9 @@ enum Reply {
 
 pub struct Client {
     child: Child,
-    stdin: Option<BufWriter<ChildStdin>>,
+    outgoing: Option<Sender<Vec<u8>>>,
     replies: Receiver<Reply>,
     notifications: Receiver<Notification>,
-    /// Replies that arrived while waiting for a different id. This cannot
-    /// happen with one request outstanding at a time, but holding them rather
-    /// than discarding them means a future change that pipelines requests fails
-    /// loudly instead of losing an answer.
-    stashed: HashMap<u64, Result<Value, RpcError>>,
     #[allow(dead_code)]
     stderr: Arc<Mutex<Vec<String>>>,
     next_id: u64,
@@ -201,6 +201,18 @@ impl Client {
 
         let (reply_sender, replies) = channel();
         let (note_sender, notifications) = channel();
+        let (outgoing, outgoing_frames) = channel::<Vec<u8>>();
+
+        let write_errors = reply_sender.clone();
+        thread::spawn(move || {
+            let mut stdin = BufWriter::new(stdin);
+            for body in outgoing_frames {
+                if let Err(error) = write_frame(&mut stdin, &body) {
+                    let _ = write_errors.send(Reply::Gone(error.to_string()));
+                    break;
+                }
+            }
+        });
 
         // The one place that owns both channels, and so the one place that
         // decides which carries what.
@@ -233,10 +245,9 @@ impl Client {
 
         Ok(Self {
             child,
-            stdin: Some(BufWriter::new(stdin)),
+            outgoing: Some(outgoing),
             replies,
             notifications,
-            stashed: HashMap::new(),
             stderr,
             next_id: 0,
         })
@@ -253,14 +264,39 @@ impl Client {
     /// A reply that will not parse is `Protocol`, not `Io`: the pipe worked and
     /// the answer was not the one this method promises.
     pub fn ask<M: crate::wire::Method>(&mut self, request: M) -> Result<M::Reply, CallError> {
-        let params = serde_json::to_value(&request).map_err(crate::wire::misshapen)?;
-        let reply = self.call(M::NAME, params)?;
+        self.ask_with_timeout(request, REQUEST_TIMEOUT)
+    }
 
-        serde_json::from_value(reply).map_err(crate::wire::misshapen)
+    pub fn ask_with_timeout<M: crate::wire::Method>(
+        &mut self,
+        request: M,
+        timeout: Duration,
+    ) -> Result<M::Reply, CallError> {
+        self.ask_before(request, Instant::now() + timeout)
+    }
+
+    fn ask_before<M: crate::wire::Method>(
+        &mut self,
+        request: M,
+        deadline: Instant,
+    ) -> Result<M::Reply, CallError> {
+        let params = serde_json::to_value(&request).map_err(crate::wire::misshapen)?;
+        let reply = self.call_before(M::NAME, params, deadline)?;
+
+        M::decode_reply(reply)
     }
 
     /// Issues a request and waits for the reply bearing its id.
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
+        self.call_before(method, params, Instant::now() + REQUEST_TIMEOUT)
+    }
+
+    fn call_before(
+        &mut self,
+        method: &str,
+        params: Value,
+        deadline: Instant,
+    ) -> Result<Value, CallError> {
         self.next_id += 1;
         let id = self.next_id;
 
@@ -270,52 +306,50 @@ impl Client {
             method,
             params,
         };
-        let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
+        self.send(request)?;
 
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or_else(|| CallError::Disconnected("the server input is closed".into()))?;
-        write_frame(stdin, &body).map_err(|e| CallError::Io(e.to_string()))?;
-
-        if let Some(outcome) = self.stashed.remove(&id) {
-            return outcome.map_err(CallError::Rpc);
-        }
-
-        loop {
-            match self.replies.recv() {
-                Ok(Reply::Answer { id: got, outcome }) if got == id => {
-                    return outcome.map_err(CallError::Rpc)
-                }
-
-                // Keeping it rather than dropping it: see `stashed`.
-                Ok(Reply::Answer { id: got, outcome }) => {
-                    self.stashed.insert(got, outcome);
-                }
-
-                Ok(Reply::Gone(why)) => return Err(CallError::Disconnected(why)),
-
-                // The reader thread ended without saying why.
-                Err(_) => return Err(CallError::Disconnected("the reader thread stopped".into())),
+        let error = match self
+            .replies
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            Ok(Reply::Answer { id: got, outcome }) if got == id => {
+                return outcome.map_err(CallError::Rpc);
             }
-        }
+            Ok(Reply::Answer { id: got, .. }) => {
+                CallError::Protocol(format!("expected reply {id} to {method}, received {got}"))
+            }
+            Ok(Reply::Gone(why)) => CallError::Disconnected(why),
+            Err(RecvTimeoutError::Timeout) => CallError::Timeout(method.into()),
+            Err(RecvTimeoutError::Disconnected) => {
+                CallError::Disconnected("the reader thread stopped".into())
+            }
+        };
+        // An unanswered edit might have reached the server. Close this
+        // conversation instead of sending another request against stale state.
+        self.outgoing.take();
+        Err(error)
     }
 
     /// Sends a request with no id, which the server answers with silence.
     #[allow(dead_code)]
     pub fn notify(&mut self, method: &str, params: Value) -> Result<(), CallError> {
-        let request = Envelope {
+        self.send(Envelope {
             jsonrpc: "2.0",
             id: None,
             method,
             params,
-        };
+        })
+    }
+
+    fn send(&self, request: Envelope<'_>) -> Result<(), CallError> {
         let body = serde_json::to_vec(&request).map_err(|e| CallError::Io(e.to_string()))?;
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or_else(|| CallError::Disconnected("the server input is closed".into()))?;
-        write_frame(stdin, &body).map_err(|e| CallError::Io(e.to_string()))
+        let outgoing = self
+            .outgoing
+            .as_ref()
+            .ok_or_else(|| CallError::Disconnected("the session is closed".into()))?;
+        outgoing
+            .send(body)
+            .map_err(|_| CallError::Disconnected("the server input is closed".into()))
     }
 
     /// Whatever the server has volunteered since this was last called.
@@ -335,20 +369,18 @@ impl Client {
 
     /// Asks the server to stop, then makes sure it did.
     pub fn shutdown(&mut self) {
-        let _ = self.ask(crate::wire::Shutdown {});
-        // Closing stdin ends the server's read loop even if the request did not
-        // land, and the wait keeps a zombie out of the process table.
-        if let Some(mut stdin) = self.stdin.take() {
-            let _ = stdin.flush();
-            drop(stdin);
-        }
+        self.shutdown_before(Instant::now() + SHUTDOWN_TIMEOUT);
+    }
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    fn shutdown_before(&mut self, deadline: Instant) {
+        let _ = self.ask_before(crate::wire::Shutdown {}, deadline);
+        self.outgoing.take();
+
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => break,
-                Ok(None) if std::time::Instant::now() < deadline => {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(10));
                 }
                 _ => {
                     let _ = self.child.kill();
@@ -364,7 +396,7 @@ impl Drop for Client {
     fn drop(&mut self) {
         // A dropped client must not leave a child behind, however it was
         // dropped -- including by a panic unwinding past it.
-        drop(self.stdin.take());
+        drop(self.outgoing.take());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -457,6 +489,39 @@ fn read_loop<R: std::io::BufRead>(mut input: R, mut emit: impl FnMut(Incoming) -
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_never_reads_cannot_block_a_request_or_shutdown() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("silent-core");
+        std::fs::write(&binary, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let mut client = Client::spawn(&binary, &[], dir.path()).unwrap();
+        let started = Instant::now();
+        let reply = client.call_before(
+            "test.mutation",
+            Value::String("x".repeat(1024 * 1024)),
+            started + Duration::from_millis(50),
+        );
+        assert!(matches!(reply, Err(CallError::Timeout(method)) if method == "test.mutation"));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(matches!(
+            client.call("test.next", serde_json::json!({})),
+            Err(CallError::Disconnected(_))
+        ));
+        client.shutdown_before(Instant::now() + Duration::from_millis(50));
+        assert!(client.child.try_wait().unwrap().is_some());
+
+        let mut client = Client::spawn(&binary, &[], dir.path()).unwrap();
+        let started = Instant::now();
+        client.shutdown_before(started + Duration::from_millis(50));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(client.child.try_wait().unwrap().is_some());
+    }
 
     /// Runs the reader over a crafted stream and returns how it classified each
     /// frame. Testing the reader directly is the only way to reach the cases a

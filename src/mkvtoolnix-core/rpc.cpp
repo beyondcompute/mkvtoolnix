@@ -616,10 +616,14 @@ readMessage(std::string &body) {
 std::mutex s_outputMutex;
 
 void
-writeMessage(QJsonObject const &message) {
+writeMessage(QJsonObject const &message,
+             std::function<void()> const &beforeWrite = {}) {
   std::lock_guard<std::mutex> lock{s_outputMutex};
 
   auto payload = QJsonDocument{message}.toJson(QJsonDocument::Compact);
+  if (beforeWrite)
+    beforeWrite();
+
   std::fprintf(stdout, "Content-Length: %d\r\n\r\n", static_cast<int>(payload.size()));
   std::fwrite(payload.constData(), 1, payload.size(), stdout);
   std::fflush(stdout);
@@ -640,12 +644,13 @@ Server::Server(Session &session)
 
 void
 Server::notify(QString const &method,
-               QJsonObject const &params) {
+               QJsonObject const &params,
+               std::function<void()> const &beforeWrite) {
   QJsonObject message;
   message[Q("jsonrpc")] = Q("2.0");
   message[Q("method")]  = method;
   message[Q("params")]  = params;
-  writeMessage(message);
+  writeMessage(message, beforeWrite);
 }
 
 namespace {
@@ -684,7 +689,23 @@ Server::dispatch(Rpc::Request const &request) {
   if (m_session.muxing() && Rpc::changesConfiguration(request))
     return DispatchResult::error(RpcError::InvalidParams, Q("the configuration cannot be changed while a mux is running"));
 
-  if (std::holds_alternative<Rpc::Hello>(request)) {
+  if (auto const *command = std::get_if<Rpc::Hello>(&request)) {
+    if (command->checkMkvmerge) {
+      auto executable = Util::Settings::get().actualMkvmergeExe();
+      QProcess process;
+      process.start(executable, {Q("--version")});
+      if (!process.waitForFinished(4000) || (process.exitStatus() != QProcess::NormalExit) || process.exitCode())
+        return DispatchResult::error(RpcError::InternalError, Q("could not check mkvmerge at %1").arg(executable));
+
+      auto const expected = Q(get_current_version().to_string());
+      static auto const pattern = QRegularExpression{Q("^mkvmerge\\s+v([0-9.]+)")};
+      auto const found = pattern.match(QString::fromUtf8(process.readAllStandardOutput())).captured(1);
+      if (found != expected)
+        return DispatchResult::error(RpcError::InternalError,
+                                     Q("mkvmerge at %1 reports %2, but this core needs %3")
+                                     .arg(executable, found.isEmpty() ? Q("an unrecognized version") : found, expected));
+    }
+
     result[Q("protocol")] = PROTOCOL_VERSION;
     result[Q("version")]  = Q(get_version_info("mkvtoolnix-core"));
 
@@ -692,7 +713,7 @@ Server::dispatch(Rpc::Request const &request) {
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -1077,6 +1098,61 @@ Server::dispatch(Rpc::Request const &request) {
     m_session.undo.record(identified->size() > 1 ? Q("opening files") : Q("opening a file"), before, *m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
+  }
+
+  if (auto const *command = std::get_if<Rpc::InstallEncodedTrack>(&request)) {
+    auto &config = *m_session.config;
+    auto original = m_session.track(command->track);
+    if (!original)
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(command->track));
+
+    if (!original->isAudio() || original->isAppended() || !original->m_appendedTracks.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, Q("the source must be a standalone audio track"));
+
+    QString error;
+    auto identified = identifyAll({command->path}, error);
+    if (!identified)
+      return DispatchResult::error(RpcError::IdentifyFailed, error);
+
+    Merge::Track *replacement{};
+    for (auto const &track : identified->front()->m_tracks) {
+      if (!track->isRegular())
+        continue;
+      if (!track->isAudio() || replacement)
+        return DispatchResult::error(RpcError::InvalidParams, Q("the encoded file must contain one audio stream"));
+      replacement = track.get();
+    }
+    if (!replacement)
+      return DispatchResult::error(RpcError::InvalidParams, Q("the encoded file must contain one audio stream"));
+
+    auto before = Snapshot::of(config);
+    openFiles(config, *identified);
+    auto const sourceIndex = config.m_tracks.indexOf(replacement);
+    auto const originalIndex = config.m_tracks.indexOf(original);
+    config.m_tracks.move(sourceIndex, originalIndex + (sourceIndex > originalIndex ? 1 : 0));
+    setMuxThis(*replacement, false);
+    auto refreshDestination = [&config]() {
+      applyDestination(config, computeDestination(config, config.m_destination, false, DestinationEnv::defaults()));
+    };
+    refreshDestination();
+    m_session.undo.record(Q("adding an encoded track"), before, config);
+
+    // Preserve the two selection undo steps without exposing either
+    // intermediate configuration to another request.
+    before = Snapshot::of(config);
+    setMuxThis(*original, false);
+    refreshDestination();
+    m_session.undo.record(Q("copy"), before, config);
+
+    before = Snapshot::of(config);
+    setMuxThis(*replacement, true);
+    refreshDestination();
+    m_session.undo.record(Q("copy"), before, config);
+
+    m_session.refreshIds();
+    result[Q("track")] = m_session.idFor(replacement);
+    result[Q("state")] = stateObject(m_session);
+    return DispatchResult::ok(result);
   }
 
   if (auto const *command = std::get_if<Rpc::AppendFiles>(&request)) {
@@ -1796,10 +1872,7 @@ Server::dispatch(Rpc::Request const &request) {
     m_session.scanThreadStarted();
 
     std::thread{[this, config, overwrite]() {
-      at_scope_exit_c finished([this]() {
-        m_session.endMuxing();
-        m_session.scanThreadFinished();
-      });
+      at_scope_exit_c finished([this]() { m_session.scanThreadFinished(); });
 
       MuxCallbacks callbacks;
 
@@ -1838,10 +1911,9 @@ Server::dispatch(Rpc::Request const &request) {
         params[Q("error")]  = Q(error.what());
       }
 
-      // Last, and always: a front-end that never hears this shows a progress
-      // bar forever. The state says `muxing` as well, so a dropped
-      // notification is a missed refresh rather than a stuck screen.
-      notify(Q("merge.finished"), params);
+      // Publish idle state before the client can see completion. Keep the
+      // output lock across both so the next mux's progress cannot overtake it.
+      notify(Q("merge.finished"), params, [this]() { m_session.endMuxing(); });
     }}.detach();
 
     result[Q("started")] = true;

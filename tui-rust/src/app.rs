@@ -6871,13 +6871,19 @@ impl App {
 
     /// Whether the track under the cursor is one this can act on.
     ///
-    /// Audio only, and that is not a restriction imposed here: the sidecar
-    /// reports ffmpeg's *audio* encoders and builds `-c:a` arguments, so a
-    /// video row would open a box offering it codecs it cannot use. Widening
-    /// this means widening the sidecar first, which is the right order.
+    /// The encoder operates on one audio stream and the core installs it in
+    /// place of one standalone track. Appended audio would need all its parts
+    /// encoded together.
     fn encodable(&self) -> Option<&crate::model::Track> {
         match self.rows().get(self.tracks.cursor()) {
-            Some(Row::Stream(at)) => self.state.track(*at).filter(|track| track.kind == "audio"),
+            Some(Row::Stream(at)) => self.state.track(*at).filter(|track| {
+                track.kind == "audio"
+                    && track.stream().is_some_and(|stream| !stream.appended())
+                    && !self.state.tracks.iter().any(|other| {
+                        other.stream().and_then(|stream| stream.appended_to())
+                            == Some(track.id.as_str())
+                    })
+            }),
             _ => None,
         }
     }

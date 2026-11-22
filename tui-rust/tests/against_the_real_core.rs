@@ -91,6 +91,21 @@ fn hello_reports_a_protocol_and_capabilities() {
 }
 
 #[test]
+fn an_invalid_encode_replacement_leaves_state_and_history_intact() {
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["Audio.wav", "Subtitle.srt", "Encoded.wav"]);
+        let old = client.call("merge.addFiles", json!({"paths": [&paths[0]]})).unwrap();
+        let original = old["tracks"][0]["id"].as_str().unwrap();
+
+        for (track, path) in [(original, &paths[1]), ("closed-track", &paths[2])] {
+            let reply = client.ask(mtx_tui::wire::InstallEncodedTrack { track, path });
+            assert!(matches!(reply, Err(CallError::Rpc(_))), "{reply:?}");
+            assert_eq!(client.call("merge.state", json!({})).unwrap(), old);
+        }
+    });
+}
+
+#[test]
 fn an_unknown_method_is_an_error_the_session_survives() {
     with_core!(client, _scratch, {
         let error = client

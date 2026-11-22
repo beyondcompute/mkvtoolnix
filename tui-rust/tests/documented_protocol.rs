@@ -76,7 +76,7 @@ fn sent() -> Vec<(&'static str, Value)> {
     props.insert("language".to_owned(), Value::String("de".to_owned()));
 
     vec![
-        (wire::Hello::NAME, as_json(&wire::Hello {})),
+        (wire::Hello::NAME, as_json(&wire::Hello { check_mkvmerge: true })),
         (wire::Shutdown::NAME, as_json(&wire::Shutdown {})),
         (wire::WholeState::NAME, as_json(&wire::WholeState {})),
         (
@@ -84,6 +84,10 @@ fn sent() -> Vec<(&'static str, Value)> {
             as_json(&wire::AddFiles {
                 paths: vec!["a.mkv".to_owned()],
             }),
+        ),
+        (
+            wire::InstallEncodedTrack::NAME,
+            as_json(&wire::InstallEncodedTrack { track: "t0", path: "encoded.mka" }),
         ),
         (
             wire::NewConfig::NAME,

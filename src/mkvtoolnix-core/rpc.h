@@ -23,6 +23,7 @@
 
 #include "common/common_pch.h"
 
+#include <functional>
 #include <QJsonObject>
 #include <QString>
 
@@ -81,7 +82,7 @@ public:
   // whatever request is in flight -- which is why a client has to read until it
   // sees a reply carrying its own id rather than assuming the next message is
   // the answer.
-  void notify(QString const &method, QJsonObject const &params);
+  void notify(QString const &method, QJsonObject const &params, std::function<void()> const &beforeWrite = {});
 
 private:
   Session &m_session;

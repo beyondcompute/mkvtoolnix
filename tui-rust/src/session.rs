@@ -452,7 +452,14 @@ pub fn apply(
 
         Ok(None) => {}
 
-        Err(error) => application.message = Some(error.to_string()),
+        Err(error) => {
+            if (error.is_unknown_object() || matches!(error, CallError::Protocol(_)))
+                && let Ok(state) = client.ask(wire::WholeState {})
+            {
+                application.adopt(state);
+            }
+            application.message = Some(error.to_string());
+        }
     }
 
     // A file that has just arrived has no per-track sizes, and nothing else is
@@ -547,137 +554,30 @@ pub fn media_extensions(client: &mut Client) -> std::collections::HashSet<String
         .collect()
 }
 
-/// Puts a finished encode where it belongs, and reports what happened.
-///
-/// Four calls, each one that already exists, in the order `transcoding.md`
-/// worked out: the file joins the configuration, the track it replaces stops
-/// being copied, and the new one walks up the list until it is beside the old
-/// one. No new merge concept, and the `.mtxcfg` still opens in the Qt GUI as an
-/// ordinary job pointing at ordinary files.
-///
-/// It returns a message rather than a Result because every outcome here is
-/// something to say: this is the end of a job that took minutes, and "it worked
-/// but I could not place it" is a different sentence from "it worked".
+/// Installs a completed encode and adopts the core's resulting configuration.
 pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pending) -> String {
-    let state = match client.ask(wire::AddFiles {
-        paths: vec![job.output.clone()],
+    match client.ask(wire::InstallEncodedTrack {
+        track: &job.track,
+        path: &job.output,
     }) {
-        Ok(state) => state,
-        Err(error) => return format!("re-encoded, but the file would not open: {error}"),
-    };
-
-    // The produced file's own track. Found by the file it came in rather than
-    // by position: `addFiles` appends, but "the last track" is a guess and this
-    // is a fact.
-    let made = state
-        .files
-        .iter()
-        .find(|file| file.file_name == job.output)
-        .and_then(|file| {
-            state.tracks.iter().find(|track| {
-                (track.file.as_deref() == Some(file.id.as_str())) && (track.kind == "audio")
-            })
-        })
-        .map(|track| track.id.clone());
-
-    application.adopt(state);
-
-    let Some(made) = made else {
-        return "re-encoded, but the new file holds no audio track".to_owned();
-    };
-
-    // Then up the list until it sits under the track it replaces. One position
-    // per call is all `merge.moveTracks` does, and `continues` folds the run
-    // into one undo step -- the same bargain a drag strikes.
-    let mut moved = 0;
-    while let Ok(state) = client.ask(wire::WholeState {}) {
-        let at = state.tracks.iter().position(|track| track.id == made);
-        let from = state.tracks.iter().position(|track| track.id == job.track);
-        application.adopt(state);
-
-        let (Some(at), Some(from)) = (at, from) else {
-            break;
-        };
-
-        // Directly after the original, and no further.
-        if at <= from + 1 {
-            break;
+        Ok(installed) => {
+            application.adopt(installed.state);
+            application.encoded(installed.track, job.track.clone());
+            measure(client, application);
+            "re-encoded — the new track is in place, the original is unselected".to_owned()
         }
-
-        // A guard, not a condition: the loop ends by arriving. This is here so
-        // that a core that stops moving things cannot spin the front-end.
-        moved += 1;
-        if moved > 512 {
-            break;
-        }
-
-        let up = wire::MoveTracks {
-            tracks: vec![made.clone()],
-            direction: wire::Direction::Up,
-            continues: moved > 1,
-        };
-
-        if client.ask(up).is_err() {
-            break;
+        Err(error) => {
+            if (error.is_unknown_object() || matches!(error, CallError::Protocol(_)))
+                && let Ok(state) = client.ask(wire::WholeState {})
+            {
+                application.adopt(state);
+            }
+            format!(
+                "re-encoded to {}, but installation could not be confirmed: {error}",
+                job.output
+            )
         }
     }
-
-    if let Ok(state) = client.ask(wire::WholeState {}) {
-        application.adopt(state);
-    }
-
-    // Last, and that ordering is the point.
-    //
-    // Three calls where one would do, so that undo lands somewhere useful.
-    //
-    // `merge.addFiles` clears the undo stack -- its records name objects that
-    // stop existing -- and it adds the new track already ticked. So the only
-    // recorded step used to be the original's unticking, and one `u` restored
-    // the original while leaving the substitute ticked as well: both in the
-    // output, which is the one arrangement nobody asked for.
-    //
-    // Unticking the substitute first makes its tick an edit rather than a
-    // default, so it becomes a step of its own. The order is what makes the
-    // second `u` land right:
-    //
-    //     untick substitute .. untick original .. tick substitute
-    //     u  -> substitute off, original off
-    //     u  -> substitute off, original on   <- where you started
-    //
-    // And after the reordering, not before: `merge.moveTracks` records a step
-    // too, so ticking first buried the interesting ones under a move and made
-    // it three presses. Undoing past the file's arrival is not available at any
-    // price, so two is as far back as this can go.
-    for (track, copy) in [(&made, false), (&job.track, false), (&made, true)] {
-        if let Err(error) = client.ask(wire::SetCopy {
-            track: track.clone(),
-            copy,
-        }) {
-            return format!("re-encoded and added, but the track selection did not stick: {error}");
-        }
-    }
-
-    // After the ticks, not before them. The refetch used to sit at the end of
-    // the reordering, which was the last thing that happened; now it is not.
-    if let Ok(state) = client.ask(wire::WholeState {}) {
-        application.adopt(state);
-    }
-
-    application.encoded(made, job.track.clone());
-
-    // Its size is usually the reason for doing this at all, and the produced
-    // file cannot state it: ffmpeg writes no statistics tags, and the ones it
-    // would have copied from the source are stripped precisely because they
-    // describe the source. So the only way to know is to read the file, which
-    // is what `merge.measure` does -- and it was never asked, so the new track
-    // showed no size at all.
-    //
-    // Through the same function as everywhere else, which is also what puts the
-    // spinner on the new file's row while the scan runs: asking without
-    // refetching left the state saying nothing was being measured.
-    measure(client, application);
-
-    "re-encoded — the new track is in place, the original is unselected".to_owned()
 }
 
 /// The encoder's own notifications.
@@ -757,12 +657,11 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
     // Nothing is cleared here. The notification says a state worth refetching
     // exists; the state it fetches is what says which scans are still running,
     // and a notification lost on the way no longer strands a spinner.
-    if let Ok(state) = client.ask(wire::WholeState {}) {
-        application.adopt(state);
-        return true;
+    match client.ask(wire::WholeState {}) {
+        Ok(state) => application.adopt(state),
+        Err(error) => application.message = Some(error.to_string()),
     }
-
-    false
+    true
 }
 
 /// Applies the deterministic half of notification handling and says whether
@@ -784,12 +683,13 @@ fn apply_notifications(
             wire::Measured::NAME => refresh = true,
 
             wire::Finished::NAME => {
+                refresh = true;
                 let Some(finished) = wire::payload::<wire::Finished>(note) else {
+                    application.message = Some("the core sent an unreadable mux completion".into());
                     continue;
                 };
 
                 application.mux_pace = None;
-                refresh = true;
                 application.progress = None;
                 let summary = match finished.status {
                     wire::Outcome::Ok => "muxing finished".to_owned(),

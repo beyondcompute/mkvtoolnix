@@ -228,6 +228,9 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
             binary.display()
         ));
     }
+    let binary = binary
+        .canonicalize()
+        .map_err(|error| format!("could not resolve {}: {error}", binary.display()))?;
 
     // Its own scratch directory for settings, so a run cannot disturb the real
     // GUI's configuration or its job queue. HOME is deliberately left alone:
@@ -251,15 +254,15 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     // Required rather than defaulted to zero, which is what indexing gave: a
     // handshake with no protocol number in it is not a handshake, and reading it
     // as "protocol 0" turned a malformed greeting into a version complaint.
-    let hello = client
-        .ask(wire::Hello {})
-        .map_err(|e| describe(&client, e))?;
-    if hello.protocol != 1 {
-        return Err(format!(
-            "the core speaks protocol {}, this front-end speaks 1",
-            hello.protocol
-        ));
-    }
+    client
+        .ask_with_timeout(
+            wire::Hello {
+                check_mkvmerge: true,
+            },
+            std::time::Duration::from_secs(5),
+        )
+        .map_err(|e| describe(&client, e))?
+        .check_core()?;
 
     // Best effort, and deliberately not fatal: a machine with no encoder is a
     // supported machine. The key that opens the box stays dark, which is the
@@ -267,7 +270,10 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     let (encoder, encoders) = mtx_tui::encoder::start(scratch);
 
     let (state, opening_directory): (State, Option<String>) = if options.files.is_empty() {
-        (State::default(), None)
+        let state = client
+            .ask(wire::WholeState {})
+            .map_err(|e| describe(&client, e))?;
+        (state, None)
     } else {
         let paths: Vec<String> = options
             .files
@@ -1359,8 +1365,9 @@ fn interactive(
                 if watched_at.elapsed() >= WATCH_EVERY {
                     watched_at = std::time::Instant::now();
 
-                    if let Ok(state) = client.ask(wire::WholeState {}) {
-                        application.adopt(state);
+                    match client.ask(wire::WholeState {}) {
+                        Ok(state) => application.adopt(state),
+                        Err(error) => application.message = Some(error.to_string()),
                     }
                 }
 

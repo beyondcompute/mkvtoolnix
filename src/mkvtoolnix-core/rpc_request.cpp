@@ -112,7 +112,7 @@ decodeRequest(QString const &method,
   auto object = params.toObject();
   Parameters p{method, object};
   if (method == Q("core.hello"))
-    return Hello{};
+    return Hello{p.flag(Q("checkMkvmerge"))};
   if (method == Q("core.shutdown"))
     return Shutdown{};
   if (method == Q("merge.state"))
@@ -152,6 +152,8 @@ decodeRequest(QString const &method,
     return Identify{p.text(Q("path"))};
   if (method == Q("merge.addFiles"))
     return AddFiles{p.list(Q("paths"))};
+  if (method == Q("merge.installEncodedTrack"))
+    return InstallEncodedTrack{p.text(Q("track")), p.text(Q("path"))};
   if (method == Q("merge.appendFiles")) {
     auto target = p.text(Q("target"));
     auto hasPaths = p.has(Q("paths"));

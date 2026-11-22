@@ -34,6 +34,10 @@ use crate::model::{Language, State};
 pub trait Method: Serialize {
     const NAME: &'static str;
     type Reply: serde::de::DeserializeOwned;
+
+    fn decode_reply(value: serde_json::Value) -> Result<Self::Reply, CallError> {
+        serde_json::from_value(value).map_err(misshapen)
+    }
 }
 
 /// A notification, and the name it arrives under.
@@ -78,7 +82,10 @@ pub enum Direction {
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize)]
-pub struct Hello {}
+pub struct Hello {
+    #[serde(rename = "checkMkvmerge")]
+    pub check_mkvmerge: bool,
+}
 
 /// Asks either server to stop.
 ///
@@ -95,10 +102,59 @@ pub struct Greeting {
     /// refuses to start against a protocol it does not know, so a handshake
     /// without one is not a handshake.
     pub protocol: i64,
-    #[allow(dead_code)]
     pub version: String,
-    #[allow(dead_code)]
     pub capabilities: Vec<String>,
+}
+
+impl Greeting {
+    pub fn check_core(&self) -> Result<(), String> {
+        const REQUIRED: &[&str] = &[
+            "merge",
+            "structure",
+            "notifications",
+            "trackEditing",
+            "undo",
+            "languages",
+            "encodedTrack",
+        ];
+        if self.protocol != 1 {
+            return Err(format!(
+                "the core speaks protocol {}, this front-end speaks 1",
+                self.protocol
+            ));
+        }
+        let missing: Vec<_> = REQUIRED
+            .iter()
+            .copied()
+            .filter(|required| !self.capabilities.iter().any(|offered| offered == required))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "{} is missing required capabilities: {}",
+                self.version,
+                missing.join(", ")
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn decode_state(value: serde_json::Value) -> Result<State, CallError> {
+    state_from_wire(value).map_err(CallError::Protocol)
+}
+
+fn state_from_wire(value: serde_json::Value) -> Result<State, String> {
+    let object = value.as_object().ok_or("merge state must be an object")?;
+    for field in ["global", "files", "tracks", "measuring", "muxing", "undo", "redo"] {
+        if !object.contains_key(field) {
+            return Err(format!("merge state is missing {field}"));
+        }
+    }
+    serde_json::from_value(value).map_err(|error| error.to_string())
+}
+
+fn deserialize_state<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<State, D::Error> {
+    state_from_wire(serde_json::Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
 /// The whole configuration, which every mutating call also answers with.
@@ -108,6 +164,19 @@ pub struct WholeState {}
 #[derive(Serialize)]
 pub struct AddFiles {
     pub paths: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct InstallEncodedTrack<'a> {
+    pub track: &'a str,
+    pub path: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InstalledTrack {
+    pub track: String,
+    #[serde(deserialize_with = "deserialize_state")]
+    pub state: State,
 }
 
 /// The configuration a session starts from.
@@ -279,6 +348,7 @@ pub struct Edited {
     #[allow(dead_code)]
     pub applied: Vec<serde_json::Value>,
     pub skipped: Vec<Skipped>,
+    #[serde(deserialize_with = "deserialize_state")]
     pub state: State,
 }
 
@@ -607,10 +677,15 @@ pub struct Measured {
 // ---------------------------------------------------------------------------
 
 macro_rules! methods {
-    ($($request:ty => $name:literal, $reply:ty;)*) => {
+    ($($request:ty => $name:literal, $reply:ty $(, $decode:ident)?;)*) => {
         $(impl Method for $request {
             const NAME: &'static str = $name;
             type Reply = $reply;
+            $(
+                fn decode_reply(value: serde_json::Value) -> Result<Self::Reply, CallError> {
+                    $decode(value)
+                }
+            )?
         })*
 
         /// Every method this front-end sends, from the table that declares them.
@@ -636,19 +711,20 @@ macro_rules! notes {
 methods! {
     Hello           => "core.hello",         Greeting;
     Shutdown        => "core.shutdown",      Acknowledged;
-    WholeState      => "merge.state",        State;
-    AddFiles        => "merge.addFiles",     State;
-    NewConfig       => "merge.new",          State;
-    AppendFiles     => "merge.appendFiles",  State;
-    AppendOpenFiles => "merge.appendFiles",  State;
-    UnappendFiles   => "merge.unappendFiles", State;
-    RemoveFiles     => "merge.removeFiles",  State;
-    OpenConfig      => "merge.open",         State;
+    WholeState      => "merge.state",        State, decode_state;
+    AddFiles        => "merge.addFiles",     State, decode_state;
+    InstallEncodedTrack<'_> => "merge.installEncodedTrack", InstalledTrack;
+    NewConfig       => "merge.new",           State, decode_state;
+    AppendFiles     => "merge.appendFiles",  State, decode_state;
+    AppendOpenFiles => "merge.appendFiles",  State, decode_state;
+    UnappendFiles   => "merge.unappendFiles", State, decode_state;
+    RemoveFiles     => "merge.removeFiles",  State, decode_state;
+    OpenConfig      => "merge.open",         State, decode_state;
     SaveConfig      => "merge.save",         Acknowledged;
-    MoveFiles       => "merge.moveFiles",    State;
-    MoveTracks      => "merge.moveTracks",   State;
-    Undo            => "merge.undo",         State;
-    Redo            => "merge.redo",         State;
+    MoveFiles       => "merge.moveFiles",    State, decode_state;
+    MoveTracks      => "merge.moveTracks",   State, decode_state;
+    Undo            => "merge.undo",         State, decode_state;
+    Redo            => "merge.redo",         State, decode_state;
     SetTrack        => "merge.setTrack",     Edited;
     SetTrackMany    => "merge.setTrack",     Edited;
     Languages<'_>   => "prefs.languages",    Vocabulary;
@@ -657,7 +733,7 @@ methods! {
     ChaptersOf      => "merge.chaptersOf",   Chapters;
     ViewAttachment<'_> => "merge.viewAttachment", Viewable;
     EditTags<'_>    => "merge.editTags",     Tagged;
-    ReplaceMetadata => "merge.replaceMetadata", State;
+    ReplaceMetadata => "merge.replaceMetadata", State, decode_state;
 
     // Answered with something this front-end does not read. `setCopy` reports the
     // *effective* value, which it then re-reads the state for anyway -- and note
@@ -706,6 +782,27 @@ pub(crate) fn misshapen(error: serde_json::Error) -> CallError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_incomplete_snapshot_is_a_protocol_error_for_every_reply_shape() {
+        let reply = serde_json::json!({
+            "global": {}, "files": [], "tracks": [], "measuring": [], "muxing": false,
+            "undo": {}, "redo": {}, "future": 1,
+        });
+        assert!(WholeState::decode_reply(reply.clone()).is_ok());
+
+        let mut missing = reply;
+        missing.as_object_mut().unwrap().remove("muxing");
+        assert!(matches!(
+            AddFiles::decode_reply(missing.clone()),
+            Err(CallError::Protocol(error)) if error.contains("muxing")
+        ));
+        let nested = serde_json::json!({"track": "t1", "state": missing});
+        assert!(matches!(
+            InstallEncodedTrack::decode_reply(nested),
+            Err(CallError::Protocol(error)) if error.contains("muxing")
+        ));
+    }
 
     #[test]
     fn a_request_with_no_parameters_is_an_object_and_not_null() {

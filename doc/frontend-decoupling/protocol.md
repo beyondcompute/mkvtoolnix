@@ -34,13 +34,13 @@ follow the types in the property tables below.
 
 | method | answers |
 |---|---|
-| `core.hello` | `{protocol, version, capabilities}` |
+| `core.hello {checkMkvmerge?}` | `{protocol, version, capabilities}`. With `checkMkvmerge` enabled, fails if the resolved mkvmerge cannot report the core's version. |
 | `core.shutdown` | ends the session |
 
 Capabilities are strings, and additive features are announced rather than implied
 by the protocol number, so a partial implementation can say what it supports:
 `merge`, `identify`, `structure`, `options`, `jobs`, `notifications`,
-`trackEditing`, `undo`, `languages`.
+`trackEditing`, `undo`, `languages`, `encodedTrack`.
 
 ## Identification
 
@@ -129,6 +129,7 @@ the title and the destination — and those rules are the reason this seam exist
 | method | answers |
 |---|---|
 | `merge.addFiles {paths}` | identifies and adds; returns the state |
+| `merge.installEncodedTrack {track, path}` | validates a replacement for a standalone audio track, installs it in one request, and returns `{track, state}` with the replacement's ID |
 | `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
 | `merge.chaptersOf {file}` | the chapters inside a source file, flattened |

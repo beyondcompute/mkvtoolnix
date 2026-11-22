@@ -11,7 +11,7 @@ namespace mtx::gui::Core::Rpc {
 
 enum class Direction { Up, Down };
 
-struct Hello {};
+struct Hello { bool checkMkvmerge; };
 struct Shutdown {};
 struct State {};
 struct Measure {};
@@ -41,6 +41,11 @@ struct Identify { QString path; };
 struct AddFiles {
   static constexpr bool changesConfiguration = true;
   QStringList paths;
+};
+
+struct InstallEncodedTrack {
+  static constexpr bool changesConfiguration = true;
+  QString track, path;
 };
 
 struct AppendFiles {
@@ -118,7 +123,7 @@ struct RemoveJob { QUuid uuid; QString uuidText; };
 
 using Request = std::variant<Hello, Shutdown, State, Measure, BuildOptions, Validate, Abort,
                              GlobalSchema, TrackSchema, FileTypes, ListJobs, RunPending,
-                             New, Open, Save, Run, Identify, AddFiles, AppendFiles, UnappendFiles,
+                             New, Open, Save, Run, Identify, AddFiles, InstallEncodedTrack, AppendFiles, UnappendFiles,
                              RemoveFiles, MoveFiles, MoveTracks, CanDrop, ChaptersOf, ViewAttachment,
                              EditTags, ReplaceMetadata, SetCopy, SetTrack, SetGlobal, Undo, Redo,
                              Languages, AddJob, RemoveJob>;
