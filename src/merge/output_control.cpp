@@ -18,6 +18,8 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <QFile>
+#include <QFileInfo>
 #if defined(SYS_UNIX) || defined(SYS_APPLE)
 # include <signal.h>
 #endif
@@ -1304,24 +1306,28 @@ get_first_chapter_name_in_this_file() {
 */
 std::string
 create_output_name() {
-  std::string s = g_outfile;
+  auto path = mtx::fs::to_path(g_outfile);
+  auto s = to_utf8(Q(path.filename()));
+  auto in_output_directory = [&path](std::string const &name) {
+    return to_utf8(Q(path.parent_path() / mtx::fs::to_path(name)));
+  };
   // First possibility: %d
   int p    = s.find("%d");
   if (0 <= p) {
     s.replace(p, 2, fmt::to_string(g_file_num));
 
-    return s;
+    return in_output_directory(s);
   }
 
   // Now search for something like %02d
   auto converted = to_utf8(Q(s).replace(QRegularExpression{"%(\\d+)d"}, "{0:\\1}"));
   if (converted != s)
-    return fmt::format(fmt::runtime(converted), g_file_num);
+    return in_output_directory(fmt::format(fmt::runtime(converted), g_file_num));
 
   // If chapter names are requested, don't force a numeric suffix. The
   // chapter name template is replaced when closing the file.
   if (s.find("%c") != std::string::npos)
-    return s;
+    return g_outfile;
 
   std::string buffer = fmt::format("-{0:03}", g_file_num);
 
@@ -1332,7 +1338,7 @@ create_output_name() {
   else
     s.append(buffer);
 
-  return s;
+  return in_output_directory(s);
 }
 
 void
@@ -1437,6 +1443,14 @@ create_next_output_file() {
 
   auto this_outfile   = g_cluster_helper->split_mode_produces_many_files() ? create_output_name() : g_outfile;
   g_kax_segment       = std::make_unique<libmatroska::KaxSegment>();
+
+  // A chapter name can itself contain %c and leave an earlier split part
+  // at this template path. Refuse to truncate it when opening the next part.
+  if (g_cluster_helper->split_mode_produces_many_files() && !g_cluster_helper->discarding()) {
+    QFileInfo info{Q(this_outfile)};
+    if (info.fileName().contains(Q("%c")) && (info.exists() || info.isSymLink()))
+      mxerror(fmt::format(FY("The split output file '{0}' already exists.\n"), this_outfile));
+  }
 
   // Open the output file.
   try {
@@ -1662,12 +1676,13 @@ insert_chapter_name_in_output_file_name(boost::filesystem::path const &original_
   if (original_file_name == new_file_name)
     return;
 
-  try {
-    boost::filesystem::rename(original_file_name, new_file_name);
-    mxinfo(fmt::format(FY("The file '{0}' was renamed to '{1}'.\n"), original_file_name.string(), new_file_name.string()));
-  } catch (boost::filesystem::filesystem_error &) {
-    mxerror(fmt::format(FY("The file '{0}' could not be renamed to '{1}'.\n"), original_file_name.string(), new_file_name.string()));
-  }
+  // The next split part can resolve to the same chapter name. Keep the first
+  // file and fail instead of letting a platform rename overwrite it.
+  QFile output{Q(original_file_name)};
+  if (!output.rename(Q(new_file_name)))
+    mxerror(fmt::format(FY("The file '{0}' could not be renamed to '{1}': {2}.\n"), original_file_name.string(), new_file_name.string(), to_utf8(output.errorString())));
+
+  mxinfo(fmt::format(FY("The file '{0}' was renamed to '{1}'.\n"), original_file_name.string(), new_file_name.string()));
 }
 
 /** \brief Finishes and closes the current file

@@ -939,6 +939,7 @@
       <para>
        Another possible pattern is '<code>%c</code>' which will be replaced by the name of the first chapter in the file. Note that when
        '<code>%c</code>' is present, the pattern '<code>-%03d</code>' will not be added automatically.
+       Include '<code>%d</code>' as well if chapter names can repeat, so each split file has a unique name.
       </para>
      </listitem>
     </varlistentry>
