@@ -37,6 +37,7 @@
 #include "common/endian.h"
 #include "common/frame_timing.h"
 #include "common/hacks.h"
+#include "common/hevc/hevcc.h"
 #include "common/id_info.h"
 #include "common/iso639.h"
 #include "common/list_utils.h"
@@ -1752,17 +1753,19 @@ qtmp4_reader_c::read(generic_packetizer_c *packetizer,
   for (dmx_idx = 0; dmx_idx < m_demuxers.size(); ++dmx_idx) {
     auto &dmx = *m_demuxers[dmx_idx];
 
-    if ((-1 == dmx.ptzr) || (&ptzr(dmx.ptzr) != packetizer))
-      continue;
-
-    if (dmx.pos < dmx.m_index.size())
+    if ((-1 != dmx.ptzr) && (&ptzr(dmx.ptzr) == packetizer))
       break;
   }
 
   if (m_demuxers.size() == dmx_idx)
+    // Requested demuxer not found. This is a programming error. Bail out.
     return finish();
 
-  auto &dmx   = *m_demuxers[dmx_idx];
+  auto &dmx = *m_demuxers[dmx_idx];
+
+  if (dmx.pos >= dmx.m_index.size())
+    return finish_demuxer(dmx);
+
   auto &index = dmx.m_index[dmx.pos];
 
   m_in->setFilePointer(index.file_pos);
@@ -1785,6 +1788,7 @@ qtmp4_reader_c::read(generic_packetizer_c *packetizer,
   }
 
   if (m_in->read(buffer->get_buffer() + buffer_offset, index.size) != static_cast<uint64_t>(index.size)) {
+    // A read error occurred, e.g. due to the file being truncated. Bail out.
     mxwarn(fmt::format(FY("Quicktime/MP4 reader: Could not read chunk number {0}/{1} with size {2} from position {3}. Aborting.\n"),
                        dmx.pos, dmx.m_index.size(), index.size, index.file_pos));
     return finish();
@@ -1798,19 +1802,36 @@ qtmp4_reader_c::read(generic_packetizer_c *packetizer,
 
   m_bytes_processed += index.size;
 
-  if (dmx.pos < dmx.m_index.size())
-    return FILE_STATUS_MOREDATA;
+  return FILE_STATUS_MOREDATA;
+}
 
-  return finish();
+file_status_e
+qtmp4_reader_c::finish_demuxer(qtmp4_demuxer_c &to_finish) {
+  if (to_finish.m_finished)
+    return FILE_STATUS_DONE;
+
+  to_finish.m_finished = true;
+
+  if (to_finish.m_converter)
+    to_finish.m_converter->flush();
+
+  m_reader_packetizers[to_finish.ptzr]->flush();
+
+  // Keep going with the file if any of the demuxers have frames left to process.
+  for (auto const &to_test : m_demuxers)
+    if (!to_test->m_finished)
+      return FILE_STATUS_MOREDATA;
+
+  // No demuxer with frames left. Flush the connected converters, flush all packetizers.
+  return FILE_STATUS_DONE;
 }
 
 file_status_e
 qtmp4_reader_c::finish() {
   for (auto const &dmx : m_demuxers)
-    if (dmx->m_converter)
-      dmx->m_converter->flush();
+    finish_demuxer(*dmx);
 
-  return flush_packetizers();
+  return FILE_STATUS_DONE;
 }
 
 memory_cptr
@@ -2126,6 +2147,7 @@ qtmp4_reader_c::create_packetizer(int64_t tid) {
 
     dmx.set_packetizer_display_dimensions();
     dmx.set_packetizer_color_properties();
+    dmx.set_packetizer_stereo_mode();
 
   } else if (dmx.is_audio()) {
     if (dmx.codec.is(codec_c::type_e::A_AAC))
@@ -2268,6 +2290,8 @@ qtmp4_reader_c::identify() {
                                 :                                              std::optional<unsigned int>{};
       if (bit_depth)
         info.set(mtx::id::video_bit_depth, *bit_depth);
+      if (dmx.v_stereo_mode)
+        info.add(mtx::id::stereo_mode, static_cast<int>(*dmx.v_stereo_mode));
 
       if (dmx.v_color_primaries != 2)
         info.set(mtx::id::color_primaries, dmx.v_color_primaries);
@@ -2473,7 +2497,8 @@ qtmp4_demuxer_c::calculate_timestamps_constant_sample_size() {
     auto frame_offset = chunk_index < num_frame_offsets ? frame_offset_table[chunk_index] : 0;
 
     timestamps.push_back(to_nsecs(static_cast<uint64_t>(chunk.samples) * track_duration + frame_offset));
-    durations.push_back(to_nsecs(static_cast<uint64_t>(chunk.size)     * track_duration));
+    if (durations.size() < timestamps.size())
+      durations.push_back(to_nsecs(static_cast<uint64_t>(chunk.size) * track_duration));
     frame_indices.push_back(chunk_index);
 
     ++chunk_index;
@@ -2503,6 +2528,9 @@ qtmp4_demuxer_c::calculate_timestamps_variable_sample_size() {
   int64_t avg_duration = 0, num_good_frames = 0;
 
   for (int frame = 0; static_cast<int>(num_samples) > (frame + 1); ++frame) {
+    if (durations.size() >= timestamps.size())
+      break;
+
     int64_t diff = timestamps_before_offsets[frame + 1] - timestamps_before_offsets[frame];
 
     if (0 >= diff)
@@ -2514,7 +2542,8 @@ qtmp4_demuxer_c::calculate_timestamps_variable_sample_size() {
     }
   }
 
-  durations.push_back(0);
+  while (durations.size() < timestamps.size())
+    durations.push_back(0);
 
   if (num_good_frames) {
     avg_duration /= num_good_frames;
@@ -2644,6 +2673,7 @@ qtmp4_demuxer_c::update_tables() {
     for (i = 0; (i < durmap_table[j].number) && (s < num_samples); ++i) {
       sample_table[s].pts  = pts;
       pts                 += durmap_table[j].duration;
+      durations.push_back(to_nsecs(durmap_table[j].duration));
       ++s;
     }
   }
@@ -2998,6 +3028,12 @@ qtmp4_demuxer_c::set_packetizer_color_properties() {
   if (v_color_matrix_coefficients != 2) {
     m_reader.m_reader_packetizers[ptzr]->set_video_color_matrix(v_color_matrix_coefficients, option_source_e::container);
   }
+}
+
+void
+qtmp4_demuxer_c::set_packetizer_stereo_mode() {
+  if (v_stereo_mode)
+    m_reader.m_reader_packetizers[ptzr]->set_video_stereo_mode(*v_stereo_mode, option_source_e::bitstream);
 }
 
 void
@@ -3687,6 +3723,8 @@ qtmp4_demuxer_c::check_for_hevc_video_annex_b_bitstream() {
     priv.clear();
     priv.emplace_back(parser.get_configuration_record());
 
+    v_stereo_mode = parser.get_stereo_mode();
+
     break;
   }
 
@@ -3806,34 +3844,76 @@ qtmp4_demuxer_c::verify_video_parameters() {
 
 bool
 qtmp4_demuxer_c::derive_track_params_from_avc_bitstream() {
-  priv.clear();
+  // Builds the avcC from the first frames if the track does not have one.
+  //
+  // The frame packing arrangement is signalled in an SEI message inside the
+  // bitstream only, never in the avcC, so the first frames are parsed even
+  // when the decoder configuration record is present. Doing it here means the
+  // stereo mode is known during file identification already.
+  auto have_configuration_record = !priv.empty() && (4 <= priv[0]->get_size());
 
-  // No avcC content? Try to build one from the first frames.
+  if (!have_configuration_record)
+    priv.clear();
+
   auto mem = read_first_bytes(10'000);
 
-  mxdebug_if(m_debug_headers, fmt::format("derive_track_params_from_avc_bitstream: deriving avcC from bitstream; read {0} bytes\n", mem ? mem->get_size() : 0));
+  mxdebug_if(m_debug_headers, fmt::format("derive_track_params_from_avc_bitstream: read {0} bytes; avcC present? {1}\n", mem ? mem->get_size() : 0, have_configuration_record));
 
   if (!mem)
-    return false;
+    return have_configuration_record;
 
   mtx::avc::es_parser_c parser;
 
-  parser.add_bytes(mem->get_buffer(), mem->get_size());
+  if (have_configuration_record) {
+    parser.set_configuration_record(priv[0]);
+    parser.add_bytes_framed(mem, (priv[0]->get_buffer()[4] & 0x03) + 1);
+
+  } else
+    parser.add_bytes(mem->get_buffer(), mem->get_size());
+
   parser.flush();
 
-  if (parser.headers_parsed())
+  if (!have_configuration_record && parser.headers_parsed())
     priv.emplace_back(parser.get_configuration_record());
 
-  mxdebug_if(m_debug_headers, fmt::format("derive_track_params_from_avc_bitstream: avcC derived? size {0} bytes\n", !priv.empty() && priv[0] ? priv[0]->get_size() : 0));
+  v_stereo_mode = parser.get_stereo_mode();
+
+  mxdebug_if(m_debug_headers, fmt::format("derive_track_params_from_avc_bitstream: avcC size {0} bytes; stereo mode {1}\n", !priv.empty() && priv[0] ? priv[0]->get_size() : 0, v_stereo_mode ? static_cast<int>(*v_stereo_mode) : -1));
 
   return !priv.empty() && priv[0]->get_size();
 }
 
+void
+qtmp4_demuxer_c::derive_track_params_from_hevc_bitstream() {
+  // The frame packing arrangement is signalled only in an SEI message inside
+  // the bitstream, never in the hvcC, so look at the first frames even when
+  // the decoder configuration is present. Doing it here means the result is
+  // known during file identification already. Annex B streams were already
+  // parsed when they were detected.
+  if (m_hevc_is_annex_b || priv.empty() || (23 > priv[0]->get_size()))
+    return;
+
+  auto mem = read_first_bytes(10'000);
+  if (!mem)
+    return;
+
+  try {
+    mtx::hevc::es_parser_c parser;
+
+    parser.set_configuration_record(priv[0]);
+    parser.add_bytes_framed(mem, mtx::hevc::hevcc_c::unpack(priv[0]).m_size_nalu_minus_one + 1);
+    parser.flush();
+
+    v_stereo_mode = parser.get_stereo_mode();
+
+  } catch (...) {
+  }
+
+  mxdebug_if(m_debug_headers, fmt::format("derive_track_params_from_hevc_bitstream: stereo mode from frame packing SEI: {0}\n", v_stereo_mode ? static_cast<int>(*v_stereo_mode) : -1));
+}
+
 bool
 qtmp4_demuxer_c::verify_avc_video_parameters() {
-  if (!priv.empty() && (4 <= priv[0]->get_size()))
-    return true;
-
   if (derive_track_params_from_avc_bitstream())
     return true;
 
@@ -3847,6 +3927,8 @@ qtmp4_demuxer_c::verify_hevc_video_parameters() {
     mxwarn(fmt::format(FY("Quicktime/MP4 reader: MPEGH part 2/HEVC track {0} is missing its decoder config. Skipping this track.\n"), id));
     return false;
   }
+
+  derive_track_params_from_hevc_bitstream();
 
   return true;
 }

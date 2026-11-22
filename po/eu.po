@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: mkvtoonix-eu\n"
 "Report-Msgid-Bugs-To: Moritz Bunkus <mo@bunkus.online>\n"
-"POT-Creation-Date: 2026-06-06 22:19+0200\n"
+"POT-Creation-Date: 2026-11-22 12:24+0100\n"
 "PO-Revision-Date: 2016-01-14 08:27+0000\n"
 "Last-Translator: Xabier Aramendi <azpidatziak@gmail.com>, 2016-2018,2020\n"
 "Language-Team: Basque (http://www.transifex.com/moritz-bunkus/mkvtoolnix/"
@@ -51,8 +51,8 @@ msgstr ""
 #: src/common/kax_info.cpp:867
 #: src/common/kax_info.cpp:880
 #: src/common/stereo_mode.cpp:70
-#: src/input/r_matroska.cpp:131
-#: src/input/r_matroska.cpp:3019
+#: src/input/r_matroska.cpp:135
+#: src/input/r_matroska.cpp:3101
 #: src/mkvtoolnix-gui/info/element_viewer_dialog.cpp:118
 #: src/mkvtoolnix-gui/info/model.cpp:119
 #: src/mkvtoolnix-gui/info/model.cpp:120
@@ -1115,15 +1115,25 @@ msgstr ""
 
 #: src/common/hacks.cpp:73
 #, no-c-format
+msgid "Video frames without a container timestamp (e.g. from elementary stream files) are normally timed by counting fields or frames from the last known timestamp, each timestamp worked out exactly and rounded to the nearest nanosecond."
+msgstr ""
+
+#: src/common/hacks.cpp:74
+#, no-c-format
+msgid "If this hack is enabled, mkvmerge adds up frame durations cut to whole nanoseconds as earlier versions did, which makes the timestamps fall slowly behind the stream's own clock."
+msgstr ""
+
+#: src/common/hacks.cpp:75
+#, no-c-format
 msgid "No help available."
 msgstr "Ez dago laguntzarik eskuragarri."
 
-#: src/common/hacks.cpp:95
+#: src/common/hacks.cpp:97
 #, no-c-format
 msgid "Valid hacks are:\n"
 msgstr "Baliozko aldaketak dira:\n"
 
-#: src/common/hacks.cpp:119
+#: src/common/hacks.cpp:121
 #, no-c-format, c++-format
 msgid "'{0}' is not a valid hack.\n"
 msgstr "'{0}' ez da ebaketa baliozko bat.\n"
@@ -1266,7 +1276,7 @@ msgid "Segment"
 msgstr "Zatia"
 
 #: src/common/kax_element_names.cpp:87
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:615
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:617
 #: src/propedit/options.cpp:197
 #: src/propedit/propedit_cli_parser.cpp:167
 #: src/propedit/propedit_cli_parser.cpp:279
@@ -1893,7 +1903,7 @@ msgstr "'Behartu erakuspena' ikurra"
 
 #: src/common/kax_element_names.cpp:213
 #: src/common/property_element.cpp:146
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2324
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2323
 #: src/mkvtoolnix-gui/forms/merge/select_disc_library_information_dialog.h:76
 #: src/mkvtoolnix-gui/forms/merge/select_playlist_dialog.h:320
 #: src/mkvtoolnix-gui/forms/merge/select_playlist_dialog.h:334
@@ -2047,7 +2057,7 @@ msgstr "Cue xeh. kodek egoera"
 
 #: src/common/kax_element_names.cpp:246
 #: src/mkvtoolnix-gui/forms/header_editor/attachments_page.h:109
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2347
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2346
 #: src/mkvtoolnix-gui/header_editor/attachments_page.cpp:18
 #: src/propedit/options.cpp:220
 #, no-c-format
@@ -2471,8 +2481,8 @@ msgstr "{0}: salbuespen bat gertatu da (mezua: {1}; mota: {2})."
 #: src/common/kax_file.cpp:58
 #: src/common/kax_file.cpp:64
 #: src/common/kax_file.cpp:70
-#: src/input/r_matroska.cpp:1768
-#: src/input/r_matroska.cpp:2501
+#: src/input/r_matroska.cpp:1846
+#: src/input/r_matroska.cpp:2579
 #, no-c-format
 msgid "This usually indicates a damaged file structure."
 msgstr "Honek arrunt agiri egitura hondatua adierazten du."
@@ -2480,15 +2490,15 @@ msgstr "Honek arrunt agiri egitura hondatua adierazten du."
 #: src/common/kax_file.cpp:59
 #: src/common/kax_file.cpp:65
 #: src/common/kax_file.cpp:71
-#: src/input/r_matroska.cpp:1768
-#: src/input/r_matroska.cpp:2501
+#: src/input/r_matroska.cpp:1846
+#: src/input/r_matroska.cpp:2579
 #, no-c-format
 msgid "The file will not be processed further."
 msgstr "Agiria ez da gehiago prozesatuko."
 
 #: src/common/kax_file.cpp:69
-#: src/input/r_matroska.cpp:1767
-#: src/input/r_matroska.cpp:2500
+#: src/input/r_matroska.cpp:1845
+#: src/input/r_matroska.cpp:2578
 #, no-c-format, c++-format
 msgid "{0}: an unknown exception occurred."
 msgstr "{0}: salbuespen ezezagun bat gertatu da."
@@ -2703,14 +2713,14 @@ msgstr "Bidea: {0}: {1}. Kodek ID-a: {2}{3}{4}{5}\n"
 
 #: src/common/kax_info.cpp:639
 #: src/common/kax_info.cpp:842
-#: src/input/r_matroska.cpp:132
+#: src/input/r_matroska.cpp:136
 #, no-c-format
 msgid "audio"
 msgstr "audioa"
 
 #: src/common/kax_info.cpp:640
 #: src/common/kax_info.cpp:843
-#: src/input/r_matroska.cpp:134
+#: src/input/r_matroska.cpp:138
 #, no-c-format
 msgid "video"
 msgstr "bideoa"
@@ -2723,7 +2733,7 @@ msgstr "azpidatziak"
 
 #: src/common/kax_info.cpp:642
 #: src/common/kax_info.cpp:845
-#: src/input/r_matroska.cpp:133
+#: src/input/r_matroska.cpp:137
 #, no-c-format
 msgid "buttons"
 msgstr "botoiak"
@@ -3191,7 +3201,7 @@ msgid "A unique ID to identify the Track. This should be kept the same when maki
 msgstr "ID bakar bat Bidea ezagutarazteko. Hau Bidearen zuzeneko jario kopia bat beste agiri batera egitearen berdina izan behar da."
 
 #: src/common/property_element.cpp:135
-#: src/mkvtoolnix-gui/merge/input.cpp:572
+#: src/mkvtoolnix-gui/merge/input.cpp:577
 #, fuzzy, no-c-format
 msgid "Can be set if the track contains commentary."
 msgstr "Ezarri bidea erabilia den."
@@ -3217,25 +3227,25 @@ msgid "Can be set for tracks containing onscreen text or foreign-language dialog
 msgstr ""
 
 #: src/common/property_element.cpp:139
-#: src/mkvtoolnix-gui/merge/input.cpp:568
+#: src/mkvtoolnix-gui/merge/input.cpp:573
 #, no-c-format
 msgid "Can be set if the track is suitable for users with hearing impairments."
 msgstr ""
 
 #: src/common/property_element.cpp:140
-#: src/mkvtoolnix-gui/merge/input.cpp:571
+#: src/mkvtoolnix-gui/merge/input.cpp:576
 #, no-c-format
 msgid "Can be set if the track is in the content's original language (not a translation)."
 msgstr ""
 
 #: src/common/property_element.cpp:141
-#: src/mkvtoolnix-gui/merge/input.cpp:570
+#: src/mkvtoolnix-gui/merge/input.cpp:575
 #, no-c-format
 msgid "Can be set if the track contains textual descriptions of video content suitable for playback via a text-to-speech system for a visually-impaired user."
 msgstr ""
 
 #: src/common/property_element.cpp:142
-#: src/mkvtoolnix-gui/merge/input.cpp:569
+#: src/mkvtoolnix-gui/merge/input.cpp:574
 #, no-c-format
 msgid "Can be set if the track is suitable for users with visual impairments."
 msgstr ""
@@ -4194,17 +4204,22 @@ msgstr "'{0}' etiketak edo ezaugarriak {1} kokapenean datu baliogabeak edo gaizk
 msgid "The tag or attribute '{0}' at position {1} contains data that is outside its allowed range."
 msgstr "'{0}' etiketak edo ezaugarriak {1} kokapenean ahalbideturiko maitetaik kanpo dauden datuak ditu."
 
-#: src/extract/attachments.cpp:103
+#: src/extract/attachments.cpp:104
 #, no-c-format, c++-format
 msgid "An attachment with the ID {0} was not found.\n"
 msgstr "{0} ID-a duen eranskin bat ez da aurkitu\n"
 
-#: src/extract/attachments.cpp:109
+#: src/extract/attachments.cpp:111
+#, no-c-format, c++-format
+msgid "Attachment {0}: neither was a file name to write to given on the command line, nor is one stored in the source file.\n"
+msgstr ""
+
+#: src/extract/attachments.cpp:113
 #, no-c-format, c++-format
 msgid "The attachment #{0}, ID {1}, MIME type {2}, size {3}, is written to '{4}'.\n"
 msgstr "#{0}, ID {1} eranskina, MIME mota {2}, neurria {3}, '{4}'-ra idazten da.\n"
 
-#: src/extract/attachments.cpp:115
+#: src/extract/attachments.cpp:119
 #: src/extract/cues.cpp:73
 #: src/extract/mkvextract.cpp:79
 #: src/extract/tracks.cpp:390
@@ -4944,200 +4959,200 @@ msgstr "Ezin izan da aurkitu DTS idazburu baliozkorik bide honen lehen frametan.
 msgid "Invalid Vorbis headers in AVI audio track."
 msgstr "Vorbis idazburu baliogabeak AVI-aren audio bidean."
 
-#: src/input/r_flac.cpp:91
+#: src/input/r_flac.cpp:92
 #, no-c-format
 msgid "flac_reader: could not initialize the FLAC packetizer.\n"
 msgstr "flac_reader: ezin da FLAC paketatzailea abiarazi.\n"
 
-#: src/input/r_flac.cpp:126
+#: src/input/r_flac.cpp:127
 #, no-c-format
 msgid "+-> Parsing the FLAC file. This can take a LONG time.\n"
 msgstr "+-> FLAC agiriaren azterketa. Honek LUZE iraun dezake.\n"
 
-#: src/input/r_flac.cpp:134
+#: src/input/r_flac.cpp:135
 #, no-c-format
 msgid "No metadata block found. This file is broken.\n"
 msgstr "Ez da metadatu blokerik aurkitu. Agiri hau hautsita dago.\n"
 
-#: src/input/r_flac.cpp:153
+#: src/input/r_flac.cpp:154
 #, no-c-format, c++-format
 msgid "+-> Pre-parsing FLAC file: {0}%{1}"
 msgstr "+-> FLAC agiriaren aurre-azterketa: {0}%{1}"
 
-#: src/input/r_flac.cpp:176
+#: src/input/r_flac.cpp:177
 #, no-c-format
 msgid "+-> Pre-parsing FLAC file: 100%\n"
 msgstr "+-> FLAC agiriaren aurre-azterketa: 100%\n"
 
-#: src/input/r_flac.cpp:181
+#: src/input/r_flac.cpp:182
 #, no-c-format
 msgid "flac_reader: Could not read all header packets.\n"
 msgstr "flac_reader: Ezin dira idazburu pakete guztiak irakurri.\n"
 
-#: src/input/r_matroska.cpp:135
+#: src/input/r_matroska.cpp:139
 #, no-c-format
 msgid "subtitle"
 msgstr "azpidatzia"
 
-#: src/input/r_matroska.cpp:423
+#: src/input/r_matroska.cpp:430
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no WAVEFORMATEX struct present. Therefore we don't have a format ID to identify the audio codec used.\n"
 msgstr "matroska_reader: {0} bidearentzako Kodek ID-a '{1}' da, baina ez dago WAVEFORMATEX egiturarik. Hortaz ez dugu heuskarri ID-rik erabilitako audio kodeka ezagutzeko.\n"
 
-#: src/input/r_matroska.cpp:445
+#: src/input/r_matroska.cpp:452
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} samples per second, but WAVEFORMATEX says that there are {2}.\n"
 msgstr "matroska_reader: (MS bateragarritasun modua {0} bidearentzat) Matroskak dio {1} lagin daudela segunduko, baina WAVEFORMATEX-ek dio {2} daudela.\n"
 
-#: src/input/r_matroska.cpp:454
+#: src/input/r_matroska.cpp:461
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} channels, but the WAVEFORMATEX says that there are {2}.\n"
 msgstr "matroska_reader: (MS bateragarritasun modua {0} bidearentzat) Matroskak dio {1} bide daudela, baina WAVEFORMATEX-ek dio {2} daudela.\n"
 
-#: src/input/r_matroska.cpp:463
+#: src/input/r_matroska.cpp:470
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} bits per sample, but the WAVEFORMATEX says that there are {2}.\n"
 msgstr "matroska_reader: (MS bateragarritasun modua {0} bidearentzat) Matroskak dio {1} bit lagineko daudela, baina WAVEFORMATEX-ek dio {2} daudela.\n"
 
-#: src/input/r_matroska.cpp:478
-#: src/input/r_matroska.cpp:525
-#: src/input/r_matroska.cpp:548
-#: src/input/r_matroska.cpp:735
-#: src/input/r_matroska.cpp:745
-#: src/input/r_matroska.cpp:766
+#: src/input/r_matroska.cpp:485
+#: src/input/r_matroska.cpp:532
+#: src/input/r_matroska.cpp:555
+#: src/input/r_matroska.cpp:813
+#: src/input/r_matroska.cpp:823
+#: src/input/r_matroska.cpp:844
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but the private codec data does not contain valid headers.\n"
 msgstr "matroska_reader: {0} bidearentzako Kodek ID-a '{1}' da, baina kodek pribatu datuek ez dute baliozko idazbururik.\n"
 
-#: src/input/r_matroska.cpp:516
+#: src/input/r_matroska.cpp:523
 #, no-c-format, c++-format
 msgid "matroska_reader: mkvmerge was not compiled with FLAC support. Ignoring track {0}.\n"
 msgstr "matroska_reader: mkvmerge ez da FLAC sostenguarekin bildua izan. {0} bide ezikusten.\n"
 
-#: src/input/r_matroska.cpp:652
+#: src/input/r_matroska.cpp:659
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no BITMAPINFOHEADER struct present. Therefore we don't have a FourCC to identify the video codec used.\n"
 msgstr "matroska_reader: {0} bidearentzako Kodek ID-a '{1}' da, baina ez dago BITMAPINFOHEADER egiturarik. Hortaz ez dugu FourCC bat erabilitako bideo kodeka ezagutzeko.\n"
 
-#: src/input/r_matroska.cpp:664
+#: src/input/r_matroska.cpp:671
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode, track {0}) Matroska says video width is {1}, but the BITMAPINFOHEADER says {2}.\n"
 msgstr "matroska_reader: (MS bateragarritasun modua, {0} bidea) Matroskak dio bideo zabalera {1} dela, baina BITMAPINFOHEADER-ek dio {2}.\n"
 
-#: src/input/r_matroska.cpp:673
+#: src/input/r_matroska.cpp:680
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode, track {0}) Matroska says video height is {1}, but the BITMAPINFOHEADER says {2}.\n"
 msgstr "matroska_reader: (MS bateragarritasun modua, {0} bidea) Matroskak dio bideo garaiera {1} dela, baina BITMAPINFOHEADER-ek dio {2}.\n"
 
-#: src/input/r_matroska.cpp:692
+#: src/input/r_matroska.cpp:764
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no codec private headers.\n"
 msgstr "matroska_reader: {0} bidearentzako Kodek ID-a '{1}' da, baina ez dago kodek pribatu idazbururik.\n"
 
-#: src/input/r_matroska.cpp:718
+#: src/input/r_matroska.cpp:796
 #, no-c-format, c++-format
 msgid "matroska_reader: The width for track {0} was not set.\n"
 msgstr "matroska_reader: {0} bidearen zabalera ez da ezarri.\n"
 
-#: src/input/r_matroska.cpp:724
+#: src/input/r_matroska.cpp:802
 #, no-c-format, c++-format
 msgid "matroska_reader: The height for track {0} was not set.\n"
 msgstr "matroska_reader:  {0} bidearen garaiera ez da ezarri.\n"
 
-#: src/input/r_matroska.cpp:784
+#: src/input/r_matroska.cpp:862
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no private data found.\n"
 msgstr "matroska_reader: {0} bidearentzako Kodek ID-a '{1}' da, baina ez da datu pribaturik aurkitu.\n"
 
-#: src/input/r_matroska.cpp:797
+#: src/input/r_matroska.cpp:875
 #, no-c-format, c++-format
 msgid "The VobSub subtitle track {0} does not contain its index in the CodecPrivate element."
 msgstr "{0} VobSub azpidatzi bideak ez du bere aurkibidea CodecPrivate elementuan."
 
-#: src/input/r_matroska.cpp:798
+#: src/input/r_matroska.cpp:876
 #, no-c-format
 msgid "A default index and with it default settings for the width, height and color palette will be used instead."
 msgstr "Berezko aurkibide bat eta berezko ezarpenak erabiliko dira zabalera, garaiera eta margolarentzat."
 
-#: src/input/r_matroska.cpp:831
+#: src/input/r_matroska.cpp:909
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID '{0}' for track {1} is unknown.\n"
 msgstr "matroska_reader: {0} Kodek ID-a '{1}' bidearentzat ezezaguna da.\n"
 
-#: src/input/r_matroska.cpp:864
+#: src/input/r_matroska.cpp:942
 #, no-c-format, c++-format
 msgid "matroska_reader: unknown demultiplexer type for track {0}: '{1}'\n"
 msgstr "matroska_reader: multiplexaketa mota ezezaguna {0} bidearentzat: '{1}'\n"
 
-#: src/input/r_matroska.cpp:869
+#: src/input/r_matroska.cpp:947
 #, no-c-format, c++-format
 msgid "matroska_reader: Track {0} seems to be ok.\n"
 msgstr "matroska_reader: {0} bidea ongi dagoela dirudi.\n"
 
-#: src/input/r_matroska.cpp:1345
+#: src/input/r_matroska.cpp:1423
 #, no-c-format
 msgid "matroska_reader: Pixel width is missing.\n"
 msgstr "matroska_reader: Ez dago pixel zabalera.\n"
 
-#: src/input/r_matroska.cpp:1347
+#: src/input/r_matroska.cpp:1425
 #, no-c-format
 msgid "matroska_reader: Pixel height is missing.\n"
 msgstr "matroska_reader: Ez dago pixel garaiera.\n"
 
-#: src/input/r_matroska.cpp:1399
+#: src/input/r_matroska.cpp:1477
 #, no-c-format, c++-format
 msgid "Track {0} is missing its track UID element which is required to be present by the Matroska specification. If the file contains tags then those tags might be broken.\n"
 msgstr "{0} bidea ez dago eta bere bide UID elementoa beharrezkoa da egotea Matroska berezitasunerako. Agiriak etiketak baditu badaiteke etiketa hauek hautsita egotea.\n"
 
-#: src/input/r_matroska.cpp:1677
+#: src/input/r_matroska.cpp:1755
 #, no-c-format
 msgid "matroska_reader: no EBML head found.\n"
 msgstr "matroska_reader: Ez da EBML idazburua aurkitu.\n"
 
-#: src/input/r_matroska.cpp:1697
-#: src/input/r_matroska.cpp:1710
+#: src/input/r_matroska.cpp:1775
+#: src/input/r_matroska.cpp:1788
 #, no-c-format
 msgid "matroska_reader: No segment found.\n"
 msgstr "matroska_reader: Ez da zatirik aurkitu.\n"
 
-#: src/input/r_matroska.cpp:1795
+#: src/input/r_matroska.cpp:1873
 #, no-c-format, c++-format
 msgid "Using the generic output module for track type '{0}'.\n"
 msgstr "Irteera modulo generikoa erabiltzen '{0}' bide motarako.\n"
 
-#: src/input/r_matroska.cpp:1869
+#: src/input/r_matroska.cpp:1947
 #, fuzzy, no-c-format, c++-format
 msgid "Could not keep a track's UID {0} because it is already allocated for another track. A new random UID will be allocated automatically.\n"
 msgstr "matroska_reader: Ezin izan zaio {0} bide UID-ari heutsi jadanik agiri berriari esleiturik dagoelako.\n"
 
-#: src/input/r_matroska.cpp:1961
-#: src/input/r_matroska.cpp:1978
+#: src/input/r_matroska.cpp:2039
+#: src/input/r_matroska.cpp:2056
 #, no-c-format
 msgid "Malformed AAC codec initialization data found.\n"
 msgstr "AAC kodek abiarazpen datu hondatuak aurkitu dira.\n"
 
-#: src/input/r_matroska.cpp:1971
+#: src/input/r_matroska.cpp:2049
 #, no-c-format, c++-format
 msgid "Malformed codec id '{0}'.\n"
 msgstr "Kodek id hondatua: '{0}'.\n"
 
-#: src/input/r_matroska.cpp:2089
+#: src/input/r_matroska.cpp:2167
 #, no-c-format, c++-format
 msgid "'{0}': You're copying an Opus track that was written in experimental mode. The resulting track will be written in final mode, but one detail cannot be recovered from a track written in experimental mode: the end trimming. This means that a decoder might output a few samples more than originally intended. You should re-multiplex from the original Opus file if possible.\n"
 msgstr "'{0}': Modu esperimentalean multiplexatu den Opus bide bat kopiatzen ari zara. Emaitza bidea azken moduan idatziko da, baina xehetasun bat ezin da berreskuratu modu esperimentalean idatzitako bide batetik: apaingarri amaiera. Honek esanahi du dekodeatzaileak jatorrian nahi baino lagin gutxi batzuk gehiago izan ditzakeela irteeran. Ahal bada jatorrizko Opus agiritik ber-multiplexatu behar duzu.\n"
 
-#: src/input/r_matroska.cpp:2323
+#: src/input/r_matroska.cpp:2401
 #, no-c-format
 msgid "Unsupported track type for this track.\n"
 msgstr "Bide mota sostengatu gabea bide honentzat.\n"
 
-#: src/input/r_matroska.cpp:2532
-#: src/input/r_matroska.cpp:2652
+#: src/input/r_matroska.cpp:2610
+#: src/input/r_matroska.cpp:2730
 #, no-c-format, c++-format
 msgid "A block was found at timestamp {0} for track number {1}. However, no headers were found for that track number. The block will be skipped.\n"
 msgstr "Bloke bat aurkitu da {0} denbora-irarketan {1} bide zenbakiarentzat. Horrela ere, ez da idazbururik aurkitu bide zenbaki horretarako. Blokea jauzi egingo da.\n"
 
-#: src/input/r_matroska.cpp:3002
+#: src/input/r_matroska.cpp:3084
 #, no-c-format, c++-format
 msgid "unknown, format tag 0x{0:04x}"
 msgstr "ezezaguna, heuskarri etiketa 0x{0:04x}"
@@ -5247,152 +5262,152 @@ msgstr "flac_header_extraction: Ezin da FLAC dekodeatzailea abiarazi.\n"
 msgid "Could not read the FLAC header packets.\n"
 msgstr "Ezin dira FLAC idazburu paketeak irakurri.\n"
 
-#: src/input/r_qtmp4.cpp:113
+#: src/input/r_qtmp4.cpp:114
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: '{0}' atom is too small. Expected size: >= {1}. Actual size: {2}.\n"
 msgstr "Quicktime/MP4 irakurgailua: '{0}' atomoa txikiegia da. Itxarondako neurria: >= {1}. Oraingo neurria: {2}.\n"
 
-#: src/input/r_qtmp4.cpp:140
+#: src/input/r_qtmp4.cpp:141
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Invalid chunk size {0} at {1}.\n"
 msgstr "Quicktime/MP4 irakurgailua: Chunk-argibide neurri baliogabea {0} --> {1}.\n"
 
-#: src/input/r_qtmp4.cpp:316
+#: src/input/r_qtmp4.cpp:317
 #, no-c-format
 msgid "Quicktime/MP4 reader: Have not found any header atoms.\n"
 msgstr "Quicktime/MP4 irakurgailua: Ez da idazburu atomorik aurkitu.\n"
 
-#: src/input/r_qtmp4.cpp:319
+#: src/input/r_qtmp4.cpp:320
 #, no-c-format
 msgid "Quicktime/MP4 reader: Have not found the 'mdat' atom. No movie data found.\n"
 msgstr "Quicktime/MP4 irakurgailua: Ez da 'mdat' atomoa aurkitu. Ez da filma daturik aurkitu.\n"
 
-#: src/input/r_qtmp4.cpp:458
+#: src/input/r_qtmp4.cpp:459
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers with an unknown or unsupported compression algorithm '{0}'. Aborting.\n"
 msgstr "Quicktime/MP4 irakurgailua: Agiri honek idazburu konprimitu konpresio algoritmo ezezaguna edo sostengu gabea erabiltzen du: '{0}'. Uzten.\n"
 
-#: src/input/r_qtmp4.cpp:482
+#: src/input/r_qtmp4.cpp:483
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but the zlib library could not be initialized. Error code from zlib: {0}. Aborting.\n"
 msgstr "Quicktime/MP4 irakurgailua: Agiri honek idazburu konprimituak erabiltzen ditu, baina zlib liburutegia ezin izan da abiarazi. Akats kodea zlib-tik: {0}. Uzten.\n"
 
-#: src/input/r_qtmp4.cpp:487
+#: src/input/r_qtmp4.cpp:488
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but they could not be uncompressed. Error code from zlib: {0}. Aborting.\n"
 msgstr "Quicktime/MP4 irakurgailua: Agiri honek idazburu konprimituak erabiltzen ditu, baina ezin da deskonprimitu. Akats kodea zlib-tik: {0}. Uzten.\n"
 
-#: src/input/r_qtmp4.cpp:491
+#: src/input/r_qtmp4.cpp:492
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but the expected uncompressed size ({0}) was not what is available after uncompressing ({1}).\n"
 msgstr "Quicktime/MP4 irakurgailua: Agiri honek idazburu konprimituak erabiltzen ditu, baina itxarondako deskonpresio neurria ({0}) ez da ({1}) deskonprimitu ondoren eskuragarri dagoena.\n"
 
-#: src/input/r_qtmp4.cpp:682
+#: src/input/r_qtmp4.cpp:683
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The 'media header' atom ('mdhd') uses the unsupported version {0}.\n"
 msgstr "Quicktime/MP4 irakurgailua: (\"mdhd\") 'multimedia idazburu' atomoak sostengatu gabeko {0} bertsioa erabiltzen du.\n"
 
-#: src/input/r_qtmp4.cpp:687
+#: src/input/r_qtmp4.cpp:688
 #, no-c-format
 msgid "Quicktime/MP4 reader: The 'time scale' parameter was 0. This is not supported.\n"
 msgstr "Quicktime/MP4 irakurgailua: 'denbora neurria' parametroa 0 izan da. Hau ez dago sostengaturik.\n"
 
-#: src/input/r_qtmp4.cpp:1252
+#: src/input/r_qtmp4.cpp:1273
 #, no-c-format, c++-format
 msgid "The MP4 file '{0}' contains chapters whose format was not recognized. This is often the case if the chapters are not encoded in UTF-8. Use the '--chapter-charset' option in order to specify the charset to use.\n"
 msgstr "'{0}' MP4 agiriak ezagutzen ez den heuskarri bateko atalak ditu. Hau batzuetan gertatzen da atalak ez daudenean UTF-8-an kodeatuta. Erabili '--chapter-charset' aukera erabiltzeko hizkikodea adierazteko.\n"
 
-#: src/input/r_qtmp4.cpp:1382
+#: src/input/r_qtmp4.cpp:1403
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The 'size' field is too small in the stream description atom for track ID {0}.\n"
 msgstr "Quicktime/MP4 irakurgailua: 'neurria' eremua txikiegia da jario azalpen atomoan {0} ID-dun bidearentzat.\n"
 
-#: src/input/r_qtmp4.cpp:1389
+#: src/input/r_qtmp4.cpp:1410
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the stream description atom for track ID {0}.\n"
 msgstr "Quicktime/MP4 irakurgailua: Ezin da irakurri {0} ID-dun biderentzako jario azalpen atomoa.\n"
 
-#: src/input/r_qtmp4.cpp:1763
+#: src/input/r_qtmp4.cpp:1790
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read chunk number {0}/{1} with size {2} from position {3}. Aborting.\n"
 msgstr "Quicktime/MP4 irakurgailua: Ezin da irakurri {0}/{1} zenbakiko chunk-argibidea {2} neurriarekin {3} kokapenetik. Uzten.\n"
 
-#: src/input/r_qtmp4.cpp:1820
+#: src/input/r_qtmp4.cpp:1864
 #, no-c-format
 msgid "No AC-3 header found in first frame; track will be skipped.\n"
 msgstr "Ez AC-3 idazburua aurkitu da lehen framean: bidea jauzi egingo da.\n"
 
-#: src/input/r_qtmp4.cpp:2595
+#: src/input/r_qtmp4.cpp:2647
 #, no-c-format
 msgid "Quicktime/MP4 reader: Constant sample size & variable duration not yet supported. Contact the author if you have such a sample file.\n"
 msgstr "Quicktime/MP4 irakurgailua: Lagin-neurri aldagaitza eta iraupen aldakorra ez dago sostengaturik oraindik. Jarri harremanetan egilearekin lagin agiri bat baduzu.\n"
 
-#: src/input/r_qtmp4.cpp:3000
+#: src/input/r_qtmp4.cpp:3058
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the sound description atom for track ID {0}.\n"
 msgstr "Quicktime/MP4 irakurgailua: Ezin da irakurri {0} ID-dun biderentzako soinu azalpen atomoa.\n"
 
-#: src/input/r_qtmp4.cpp:3010
-#: src/input/r_qtmp4.cpp:3094
+#: src/input/r_qtmp4.cpp:3068
+#: src/input/r_qtmp4.cpp:3152
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Track ID {0} has more than one FourCC. Only using the first one ({1}) and not this one ({2}).\n"
 msgstr "Quicktime/MP4 irakurgailua: {0} ID-dun bideak FourCC bat baino gehiago ditu. Lehen hau bakarrik erabiltzen ({1}), eta ez beste hau ({2}).\n"
 
-#: src/input/r_qtmp4.cpp:3036
-#: src/input/r_qtmp4.cpp:3050
+#: src/input/r_qtmp4.cpp:3094
+#: src/input/r_qtmp4.cpp:3108
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the extended sound description atom for track ID {0}.\n"
 msgstr "Quicktime/MP4 irakurgailua: Ezin da irakurri {0} ID-dun biderentzako soinu hedatu azalpen atomoa.\n"
 
-#: src/input/r_qtmp4.cpp:3085
+#: src/input/r_qtmp4.cpp:3143
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the video description atom for track ID {0}.\n"
 msgstr "Quicktime/MP4 irakurgailua: Ezin da irakurri {0} ID-dun biderentzako bideo azalpen atomoa.\n"
 
-#: src/input/r_qtmp4.cpp:3175
+#: src/input/r_qtmp4.cpp:3233
 #, no-c-format, c++-format
 msgid "Track {0}: The AAC information could not be parsed.\n"
 msgstr "{0} bidea: AAC argibideak ezin dira aztertu.\n"
 
-#: src/input/r_qtmp4.cpp:3688
-#: src/input/r_qtmp4.cpp:3707
-#: src/input/r_qtmp4.cpp:3755
-#: src/input/r_qtmp4.cpp:3848
+#: src/input/r_qtmp4.cpp:3748
+#: src/input/r_qtmp4.cpp:3767
+#: src/input/r_qtmp4.cpp:3815
+#: src/input/r_qtmp4.cpp:3952
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Track {0} is missing some data. Broken header atoms?\n"
 msgstr "Quicktime/MP4 irakurgailua: {0} bideak ez ditu datu batzuk. Hautsitako atomo idazburuak?\n"
 
-#: src/input/r_qtmp4.cpp:3724
+#: src/input/r_qtmp4.cpp:3784
 #, no-c-format
 msgid "No DTS header found in first frames; track will be skipped.\n"
 msgstr "Ez da DTS idazbururik aurkitu lehen framean; bidea jauzi egingo da.\n"
 
-#: src/input/r_qtmp4.cpp:3737
+#: src/input/r_qtmp4.cpp:3797
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The audio track {0} is using an unsupported 'object type id' of {1} in the 'esds' atom. Skipping this track.\n"
 msgstr "Quicktime/MP4 irakurgailua: {0} audio bidea sostengatu gabeko {1} 'objetu mota id'-a erabiltzen ari da 'esds' atomoan. Bide honi jauzi egiten.\n"
 
-#: src/input/r_qtmp4.cpp:3742
+#: src/input/r_qtmp4.cpp:3802
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The AAC track {0} is missing the esds atom/the decoder config. Skipping this track.\n"
 msgstr "Quicktime/MP4 irakurgailua: {0} AAC bideak ez du esds atomo/dekodeatzaile itxurapenik. Bide honi jauzi egiten.\n"
 
-#: src/input/r_qtmp4.cpp:3804
+#: src/input/r_qtmp4.cpp:3906
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEG4 part 10/AVC track {0} is missing its decoder config. Skipping this track.\n"
 msgstr "Quicktime/MP4 irakurgailua: MPEG4 part 10/AVC {0} bideak ez du dekodeatzaile itxurapenik. Bide honi jauzi egiten.\n"
 
-#: src/input/r_qtmp4.cpp:3811
+#: src/input/r_qtmp4.cpp:3913
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEGH part 2/HEVC track {0} is missing its decoder config. Skipping this track.\n"
 msgstr "Quicktime/MP4 irakurgailua: MPEG4 part 2/HEVC {0} bideak ez du dekodeatzaile itxurapenik. Bide honi jauzi egiten.\n"
 
-#: src/input/r_qtmp4.cpp:3821
+#: src/input/r_qtmp4.cpp:3925
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The video track {0} is missing the ESDS atom. Skipping this track.\n"
 msgstr "Quicktime/MP4 irakurgailua: {0} bideo bideak ez du ESDS atomorik. Bide honi jauzi egiten.\n"
 
-#: src/input/r_qtmp4.cpp:3827
+#: src/input/r_qtmp4.cpp:3931
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEG4 track {0} is missing the esds atom/the decoder config. Skipping this track.\n"
 msgstr "Quicktime/MP4 irakurgailua: MPEG4 part 10/AVC {0} bideak ez du esds atomo/dekodeatzaile itxurapenik. Bide honi jauzi egiten.\n"
@@ -5580,22 +5595,22 @@ msgstr "{0} lerroa: denbora-irarketa negatiboa aurkitu da. Sarrera 00:00:00.000 
 msgid "Warning in line {0}: The start timestamp is smaller than that of the previous entry. All entries from this file will be sorted by their start time.\n"
 msgstr "Kontuz {0} lerroan: Hasiera denbora-kodea aurreko sarrera baino txikiagoa da. Agiri honetatiko sarrera guztiak beren hasiera denboraren arabera antolatuko dira.\n"
 
-#: src/input/subtitles.cpp:421
+#: src/input/subtitles.cpp:416
 #, no-c-format
 msgid "ssa_reader: Invalid format. Could not find the \"Format\" line in the \"[Events]\" section."
 msgstr "ssa_reader: Heuskarri baliogabea. Ezinezkoa aurkitzea \"Format\" lerroa \"[Events]\" atalean."
 
-#: src/input/subtitles.cpp:441
+#: src/input/subtitles.cpp:436
 #, no-c-format, c++-format
 msgid "SSA/ASS: The following line will be skipped as one of the timestamps is less than 0, or the end timestamp is less than the start timestamp: {0}\n"
 msgstr ""
 
-#: src/input/subtitles.cpp:578
+#: src/input/subtitles.cpp:577
 #, no-c-format, c++-format
 msgid "Imported font from {0}"
 msgstr "Hizkia hemendik inportaturik: {0}"
 
-#: src/input/subtitles.cpp:578
+#: src/input/subtitles.cpp:577
 #, no-c-format, c++-format
 msgid "Imported picture from {0}"
 msgstr "Irudia hemendik inportaturik: {0}"
@@ -7446,7 +7461,7 @@ msgid "The attachment ({0}) is too big ({1})."
 msgstr "({0}) eranskina luzeegia da ({1})."
 
 #: src/merge/mkvmerge.cpp:1758
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:870
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:872
 #: src/mkvtoolnix-gui/merge/attachments.cpp:242
 #, no-c-format
 msgid "Only files smaller than 2 GiB are supported."
@@ -8439,13 +8454,13 @@ msgid "<Unsaved file>"
 msgstr "<Gordegabeko agiria>"
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:226
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:408
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:410
 #, no-c-format
 msgid "&Expand all"
 msgstr "&Hedatu denak"
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:227
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:409
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:411
 #, no-c-format
 msgid "&Collapse all"
 msgstr "&Bildu denak"
@@ -8526,8 +8541,8 @@ msgstr "Hautatu badagoen Matroska edo WebM agiri bat eta EIG-k bere zati UID-ak 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:539
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:588
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:624
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:821
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:387
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:823
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:397
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:127
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:153
 #, no-c-format
@@ -8538,18 +8553,18 @@ msgstr "Agiri azterketa hutsegitea"
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:319
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:390
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:416
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:819
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:385
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:821
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:395
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:151
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:879
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:881
 #: src/mkvtoolnix-gui/info/tab.cpp:145
 #, no-c-format
 msgid "The file you tried to open (%1) could not be read successfully."
 msgstr "Irekitzen saiatzen ari zaren agiria (%1) ezin izan da ongi irakurri."
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:391
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:820
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:386
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:822
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:396
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:126
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:148
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:84
@@ -8581,39 +8596,39 @@ msgstr "Akats mezua aztertzailetik: %1"
 msgid "The file has been saved successfully."
 msgstr "Agiria ongi gorde da."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
 #, no-c-format
 msgid "Save chapters as XML"
 msgstr "Gorde atalak XML agiri bezala"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:216
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:219
 #: src/mkvtoolnix-gui/merge/output.cpp:556
 #, no-c-format
 msgid "XML chapter files"
 msgstr "XML atal agiria"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:808
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:221
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:377
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:810
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:224
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:387
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:191
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:219
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:807
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:809
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1483
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:380
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:452
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:475
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:394
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:474
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:497
 #: src/mkvtoolnix-gui/merge/attachments.cpp:329
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:65
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tab.cpp:291
-#: src/mkvtoolnix-gui/merge/tab.cpp:354
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tab.cpp:295
+#: src/mkvtoolnix-gui/merge/tab.cpp:358
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #: src/mkvtoolnix-gui/util/file_type_filter.cpp:50
 #: src/mkvtoolnix-gui/util/text_display_dialog.cpp:105
 #: src/mkvtoolnix-gui/util/widget.cpp:187
@@ -8622,321 +8637,321 @@ msgstr "XML atal agiria"
 msgid "All files"
 msgstr "Agiri guztiak"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:777
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:781
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:779
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:783
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:213
 #, no-c-format
 msgid "Saving failed"
 msgstr "Gordetze hutsegitea"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:777
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:779
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:213
 #, no-c-format
 msgid "Creating the file failed. Check to make sure you have permission to write to that directory and that the drive is not full."
 msgstr "Hutsegitea agiria sortzerakoan. Egiaztatu zuzenbidean idazteko baimenak dituzula eta gidagailua ez dagoela beteta zihurtatzeko."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:781
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:783
 #, no-c-format
 msgid "Converting the chapters to XML failed: %1"
 msgstr "Hutsegitea atalak XML-ra bihurtzerakoan: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:804
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:806
 #, no-c-format
 msgid "Save chapters to Matroska or WebM file"
 msgstr "Gorde atalak Matroska edo WebM agirian"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:805
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:211
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:807
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:214
 #: src/mkvtoolnix-gui/merge/output.cpp:555
 #, no-c-format
 msgid "Supported file types"
 msgstr "Sostengaturiko agiri motak"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:806
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:212
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:376
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:808
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:215
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:386
 #: src/mkvtoolnix-gui/merge/output.cpp:444
 #, no-c-format
 msgid "Matroska files"
 msgstr "Matroska agiriak"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:807
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:809
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:216
 #: src/mkvtoolnix-gui/merge/output.cpp:444
 #, no-c-format
 msgid "WebM files"
 msgstr "WebM agiriak"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:846
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:848
 #, no-c-format
 msgid "Saving the chapters failed."
 msgstr "Hutsegitea atalak gordetzerakoan."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:887
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:889
 #, no-c-format
 msgid "Validation failed"
 msgstr "Balioztapen hutsegitea"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:931
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:933
 #, no-c-format
 msgid "The chapter UID must be a number if given."
 msgstr "Atal UID-a zenbaki bat izan behar da emanez gero."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:951
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:953
 #, no-c-format
 msgid "The start time could not be parsed: %1"
 msgstr "Hasiera denbora ezin da aztertu: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:957
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:959
 #, no-c-format
 msgid "The end time could not be parsed: %1"
 msgstr "Amaiera denbora ezin da aztertu: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:960
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:962
 #, no-c-format
 msgid "The end time must be greater than the start time."
 msgstr "Amaiera denbora hasierako denbora-kodea baino handiagoa izan behar da."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:973
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:975
 #, no-c-format
 msgid "The segment UID could not be parsed: %1"
 msgstr "Zati UID-a ezin da aztertu: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:983
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:985
 #, no-c-format
 msgid "The segment edition UID must be a positive number if given."
 msgstr "Zatiaren edizio UID-a zenbaki bat izan behar da emanez gero."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:1008
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:1010
 #, no-c-format
 msgid "The edition UID must be a number if given."
 msgstr "Edizio UID-a zenbaki bat izan behar da emanez gero."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:206
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:209
 #: src/mkvtoolnix-gui/merge/output.cpp:551
 #, no-c-format
 msgid "DVDs"
 msgstr ""
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:210
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
 #, no-c-format
 msgid "Append files in chapter editor"
 msgstr "Erantsi agiriak atal editatzailean"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:210
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
 #, no-c-format
 msgid "Open files in chapter editor"
 msgstr "Ireki agiriak atal editatzailean"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:214
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:217
 #, no-c-format
 msgid "Blu-ray playlist files"
 msgstr "Blu-ray irakur-zerrenda agiriak"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:217
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:220
 #: src/mkvtoolnix-gui/merge/output.cpp:557
 #, no-c-format
 msgid "Simple OGM-style chapter files"
 msgstr "OGM-estilo arrunteko atal agiriak"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:218
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:221
 #, no-c-format
 msgid "Cue sheet files"
 msgstr "Cue orri agiriak"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:219
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:222
 #, fuzzy, no-c-format
 msgid "ffmpeg metadata files"
 msgstr "Erantsi multimedia agiriak"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:220
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:223
 #, no-c-format
 msgid "PotPlayer bookmark files"
 msgstr ""
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:225
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:228
 #, no-c-format
 msgid "Opening %1 file in the chapter editor…"
 msgid_plural "Opening %1 files in the chapter editor…"
 msgstr[0] "%1 agiria atal editatzailean irekitzen..."
 msgstr[1] "%1 agiriak atal editatzailean irekitzen..."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:269
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:279
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:989
 #, no-c-format
 msgid "Reload modified file"
 msgstr "Birgertatu aldatutako agiria"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:270
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:986
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:280
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
 #, no-c-format
 msgid "The file \"%1\" has been modified. Do you really want to reload it? All changes will be lost."
 msgstr "\"%1\" agiria aldatu egin da. Egitan nahi duzu birgertatzea? Aldaketa guztiak galdu egingo dira."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:271
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:281
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:990
 #, no-c-format
 msgid "&Reload file"
 msgstr "&Birgertatu agiria"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:272
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:295
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:994
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:282
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:305
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:996
 #: src/mkvtoolnix-gui/jobs/tool.cpp:558
 #: src/mkvtoolnix-gui/jobs/tool.cpp:623
 #: src/mkvtoolnix-gui/jobs/tool.cpp:661
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:495
-#: src/mkvtoolnix-gui/merge/tab.cpp:516
-#: src/mkvtoolnix-gui/merge/tool.cpp:486
-#: src/mkvtoolnix-gui/merge/tool.cpp:1118
-#: src/mkvtoolnix-gui/merge/tool.cpp:1252
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:508
+#: src/mkvtoolnix-gui/merge/tab.cpp:520
+#: src/mkvtoolnix-gui/merge/tool.cpp:488
+#: src/mkvtoolnix-gui/merge/tool.cpp:1128
+#: src/mkvtoolnix-gui/merge/tool.cpp:1262
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:33
 #: src/mkvtoolnix-gui/watch_jobs/tab.cpp:198
 #, no-c-format
 msgid "Cancel"
 msgstr "Ezeztatu"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:292
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:302
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:989
 #, no-c-format
 msgid "Close modified file"
 msgstr "Itxi aldatutako agiria"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:293
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:985
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:303
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
 #, no-c-format
 msgid "The file \"%1\" has been modified. Do you really want to close? All changes will be lost."
 msgstr "\"%1\" agiria aldatu egin da. Egitan nahi duzu istea? Aldaketa guztiak galdu egingo dira."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:294
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:304
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:990
 #, no-c-format
 msgid "&Close file"
 msgstr "It&xi agiria"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:346
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:356
 #, no-c-format
 msgid "This template will be used for new chapter entries."
 msgstr "Eredu hau atal sarrera berrientzat erabiliko da."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:347
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:357
 #, no-c-format
 msgid "The string '<NUM>' will be replaced by the chapter number."
 msgstr "'<NUM>' katea atalaren zenbakiarekin ordeztuko da."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:348
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:358
 #, no-c-format
 msgid "The string '<START>' will be replaced by the chapter's start timestamp."
 msgstr "'<START>' katea atalen hasiera denbora-irarketarekin ordeztuko da."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:349
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:359
 #, no-c-format
 msgid "The strings '<FILE_NAME>' and '<FILE_NAME_WITH_EXT>', which only work when generating chapters for appended files, will be replaced by the appended file's name (the former leaves the extension out while the latter includes it)."
 msgstr "'<FILE_NAME>' eta '<FILE_NAME_WITH_EXT>' kateek, zeinak erantsitako agirientzat atalak sortzerakoan bakarrik egiten duten lan , erantsitako agiriaren izenarekin ordeztuko dira (lehenak hedapena kanpoan uzten du hurrengoak barneratzen duen bitartean). "
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:351
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:361
 #, fuzzy, no-c-format
 msgid "The string '<TITLE>', which only work when generating chapters for appended files, will be replaced by the appended file's title if one is set."
 msgstr "'<FILE_NAME>' eta '<FILE_NAME_WITH_EXT>' kateek, zeinak erantsitako agirientzat atalak sortzerakoan bakarrik egiten duten lan , erantsitako agiriaren izenarekin ordeztuko dira (lehenak hedapena kanpoan uzten du hurrengoak barneratzen duen bitartean). "
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:353
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:363
 #, no-c-format
 msgid "You can specify a minimum number of places for the chapter number with '<NUM:places>', e.g. '<NUM:3>'."
 msgstr "Gutxienezko toki zenbatekoa adierazi dezakezu atal zenbakiarentzat '<NUM:places>', adib. '<NUM:3>'."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:354
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:364
 #, no-c-format
 msgid "The resulting number will be padded with leading zeroes if the number of places is less than specified."
 msgstr "Emaitz zenbakia zeroekin beteko da toki zenbatekoa adierazitakoa baino gutxiago bada."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:356
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:366
 #, no-c-format
 msgid "You can control the format used by the start timestamp with <START:format>."
 msgstr "Hasiera denbora-irarketan erabilitako heuskarria <START:format>-rekin agindu dezakezu."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:357
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:367
 #, no-c-format
 msgid "The format defaults to %H:%M:%S if none is given."
 msgstr "Berezko heuskarriak %H:%M:%S ez bada ezer ematen."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:358
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:368
 #, no-c-format
 msgid "Valid format codes are:"
 msgstr "Baliozko heuskarri kodeak dira:"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:360
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:370
 #, no-c-format
 msgid "%h – hours"
 msgstr "%h – ordu"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:361
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:371
 #, no-c-format
 msgid "%H – hours zero-padded to two places"
 msgstr "%H – ordu zero-tarteaz bi tokira"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:362
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:372
 #, no-c-format
 msgid "%m – minutes"
 msgstr "%m – minutu"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:363
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:373
 #, no-c-format
 msgid "%M – minutes zero-padded to two places"
 msgstr "%M – minutu zero-tarteaz bi tokira"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:364
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:374
 #, no-c-format
 msgid "%s – seconds"
 msgstr "%s – segundu"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:365
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:375
 #, no-c-format
 msgid "%S – seconds zero-padded to two places"
 msgstr "%S – segundu zero-tarteaz bi tokira"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:366
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:376
 #, no-c-format
 msgid "%n – nanoseconds with nine places"
 msgstr "%n – nanosegundu bederatzi tokirekin"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:367
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:377
 #, no-c-format, c++-format
 msgid "%<1-9>n – nanoseconds with up to nine places (e.g. three places with %{}3n)"
 msgstr "%<1-9>n – nanosegundu bederatzi tokira arte (adib. hiru toki %{}3n-rekin)"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:370
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:380
 #, no-c-format
 msgid "If nothing is entered, chapters will be generated but no name will be set."
 msgstr "Ez bada ezer sartzen, atalak sortuko dira baina ez da izenik ezarriko."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:375
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:393
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:385
 #: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:413
 #, no-c-format
 msgid "Removing chapters from existing Matroska file"
 msgstr "Atalak kentzen dagoen Matroska agiritik"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:393
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
 #, no-c-format
 msgid "The file you tried to open (%1) does not contain any chapters."
 msgstr "Irekitzen saiatzen ari zaren agiriak (%1) ez du atalik."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:400
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:410
 #, no-c-format
 msgid "Removing the chapters failed."
 msgstr "Hutsegitea atalak kentzerakoan."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:413
 #, no-c-format
 msgid "All chapters have been removed from the file '%1'."
 msgstr "Atal guztiak kendu dira '%1' agiritik"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:422
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:432
 #, no-c-format
 msgid "&Next chapter editor tab"
 msgstr "&Hurrengo atal editatzaile hegatsa"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:423
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:433
 #, no-c-format
 msgid "&Previous chapter editor tab"
 msgstr "A&urreko atal editatzaile hegatsa"
@@ -9070,7 +9085,7 @@ msgid "&Number of entries to renumber:"
 msgstr "&Ber-zenbakitzeko sarrera zenbatekoa:"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/renumber_sub_chapters_parameters_dialog.h:181
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2433
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2432
 #, no-c-format
 msgid "Na&me template:"
 msgstr "&Izen eredua:"
@@ -9094,7 +9109,7 @@ msgstr "&Jauzi \"ezkutua\" ikurra duten atalak"
 #: src/mkvtoolnix-gui/forms/header_editor/tab.h:144
 #: src/mkvtoolnix-gui/forms/info/tab.h:152
 #: src/mkvtoolnix-gui/forms/main_window/select_character_set_dialog.h:149
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:405
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:407
 #, no-c-format
 msgid "File name:"
 msgstr "Agiri izena:"
@@ -9102,7 +9117,7 @@ msgstr "Agiri izena:"
 #: src/mkvtoolnix-gui/forms/chapter_editor/tab.h:515
 #: src/mkvtoolnix-gui/forms/header_editor/tab.h:145
 #: src/mkvtoolnix-gui/forms/info/tab.h:154
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:406
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:408
 #, no-c-format
 msgid "Directory:"
 msgstr "Zuzenbidea:"
@@ -9163,7 +9178,7 @@ msgid "Names"
 msgstr "Izenak"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tab.h:533
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:392
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:417
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2318
 #, no-c-format
 msgid "&Name:"
@@ -9187,15 +9202,15 @@ msgid "Open a file via the \"chapter editor\" menu, the buttons below or drag & 
 msgstr "Ireki agiri bat \"atal editazailea\" menuaren, azpiko botoiaren edo arrastatu eta askatu hemen bidez."
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tool.h:193
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:636
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:681
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:652
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:699
 #: src/mkvtoolnix-gui/forms/merge/tool.h:439
 #, no-c-format
 msgid "&New"
 msgstr "&Berria"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tool.h:194
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:685
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:703
 #, fuzzy, no-c-format
 msgid "&Open supported chapter file format"
 msgstr "Agiri heuskarri sostengu gabea"
@@ -9266,7 +9281,7 @@ msgid "You can add attachments by clicking on the button below, by right-clickin
 msgstr "Eranskinak gehitu ditzakezu azpiko botoia klikatuz, eskuin-klikatuz zuhaitzeko elkargune batean eta \"Gehitu eranskinak\" hautatuz oharleiho menutik edo agiriak hona edo zuhaitzera arrastatu eta askatuz."
 
 #: src/mkvtoolnix-gui/forms/header_editor/attachments_page.h:111
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:410
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:412
 #: src/mkvtoolnix-gui/merge/attachments.cpp:476
 #, no-c-format
 msgid "&Add attachments"
@@ -9279,8 +9294,8 @@ msgstr "Ireki Matroska edo WebM agiria \"idazburu editatzailea\" menuaren, azpik
 
 #: src/mkvtoolnix-gui/forms/header_editor/tool.h:180
 #: src/mkvtoolnix-gui/forms/info/tool.h:180
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:667
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:787
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:684
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:806
 #, no-c-format
 msgid "&Open Matroska or WebM file"
 msgstr "&Ireki Matroska edo WebM agiria"
@@ -9318,7 +9333,7 @@ msgid "UID:"
 msgstr "UID-a:"
 
 #: src/mkvtoolnix-gui/forms/header_editor/track_type_page.h:308
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2434
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2433
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2309
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:83
 #, no-c-format
@@ -9514,8 +9529,8 @@ msgid "Open a Matroska or WebM file via the \"info tool\" menu, the button below
 msgstr "Ireki Matroska edo WebM agiria \"argibide tresna\" menuaren, azpiko botoiaren edo arrastatu eta askatu bat hemen bidez."
 
 #: src/mkvtoolnix-gui/forms/jobs/tool.h:122
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:291
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:304
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #, no-c-format
 msgid "Job queue"
 msgstr "Lan lerroa"
@@ -9550,119 +9565,124 @@ msgstr "&Jeitsi"
 msgid "&Cancel"
 msgstr "E&zeztatu"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:638
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:683
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:654
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:701
 #, no-c-format
 msgid "Ctrl+N"
 msgstr "Ktrl+N"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:640
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:776
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:656
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:795
 #, no-c-format
 msgid "&Save settings"
 msgstr "G&orde ezarpenak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:642
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:677
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:696
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:715
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:798
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:658
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:694
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:714
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:734
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:817
 #, no-c-format
 msgid "Ctrl+S"
 msgstr "Ktrl+S"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:644
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:660
+#, fuzzy, no-c-format
+msgid "Sav&e && close settings"
+msgstr "It&xi ezerpenak"
+
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:661
 #: src/mkvtoolnix-gui/forms/merge/tool.h:440
 #, no-c-format
 msgid "&Open settings"
 msgstr "&Ireki ezarpenak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:646
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:669
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:687
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:789
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:663
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:686
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:705
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:808
 #, no-c-format
 msgid "Ctrl+O"
 msgstr "Ktrl+O"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:648
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:665
 #, no-c-format
 msgid "Sa&ve settings as"
 msgstr "Go&rde ezarpenak honela"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:649
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:666
 #, no-c-format
 msgid "E&xit"
 msgstr "I&rten"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:651
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:668
 #, no-c-format
 msgid "Ctrl+Q"
 msgstr "Ktrl+Q"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:653
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:777
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:670
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:796
 #, no-c-format
 msgid "Start &multiplexing"
 msgstr "&Hasi multiplexaketa"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:655
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:742
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:672
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:761
 #, no-c-format
 msgid "Ctrl+R"
 msgstr "Ktrl+R"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:657
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:674
 #, no-c-format
 msgid "C&reate option file"
 msgstr "&Sortu aukera agiria"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:658
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:675
 #, no-c-format
 msgid "S&how command line"
 msgstr "&Erakutsi agindu lerroa"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:659
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:676
 #, no-c-format
 msgid "&Copy command line to clipboard"
 msgstr "&Kopiatu agindu lerroa gakora"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:660
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:778
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:677
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:797
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2329
 #, no-c-format
 msgid "Add to job &queue"
 msgstr "G&ehitu lan lerrora"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:661
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:678
 #, no-c-format
 msgid "&Preferences"
 msgstr "&Hobespenak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:663
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:680
 #, no-c-format
 msgid "Ctrl+P"
 msgstr "Ktrl+P"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:665
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:682
 #, no-c-format
 msgid "Check for &updates"
 msgstr "&Egiaztatu eguneraketak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:666
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:683
 #, no-c-format
 msgid "&Code of Conduct"
 msgstr "&Conduct Kodea"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:671
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:690
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:709
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:717
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:771
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:773
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:775
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:779
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:791
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:688
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:708
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:728
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:736
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:790
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:792
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:794
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:798
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:810
 #: src/mkvtoolnix-gui/forms/merge/command_line_dialog.h:133
 #: src/mkvtoolnix-gui/forms/util/text_display_dialog.h:91
 #: src/mkvtoolnix-gui/main_window/available_update_info_dialog.cpp:103
@@ -9670,506 +9690,513 @@ msgstr "&Conduct Kodea"
 msgid "&Close"
 msgstr "It&xi"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:673
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:692
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:711
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:719
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:793
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:690
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:710
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:730
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:738
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:812
 #, no-c-format
 msgid "Ctrl+W"
 msgstr "Ktrl+W"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:675
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:694
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:713
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:772
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:774
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:780
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:796
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:692
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:712
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:732
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:791
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:793
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:799
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:815
 #: src/mkvtoolnix-gui/forms/util/text_display_dialog.h:89
 #, no-c-format
 msgid "&Save"
 msgstr "G&orde"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:679
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:700
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:696
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:716
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:819
+#, no-c-format
+msgid "Sav&e && close"
+msgstr ""
+
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:697
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:719
 #, no-c-format
 msgid "&Reload"
 msgstr "Bi&rgertatu"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:680
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:698
 #, no-c-format
 msgid "&Validate values"
 msgstr "&Balioztatu balioak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:689
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:707
 #, fuzzy, no-c-format
 msgid "A&ppend chapters from supported file format"
 msgstr "&Ireki Matroska, WebM edo atal agiria"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:698
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:717
 #, no-c-format
 msgid "Save as &XML file"
 msgstr "Gorde &XML agiri bezala"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:699
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:718
 #, no-c-format
 msgid "Save to &Matroska or WebM file"
 msgstr "Gorde &Matroska edo WebM agiria"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:701
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:459
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:720
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:472
 #, no-c-format
 msgid "&Multiplexer"
 msgstr "&Multiplexatzailea"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:702
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:721
 #, no-c-format
 msgid "&Extraction tool"
 msgstr "&Ateratze tresna"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:703
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:814
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:460
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:722
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:834
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:473
 #, no-c-format
 msgid "&Info tool"
 msgstr "Argibi&de tresna"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:704
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:723
 #, no-c-format
 msgid "&Header editor"
 msgstr "I&dazburu editatzailea"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:705
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:724
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:475
 #, no-c-format
 msgid "&Chapter editor"
 msgstr "&Atal editatzailea"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:706
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:725
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:476
 #, no-c-format
 msgid "&Job queue"
 msgstr "&Lan lerroa"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:707
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:726
 #, no-c-format
 msgid "Job &output"
 msgstr "La&n irteera"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:708
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:727
 #, no-c-format
 msgid "&Tag editor"
 msgstr "Eti&keta editatzailea"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:721
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:740
 #, no-c-format
 msgid "MKVToolNix &web site"
 msgstr "MKVToolNix &web gunea"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:722
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:741
 #, no-c-format
 msgid "Community && &help forum"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:723
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:742
 #, no-c-format
 msgid "&FAQ"
 msgstr "&SEG"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:724
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:743
 #, no-c-format
 msgid "Known &problems in recent releases"
 msgstr "&Argitalpen berrien arazo ezagunak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:725
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:744
 #, no-c-format
 msgid "Report a &bug"
 msgstr "&Jakinarazi akats bat"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:726
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:745
 #, no-c-format
 msgid "S&ystem information"
 msgstr "Si&stemaren argibideak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:727
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:746
 #, no-c-format
 msgid "mkv&merge documentation"
 msgstr "&mkvmerge agiritza"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:728
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:747
 #, no-c-format
 msgid "Remove &successfully completed jobs"
 msgstr "Kendu o&ngi osatutako lanak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:730
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:749
 #, no-c-format
 msgid "Ctrl+L"
 msgstr "Ktrl+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:732
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:751
 #, no-c-format
 msgid "Remove a&ll jobs"
 msgstr "Kendu &lan denak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:733
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:752
 #: src/mkvtoolnix-gui/main_window/status_bar_progress_widget.cpp:168
 #, no-c-format
 msgid "Acknowledge all &warnings"
 msgstr "Ezagutu &kontuz-ohar guztiak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:734
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:753
 #: src/mkvtoolnix-gui/main_window/status_bar_progress_widget.cpp:169
 #, no-c-format
 msgid "Acknowledge all &errors"
 msgstr "Ezagutu &akats guztiak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:735
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:754
 #, no-c-format
 msgid "Acknowledge &all warnings and errors"
 msgstr "Ezagutu kontuz-o&har eta akats guztiak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:736
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:755
 #, no-c-format
 msgid "Remove &completed jobs"
 msgstr "Kendu &osatutako lanak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:738
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:757
 #, no-c-format
 msgid "Ctrl+Shift+L"
 msgstr "Ktrl+Aldatu+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:740
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:759
 #, no-c-format
 msgid "Sta&rt all pending jobs"
 msgstr "&Hasi egiteke dauden lan guztiak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:744
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:763
 #, no-c-format
 msgid "Stop &after all running jobs have finished"
 msgstr "Gelditu ekinean dauden lan guztiek amaitu &ondoren"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:745
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:764
 #, no-c-format
 msgid "Abort all running jobs and stop &immediately"
 msgstr "Utzi &ekinean dauden lan guztiak eta gelditu berehala"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:746
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:765
 #: src/mkvtoolnix-gui/jobs/tool.cpp:709
 #, no-c-format
 msgid "&Find"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:748
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:760
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:767
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:779
 #, no-c-format
 msgid "Ctrl+F"
 msgstr "Ktrl+F"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:750
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:769
 #, no-c-format
 msgid "Find &next"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:752
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:771
 #, no-c-format
 msgid "F3"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:754
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:773
 #, no-c-format
 msgid "Find &previous"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:756
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:775
 #, fuzzy, no-c-format
 msgid "Shift+F3"
 msgstr "Ktrl+Aldatu+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:758
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:777
 #, no-c-format
 msgid "Copy &first source file's name to file title"
 msgstr "K&opiatu lehen iturburu agiriaren izena agiri izenburura"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:762
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:781
 #, no-c-format
 msgid "Copy &destination file's name to file title"
 msgstr "Kopiatu &helmuga agiriaren izena agiriaren izenburura"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:764
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:783
 #, no-c-format
 msgid "Ctrl+D"
 msgstr "Ktrl+D"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:766
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:785
 #, no-c-format
 msgid "Copy file &title to destination file name"
 msgstr "Kopiatu agiriaren &izenburua helmuga agiriaren izenera"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:768
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:787
 #, no-c-format
 msgid "Ctrl+T"
 msgstr "Ktrl+T"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:770
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:789
 #, no-c-format
 msgid "Remo&ve chapters from existing Matroska file"
 msgstr "Kendu &atalak dagoen Matroska agiritik"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:782
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:801
 #, no-c-format
 msgid "Ctrl+F6"
 msgstr "Ktrl+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:785
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:804
 #, no-c-format
 msgid "Ctrl+Shift+F6"
 msgstr "Ktrl+Aldatu+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:795
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:814
 #, no-c-format
 msgid "Close &all tabs"
 msgstr "Itxi &hegats guztiak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:800
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:820
 #, no-c-format
 msgid "Add files from clip&board"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:801
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:821
 #, fuzzy, no-c-format
 msgid "Save all settings to single file"
 msgstr "Gorde multiplexaketa ezarpenak agiri batean"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:803
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:823
 #, fuzzy, no-c-format
 msgid "Ctrl+Shift+S"
 msgstr "Ktrl+Aldatu+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:805
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:825
 #, fuzzy, no-c-format
 msgid "Save all settings to single file as"
 msgstr "Gorde ezarpenak agiria honela"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:806
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:808
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:810
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:811
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:826
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:828
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:830
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:831
 #, no-c-format
 msgid "Actions for &all tabs"
 msgstr "&Hegats guztinetzako ekintzak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:807
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:827
 #, fuzzy, no-c-format
 msgid "Modif&y selected tracks"
 msgstr "Bide isilak"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:809
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:416
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:829
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:418
 #, no-c-format
 msgid "Modif&y selected track"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:812
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:832
 #, no-c-format
 msgid "S&top job queue"
 msgstr "&Gelditu lan lerroa"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:813
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:833
 #, no-c-format
 msgid "&Window"
 msgstr "&Leihoa"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2286
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2285
 #, no-c-format
 msgid "MKVToolNix GUI preferences"
 msgstr "MKVToolNix EIG hobespenak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2287
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2317
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2325
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2409
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2286
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2316
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2324
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2408
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2195
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2204
 #, no-c-format
 msgid "General options"
 msgstr "Aukera orokorrak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2288
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2287
 #, fuzzy, no-c-format
 msgid "Number of &recently used entries to remember:"
 msgstr "&Ber-zenbakitzeko sarrera zenbatekoa:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2289
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2288
 #, no-c-format
 msgid "Interface &language:"
 msgstr "&Intefaze hizkuntza:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2290
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2289
 #, no-c-format
 msgid "&Font && size:"
 msgstr "&Hizkia eta neurria:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2291
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2290
 #, fuzzy, no-c-format
 msgid "Use system settings"
 msgstr "It&xi ezerpenak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2292
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2291
 #, fuzzy, no-c-format
 msgid "Light"
 msgstr "Eskuinean"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2293
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2292
 #, no-c-format
 msgid "Dark"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2295
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2294
 #, fuzzy, no-c-format
 msgid "Color palette:"
 msgstr "Margo tartea"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2296
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2295
 #, no-c-format
 msgid "Stay on top of other &windows"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2297
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2296
 #, no-c-format
 msgid "Disable scaling for &high DPI displays"
 msgstr "Ezgaitu eskalatzea &DPI handiko erakusleihoentzat"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2298
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2297
 #, no-c-format
 msgid "Disable &tooltips"
 msgstr "Ezgaitu &tresna-oharrak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2299
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2298
 #, no-c-format
 msgid "Check online for available &updates"
 msgstr "Egiaztatu &online eguneraketa eskuragarririk dagoen"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2300
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2299
 #, fuzzy, no-c-format
 msgid "Use legac&y MIME types for font attachments"
 msgstr "Ezabatu eranskin bat edo gehiago"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2301
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2300
 #, no-c-format
 msgid "Show debu&gging menu"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2302
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2349
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2301
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2348
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:270
 #, no-c-format
 msgid "Layout"
 msgstr "Antolakuntza"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2303
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2302
 #, no-c-format
 msgid "Tab &position in tab widgets:"
 msgstr "Hegats &kokapena hegats gailuetan:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2304
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2303
 #, no-c-format
 msgid "&Elide text in tab headers of tab widgets"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2305
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2304
 #, no-c-format
 msgid "Show the tool &selector"
 msgstr "Erakutsi &tresna hautatzailea"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2306
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2305
 #, no-c-format
 msgid "Show &buttons for moving list view entries up and down"
 msgstr "Erakutsi &botoiak zerrenda ikuspegi sarrerak gora eta behera mugitzeko"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2307
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2306
 #, no-c-format
 msgid "Warnings"
 msgstr "Kontuz-oharrak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2308
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2307
 #, no-c-format
 msgid "Warn before &closing modified tabs"
 msgstr "Ohartarazi aldatutako hegatsak it&xi aurretik"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2309
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2308
 #, no-c-format
 msgid "Warn before &aborting running jobs"
 msgstr "Ohartarazi e&kinean dauden lanak utzi aurretik"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2310
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2309
 #, no-c-format
 msgid "Warn before &overwriting existing items (files, jobs etc.)"
 msgstr "Ohartarazi dauden gaiak gaini&datzi aurretik (agiriak, lanak, etab.)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2311
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2313
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2315
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2310
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2312
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2314
 #, no-c-format
 msgid "&Only include often used entries in selections"
 msgstr "&Gehien erabilitako hautapenak bakarrik gehitu hautapenetan"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2312
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2311
 #, no-c-format
 msgid "&Languages"
 msgstr "&Hizkuntzak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2314
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2313
 #, fuzzy, no-c-format
 msgid "C&ountries && regions"
 msgstr "He&rrialdeak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2316
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2315
 #, no-c-format
 msgid "&Character sets"
 msgstr "Hizki-&kodeak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2318
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2317
 #, no-c-format
 msgid "Default IETF BCP 47 language editing &mode:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2319
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2318
 #, no-c-format
 msgid "IETF BCP 47 &normalization mode:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2320
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2319
 #, no-c-format
 msgid "Enable language codes from &ISO 639-3 && 639-5"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2321
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2320
 #, fuzzy, no-c-format
 msgid "Language shortcuts"
 msgstr "Hizkuntzak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2323
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2322
 #, fuzzy, no-c-format
 msgid "Track name"
 msgstr "Bide izena:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2327
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2326
 #, no-c-format
 msgid "Warn about missing &audio tracks:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2328
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2327
 #, no-c-format
 msgid "Probe &range percentage:"
 msgstr "Probaren &maila ehunekoa:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2329
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2328
 #, no-c-format
 msgid "Clearing settings auto&matically:"
 msgstr "Ezarpenak &berezgaitasunez garbitzen:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2330
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2329
 #: src/mkvtoolnix-gui/header_editor/bool_value_page.cpp:36
 #: src/mkvtoolnix-gui/header_editor/bool_value_page.cpp:52
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:90
@@ -10180,9 +10207,9 @@ msgstr "Ezarpenak &berezgaitasunez garbitzen:"
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:116
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:56
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:66
-#: src/mkvtoolnix-gui/merge/input.cpp:1826
-#: src/mkvtoolnix-gui/merge/input.cpp:1828
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1835
+#: src/mkvtoolnix-gui/merge/input.cpp:1837
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #: src/mkvtoolnix-gui/merge/track_model.cpp:137
 #: src/mkvtoolnix-gui/merge/track_model.cpp:141
 #: src/mkvtoolnix-gui/merge/track_model.cpp:142
@@ -10191,390 +10218,390 @@ msgstr "Ezarpenak &berezgaitasunez garbitzen:"
 msgid "No"
 msgstr "Ez"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2331
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2330
 #, no-c-format
 msgid "Create new settings"
 msgstr "Sortu ezarpen berriak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2332
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2331
 #, no-c-format
 msgid "Remove source files"
 msgstr "Kendu iturburu agiriak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2333
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2332
 #, no-c-format
 msgid "Close current settings"
 msgstr "Itxi oraingo ezarpenak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2335
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2334
 #, no-c-format
 msgid "Location of MediaInfo &GUI:"
 msgstr "MediaInfo &EIG-ren kokapena:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2336
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2335
 #, no-c-format
 msgid "Process &priority:"
 msgstr "Garapen &lehentasuna:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2337
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2336
 #, fuzzy, no-c-format
 msgid "Default command-&line escape mode:"
 msgstr "Berezko agindu lerr&o aukera gehigarriak:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2338
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2337
 #, no-c-format
 msgid "&Ensure at least one track of each type has its \"track enabled\" flag set"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2339
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2338
 #, fuzzy, no-c-format
 msgid "Adding files"
 msgstr "Etiketa agiriak gehitzen"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2340
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2339
 #, no-c-format
 msgid "When adding files via &drag && drop/copy && paste:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2341
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2340
 #, fuzzy, no-c-format
 msgid "When adding m&ultiple files via \"add source files\":"
 msgstr "Agiriak &jauzi egitean:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2342
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2341
 #, no-c-format
 msgid "When adding d&irectories via drag && drop/copy && paste:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2343
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2342
 #: src/mkvtoolnix-gui/forms/merge/adding_appending_files_dialog.h:174
 #, fuzzy, no-c-format
 msgid "Alwa&ys create new mutliplex settings for files containing video tracks"
 msgstr "&Sortu multiplexatze ezarpen berria agiri bakoitzeko"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2344
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2343
 #, no-c-format
 msgid "Show special drag && drop &zones"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2345
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2344
 #, no-c-format
 msgid "S&ort files && tracks by track type when adding files"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2346
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2345
 #, no-c-format
 msgid "Detect file name se&quences when adding multiple files"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2348
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2347
 #, no-c-format
 msgid "Always s&kip while attaching new files when attachment with same name exists"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2350
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2349
 #, no-c-format
 msgid "Always show the destination file controls &below tabs"
 msgstr "Betik erakutsi irteera agiri aginteak &hegatsen azpian"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2351
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2350
 #, no-c-format
 msgid "Position for the track properties on the \"input\" tab:"
 msgstr "Bide ezaugarrientzako kokapena \"sarrera\" hegatsean:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2352
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2351
 #, no-c-format
 msgid "In a &scrollable column on the right of the files and tracks"
 msgstr "Z&utabe irristagarri batean agiri eta bideen eskuinaldean"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2353
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2352
 #, no-c-format
 msgid "In &two fixed columns on the right of the files and tracks"
 msgstr "&Bi zutabe finkoetan agiri eta bideen eskuinaldean"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2354
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2353
 #, no-c-format
 msgid "In a tab &widget below the files and tracks"
 msgstr "&Hegats gailu batean agirien eta bideen azpian"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2355
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2354
 #, fuzzy, no-c-format
 msgid "File && track colors"
 msgstr "Bide isilak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2356
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2355
 #, fuzzy, no-c-format
 msgid "Use &file && track colors"
 msgstr "Bide isilak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2358
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2357
 #, no-c-format
 msgid "Revert to default colors"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2360
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2359
 #, no-c-format
 msgid "Predefined video track names"
 msgstr "Aurrezehaztutako bideo bide izenak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2361
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2360
 #, no-c-format
 msgid "Predefined audio track names"
 msgstr "Aurrezehaztutako audio bide izenak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2362
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2361
 #, no-c-format
 msgid "Predefined subtitle track names"
 msgstr "Aurrezehaztutako azpidtzi bide izenak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2363
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2362
 #, no-c-format
 msgid "Predefined split sizes"
 msgstr "Aurrezehaztutako banantze neurriak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2364
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2363
 #, no-c-format
 msgid "Predefined split durations"
 msgstr "Aurrezehaztutako banantze iraupenak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2365
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2364
 #, no-c-format
 msgid "Defaults for new multiplex settings"
 msgstr "Berezkoak multiplexaketa ezarpen berrientzat"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2366
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2365
 #, no-c-format
 msgid "Default additional co&mmand line options:"
 msgstr "Berezko agindu lerro aukera gehigarriak:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2368
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2367
 #, no-c-format
 msgid "Defaults for newly added tracks"
 msgstr "Berezkoak berriki gehitutako bideentzat"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2369
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2368
 #, no-c-format
 msgid "Automatically set the file &title from source files"
 msgstr "Berezgaitasunez ezarri agiri izenburua i&turburu agirietatik"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2370
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2369
 #, no-c-format
 msgid "Automatically clea&r the file title when the last file is removed"
 msgstr "Berezgaitasunez ga&rbitu agiri izenburua azken agiria kendutakoan"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2371
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2370
 #, no-c-format
 msgid "Automatically set track &delays from source file name"
 msgstr "Berezgaitasunez ezarri bide atzerape&na iturburu agiri izenetik"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2372
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2371
 #, no-c-format
 msgid "Disable \"de&fault track\" flag for subtitle tracks"
 msgstr "Ezgaitu \"bere&zko bidea\" ikurra azpidatzi bideentzat"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2373
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2372
 #, no-c-format
 msgid "Disable additional lossless c&ompression for all track types"
 msgstr "Ezgaitu galeragabeko &konpresio gehigarria bide mota guztientzat"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2374
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2373
 #, no-c-format
 msgid "Enable dialog &normalization gain removal for audio tracks"
 msgstr "Gaitu &normalizazio irabazi kentzea audio bideentzat"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2375
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2374
 #, fuzzy, no-c-format
 msgid "Derive \"forced display\" fla&g for subtitles from file names:"
 msgstr "Bide hizkuntzak agiri izenetatik eratortzen"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2376
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2375
 #, fuzzy, no-c-format
 msgid "Derive \"commentar&y\" flag for audio/subtitles from file names:"
 msgstr "Bide hizkuntzak agiri izenetatik eratortzen"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2377
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2376
 #, fuzzy, no-c-format
 msgid "Set \"original language\" flag for audio/subtitles for language:"
 msgstr "Bide hizkuntzak agiri izenetatik eratortzen"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2378
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2377
 #, fuzzy, no-c-format
 msgid "Derive \"&hearing impaired\" flag for audio/subtitles from file names:"
 msgstr "Bide hizkuntzak agiri izenetatik eratortzen"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2379
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2378
 #, no-c-format
 msgid "Default subtitle &charset to set:"
 msgstr "Berezko hizki-kodea azpidatziei ezartzeko:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2380
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2379
 #, fuzzy, no-c-format
 msgid "Derive flags from trac&k names in addition to file names"
 msgstr "Bide hizkuntzak agiri izenetatik eratortzen"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2381
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2380
 #, no-c-format
 msgid "Default track languages to set"
 msgstr "Berezko bide hizkuntzak ezartzeko"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2382
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2387
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2381
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2386
 #, no-c-format
 msgid "&Audio tracks:"
 msgstr "A&udio bideak:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2383
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2388
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2382
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2387
 #, no-c-format
 msgid "&Video tracks:"
 msgstr "&Bideo bideak:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2384
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2389
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2383
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2388
 #, no-c-format
 msgid "&Subtitle tracks:"
 msgstr "&Azpidatzi bideak:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2385
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2384
 #, no-c-format
 msgid "&When to set the language:"
 msgstr "&Hizkuntza ezartzerakoan:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2386
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2385
 #, no-c-format
 msgid "Deriving track languages from file names"
 msgstr "Bide hizkuntzak agiri izenetatik eratortzen"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2390
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2389
 #, fuzzy, no-c-format
 msgid "&Boundary characters:"
 msgstr "&Hizkikodea"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2391
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2390
 #, no-c-format
 msgid "Recognized languages"
 msgstr "Hizkuntza ezagunak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2392
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2391
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:274
 #, no-c-format
 msgid "Destination file name"
 msgstr "Helmuga agiriaren izena"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2393
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2392
 #, no-c-format
 msgid "&Automatically set the destination file name"
 msgstr "Berezgaitasunez ezarri helmuga agiri ize&na"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2394
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2393
 #, no-c-format
 msgid "&Only use the first source file that contains a video track"
 msgstr "&Erabili bideo bide bat duen lehen iturburu agiria bakarrik"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2395
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2394
 #, no-c-format
 msgid "Use the &title as the base file name if a title is set"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2396
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2395
 #, fuzzy, no-c-format
 msgid "Use the input file's &directory name instead of the file name"
 msgstr "Ezarri sarrera atzerapen eremua agiri izenetik"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2397
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2396
 #, no-c-format
 msgid "Destination directory"
 msgstr "Helmuga zuzenbidea"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2398
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2397
 #, no-c-format
 msgid "Sa&me directory as the first source file"
 msgstr "Lehen iturburu agiriaren zuzenbi&de bera"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2399
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2398
 #, no-c-format
 msgid "Pre&viously used destination directory"
 msgstr "Aurretik erabilitako hel&muga zuzenbidea"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2400
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2399
 #, no-c-format
 msgid "Directory &relative to first source file's directory:"
 msgstr "Zuzenbidea lehen &iturburu agiriaren zuzenbidearen araberakoa:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2401
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2400
 #, no-c-format
 msgid "Use fi&xed directory:"
 msgstr "Erabili zuzenbide &finkoa:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2403
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2402
 #, no-c-format
 msgid "Ensure the file name is &unique"
 msgstr "Zihurtatu agiri izena &bakarra dela"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2404
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2403
 #, no-c-format
 msgid "Automatically &clear the destination file name when the last file is removed"
 msgstr "Berezgaitasunez &garbitu helmuga agiri izena azken agiria kendutakoan"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2405
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2404
 #, fuzzy, no-c-format
 msgid "Recent destination directories"
 msgstr "Hautatu helmuga zuzenbidea"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2406
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2405
 #, no-c-format
 msgid "Enable copying of items by their type"
 msgstr "Gaitu gaien kopiatzea beren motaren arabera"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2407
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2406
 #, no-c-format
 msgid "Enable copying of tracks by their language"
 msgstr "Gaitu bideen kopiatzea beren hizkuntzaren arabera"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2408
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2407
 #, no-c-format
 msgid "&Only enable copying of tracks with specific languages by default"
 msgstr "&Gaitu adierazitako hizkuntza duten bideak bakarrik kopiatzea berez"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2410
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2409
 #, no-c-format
 msgid "Always enable copying for all tracks of the following types regardless of their language:"
 msgstr "Betik gaitu hurrengo moten bide guztien multiplexaketa beren hizkuntza axola gabe:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2411
-#: src/mkvtoolnix-gui/merge/input.cpp:1802
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2410
+#: src/mkvtoolnix-gui/merge/input.cpp:1811
 #, no-c-format
 msgid "&Video"
 msgstr "&Bideoa"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2412
-#: src/mkvtoolnix-gui/merge/input.cpp:1803
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2411
+#: src/mkvtoolnix-gui/merge/input.cpp:1812
 #, no-c-format
 msgid "&Audio"
 msgstr "&Audioa"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2413
-#: src/mkvtoolnix-gui/merge/input.cpp:1804
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2412
+#: src/mkvtoolnix-gui/merge/input.cpp:1813
 #, no-c-format
 msgid "&Subtitles"
 msgstr "A&zpidatziak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2414
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2413
 #, no-c-format
 msgid "Always enable copying of &forced subtitle tracks"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2415
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2414
 #, no-c-format
 msgid "Scanning playlists"
 msgstr "Irakur-zerrendak mihatzen"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2416
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2415
 #, no-c-format
 msgid "&Scan directory for other playlists:"
 msgstr "&Mihatu zuzenbidea ea beste irakur-zerrendarik dagoen:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2417
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2416
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:142
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:155
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:907
@@ -10584,163 +10611,163 @@ msgstr "&Mihatu zuzenbidea ea beste irakur-zerrendarik dagoen:"
 msgid "Always ask the user"
 msgstr "Betik galdetu erabiltzaileari"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2418
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2417
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:143
 #, no-c-format
 msgid "Always scan for other playlists"
 msgstr "Betik mihatu beste irakur-zerrendentzat"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2419
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2418
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:144
 #, no-c-format
 msgid "Never scan for other playlists"
 msgstr "Inoiz ez mihatu beste irakur-zerrendentzat"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2421
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2420
 #, no-c-format
 msgid "&Minimum playlist duration:"
 msgstr "&Gutxienezko irakur-zerrenda iraupena:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2422
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2421
 #, no-c-format
 msgid "&Ignore playlists meant for menus"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2423
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2422
 #, no-c-format
 msgid "Blu-rays"
 msgstr "Blu-rayak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2424
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2423
 #, no-c-format
 msgid "Add &Blu-ray cover images as attachments"
 msgstr "Gehitu &Blu-ray azal irudia eranskin bezala"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2425
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2424
 #, no-c-format
 msgid "Defaults for jobs saving info tool output to text files"
 msgstr "Argibide tresnaren irteera idazki agirietan gordetzen diren lanentzako berezkoak"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2426
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:288
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2425
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:301
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:278
 #, no-c-format
 msgid "Header editor"
 msgstr "Idazburu editatzailea"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2427
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2426
 #, no-c-format
 msgid "When &dropping files:"
 msgstr "Agiriak &jauzi egitean:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2428
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2427
 #, no-c-format
 msgid "Show dates && times in &UTC instead of the local time zone"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2429
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:289
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2428
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:302
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:279
 #, no-c-format
 msgid "Chapter editor"
 msgstr "Atal editatzailea"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2430
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2429
 #, no-c-format
 msgid "Drop last entry from imported &Blu-ray playlists if it's near the end"
 msgstr "Jauzi azken sarrera inportatutako &Blu-ray irakur-zerrendatik amaieratik hurbilekoa bada"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2431
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2430
 #, no-c-format
 msgid "&Character set for text files:"
 msgstr "&Hizkikodea idazki agirientzat:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2432
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2431
 #, no-c-format
 msgid "Defaults for new chapter entries"
 msgstr "Berezkoak atal sarrera berrientzat"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2435
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2434
 #, no-c-format
 msgid "Jobs and job output"
 msgstr "Lanak eta lan irteera"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2436
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2435
 #, no-c-format
 msgid "Always &switch to the job output tool after starting one immediately"
 msgstr "Betik al&datu berehala lan irteera tresna bat hasi ondoren"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2437
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2436
 #, no-c-format
 msgid "Always use a &default description when adding a job to the queue"
 msgstr "Betik er&abili berezko azalpen bat lan bat lerrora gehitzerakoan"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2438
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2437
 #, no-c-format
 msgid "Show &output of all jobs instead of current job only"
 msgstr "Erakutsi &lan guztien irteera uneko lanarena bakarrik ordez"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2439
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2438
 #, no-c-format
 msgid "Reset the warning and error &counters on exit"
 msgstr "I&rtetzerakoan berrezarri kontuz-ohar eta akats zenbaketa"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2440
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2439
 #, no-c-format
 msgid "Remove the output &file when a job ends with errors or when it is aborted"
 msgstr "Kendu i&rteera agiria lan batek akaktsekin amaitzean edo uzten denean"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2441
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2440
 #, no-c-format
 msgid "Remove com&pleted jobs older than x days:"
 msgstr "Kendu &x egun baino zaharragoak diren osatutako lanak:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2442
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2441
 #, no-c-format
 msgid "Remove completed jobs from queue on &exit:"
 msgstr "Ke&ndu osatutako lanak lerrotik irtetzean:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2443
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2442
 #, no-c-format
 msgid "&Remove job from queue after completion:"
 msgstr "&Kendu lana lan lerrotik osatu ondoren:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2444
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2448
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2443
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2447
 #, no-c-format
 msgid "Only if the job completed successfully"
 msgstr "Lana ongi osatu bada bakarrik"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2445
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2449
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2444
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2448
 #, no-c-format
 msgid "Even if there were warnings"
 msgstr "Baita kontuz-oharrak egonda ere"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2446
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2445
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2449
 #, no-c-format
 msgid "Even if there were errors"
 msgstr "Baita kontuz-oharrak egonda ere"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2452
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2451
 #, fuzzy, no-c-format
 msgid "Ma&ximum number of concurrent jobs:"
 msgstr "Gehienezko agiri zenbatekoa:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2453
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2452
 #, no-c-format
 msgid "Executing actions after certain events"
 msgstr "Ekintza exekutatzea zenbait gertaeraren ondoen"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2454
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2453
 #, no-c-format
 msgid "&Add action"
 msgstr "&Gehitu ekintza"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2455
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2454
 #, no-c-format
 msgid "No actions have been added yet."
 msgstr "Ez da ekintzarik gehitu oraindik."
@@ -10750,77 +10777,77 @@ msgstr "Ez da ekintzarik gehitu oraindik."
 msgid "Track &name (optional):"
 msgstr "Bide izena:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:384
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:409
 #, no-c-format
 msgid "C&onfiguration active"
 msgstr "Itx&urapena gaituta"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:385
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:410
 #, fuzzy, no-c-format
 msgid "After a job completes &successfully"
 msgstr "Lan bat ongi edo oharrekin o&satu ondoren"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:386
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:411
 #, fuzzy, no-c-format
 msgid "After a job exits with &warnings"
 msgstr "Lan bat ongi edo oharrekin o&satu ondoren"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:387
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:412
 #, no-c-format
 msgid "After a job exits with an &error or the user aborts the job"
 msgstr "Lan bat a&katsekin dagoenean edo erabiltzaileak lana utzi ondoren"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:388
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:413
 #, no-c-format
 msgid "After the job &queue has stopped"
 msgstr "Lan lerroa gelditu &ondoren"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:389
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:414
 #, no-c-format
 msgid "E&xecute now"
 msgstr "E&xekutatu orain"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:390
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:415
 #, no-c-format
 msgid "When to execute:"
 msgstr "Exekutatu:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:391
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:416
 #, no-c-format
 msgid "&Type:"
 msgstr "&Mota:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:393
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:418
 #, no-c-format
 msgid "Type-specific settings"
 msgstr "Idatzi ezarpen bereizika"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:394
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:419
 #, no-c-format
 msgid "&Command line:"
 msgstr "Agindu &lerroa:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:395
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:420
 #, no-c-format
 msgid "Add &variable"
 msgstr "Gehitu &aldagaia"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:396
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:421
 #, no-c-format
 msgid "A&udio file:"
 msgstr "A&udio agiria:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:397
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:422
 #, no-c-format
 msgid "&Volume:"
 msgstr "&Bolumena:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:398
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:423
 #, fuzzy, no-c-format
 msgid "Script &file:"
 msgstr "&Jauzi agiria"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:399
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:424
 #, fuzzy, no-c-format
 msgid "Script &code:"
 msgstr "&Azalpena:"
@@ -11128,21 +11155,21 @@ msgstr "Bideo ezaugarriak"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2198
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2235
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:655
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:657
 #, no-c-format
 msgid "Color information"
 msgstr "Margo argibideak"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2199
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2246
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:660
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:662
 #, no-c-format
 msgid "Color mastering meta information"
 msgstr "Margo masteritzatze meta argibideak"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2200
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2251
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:665
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:667
 #, no-c-format
 msgid "Video projection information"
 msgstr "Bideo proiekzio argibideak"
@@ -11780,7 +11807,7 @@ msgstr "mkvtoolnix-gui [--multiplex|--info|--edit-chapters|--edit-headers] <file
 
 #: src/mkvtoolnix-gui/gui_cli_parser.cpp:51
 #, no-c-format
-msgid "Listing configuration file names with the extension .mtxcfg causes the GUI to load the those configuration files in the appropriate tool."
+msgid "Listing configuration file names with the extension .mtxcfg causes the GUI to load those configuration files in the appropriate tool."
 msgstr ".mtxcfg luzapena duten itxurapen agiri izenak zerrendatzeak EIG-k itxurapen agiri hauek tresna egokian gertatzea eragiten du."
 
 #: src/mkvtoolnix-gui/gui_cli_parser.cpp:52
@@ -11898,9 +11925,9 @@ msgstr "Ordeztu eranskina"
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:116
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:56
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:66
-#: src/mkvtoolnix-gui/merge/input.cpp:1826
-#: src/mkvtoolnix-gui/merge/input.cpp:1828
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1835
+#: src/mkvtoolnix-gui/merge/input.cpp:1837
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #: src/mkvtoolnix-gui/merge/track_model.cpp:137
 #: src/mkvtoolnix-gui/merge/track_model.cpp:141
 #: src/mkvtoolnix-gui/merge/track_model.cpp:142
@@ -11993,77 +12020,77 @@ msgstr "Aldatutako eranskina gordetze hutsegitea."
 msgid "Error writing Matroska file"
 msgstr "Akatsa Matroska agiria idazterakoan"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:411
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:413
 #, no-c-format
 msgid "&Remove selected attachment"
 msgstr "&Kendu hautaturiko eranskina"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:412
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:414
 #: src/mkvtoolnix-gui/merge/attachments.cpp:477
 #, no-c-format
 msgid "Remove a&ll attachments"
 msgstr "&Kendu eranskin guztiak"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:413
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:415
 #, no-c-format
 msgid "&Save attachment content to a file"
 msgstr "Gorde eranskinaren e&dukia agiri batean"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:414
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:416
 #, no-c-format
 msgid "Re&place attachment with a new file"
 msgstr "Ordeztu era&nskina agiri berri batekin"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:415
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:417
 #, no-c-format
 msgid "Replace attachment with a new file and &derive name && MIME type from it"
 msgstr "Ordeztu eranskina agiri berri batekin eta eratorri izena eta MIME mota bertatik"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:424
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:149
-#: src/mkvtoolnix-gui/merge/tool.cpp:345
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:426
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:151
+#: src/mkvtoolnix-gui/merge/tool.cpp:347
 #, fuzzy, no-c-format
 msgid "Set &language"
 msgstr "Ezarri hizkuntza:"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:436
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:438
 #, no-c-format
 msgid "Right-click for actions for header elements and attachments"
 msgstr "Eskuin-klikatu idazburu gai eta eranskinen  ekintzetarako"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:730
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:745
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:732
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:747
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:749
 #, no-c-format
 msgid "Header validation"
 msgstr "Idazburu balioztapena"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:730
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:732
 #, no-c-format
 msgid "All header values are OK."
 msgstr "Idazburu balio guztiak daude Ongi."
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:745
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:747
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:749
 #, no-c-format
 msgid "There were errors in the header values preventing the headers from being saved. The first error has been selected."
 msgstr "Akatsak egon dira idazburu balioetan hauek gordetzea saihesten dutenak. Lehen akatsa hautatu da."
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:807
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:809
 #: src/mkvtoolnix-gui/merge/attachments.cpp:329
 #, no-c-format
 msgid "Add attachments"
 msgstr "Gehitu eranskinak"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:867
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:879
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:869
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:881
 #: src/mkvtoolnix-gui/info/tab.cpp:145
 #: src/mkvtoolnix-gui/merge/attachments.cpp:239
 #, no-c-format
 msgid "Reading failed"
 msgstr "Irakurketa hutsegitea"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:869
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:871
 #: src/mkvtoolnix-gui/merge/attachments.cpp:241
 #, no-c-format
 msgid "The file (%1) is too big (%2)."
@@ -12079,32 +12106,32 @@ msgstr ""
 msgid "The date & time shown is in your local time zone."
 msgstr ""
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #, no-c-format
 msgid "Open Matroska or WebM files"
 msgstr "Ireki Matroska edo WebM agiriak"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #: src/mkvtoolnix-gui/util/widget.cpp:186
 #, no-c-format
 msgid "Matroska and WebM files"
 msgstr "Matroska eta WebM agiriak"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:206
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:208
 #, no-c-format
 msgid "Opening %1 file in the header editor…"
 msgid_plural "Opening %1 files in the header editor…"
 msgstr[0] "%1 agiria idazburu editatzailean irekitzen..."
 msgstr[1] "%1 agiriak idazburu editatzailean irekitzen..."
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:309
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:318
 #, no-c-format
 msgid "&Next header editor tab"
 msgstr "&Hurrengo idazburu editatzaile hegatsa"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:310
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:319
 #, no-c-format
 msgid "&Previous header editor tab"
 msgstr "A&urreko idazburu editatzaile hegatsa"
@@ -12399,7 +12426,7 @@ msgid "Select destination file name"
 msgstr "Hautatu helmuga agiriaren izena"
 
 #: src/mkvtoolnix-gui/info/job_settings_widget.cpp:94
-#: src/mkvtoolnix-gui/merge/input.cpp:1412
+#: src/mkvtoolnix-gui/merge/input.cpp:1417
 #: src/mkvtoolnix-gui/watch_jobs/tab.cpp:397
 #, no-c-format
 msgid "Text files"
@@ -12430,28 +12457,28 @@ msgstr "Adler-32: 0x{0:08x}"
 msgid "Known element, but invalid at this position: {0} (ID: 0x{1})"
 msgstr "Elementu ezaguna, baina baliogabe kokapen honetan: {0} (ID-a: 0x{1})"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:196
+#: src/mkvtoolnix-gui/info/tab.cpp:198
 #, no-c-format
 msgid "Show &hex dump"
 msgstr ""
 
-#: src/mkvtoolnix-gui/info/tab.cpp:203
+#: src/mkvtoolnix-gui/info/tab.cpp:205
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:80
 #, no-c-format
 msgid "Error reading Matroska file"
 msgstr "Akatsa Matroska agiria irakurtzerakoan"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:251
+#: src/mkvtoolnix-gui/info/tab.cpp:253
 #, no-c-format
 msgid "Loading…"
 msgstr "Gertatzen..."
 
-#: src/mkvtoolnix-gui/info/tool.cpp:231
+#: src/mkvtoolnix-gui/info/tool.cpp:240
 #, no-c-format
 msgid "&Next info tab"
 msgstr "&Hurrengo argibide hegatsa"
 
-#: src/mkvtoolnix-gui/info/tool.cpp:232
+#: src/mkvtoolnix-gui/info/tool.cpp:241
 #, no-c-format
 msgid "&Previous info tab"
 msgstr "A&urreko argibide hegatsa"
@@ -12537,7 +12564,7 @@ msgid "Warnings/Errors"
 msgstr "Kontuz-oharrak/Akatsak"
 
 #: src/mkvtoolnix-gui/jobs/mux_job.cpp:170
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:813
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:826
 #: src/mkvtoolnix-gui/util/file_identifier.cpp:83
 #, no-c-format
 msgid "The mkvmerge executable was not found."
@@ -12553,17 +12580,17 @@ msgstr "Multiplexaketa lana"
 msgid "Multiplexing to file \"%1\" in directory \"%2\""
 msgstr "\"%1\" agirira multiplexatzen \"%2\" zuzenbidean"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:229
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:234
 #, no-c-format
 msgid "Program execution failed"
 msgstr "Programaren exekuzioa hutsegitea"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:231
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:236
 #, no-c-format
 msgid "The following program could not be executed: %1"
 msgstr "Hurrengo programa ezin da exekutatu: %1"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:232
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:237
 #, no-c-format
 msgid "Possible causes are that the program does not exist or that you're not allowed to access it or its directory."
 msgstr "Ahalezko zergaitiak dira programa ez egotea edo zuk sarbiderik ez izatea bertara edo bere zuzenbidera."
@@ -12681,25 +12708,25 @@ msgid "Running jobs cannot be edited."
 msgstr "Ekinean dauden lanak ezin dira editatu."
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:555
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:492
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:505
 #, no-c-format
 msgid "Abort running jobs"
 msgstr "Utzi ekinean dauden lanak"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:556
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:493
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:506
 #, no-c-format
 msgid "Do you really want to abort all currently running jobs?"
 msgstr "Egitan nahi duzu ekinean dauden lan guztiak uztea?"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:557
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:494
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:507
 #, no-c-format
 msgid "&Abort jobs"
 msgstr "&Utzi lanak"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:587
-#: src/mkvtoolnix-gui/merge/tab.cpp:175
+#: src/mkvtoolnix-gui/merge/tab.cpp:177
 #, no-c-format
 msgid "Error loading settings file"
 msgstr "Akatsa ezarpenak agiria gertatzerakoan"
@@ -12821,149 +12848,149 @@ msgstr "Bertsioa %1 \"%2\""
 msgid "This has not been implemented yet."
 msgstr "Hau oraindik ez da gaitu."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:285
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:298
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:269
 #, no-c-format
 msgid "Multiplexer"
 msgstr "Multiplexatzailea"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:287
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:300
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:277
 #, no-c-format
 msgid "Info tool"
 msgstr "Argibide tresna"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:292
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:305
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #, no-c-format
 msgid "Job output"
 msgstr "Lan irteera"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:449
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
 #, no-c-format
 msgid "Extraction tool"
 msgstr "Ateratze tresna"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:449
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
 #, no-c-format
 msgid "Tag editor"
 msgstr "Etiketa editatzailea"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:458
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:471
 #, no-c-format
 msgid "MKVToolNix &GUI"
 msgstr "MKV&ToolNix EIG"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:461
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:474
 #, no-c-format
 msgid "Header &editor"
 msgstr "Idazburu &editatzailea"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:464
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:477
 #, no-c-format
 msgid "&Job output"
 msgstr "Lanaren &irteera"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:465
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:478
 #, no-c-format
 msgid "&Help"
 msgstr "L&aguntza"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:493
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:506
 #, no-c-format
 msgid "There is currently a job running."
 msgstr "Lan bat dago ekinean."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:689
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:702
 #, no-c-format
 msgid "The MKVToolNix Code of Conduct"
 msgstr "Conduct-en MKVToolNix Kodea"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:694
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:705
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:707
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:718
 #, fuzzy, no-c-format
 msgid "Markdown files"
 msgstr "Matroska agiriak"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:703
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:716
 #, no-c-format
 msgid "System information"
 msgstr "Sistemaren argibideak"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:809
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:822
 #, no-c-format
 msgid "The file '%1' could not be found in the installation folder."
 msgstr "'%1' agiria ezin da ezarpen agiritegian aurkitu."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:817
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:830
 #, no-c-format
 msgid "The mkvmerge executable was found, but it couldn't be executed."
 msgstr "mkvmerge exekutagarria aurkitu da, baina ezin da exekutatu."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:821
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:834
 #, no-c-format
 msgid "The version line reported by mkvmerge ('%1') could not be recognized."
 msgstr "mkvmergek ('%1') jakinarazitako bertsio lerroa ezin da ezagutu."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:825
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:838
 #, no-c-format
 msgid "The versions of mkvmerge (%1) and the GUI (%2) differ."
 msgstr "mkvmerge (%1) eta EIG (%2) bertsioak ezberdinak dira."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:829
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:842
 #, no-c-format
 msgid "Temporary files cannot be created. Additional information: %1"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:833
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:846
 #, no-c-format
 msgid "MKVToolNix GUI acts as a portable application but cannot write to its base directory, '%1'. If it should act as an installed application, remove the file '%2'."
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:843
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:856
 #, no-c-format
 msgid "Problem with MKVToolNix installation"
 msgid_plural "Problems with MKVToolNix installation"
 msgstr[0] "Arazo MKVToolNix ezarpenarekin"
 msgstr[1] "Arazoak MKVToolNix ezarpenarekin"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:847
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:860
 #, no-c-format
 msgid "A problem has been detected with this installation of MKVToolNix:"
 msgid_plural "Several problems have been detected with this installation of MKVToolNix:"
 msgstr[0] "Arazo bat atzeman da MKVToolNix ezarpenarekin:"
 msgstr[1] "Arazo ugari atzeman dira MKVToolNix ezarpenarekin:"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:849
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:862
 #, no-c-format
 msgid "Certain functions won't work correctly in this situation."
 msgstr "Zenbait eginkizunek badaiteke zuzen lan ez egitea egoera honetan."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:850
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:863
 #, no-c-format
 msgid "Please re-install MKVToolNix or fix the problem manually."
 msgid_plural "Please re-install MKVToolNix or fix the problems manually."
 msgstr[0] "Mesedez ber-ezarri MKVToolNix edo zuzendu arazoa eskuz."
 msgstr[1] "Mesedez ber-ezarri MKVToolNix edo zuzendu arazoak eskuz."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:999
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1012
 #, fuzzy, no-c-format
 msgid "The audio file '%1' could not be played back."
 msgstr "'{0}' XML etiketa agiria ezin da irakurri.\n"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1002
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1015
 #, fuzzy, no-c-format
 msgid "Either the file format or the audio codec is not supported."
 msgstr "{0} bidea '{1}' Kodek ID-arekin ateratzea ez dago sostengaturik.\n"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1005
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1018
 #, no-c-format
 msgid "No audio device is available for playback, or accessing it failed."
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1008
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1021
 #, fuzzy, no-c-format
 msgid "Error playing audio"
 msgstr "Akatsa agiria aztertzerakoan"
@@ -14001,14 +14028,14 @@ msgid "Select destination directory"
 msgstr "Hautatu helmuga zuzenbidea"
 
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1481
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:378
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:392
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:63
 #, no-c-format
 msgid "Executable files"
 msgstr "Agiri exekutagarriak"
 
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1485
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:383
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:397
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:67
 #, no-c-format
 msgid "Select executable"
@@ -14083,253 +14110,258 @@ msgstr "Hizkuntzak"
 msgid "Edit language shortcut"
 msgstr "Hizkuntzak"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:120
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:123
 #, no-c-format
 msgid "Usage and examples"
 msgstr "Erabilpena eta adibideak"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:122
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:125
 #, no-c-format
 msgid "The command line here uses Unix-style shell escaping via the backslash character even on Windows."
 msgstr "Agindu lerroak hemen Unix-erako shell irtenbidea erabiltzen du ezkerbarra hizkiarekin baita Windowsen."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:123
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:126
 #, no-c-format
 msgid "This means that either backslashes must be doubled or the whole argument must be enclosed in single quotes."
 msgstr "Honek esanahi du ezkerbarrak bikoitzak izan behar direla edo argumentu osoa adartxo soilen ('argm') barnean egon behar dela."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:125
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:128
 #, no-c-format
 msgid "Note that on Windows forward slashes can be used instead of backslashes in path names, too."
 msgstr "Ohartu Windowsen eskuin barrak erabili daitezkeela ezkerbarren ordez helburu izenetan ere."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:127
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:139
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:130
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:142
 #, no-c-format
 msgid "See below for examples."
 msgstr "Ikusi azpian adibideak."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:130
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:133
 #, no-c-format
 msgid "Always use full path names even if the application is located in the same directory as the GUI."
 msgstr "Betik erabili helburu izen osoak aplikazioa EIG-ren zuzenbide berean badago."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:135
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:138
 #, no-c-format
 msgid "Start file types other than executable files via cmd.exe."
 msgstr "Abiarazi exekutagarriak ez diren beste agiri motak cmd.exe bidez."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:137
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:140
 #, no-c-format
 msgid "Start file types other than executable files via xdg-open."
 msgstr "Abiarazi exekutagarriak ez diren beste agiri motak xdg-open bidez."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:143
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:146
 #, no-c-format
 msgid "Examples"
 msgstr "Adibideak"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:145
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:148
 #, no-c-format
 msgid "Play a WAV file with the default application:"
 msgstr "Irakurri WAV agiri bat berezko aplikazioarekin:"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:150
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:154
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:153
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:157
 #, no-c-format
 msgid "or"
 msgstr "edo"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:168
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:171
 #, no-c-format
 msgid "Shut down the system in one minute:"
 msgstr "Itzali sistema minutu batean:"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:184
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:187
 #, no-c-format
 msgid "Open the multiplexed file with a player:"
 msgstr "Ireki multiplexatutako agiria irakurgailu batekin:"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:218
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:227
 #: src/mkvtoolnix-gui/util/settings.cpp:352
 #, no-c-format
 msgid "Execute a program"
 msgstr "Exekutatu programa bat"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:219
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:228
 #: src/mkvtoolnix-gui/util/settings.cpp:376
 #, no-c-format
 msgid "Execute a PowerShell script"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:220
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:229
 #: src/mkvtoolnix-gui/util/settings.cpp:364
 #, no-c-format
 msgid "Play an audio file"
 msgstr "Irakurri audio agiri bat"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:221
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:230
 #: src/mkvtoolnix-gui/util/settings.cpp:339
 #, fuzzy, no-c-format
 msgid "Show a desktop notification"
 msgstr "Erakutsi bertsio argibideak."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:222
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:231
 #: src/mkvtoolnix-gui/util/settings.cpp:340
 #, no-c-format
 msgid "Shut down the computer"
 msgstr "Itzali ordenagailua"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:223
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:232
 #: src/mkvtoolnix-gui/util/settings.cpp:341
 #, no-c-format
 msgid "Hibernate the computer"
 msgstr "Neguratu ordenagailua"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:224
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:233
 #: src/mkvtoolnix-gui/util/settings.cpp:342
 #, no-c-format
 msgid "Sleep the computer"
 msgstr "Lotaratu ordenagailua"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:225
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:234
 #: src/mkvtoolnix-gui/util/settings.cpp:343
 #, no-c-format
 msgid "Delete source files for multiplexer jobs"
 msgstr "Ezabatu iturburu agiriak multiplexatze lanentatik"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:226
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:235
 #: src/mkvtoolnix-gui/util/settings.cpp:344
 #, fuzzy, no-c-format
 msgid "Quit MKVToolNix"
 msgstr "MKV&ToolNix EIG"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:252
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:261
 #, no-c-format
 msgid "If any of these checkboxes is checked, the action will be executed when the corresponding condition is met."
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:253
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:262
 #, no-c-format
 msgid "Independent of the checkboxes, every active configuration can be triggered manually from the \"job output\" tool."
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:255
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:264
 #, no-c-format
 msgid "This is an arbitrary name the GUI can use to refer to this particular configuration."
 msgstr "Hau EIG-k itxurapen zehatz hau izendatzeko erabili dezakeen izen arbitrario bat da."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:256
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:265
 #, no-c-format
 msgid "Deactivating this checkbox is a way to disable a configuration temporarily without having to change its parameters."
 msgstr "Hautakutxa hau ezgaitzea bide bat da itxurapena aldibaterako ezgaitzeko bere parametroak aldatu gabe."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:257
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:266
 #, no-c-format
 msgid "Executes the action immediately."
 msgstr "Exekutatu ekintza berehala."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:257
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:266
 #, no-c-format
 msgid "Note that most <MTX_…> variables are empty and will be removed for actions that can take variables as arguments."
 msgstr "Ohartu <MTX_…> aldagai gehienak hutsik daudela eta aldagaiak argumentutzat hartzen diren ekitzetatik kenduko direla."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:279
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:271
+#, no-c-format
+msgid "Reset the audio file to the default sound."
+msgstr ""
+
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:290
 #, no-c-format
 msgid "Variables for all job types"
 msgstr "Lan mota guztientzako aldagaiak"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:280
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:291
 #, no-c-format
 msgid "Job type ('multiplexer' or 'info')"
 msgstr "Lan mota ('multiplexer' edo 'info')"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:281
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:292
 #, no-c-format
 msgid "Job description"
 msgstr "Lanaren azalpena"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:282
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:293
 #, no-c-format
 msgid "Job start date && time in ISO 8601 format"
 msgstr "Lanaren hasiera eguna eta ordua ISO 8601 heuskarrian"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:283
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:294
 #, no-c-format
 msgid "Job end date && time in ISO 8601 format"
 msgstr "Lanaren amaiera eguna eta ordua ISO 8601 heuskarrian"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:284
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:295
 #, no-c-format
 msgid "Exit code (0: ok, 1: warnings occurred, 2: errors occurred)"
 msgstr "Irteera kodea (0: ongi, 1: kontuz-oharra gertatu dira, 2: akats gertatu dira)"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:286
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:297
 #, no-c-format
 msgid "Variables for multiplex jobs"
 msgstr "Multiplexatze lanentzako aldagaiak"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:287
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:298
 #, fuzzy, no-c-format
 msgid "Destination file's absolute path"
 msgstr "Helmuga agiriaren izena"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:288
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:299
 #, fuzzy, no-c-format
 msgid "Destination folders's absolute path"
 msgstr "Helmuga agiriaren izena"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:289
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:300
 #, fuzzy, no-c-format
 msgid "Destination file's base name"
 msgstr "Helmuga agiriaren izena"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:290
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:301
 #, fuzzy, no-c-format
 msgid "Destination file's suffix"
 msgstr "Helmuga agiria"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:291
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:302
 #, fuzzy, no-c-format
 msgid "Source files' absolute paths"
 msgstr "Iturburu agiri izenak"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:292
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:303
 #, fuzzy, no-c-format
 msgid "Chapter file's absolute path"
 msgstr "Helmuga agiriaren izena"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:294
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:305
 #, no-c-format
 msgid "General variables"
 msgstr "Aldagai orokorrak"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:295
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:306
 #, no-c-format
 msgid "Current date && time in ISO 8601 format"
 msgstr "Uneko eguna eta ordua ISO 8601 heuskarrian"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:296
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:307
 #, no-c-format
 msgid "MKVToolNix GUI's installation directory"
 msgstr "MKVToolNix EIG-ren ezarpen zuzenbidea"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:362
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:376
 #, fuzzy, no-c-format
 msgid "example values from the current multiplexer tab"
 msgstr "Gehitu agiri guztiak oraingo multiplexatze ezarpenetara"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:456
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:478
 #, no-c-format
 msgid "Select audio file"
 msgstr "Hautatu audio agiria"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:475
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:497
 #, no-c-format
 msgid "PowerShell scripts"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:479
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:501
 #, fuzzy, no-c-format
 msgid "Select PowerShell script file"
 msgstr "Hautatu irteera agiria"
@@ -14711,9 +14743,9 @@ msgstr[0] "&Kendu eranskina"
 msgstr[1] "&Kendu eranskinak"
 
 #: src/mkvtoolnix-gui/merge/attachments.cpp:444
-#: src/mkvtoolnix-gui/merge/input.cpp:788
-#: src/mkvtoolnix-gui/merge/input.cpp:1781
-#: src/mkvtoolnix-gui/merge/input.cpp:1823
+#: src/mkvtoolnix-gui/merge/input.cpp:793
+#: src/mkvtoolnix-gui/merge/input.cpp:1788
+#: src/mkvtoolnix-gui/merge/input.cpp:1832
 #, no-c-format
 msgid "<Do not change>"
 msgstr "<Ez aldatu>"
@@ -14749,7 +14781,7 @@ msgid "Linux/Unix shells (bash, zsh etc.)"
 msgstr "Linux/Unix shell-ak (bash, zsh etab.)"
 
 #: src/mkvtoolnix-gui/merge/command_line_dialog.cpp:62
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
 #, no-c-format
 msgid "MKVToolNix option files (JSON-formatted)"
 msgstr "MKVToolNix aukera agiriak (JSON-heuskarrian)"
@@ -14759,483 +14791,493 @@ msgstr "MKVToolNix aukera agiriak (JSON-heuskarrian)"
 msgid "Don't escape"
 msgstr "Ez irten"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:550
+#: src/mkvtoolnix-gui/merge/input.cpp:555
 #, no-c-format
 msgid "Right-click to add, append and remove files"
 msgstr "Eskuin-klikatu agiriak gehitu, erantsi edo kentzeko"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:551
+#: src/mkvtoolnix-gui/merge/input.cpp:556
 #, no-c-format
 msgid "Right-click for actions for all items"
 msgstr "Eskuin-klikatu gai guztientzako ekintzetarako"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:553
+#: src/mkvtoolnix-gui/merge/input.cpp:558
 #, no-c-format
 msgid "If set to 'no' then the selected tracks will not be copied to the destination file."
 msgstr "'ez' ezarriz gero hautaturiko bideak ez dira helmuga agirira kopiatuko."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:554
+#: src/mkvtoolnix-gui/merge/input.cpp:559
 #, no-c-format
 msgid "A name for this track that players can display helping the user choose the right track to play, e.g. \"director's comments\"."
 msgstr "Bide honentzako izen bat irakuragiluek erakutsi dutena erabiltzaileari irakurtzeko bide zuzena hautatzen laguntzeko, adib. \"zuzendariaren aipamenak\"."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:555
+#: src/mkvtoolnix-gui/merge/input.cpp:560
 #, no-c-format
 msgid "The language for this track that players can use for automatic track selection and display for the user."
 msgstr "Irakurgailuek berezgaitasunezko bide hautapenerako eta erakuspenerako erabili dezaketen bide honentzako hizkuntza."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:558
+#: src/mkvtoolnix-gui/merge/input.cpp:563
 #, no-c-format
 msgid "Make this track eligible to be played by default."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/input.cpp:559
+#: src/mkvtoolnix-gui/merge/input.cpp:564
 #, fuzzy, no-c-format
 msgid "Players should prefer tracks with the default track flag set while taking into account user preferences such as the track's language."
 msgstr "Irakurgailuek berezko bide ikurra ezarrita duten bideak hobetsi beharko lituzkete."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:562
+#: src/mkvtoolnix-gui/merge/input.cpp:567
 #, fuzzy, no-c-format
 msgid "Mark this track as \"forced display\"."
 msgstr "Markatu bide hau 'behartuta' bezala."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:563
+#: src/mkvtoolnix-gui/merge/input.cpp:568
 #, no-c-format
 msgid "Use this for tracks containing onscreen text or foreign-language dialogue."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/input.cpp:566
+#: src/mkvtoolnix-gui/merge/input.cpp:571
 #, fuzzy, no-c-format
 msgid "Mark this track as \"enabled\" (the default) or \"disabled\"."
 msgstr "Markatu bide hau 'behartuta' bezala."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:567
+#: src/mkvtoolnix-gui/merge/input.cpp:572
 #, no-c-format
 msgid "Players should only consider enabled tracks for playback."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/input.cpp:575
+#: src/mkvtoolnix-gui/merge/input.cpp:580
 #, no-c-format
 msgid "Sets the lossless compression algorithm to be used for this track."
 msgstr "Bide honek erabiltzeko galeragabeko konpresio algoritmoa ezartzen du."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:576
+#: src/mkvtoolnix-gui/merge/input.cpp:581
 #, no-c-format
 msgid "If set to 'determine automatically' then mkvmerge will decide whether or not to compress and which algorithm to use based on the track type."
 msgstr "'berezgaitasunez zehaztu' ezartzen bada mkvmergek erabakiko du konprimitu edo ez eta zer algoritmo erabiliko den bide motan ohinarrituz."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:577
+#: src/mkvtoolnix-gui/merge/input.cpp:582
 #, no-c-format
 msgid "Currently only certain subtitle formats are compressed with the zlib algorithm."
 msgstr "Gaur egun azpidatzi heuskarri batzuk besterik ez dira zlib algoritmoarekin kodeatzen."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:580
+#: src/mkvtoolnix-gui/merge/input.cpp:585
 #, no-c-format
 msgid "Delay this track's timestamps by a couple of ms."
 msgstr "Atzeratu bide honen denbora-irarketa sm pare bat."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:581
+#: src/mkvtoolnix-gui/merge/input.cpp:586
 #, no-c-format
 msgid "The value can be negative, but keep in mind that any frame whose timestamp is negative after this calculation is dropped."
 msgstr "Balioa negatiboa izan daiteke, baina kontuan izan kalkulo honen ondoren denbora-irarketa negatiboa duten frame guztiak erori egingo direla."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:582
+#: src/mkvtoolnix-gui/merge/input.cpp:587
 #, no-c-format
 msgid "This works with all track types."
 msgstr "Honek bide mota guztiekin egiten du lan."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:583
-#: src/mkvtoolnix-gui/merge/input.cpp:589
+#: src/mkvtoolnix-gui/merge/input.cpp:588
+#: src/mkvtoolnix-gui/merge/input.cpp:594
 #, fuzzy, no-c-format
 msgid "This option can also be used for chapters."
 msgstr "Eredu hau atal sarrera berrientzat erabiliko da."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:586
+#: src/mkvtoolnix-gui/merge/input.cpp:591
 #, no-c-format
 msgid "Multiply this track's timestamps with a factor."
 msgstr "Biderkatu bide honen denbora-irarketa ezaugarri batekin."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:587
+#: src/mkvtoolnix-gui/merge/input.cpp:592
 #: src/mkvtoolnix-gui/merge/output.cpp:229
 #, fuzzy, no-c-format
 msgid "The value can be given either as a floating point number (e.g. 12.345) or a fraction of numbers (e.g. 123/456.78)."
 msgstr "Balioa bietan eman daiteke hamarren zenbaki bat bezala (adib. 12.345) edo balio osoen zatizki bat bezala (adib. 123/456)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:588
+#: src/mkvtoolnix-gui/merge/input.cpp:593
 #, no-c-format
 msgid "This works well for video and subtitle tracks but should not be used with audio tracks."
 msgstr "Honek ongi egiten du lan bideo eta azpidatzi bideekin baina ez da erabili behar audio bideekin."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:592
+#: src/mkvtoolnix-gui/merge/input.cpp:597
 #, no-c-format
 msgid "Forces the default duration or number of frames per second for a track."
 msgstr "Bide batentzako berezko iraupena edo frame segunduko zenbatekoa behartzen du."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:593
-#: src/mkvtoolnix-gui/merge/input.cpp:607
+#: src/mkvtoolnix-gui/merge/input.cpp:598
+#: src/mkvtoolnix-gui/merge/input.cpp:612
 #, no-c-format
 msgid "The value can be given either as a floating point number (e.g. 12.345) or a fraction of integer values (e.g. 123/456)."
 msgstr "Balioa bietan eman daiteke hamarren zenbaki bat bezala (adib. 12.345) edo balio osoen zatizki bat bezala (adib. 123/456)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:594
+#: src/mkvtoolnix-gui/merge/input.cpp:599
 #, no-c-format
 msgid "You can specify one of the units 's', 'ms', 'us', 'ns', 'fps', 'i' or 'p'."
 msgstr "Unitate hautako bat adierazi dezakezu 's', 'sm', 'us', 'ns', 'fs-ko', 'i' edo 'p'."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:595
+#: src/mkvtoolnix-gui/merge/input.cpp:600
 #, no-c-format
 msgid "If no unit is given, 'fps' will be used."
 msgstr "Ez bada unitaterik ematen 'fs-ko' erabiliko da."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:598
+#: src/mkvtoolnix-gui/merge/input.cpp:603
 #, no-c-format
 msgid "Normally mkvmerge does not change the timing information (frame/field rate) stored in the video bitstream."
 msgstr "Arrunt mkvmergek ez du bideo bitjarioan biltegiratuko denbora-kode argibiderik (frame/eremu neurria) aldatzen."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:599
+#: src/mkvtoolnix-gui/merge/input.cpp:604
 #, no-c-format
 msgid "With this option that information is adjusted to match the container's timing information."
 msgstr "Aukera honekin argibide hori edukiontziaren denbora-kode argibidearekin bat etortzeko zehazten da."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:600
+#: src/mkvtoolnix-gui/merge/input.cpp:605
 #, fuzzy, no-c-format
 msgid "There are several potential sources for the container's timing information: a value given on the command line with the '--default-duration' option, the source container or the video bitstream."
 msgstr "Edukiontziaren denborapen argibide iturburuak gauza ugari ditu: agindu lerroan emandako balio bat '--default-duration' aukerarekin, iturburu edukiontzia edo bide bitjarioa."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:604
-#: src/mkvtoolnix-gui/merge/input.cpp:610
+#: src/mkvtoolnix-gui/merge/input.cpp:609
 #: src/mkvtoolnix-gui/merge/input.cpp:615
+#: src/mkvtoolnix-gui/merge/input.cpp:620
 #, no-c-format
 msgid "The Matroska container format can store the display width/height for a video track."
 msgstr "Matroska edukiontzi heuskarriak bideo bide baten erakuspen zabalera/garaiera biltegiratu ditzake."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:605
+#: src/mkvtoolnix-gui/merge/input.cpp:610
 #, no-c-format
 msgid "This option tells mkvmerge the display aspect ratio to use when it calculates the display width/height."
 msgstr "Aukera honek mkvmergeri erakuspen zabalera/garaiera kalkultzen duenean zein erakuspen ikuspegi maila erabili esaten dio."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:606
-#: src/mkvtoolnix-gui/merge/input.cpp:612
+#: src/mkvtoolnix-gui/merge/input.cpp:611
 #: src/mkvtoolnix-gui/merge/input.cpp:617
+#: src/mkvtoolnix-gui/merge/input.cpp:622
 #, no-c-format
 msgid "Note that many players don't use the display width/height values directly but only use the ratio given by these values when setting the initial window size."
 msgstr "Ohartu irakurgailu askok ez dutela erakuspen zabalera/garaiera baliorik erabiltzen zuzenean baina balio hauek emandako maila bakarrik erabiltzen dutela hasierako leiho neurria ezartzerakoan."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:611
+#: src/mkvtoolnix-gui/merge/input.cpp:616
 #, no-c-format
 msgid "This parameter is the display width in pixels."
 msgstr "Parametro honek erakuspen zabalera da pixeletan."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:616
+#: src/mkvtoolnix-gui/merge/input.cpp:621
 #, no-c-format
 msgid "This parameter is the display height in pixels."
 msgstr "Parametro honek zabalera pixeletan erakusten du."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:620
+#: src/mkvtoolnix-gui/merge/input.cpp:625
 #, no-c-format
 msgid "Sets the cropping parameters which tell a player to omit a certain number of pixels on the four sides during playback."
 msgstr "Irakurgailuari irakurketan zehar lau aldeetan pixel kopuru bat ezikusteko esateko mozketa parametroak ezartzen ditu."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:621
+#: src/mkvtoolnix-gui/merge/input.cpp:626
 #, no-c-format
 msgid "This must be a comma-separated list of four numbers for the cropping to be used at the left, top, right and bottom, e.g. '0,20,0,20'."
 msgstr "Kakotxaz banandutako lau zenbakiko zerrenda izan behar da erabiliko den mozketa alderako: ezker, goi, eskuin eta behe, adib. '0,20,0,20'."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:622
+#: src/mkvtoolnix-gui/merge/input.cpp:627
 #, no-c-format
 msgid "Note that the video content is not modified by this option."
 msgstr "Ohartu bideo edukia ez dela aldatzen aukera honekin."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:623
+#: src/mkvtoolnix-gui/merge/input.cpp:628
 #, no-c-format
 msgid "The values are only stored in the track headers."
 msgstr "Balioak bide idazburuetan bakarrik biltegiratzen dira."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:624
+#: src/mkvtoolnix-gui/merge/input.cpp:629
 #, no-c-format
 msgid "Note also that there are not a lot of players that support the cropping parameters."
 msgstr "Ohartu ere ez dagoela irakurgailu askorik mozketa parametroak sostengatzen duenik."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:627
+#: src/mkvtoolnix-gui/merge/input.cpp:632
 #, no-c-format
 msgid "Sets the stereo mode of the video track to this value."
 msgstr "Bideo bidearen estereo modua balio honetan ezartzen du."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:628
+#: src/mkvtoolnix-gui/merge/input.cpp:633
 #, no-c-format
 msgid "If left empty then the track's original stereo mode will be kept or, if it didn't have one, none will be set at all."
 msgstr "Hutsik utziz gero bidearen jatorrizko estereo moduari heutsiko zaio edo, ez badu bat, ez da ezer ezarriko."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:631
+#: src/mkvtoolnix-gui/merge/input.cpp:636
 #, no-c-format
 msgid "This track contains SBR AAC/HE-AAC/AAC+ data."
 msgstr "Bide honek SBR AAC/HE-AAC/AAC+ datuak ditu."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:632
+#: src/mkvtoolnix-gui/merge/input.cpp:637
 #, no-c-format
 msgid "Only needed for AAC source files as SBR AAC cannot be detected automatically for these files."
 msgstr "AAC iturburu agirientzako bakarrik behar direnak, zeren SBR AAC ezin da berezgaitasunez atzeman agiri horietatik."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:633
+#: src/mkvtoolnix-gui/merge/input.cpp:638
 #, no-c-format
 msgid "Not needed for AAC tracks read from other container formats like MP4 or Matroska files."
 msgstr "Ez da beharrezkoa AAC bideak irakurtzeko MP4 edo Matroska agiriak bezalako edukiontzietatik."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:636
+#: src/mkvtoolnix-gui/merge/input.cpp:641
 #, no-c-format
 msgid "Drops all HD extensions from an audio track and keeps only its lossy core."
 msgstr "Audio bide baten HD hedapen guztiak erortzen ditu eta beren galera nukleoak bakarrik gordetzen ditu"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:637
+#: src/mkvtoolnix-gui/merge/input.cpp:642
 #, no-c-format
 msgid "This only works with DTS audio tracks."
 msgstr "Honek DTS audio bideekin bakarrik egiten du lan."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:640
+#: src/mkvtoolnix-gui/merge/input.cpp:645
 #, no-c-format
 msgid "Removes or at least minimizes the dialog normalization gain by modifying audio headers."
 msgstr "Elkarrizketa normalizazio irabazia kentzen edo gutxitzen du audioaren idazburuak aldatuz."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:641
+#: src/mkvtoolnix-gui/merge/input.cpp:646
 #, no-c-format
 msgid "This only works with AC-3, DTS & TrueHD audio tracks."
 msgstr "Honek AC-3, DTS eta TrueHD audio bideekin besterik ez du jarduten."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:644
+#: src/mkvtoolnix-gui/merge/input.cpp:649
 #, no-c-format
 msgid "Selects the character set a subtitle file or chapter information was written with."
 msgstr "Azpidatzi agiria edo atal argibidea idatzia izan den hizki-kodea hautatzen du."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:645
+#: src/mkvtoolnix-gui/merge/input.cpp:650
 #, no-c-format
 msgid "Only needed in certain situations:"
 msgstr "Zenbait egoeratan bakarrik beharrezkoa:"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:646
+#: src/mkvtoolnix-gui/merge/input.cpp:651
 #, no-c-format
 msgid "for subtitle files that do not use a byte order marker (BOM) and that are not encoded in the system's current character set (%1)"
 msgstr "byte ordena markatzailea (BOM) erabiltzen ez dituzten eta sistemaren uneko hizki-kodean (%1) kodeatuta ez dauden azpidatzi agirientzat;"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:647
+#: src/mkvtoolnix-gui/merge/input.cpp:652
 #, no-c-format
 msgid "for files with chapter information (e.g. OGM, MP4) for which mkvmerge does not detect the encoding correctly"
 msgstr "atal argibideak dituzten agirientzat (adib. OGM, MP4) mkvmergek kodeaketa zuzen atzematen ez dituenak."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:650
+#: src/mkvtoolnix-gui/merge/input.cpp:655
 #, no-c-format
 msgid "Selects for which blocks mkvmerge will produce index entries ( = cue entries)."
 msgstr "mkvmergek zein blokentzat sortuko dituen aurkibide sarrerak hautatzen du ( = cue sarrerak)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:651
+#: src/mkvtoolnix-gui/merge/input.cpp:656
 #, no-c-format
 msgid "\"Determine automatically\" is a good choice for almost all situations."
 msgstr "\"Zehaztu berezgaitasunez\" aukera ona da egoera gehienentzat."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:654
+#: src/mkvtoolnix-gui/merge/input.cpp:659
 #, no-c-format
 msgid "Free-form edit field for user defined options for this track."
 msgstr "Galdekizun-askeko edizio eremua bide honentzat erabiltzaileak zehaztutako aukerentzat."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:655
+#: src/mkvtoolnix-gui/merge/input.cpp:660
 #, no-c-format
 msgid "What you input here is added after all the other options the GUI adds so that you could overwrite any of the GUI's options for this track."
 msgstr "Hemen sartzen duzuna mmg-k beste aukera guztiak gehitu ondoren gehitzen da, hortaz bide honentzako mmg-ren aukera guztiak gainidazten dituzu."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:656
+#: src/mkvtoolnix-gui/merge/input.cpp:661
 #, no-c-format
 msgid "All occurrences of the string \"<TID>\" will be replaced by the track's track ID."
 msgstr "\"<TID>\" katearen gertaera guztiak bidearen bide ID-arekin ordeztuko dira."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1412
+#: src/mkvtoolnix-gui/merge/input.cpp:1417
 #, no-c-format
 msgid "Select timestamp file"
 msgstr "Hautatu denbora-kode agiria"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1424
+#: src/mkvtoolnix-gui/merge/input.cpp:1429
 #: src/mkvtoolnix-gui/merge/output.cpp:468
 #, no-c-format
 msgid "Select tags file"
 msgstr "Hautatu etiketa agiria"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1424
+#: src/mkvtoolnix-gui/merge/input.cpp:1429
 #: src/mkvtoolnix-gui/merge/output.cpp:468
 #, no-c-format
 msgid "XML tag files"
 msgstr "XML etiketa agiriak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1559
+#: src/mkvtoolnix-gui/merge/input.cpp:1564
 #, no-c-format
 msgid "Append media files"
 msgstr "Erantsi multimedia agiriak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1559
+#: src/mkvtoolnix-gui/merge/input.cpp:1564
 #, no-c-format
 msgid "Add media files"
 msgstr "Gehitu multimedia agiriak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1671
+#: src/mkvtoolnix-gui/merge/input.cpp:1676
 #, no-c-format
 msgid "Unable to append files"
 msgstr "Ezinezkoa agiriak eranstea"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1671
+#: src/mkvtoolnix-gui/merge/input.cpp:1676
 #, no-c-format
 msgid "You cannot add additional parts to files that don't contain tracks."
 msgstr "Ezin duzu zati gehigarririk gehitu biderik ez duten agirietan."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1675
+#: src/mkvtoolnix-gui/merge/input.cpp:1680
 #, no-c-format
 msgid "Add media files as additional parts"
 msgstr "Gehitu multimedia agiriak zati gehigarriak bezala"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1752
+#: src/mkvtoolnix-gui/merge/input.cpp:1757
 #, no-c-format
 msgid "&Remove file"
 msgid_plural "&Remove files"
 msgstr[0] "&Kendu agiria"
 msgstr[1] "&Kendu agiriak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1753
+#: src/mkvtoolnix-gui/merge/input.cpp:1758
 #, no-c-format
 msgid "Open file in &MediaInfo"
 msgid_plural "Open files in &MediaInfo"
 msgstr[0] "Ireki agiria &MediaInfon"
 msgstr[1] "Ireki agiriak &MediaInfon"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1754
+#: src/mkvtoolnix-gui/merge/input.cpp:1759
 #, no-c-format
 msgid "Select all &items from selected file"
 msgid_plural "Select all &items from selected files"
 msgstr[0] "Hautatu adierazitako &motako gai guztiak"
 msgstr[1] "Hautatu adierazitako &motako gai guztiak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1774
+#: src/mkvtoolnix-gui/merge/input.cpp:1781
 #, no-c-format
 msgid "Open corresponding file in &MediaInfo"
 msgid_plural "Open corresponding files in &MediaInfo"
 msgstr[0] "Ireki dagokion agiria &MediaInfon"
 msgstr[1] "Ireki dogozkion agiriak &MediaInfon"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1786
-#: src/mkvtoolnix-gui/merge/input.cpp:1787
+#: src/mkvtoolnix-gui/merge/input.cpp:1793
+#: src/mkvtoolnix-gui/merge/input.cpp:1794
 #, no-c-format
 msgid "&Add files"
 msgstr "&Gehitu agiriak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1788
-#: src/mkvtoolnix-gui/merge/input.cpp:1789
+#: src/mkvtoolnix-gui/merge/input.cpp:1795
+#: src/mkvtoolnix-gui/merge/input.cpp:1796
 #, no-c-format
 msgid "A&ppend files"
 msgstr "&Erantsi agiriak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1790
-#: src/mkvtoolnix-gui/merge/input.cpp:1791
+#: src/mkvtoolnix-gui/merge/input.cpp:1797
+#: src/mkvtoolnix-gui/merge/input.cpp:1798
 #, no-c-format
 msgid "Add files as a&dditional parts"
 msgstr "Gehitu agiriak &zati gehigarriak bezala"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1793
+#: src/mkvtoolnix-gui/merge/input.cpp:1800
 #, no-c-format
 msgid "Remove a&ll files"
 msgstr "Kendu agiri &denak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1795
+#: src/mkvtoolnix-gui/merge/input.cpp:1802
 #, no-c-format
 msgid "Set destination &file name from selected file's name"
 msgstr "E&zari helmuga agiriaren izena hautaturiko agiriaren izenetik"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1797
+#: src/mkvtoolnix-gui/merge/input.cpp:1804
 #, no-c-format
 msgid "&Select all items"
 msgstr "&Hautatu gai guztiak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1798
+#: src/mkvtoolnix-gui/merge/input.cpp:1805
 #, no-c-format
 msgid "Select all tracks of specific &type"
 msgstr "Hautatu adierazitako &motako bide guztiak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1799
+#: src/mkvtoolnix-gui/merge/input.cpp:1806
 #, no-c-format
 msgid "&Enable all items"
 msgstr "&Gaitu gai guztiak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1800
+#: src/mkvtoolnix-gui/merge/input.cpp:1807
 #, no-c-format
 msgid "&Disable all items"
 msgstr "E&zgaitu gai guztiak"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1806
-#: src/mkvtoolnix-gui/merge/input.cpp:1811
+#: src/mkvtoolnix-gui/merge/input.cpp:1808
+#, fuzzy, no-c-format
+msgid "E&nable all items from same source file"
+msgstr "Hautatu adierazitako &motako gai guztiak"
+
+#: src/mkvtoolnix-gui/merge/input.cpp:1809
+#, fuzzy, no-c-format
+msgid "D&isable all items from same source file"
+msgstr "Hautatu adierazitako &motako gai guztiak"
+
+#: src/mkvtoolnix-gui/merge/input.cpp:1815
+#: src/mkvtoolnix-gui/merge/input.cpp:1820
 #, no-c-format
 msgid "Afterwards &leave the settings as they are."
 msgstr "&Ondoren utzi ezarpenak dauden bezala."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1807
-#: src/mkvtoolnix-gui/merge/input.cpp:1812
+#: src/mkvtoolnix-gui/merge/input.cpp:1816
+#: src/mkvtoolnix-gui/merge/input.cpp:1821
 #, no-c-format
 msgid "Afterwards create &new multiplex settings and close the current ones."
 msgstr "Ondoren &sortu multiplexatze ezarpen berria eta itxi oraingoak."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1808
-#: src/mkvtoolnix-gui/merge/input.cpp:1813
+#: src/mkvtoolnix-gui/merge/input.cpp:1817
+#: src/mkvtoolnix-gui/merge/input.cpp:1822
 #, no-c-format
 msgid "Afterwards &close the current multiplex settings."
 msgstr "Ondoren it&xi oraingo multiplexaketa ezarpenak."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1809
-#: src/mkvtoolnix-gui/merge/input.cpp:1814
+#: src/mkvtoolnix-gui/merge/input.cpp:1818
+#: src/mkvtoolnix-gui/merge/input.cpp:1823
 #, no-c-format
 msgid "Afterwards &remove all source files."
 msgstr "Ondoren &kendu iturburu agiri guztiak."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1829
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1838
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #, no-c-format
 msgid "Determine automatically"
 msgstr "Zehaztu berezgaitasunez"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1829
+#: src/mkvtoolnix-gui/merge/input.cpp:1838
 #, no-c-format
 msgid "No extra compression"
 msgstr "Gain konpresiorik ez"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "Only for I frames"
 msgstr "I framentzat bakarrik"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "For all frames"
 msgstr "Frame guztientzat"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "No cues"
 msgstr "Cuerik ez"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2253
+#: src/mkvtoolnix-gui/merge/input.cpp:2291
 #, no-c-format
 msgid "Executable not found"
 msgstr "Exekutagarria ez da aurkitu"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2255
+#: src/mkvtoolnix-gui/merge/input.cpp:2293
 #, no-c-format
 msgid "This function requires the application %1."
 msgstr "Eginkizunak %1 aplikazioa behar du."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2256
+#: src/mkvtoolnix-gui/merge/input.cpp:2294
 #, no-c-format
 msgid "Its installation location could not be determined automatically."
 msgstr "Ezarpen kokalekua ezin bada berezgaitasunez zehaztu."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2257
+#: src/mkvtoolnix-gui/merge/input.cpp:2295
 #, no-c-format
 msgid "Please select its location below."
 msgstr "Mesedez hautatu kokalekua azpian."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2258
+#: src/mkvtoolnix-gui/merge/input.cpp:2296
 #, no-c-format
 msgid "You can download the application from the following URL:"
 msgstr "Aplikazioa hurrengo URL-tik jeitsi dezakezu:"
@@ -15740,239 +15782,239 @@ msgstr "Agiri neurria"
 msgid "(additional part)"
 msgstr "(zati gehigarriak)"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:148
+#: src/mkvtoolnix-gui/merge/tab.cpp:150
 #, no-c-format
 msgid "<No destination file>"
 msgstr "<Helmuga agiririk ez>"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:168
+#: src/mkvtoolnix-gui/merge/tab.cpp:170
 #, no-c-format
 msgid "The configuration has been loaded."
 msgstr "Itxurapena gertatu da."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:175
+#: src/mkvtoolnix-gui/merge/tab.cpp:177
 #, no-c-format
 msgid "The settings file '%1' contains invalid settings and was not loaded."
 msgstr "'%1' ezarpen agiriak ezarpen baliogabeak ditu eta ez da gertatu."
 
 #: src/mkvtoolnix-gui/merge/tab.cpp:208
-#: src/mkvtoolnix-gui/merge/tab.cpp:242
-#: src/mkvtoolnix-gui/merge/tool.cpp:592
+#: src/mkvtoolnix-gui/merge/tab.cpp:244
+#: src/mkvtoolnix-gui/merge/tool.cpp:602
 #, no-c-format
 msgid "The configuration has been saved."
 msgstr "Itxurapena gorde da."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
 #, no-c-format
 msgid "Save option file"
 msgstr "Gorde aukera agiria"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:222
+#: src/mkvtoolnix-gui/merge/tab.cpp:224
 #, no-c-format
 msgid "The option file has been created."
 msgstr "Aukera agiria sortu da."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #, no-c-format
 msgid "Save settings file as"
 msgstr "Gorde ezarpenak agiria honela"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #, no-c-format
 msgid "MKVToolNix GUI config files"
 msgstr "MKVToolNix EIG itxurapen agiriak"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:425
-#: src/mkvtoolnix-gui/merge/tab.cpp:437
+#: src/mkvtoolnix-gui/merge/tab.cpp:429
+#: src/mkvtoolnix-gui/merge/tab.cpp:441
 #, no-c-format
 msgid "Cannot start multiplexing"
 msgstr "Ezin da multiplexatzea hasi"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:425
+#: src/mkvtoolnix-gui/merge/tab.cpp:429
 #, no-c-format
 msgid "You have to set the destination file name before you can start multiplexing or add a job to the job queue."
 msgstr "Helmuga agiri izena ezarri behar duzu multiplexatzea hasi edo lan bat lan lerrora gehitu ahal izan aurretik."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:437
+#: src/mkvtoolnix-gui/merge/tab.cpp:441
 #, no-c-format
 msgid "The destination file name is invalid and must be fixed before you can start multiplexing or add a job to the job queue."
 msgstr "Helmuga agiri izena baliogabea da eta zuzendu egin behar da multiplexatzea hasi edo lan bat lan lerrora gehitu aurretik."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:511
+#: src/mkvtoolnix-gui/merge/tab.cpp:515
 #, no-c-format
 msgid "Create file without audio track"
 msgstr "Sortu agiria audio bide gabe"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:513
+#: src/mkvtoolnix-gui/merge/tab.cpp:517
 #, no-c-format
 msgid "With the current multiplex settings the destination file will not contain an audio track."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:514
+#: src/mkvtoolnix-gui/merge/tab.cpp:518
 #, no-c-format
 msgid "Do you want to continue?"
 msgstr "Jarraitzea nahi duzu?"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:515
+#: src/mkvtoolnix-gui/merge/tab.cpp:519
 #, no-c-format
 msgid "&Create file without audio track"
 msgstr "&Sortu agiria audio bide gabe"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:591
+#: src/mkvtoolnix-gui/merge/tab.cpp:595
 #, no-c-format
 msgid "Enter job description"
 msgstr "Sartu lanaren azalpena"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:591
+#: src/mkvtoolnix-gui/merge/tab.cpp:595
 #, no-c-format
 msgid "Please enter the new job's description."
 msgstr "Mesedez sartu lan berriaren azalpena."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:607
+#: src/mkvtoolnix-gui/merge/tab.cpp:611
 #, fuzzy, no-c-format
 msgid "Adding the job to the queue failed"
 msgstr "Lan lerro editatzailea irekitzen du"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:349
+#: src/mkvtoolnix-gui/merge/tool.cpp:351
 #, fuzzy, no-c-format
 msgid "Drag & drop files here to add all of them to the current multiplex settings."
 msgstr "Berezkoa betik agiri guztiak oraingo multiplexatze ezarpenetara gehitzea da."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:350
+#: src/mkvtoolnix-gui/merge/tool.cpp:352
 #, fuzzy, no-c-format
 msgid "Drag & drop files here to create a new multiplex settings tab & add all files there."
 msgstr "Sortu multiplexatze ezarpen hegats berri bat eta gehitu agiri guztiak bertan"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:351
+#: src/mkvtoolnix-gui/merge/tool.cpp:353
 #, no-c-format
 msgid "Drag & drop files here to create a new multiplex settings tab per dropped file & add one file to each new tab."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:352
+#: src/mkvtoolnix-gui/merge/tool.cpp:354
 #, no-c-format
 msgid "Drag & drop image files here to attach them as cover images to be used by players."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:353
+#: src/mkvtoolnix-gui/merge/tool.cpp:355
 #, fuzzy, no-c-format
 msgid "Drag & drop image files here to attach them as general attachments."
 msgstr "Berezkoa betik agiri guztiak oraingo multiplexatze ezarpenetara gehitzea da."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
 #, no-c-format
 msgid "Open settings file"
 msgstr "Ireki ezarpen agiria"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:402
+#: src/mkvtoolnix-gui/merge/tool.cpp:404
 #, no-c-format
 msgid "The job has been added to the job queue."
 msgstr "Lana lan lerrora gehitu da."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:483
+#: src/mkvtoolnix-gui/merge/tool.cpp:485
 #, no-c-format
 msgid "Close modified settings"
 msgstr "Itxi aldatutako ezarpenak"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:484
+#: src/mkvtoolnix-gui/merge/tool.cpp:486
 #, fuzzy, no-c-format
 msgid "The multiplex settings creating \"%1\" have been modified. Do you really want to close? All changes will be lost."
 msgstr "\"%1\" agiria aldatu egin da. Egitan nahi duzu istea? Aldaketa guztiak galdu egingo dira."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:485
+#: src/mkvtoolnix-gui/merge/tool.cpp:487
 #, no-c-format
 msgid "&Close settings"
 msgstr "It&xi ezerpenak"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:654
+#: src/mkvtoolnix-gui/merge/tool.cpp:664
 #, no-c-format
 msgid "mkvmerge command line"
 msgstr "mkvmerge agindu lerroa"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:849
+#: src/mkvtoolnix-gui/merge/tool.cpp:859
 #, no-c-format
 msgid "&Next multiplex settings"
 msgstr "&Hurrengo multiplexatze ezarpenak"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:850
+#: src/mkvtoolnix-gui/merge/tool.cpp:860
 #, no-c-format
 msgid "&Previous multiplex settings"
 msgstr "A&urreko multiplexatze ezarpenak"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1118
-#: src/mkvtoolnix-gui/merge/tool.cpp:1119
+#: src/mkvtoolnix-gui/merge/tool.cpp:1128
+#: src/mkvtoolnix-gui/merge/tool.cpp:1129
 #, fuzzy, no-c-format
 msgid "Identifying files"
 msgstr "Etiketa agiriak gehitzen"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1155
+#: src/mkvtoolnix-gui/merge/tool.cpp:1165
 #, no-c-format
 msgid "Adding chapter files"
 msgstr "Atal agiriak gehitzen"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1157
+#: src/mkvtoolnix-gui/merge/tool.cpp:1167
 #, no-c-format
 msgid "The file '%1' contains chapters."
 msgstr "'%1' agiriak atalak ditu."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1158
-#: src/mkvtoolnix-gui/merge/tool.cpp:1173
-#: src/mkvtoolnix-gui/merge/tool.cpp:1188
+#: src/mkvtoolnix-gui/merge/tool.cpp:1168
+#: src/mkvtoolnix-gui/merge/tool.cpp:1183
+#: src/mkvtoolnix-gui/merge/tool.cpp:1198
 #, no-c-format
 msgid "These aren't treated like other source files in MKVToolNix."
 msgstr "Hauek ez dira beste iturburu agiriak bezala tratatzen MKVToolNix-en."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1159
+#: src/mkvtoolnix-gui/merge/tool.cpp:1169
 #, no-c-format
 msgid "Instead such a file must be set via the 'chapter file' option on the 'output' tab."
 msgstr "'chapter file' option on the 'output' tab."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1160
-#: src/mkvtoolnix-gui/merge/tool.cpp:1175
-#: src/mkvtoolnix-gui/merge/tool.cpp:1190
+#: src/mkvtoolnix-gui/merge/tool.cpp:1170
+#: src/mkvtoolnix-gui/merge/tool.cpp:1185
+#: src/mkvtoolnix-gui/merge/tool.cpp:1200
 #, no-c-format
 msgid "The GUI will enter the dropped file's file name into that control replacing any file name which might have been set earlier."
 msgstr "EIG-k askatutako agiriaren agiri izena sartuko du kontrolean aurretik ezarri den edozein agiri izen ordeztuz."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1170
+#: src/mkvtoolnix-gui/merge/tool.cpp:1180
 #, no-c-format
 msgid "Adding segment info files"
 msgstr "Zatiak agirien barne gehitzen"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1172
+#: src/mkvtoolnix-gui/merge/tool.cpp:1182
 #, no-c-format
 msgid "The file '%1' contains segment information."
 msgstr "'%1' agiriak zati argibideak ditu."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1174
+#: src/mkvtoolnix-gui/merge/tool.cpp:1184
 #, no-c-format
 msgid "Instead such a file must be set via the 'segment info' option on the 'output' tab."
 msgstr "Ordez mota honetako agiri bat 'zati argibideak' aukeraren bidez ezarri behar da 'irteera' hegatsean."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1185
+#: src/mkvtoolnix-gui/merge/tool.cpp:1195
 #, no-c-format
 msgid "Adding tag files"
 msgstr "Etiketa agiriak gehitzen"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1187
+#: src/mkvtoolnix-gui/merge/tool.cpp:1197
 #, no-c-format
 msgid "The file '%1' contains tags."
 msgstr "'%1' agiriak etiketak ditu."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1189
+#: src/mkvtoolnix-gui/merge/tool.cpp:1199
 #, no-c-format
 msgid "Instead such a file must be set via the 'global tags' option on the 'output' tab."
 msgstr "Ordez mota honetako agiri bat 'etiketa orokorrak' aukeraren bidez ezarri behar da 'irteera' hegatsean."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1205
+#: src/mkvtoolnix-gui/merge/tool.cpp:1215
 #, no-c-format
 msgid "&Continue identification"
 msgstr "&Jarritu identifikazioa"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1252
-#: src/mkvtoolnix-gui/merge/tool.cpp:1257
+#: src/mkvtoolnix-gui/merge/tool.cpp:1262
+#: src/mkvtoolnix-gui/merge/tool.cpp:1267
 #, no-c-format
 msgid "Scanning directory"
 msgstr "Zuzenbide mihaketa"
@@ -16497,12 +16539,12 @@ msgstr "&Hurrengo lan irteera hegatsa"
 msgid "&Previous job output tab"
 msgstr "A&urreko lan irteera hegatsa"
 
-#: src/mpegparser/M2VParser.cpp:416
+#: src/mpegparser/M2VParser.cpp:429
 #, fuzzy, no-c-format
 msgid "Single field picture detected. Fix the MPEG2 video stream before attempting to multiplex it.\n"
 msgstr "Eremu bakarreko framea atzeman da GOP idazburuaren aurretik. Zuzendu MPEG2 bideo jarioa hura multiplexatzen saiatu aurretik.\n"
 
-#: src/mpegparser/M2VParser.cpp:440
+#: src/mpegparser/M2VParser.cpp:453
 #, no-c-format
 msgid "Found at least one B frame without second reference in a non closed GOP.\n"
 msgstr "B frame bat aurkitu da bigarren xehetasuna gabe itxi gabeko GOP batean.\n"

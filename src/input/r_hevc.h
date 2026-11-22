@@ -22,6 +22,7 @@ private:
   int m_width{}, m_height{};
   std::optional<unsigned int> m_bit_depth;
   int64_t m_default_duration{};
+  std::optional<stereo_mode_c::mode> m_stereo_mode;
 
   memory_cptr m_buffer{memory_c::alloc(1024 * 1024)};
 

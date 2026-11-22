@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: MKVToolNix\n"
 "Report-Msgid-Bugs-To: Moritz Bunkus <mo@bunkus.online>\n"
-"POT-Creation-Date: 2026-06-06 22:19+0200\n"
+"POT-Creation-Date: 2026-11-22 12:24+0100\n"
 "PO-Revision-Date: 2016-01-14 08:27+0000\n"
 "Last-Translator: Potato <sheppaul@naver.com>, 2016-2018\n"
 "Language-Team: Korean (http://www.transifex.com/moritz-bunkus/mkvtoolnix/language/ko/)\n"
@@ -49,8 +49,8 @@ msgstr ""
 #: src/common/kax_info.cpp:867
 #: src/common/kax_info.cpp:880
 #: src/common/stereo_mode.cpp:70
-#: src/input/r_matroska.cpp:131
-#: src/input/r_matroska.cpp:3019
+#: src/input/r_matroska.cpp:135
+#: src/input/r_matroska.cpp:3101
 #: src/mkvtoolnix-gui/info/element_viewer_dialog.cpp:118
 #: src/mkvtoolnix-gui/info/model.cpp:119
 #: src/mkvtoolnix-gui/info/model.cpp:120
@@ -1113,15 +1113,25 @@ msgstr ""
 
 #: src/common/hacks.cpp:73
 #, no-c-format
+msgid "Video frames without a container timestamp (e.g. from elementary stream files) are normally timed by counting fields or frames from the last known timestamp, each timestamp worked out exactly and rounded to the nearest nanosecond."
+msgstr ""
+
+#: src/common/hacks.cpp:74
+#, no-c-format
+msgid "If this hack is enabled, mkvmerge adds up frame durations cut to whole nanoseconds as earlier versions did, which makes the timestamps fall slowly behind the stream's own clock."
+msgstr ""
+
+#: src/common/hacks.cpp:75
+#, no-c-format
 msgid "No help available."
 msgstr "도움말을 사용할 수 없습니다."
 
-#: src/common/hacks.cpp:95
+#: src/common/hacks.cpp:97
 #, no-c-format
 msgid "Valid hacks are:\n"
 msgstr "유효한 해킹:\n"
 
-#: src/common/hacks.cpp:119
+#: src/common/hacks.cpp:121
 #, no-c-format, c++-format
 msgid "'{0}' is not a valid hack.\n"
 msgstr "'{0}'는 유효한 해킹이 아닙니다.\n"
@@ -1264,7 +1274,7 @@ msgid "Segment"
 msgstr "세그먼트"
 
 #: src/common/kax_element_names.cpp:87
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:615
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:617
 #: src/propedit/options.cpp:197
 #: src/propedit/propedit_cli_parser.cpp:167
 #: src/propedit/propedit_cli_parser.cpp:279
@@ -1891,7 +1901,7 @@ msgstr "'강제 표시' 플래그"
 
 #: src/common/kax_element_names.cpp:213
 #: src/common/property_element.cpp:146
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2324
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2323
 #: src/mkvtoolnix-gui/forms/merge/select_disc_library_information_dialog.h:76
 #: src/mkvtoolnix-gui/forms/merge/select_playlist_dialog.h:320
 #: src/mkvtoolnix-gui/forms/merge/select_playlist_dialog.h:334
@@ -2045,7 +2055,7 @@ msgstr "큐 참조 코덱 상태"
 
 #: src/common/kax_element_names.cpp:246
 #: src/mkvtoolnix-gui/forms/header_editor/attachments_page.h:109
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2347
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2346
 #: src/mkvtoolnix-gui/header_editor/attachments_page.cpp:18
 #: src/propedit/options.cpp:220
 #, no-c-format
@@ -2469,8 +2479,8 @@ msgstr "{0}: 예외 사항 발생 (메시지: {1}; 형식: {2})."
 #: src/common/kax_file.cpp:58
 #: src/common/kax_file.cpp:64
 #: src/common/kax_file.cpp:70
-#: src/input/r_matroska.cpp:1768
-#: src/input/r_matroska.cpp:2501
+#: src/input/r_matroska.cpp:1846
+#: src/input/r_matroska.cpp:2579
 #, no-c-format
 msgid "This usually indicates a damaged file structure."
 msgstr "이것은 대게 손상된 파일 구조를 나타냅니다."
@@ -2478,15 +2488,15 @@ msgstr "이것은 대게 손상된 파일 구조를 나타냅니다."
 #: src/common/kax_file.cpp:59
 #: src/common/kax_file.cpp:65
 #: src/common/kax_file.cpp:71
-#: src/input/r_matroska.cpp:1768
-#: src/input/r_matroska.cpp:2501
+#: src/input/r_matroska.cpp:1846
+#: src/input/r_matroska.cpp:2579
 #, no-c-format
 msgid "The file will not be processed further."
 msgstr "이 파일은 더 이상 처리하지 않습니다."
 
 #: src/common/kax_file.cpp:69
-#: src/input/r_matroska.cpp:1767
-#: src/input/r_matroska.cpp:2500
+#: src/input/r_matroska.cpp:1845
+#: src/input/r_matroska.cpp:2578
 #, no-c-format, c++-format
 msgid "{0}: an unknown exception occurred."
 msgstr "{0}: 알 수 없는 예외 사항 발생."
@@ -2701,14 +2711,14 @@ msgstr "트랙 {0}: {1}, 코덱 ID: {2}{3}{4}{5}\n"
 
 #: src/common/kax_info.cpp:639
 #: src/common/kax_info.cpp:842
-#: src/input/r_matroska.cpp:132
+#: src/input/r_matroska.cpp:136
 #, no-c-format
 msgid "audio"
 msgstr "오디오"
 
 #: src/common/kax_info.cpp:640
 #: src/common/kax_info.cpp:843
-#: src/input/r_matroska.cpp:134
+#: src/input/r_matroska.cpp:138
 #, no-c-format
 msgid "video"
 msgstr "비디오"
@@ -2721,7 +2731,7 @@ msgstr "자막"
 
 #: src/common/kax_info.cpp:642
 #: src/common/kax_info.cpp:845
-#: src/input/r_matroska.cpp:133
+#: src/input/r_matroska.cpp:137
 #, no-c-format
 msgid "buttons"
 msgstr "버튼"
@@ -3189,7 +3199,7 @@ msgid "A unique ID to identify the Track. This should be kept the same when maki
 msgstr "트랙을 인식하기 위한 고유 ID. 이 트랙을 다른 파일에 직접 스트림 복사할 때 이 고유 ID는 동일하게 유지해야 합니다."
 
 #: src/common/property_element.cpp:135
-#: src/mkvtoolnix-gui/merge/input.cpp:572
+#: src/mkvtoolnix-gui/merge/input.cpp:577
 #, fuzzy, no-c-format
 msgid "Can be set if the track contains commentary."
 msgstr "트랙이 사용되는지 여부를 설정합니다."
@@ -3215,25 +3225,25 @@ msgid "Can be set for tracks containing onscreen text or foreign-language dialog
 msgstr ""
 
 #: src/common/property_element.cpp:139
-#: src/mkvtoolnix-gui/merge/input.cpp:568
+#: src/mkvtoolnix-gui/merge/input.cpp:573
 #, no-c-format
 msgid "Can be set if the track is suitable for users with hearing impairments."
 msgstr ""
 
 #: src/common/property_element.cpp:140
-#: src/mkvtoolnix-gui/merge/input.cpp:571
+#: src/mkvtoolnix-gui/merge/input.cpp:576
 #, no-c-format
 msgid "Can be set if the track is in the content's original language (not a translation)."
 msgstr ""
 
 #: src/common/property_element.cpp:141
-#: src/mkvtoolnix-gui/merge/input.cpp:570
+#: src/mkvtoolnix-gui/merge/input.cpp:575
 #, no-c-format
 msgid "Can be set if the track contains textual descriptions of video content suitable for playback via a text-to-speech system for a visually-impaired user."
 msgstr ""
 
 #: src/common/property_element.cpp:142
-#: src/mkvtoolnix-gui/merge/input.cpp:569
+#: src/mkvtoolnix-gui/merge/input.cpp:574
 #, no-c-format
 msgid "Can be set if the track is suitable for users with visual impairments."
 msgstr ""
@@ -4177,17 +4187,22 @@ msgstr "위치 {1}에 태그 또는 속성 '{0}'은 잘못 또는 손상된 형�
 msgid "The tag or attribute '{0}' at position {1} contains data that is outside its allowed range."
 msgstr "위치 {1}에 태그 또는 속성 '{0}'은 허용되는 범위를 벗어나는 데이터가 포함되어 있습니다."
 
-#: src/extract/attachments.cpp:103
+#: src/extract/attachments.cpp:104
 #, no-c-format, c++-format
 msgid "An attachment with the ID {0} was not found.\n"
 msgstr "ID {0}의 첨부 파일을 찾지 못했습니다.\n"
 
-#: src/extract/attachments.cpp:109
+#: src/extract/attachments.cpp:111
+#, no-c-format, c++-format
+msgid "Attachment {0}: neither was a file name to write to given on the command line, nor is one stored in the source file.\n"
+msgstr ""
+
+#: src/extract/attachments.cpp:113
 #, no-c-format, c++-format
 msgid "The attachment #{0}, ID {1}, MIME type {2}, size {3}, is written to '{4}'.\n"
 msgstr "첨부 파일(#{0}, ID {1}, MIME 유형 {2}, 크기 {3} )은 '{4}'에 기록되었습니다.\n"
 
-#: src/extract/attachments.cpp:115
+#: src/extract/attachments.cpp:119
 #: src/extract/cues.cpp:73
 #: src/extract/mkvextract.cpp:79
 #: src/extract/tracks.cpp:390
@@ -4927,200 +4942,200 @@ msgstr "트랙의 첫 번째 프레임에 유효한 DTS 헤더를 찾을 수 없
 msgid "Invalid Vorbis headers in AVI audio track."
 msgstr "AVI의 오디오 트랙에 있는 Vorbis 헤더가 잘못되었습니다."
 
-#: src/input/r_flac.cpp:91
+#: src/input/r_flac.cpp:92
 #, no-c-format
 msgid "flac_reader: could not initialize the FLAC packetizer.\n"
 msgstr "flac_리더: FLAC 패킷 나누기를 초기화할 수 없습니다.\n"
 
-#: src/input/r_flac.cpp:126
+#: src/input/r_flac.cpp:127
 #, no-c-format
 msgid "+-> Parsing the FLAC file. This can take a LONG time.\n"
 msgstr "+-> FLAC 파일을 분석 중입니다. 시간이 오래 걸릴 수 있습니다.\n"
 
-#: src/input/r_flac.cpp:134
+#: src/input/r_flac.cpp:135
 #, no-c-format
 msgid "No metadata block found. This file is broken.\n"
 msgstr "메타 데이터 블록을 찾지 못했습니다. 이 파일은 손상되었습니다.\n"
 
-#: src/input/r_flac.cpp:153
+#: src/input/r_flac.cpp:154
 #, no-c-format, c++-format
 msgid "+-> Pre-parsing FLAC file: {0}%{1}"
 msgstr "+-> FLAC 파일 미리 분석 중: {0}%{1}"
 
-#: src/input/r_flac.cpp:176
+#: src/input/r_flac.cpp:177
 #, no-c-format
 msgid "+-> Pre-parsing FLAC file: 100%\n"
 msgstr "+-> FLAC 파일 미리 분석 중: 100%\n"
 
-#: src/input/r_flac.cpp:181
+#: src/input/r_flac.cpp:182
 #, no-c-format
 msgid "flac_reader: Could not read all header packets.\n"
 msgstr "flac_리더: 모든 헤더 패킷을 읽을 수 없습니다.\n"
 
-#: src/input/r_matroska.cpp:135
+#: src/input/r_matroska.cpp:139
 #, no-c-format
 msgid "subtitle"
 msgstr "자막"
 
-#: src/input/r_matroska.cpp:423
+#: src/input/r_matroska.cpp:430
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no WAVEFORMATEX struct present. Therefore we don't have a format ID to identify the audio codec used.\n"
 msgstr "matroska_리더: 트랙 {0}코덱ID는 '{1}'이지만, WAVEFORMATEX 구조가 존재하지 않습니다. 따라서 사용되는 오디오 코덱을 식별하는 형식 ID가 없습니다.\n"
 
-#: src/input/r_matroska.cpp:445
+#: src/input/r_matroska.cpp:452
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} samples per second, but WAVEFORMATEX says that there are {2}.\n"
 msgstr "matroska_리더: (트랙 {0}, MS 호환 모드) Matroska에 따르면 초당 {1}샘플이지만, WAVEFORMATEX에 따르면 {2}샘플입니다.\n"
 
-#: src/input/r_matroska.cpp:454
+#: src/input/r_matroska.cpp:461
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} channels, but the WAVEFORMATEX says that there are {2}.\n"
 msgstr "matroska_리더: (트랙 {0}, MS 호환 모드) Matroska에 따르면 {1}채널이지만, WAVEFORMATEX에 따르면 {2}채널입니다.\n"
 
-#: src/input/r_matroska.cpp:463
+#: src/input/r_matroska.cpp:470
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} bits per sample, but the WAVEFORMATEX says that there are {2}.\n"
 msgstr "matroska_리더: (트랙 {0}, MS 호환 모드) Matroska에 따르면 샘플 당 {1}비트지만, WAVEFORMATEX에 따르면 {2}비트입니다.\n"
 
-#: src/input/r_matroska.cpp:478
-#: src/input/r_matroska.cpp:525
-#: src/input/r_matroska.cpp:548
-#: src/input/r_matroska.cpp:735
-#: src/input/r_matroska.cpp:745
-#: src/input/r_matroska.cpp:766
+#: src/input/r_matroska.cpp:485
+#: src/input/r_matroska.cpp:532
+#: src/input/r_matroska.cpp:555
+#: src/input/r_matroska.cpp:813
+#: src/input/r_matroska.cpp:823
+#: src/input/r_matroska.cpp:844
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but the private codec data does not contain valid headers.\n"
 msgstr "matroska_reader: 트랙 {0}의 코덱ID는 '{1}'이지만, 개인 코덱 데이터에 유효한 헤더가 포함되어 있지 않습니다.\n"
 
-#: src/input/r_matroska.cpp:516
+#: src/input/r_matroska.cpp:523
 #, no-c-format, c++-format
 msgid "matroska_reader: mkvmerge was not compiled with FLAC support. Ignoring track {0}.\n"
 msgstr "matroska_리더: mkvmerge는 FLAC 지원 없이 컴파일되었습니다.  {0} 트랙을 무시합니다.\n"
 
-#: src/input/r_matroska.cpp:652
+#: src/input/r_matroska.cpp:659
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no BITMAPINFOHEADER struct present. Therefore we don't have a FourCC to identify the video codec used.\n"
 msgstr "matroska_리더: 트랙 {0}코덱ID는 '{1}'이지만, BITMAPINFOHEADER 구조가 존재하지 않습니다. 따라서 사용되는 비디오 코덱을 식별하는 FourCC가 없습니다.\n"
 
-#: src/input/r_matroska.cpp:664
+#: src/input/r_matroska.cpp:671
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode, track {0}) Matroska says video width is {1}, but the BITMAPINFOHEADER says {2}.\n"
 msgstr "matroska_리더: (트랙 {0}, MS 호환 모드) Matroska에 따르면 비디오 가로(너비) 해상도는 {1}이지만, BITMAPINFOHEADER에 따르면 {2}입니다.\n"
 
-#: src/input/r_matroska.cpp:673
+#: src/input/r_matroska.cpp:680
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode, track {0}) Matroska says video height is {1}, but the BITMAPINFOHEADER says {2}.\n"
 msgstr "matroska_리더: (트랙 {0}, MS 호환 모드) Matroska에 따르면 비디오 세로(높이) 해상도는 {1}이지만, BITMAPINFOHEADER에 따르면 {2}입니다.\n"
 
-#: src/input/r_matroska.cpp:692
+#: src/input/r_matroska.cpp:764
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no codec private headers.\n"
 msgstr "matroska_리더: 트랙 {0}코덱ID는 '{1}'이지만, 코덱 개인 헤더가 없습니다.\n"
 
-#: src/input/r_matroska.cpp:718
+#: src/input/r_matroska.cpp:796
 #, no-c-format, c++-format
 msgid "matroska_reader: The width for track {0} was not set.\n"
 msgstr "matroska_리더: 트랙 {0}너비가 설정되지 않았습니다.\n"
 
-#: src/input/r_matroska.cpp:724
+#: src/input/r_matroska.cpp:802
 #, no-c-format, c++-format
 msgid "matroska_reader: The height for track {0} was not set.\n"
 msgstr "matroska_리더: 트랙 {0}높이가 설정되지 않았습니다.\n"
 
-#: src/input/r_matroska.cpp:784
+#: src/input/r_matroska.cpp:862
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no private data found.\n"
 msgstr "matroska_리더: 트랙 {0}코덱ID는 '{1}'이지만, 개인 데이터를 찾지 못했습니다.\n"
 
-#: src/input/r_matroska.cpp:797
+#: src/input/r_matroska.cpp:875
 #, no-c-format, c++-format
 msgid "The VobSub subtitle track {0} does not contain its index in the CodecPrivate element."
 msgstr "{0} VobSub 자막 트랙은 CodecPrivate 요소에서 그 인덱스를 포함하지 않습니다."
 
-#: src/input/r_matroska.cpp:798
+#: src/input/r_matroska.cpp:876
 #, no-c-format
 msgid "A default index and with it default settings for the width, height and color palette will be used instead."
 msgstr "너비, 높이와 컬러 팔레트용 기본 설정값과 기본 인덱스가 대신 사용됩니다."
 
-#: src/input/r_matroska.cpp:831
+#: src/input/r_matroska.cpp:909
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID '{0}' for track {1} is unknown.\n"
 msgstr "matroska_리더: 트랙 {1}의 코덱ID '{0}'는 알 수 없습니다.\n"
 
-#: src/input/r_matroska.cpp:864
+#: src/input/r_matroska.cpp:942
 #, no-c-format, c++-format
 msgid "matroska_reader: unknown demultiplexer type for track {0}: '{1}'\n"
 msgstr "matroska_리더: 알 수 없는 {0} 트랙용 디멀티플렉서 형식: '{1}'\n"
 
-#: src/input/r_matroska.cpp:869
+#: src/input/r_matroska.cpp:947
 #, no-c-format, c++-format
 msgid "matroska_reader: Track {0} seems to be ok.\n"
 msgstr "matroska_리더: 트랙 {0}는 OK 인것 같습니다.\n"
 
-#: src/input/r_matroska.cpp:1345
+#: src/input/r_matroska.cpp:1423
 #, no-c-format
 msgid "matroska_reader: Pixel width is missing.\n"
 msgstr "matroska_리더: 픽셀 너비가 누락되어 있습니다.\n"
 
-#: src/input/r_matroska.cpp:1347
+#: src/input/r_matroska.cpp:1425
 #, no-c-format
 msgid "matroska_reader: Pixel height is missing.\n"
 msgstr "matroska_리더: 픽셀의 높이가 누락되어 있습니다.\n"
 
-#: src/input/r_matroska.cpp:1399
+#: src/input/r_matroska.cpp:1477
 #, no-c-format, c++-format
 msgid "Track {0} is missing its track UID element which is required to be present by the Matroska specification. If the file contains tags then those tags might be broken.\n"
 msgstr "{0} 트랙에 Matroska 규격에 의거해 있어야 하는 트랙 UID 요소가 누락되어 있습니다. 파일에 태그가 포함되어 있다면 그 태그가 깨진 것 같습니다.\n"
 
-#: src/input/r_matroska.cpp:1677
+#: src/input/r_matroska.cpp:1755
 #, no-c-format
 msgid "matroska_reader: no EBML head found.\n"
 msgstr "matroska_리더: EBML 헤드를 찾지 못했습니다.\n"
 
-#: src/input/r_matroska.cpp:1697
-#: src/input/r_matroska.cpp:1710
+#: src/input/r_matroska.cpp:1775
+#: src/input/r_matroska.cpp:1788
 #, no-c-format
 msgid "matroska_reader: No segment found.\n"
 msgstr "matroska_리더: 세그먼트를 찾지 못했습니다.\n"
 
-#: src/input/r_matroska.cpp:1795
+#: src/input/r_matroska.cpp:1873
 #, no-c-format, c++-format
 msgid "Using the generic output module for track type '{0}'.\n"
 msgstr "트랙 형식 '{0}'용 일반 출력 모듈을 사용 중입니다.\n"
 
-#: src/input/r_matroska.cpp:1869
+#: src/input/r_matroska.cpp:1947
 #, fuzzy, no-c-format, c++-format
 msgid "Could not keep a track's UID {0} because it is already allocated for another track. A new random UID will be allocated automatically.\n"
 msgstr "matroska_리더: 새 파일에 이미 할당되었기 때문에, 트랙UID {0}를 유지할 수 없습니다.\n"
 
-#: src/input/r_matroska.cpp:1961
-#: src/input/r_matroska.cpp:1978
+#: src/input/r_matroska.cpp:2039
+#: src/input/r_matroska.cpp:2056
 #, no-c-format
 msgid "Malformed AAC codec initialization data found.\n"
 msgstr "잘못된 형식의 AAC 코덱 초기화 데이터를 찾았습니다.\n"
 
-#: src/input/r_matroska.cpp:1971
+#: src/input/r_matroska.cpp:2049
 #, no-c-format, c++-format
 msgid "Malformed codec id '{0}'.\n"
 msgstr "잘못된 형식의 코덱 ID '{0}'입니다.\n"
 
-#: src/input/r_matroska.cpp:2089
+#: src/input/r_matroska.cpp:2167
 #, no-c-format, c++-format
 msgid "'{0}': You're copying an Opus track that was written in experimental mode. The resulting track will be written in final mode, but one detail cannot be recovered from a track written in experimental mode: the end trimming. This means that a decoder might output a few samples more than originally intended. You should re-multiplex from the original Opus file if possible.\n"
 msgstr "'{0}': 실험적 모드에서 기록되었던 Opus 트랙을 복사 중입니다. 그 결과로 나오는 트랙은 최종 모드로 기록이 될 것이지만 하나의 세부 항목(끝부분 잘라내기)은 실험적 모드에서 기록된 트랙에서 복원할 수 없습니다. 다시 말해서 디코더가 원래 의도한 것보다 몇 개의 샘플을 더 출력하게 됩니다. 그래서 가능하면 원래의 Opus에서 다시 합치기를 하세요.\n"
 
-#: src/input/r_matroska.cpp:2323
+#: src/input/r_matroska.cpp:2401
 #, no-c-format
 msgid "Unsupported track type for this track.\n"
 msgstr "이 트랙은 지원되지 않는 트랙 유형입니다.\n"
 
-#: src/input/r_matroska.cpp:2532
-#: src/input/r_matroska.cpp:2652
+#: src/input/r_matroska.cpp:2610
+#: src/input/r_matroska.cpp:2730
 #, no-c-format, c++-format
 msgid "A block was found at timestamp {0} for track number {1}. However, no headers were found for that track number. The block will be skipped.\n"
 msgstr "트랙 번호 {1}에 대한 타임스탬프 {0}의 블록을 찾았지만, 그 트랙 번호의 헤더는 찾지 못했습니다. 이 블록은 건너 뜁니다.\n"
 
-#: src/input/r_matroska.cpp:3002
+#: src/input/r_matroska.cpp:3084
 #, no-c-format, c++-format
 msgid "unknown, format tag 0x{0:04x}"
 msgstr "알 수 없는 형식 태그 0x{0:04x}"
@@ -5230,152 +5245,152 @@ msgstr "flac_헤더_추출: FLAC 디코더를 초기화할 수 없습니다.\n"
 msgid "Could not read the FLAC header packets.\n"
 msgstr "FLAC 헤더 패킷을 읽을 수 없습니다.\n"
 
-#: src/input/r_qtmp4.cpp:113
+#: src/input/r_qtmp4.cpp:114
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: '{0}' atom is too small. Expected size: >= {1}. Actual size: {2}.\n"
 msgstr "Quicktime/MP4 리더: '{0}' atom이 너무 작습니다. 예상 크기: {1} 이상. 실제 크기: {2}.\n"
 
-#: src/input/r_qtmp4.cpp:140
+#: src/input/r_qtmp4.cpp:141
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Invalid chunk size {0} at {1}.\n"
 msgstr "Quicktime/MP4 리더: {1}에 잘못된 청크 크기 {0}가 있습니다.\n"
 
-#: src/input/r_qtmp4.cpp:316
+#: src/input/r_qtmp4.cpp:317
 #, no-c-format
 msgid "Quicktime/MP4 reader: Have not found any header atoms.\n"
 msgstr "Quicktime/MP4 리더: 헤더 atom를 찾지 못했습니다.\n"
 
-#: src/input/r_qtmp4.cpp:319
+#: src/input/r_qtmp4.cpp:320
 #, no-c-format
 msgid "Quicktime/MP4 reader: Have not found the 'mdat' atom. No movie data found.\n"
 msgstr "Quicktime/MP4 리더: 'mdat' atom를 찾을 수 없습니다. 동영상 데이터를 찾지 못했습니다.\n"
 
-#: src/input/r_qtmp4.cpp:458
+#: src/input/r_qtmp4.cpp:459
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers with an unknown or unsupported compression algorithm '{0}'. Aborting.\n"
 msgstr "Quicktime/MP4 리더: 이 파일은 알 수 없거나 지원되지 않는 압축 알고리즘 '{0}'로 압축된 헤더를 사용하고 있습니다. 중단합니다.\n"
 
-#: src/input/r_qtmp4.cpp:482
+#: src/input/r_qtmp4.cpp:483
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but the zlib library could not be initialized. Error code from zlib: {0}. Aborting.\n"
 msgstr "Quicktime/MP4 리더: 이 파일은 압축 헤더를 사용하고 있지만, zlib 라이브러리를 초기화할 수 없습니다. zlib 오류 코드: {0}. 중단합니다.\n"
 
-#: src/input/r_qtmp4.cpp:487
+#: src/input/r_qtmp4.cpp:488
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but they could not be uncompressed. Error code from zlib: {0}. Aborting.\n"
 msgstr "Quicktime/MP4 리더: 이 파일은 압축 헤더를 사용하고 있지만, 압축을 해제할 수 없습니다. zlib 오류 코드: {0}. 중단합니다.\n"
 
-#: src/input/r_qtmp4.cpp:491
+#: src/input/r_qtmp4.cpp:492
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but the expected uncompressed size ({0}) was not what is available after uncompressing ({1}).\n"
 msgstr "Quicktime/MP4 리더: 이 파일은 압축 헤더를 사용하고 있지만, 압축 해제 후 예상되는 크기({0})가 압축 해제 후 사용 가능한 크기({1})가 아닙니다.\n"
 
-#: src/input/r_qtmp4.cpp:682
+#: src/input/r_qtmp4.cpp:683
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The 'media header' atom ('mdhd') uses the unsupported version {0}.\n"
 msgstr "Quicktime/MP4 리더: 'media header' atom ('mdhd')이 지원되지 않는 버전 {0}을 사용합니다.\n"
 
-#: src/input/r_qtmp4.cpp:687
+#: src/input/r_qtmp4.cpp:688
 #, no-c-format
 msgid "Quicktime/MP4 reader: The 'time scale' parameter was 0. This is not supported.\n"
 msgstr "Quicktime/MP4 리더: 'time scale'의 매개변수가 0입니다. 이것은 지원되지 않습니다.\n"
 
-#: src/input/r_qtmp4.cpp:1252
+#: src/input/r_qtmp4.cpp:1273
 #, no-c-format, c++-format
 msgid "The MP4 file '{0}' contains chapters whose format was not recognized. This is often the case if the chapters are not encoded in UTF-8. Use the '--chapter-charset' option in order to specify the charset to use.\n"
 msgstr "MP4 파일 '{0}'은 알 수없는 형식의 챕터가 포함되어 있습니다. 이것은 챕터가 UTF-8로 인코딩 되지 않은 경우의 주된 사례입니다. '--chapter-charset' 옵션으로 챕터에서 사용될 문자 인코딩을 지정하십시오.\n"
 
-#: src/input/r_qtmp4.cpp:1382
+#: src/input/r_qtmp4.cpp:1403
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The 'size' field is too small in the stream description atom for track ID {0}.\n"
 msgstr "Quicktime/MP4 리더: 트랙 ID {0}에 대한 스트림 설명 atom의 'size'필드가 너무 작습니다.\n"
 
-#: src/input/r_qtmp4.cpp:1389
+#: src/input/r_qtmp4.cpp:1410
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the stream description atom for track ID {0}.\n"
 msgstr "Quicktime/MP4 리더: 트랙 ID {0}에 대한 스트림 설명 atom을 읽어올 수 없습니다.\n"
 
-#: src/input/r_qtmp4.cpp:1763
+#: src/input/r_qtmp4.cpp:1790
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read chunk number {0}/{1} with size {2} from position {3}. Aborting.\n"
 msgstr "Quicktime/MP4 리더: 위치 {3}에서 크기 {2}, 청크 번호 {0}/{1}를 읽어올 수 없습니다. 중단합니다.\n"
 
-#: src/input/r_qtmp4.cpp:1820
+#: src/input/r_qtmp4.cpp:1864
 #, no-c-format
 msgid "No AC-3 header found in first frame; track will be skipped.\n"
 msgstr "첫 프레임에서 AC-3 헤더를 찾지 못했습니다; 트랙을 건너뜁니다.\n"
 
-#: src/input/r_qtmp4.cpp:2595
+#: src/input/r_qtmp4.cpp:2647
 #, no-c-format
 msgid "Quicktime/MP4 reader: Constant sample size & variable duration not yet supported. Contact the author if you have such a sample file.\n"
 msgstr "Quicktime/MP4 리더: 일정 샘플 크기 및 가변 재생 시간은 아직 지원되지 않습니다. 이 같은 샘플을 가지고 있다면 제작자에게 보내주세요\n"
 
-#: src/input/r_qtmp4.cpp:3000
+#: src/input/r_qtmp4.cpp:3058
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the sound description atom for track ID {0}.\n"
 msgstr "Quicktime/MP4 리더: 트랙 ID {0}에 대한 사운드 설명 atom을 읽어올 수 없습니다.\n"
 
-#: src/input/r_qtmp4.cpp:3010
-#: src/input/r_qtmp4.cpp:3094
+#: src/input/r_qtmp4.cpp:3068
+#: src/input/r_qtmp4.cpp:3152
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Track ID {0} has more than one FourCC. Only using the first one ({1}) and not this one ({2}).\n"
 msgstr "Quicktime/MP4 리더: {0} 트랙 ID에는 하나 이상의 FourCC가 있습니다. 첫번째({1})만 사용하고 이것({2})은 사용하지 않습니다.\n"
 
-#: src/input/r_qtmp4.cpp:3036
-#: src/input/r_qtmp4.cpp:3050
+#: src/input/r_qtmp4.cpp:3094
+#: src/input/r_qtmp4.cpp:3108
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the extended sound description atom for track ID {0}.\n"
 msgstr "Quicktime/MP4 리더: 트랙 ID {0}에 대한 확장 사운드 설명 atom을 읽어올 수 없습니다.\n"
 
-#: src/input/r_qtmp4.cpp:3085
+#: src/input/r_qtmp4.cpp:3143
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the video description atom for track ID {0}.\n"
 msgstr "Quicktime/MP4 리더: 트랙 ID {0}에 대한 비디오 설명 atom을 읽어올 수 없습니다.\n"
 
-#: src/input/r_qtmp4.cpp:3175
+#: src/input/r_qtmp4.cpp:3233
 #, no-c-format, c++-format
 msgid "Track {0}: The AAC information could not be parsed.\n"
 msgstr "트랙 {0}: AAC 정보를 분석할 수 없습니다.\n"
 
-#: src/input/r_qtmp4.cpp:3688
-#: src/input/r_qtmp4.cpp:3707
-#: src/input/r_qtmp4.cpp:3755
-#: src/input/r_qtmp4.cpp:3848
+#: src/input/r_qtmp4.cpp:3748
+#: src/input/r_qtmp4.cpp:3767
+#: src/input/r_qtmp4.cpp:3815
+#: src/input/r_qtmp4.cpp:3952
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Track {0} is missing some data. Broken header atoms?\n"
 msgstr "Quicktime/MP4 리더: 트랙 {0}은 일부 데이터가 누락되어 있습니다. 헤더 atom이 손상됐을까요?\n"
 
-#: src/input/r_qtmp4.cpp:3724
+#: src/input/r_qtmp4.cpp:3784
 #, no-c-format
 msgid "No DTS header found in first frames; track will be skipped.\n"
 msgstr "첫 프레임에서 DTS 헤더를 찾지 못했습니다; 트랙을 건너뜁니다.\n"
 
-#: src/input/r_qtmp4.cpp:3737
+#: src/input/r_qtmp4.cpp:3797
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The audio track {0} is using an unsupported 'object type id' of {1} in the 'esds' atom. Skipping this track.\n"
 msgstr "Quicktime/MP4 리더: 이 오디오 트랙 {0}은 'esds' atom에서 지원되지 않는 'object type id'의 {1}를 사용합니다. 이 트랙을 건너 뜁니다.\n"
 
-#: src/input/r_qtmp4.cpp:3742
+#: src/input/r_qtmp4.cpp:3802
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The AAC track {0} is missing the esds atom/the decoder config. Skipping this track.\n"
 msgstr "Quicktime/MP4 리더: 이 AAC 트랙 {0}은 esds atom/디코더 구성이 누락되어 있습니다. 이 트랙을 건너 뜁니다.\n"
 
-#: src/input/r_qtmp4.cpp:3804
+#: src/input/r_qtmp4.cpp:3906
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEG4 part 10/AVC track {0} is missing its decoder config. Skipping this track.\n"
 msgstr "Quicktime/MP4 리더: MPEG4 part 10/AVC 트랙 {0}은 디코더 구성이 누락되어 있습니다. 이 트랙을 건너 뜁니다.\n"
 
-#: src/input/r_qtmp4.cpp:3811
+#: src/input/r_qtmp4.cpp:3913
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEGH part 2/HEVC track {0} is missing its decoder config. Skipping this track.\n"
 msgstr "퀵타임/MP4 리더: MPEGH part 2/HEVC 트랙 {0}을 디코더 설정에 없습니다. 이 트랙을 건너뛰는 중.\n"
 
-#: src/input/r_qtmp4.cpp:3821
+#: src/input/r_qtmp4.cpp:3925
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The video track {0} is missing the ESDS atom. Skipping this track.\n"
 msgstr "Quicktime/MP4 리더: 이 비디오 트랙 {0}은 ESDS atom이 누락되어 있습니다. 이 트랙을 건너 뜁니다.\n"
 
-#: src/input/r_qtmp4.cpp:3827
+#: src/input/r_qtmp4.cpp:3931
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEG4 track {0} is missing the esds atom/the decoder config. Skipping this track.\n"
 msgstr "Quicktime/MP4 리더: MPEG4 트랙 {0}은 esds atom/디코더 구성이 누락되어 있습니다. 이 트랙을 건너 뜁니다.\n"
@@ -5563,22 +5578,22 @@ msgstr "{0}번째 행: 음수의 타임 스탬프가 발생했습니다. 이 항
 msgid "Warning in line {0}: The start timestamp is smaller than that of the previous entry. All entries from this file will be sorted by their start time.\n"
 msgstr "{0}번째 경고: 시작 시간 타임코드가 이전 항목의 타임코드보다 작습니다. 파일의 모든 항목은 시작 시간으로 정렬됩니다.\n"
 
-#: src/input/subtitles.cpp:421
+#: src/input/subtitles.cpp:416
 #, no-c-format
 msgid "ssa_reader: Invalid format. Could not find the \"Format\" line in the \"[Events]\" section."
 msgstr "ssa_리더: 잘못된 형식입니다. \"[Events]\"섹션에서 \"Format\" 행을 찾을 수 없습니다."
 
-#: src/input/subtitles.cpp:441
+#: src/input/subtitles.cpp:436
 #, no-c-format, c++-format
 msgid "SSA/ASS: The following line will be skipped as one of the timestamps is less than 0, or the end timestamp is less than the start timestamp: {0}\n"
 msgstr ""
 
-#: src/input/subtitles.cpp:578
+#: src/input/subtitles.cpp:577
 #, no-c-format, c++-format
 msgid "Imported font from {0}"
 msgstr "{0}에서 글꼴을 가져왔습니다."
 
-#: src/input/subtitles.cpp:578
+#: src/input/subtitles.cpp:577
 #, no-c-format, c++-format
 msgid "Imported picture from {0}"
 msgstr "{0}에서 이미지를 가져왔습니다."
@@ -7406,7 +7421,7 @@ msgid "The attachment ({0}) is too big ({1})."
 msgstr "첨부 파일({0})이 너무 큽니다 ({1})."
 
 #: src/merge/mkvmerge.cpp:1758
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:870
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:872
 #: src/mkvtoolnix-gui/merge/attachments.cpp:242
 #, no-c-format
 msgid "Only files smaller than 2 GiB are supported."
@@ -8397,13 +8412,13 @@ msgid "<Unsaved file>"
 msgstr "<미저장 파일>"
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:226
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:408
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:410
 #, no-c-format
 msgid "&Expand all"
 msgstr "모두 확장(&E)"
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:227
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:409
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:411
 #, no-c-format
 msgid "&Collapse all"
 msgstr "모두 접기(&C)"
@@ -8484,8 +8499,8 @@ msgstr "기존의 Matroska나 WebM파일을 선택하면 GUI에서 그 세그먼
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:539
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:588
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:624
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:821
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:387
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:823
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:397
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:127
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:153
 #, no-c-format
@@ -8496,18 +8511,18 @@ msgstr "파일 분석 실패"
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:319
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:390
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:416
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:819
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:385
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:821
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:395
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:151
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:879
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:881
 #: src/mkvtoolnix-gui/info/tab.cpp:145
 #, no-c-format
 msgid "The file you tried to open (%1) could not be read successfully."
 msgstr "열려고 했던 파일(%1)을 성공적으로 읽을 수 없었습니다."
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:391
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:820
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:386
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:822
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:396
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:126
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:148
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:84
@@ -8539,39 +8554,39 @@ msgstr "분석기의 오류 메시지: %1"
 msgid "The file has been saved successfully."
 msgstr "파일을 성공적으로 저장했습니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
 #, no-c-format
 msgid "Save chapters as XML"
 msgstr "챕터를 XML로 저장"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:216
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:219
 #: src/mkvtoolnix-gui/merge/output.cpp:556
 #, no-c-format
 msgid "XML chapter files"
 msgstr "XML 챕터 파일"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:808
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:221
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:377
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:810
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:224
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:387
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:191
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:219
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:807
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:809
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1483
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:380
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:452
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:475
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:394
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:474
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:497
 #: src/mkvtoolnix-gui/merge/attachments.cpp:329
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:65
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tab.cpp:291
-#: src/mkvtoolnix-gui/merge/tab.cpp:354
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tab.cpp:295
+#: src/mkvtoolnix-gui/merge/tab.cpp:358
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #: src/mkvtoolnix-gui/util/file_type_filter.cpp:50
 #: src/mkvtoolnix-gui/util/text_display_dialog.cpp:105
 #: src/mkvtoolnix-gui/util/widget.cpp:187
@@ -8580,320 +8595,320 @@ msgstr "XML 챕터 파일"
 msgid "All files"
 msgstr "모든 파일"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:777
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:781
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:779
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:783
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:213
 #, no-c-format
 msgid "Saving failed"
 msgstr "저장 실패"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:777
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:779
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:213
 #, no-c-format
 msgid "Creating the file failed. Check to make sure you have permission to write to that directory and that the drive is not full."
 msgstr "파일 생성에 실패했습니다. 그 폴더에 쓰기 권한을 소유하고 있는지, 그 드라이브가 꽉 차지 않았는지 확인하세요."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:781
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:783
 #, no-c-format
 msgid "Converting the chapters to XML failed: %1"
 msgstr "챕터를 XML로 변환 실패: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:804
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:806
 #, no-c-format
 msgid "Save chapters to Matroska or WebM file"
 msgstr "챕터를 Matroska나 WebM 파일로 저장"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:805
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:211
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:807
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:214
 #: src/mkvtoolnix-gui/merge/output.cpp:555
 #, no-c-format
 msgid "Supported file types"
 msgstr "지원 파일 유형"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:806
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:212
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:376
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:808
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:215
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:386
 #: src/mkvtoolnix-gui/merge/output.cpp:444
 #, no-c-format
 msgid "Matroska files"
 msgstr "Matroska 파일"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:807
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:809
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:216
 #: src/mkvtoolnix-gui/merge/output.cpp:444
 #, no-c-format
 msgid "WebM files"
 msgstr "WebM 파일"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:846
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:848
 #, no-c-format
 msgid "Saving the chapters failed."
 msgstr "챕터 파일을 저장에 실패했습니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:887
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:889
 #, no-c-format
 msgid "Validation failed"
 msgstr "검증 실패"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:931
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:933
 #, no-c-format
 msgid "The chapter UID must be a number if given."
 msgstr "주어진 챕터 UID는 숫자여야 합니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:951
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:953
 #, no-c-format
 msgid "The start time could not be parsed: %1"
 msgstr "시작 시간을 분석할 수 없습니다: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:957
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:959
 #, no-c-format
 msgid "The end time could not be parsed: %1"
 msgstr "종료 시간을 분석할 수 없습니다: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:960
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:962
 #, no-c-format
 msgid "The end time must be greater than the start time."
 msgstr "종료 시간은 시작 시간보다 더 커야 합니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:973
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:975
 #, no-c-format
 msgid "The segment UID could not be parsed: %1"
 msgstr "세그먼트 UID를 분석할 수 없습니다: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:983
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:985
 #, no-c-format
 msgid "The segment edition UID must be a positive number if given."
 msgstr "주어진 세그먼트 에디션 UID는 양수여야 합니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:1008
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:1010
 #, no-c-format
 msgid "The edition UID must be a number if given."
 msgstr "주어진 에디션 UID는 숫자여야 합니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:206
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:209
 #: src/mkvtoolnix-gui/merge/output.cpp:551
 #, no-c-format
 msgid "DVDs"
 msgstr ""
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:210
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
 #, fuzzy, no-c-format
 msgid "Append files in chapter editor"
 msgstr "챕터 편집기에서 파일 열기"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:210
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
 #, no-c-format
 msgid "Open files in chapter editor"
 msgstr "챕터 편집기에서 파일 열기"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:214
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:217
 #, no-c-format
 msgid "Blu-ray playlist files"
 msgstr "블루레이 재생목록 파일"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:217
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:220
 #: src/mkvtoolnix-gui/merge/output.cpp:557
 #, no-c-format
 msgid "Simple OGM-style chapter files"
 msgstr "단순 OGM 스타일 챕터 파일"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:218
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:221
 #, no-c-format
 msgid "Cue sheet files"
 msgstr "큐 시트 파일"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:219
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:222
 #, fuzzy, no-c-format
 msgid "ffmpeg metadata files"
 msgstr "미디어 파일 결합하기"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:220
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:223
 #, no-c-format
 msgid "PotPlayer bookmark files"
 msgstr ""
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:225
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:228
 #, no-c-format
 msgid "Opening %1 file in the chapter editor…"
 msgid_plural "Opening %1 files in the chapter editor…"
 msgstr[0] "%1 파일을 챕터 편집기에서 여는 중..."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:269
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:279
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:989
 #, no-c-format
 msgid "Reload modified file"
 msgstr "변경한 파일 다시 불러오기"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:270
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:986
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:280
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
 #, no-c-format
 msgid "The file \"%1\" has been modified. Do you really want to reload it? All changes will be lost."
 msgstr "\"%1\" 파일을 변경했습니다. 이 파일을 정말 다시 불러올까요? 모든 변경 사항을 잃게 됩니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:271
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:281
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:990
 #, no-c-format
 msgid "&Reload file"
 msgstr "파일 다시 불러오기(&R)"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:272
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:295
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:994
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:282
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:305
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:996
 #: src/mkvtoolnix-gui/jobs/tool.cpp:558
 #: src/mkvtoolnix-gui/jobs/tool.cpp:623
 #: src/mkvtoolnix-gui/jobs/tool.cpp:661
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:495
-#: src/mkvtoolnix-gui/merge/tab.cpp:516
-#: src/mkvtoolnix-gui/merge/tool.cpp:486
-#: src/mkvtoolnix-gui/merge/tool.cpp:1118
-#: src/mkvtoolnix-gui/merge/tool.cpp:1252
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:508
+#: src/mkvtoolnix-gui/merge/tab.cpp:520
+#: src/mkvtoolnix-gui/merge/tool.cpp:488
+#: src/mkvtoolnix-gui/merge/tool.cpp:1128
+#: src/mkvtoolnix-gui/merge/tool.cpp:1262
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:33
 #: src/mkvtoolnix-gui/watch_jobs/tab.cpp:198
 #, no-c-format
 msgid "Cancel"
 msgstr "취소"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:292
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:302
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:989
 #, no-c-format
 msgid "Close modified file"
 msgstr "변경한 파일 닫기"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:293
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:985
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:303
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
 #, no-c-format
 msgid "The file \"%1\" has been modified. Do you really want to close? All changes will be lost."
 msgstr "\"%1\" 파일을 변경했습니다. 정말 닫을까요? 모든 변경 사항을 잃게 됩니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:294
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:304
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:990
 #, no-c-format
 msgid "&Close file"
 msgstr "파일 닫기(&C)"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:346
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:356
 #, no-c-format
 msgid "This template will be used for new chapter entries."
 msgstr "이 템플릿은 새 챕터 항목에 사용합니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:347
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:357
 #, no-c-format
 msgid "The string '<NUM>' will be replaced by the chapter number."
 msgstr "'<NUM>' 문자열을 챕터 번호로 교체합니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:348
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:358
 #, no-c-format
 msgid "The string '<START>' will be replaced by the chapter's start timestamp."
 msgstr "'<START>' 문자열을 챕터의 시작 타임스탬프로 교체합니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:349
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:359
 #, no-c-format
 msgid "The strings '<FILE_NAME>' and '<FILE_NAME_WITH_EXT>', which only work when generating chapters for appended files, will be replaced by the appended file's name (the former leaves the extension out while the latter includes it)."
 msgstr "'<FILE_NAME>'과 '<FILE_NAME_WITH_EXT>' 문자열은 결합하는 파일의 챕터를 만들 때만 동작하는데, 결합하는 파일의 이름으로 대체됩니다 (전자는 확장자 없이, 후자는 확장자를 포함합니다)."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:351
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:361
 #, fuzzy, no-c-format
 msgid "The string '<TITLE>', which only work when generating chapters for appended files, will be replaced by the appended file's title if one is set."
 msgstr "'<FILE_NAME>'과 '<FILE_NAME_WITH_EXT>' 문자열은 결합하는 파일의 챕터를 만들 때만 동작하는데, 결합하는 파일의 이름으로 대체됩니다 (전자는 확장자 없이, 후자는 확장자를 포함합니다)."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:353
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:363
 #, no-c-format
 msgid "You can specify a minimum number of places for the chapter number with '<NUM:places>', e.g. '<NUM:3>'."
 msgstr "'<NUM:자릿수>'로 챕터 번호의 최소 자리 숫자를 지정할 수 있습니다. 예) '<NUM:3>'"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:354
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:364
 #, no-c-format
 msgid "The resulting number will be padded with leading zeroes if the number of places is less than specified."
 msgstr "자릿수가 지정한 것보다 작으면 결과로 나오는 숫자 앞에 0을 덧불입니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:356
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:366
 #, no-c-format
 msgid "You can control the format used by the start timestamp with <START:format>."
 msgstr "<START:format>으로 된 시작 타임스탬프가 사용하는 형식은 제어가 가능합니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:357
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:367
 #, no-c-format
 msgid "The format defaults to %H:%M:%S if none is given."
 msgstr "주어진 값이 없으면 기본 형식은 %H:%M:%S입니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:358
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:368
 #, no-c-format
 msgid "Valid format codes are:"
 msgstr "유효한 형식 코덱:"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:360
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:370
 #, no-c-format
 msgid "%h – hours"
 msgstr "%h – 시간"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:361
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:371
 #, no-c-format
 msgid "%H – hours zero-padded to two places"
 msgstr "%H – 0을 덧붙여 두 자리 수로 만든 시간"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:362
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:372
 #, no-c-format
 msgid "%m – minutes"
 msgstr "%m – 분"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:363
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:373
 #, no-c-format
 msgid "%M – minutes zero-padded to two places"
 msgstr "%M – 0을 덧붙여 두 자리 수로 만든 분"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:364
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:374
 #, no-c-format
 msgid "%s – seconds"
 msgstr "%s – 초"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:365
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:375
 #, no-c-format
 msgid "%S – seconds zero-padded to two places"
 msgstr "%S – 0을 덧붙여 두 자리 수로 만든 초"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:366
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:376
 #, no-c-format
 msgid "%n – nanoseconds with nine places"
 msgstr "%n – 아홉 자리 수의 나노초"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:367
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:377
 #, no-c-format, c++-format
 msgid "%<1-9>n – nanoseconds with up to nine places (e.g. three places with %{}3n)"
 msgstr "%<1-9>n – nanoseconds with up to nine places (e.g. three places with %{}3n)"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:370
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:380
 #, fuzzy, no-c-format
 msgid "If nothing is entered, chapters will be generated but no name will be set."
 msgstr "아무 입력이 없으면 '%p - %t'를 사용합니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:375
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:393
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:385
 #: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:413
 #, no-c-format
 msgid "Removing chapters from existing Matroska file"
 msgstr "기존의 Matroska 파일에서 챕터 삭제 중"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:393
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
 #, no-c-format
 msgid "The file you tried to open (%1) does not contain any chapters."
 msgstr "열려고 했던 파일(%1)에 아무 챕터도 포함되어 있지 않습니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:400
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:410
 #, no-c-format
 msgid "Removing the chapters failed."
 msgstr "챕터 삭제에 실패했습니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:413
 #, no-c-format
 msgid "All chapters have been removed from the file '%1'."
 msgstr "'%1' 파일에서 모든 챕터를 제거했습니다."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:422
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:432
 #, no-c-format
 msgid "&Next chapter editor tab"
 msgstr "다음 챕터 편집기 탭(&N)"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:423
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:433
 #, no-c-format
 msgid "&Previous chapter editor tab"
 msgstr "이전 챕터 편집기 탭(&P)"
@@ -9027,7 +9042,7 @@ msgid "&Number of entries to renumber:"
 msgstr "번호를 다시 매길 항목 개수(&N):"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/renumber_sub_chapters_parameters_dialog.h:181
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2433
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2432
 #, no-c-format
 msgid "Na&me template:"
 msgstr "이름 템플릿(&M):"
@@ -9051,7 +9066,7 @@ msgstr "\"감추기\" 표시된 챕터 건너뛰기(&S)"
 #: src/mkvtoolnix-gui/forms/header_editor/tab.h:144
 #: src/mkvtoolnix-gui/forms/info/tab.h:152
 #: src/mkvtoolnix-gui/forms/main_window/select_character_set_dialog.h:149
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:405
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:407
 #, no-c-format
 msgid "File name:"
 msgstr "파일명:"
@@ -9059,7 +9074,7 @@ msgstr "파일명:"
 #: src/mkvtoolnix-gui/forms/chapter_editor/tab.h:515
 #: src/mkvtoolnix-gui/forms/header_editor/tab.h:145
 #: src/mkvtoolnix-gui/forms/info/tab.h:154
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:406
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:408
 #, no-c-format
 msgid "Directory:"
 msgstr "폴더:"
@@ -9120,7 +9135,7 @@ msgid "Names"
 msgstr "이름"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tab.h:533
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:392
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:417
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2318
 #, no-c-format
 msgid "&Name:"
@@ -9144,15 +9159,15 @@ msgid "Open a file via the \"chapter editor\" menu, the buttons below or drag & 
 msgstr "\"챕터 편집기\" 메뉴, 아래의 버튼 또는 여기에 드래그 & 드롭해서 파일을 여세요."
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tool.h:193
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:636
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:681
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:652
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:699
 #: src/mkvtoolnix-gui/forms/merge/tool.h:439
 #, no-c-format
 msgid "&New"
 msgstr "새로 만들기(&N)"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tool.h:194
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:685
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:703
 #, fuzzy, no-c-format
 msgid "&Open supported chapter file format"
 msgstr "미지원 파일 형식"
@@ -9223,7 +9238,7 @@ msgid "You can add attachments by clicking on the button below, by right-clickin
 msgstr "첨부 파일 추가 방법: 1) 아래의 버튼 클릭 2) 트리의 노드에서 우클릭하고 팝업 메뉴의 \"첨부 파일 추가\" 선택 3) 파일을 여기나 트리 위에 드래그 & 드롭."
 
 #: src/mkvtoolnix-gui/forms/header_editor/attachments_page.h:111
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:410
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:412
 #: src/mkvtoolnix-gui/merge/attachments.cpp:476
 #, no-c-format
 msgid "&Add attachments"
@@ -9236,8 +9251,8 @@ msgstr "\"헤더 편집기\" 메뉴, 아래의 버튼 또는 여기에 드래그
 
 #: src/mkvtoolnix-gui/forms/header_editor/tool.h:180
 #: src/mkvtoolnix-gui/forms/info/tool.h:180
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:667
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:787
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:684
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:806
 #, no-c-format
 msgid "&Open Matroska or WebM file"
 msgstr "Matroska나 WebM 파일 열기(&O)"
@@ -9275,7 +9290,7 @@ msgid "UID:"
 msgstr "UID:"
 
 #: src/mkvtoolnix-gui/forms/header_editor/track_type_page.h:308
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2434
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2433
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2309
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:83
 #, no-c-format
@@ -9471,8 +9486,8 @@ msgid "Open a Matroska or WebM file via the \"info tool\" menu, the button below
 msgstr "\"정보 도구\" 메뉴, 아래의 버튼 또는 여기에 드래그 & 드롭해서 Matroska나 WebM 파일을 여세요."
 
 #: src/mkvtoolnix-gui/forms/jobs/tool.h:122
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:291
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:304
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #, no-c-format
 msgid "Job queue"
 msgstr "작업 대기열"
@@ -9507,119 +9522,124 @@ msgstr "다운로드(&D)"
 msgid "&Cancel"
 msgstr "취소(&C)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:638
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:683
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:654
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:701
 #, no-c-format
 msgid "Ctrl+N"
 msgstr "Ctrl+N"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:640
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:776
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:656
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:795
 #, no-c-format
 msgid "&Save settings"
 msgstr "설정 저장(&S)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:642
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:677
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:696
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:715
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:798
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:658
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:694
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:714
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:734
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:817
 #, no-c-format
 msgid "Ctrl+S"
 msgstr "Ctrl+S"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:644
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:660
+#, fuzzy, no-c-format
+msgid "Sav&e && close settings"
+msgstr "코덱 설정"
+
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:661
 #: src/mkvtoolnix-gui/forms/merge/tool.h:440
 #, no-c-format
 msgid "&Open settings"
 msgstr "설정 열기(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:646
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:669
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:687
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:789
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:663
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:686
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:705
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:808
 #, no-c-format
 msgid "Ctrl+O"
 msgstr "Ctrl+O"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:648
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:665
 #, no-c-format
 msgid "Sa&ve settings as"
 msgstr "다른 이름으로 설정 저장(&V)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:649
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:666
 #, no-c-format
 msgid "E&xit"
 msgstr "종료(&X)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:651
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:668
 #, no-c-format
 msgid "Ctrl+Q"
 msgstr "Ctrl+Q"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:653
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:777
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:670
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:796
 #, no-c-format
 msgid "Start &multiplexing"
 msgstr "합치기 시작(&M)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:655
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:742
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:672
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:761
 #, no-c-format
 msgid "Ctrl+R"
 msgstr "Ctrl+R"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:657
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:674
 #, no-c-format
 msgid "C&reate option file"
 msgstr "설정 파일 만들기(&R)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:658
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:675
 #, no-c-format
 msgid "S&how command line"
 msgstr "명령행 보기(&H)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:659
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:676
 #, no-c-format
 msgid "&Copy command line to clipboard"
 msgstr "명령-행을 클립보드에 복사(&C)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:660
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:778
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:677
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:797
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2329
 #, no-c-format
 msgid "Add to job &queue"
 msgstr "작업 대기열에 추가(&Q)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:661
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:678
 #, no-c-format
 msgid "&Preferences"
 msgstr "환경설정(&P)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:663
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:680
 #, no-c-format
 msgid "Ctrl+P"
 msgstr "Ctrl+P"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:665
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:682
 #, no-c-format
 msgid "Check for &updates"
 msgstr "업데이트 확인(&U)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:666
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:683
 #, no-c-format
 msgid "&Code of Conduct"
 msgstr "행위 규범(&C)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:671
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:690
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:709
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:717
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:771
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:773
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:775
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:779
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:791
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:688
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:708
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:728
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:736
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:790
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:792
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:794
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:798
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:810
 #: src/mkvtoolnix-gui/forms/merge/command_line_dialog.h:133
 #: src/mkvtoolnix-gui/forms/util/text_display_dialog.h:91
 #: src/mkvtoolnix-gui/main_window/available_update_info_dialog.cpp:103
@@ -9627,506 +9647,513 @@ msgstr "행위 규범(&C)"
 msgid "&Close"
 msgstr "닫기(&C)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:673
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:692
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:711
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:719
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:793
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:690
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:710
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:730
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:738
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:812
 #, no-c-format
 msgid "Ctrl+W"
 msgstr "Ctrl+W"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:675
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:694
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:713
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:772
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:774
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:780
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:796
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:692
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:712
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:732
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:791
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:793
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:799
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:815
 #: src/mkvtoolnix-gui/forms/util/text_display_dialog.h:89
 #, no-c-format
 msgid "&Save"
 msgstr "저장(&S)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:679
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:700
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:696
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:716
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:819
+#, no-c-format
+msgid "Sav&e && close"
+msgstr ""
+
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:697
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:719
 #, no-c-format
 msgid "&Reload"
 msgstr "다시 불러오기(&R)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:680
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:698
 #, no-c-format
 msgid "&Validate values"
 msgstr "값 검증(&V)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:689
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:707
 #, fuzzy, no-c-format
 msgid "A&ppend chapters from supported file format"
 msgstr "Matroska, WebM 또는 챕터 파일 열기(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:698
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:717
 #, no-c-format
 msgid "Save as &XML file"
 msgstr "&XML 파일로 저장"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:699
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:718
 #, no-c-format
 msgid "Save to &Matroska or WebM file"
 msgstr "Matroska나 WebM 파일에 저장(&M)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:701
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:459
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:720
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:472
 #, no-c-format
 msgid "&Multiplexer"
 msgstr "합치기(&M)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:702
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:721
 #, no-c-format
 msgid "&Extraction tool"
 msgstr "추출 도구(&E)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:703
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:814
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:460
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:722
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:834
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:473
 #, no-c-format
 msgid "&Info tool"
 msgstr "정보 도구(&I)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:704
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:723
 #, no-c-format
 msgid "&Header editor"
 msgstr "헤더 편집기(&H)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:705
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:724
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:475
 #, no-c-format
 msgid "&Chapter editor"
 msgstr "챕터 편집기(&C)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:706
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:725
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:476
 #, no-c-format
 msgid "&Job queue"
 msgstr "작업 대기열(&J)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:707
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:726
 #, no-c-format
 msgid "Job &output"
 msgstr "작업 출력(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:708
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:727
 #, no-c-format
 msgid "&Tag editor"
 msgstr "태그 편집기(&T)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:721
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:740
 #, no-c-format
 msgid "MKVToolNix &web site"
 msgstr "MKVToolNix 웹 사이트(&W)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:722
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:741
 #, no-c-format
 msgid "Community && &help forum"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:723
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:742
 #, no-c-format
 msgid "&FAQ"
 msgstr "자주 묻는 질문(&F)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:724
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:743
 #, no-c-format
 msgid "Known &problems in recent releases"
 msgstr "최근 배포판에 알려진 문제(&P)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:725
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:744
 #, no-c-format
 msgid "Report a &bug"
 msgstr "버그 리포트(&B)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:726
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:745
 #, fuzzy, no-c-format
 msgid "S&ystem information"
 msgstr "세그먼트 정보"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:727
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:746
 #, no-c-format
 msgid "mkv&merge documentation"
 msgstr "mkvmerge 설명서(&M)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:728
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:747
 #, no-c-format
 msgid "Remove &successfully completed jobs"
 msgstr "성공적으로 완료한 작업 삭제(&S)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:730
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:749
 #, no-c-format
 msgid "Ctrl+L"
 msgstr "Ctrl+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:732
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:751
 #, no-c-format
 msgid "Remove a&ll jobs"
 msgstr "모든 작업 삭제(&L)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:733
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:752
 #: src/mkvtoolnix-gui/main_window/status_bar_progress_widget.cpp:168
 #, no-c-format
 msgid "Acknowledge all &warnings"
 msgstr "모든 경고 알리기(&W)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:734
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:753
 #: src/mkvtoolnix-gui/main_window/status_bar_progress_widget.cpp:169
 #, no-c-format
 msgid "Acknowledge all &errors"
 msgstr "모든 오류 알리기(&E)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:735
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:754
 #, no-c-format
 msgid "Acknowledge &all warnings and errors"
 msgstr "모든 경고와 오류 알리기(&A)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:736
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:755
 #, no-c-format
 msgid "Remove &completed jobs"
 msgstr "완료한 작업 삭제(&C)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:738
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:757
 #, no-c-format
 msgid "Ctrl+Shift+L"
 msgstr "Ctrl+Shift+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:740
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:759
 #, no-c-format
 msgid "Sta&rt all pending jobs"
 msgstr "모든 미완료 작업 시작(&R)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:744
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:763
 #, no-c-format
 msgid "Stop &after all running jobs have finished"
 msgstr "실행 중인 모든 작업 완료 후 정지(&A)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:745
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:764
 #, no-c-format
 msgid "Abort all running jobs and stop &immediately"
 msgstr "실행 중인 모든 작업 취소하고 즉시 정지(&I)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:746
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:765
 #: src/mkvtoolnix-gui/jobs/tool.cpp:709
 #, no-c-format
 msgid "&Find"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:748
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:760
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:767
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:779
 #, no-c-format
 msgid "Ctrl+F"
 msgstr "Ctrl+F"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:750
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:769
 #, no-c-format
 msgid "Find &next"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:752
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:771
 #, no-c-format
 msgid "F3"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:754
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:773
 #, no-c-format
 msgid "Find &previous"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:756
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:775
 #, fuzzy, no-c-format
 msgid "Shift+F3"
 msgstr "Ctrl+Shift+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:758
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:777
 #, no-c-format
 msgid "Copy &first source file's name to file title"
 msgstr "첫 번째 소스 파일의 파일명을 파일 제목으로 복사(&F)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:762
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:781
 #, no-c-format
 msgid "Copy &destination file's name to file title"
 msgstr "대상 파일명을 파일 제목으로 복사(&D)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:764
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:783
 #, no-c-format
 msgid "Ctrl+D"
 msgstr "Ctrl+D"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:766
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:785
 #, no-c-format
 msgid "Copy file &title to destination file name"
 msgstr "파일 제목을 대상 파일명으로 복사(&T)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:768
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:787
 #, no-c-format
 msgid "Ctrl+T"
 msgstr "Ctrl+T"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:770
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:789
 #, no-c-format
 msgid "Remo&ve chapters from existing Matroska file"
 msgstr "기존의 Matroska 파일에서 챕터 삭제(&V)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:782
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:801
 #, no-c-format
 msgid "Ctrl+F6"
 msgstr "Ctrl+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:785
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:804
 #, no-c-format
 msgid "Ctrl+Shift+F6"
 msgstr "Ctrl+Shift+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:795
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:814
 #, no-c-format
 msgid "Close &all tabs"
 msgstr "모든 탭 닫기(&A)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:800
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:820
 #, no-c-format
 msgid "Add files from clip&board"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:801
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:821
 #, fuzzy, no-c-format
 msgid "Save all settings to single file"
 msgstr "다른 이름으로 설정 파일 저장"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:803
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:823
 #, fuzzy, no-c-format
 msgid "Ctrl+Shift+S"
 msgstr "Ctrl+Shift+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:805
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:825
 #, fuzzy, no-c-format
 msgid "Save all settings to single file as"
 msgstr "다른 이름으로 설정 파일 저장"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:806
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:808
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:810
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:811
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:826
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:828
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:830
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:831
 #, no-c-format
 msgid "Actions for &all tabs"
 msgstr "모든 탭에 대한 동작(&A)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:807
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:827
 #, fuzzy, no-c-format
 msgid "Modif&y selected tracks"
 msgstr "묵음 트랙"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:809
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:416
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:829
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:418
 #, no-c-format
 msgid "Modif&y selected track"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:812
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:832
 #, no-c-format
 msgid "S&top job queue"
 msgstr "작업 대기열 정지(&T)"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:813
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:833
 #, no-c-format
 msgid "&Window"
 msgstr "윈도우(&W)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2286
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2285
 #, no-c-format
 msgid "MKVToolNix GUI preferences"
 msgstr "MKVToolNix GUI 환경설정"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2287
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2317
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2325
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2409
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2286
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2316
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2324
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2408
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2195
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2204
 #, no-c-format
 msgid "General options"
 msgstr "일반 옵션"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2288
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2287
 #, fuzzy, no-c-format
 msgid "Number of &recently used entries to remember:"
 msgstr "번호를 다시 매길 항목 개수(&N):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2289
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2288
 #, no-c-format
 msgid "Interface &language:"
 msgstr "인터페이스 언어(&L):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2290
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2289
 #, no-c-format
 msgid "&Font && size:"
 msgstr "글꼴 && 크기(&F):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2291
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2290
 #, fuzzy, no-c-format
 msgid "Use system settings"
 msgstr "코덱 설정"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2292
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2291
 #, fuzzy, no-c-format
 msgid "Light"
 msgstr "오른쪽"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2293
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2292
 #, no-c-format
 msgid "Dark"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2295
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2294
 #, fuzzy, no-c-format
 msgid "Color palette:"
 msgstr "색공간"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2296
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2295
 #, no-c-format
 msgid "Stay on top of other &windows"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2297
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2296
 #, no-c-format
 msgid "Disable scaling for &high DPI displays"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2298
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2297
 #, fuzzy, no-c-format
 msgid "Disable &tooltips"
 msgstr "애니메이션 사용 안하기(&M)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2299
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2298
 #, no-c-format
 msgid "Check online for available &updates"
 msgstr "온라인으로 이용 가능한 업데이트 확인하기(&U)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2300
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2299
 #, fuzzy, no-c-format
 msgid "Use legac&y MIME types for font attachments"
 msgstr "하나 이상의 첨부 파일을 삭제합니다"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2301
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2300
 #, no-c-format
 msgid "Show debu&gging menu"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2302
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2349
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2301
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2348
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:270
 #, no-c-format
 msgid "Layout"
 msgstr "레이아웃"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2303
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2302
 #, no-c-format
 msgid "Tab &position in tab widgets:"
 msgstr "탭 위젯의 탭 위치(&P):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2304
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2303
 #, no-c-format
 msgid "&Elide text in tab headers of tab widgets"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2305
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2304
 #, no-c-format
 msgid "Show the tool &selector"
 msgstr "도구 선택기 보기(&S)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2306
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2305
 #, no-c-format
 msgid "Show &buttons for moving list view entries up and down"
 msgstr "목록 보기 항목 위/아래로 이동 버튼 보기(&B)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2307
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2306
 #, no-c-format
 msgid "Warnings"
 msgstr "경고"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2308
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2307
 #, no-c-format
 msgid "Warn before &closing modified tabs"
 msgstr "변경된 탭 닫기 전 경고하기(&C)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2309
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2308
 #, no-c-format
 msgid "Warn before &aborting running jobs"
 msgstr "실행 중인 작업 취소 전 경고하기(&A)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2310
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2309
 #, no-c-format
 msgid "Warn before &overwriting existing items (files, jobs etc.)"
 msgstr "파일, 작업 등 기존 항목 덮어쓰기 전 경고하기(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2311
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2313
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2315
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2310
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2312
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2314
 #, no-c-format
 msgid "&Only include often used entries in selections"
 msgstr "선택항목에 자주 쓰는 항목만 포함하기(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2312
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2311
 #, no-c-format
 msgid "&Languages"
 msgstr "언어(&L)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2314
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2313
 #, fuzzy, no-c-format
 msgid "C&ountries && regions"
 msgstr "국가(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2316
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2315
 #, no-c-format
 msgid "&Character sets"
 msgstr "문자셋(&C)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2318
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2317
 #, no-c-format
 msgid "Default IETF BCP 47 language editing &mode:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2319
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2318
 #, no-c-format
 msgid "IETF BCP 47 &normalization mode:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2320
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2319
 #, no-c-format
 msgid "Enable language codes from &ISO 639-3 && 639-5"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2321
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2320
 #, fuzzy, no-c-format
 msgid "Language shortcuts"
 msgstr "언어(&L)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2323
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2322
 #, fuzzy, no-c-format
 msgid "Track name"
 msgstr "트랙 이름(&K):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2327
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2326
 #, no-c-format
 msgid "Warn about missing &audio tracks:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2328
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2327
 #, no-c-format
 msgid "Probe &range percentage:"
 msgstr "조사 범위 퍼센트:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2329
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2328
 #, no-c-format
 msgid "Clearing settings auto&matically:"
 msgstr "설정  자동 삭제(&M):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2330
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2329
 #: src/mkvtoolnix-gui/header_editor/bool_value_page.cpp:36
 #: src/mkvtoolnix-gui/header_editor/bool_value_page.cpp:52
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:90
@@ -10137,9 +10164,9 @@ msgstr "설정  자동 삭제(&M):"
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:116
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:56
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:66
-#: src/mkvtoolnix-gui/merge/input.cpp:1826
-#: src/mkvtoolnix-gui/merge/input.cpp:1828
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1835
+#: src/mkvtoolnix-gui/merge/input.cpp:1837
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #: src/mkvtoolnix-gui/merge/track_model.cpp:137
 #: src/mkvtoolnix-gui/merge/track_model.cpp:141
 #: src/mkvtoolnix-gui/merge/track_model.cpp:142
@@ -10148,390 +10175,390 @@ msgstr "설정  자동 삭제(&M):"
 msgid "No"
 msgstr "아니오"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2331
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2330
 #, no-c-format
 msgid "Create new settings"
 msgstr "새 설정 만들기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2332
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2331
 #, no-c-format
 msgid "Remove source files"
 msgstr "소스 파일 삭제"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2333
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2332
 #, no-c-format
 msgid "Close current settings"
 msgstr "현재 설정 닫기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2335
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2334
 #, no-c-format
 msgid "Location of MediaInfo &GUI:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2336
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2335
 #, no-c-format
 msgid "Process &priority:"
 msgstr "처리 순위(&P):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2337
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2336
 #, fuzzy, no-c-format
 msgid "Default command-&line escape mode:"
 msgstr "기본 추가 명령행 옵션(&M):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2338
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2337
 #, no-c-format
 msgid "&Ensure at least one track of each type has its \"track enabled\" flag set"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2339
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2338
 #, fuzzy, no-c-format
 msgid "Adding files"
 msgstr "태그 파일 추가 중"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2340
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2339
 #, no-c-format
 msgid "When adding files via &drag && drop/copy && paste:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2341
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2340
 #, fuzzy, no-c-format
 msgid "When adding m&ultiple files via \"add source files\":"
 msgstr "파일 드롭시(&D)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2342
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2341
 #, no-c-format
 msgid "When adding d&irectories via drag && drop/copy && paste:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2343
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2342
 #: src/mkvtoolnix-gui/forms/merge/adding_appending_files_dialog.h:174
 #, fuzzy, no-c-format
 msgid "Alwa&ys create new mutliplex settings for files containing video tracks"
 msgstr "각 파일에 대해 새 합치기 설정 만들기(&E)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2344
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2343
 #, no-c-format
 msgid "Show special drag && drop &zones"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2345
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2344
 #, no-c-format
 msgid "S&ort files && tracks by track type when adding files"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2346
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2345
 #, no-c-format
 msgid "Detect file name se&quences when adding multiple files"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2348
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2347
 #, no-c-format
 msgid "Always s&kip while attaching new files when attachment with same name exists"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2350
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2349
 #, no-c-format
 msgid "Always show the destination file controls &below tabs"
 msgstr "항상 탭 아래에 대상 파일 제어 보기(&B)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2351
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2350
 #, no-c-format
 msgid "Position for the track properties on the \"input\" tab:"
 msgstr "\"입력\" 탭에서 트랙 속성에 대한 위치:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2352
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2351
 #, no-c-format
 msgid "In a &scrollable column on the right of the files and tracks"
 msgstr "파일과 트랙의 오른쪽에 있는 스크롤할 수 있는 세로줄에서(&S)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2353
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2352
 #, no-c-format
 msgid "In &two fixed columns on the right of the files and tracks"
 msgstr "파일과 트랙의 오른쪽에 있는 두 개의 고정된 세로줄에서(&T)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2354
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2353
 #, no-c-format
 msgid "In a tab &widget below the files and tracks"
 msgstr "파일과 트랙 아래쪽의 탭 위젯에서(&W)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2355
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2354
 #, fuzzy, no-c-format
 msgid "File && track colors"
 msgstr "묵음 트랙"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2356
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2355
 #, fuzzy, no-c-format
 msgid "Use &file && track colors"
 msgstr "묵음 트랙"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2358
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2357
 #, no-c-format
 msgid "Revert to default colors"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2360
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2359
 #, fuzzy, no-c-format
 msgid "Predefined video track names"
 msgstr "트랙 이름"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2361
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2360
 #, fuzzy, no-c-format
 msgid "Predefined audio track names"
 msgstr "트랙 이름"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2362
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2361
 #, fuzzy, no-c-format
 msgid "Predefined subtitle track names"
 msgstr "트랙 이름"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2363
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2362
 #, fuzzy, no-c-format
 msgid "Predefined split sizes"
 msgstr "트랙 이름"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2364
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2363
 #, fuzzy, no-c-format
 msgid "Predefined split durations"
 msgstr "트랙 이름"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2365
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2364
 #, no-c-format
 msgid "Defaults for new multiplex settings"
 msgstr "새 합치기 설정의 기본값"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2366
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2365
 #, no-c-format
 msgid "Default additional co&mmand line options:"
 msgstr "기본 추가 명령행 옵션(&M):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2368
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2367
 #, no-c-format
 msgid "Defaults for newly added tracks"
 msgstr "새로 추가한 트랙의 기본값"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2369
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2368
 #, no-c-format
 msgid "Automatically set the file &title from source files"
 msgstr "소스 파일에서 파일 제목을 자동으로 정하기(&T)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2370
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2369
 #, no-c-format
 msgid "Automatically clea&r the file title when the last file is removed"
 msgstr "마지막 파일이 삭제될 때 자동으로 파일 제목 지우기(&R)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2371
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2370
 #, no-c-format
 msgid "Automatically set track &delays from source file name"
 msgstr "소스 파일명에서 트랙 지연 시간을 자동으로 정하기(&D)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2372
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2371
 #, no-c-format
 msgid "Disable \"de&fault track\" flag for subtitle tracks"
 msgstr "자막 트랙의 \"기본 트랙\" 플래그 비활성화하기(&F)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2373
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2372
 #, no-c-format
 msgid "Disable additional lossless c&ompression for all track types"
 msgstr "모든 트랙 형식에 추가적인 무손실 압축 비활성화하기(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2374
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2373
 #, no-c-format
 msgid "Enable dialog &normalization gain removal for audio tracks"
 msgstr "오디오 트랙의 대화 정규화 게인 제거 사용하기(&N)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2375
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2374
 #, fuzzy, no-c-format
 msgid "Derive \"forced display\" fla&g for subtitles from file names:"
 msgstr "파일명에서 트랙 언어 얻는 중"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2376
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2375
 #, fuzzy, no-c-format
 msgid "Derive \"commentar&y\" flag for audio/subtitles from file names:"
 msgstr "파일명에서 트랙 언어 얻는 중"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2377
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2376
 #, fuzzy, no-c-format
 msgid "Set \"original language\" flag for audio/subtitles for language:"
 msgstr "파일명에서 트랙 언어 얻는 중"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2378
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2377
 #, fuzzy, no-c-format
 msgid "Derive \"&hearing impaired\" flag for audio/subtitles from file names:"
 msgstr "파일명에서 트랙 언어 얻는 중"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2379
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2378
 #, no-c-format
 msgid "Default subtitle &charset to set:"
 msgstr "기본 자막 문자셋 설정(&C):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2380
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2379
 #, fuzzy, no-c-format
 msgid "Derive flags from trac&k names in addition to file names"
 msgstr "파일명에서 트랙 언어 얻는 중"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2381
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2380
 #, no-c-format
 msgid "Default track languages to set"
 msgstr "기본 트랙 언어 설정"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2382
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2387
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2381
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2386
 #, no-c-format
 msgid "&Audio tracks:"
 msgstr "오디오 트랙(&A):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2383
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2388
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2382
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2387
 #, no-c-format
 msgid "&Video tracks:"
 msgstr "비디오 트랙(&V):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2384
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2389
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2383
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2388
 #, no-c-format
 msgid "&Subtitle tracks:"
 msgstr "자막 트랙(&S):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2385
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2384
 #, no-c-format
 msgid "&When to set the language:"
 msgstr "언어 설정시(&W):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2386
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2385
 #, no-c-format
 msgid "Deriving track languages from file names"
 msgstr "파일명에서 트랙 언어 얻는 중"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2390
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2389
 #, fuzzy, no-c-format
 msgid "&Boundary characters:"
 msgstr "문자셋(&C):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2391
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2390
 #, no-c-format
 msgid "Recognized languages"
 msgstr "인식된 언어"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2392
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2391
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:274
 #, no-c-format
 msgid "Destination file name"
 msgstr "대상 파일 이름"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2393
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2392
 #, no-c-format
 msgid "&Automatically set the destination file name"
 msgstr "대상 파일명을 자동으로 정하기(&A)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2394
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2393
 #, no-c-format
 msgid "&Only use the first source file that contains a video track"
 msgstr "비디오 트랙이 있는 첫 번째 소스 파일만 사용하기(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2395
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2394
 #, no-c-format
 msgid "Use the &title as the base file name if a title is set"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2396
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2395
 #, fuzzy, no-c-format
 msgid "Use the input file's &directory name instead of the file name"
 msgstr "선택한 파일명에서 대상 파일명 정하기(&F)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2397
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2396
 #, no-c-format
 msgid "Destination directory"
 msgstr "대상 폴더"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2398
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2397
 #, no-c-format
 msgid "Sa&me directory as the first source file"
 msgstr "처음 소스 파일과 같은 폴더(&M)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2399
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2398
 #, no-c-format
 msgid "Pre&viously used destination directory"
 msgstr "이전에 사용한 대상 폴더(&V)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2400
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2399
 #, no-c-format
 msgid "Directory &relative to first source file's directory:"
 msgstr "첫 번째 소스 파일의 폴더에 상대적인 폴더(&R):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2401
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2400
 #, no-c-format
 msgid "Use fi&xed directory:"
 msgstr "고정 폴더 사용(&X):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2403
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2402
 #, no-c-format
 msgid "Ensure the file name is &unique"
 msgstr "파일 이름이 유일한지 확인하기(&U)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2404
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2403
 #, no-c-format
 msgid "Automatically &clear the destination file name when the last file is removed"
 msgstr "마지막 파일이 삭제될 때 자동으로 대상 파일명 지우기(&C)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2405
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2404
 #, fuzzy, no-c-format
 msgid "Recent destination directories"
 msgstr "대상 폴더 선택"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2406
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2405
 #, fuzzy, no-c-format
 msgid "Enable copying of items by their type"
 msgstr "트랙의 형식으로 트랙을 복사하기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2407
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2406
 #, no-c-format
 msgid "Enable copying of tracks by their language"
 msgstr "트랙의 언어로 트랙을 복사하기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2408
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2407
 #, no-c-format
 msgid "&Only enable copying of tracks with specific languages by default"
 msgstr "기본적으로 지정한 언어의 트랙만 복사하기(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2410
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2409
 #, no-c-format
 msgid "Always enable copying for all tracks of the following types regardless of their language:"
 msgstr "복사할 때 언어에 상관없이 다음 형식의 모든 트랙을 사용합니다."
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2411
-#: src/mkvtoolnix-gui/merge/input.cpp:1802
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2410
+#: src/mkvtoolnix-gui/merge/input.cpp:1811
 #, no-c-format
 msgid "&Video"
 msgstr "비디오(&V)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2412
-#: src/mkvtoolnix-gui/merge/input.cpp:1803
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2411
+#: src/mkvtoolnix-gui/merge/input.cpp:1812
 #, no-c-format
 msgid "&Audio"
 msgstr "오디오(&A)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2413
-#: src/mkvtoolnix-gui/merge/input.cpp:1804
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2412
+#: src/mkvtoolnix-gui/merge/input.cpp:1813
 #, no-c-format
 msgid "&Subtitles"
 msgstr "자막(&S)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2414
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2413
 #, no-c-format
 msgid "Always enable copying of &forced subtitle tracks"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2415
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2414
 #, no-c-format
 msgid "Scanning playlists"
 msgstr "재생목록 검색 중"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2416
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2415
 #, no-c-format
 msgid "&Scan directory for other playlists:"
 msgstr "다른 재생목록에 대해 폴더 검색(&S):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2417
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2416
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:142
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:155
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:907
@@ -10541,163 +10568,163 @@ msgstr "다른 재생목록에 대해 폴더 검색(&S):"
 msgid "Always ask the user"
 msgstr "사용자에게 항상 묻기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2418
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2417
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:143
 #, no-c-format
 msgid "Always scan for other playlists"
 msgstr "항상 다른 재생목록 검색하기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2419
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2418
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:144
 #, no-c-format
 msgid "Never scan for other playlists"
 msgstr "다른 재생목록은 검색하지 않기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2421
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2420
 #, no-c-format
 msgid "&Minimum playlist duration:"
 msgstr "최소 재생목록 시간(&M):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2422
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2421
 #, no-c-format
 msgid "&Ignore playlists meant for menus"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2423
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2422
 #, no-c-format
 msgid "Blu-rays"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2424
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2423
 #, no-c-format
 msgid "Add &Blu-ray cover images as attachments"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2425
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2424
 #, no-c-format
 msgid "Defaults for jobs saving info tool output to text files"
 msgstr "정보 도구 출력을 텍스트 파일로 저장하는 작업에 대한 기본값"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2426
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:288
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2425
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:301
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:278
 #, no-c-format
 msgid "Header editor"
 msgstr "헤더 편집기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2427
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2426
 #, no-c-format
 msgid "When &dropping files:"
 msgstr "파일 드롭시(&D)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2428
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2427
 #, no-c-format
 msgid "Show dates && times in &UTC instead of the local time zone"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2429
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:289
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2428
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:302
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:279
 #, no-c-format
 msgid "Chapter editor"
 msgstr "챕터 편집기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2430
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2429
 #, no-c-format
 msgid "Drop last entry from imported &Blu-ray playlists if it's near the end"
 msgstr "가져온 블루레이 재생목이 마지막 근처에 있으면 재생목록에서 마지막 항목 빼기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2431
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2430
 #, no-c-format
 msgid "&Character set for text files:"
 msgstr "텍스트 파일용 문자셋(&C):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2432
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2431
 #, no-c-format
 msgid "Defaults for new chapter entries"
 msgstr "새 챕터 항목의 기본값"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2435
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2434
 #, no-c-format
 msgid "Jobs and job output"
 msgstr "작업과 작업 출력"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2436
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2435
 #, no-c-format
 msgid "Always &switch to the job output tool after starting one immediately"
 msgstr "작업을 시작함과 동시에 작업 출력 도구로 항상 전환하기(&S)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2437
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2436
 #, no-c-format
 msgid "Always use a &default description when adding a job to the queue"
 msgstr "작업을 대기열에 추가시 항상 기본 설명 사용하기(&D)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2438
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2437
 #, no-c-format
 msgid "Show &output of all jobs instead of current job only"
 msgstr "현재 작업 대신 모든 작업의 출력 보기(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2439
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2438
 #, no-c-format
 msgid "Reset the warning and error &counters on exit"
 msgstr "종료시 경고와 오류 횟수 초기화하기(&C)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2440
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2439
 #, no-c-format
 msgid "Remove the output &file when a job ends with errors or when it is aborted"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2441
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2440
 #, no-c-format
 msgid "Remove com&pleted jobs older than x days:"
 msgstr "x일보다 오래된 완료 작업 삭제(&P):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2442
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2441
 #, fuzzy, no-c-format
 msgid "Remove completed jobs from queue on &exit:"
 msgstr "x일보다 오래된 완료 작업 삭제(&P):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2443
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2442
 #, no-c-format
 msgid "&Remove job from queue after completion:"
 msgstr "작업 완료 후 대기열에서 삭제(&R):"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2444
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2448
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2443
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2447
 #, no-c-format
 msgid "Only if the job completed successfully"
 msgstr "작업을 성공적으로 완료한 경우에만"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2445
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2449
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2444
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2448
 #, no-c-format
 msgid "Even if there were warnings"
 msgstr "경고가 있었다고 해도"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2446
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2445
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2449
 #, no-c-format
 msgid "Even if there were errors"
 msgstr "오류가 있었다고 해도"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2452
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2451
 #, fuzzy, no-c-format
 msgid "Ma&ximum number of concurrent jobs:"
 msgstr "최대 파일 개수:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2453
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2452
 #, no-c-format
 msgid "Executing actions after certain events"
 msgstr "특정 이벤트 후 동작 실행하기"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2454
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2453
 #, no-c-format
 msgid "&Add action"
 msgstr "동작 추가(&A)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2455
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2454
 #, no-c-format
 msgid "No actions have been added yet."
 msgstr "아직 추가한 동작이 없습니다."
@@ -10707,77 +10734,77 @@ msgstr "아직 추가한 동작이 없습니다."
 msgid "Track &name (optional):"
 msgstr "트랙 이름(&K):"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:384
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:409
 #, no-c-format
 msgid "C&onfiguration active"
 msgstr "설정 활성화하기(&O)"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:385
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:410
 #, fuzzy, no-c-format
 msgid "After a job completes &successfully"
 msgstr "작업을 성공적으로 또는 경고로 완료 후"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:386
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:411
 #, fuzzy, no-c-format
 msgid "After a job exits with &warnings"
 msgstr "작업을 성공적으로 또는 경고로 완료 후"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:387
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:412
 #, no-c-format
 msgid "After a job exits with an &error or the user aborts the job"
 msgstr "작업이 오류로 종료하거나 사용자가 작업을 취소한 후"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:388
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:413
 #, no-c-format
 msgid "After the job &queue has stopped"
 msgstr "작업 대기열이 정지한 이후(&Q)"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:389
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:414
 #, no-c-format
 msgid "E&xecute now"
 msgstr "지금 실행(&X)"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:390
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:415
 #, no-c-format
 msgid "When to execute:"
 msgstr "실행 시간:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:391
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:416
 #, no-c-format
 msgid "&Type:"
 msgstr "유형(&T):"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:393
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:418
 #, no-c-format
 msgid "Type-specific settings"
 msgstr "형식에 특정한 설정"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:394
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:419
 #, no-c-format
 msgid "&Command line:"
 msgstr "명령행(&C):"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:395
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:420
 #, no-c-format
 msgid "Add &variable"
 msgstr "변수 추가(&V)"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:396
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:421
 #, no-c-format
 msgid "A&udio file:"
 msgstr "오디오 파일(&U):"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:397
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:422
 #, no-c-format
 msgid "&Volume:"
 msgstr "볼륨(&V):"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:398
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:423
 #, fuzzy, no-c-format
 msgid "Script &file:"
 msgstr "파일 건너뛰기(&S)"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:399
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:424
 #, fuzzy, no-c-format
 msgid "Script &code:"
 msgstr "설명(&D):"
@@ -11085,21 +11112,21 @@ msgstr "비디오 속성"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2198
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2235
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:655
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:657
 #, no-c-format
 msgid "Color information"
 msgstr "색상 정보"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2199
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2246
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:660
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:662
 #, no-c-format
 msgid "Color mastering meta information"
 msgstr "색상 마스터링 메타 정보"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2200
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2251
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:665
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:667
 #, no-c-format
 msgid "Video projection information"
 msgstr "비디오 투사 정보"
@@ -11737,7 +11764,7 @@ msgstr "mkvtoolnix-gui [--multiplex|--info|--edit-chapters|--edit-headers] <file
 
 #: src/mkvtoolnix-gui/gui_cli_parser.cpp:51
 #, no-c-format
-msgid "Listing configuration file names with the extension .mtxcfg causes the GUI to load the those configuration files in the appropriate tool."
+msgid "Listing configuration file names with the extension .mtxcfg causes the GUI to load those configuration files in the appropriate tool."
 msgstr "GUI에서 .mtxcfg 확장자를 가진 설정 파일명의 목록을 만들면 적당한 도구에서 그 설정 파일을 불러옵니다."
 
 #: src/mkvtoolnix-gui/gui_cli_parser.cpp:52
@@ -11854,9 +11881,9 @@ msgstr "첨부 파일 교체"
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:116
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:56
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:66
-#: src/mkvtoolnix-gui/merge/input.cpp:1826
-#: src/mkvtoolnix-gui/merge/input.cpp:1828
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1835
+#: src/mkvtoolnix-gui/merge/input.cpp:1837
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #: src/mkvtoolnix-gui/merge/track_model.cpp:137
 #: src/mkvtoolnix-gui/merge/track_model.cpp:141
 #: src/mkvtoolnix-gui/merge/track_model.cpp:142
@@ -11949,77 +11976,77 @@ msgstr "변경된 첨부 파일 저장에 실패했습니다."
 msgid "Error writing Matroska file"
 msgstr "Matroska 파일을 기록하는 동안 오류 발생"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:411
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:413
 #, no-c-format
 msgid "&Remove selected attachment"
 msgstr "선택한 첨부 파일 삭제(&R)"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:412
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:414
 #: src/mkvtoolnix-gui/merge/attachments.cpp:477
 #, no-c-format
 msgid "Remove a&ll attachments"
 msgstr "모든 첨부 파일 삭제(&L)"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:413
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:415
 #, no-c-format
 msgid "&Save attachment content to a file"
 msgstr "첨부 파일 내용물을 파일로 저장"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:414
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:416
 #, no-c-format
 msgid "Re&place attachment with a new file"
 msgstr "첨부 파일을 새 파일로 교체(&P)"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:415
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:417
 #, no-c-format
 msgid "Replace attachment with a new file and &derive name && MIME type from it"
 msgstr "첨부 파일을 새 파일로 교체하고 첨부 파일에서 이름 && MIME 유형 얻기"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:424
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:149
-#: src/mkvtoolnix-gui/merge/tool.cpp:345
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:426
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:151
+#: src/mkvtoolnix-gui/merge/tool.cpp:347
 #, fuzzy, no-c-format
 msgid "Set &language"
 msgstr "태그 언어"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:436
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:438
 #, no-c-format
 msgid "Right-click for actions for header elements and attachments"
 msgstr "헤더 요소와 첨부 파일에 대한 동작은 우클릭하세요"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:730
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:745
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:732
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:747
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:749
 #, no-c-format
 msgid "Header validation"
 msgstr "헤더 검증"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:730
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:732
 #, no-c-format
 msgid "All header values are OK."
 msgstr "모든 헤더 값에 이상이 없습니다."
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:745
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:747
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:749
 #, no-c-format
 msgid "There were errors in the header values preventing the headers from being saved. The first error has been selected."
 msgstr "헤더 값에 오류가 있어 헤더를 저장할 수 없습니다. 첫 번째 오류가 선택되어 있습니다."
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:807
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:809
 #: src/mkvtoolnix-gui/merge/attachments.cpp:329
 #, no-c-format
 msgid "Add attachments"
 msgstr "첨부 파일 추가"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:867
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:879
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:869
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:881
 #: src/mkvtoolnix-gui/info/tab.cpp:145
 #: src/mkvtoolnix-gui/merge/attachments.cpp:239
 #, no-c-format
 msgid "Reading failed"
 msgstr "읽기 실패"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:869
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:871
 #: src/mkvtoolnix-gui/merge/attachments.cpp:241
 #, no-c-format
 msgid "The file (%1) is too big (%2)."
@@ -12035,31 +12062,31 @@ msgstr ""
 msgid "The date & time shown is in your local time zone."
 msgstr ""
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #, no-c-format
 msgid "Open Matroska or WebM files"
 msgstr "Matroska나 WebM 파일 열기"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #: src/mkvtoolnix-gui/util/widget.cpp:186
 #, no-c-format
 msgid "Matroska and WebM files"
 msgstr "Matroska와 WebM 파일"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:206
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:208
 #, no-c-format
 msgid "Opening %1 file in the header editor…"
 msgid_plural "Opening %1 files in the header editor…"
 msgstr[0] "%1 파일을 헤더 편집기에서 여는 중..."
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:309
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:318
 #, no-c-format
 msgid "&Next header editor tab"
 msgstr "다음 헤더 편집기 탭(&N)"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:310
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:319
 #, no-c-format
 msgid "&Previous header editor tab"
 msgstr "이전 헤더 편집기 탭(&P)"
@@ -12351,7 +12378,7 @@ msgid "Select destination file name"
 msgstr "대상 파일명 선택"
 
 #: src/mkvtoolnix-gui/info/job_settings_widget.cpp:94
-#: src/mkvtoolnix-gui/merge/input.cpp:1412
+#: src/mkvtoolnix-gui/merge/input.cpp:1417
 #: src/mkvtoolnix-gui/watch_jobs/tab.cpp:397
 #, no-c-format
 msgid "Text files"
@@ -12382,28 +12409,28 @@ msgstr "Adler-32: 0x{0:08x}"
 msgid "Known element, but invalid at this position: {0} (ID: 0x{1})"
 msgstr "알려진 요소지만 다음 위치에서 무효함: {0} (ID: 0x{1})"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:196
+#: src/mkvtoolnix-gui/info/tab.cpp:198
 #, no-c-format
 msgid "Show &hex dump"
 msgstr "16진수 덤프 표시(&H):"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:203
+#: src/mkvtoolnix-gui/info/tab.cpp:205
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:80
 #, no-c-format
 msgid "Error reading Matroska file"
 msgstr "Matroska 파일 읽는 중 오류 발생"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:251
+#: src/mkvtoolnix-gui/info/tab.cpp:253
 #, no-c-format
 msgid "Loading…"
 msgstr "불러오는 중..."
 
-#: src/mkvtoolnix-gui/info/tool.cpp:231
+#: src/mkvtoolnix-gui/info/tool.cpp:240
 #, no-c-format
 msgid "&Next info tab"
 msgstr "다음 정보 탭(&N)"
 
-#: src/mkvtoolnix-gui/info/tool.cpp:232
+#: src/mkvtoolnix-gui/info/tool.cpp:241
 #, no-c-format
 msgid "&Previous info tab"
 msgstr "이전 정보 탭(&P)"
@@ -12489,7 +12516,7 @@ msgid "Warnings/Errors"
 msgstr "경고/오류"
 
 #: src/mkvtoolnix-gui/jobs/mux_job.cpp:170
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:813
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:826
 #: src/mkvtoolnix-gui/util/file_identifier.cpp:83
 #, no-c-format
 msgid "The mkvmerge executable was not found."
@@ -12505,17 +12532,17 @@ msgstr "합치기 작업"
 msgid "Multiplexing to file \"%1\" in directory \"%2\""
 msgstr "\"%1\" 파일을 \"%2\" 폴더에서 합치기"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:229
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:234
 #, no-c-format
 msgid "Program execution failed"
 msgstr "프로그램 실행 실패"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:231
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:236
 #, no-c-format
 msgid "The following program could not be executed: %1"
 msgstr "다음 프로그램을 실행할 수 없습니다: %1"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:232
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:237
 #, no-c-format
 msgid "Possible causes are that the program does not exist or that you're not allowed to access it or its directory."
 msgstr "가능한 원인은 프로그램이 없거나 그 프로그램 또는 그 폴더에 접근할 권한이 없는 것입니다."
@@ -12629,25 +12656,25 @@ msgid "Running jobs cannot be edited."
 msgstr "실행 중인 작업은 편집할 수 없습니다."
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:555
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:492
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:505
 #, no-c-format
 msgid "Abort running jobs"
 msgstr "실행 중인 작업 취소"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:556
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:493
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:506
 #, no-c-format
 msgid "Do you really want to abort all currently running jobs?"
 msgstr "현재 실행 중인 모든 작업을 정말 취소할까요?"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:557
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:494
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:507
 #, no-c-format
 msgid "&Abort jobs"
 msgstr "작업 취소(&A)"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:587
-#: src/mkvtoolnix-gui/merge/tab.cpp:175
+#: src/mkvtoolnix-gui/merge/tab.cpp:177
 #, no-c-format
 msgid "Error loading settings file"
 msgstr "설정 파일 불러오는 중 오류 발생"
@@ -12769,146 +12796,146 @@ msgstr "버전 %1 \"%2\""
 msgid "This has not been implemented yet."
 msgstr "이 기능은 아직 없습니다."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:285
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:298
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:269
 #, no-c-format
 msgid "Multiplexer"
 msgstr "합치기"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:287
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:300
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:277
 #, no-c-format
 msgid "Info tool"
 msgstr "정보 도구"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:292
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:305
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #, no-c-format
 msgid "Job output"
 msgstr "작업 출력"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:449
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
 #, no-c-format
 msgid "Extraction tool"
 msgstr "추출 도구"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:449
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
 #, no-c-format
 msgid "Tag editor"
 msgstr "태그 편집기"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:458
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:471
 #, no-c-format
 msgid "MKVToolNix &GUI"
 msgstr "MKVToolNix &GUI"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:461
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:474
 #, no-c-format
 msgid "Header &editor"
 msgstr "헤더 편집기(&E)"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:464
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:477
 #, no-c-format
 msgid "&Job output"
 msgstr "작업 출력(&J)"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:465
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:478
 #, no-c-format
 msgid "&Help"
 msgstr "도움말(&H)"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:493
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:506
 #, no-c-format
 msgid "There is currently a job running."
 msgstr "현재 실행 중인 작업이 있습니다."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:689
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:702
 #, no-c-format
 msgid "The MKVToolNix Code of Conduct"
 msgstr "MKVToolNix 행위 규범"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:694
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:705
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:707
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:718
 #, fuzzy, no-c-format
 msgid "Markdown files"
 msgstr "Matroska 파일"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:703
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:716
 #, fuzzy, no-c-format
 msgid "System information"
 msgstr "세그먼트 정보"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:809
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:822
 #, no-c-format
 msgid "The file '%1' could not be found in the installation folder."
 msgstr "'%1' 파일을 설치 폴더에서 찾지 못했습니다."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:817
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:830
 #, no-c-format
 msgid "The mkvmerge executable was found, but it couldn't be executed."
 msgstr "mkvmerge 실행 파일을 발견했지만 실행할 수 없습니다."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:821
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:834
 #, no-c-format
 msgid "The version line reported by mkvmerge ('%1') could not be recognized."
 msgstr "mkvmerge ('%1') 가 보고한 버전 라인을 인식할 수 없습니다."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:825
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:838
 #, no-c-format
 msgid "The versions of mkvmerge (%1) and the GUI (%2) differ."
 msgstr "mkvmerge (%1)와 GUI (%2)의 버전이 다릅니다."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:829
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:842
 #, no-c-format
 msgid "Temporary files cannot be created. Additional information: %1"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:833
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:846
 #, no-c-format
 msgid "MKVToolNix GUI acts as a portable application but cannot write to its base directory, '%1'. If it should act as an installed application, remove the file '%2'."
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:843
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:856
 #, no-c-format
 msgid "Problem with MKVToolNix installation"
 msgid_plural "Problems with MKVToolNix installation"
 msgstr[0] "MKVToolNix 설치시의 문제"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:847
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:860
 #, no-c-format
 msgid "A problem has been detected with this installation of MKVToolNix:"
 msgid_plural "Several problems have been detected with this installation of MKVToolNix:"
 msgstr[0] "MKVToolNix 설치할 때 몇 가지 문제를 감지했습니다:"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:849
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:862
 #, no-c-format
 msgid "Certain functions won't work correctly in this situation."
 msgstr "이 상황에서 어떤 기능은 바르게 동작하지 않습니다."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:850
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:863
 #, no-c-format
 msgid "Please re-install MKVToolNix or fix the problem manually."
 msgid_plural "Please re-install MKVToolNix or fix the problems manually."
 msgstr[0] "MKVToolNix를 재설치하거나 그 문제를 직접 고치세요."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:999
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1012
 #, fuzzy, no-c-format
 msgid "The audio file '%1' could not be played back."
 msgstr "XML 테그 파일 '{0}'은 읽을 수 없습니다.\n"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1002
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1015
 #, fuzzy, no-c-format
 msgid "Either the file format or the audio codec is not supported."
 msgstr "코덱ID '{1}'의 트랙 ID {0}의 추출은 지원하지 않습니다.\n"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1005
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1018
 #, no-c-format
 msgid "No audio device is available for playback, or accessing it failed."
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1008
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1021
 #, fuzzy, no-c-format
 msgid "Error playing audio"
 msgstr "설정 파일 불러오는 중 오류 발생"
@@ -13946,14 +13973,14 @@ msgid "Select destination directory"
 msgstr "대상 폴더 선택"
 
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1481
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:378
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:392
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:63
 #, no-c-format
 msgid "Executable files"
 msgstr "실행 파일"
 
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1485
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:383
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:397
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:67
 #, no-c-format
 msgid "Select executable"
@@ -14026,253 +14053,258 @@ msgstr "언어(&L)"
 msgid "Edit language shortcut"
 msgstr "언어(&L)"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:120
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:123
 #, no-c-format
 msgid "Usage and examples"
 msgstr "사용법과 예"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:122
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:125
 #, no-c-format
 msgid "The command line here uses Unix-style shell escaping via the backslash character even on Windows."
 msgstr "여기의 명령행은 윈도우에서도 역슬래시 문자로 유닉스 형식의 쉘 이스케이프를 사용합니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:123
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:126
 #, no-c-format
 msgid "This means that either backslashes must be doubled or the whole argument must be enclosed in single quotes."
 msgstr "이것은 역슬래시를 중복 사용하거나 전체 인수를 작은 따옴표로 둘러싸야만 한다는 것을 의미합니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:125
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:128
 #, no-c-format
 msgid "Note that on Windows forward slashes can be used instead of backslashes in path names, too."
 msgstr "주의: 윈도우상의 경로명에 슬래시는 역슬래시 대신으로도 사용할 수 있습니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:127
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:139
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:130
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:142
 #, no-c-format
 msgid "See below for examples."
 msgstr "예는 아래를 확인하세요."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:130
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:133
 #, no-c-format
 msgid "Always use full path names even if the application is located in the same directory as the GUI."
 msgstr "프로그램이 GUI와 같은 폴더에 있더라도 항상 전체 경로명 사용하기"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:135
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:138
 #, no-c-format
 msgid "Start file types other than executable files via cmd.exe."
 msgstr "cmd.exe를 통해 실행 파일 이외의 파일 형식을 시작합니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:137
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:140
 #, no-c-format
 msgid "Start file types other than executable files via xdg-open."
 msgstr "xdg-open을 통해 실행 파일 이외의 파일 형식을 시작합니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:143
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:146
 #, no-c-format
 msgid "Examples"
 msgstr "예"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:145
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:148
 #, no-c-format
 msgid "Play a WAV file with the default application:"
 msgstr "WAV 파일을 기본 프로그램으로 재생하기:"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:150
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:154
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:153
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:157
 #, no-c-format
 msgid "or"
 msgstr "또는"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:168
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:171
 #, no-c-format
 msgid "Shut down the system in one minute:"
 msgstr "일 분 후에 시스템 종료:"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:184
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:187
 #, no-c-format
 msgid "Open the multiplexed file with a player:"
 msgstr "합친 파일을 재생기로 열기:"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:218
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:227
 #: src/mkvtoolnix-gui/util/settings.cpp:352
 #, no-c-format
 msgid "Execute a program"
 msgstr "프로그램 실행"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:219
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:228
 #: src/mkvtoolnix-gui/util/settings.cpp:376
 #, no-c-format
 msgid "Execute a PowerShell script"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:220
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:229
 #: src/mkvtoolnix-gui/util/settings.cpp:364
 #, no-c-format
 msgid "Play an audio file"
 msgstr "오디오 파일 재생"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:221
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:230
 #: src/mkvtoolnix-gui/util/settings.cpp:339
 #, fuzzy, no-c-format
 msgid "Show a desktop notification"
 msgstr "프로그램 버전 정보를 표시합니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:222
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:231
 #: src/mkvtoolnix-gui/util/settings.cpp:340
 #, no-c-format
 msgid "Shut down the computer"
 msgstr "컴퓨터 종료"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:223
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:232
 #: src/mkvtoolnix-gui/util/settings.cpp:341
 #, no-c-format
 msgid "Hibernate the computer"
 msgstr "최대 절전 모드 실행"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:224
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:233
 #: src/mkvtoolnix-gui/util/settings.cpp:342
 #, no-c-format
 msgid "Sleep the computer"
 msgstr "절전 모드 실행"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:225
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:234
 #: src/mkvtoolnix-gui/util/settings.cpp:343
 #, fuzzy, no-c-format
 msgid "Delete source files for multiplexer jobs"
 msgstr "합치기 작업용 변수"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:226
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:235
 #: src/mkvtoolnix-gui/util/settings.cpp:344
 #, fuzzy, no-c-format
 msgid "Quit MKVToolNix"
 msgstr "MKVToolNix &GUI"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:252
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:261
 #, no-c-format
 msgid "If any of these checkboxes is checked, the action will be executed when the corresponding condition is met."
 msgstr "이 체크박스들 중 하나라도 체크되어 있으면, 상응하는 조건이 충족될 때 동작이 실행됩니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:253
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:262
 #, no-c-format
 msgid "Independent of the checkboxes, every active configuration can be triggered manually from the \"job output\" tool."
 msgstr "체크박스와는 별도로, 모든 활성 환경설정은 \"작업 출력\" 도구에서 직접 작동시킬 수 있습니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:255
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:264
 #, no-c-format
 msgid "This is an arbitrary name the GUI can use to refer to this particular configuration."
 msgstr "이것은 GUI가 이 특정한 환경설정을 참조하기 위해 사용할 수 있는 임의의 이름입니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:256
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:265
 #, no-c-format
 msgid "Deactivating this checkbox is a way to disable a configuration temporarily without having to change its parameters."
 msgstr "이 체크박스를 비활성화하면 그 변수를 바꾸지 않고 설정을 임시로 끌 수 있습니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:257
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:266
 #, no-c-format
 msgid "Executes the action immediately."
 msgstr "동작을 즉시 실행합니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:257
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:266
 #, no-c-format
 msgid "Note that most <MTX_…> variables are empty and will be removed for actions that can take variables as arguments."
 msgstr "주의: 대부분의 <MTX_…> 변수는 비어 있고 변수를 인수로 취하는 동작에서는 삭제됩니다."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:279
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:271
+#, no-c-format
+msgid "Reset the audio file to the default sound."
+msgstr ""
+
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:290
 #, no-c-format
 msgid "Variables for all job types"
 msgstr "모든 작업 형식용 변수"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:280
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:291
 #, no-c-format
 msgid "Job type ('multiplexer' or 'info')"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:281
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:292
 #, no-c-format
 msgid "Job description"
 msgstr "작업 설명"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:282
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:293
 #, no-c-format
 msgid "Job start date && time in ISO 8601 format"
 msgstr "ISO 8601 형식의 작업 시작 날짜 && 시간"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:283
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:294
 #, no-c-format
 msgid "Job end date && time in ISO 8601 format"
 msgstr "ISO 8601 형식의 작업 종료 날짜 && 시간"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:284
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:295
 #, no-c-format
 msgid "Exit code (0: ok, 1: warnings occurred, 2: errors occurred)"
 msgstr "종료 코드(0: 확인, 1: 경고 발생, 2: 오류 발생)"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:286
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:297
 #, no-c-format
 msgid "Variables for multiplex jobs"
 msgstr "합치기 작업용 변수"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:287
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:298
 #, fuzzy, no-c-format
 msgid "Destination file's absolute path"
 msgstr "대상 파일의 이름"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:288
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:299
 #, fuzzy, no-c-format
 msgid "Destination folders's absolute path"
 msgstr "대상 파일의 이름"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:289
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:300
 #, fuzzy, no-c-format
 msgid "Destination file's base name"
 msgstr "대상 파일 이름"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:290
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:301
 #, fuzzy, no-c-format
 msgid "Destination file's suffix"
 msgstr "대상 파일"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:291
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:302
 #, fuzzy, no-c-format
 msgid "Source files' absolute paths"
 msgstr "소스 파일명"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:292
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:303
 #, fuzzy, no-c-format
 msgid "Chapter file's absolute path"
 msgstr "대상 파일의 이름"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:294
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:305
 #, no-c-format
 msgid "General variables"
 msgstr "일반 변수"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:295
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:306
 #, no-c-format
 msgid "Current date && time in ISO 8601 format"
 msgstr "ISO 8601 형식의 현재 날짜 && 시간"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:296
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:307
 #, no-c-format
 msgid "MKVToolNix GUI's installation directory"
 msgstr "MKVToolNix GUI 설치 폴더"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:362
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:376
 #, fuzzy, no-c-format
 msgid "example values from the current multiplexer tab"
 msgstr "모든 파일을 현재 합치기 설정에 추가"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:456
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:478
 #, no-c-format
 msgid "Select audio file"
 msgstr "오디오 파일 선택"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:475
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:497
 #, no-c-format
 msgid "PowerShell scripts"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:479
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:501
 #, fuzzy, no-c-format
 msgid "Select PowerShell script file"
 msgstr "챕터 파일 선택"
@@ -14647,9 +14679,9 @@ msgid_plural "&Remove attachments"
 msgstr[0] "첨부 파일 삭제(&R)"
 
 #: src/mkvtoolnix-gui/merge/attachments.cpp:444
-#: src/mkvtoolnix-gui/merge/input.cpp:788
-#: src/mkvtoolnix-gui/merge/input.cpp:1781
-#: src/mkvtoolnix-gui/merge/input.cpp:1823
+#: src/mkvtoolnix-gui/merge/input.cpp:793
+#: src/mkvtoolnix-gui/merge/input.cpp:1788
+#: src/mkvtoolnix-gui/merge/input.cpp:1832
 #, no-c-format
 msgid "<Do not change>"
 msgstr "<변경 없음>"
@@ -14685,7 +14717,7 @@ msgid "Linux/Unix shells (bash, zsh etc.)"
 msgstr "Linux/Unix 쉡 (bash, zsh 등)"
 
 #: src/mkvtoolnix-gui/merge/command_line_dialog.cpp:62
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
 #, no-c-format
 msgid "MKVToolNix option files (JSON-formatted)"
 msgstr "MKVToolNix 옵션 파일 (JSON 형식)"
@@ -14695,479 +14727,489 @@ msgstr "MKVToolNix 옵션 파일 (JSON 형식)"
 msgid "Don't escape"
 msgstr "이스케이프 않기"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:550
+#: src/mkvtoolnix-gui/merge/input.cpp:555
 #, no-c-format
 msgid "Right-click to add, append and remove files"
 msgstr "파일을 추가, 결합, 삭제하려면 우클릭하세요"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:551
+#: src/mkvtoolnix-gui/merge/input.cpp:556
 #, no-c-format
 msgid "Right-click for actions for all items"
 msgstr "모든 항목에 대한 동작은 우클릭하세요"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:553
+#: src/mkvtoolnix-gui/merge/input.cpp:558
 #, no-c-format
 msgid "If set to 'no' then the selected tracks will not be copied to the destination file."
 msgstr "'아니오'로 설정하면 선택한 트랙은 대상 파일에 복사하지 않습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:554
+#: src/mkvtoolnix-gui/merge/input.cpp:559
 #, no-c-format
 msgid "A name for this track that players can display helping the user choose the right track to play, e.g. \"director's comments\"."
 msgstr "사용자가 맞는 트랙을 선택하여 재생하도록 재생기가 출력할 수 있는 이 트랙의 이름, 예. \"감독의 논평\"."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:555
+#: src/mkvtoolnix-gui/merge/input.cpp:560
 #, no-c-format
 msgid "The language for this track that players can use for automatic track selection and display for the user."
 msgstr "사용자를 위해 재생기가 자동 트랙 선택과 표시를 위해 사용할 수 있는 이 트랙의 언어."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:558
+#: src/mkvtoolnix-gui/merge/input.cpp:563
 #, no-c-format
 msgid "Make this track eligible to be played by default."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/input.cpp:559
+#: src/mkvtoolnix-gui/merge/input.cpp:564
 #, fuzzy, no-c-format
 msgid "Players should prefer tracks with the default track flag set while taking into account user preferences such as the track's language."
 msgstr "재생기는 기본 트랙 플래그 설정이 있는 트랙을 선호합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:562
+#: src/mkvtoolnix-gui/merge/input.cpp:567
 #, fuzzy, no-c-format
 msgid "Mark this track as \"forced display\"."
 msgstr "이 트랙을 '강제'로 표시합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:563
+#: src/mkvtoolnix-gui/merge/input.cpp:568
 #, no-c-format
 msgid "Use this for tracks containing onscreen text or foreign-language dialogue."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/input.cpp:566
+#: src/mkvtoolnix-gui/merge/input.cpp:571
 #, fuzzy, no-c-format
 msgid "Mark this track as \"enabled\" (the default) or \"disabled\"."
 msgstr "이 트랙을 '강제'로 표시합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:567
+#: src/mkvtoolnix-gui/merge/input.cpp:572
 #, no-c-format
 msgid "Players should only consider enabled tracks for playback."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/input.cpp:575
+#: src/mkvtoolnix-gui/merge/input.cpp:580
 #, no-c-format
 msgid "Sets the lossless compression algorithm to be used for this track."
 msgstr "이 트랙에 무손실 압축 알고리즘을 사용하도록 설정합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:576
+#: src/mkvtoolnix-gui/merge/input.cpp:581
 #, no-c-format
 msgid "If set to 'determine automatically' then mkvmerge will decide whether or not to compress and which algorithm to use based on the track type."
 msgstr "'자동으로 결정하기'로 설정하면 mkvmerge는 압축 여부와 해당 트랙 유형에 기반해 어떤 알고리즘을 사용해 압축할 것인지 결정합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:577
+#: src/mkvtoolnix-gui/merge/input.cpp:582
 #, no-c-format
 msgid "Currently only certain subtitle formats are compressed with the zlib algorithm."
 msgstr "현재 특정 자막 형식만 zlib 알고리즘으로 압축할 수 있습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:580
+#: src/mkvtoolnix-gui/merge/input.cpp:585
 #, no-c-format
 msgid "Delay this track's timestamps by a couple of ms."
 msgstr "이 트랙의 타임스탬프를 몇 ms 정도 지연시킵니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:581
+#: src/mkvtoolnix-gui/merge/input.cpp:586
 #, no-c-format
 msgid "The value can be negative, but keep in mind that any frame whose timestamp is negative after this calculation is dropped."
 msgstr "값은 음수가 될 수 있지만 이 계산 이후에 타임스탬프가 음수인 프레임은 빠진다는 것을 명심하세요."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:582
+#: src/mkvtoolnix-gui/merge/input.cpp:587
 #, no-c-format
 msgid "This works with all track types."
 msgstr "이것은 모든 트랙 유형에 동작합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:583
-#: src/mkvtoolnix-gui/merge/input.cpp:589
+#: src/mkvtoolnix-gui/merge/input.cpp:588
+#: src/mkvtoolnix-gui/merge/input.cpp:594
 #, fuzzy, no-c-format
 msgid "This option can also be used for chapters."
 msgstr "이 템플릿은 새 챕터 항목에 사용합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:586
+#: src/mkvtoolnix-gui/merge/input.cpp:591
 #, no-c-format
 msgid "Multiply this track's timestamps with a factor."
 msgstr "이 트랙의 타임코드를 인수로 곱합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:587
+#: src/mkvtoolnix-gui/merge/input.cpp:592
 #: src/mkvtoolnix-gui/merge/output.cpp:229
 #, fuzzy, no-c-format
 msgid "The value can be given either as a floating point number (e.g. 12.345) or a fraction of numbers (e.g. 123/456.78)."
 msgstr "값은 12.345같은 부동 소수점 수나 123/456같은 정수값의 분수로 줄 수 있습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:588
+#: src/mkvtoolnix-gui/merge/input.cpp:593
 #, no-c-format
 msgid "This works well for video and subtitle tracks but should not be used with audio tracks."
 msgstr "이것은 비디오와 자막 트랙에는 잘 동작하지만 오디오 트랙에 사용해서는 안 됩니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:592
+#: src/mkvtoolnix-gui/merge/input.cpp:597
 #, no-c-format
 msgid "Forces the default duration or number of frames per second for a track."
 msgstr "트랙의 기본 재생 시간이나 초당 프레임 개수를 사용하도록 합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:593
-#: src/mkvtoolnix-gui/merge/input.cpp:607
+#: src/mkvtoolnix-gui/merge/input.cpp:598
+#: src/mkvtoolnix-gui/merge/input.cpp:612
 #, no-c-format
 msgid "The value can be given either as a floating point number (e.g. 12.345) or a fraction of integer values (e.g. 123/456)."
 msgstr "값은 12.345같은 부동 소수점 수나 123/456같은 정수값의 분수로 줄 수 있습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:594
+#: src/mkvtoolnix-gui/merge/input.cpp:599
 #, no-c-format
 msgid "You can specify one of the units 's', 'ms', 'us', 'ns', 'fps', 'i' or 'p'."
 msgstr "지정할 수 있는 단위: 's', 'ms', 'us', 'ns', 'fps', 'i',  'p'"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:595
+#: src/mkvtoolnix-gui/merge/input.cpp:600
 #, no-c-format
 msgid "If no unit is given, 'fps' will be used."
 msgstr "단위를 지정하지 않으면, 'fps'를 사용합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:598
+#: src/mkvtoolnix-gui/merge/input.cpp:603
 #, no-c-format
 msgid "Normally mkvmerge does not change the timing information (frame/field rate) stored in the video bitstream."
 msgstr "보통 mkvmerge는 비디오 비트스트림에 저장된 타이밍 정보(프레임/필드 레이트)를 바꾸지 않습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:599
+#: src/mkvtoolnix-gui/merge/input.cpp:604
 #, no-c-format
 msgid "With this option that information is adjusted to match the container's timing information."
 msgstr "이 옵션으로 컨테이너의 타이밍 정보에 맞춰서 그 정보를 조정합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:600
+#: src/mkvtoolnix-gui/merge/input.cpp:605
 #, fuzzy, no-c-format
 msgid "There are several potential sources for the container's timing information: a value given on the command line with the '--default-duration' option, the source container or the video bitstream."
 msgstr "컨테이너의 타이밍 정보에 대한 소스는 다양합니다: '--default-duration' 옵션으로 명령행에서 주어진 값, 소스 컨테이너나 비디오 비트스트림에서 주어진 값."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:604
-#: src/mkvtoolnix-gui/merge/input.cpp:610
+#: src/mkvtoolnix-gui/merge/input.cpp:609
 #: src/mkvtoolnix-gui/merge/input.cpp:615
+#: src/mkvtoolnix-gui/merge/input.cpp:620
 #, no-c-format
 msgid "The Matroska container format can store the display width/height for a video track."
 msgstr "Matroska 컨테이너 형식은 비디오 트랙에 대해 디스플레이 너비/높이를 저장할 수 있습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:605
+#: src/mkvtoolnix-gui/merge/input.cpp:610
 #, no-c-format
 msgid "This option tells mkvmerge the display aspect ratio to use when it calculates the display width/height."
 msgstr "이 옵션은 화면 너비/높이를 계산할 때 사용할 화면 출력 비율을 mkvmerge에게 알려 줍니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:606
-#: src/mkvtoolnix-gui/merge/input.cpp:612
+#: src/mkvtoolnix-gui/merge/input.cpp:611
 #: src/mkvtoolnix-gui/merge/input.cpp:617
+#: src/mkvtoolnix-gui/merge/input.cpp:622
 #, no-c-format
 msgid "Note that many players don't use the display width/height values directly but only use the ratio given by these values when setting the initial window size."
 msgstr "주의: 많은 재생기들에서 초기의 창 크기를 정할 때 화면 너비/높이값을 직접 사용하지 않고 여기의 값으로 주어진 비율만 사용합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:611
+#: src/mkvtoolnix-gui/merge/input.cpp:616
 #, no-c-format
 msgid "This parameter is the display width in pixels."
 msgstr "이 변수는 화면 너비의 픽셀값입니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:616
+#: src/mkvtoolnix-gui/merge/input.cpp:621
 #, no-c-format
 msgid "This parameter is the display height in pixels."
 msgstr "이 변수는 화면 높이의 픽셀값입니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:620
+#: src/mkvtoolnix-gui/merge/input.cpp:625
 #, no-c-format
 msgid "Sets the cropping parameters which tell a player to omit a certain number of pixels on the four sides during playback."
 msgstr "재생하는 동안 재생기가 화면 상하좌우에서 특정 픽셀 개수를 잘라늘 수 있도록 알려 주는 잘라내기 변수를 설정합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:621
+#: src/mkvtoolnix-gui/merge/input.cpp:626
 #, no-c-format
 msgid "This must be a comma-separated list of four numbers for the cropping to be used at the left, top, right and bottom, e.g. '0,20,0,20'."
 msgstr "이것은 틀림없이 화면의 좌, 상, 우, 하단을 픽셀 단위로 잘라낼 때 사용하는 콤마로 분리한 네 가지 숫자 목록입니다. 예 '0,20,0,20'"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:622
+#: src/mkvtoolnix-gui/merge/input.cpp:627
 #, no-c-format
 msgid "Note that the video content is not modified by this option."
 msgstr "주의: 이 옵션으로 비디오 내용물이 변경되지는 않습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:623
+#: src/mkvtoolnix-gui/merge/input.cpp:628
 #, no-c-format
 msgid "The values are only stored in the track headers."
 msgstr "값은 트랙 헤더에만 저장됩니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:624
+#: src/mkvtoolnix-gui/merge/input.cpp:629
 #, no-c-format
 msgid "Note also that there are not a lot of players that support the cropping parameters."
 msgstr "잘라내기 변수를 지원하는 재생기가 많지 않다는 것 또한 유의하세요."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:627
+#: src/mkvtoolnix-gui/merge/input.cpp:632
 #, no-c-format
 msgid "Sets the stereo mode of the video track to this value."
 msgstr "비디오 트랙의 스테레오 모드를 이 값으로 설정합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:628
+#: src/mkvtoolnix-gui/merge/input.cpp:633
 #, no-c-format
 msgid "If left empty then the track's original stereo mode will be kept or, if it didn't have one, none will be set at all."
 msgstr "빈 상태로 놓아 두면 트랙의 원래 스테레오 모드를 유지합니다. 스테레오 모드가 없으면 아무 설정도 하지 않습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:631
+#: src/mkvtoolnix-gui/merge/input.cpp:636
 #, no-c-format
 msgid "This track contains SBR AAC/HE-AAC/AAC+ data."
 msgstr "이 트랙에는 SBR AAC/HE-AAC/AAC+ 데이터가 포함되어 있습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:632
+#: src/mkvtoolnix-gui/merge/input.cpp:637
 #, no-c-format
 msgid "Only needed for AAC source files as SBR AAC cannot be detected automatically for these files."
 msgstr "이 파일에 대해서 SBR AAC를 자동으로 감지할 수 없기 때문에 AAC 소스 파일에 대해서만 필요합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:633
+#: src/mkvtoolnix-gui/merge/input.cpp:638
 #, no-c-format
 msgid "Not needed for AAC tracks read from other container formats like MP4 or Matroska files."
 msgstr "MP4나 Matroska 파일 같은 다른 컨테이너 형식에서 읽은 AAC 트랙에 대해서는 필요하지 않습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:636
+#: src/mkvtoolnix-gui/merge/input.cpp:641
 #, no-c-format
 msgid "Drops all HD extensions from an audio track and keeps only its lossy core."
 msgstr "오디오 트랙에서 모든 HD 확장자를 빼고 손실 코어만 유지합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:637
+#: src/mkvtoolnix-gui/merge/input.cpp:642
 #, no-c-format
 msgid "This only works with DTS audio tracks."
 msgstr "이것은 DTS 오디오 트랙에서만 동작합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:640
+#: src/mkvtoolnix-gui/merge/input.cpp:645
 #, no-c-format
 msgid "Removes or at least minimizes the dialog normalization gain by modifying audio headers."
 msgstr "오디오 헤더를 수정하여 대화 볼륨 노멀라이징 게인을 제거하거나 최소한으로 줄입니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:641
+#: src/mkvtoolnix-gui/merge/input.cpp:646
 #, no-c-format
 msgid "This only works with AC-3, DTS & TrueHD audio tracks."
 msgstr "이것은 AC-3, DTS & TrueHD 오디오 트랙에서만 동작합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:644
+#: src/mkvtoolnix-gui/merge/input.cpp:649
 #, no-c-format
 msgid "Selects the character set a subtitle file or chapter information was written with."
 msgstr "자막 파일이나 챕터 파일을 기록할 문자셋을 선택하세요."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:645
+#: src/mkvtoolnix-gui/merge/input.cpp:650
 #, no-c-format
 msgid "Only needed in certain situations:"
 msgstr "특정 상황에만 필요:"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:646
+#: src/mkvtoolnix-gui/merge/input.cpp:651
 #, no-c-format
 msgid "for subtitle files that do not use a byte order marker (BOM) and that are not encoded in the system's current character set (%1)"
 msgstr "바이트 순서 표식(BOM)을 사용하지 않고 시스템의 현재 문자셋(%1)으로 인코딩되지 않은 자막 파일에 대해서"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:647
+#: src/mkvtoolnix-gui/merge/input.cpp:652
 #, no-c-format
 msgid "for files with chapter information (e.g. OGM, MP4) for which mkvmerge does not detect the encoding correctly"
 msgstr "챕터 정보가 있는 파일(OGM, MP4같은) 파일에 대해 mkvmerge는 인코딩을 정확하게 감지하지 못합니다"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:650
+#: src/mkvtoolnix-gui/merge/input.cpp:655
 #, no-c-format
 msgid "Selects for which blocks mkvmerge will produce index entries ( = cue entries)."
 msgstr "mkvmerge가 인덱스 항목(큐 항목)을 생성할 블럭을 선택하세요."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:651
+#: src/mkvtoolnix-gui/merge/input.cpp:656
 #, no-c-format
 msgid "\"Determine automatically\" is a good choice for almost all situations."
 msgstr "\"자동 결정\"은 대부분의 모든 상황에서 좋은 선택입니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:654
+#: src/mkvtoolnix-gui/merge/input.cpp:659
 #, no-c-format
 msgid "Free-form edit field for user defined options for this track."
 msgstr "이 트랙의 사용자 정의 옵션에 대한 자유로운 형식의 편집 필드."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:655
+#: src/mkvtoolnix-gui/merge/input.cpp:660
 #, no-c-format
 msgid "What you input here is added after all the other options the GUI adds so that you could overwrite any of the GUI's options for this track."
 msgstr "이 트랙에 대해 GUI의 어떤 옵션이든 덮어쓸 수 있도록, GUI의 다른 모든 옵션을 추가한 후에 여기에 입력한 것을 추가합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:656
+#: src/mkvtoolnix-gui/merge/input.cpp:661
 #, no-c-format
 msgid "All occurrences of the string \"<TID>\" will be replaced by the track's track ID."
 msgstr "모든 \"<TID>\" 문자열을 해당 트랙의 트랙 ID로 교체합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1412
+#: src/mkvtoolnix-gui/merge/input.cpp:1417
 #, no-c-format
 msgid "Select timestamp file"
 msgstr "타임코드 파일 선택"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1424
+#: src/mkvtoolnix-gui/merge/input.cpp:1429
 #: src/mkvtoolnix-gui/merge/output.cpp:468
 #, no-c-format
 msgid "Select tags file"
 msgstr "태그 파일 선택"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1424
+#: src/mkvtoolnix-gui/merge/input.cpp:1429
 #: src/mkvtoolnix-gui/merge/output.cpp:468
 #, no-c-format
 msgid "XML tag files"
 msgstr "XML 태그 파일"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1559
+#: src/mkvtoolnix-gui/merge/input.cpp:1564
 #, no-c-format
 msgid "Append media files"
 msgstr "미디어 파일 결합하기"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1559
+#: src/mkvtoolnix-gui/merge/input.cpp:1564
 #, no-c-format
 msgid "Add media files"
 msgstr "미디어 파일 추가"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1671
+#: src/mkvtoolnix-gui/merge/input.cpp:1676
 #, no-c-format
 msgid "Unable to append files"
 msgstr "파일을 결합할 수 없음"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1671
+#: src/mkvtoolnix-gui/merge/input.cpp:1676
 #, no-c-format
 msgid "You cannot add additional parts to files that don't contain tracks."
 msgstr "트랙을 포함하지 않는 파일에 추가적인 부분을 추가할 수 없습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1675
+#: src/mkvtoolnix-gui/merge/input.cpp:1680
 #, no-c-format
 msgid "Add media files as additional parts"
 msgstr "미디어 파일을 추가 부분으로 추가"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1752
+#: src/mkvtoolnix-gui/merge/input.cpp:1757
 #, no-c-format
 msgid "&Remove file"
 msgid_plural "&Remove files"
 msgstr[0] "파일 삭제(&R)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1753
+#: src/mkvtoolnix-gui/merge/input.cpp:1758
 #, no-c-format
 msgid "Open file in &MediaInfo"
 msgid_plural "Open files in &MediaInfo"
 msgstr[0] "&MediaInfo로 파일 열기"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1754
+#: src/mkvtoolnix-gui/merge/input.cpp:1759
 #, no-c-format
 msgid "Select all &items from selected file"
 msgid_plural "Select all &items from selected files"
 msgstr[0] "선택한 파일에서 모든 항목 선택(&T)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1774
+#: src/mkvtoolnix-gui/merge/input.cpp:1781
 #, no-c-format
 msgid "Open corresponding file in &MediaInfo"
 msgid_plural "Open corresponding files in &MediaInfo"
 msgstr[0] "&MediaInfo로 해당하는 파일 열기"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1786
-#: src/mkvtoolnix-gui/merge/input.cpp:1787
+#: src/mkvtoolnix-gui/merge/input.cpp:1793
+#: src/mkvtoolnix-gui/merge/input.cpp:1794
 #, no-c-format
 msgid "&Add files"
 msgstr "파일 추가(&A)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1788
-#: src/mkvtoolnix-gui/merge/input.cpp:1789
+#: src/mkvtoolnix-gui/merge/input.cpp:1795
+#: src/mkvtoolnix-gui/merge/input.cpp:1796
 #, no-c-format
 msgid "A&ppend files"
 msgstr "파일 결합하기(&P)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1790
-#: src/mkvtoolnix-gui/merge/input.cpp:1791
+#: src/mkvtoolnix-gui/merge/input.cpp:1797
+#: src/mkvtoolnix-gui/merge/input.cpp:1798
 #, no-c-format
 msgid "Add files as a&dditional parts"
 msgstr "파일을 추가 부분으로 추가(&D)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1793
+#: src/mkvtoolnix-gui/merge/input.cpp:1800
 #, no-c-format
 msgid "Remove a&ll files"
 msgstr "모든 파일 삭제(&L)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1795
+#: src/mkvtoolnix-gui/merge/input.cpp:1802
 #, no-c-format
 msgid "Set destination &file name from selected file's name"
 msgstr "선택한 파일명에서 대상 파일명 정하기(&F)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1797
+#: src/mkvtoolnix-gui/merge/input.cpp:1804
 #, no-c-format
 msgid "&Select all items"
 msgstr "모든 항목 선택(&S)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1798
+#: src/mkvtoolnix-gui/merge/input.cpp:1805
 #, no-c-format
 msgid "Select all tracks of specific &type"
 msgstr "특정한 형식의 모든 트랙 선택(&T)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1799
+#: src/mkvtoolnix-gui/merge/input.cpp:1806
 #, no-c-format
 msgid "&Enable all items"
 msgstr "모든 항목 사용(&E)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1800
+#: src/mkvtoolnix-gui/merge/input.cpp:1807
 #, no-c-format
 msgid "&Disable all items"
 msgstr "모든 항목 사용 안 함(&D)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1806
-#: src/mkvtoolnix-gui/merge/input.cpp:1811
+#: src/mkvtoolnix-gui/merge/input.cpp:1808
+#, fuzzy, no-c-format
+msgid "E&nable all items from same source file"
+msgstr "선택한 파일에서 모든 항목 선택(&T)"
+
+#: src/mkvtoolnix-gui/merge/input.cpp:1809
+#, fuzzy, no-c-format
+msgid "D&isable all items from same source file"
+msgstr "선택한 파일에서 모든 항목 선택(&T)"
+
+#: src/mkvtoolnix-gui/merge/input.cpp:1815
+#: src/mkvtoolnix-gui/merge/input.cpp:1820
 #, no-c-format
 msgid "Afterwards &leave the settings as they are."
 msgstr "이후로 설정을 그대로 놓아 두기(&L)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1807
-#: src/mkvtoolnix-gui/merge/input.cpp:1812
+#: src/mkvtoolnix-gui/merge/input.cpp:1816
+#: src/mkvtoolnix-gui/merge/input.cpp:1821
 #, no-c-format
 msgid "Afterwards create &new multiplex settings and close the current ones."
 msgstr "이후로 새 합치기 설정을 만들고 현재 설정 닫기(&N)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1808
-#: src/mkvtoolnix-gui/merge/input.cpp:1813
+#: src/mkvtoolnix-gui/merge/input.cpp:1817
+#: src/mkvtoolnix-gui/merge/input.cpp:1822
 #, no-c-format
 msgid "Afterwards &close the current multiplex settings."
 msgstr "이후로 현재 합치기 설정 닫기(&C)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1809
-#: src/mkvtoolnix-gui/merge/input.cpp:1814
+#: src/mkvtoolnix-gui/merge/input.cpp:1818
+#: src/mkvtoolnix-gui/merge/input.cpp:1823
 #, no-c-format
 msgid "Afterwards &remove all source files."
 msgstr "이후로 모든 소스 파일 제거하기(&R)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1829
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1838
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #, no-c-format
 msgid "Determine automatically"
 msgstr "자동으로 결정"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1829
+#: src/mkvtoolnix-gui/merge/input.cpp:1838
 #, no-c-format
 msgid "No extra compression"
 msgstr "추가 압축 없음"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "Only for I frames"
 msgstr "I 프레임만"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "For all frames"
 msgstr "모든 프레임용"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "No cues"
 msgstr "큐(cues) 없음"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2253
+#: src/mkvtoolnix-gui/merge/input.cpp:2291
 #, no-c-format
 msgid "Executable not found"
 msgstr "실행 파일이 없습니다"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2255
+#: src/mkvtoolnix-gui/merge/input.cpp:2293
 #, no-c-format
 msgid "This function requires the application %1."
 msgstr "이 함수는 %1 프로그램이 필요합니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2256
+#: src/mkvtoolnix-gui/merge/input.cpp:2294
 #, no-c-format
 msgid "Its installation location could not be determined automatically."
 msgstr "그 설치 위치를 자동으로 알아낼 수 없습니다."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2257
+#: src/mkvtoolnix-gui/merge/input.cpp:2295
 #, no-c-format
 msgid "Please select its location below."
 msgstr "아래에서 그 위치를 선택하세요."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2258
+#: src/mkvtoolnix-gui/merge/input.cpp:2296
 #, no-c-format
 msgid "You can download the application from the following URL:"
 msgstr "프로그램을 다음 URL에서 다운로드할 수 있습니다:"
@@ -15672,239 +15714,239 @@ msgstr "파일 크기"
 msgid "(additional part)"
 msgstr "(추가 부분)"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:148
+#: src/mkvtoolnix-gui/merge/tab.cpp:150
 #, no-c-format
 msgid "<No destination file>"
 msgstr "<대상 파일 없음>"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:168
+#: src/mkvtoolnix-gui/merge/tab.cpp:170
 #, no-c-format
 msgid "The configuration has been loaded."
 msgstr "설정을 불러왔습니다."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:175
+#: src/mkvtoolnix-gui/merge/tab.cpp:177
 #, no-c-format
 msgid "The settings file '%1' contains invalid settings and was not loaded."
 msgstr "'%1' 설정 파일에 무효한 설정이 포함되어 있어서 불러오지 않았습니다."
 
 #: src/mkvtoolnix-gui/merge/tab.cpp:208
-#: src/mkvtoolnix-gui/merge/tab.cpp:242
-#: src/mkvtoolnix-gui/merge/tool.cpp:592
+#: src/mkvtoolnix-gui/merge/tab.cpp:244
+#: src/mkvtoolnix-gui/merge/tool.cpp:602
 #, no-c-format
 msgid "The configuration has been saved."
 msgstr "설정을 저장했습니다."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
 #, no-c-format
 msgid "Save option file"
 msgstr "옵션 파일 저장"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:222
+#: src/mkvtoolnix-gui/merge/tab.cpp:224
 #, no-c-format
 msgid "The option file has been created."
 msgstr "옵션 파일을 만들었습니다."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #, no-c-format
 msgid "Save settings file as"
 msgstr "다른 이름으로 설정 파일 저장"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #, no-c-format
 msgid "MKVToolNix GUI config files"
 msgstr "MKVToolNix GUI 설정 파일"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:425
-#: src/mkvtoolnix-gui/merge/tab.cpp:437
+#: src/mkvtoolnix-gui/merge/tab.cpp:429
+#: src/mkvtoolnix-gui/merge/tab.cpp:441
 #, no-c-format
 msgid "Cannot start multiplexing"
 msgstr "합치기를 시작할 수 없음"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:425
+#: src/mkvtoolnix-gui/merge/tab.cpp:429
 #, no-c-format
 msgid "You have to set the destination file name before you can start multiplexing or add a job to the job queue."
 msgstr "합치기를 시작하기 전이나 작업 대기열에 작업을 추가하기 전에, 대상 파일명을 설정해야 합니다."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:437
+#: src/mkvtoolnix-gui/merge/tab.cpp:441
 #, no-c-format
 msgid "The destination file name is invalid and must be fixed before you can start multiplexing or add a job to the job queue."
 msgstr "대상 파일명이 무효해서 합치기를 시작하거나 작업 대기열에 작업을 추가하기 전에 파일명을 수정해야 합니다."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:511
+#: src/mkvtoolnix-gui/merge/tab.cpp:515
 #, no-c-format
 msgid "Create file without audio track"
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:513
+#: src/mkvtoolnix-gui/merge/tab.cpp:517
 #, no-c-format
 msgid "With the current multiplex settings the destination file will not contain an audio track."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:514
+#: src/mkvtoolnix-gui/merge/tab.cpp:518
 #, fuzzy, no-c-format
 msgid "Do you want to continue?"
 msgstr "파일을 덮어쓸까요?"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:515
+#: src/mkvtoolnix-gui/merge/tab.cpp:519
 #, no-c-format
 msgid "&Create file without audio track"
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:591
+#: src/mkvtoolnix-gui/merge/tab.cpp:595
 #, no-c-format
 msgid "Enter job description"
 msgstr "작업 설명을 적으세요"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:591
+#: src/mkvtoolnix-gui/merge/tab.cpp:595
 #, no-c-format
 msgid "Please enter the new job's description."
 msgstr "새 작업의 설명을 적어 주세요."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:607
+#: src/mkvtoolnix-gui/merge/tab.cpp:611
 #, no-c-format
 msgid "Adding the job to the queue failed"
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:349
+#: src/mkvtoolnix-gui/merge/tool.cpp:351
 #, fuzzy, no-c-format
 msgid "Drag & drop files here to add all of them to the current multiplex settings."
 msgstr "기본값은 모든 파일을 현재 합치기 설정에 항상 추가하는 것입니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:350
+#: src/mkvtoolnix-gui/merge/tool.cpp:352
 #, fuzzy, no-c-format
 msgid "Drag & drop files here to create a new multiplex settings tab & add all files there."
 msgstr "새 합치기 설정 탭을 하나 만들고 거기에 모든 파일 추가하기"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:351
+#: src/mkvtoolnix-gui/merge/tool.cpp:353
 #, no-c-format
 msgid "Drag & drop files here to create a new multiplex settings tab per dropped file & add one file to each new tab."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:352
+#: src/mkvtoolnix-gui/merge/tool.cpp:354
 #, no-c-format
 msgid "Drag & drop image files here to attach them as cover images to be used by players."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:353
+#: src/mkvtoolnix-gui/merge/tool.cpp:355
 #, fuzzy, no-c-format
 msgid "Drag & drop image files here to attach them as general attachments."
 msgstr "기본값은 모든 파일을 현재 합치기 설정에 항상 추가하는 것입니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
 #, no-c-format
 msgid "Open settings file"
 msgstr "설정 파일 열기"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:402
+#: src/mkvtoolnix-gui/merge/tool.cpp:404
 #, no-c-format
 msgid "The job has been added to the job queue."
 msgstr "작업을 작업 대기열에 추가했습니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:483
+#: src/mkvtoolnix-gui/merge/tool.cpp:485
 #, fuzzy, no-c-format
 msgid "Close modified settings"
 msgstr "변경한 파일 닫기"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:484
+#: src/mkvtoolnix-gui/merge/tool.cpp:486
 #, fuzzy, no-c-format
 msgid "The multiplex settings creating \"%1\" have been modified. Do you really want to close? All changes will be lost."
 msgstr "\"%1\" 파일을 변경했습니다. 정말 닫을까요? 모든 변경 사항을 잃게 됩니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:485
+#: src/mkvtoolnix-gui/merge/tool.cpp:487
 #, fuzzy, no-c-format
 msgid "&Close settings"
 msgstr "코덱 설정"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:654
+#: src/mkvtoolnix-gui/merge/tool.cpp:664
 #, no-c-format
 msgid "mkvmerge command line"
 msgstr "mkvmerge 명령행"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:849
+#: src/mkvtoolnix-gui/merge/tool.cpp:859
 #, no-c-format
 msgid "&Next multiplex settings"
 msgstr "다음 합치기 설정(&N)"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:850
+#: src/mkvtoolnix-gui/merge/tool.cpp:860
 #, no-c-format
 msgid "&Previous multiplex settings"
 msgstr "이전 합치기 설정(&P)"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1118
-#: src/mkvtoolnix-gui/merge/tool.cpp:1119
+#: src/mkvtoolnix-gui/merge/tool.cpp:1128
+#: src/mkvtoolnix-gui/merge/tool.cpp:1129
 #, fuzzy, no-c-format
 msgid "Identifying files"
 msgstr "태그 파일 추가 중"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1155
+#: src/mkvtoolnix-gui/merge/tool.cpp:1165
 #, no-c-format
 msgid "Adding chapter files"
 msgstr "챕터 파일 추가 중"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1157
+#: src/mkvtoolnix-gui/merge/tool.cpp:1167
 #, no-c-format
 msgid "The file '%1' contains chapters."
 msgstr "'%1' 파일에 챕터가 들어 있습니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1158
-#: src/mkvtoolnix-gui/merge/tool.cpp:1173
-#: src/mkvtoolnix-gui/merge/tool.cpp:1188
+#: src/mkvtoolnix-gui/merge/tool.cpp:1168
+#: src/mkvtoolnix-gui/merge/tool.cpp:1183
+#: src/mkvtoolnix-gui/merge/tool.cpp:1198
 #, no-c-format
 msgid "These aren't treated like other source files in MKVToolNix."
 msgstr "MKVToolNix에서 이것들은 다른 소스 파일처럼 다루지 않습니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1159
+#: src/mkvtoolnix-gui/merge/tool.cpp:1169
 #, no-c-format
 msgid "Instead such a file must be set via the 'chapter file' option on the 'output' tab."
 msgstr "대신에 그런 파일은 '출력' 탭의 '챕터 파일' 옵션에서 설정해야 합니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1160
-#: src/mkvtoolnix-gui/merge/tool.cpp:1175
-#: src/mkvtoolnix-gui/merge/tool.cpp:1190
+#: src/mkvtoolnix-gui/merge/tool.cpp:1170
+#: src/mkvtoolnix-gui/merge/tool.cpp:1185
+#: src/mkvtoolnix-gui/merge/tool.cpp:1200
 #, no-c-format
 msgid "The GUI will enter the dropped file's file name into that control replacing any file name which might have been set earlier."
 msgstr "GUI는 드롭한 파일의 파일명을 이전에 설정한 파일명을 대체하여 그 조작부에 입력합니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1170
+#: src/mkvtoolnix-gui/merge/tool.cpp:1180
 #, no-c-format
 msgid "Adding segment info files"
 msgstr "파일에 세그먼트 추가 중"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1172
+#: src/mkvtoolnix-gui/merge/tool.cpp:1182
 #, no-c-format
 msgid "The file '%1' contains segment information."
 msgstr "'%1' 파일에 세그먼트 정보가 들어 있습니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1174
+#: src/mkvtoolnix-gui/merge/tool.cpp:1184
 #, no-c-format
 msgid "Instead such a file must be set via the 'segment info' option on the 'output' tab."
 msgstr "대신에 그런 파일은 '출력' 탭의 '세그먼트 정보' 옵션에서 설정해야 합니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1185
+#: src/mkvtoolnix-gui/merge/tool.cpp:1195
 #, no-c-format
 msgid "Adding tag files"
 msgstr "태그 파일 추가 중"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1187
+#: src/mkvtoolnix-gui/merge/tool.cpp:1197
 #, no-c-format
 msgid "The file '%1' contains tags."
 msgstr "'%1' 파일에 태그가 들어 있습니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1189
+#: src/mkvtoolnix-gui/merge/tool.cpp:1199
 #, no-c-format
 msgid "Instead such a file must be set via the 'global tags' option on the 'output' tab."
 msgstr "대신에 그런 파일은 '출력' 탭의 '전역 태그' 옵션에서 설정해야 합니다."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1205
+#: src/mkvtoolnix-gui/merge/tool.cpp:1215
 #, fuzzy, no-c-format
 msgid "&Continue identification"
 msgstr "내용 암호화"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1252
-#: src/mkvtoolnix-gui/merge/tool.cpp:1257
+#: src/mkvtoolnix-gui/merge/tool.cpp:1262
+#: src/mkvtoolnix-gui/merge/tool.cpp:1267
 #, no-c-format
 msgid "Scanning directory"
 msgstr "폴더 검색 중"
@@ -16428,12 +16470,12 @@ msgstr "다음 작업 출력 탭(&N)"
 msgid "&Previous job output tab"
 msgstr "이전 다음 작업 출력 탭(&P)"
 
-#: src/mpegparser/M2VParser.cpp:416
+#: src/mpegparser/M2VParser.cpp:429
 #, fuzzy, no-c-format
 msgid "Single field picture detected. Fix the MPEG2 video stream before attempting to multiplex it.\n"
 msgstr "GOP(Group Of Picture) 헤더 이전에 하나의 필드 프레임이 검색되었습니다. MUX를 시도하려고 하기 전에 이 MPEG2 비디오 스트림을 수정하십시오.\n"
 
-#: src/mpegparser/M2VParser.cpp:440
+#: src/mpegparser/M2VParser.cpp:453
 #, no-c-format
 msgid "Found at least one B frame without second reference in a non closed GOP.\n"
 msgstr "Non Closed GOP에서 두번째 참조 없는 B 프레임을 적어도 한 개 찾았습니다.\n"

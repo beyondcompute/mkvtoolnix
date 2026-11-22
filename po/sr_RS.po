@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: mkvtoolnix-8.3.0\n"
 "Report-Msgid-Bugs-To: Moritz Bunkus <mo@bunkus.online>\n"
-"POT-Creation-Date: 2026-06-06 22:19+0200\n"
+"POT-Creation-Date: 2026-11-22 12:24+0100\n"
 "PO-Revision-Date: 2016-01-14 08:27+0000\n"
 "Last-Translator: Симеон Цветков <sicvetkov@uni-sofia.bg>, 2019-2021\n"
 "Language-Team: Serbian (Serbia) (http://www.transifex.com/moritz-bunkus/"
@@ -51,8 +51,8 @@ msgstr ""
 #: src/common/kax_info.cpp:867
 #: src/common/kax_info.cpp:880
 #: src/common/stereo_mode.cpp:70
-#: src/input/r_matroska.cpp:131
-#: src/input/r_matroska.cpp:3019
+#: src/input/r_matroska.cpp:135
+#: src/input/r_matroska.cpp:3101
 #: src/mkvtoolnix-gui/info/element_viewer_dialog.cpp:118
 #: src/mkvtoolnix-gui/info/model.cpp:119
 #: src/mkvtoolnix-gui/info/model.cpp:120
@@ -1115,15 +1115,25 @@ msgstr ""
 
 #: src/common/hacks.cpp:73
 #, no-c-format
+msgid "Video frames without a container timestamp (e.g. from elementary stream files) are normally timed by counting fields or frames from the last known timestamp, each timestamp worked out exactly and rounded to the nearest nanosecond."
+msgstr ""
+
+#: src/common/hacks.cpp:74
+#, no-c-format
+msgid "If this hack is enabled, mkvmerge adds up frame durations cut to whole nanoseconds as earlier versions did, which makes the timestamps fall slowly behind the stream's own clock."
+msgstr ""
+
+#: src/common/hacks.cpp:75
+#, no-c-format
 msgid "No help available."
 msgstr "Нема доступне помоћи."
 
-#: src/common/hacks.cpp:95
+#: src/common/hacks.cpp:97
 #, no-c-format
 msgid "Valid hacks are:\n"
 msgstr "Ваљана хаковања су:\n"
 
-#: src/common/hacks.cpp:119
+#: src/common/hacks.cpp:121
 #, no-c-format, c++-format
 msgid "'{0}' is not a valid hack.\n"
 msgstr "„{0}“ није ваљан хак.\n"
@@ -1266,7 +1276,7 @@ msgid "Segment"
 msgstr "Одељак"
 
 #: src/common/kax_element_names.cpp:87
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:615
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:617
 #: src/propedit/options.cpp:197
 #: src/propedit/propedit_cli_parser.cpp:167
 #: src/propedit/propedit_cli_parser.cpp:279
@@ -1893,7 +1903,7 @@ msgstr "Белег „присиљава се“"
 
 #: src/common/kax_element_names.cpp:213
 #: src/common/property_element.cpp:146
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2324
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2323
 #: src/mkvtoolnix-gui/forms/merge/select_disc_library_information_dialog.h:76
 #: src/mkvtoolnix-gui/forms/merge/select_playlist_dialog.h:320
 #: src/mkvtoolnix-gui/forms/merge/select_playlist_dialog.h:334
@@ -2047,7 +2057,7 @@ msgstr "Кју-указивач стања кодека: {0}"
 
 #: src/common/kax_element_names.cpp:246
 #: src/mkvtoolnix-gui/forms/header_editor/attachments_page.h:109
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2347
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2346
 #: src/mkvtoolnix-gui/header_editor/attachments_page.cpp:18
 #: src/propedit/options.cpp:220
 #, no-c-format
@@ -2471,8 +2481,8 @@ msgstr "{0}: десио се изузетак (порука: {1}; врста: {2
 #: src/common/kax_file.cpp:58
 #: src/common/kax_file.cpp:64
 #: src/common/kax_file.cpp:70
-#: src/input/r_matroska.cpp:1768
-#: src/input/r_matroska.cpp:2501
+#: src/input/r_matroska.cpp:1846
+#: src/input/r_matroska.cpp:2579
 #, no-c-format
 msgid "This usually indicates a damaged file structure."
 msgstr "Ово обично указује на оштећење устројства датотеке."
@@ -2480,15 +2490,15 @@ msgstr "Ово обично указује на оштећење устројс�
 #: src/common/kax_file.cpp:59
 #: src/common/kax_file.cpp:65
 #: src/common/kax_file.cpp:71
-#: src/input/r_matroska.cpp:1768
-#: src/input/r_matroska.cpp:2501
+#: src/input/r_matroska.cpp:1846
+#: src/input/r_matroska.cpp:2579
 #, no-c-format
 msgid "The file will not be processed further."
 msgstr "Надаље, нећу обрађивати ову датотеку."
 
 #: src/common/kax_file.cpp:69
-#: src/input/r_matroska.cpp:1767
-#: src/input/r_matroska.cpp:2500
+#: src/input/r_matroska.cpp:1845
+#: src/input/r_matroska.cpp:2578
 #, no-c-format, c++-format
 msgid "{0}: an unknown exception occurred."
 msgstr "{0}: десио се непознат изузетак."
@@ -2703,14 +2713,14 @@ msgstr "Запис {0}: {1}, ИБ-кодека: {2}{3}{4}{5}\n"
 
 #: src/common/kax_info.cpp:639
 #: src/common/kax_info.cpp:842
-#: src/input/r_matroska.cpp:132
+#: src/input/r_matroska.cpp:136
 #, no-c-format
 msgid "audio"
 msgstr "звук"
 
 #: src/common/kax_info.cpp:640
 #: src/common/kax_info.cpp:843
-#: src/input/r_matroska.cpp:134
+#: src/input/r_matroska.cpp:138
 #, no-c-format
 msgid "video"
 msgstr "видео"
@@ -2723,7 +2733,7 @@ msgstr "поднаписи"
 
 #: src/common/kax_info.cpp:642
 #: src/common/kax_info.cpp:845
-#: src/input/r_matroska.cpp:133
+#: src/input/r_matroska.cpp:137
 #, no-c-format
 msgid "buttons"
 msgstr "дугмад"
@@ -3191,7 +3201,7 @@ msgid "A unique ID to identify the Track. This should be kept the same when maki
 msgstr "Јединствен ИБ за одређивање датог записа. Он би требао да остане исти при непосредном умножавању тока датог записа у другу датотеку."
 
 #: src/common/property_element.cpp:135
-#: src/mkvtoolnix-gui/merge/input.cpp:572
+#: src/mkvtoolnix-gui/merge/input.cpp:577
 #, fuzzy, no-c-format
 msgid "Can be set if the track contains commentary."
 msgstr "Поставља се ако се запис употребљава."
@@ -3217,25 +3227,25 @@ msgid "Can be set for tracks containing onscreen text or foreign-language dialog
 msgstr ""
 
 #: src/common/property_element.cpp:139
-#: src/mkvtoolnix-gui/merge/input.cpp:568
+#: src/mkvtoolnix-gui/merge/input.cpp:573
 #, no-c-format
 msgid "Can be set if the track is suitable for users with hearing impairments."
 msgstr ""
 
 #: src/common/property_element.cpp:140
-#: src/mkvtoolnix-gui/merge/input.cpp:571
+#: src/mkvtoolnix-gui/merge/input.cpp:576
 #, no-c-format
 msgid "Can be set if the track is in the content's original language (not a translation)."
 msgstr ""
 
 #: src/common/property_element.cpp:141
-#: src/mkvtoolnix-gui/merge/input.cpp:570
+#: src/mkvtoolnix-gui/merge/input.cpp:575
 #, no-c-format
 msgid "Can be set if the track contains textual descriptions of video content suitable for playback via a text-to-speech system for a visually-impaired user."
 msgstr ""
 
 #: src/common/property_element.cpp:142
-#: src/mkvtoolnix-gui/merge/input.cpp:569
+#: src/mkvtoolnix-gui/merge/input.cpp:574
 #, no-c-format
 msgid "Can be set if the track is suitable for users with visual impairments."
 msgstr ""
@@ -4201,17 +4211,22 @@ msgstr "Ознака или атрибут „{0}“ на положају {1} �
 msgid "The tag or attribute '{0}' at position {1} contains data that is outside its allowed range."
 msgstr "Ознака или атрибут „{0}“ на положају {1} садржи податке који су изван њима дозвољеног опсега."
 
-#: src/extract/attachments.cpp:103
+#: src/extract/attachments.cpp:104
 #, no-c-format, c++-format
 msgid "An attachment with the ID {0} was not found.\n"
 msgstr "Није пронађен прилог са задатим ИБ {0}.\n"
 
-#: src/extract/attachments.cpp:109
+#: src/extract/attachments.cpp:111
+#, no-c-format, c++-format
+msgid "Attachment {0}: neither was a file name to write to given on the command line, nor is one stored in the source file.\n"
+msgstr ""
+
+#: src/extract/attachments.cpp:113
 #, no-c-format, c++-format
 msgid "The attachment #{0}, ID {1}, MIME type {2}, size {3}, is written to '{4}'.\n"
 msgstr "Прилог #{0}, ИБ {1}, МИМЕ-врсте {2} и величине {3}, је записан у „{4}“.\n"
 
-#: src/extract/attachments.cpp:115
+#: src/extract/attachments.cpp:119
 #: src/extract/cues.cpp:73
 #: src/extract/mkvextract.cpp:79
 #: src/extract/tracks.cpp:390
@@ -4953,200 +4968,200 @@ msgstr "Не могу да пронађем ваљана ДТС-заглавља
 msgid "Invalid Vorbis headers in AVI audio track."
 msgstr "Неважећа ворбис-заглавља у Ави-звучном запису."
 
-#: src/input/r_flac.cpp:91
+#: src/input/r_flac.cpp:92
 #, no-c-format
 msgid "flac_reader: could not initialize the FLAC packetizer.\n"
 msgstr "„flac_reader“: Не могу да отворим Флак-паковалац.\n"
 
-#: src/input/r_flac.cpp:126
+#: src/input/r_flac.cpp:127
 #, no-c-format
 msgid "+-> Parsing the FLAC file. This can take a LONG time.\n"
 msgstr "+-> Обрађујем Флак-датотеку, а то зна да потраје!\n"
 
-#: src/input/r_flac.cpp:134
+#: src/input/r_flac.cpp:135
 #, no-c-format
 msgid "No metadata block found. This file is broken.\n"
 msgstr "Није нађен блок описних података. Ова датотека је оштећена.\n"
 
-#: src/input/r_flac.cpp:153
+#: src/input/r_flac.cpp:154
 #, no-c-format, c++-format
 msgid "+-> Pre-parsing FLAC file: {0}%{1}"
 msgstr "+-> Припрема Флак-датотеке: {0}%{1}"
 
-#: src/input/r_flac.cpp:176
+#: src/input/r_flac.cpp:177
 #, no-c-format
 msgid "+-> Pre-parsing FLAC file: 100%\n"
 msgstr "+-> Припрема Флак-датотеке: 100%\n"
 
-#: src/input/r_flac.cpp:181
+#: src/input/r_flac.cpp:182
 #, no-c-format
 msgid "flac_reader: Could not read all header packets.\n"
 msgstr "„flac_reader“: Не могу да читам све пакете заглавља.\n"
 
-#: src/input/r_matroska.cpp:135
+#: src/input/r_matroska.cpp:139
 #, no-c-format
 msgid "subtitle"
 msgstr "поднапис"
 
-#: src/input/r_matroska.cpp:423
+#: src/input/r_matroska.cpp:430
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no WAVEFORMATEX struct present. Therefore we don't have a format ID to identify the audio codec used.\n"
 msgstr "„matroska_reader“: За запис {0}, ИБ-кодека је „{1}“, али не постоји „WAVEFORMATEX“-устројство. Зато нема ИБ-формата за одређивање употребљеног звучног-кодера.\n"
 
-#: src/input/r_matroska.cpp:445
+#: src/input/r_matroska.cpp:452
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} samples per second, but WAVEFORMATEX says that there are {2}.\n"
 msgstr "„matroska_reader“: (МС-сагласан режим, запис {0}) По Матрошки, постоји {1} узорака по секунди, а по „WAVEFORMATEX“, њих је {2}.\n"
 
-#: src/input/r_matroska.cpp:454
+#: src/input/r_matroska.cpp:461
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} channels, but the WAVEFORMATEX says that there are {2}.\n"
 msgstr "„matroska_reader“: (МС-сагласан режим, запис {0}) По Матрошки, постоји {1} канала, а по „WAVEFORMATEX“, њих је {2}.\n"
 
-#: src/input/r_matroska.cpp:463
+#: src/input/r_matroska.cpp:470
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} bits per sample, but the WAVEFORMATEX says that there are {2}.\n"
 msgstr "„matroska_reader“: (МС-сагласан режим, запис {0}) По Матрошки, постоји {1} бита по узорку, а по „WAVEFORMATEX“, њих је {2}.\n"
 
-#: src/input/r_matroska.cpp:478
-#: src/input/r_matroska.cpp:525
-#: src/input/r_matroska.cpp:548
-#: src/input/r_matroska.cpp:735
-#: src/input/r_matroska.cpp:745
-#: src/input/r_matroska.cpp:766
+#: src/input/r_matroska.cpp:485
+#: src/input/r_matroska.cpp:532
+#: src/input/r_matroska.cpp:555
+#: src/input/r_matroska.cpp:813
+#: src/input/r_matroska.cpp:823
+#: src/input/r_matroska.cpp:844
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but the private codec data does not contain valid headers.\n"
 msgstr "„matroska_reader“: За запис {0}, ИБ-кодека је „{1}“, али у овим приватним подацима нема ваљаног заглавља.\n"
 
-#: src/input/r_matroska.cpp:516
+#: src/input/r_matroska.cpp:523
 #, no-c-format, c++-format
 msgid "matroska_reader: mkvmerge was not compiled with FLAC support. Ignoring track {0}.\n"
 msgstr "„matroska_reader“: Код превођења програмског кода Мкв-спојнице није укључена подршка за Флак-кодек. Занемарићу запис {0}.\n"
 
-#: src/input/r_matroska.cpp:652
+#: src/input/r_matroska.cpp:659
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no BITMAPINFOHEADER struct present. Therefore we don't have a FourCC to identify the video codec used.\n"
 msgstr "„matroska_reader“: За запис {0}, ИБ-кодека је „{1}“, али не постоји „BITMAPINFOHEADER“-устројство. Зато нема Фоур-ЦЦ за одређивање употребљеног видео-кодера.\n"
 
-#: src/input/r_matroska.cpp:664
+#: src/input/r_matroska.cpp:671
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode, track {0}) Matroska says video width is {1}, but the BITMAPINFOHEADER says {2}.\n"
 msgstr "„matroska_reader“: (МС-сагласан режим, запис {0}) По Матрошки, ширина видеа је {1}, а по „BITMAPINFOHEADER“, она је {2}.\n"
 
-#: src/input/r_matroska.cpp:673
+#: src/input/r_matroska.cpp:680
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode, track {0}) Matroska says video height is {1}, but the BITMAPINFOHEADER says {2}.\n"
 msgstr "„matroska_reader“: (МС-сагласан режим, запис {0}) По Матрошки, висина видеа је {1}, а по „BITMAPINFOHEADER“, она је {2}.\n"
 
-#: src/input/r_matroska.cpp:692
+#: src/input/r_matroska.cpp:764
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no codec private headers.\n"
 msgstr "„matroska_reader“: За запис {0}, ИБ-кодека је „{1}“, али нема приватних заглавља кодека.\n"
 
-#: src/input/r_matroska.cpp:718
+#: src/input/r_matroska.cpp:796
 #, no-c-format, c++-format
 msgid "matroska_reader: The width for track {0} was not set.\n"
 msgstr "„matroska_reader“: За запис {0} није постављена ширина.\n"
 
-#: src/input/r_matroska.cpp:724
+#: src/input/r_matroska.cpp:802
 #, no-c-format, c++-format
 msgid "matroska_reader: The height for track {0} was not set.\n"
 msgstr "„matroska_reader“: За запис {0} није постављена висина.\n"
 
-#: src/input/r_matroska.cpp:784
+#: src/input/r_matroska.cpp:862
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no private data found.\n"
 msgstr "„matroska_reader“: За запис {0}, ИБ-кодека је „{1}“, али нема приватних података.\n"
 
-#: src/input/r_matroska.cpp:797
+#: src/input/r_matroska.cpp:875
 #, no-c-format, c++-format
 msgid "The VobSub subtitle track {0} does not contain its index in the CodecPrivate element."
 msgstr "VobSub titl staza {0} ne sadrži svoj index u CodecPrivate elementu."
 
-#: src/input/r_matroska.cpp:798
+#: src/input/r_matroska.cpp:876
 #, no-c-format
 msgid "A default index and with it default settings for the width, height and color palette will be used instead."
 msgstr ""
 
-#: src/input/r_matroska.cpp:831
+#: src/input/r_matroska.cpp:909
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID '{0}' for track {1} is unknown.\n"
 msgstr "„matroska_reader“: Није познат ИБ-кодека „{0}“ (запис {1}).\n"
 
-#: src/input/r_matroska.cpp:864
+#: src/input/r_matroska.cpp:942
 #, no-c-format, c++-format
 msgid "matroska_reader: unknown demultiplexer type for track {0}: '{1}'\n"
 msgstr "matroska_reader: nepoznat tip demultipleksera za stazu {0}: '{1}'\n"
 
-#: src/input/r_matroska.cpp:869
+#: src/input/r_matroska.cpp:947
 #, no-c-format, c++-format
 msgid "matroska_reader: Track {0} seems to be ok.\n"
 msgstr "„matroska_reader“: Изгледа да је запис {0} ваљан.\n"
 
-#: src/input/r_matroska.cpp:1345
+#: src/input/r_matroska.cpp:1423
 #, no-c-format
 msgid "matroska_reader: Pixel width is missing.\n"
 msgstr "„matroska_reader“: Недостаје ширина (у пикселима).\n"
 
-#: src/input/r_matroska.cpp:1347
+#: src/input/r_matroska.cpp:1425
 #, no-c-format
 msgid "matroska_reader: Pixel height is missing.\n"
 msgstr "„matroska_reader“: Недостаје висина (у пикселима).\n"
 
-#: src/input/r_matroska.cpp:1399
+#: src/input/r_matroska.cpp:1477
 #, no-c-format, c++-format
 msgid "Track {0} is missing its track UID element which is required to be present by the Matroska specification. If the file contains tags then those tags might be broken.\n"
 msgstr "Запис {0} нема свој елеменат ЈИБ-записа чије је присуство по матрошка-спецификацији обавезно. Ако ова датотека садржи ознаке онда оне могу да буду оштећене.\n"
 
-#: src/input/r_matroska.cpp:1677
+#: src/input/r_matroska.cpp:1755
 #, no-c-format
 msgid "matroska_reader: no EBML head found.\n"
 msgstr "„matroska_reader“: нема ЕБМЛ-заглавља.\n"
 
-#: src/input/r_matroska.cpp:1697
-#: src/input/r_matroska.cpp:1710
+#: src/input/r_matroska.cpp:1775
+#: src/input/r_matroska.cpp:1788
 #, no-c-format
 msgid "matroska_reader: No segment found.\n"
 msgstr "„matroska_reader“: Нема пронађеног одељка.\n"
 
-#: src/input/r_matroska.cpp:1795
+#: src/input/r_matroska.cpp:1873
 #, no-c-format, c++-format
 msgid "Using the generic output module for track type '{0}'.\n"
 msgstr "Употребљавам општи изл. модул за врсту записа „{0}“.\n"
 
-#: src/input/r_matroska.cpp:1869
+#: src/input/r_matroska.cpp:1947
 #, fuzzy, no-c-format, c++-format
 msgid "Could not keep a track's UID {0} because it is already allocated for another track. A new random UID will be allocated automatically.\n"
 msgstr "„matroska_reader“: Задршка ЈИБ-записа {0} није могућа јер је он намењен за употребу у новој датотеци.\n"
 
-#: src/input/r_matroska.cpp:1961
-#: src/input/r_matroska.cpp:1978
+#: src/input/r_matroska.cpp:2039
+#: src/input/r_matroska.cpp:2056
 #, no-c-format
 msgid "Malformed AAC codec initialization data found.\n"
 msgstr "Пронађени су неправилни подаци за отварање Аак-кодека.\n"
 
-#: src/input/r_matroska.cpp:1971
+#: src/input/r_matroska.cpp:2049
 #, no-c-format, c++-format
 msgid "Malformed codec id '{0}'.\n"
 msgstr "Неправилан ИБ-кодека „{0}“.\n"
 
-#: src/input/r_matroska.cpp:2089
+#: src/input/r_matroska.cpp:2167
 #, no-c-format, c++-format
 msgid "'{0}': You're copying an Opus track that was written in experimental mode. The resulting track will be written in final mode, but one detail cannot be recovered from a track written in experimental mode: the end trimming. This means that a decoder might output a few samples more than originally intended. You should re-multiplex from the original Opus file if possible.\n"
 msgstr "'{0}': Kopirate Opus stazu koja je zapisana u eksperimentalnom režimu. Dobijena staza će biti zapisana u finalnom režimu, ali jedan detalj ne može biti oporavljen iz staze muksovane u eksperimentalnom režimu: skraćivanje na kraju. Ovo znači da dekoder može izbaciti nekoliko uzoraka više nego što je originalno nameravano. Treba da ponovo multipleksujete iz originalnog Opus fajla ako je moguće.\n"
 
-#: src/input/r_matroska.cpp:2323
+#: src/input/r_matroska.cpp:2401
 #, no-c-format
 msgid "Unsupported track type for this track.\n"
 msgstr "Неподржана врста за овај запис.\n"
 
-#: src/input/r_matroska.cpp:2532
-#: src/input/r_matroska.cpp:2652
+#: src/input/r_matroska.cpp:2610
+#: src/input/r_matroska.cpp:2730
 #, no-c-format, c++-format
 msgid "A block was found at timestamp {0} for track number {1}. However, no headers were found for that track number. The block will be skipped.\n"
 msgstr "Пронађен је блок на временској ознаци {0} за запис {1}, међутим, нису нађена заглавља за запис са тим бројем. Изоставићу овај блок.\n"
 
-#: src/input/r_matroska.cpp:3002
+#: src/input/r_matroska.cpp:3084
 #, no-c-format, c++-format
 msgid "unknown, format tag 0x{0:04x}"
 msgstr "непознато, облик ознаке 0x{0:04x}"
@@ -5256,152 +5271,152 @@ msgstr "flac_header_extraction: Не могу да отворим Флак-де�
 msgid "Could not read the FLAC header packets.\n"
 msgstr "Не могу да читам пакете Флак-заглавља.\n"
 
-#: src/input/r_qtmp4.cpp:113
+#: src/input/r_qtmp4.cpp:114
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: '{0}' atom is too small. Expected size: >= {1}. Actual size: {2}.\n"
 msgstr "Читач за Квик-тајм/Мп4: Атом „{0}“ је премален. Очекивана величина: >= {1}. Тренутна величина: {2}.\n"
 
-#: src/input/r_qtmp4.cpp:140
+#: src/input/r_qtmp4.cpp:141
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Invalid chunk size {0} at {1}.\n"
 msgstr "Читач за Квик-тајм/Мп4: Није ваљана величина комада {0} u {1}.\n"
 
-#: src/input/r_qtmp4.cpp:316
+#: src/input/r_qtmp4.cpp:317
 #, no-c-format
 msgid "Quicktime/MP4 reader: Have not found any header atoms.\n"
 msgstr "Читач за Квик-тајм/Мп4: Никакви атоми заглавља нису нађени.\n"
 
-#: src/input/r_qtmp4.cpp:319
+#: src/input/r_qtmp4.cpp:320
 #, no-c-format
 msgid "Quicktime/MP4 reader: Have not found the 'mdat' atom. No movie data found.\n"
 msgstr "Читач за Квик-тајм/Мп4: Атом „mdat“ није пронађен, као ни видео-подаци.\n"
 
-#: src/input/r_qtmp4.cpp:458
+#: src/input/r_qtmp4.cpp:459
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers with an unknown or unsupported compression algorithm '{0}'. Aborting.\n"
 msgstr "Читач за Квик-тајм/Мп4: Ова датотека садржи заглавља сажимана непознатим или неподржаним алгоритмимом „{0}“. Прекидам.\n"
 
-#: src/input/r_qtmp4.cpp:482
+#: src/input/r_qtmp4.cpp:483
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but the zlib library could not be initialized. Error code from zlib: {0}. Aborting.\n"
 msgstr "Читач за Квик-тајм/Мп4: Ова датотека садржи сажимана заглавља, али не могу да покренем програмску Злиб-библиотеку, која шаље поруку: {0}. Прекидам.\n"
 
-#: src/input/r_qtmp4.cpp:487
+#: src/input/r_qtmp4.cpp:488
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but they could not be uncompressed. Error code from zlib: {0}. Aborting.\n"
 msgstr "Читач за Квик-тајм/Мп4: Ова датотека садржи сажимана заглавља, али не могу да их распакујем. Злиб шаље поруку о грешци: {0}. Прекидам.\n"
 
-#: src/input/r_qtmp4.cpp:491
+#: src/input/r_qtmp4.cpp:492
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but the expected uncompressed size ({0}) was not what is available after uncompressing ({1}).\n"
 msgstr "Читач за Квик-тајм/Мп4: Ова датотека садржи сажимана заглавља, али очекивана величина несажетих заглавља ({0}) не одговара оној доступној после њихових распакивања ({1}).\n"
 
-#: src/input/r_qtmp4.cpp:682
+#: src/input/r_qtmp4.cpp:683
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The 'media header' atom ('mdhd') uses the unsupported version {0}.\n"
 msgstr "Читач за Квик-тајм/Мп4: Атом „заглавље медија“ (енг. „mdhd“) употребљава неподржано издање {0}.\n"
 
-#: src/input/r_qtmp4.cpp:687
+#: src/input/r_qtmp4.cpp:688
 #, no-c-format
 msgid "Quicktime/MP4 reader: The 'time scale' parameter was 0. This is not supported.\n"
 msgstr "Читач за Квик-тајм/Мп4: Параметар „временски опсег“ (енг. „time scale“) је имао вредност 0, а то није подржано.\n"
 
-#: src/input/r_qtmp4.cpp:1252
+#: src/input/r_qtmp4.cpp:1273
 #, no-c-format, c++-format
 msgid "The MP4 file '{0}' contains chapters whose format was not recognized. This is often the case if the chapters are not encoded in UTF-8. Use the '--chapter-charset' option in order to specify the charset to use.\n"
 msgstr "Мп4-датотека „{0}“ садржи поглавља непознатог формата. Ово се најчешће догађа ако поглавља нису кодирана УТФ-8 кодном страном. Да подесите ваљану кодну страну употребите опцију „--chapter-charset“.\n"
 
-#: src/input/r_qtmp4.cpp:1382
+#: src/input/r_qtmp4.cpp:1403
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The 'size' field is too small in the stream description atom for track ID {0}.\n"
 msgstr "Читач за Квик-тајм/Мп4: Код записа ИБ {0}, поље „величина“ (енг. „size“) у атому описа тока је премалено.\n"
 
-#: src/input/r_qtmp4.cpp:1389
+#: src/input/r_qtmp4.cpp:1410
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the stream description atom for track ID {0}.\n"
 msgstr "Читач за Квик-тајм/Мп4: Не могу да прочитам атом описа тока за запис ИБ {0}.\n"
 
-#: src/input/r_qtmp4.cpp:1763
+#: src/input/r_qtmp4.cpp:1790
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read chunk number {0}/{1} with size {2} from position {3}. Aborting.\n"
 msgstr "Читач за Квик-тајм/Мп4: Не могу да прочитам број комада {0}/{1}, величине {2} и на положају {3}. Прекидам.\n"
 
-#: src/input/r_qtmp4.cpp:1820
+#: src/input/r_qtmp4.cpp:1864
 #, no-c-format
 msgid "No AC-3 header found in first frame; track will be skipped.\n"
 msgstr "Не нађох Ак3-заглавље у првом кадру; изоставићу овај запис.\n"
 
-#: src/input/r_qtmp4.cpp:2595
+#: src/input/r_qtmp4.cpp:2647
 #, no-c-format
 msgid "Quicktime/MP4 reader: Constant sample size & variable duration not yet supported. Contact the author if you have such a sample file.\n"
 msgstr "Читач за Квик-тајм/Мп4: Константна величина узорка и променљиво трајање још увек нису подржани. Обавестите аутора ако имате такву датотеку.\n"
 
-#: src/input/r_qtmp4.cpp:3000
+#: src/input/r_qtmp4.cpp:3058
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the sound description atom for track ID {0}.\n"
 msgstr "Читач за Квик-тајм/Мп4: Не могу да прочитам атом описа звука за запис ИБ {0}.\n"
 
-#: src/input/r_qtmp4.cpp:3010
-#: src/input/r_qtmp4.cpp:3094
+#: src/input/r_qtmp4.cpp:3068
+#: src/input/r_qtmp4.cpp:3152
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Track ID {0} has more than one FourCC. Only using the first one ({1}) and not this one ({2}).\n"
 msgstr "Читач за Квик-тајм/Мп4: Запис, ИБ {0}, садржи више но један Фоур-ЦЦ. Ја ћу употребити само онај први ({1}), а изоставићу овај ({2}).\n"
 
-#: src/input/r_qtmp4.cpp:3036
-#: src/input/r_qtmp4.cpp:3050
+#: src/input/r_qtmp4.cpp:3094
+#: src/input/r_qtmp4.cpp:3108
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the extended sound description atom for track ID {0}.\n"
 msgstr "Читач за Квик-тајм/Мп4: Не могу да прочитам атом ширег описа звука за запис ИБ {0}.\n"
 
-#: src/input/r_qtmp4.cpp:3085
+#: src/input/r_qtmp4.cpp:3143
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the video description atom for track ID {0}.\n"
 msgstr "Читач за Квик-тајм/Мп4: Не могу да прочитам атом описа видеа за запис ИБ {0}.\n"
 
-#: src/input/r_qtmp4.cpp:3175
+#: src/input/r_qtmp4.cpp:3233
 #, no-c-format, c++-format
 msgid "Track {0}: The AAC information could not be parsed.\n"
 msgstr "Запис {0}: Не могу да рашчланим Аак-податак.\n"
 
-#: src/input/r_qtmp4.cpp:3688
-#: src/input/r_qtmp4.cpp:3707
-#: src/input/r_qtmp4.cpp:3755
-#: src/input/r_qtmp4.cpp:3848
+#: src/input/r_qtmp4.cpp:3748
+#: src/input/r_qtmp4.cpp:3767
+#: src/input/r_qtmp4.cpp:3815
+#: src/input/r_qtmp4.cpp:3952
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Track {0} is missing some data. Broken header atoms?\n"
 msgstr "Читач за Квик-тајм/Мп4: Запис {0} не садржи неке податке. Да ли су можда оштећени атоми заглавља?\n"
 
-#: src/input/r_qtmp4.cpp:3724
+#: src/input/r_qtmp4.cpp:3784
 #, no-c-format
 msgid "No DTS header found in first frames; track will be skipped.\n"
 msgstr "Не нађох ДТС-заглавље у првом кадру; изоставићу овај запис.\n"
 
-#: src/input/r_qtmp4.cpp:3737
+#: src/input/r_qtmp4.cpp:3797
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The audio track {0} is using an unsupported 'object type id' of {1} in the 'esds' atom. Skipping this track.\n"
 msgstr "Читач за Квик-тајм/Мп4: Звучни запис {0} употребљава неподржан „ИБ врсте објекта“ {1} у „есдс-атому“. Изостављам овај запис.\n"
 
-#: src/input/r_qtmp4.cpp:3742
+#: src/input/r_qtmp4.cpp:3802
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The AAC track {0} is missing the esds atom/the decoder config. Skipping this track.\n"
 msgstr "Читач за Квик-тајм/Мп4: Аак запис {0} нема своју „esds atom“/поставку декодера. Изостављам овај запис.\n"
 
-#: src/input/r_qtmp4.cpp:3804
+#: src/input/r_qtmp4.cpp:3906
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEG4 part 10/AVC track {0} is missing its decoder config. Skipping this track.\n"
 msgstr "Читач за Квик-тајм/Мп4: „Мпег4 парт 10/Авк“ запис {0} нема своју поставку декодера. Изостављам овај запис.\n"
 
-#: src/input/r_qtmp4.cpp:3811
+#: src/input/r_qtmp4.cpp:3913
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEGH part 2/HEVC track {0} is missing its decoder config. Skipping this track.\n"
 msgstr "Читач за Квик-тајм/Мп4: „Мпег4 парт 2/Хевк“ запис {0} нема своју поставку декодера. Изостављам овај запис.\n"
 
-#: src/input/r_qtmp4.cpp:3821
+#: src/input/r_qtmp4.cpp:3925
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The video track {0} is missing the ESDS atom. Skipping this track.\n"
 msgstr "Читач за Квик-тајм/Мп4: Видео-запис {0} нема свој „ЕСДС-атом“ (енг. „ESDS atom“). Изостављам овај запис.\n"
 
-#: src/input/r_qtmp4.cpp:3827
+#: src/input/r_qtmp4.cpp:3931
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEG4 track {0} is missing the esds atom/the decoder config. Skipping this track.\n"
 msgstr "Читач за Квик-тајм/Мп4: Мпег4 запис {0} нема своју „esds atom“/ поставку декодера. Изостављам овај запис.\n"
@@ -5589,22 +5604,22 @@ msgstr "Линија {0}: Наиђох на негативну временск�
 msgid "Warning in line {0}: The start timestamp is smaller than that of the previous entry. All entries from this file will be sorted by their start time.\n"
 msgstr "Упозорење — линија {0}: Почетна временска ознака је мања од оне у претходном запису. Пресложићу све уносе ове датотеке по њиховом почетном времену.\n"
 
-#: src/input/subtitles.cpp:421
+#: src/input/subtitles.cpp:416
 #, no-c-format
 msgid "ssa_reader: Invalid format. Could not find the \"Format\" line in the \"[Events]\" section."
 msgstr "„ssa_reader“: Формат није ваљан. Не могу да нађем линију „Format“ у одељку „[Events]“."
 
-#: src/input/subtitles.cpp:441
+#: src/input/subtitles.cpp:436
 #, no-c-format, c++-format
 msgid "SSA/ASS: The following line will be skipped as one of the timestamps is less than 0, or the end timestamp is less than the start timestamp: {0}\n"
 msgstr ""
 
-#: src/input/subtitles.cpp:578
+#: src/input/subtitles.cpp:577
 #, no-c-format, c++-format
 msgid "Imported font from {0}"
 msgstr "Словолик је увежен из {0}"
 
-#: src/input/subtitles.cpp:578
+#: src/input/subtitles.cpp:577
 #, no-c-format, c++-format
 msgid "Imported picture from {0}"
 msgstr "Слика је увежена из {0}"
@@ -7463,7 +7478,7 @@ msgid "The attachment ({0}) is too big ({1})."
 msgstr "Prilog ({0}) je prevelik ({1})."
 
 #: src/merge/mkvmerge.cpp:1758
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:870
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:872
 #: src/mkvtoolnix-gui/merge/attachments.cpp:242
 #, no-c-format
 msgid "Only files smaller than 2 GiB are supported."
@@ -8458,13 +8473,13 @@ msgid "<Unsaved file>"
 msgstr "<Nesačuvan fajl>"
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:226
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:408
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:410
 #, no-c-format
 msgid "&Expand all"
 msgstr "&Рашири све"
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:227
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:409
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:411
 #, no-c-format
 msgid "&Collapse all"
 msgstr "&Скупи све уносе"
@@ -8545,8 +8560,8 @@ msgstr "Izaberi postojeći Matroska ili WebM fajl a program će dodati njegov se
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:539
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:588
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:624
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:821
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:387
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:823
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:397
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:127
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:153
 #, no-c-format
@@ -8557,18 +8572,18 @@ msgstr "Неуспела обрада датотеке"
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:319
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:390
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:416
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:819
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:385
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:821
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:395
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:151
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:879
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:881
 #: src/mkvtoolnix-gui/info/tab.cpp:145
 #, no-c-format
 msgid "The file you tried to open (%1) could not be read successfully."
 msgstr "Неуспешно читање датотеке коју сте покушали да отворите (%1)."
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:391
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:820
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:386
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:822
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:396
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:126
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:148
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:84
@@ -8600,39 +8615,39 @@ msgstr "Рашчлањивач је известио о грешци: %1"
 msgid "The file has been saved successfully."
 msgstr "Датотека је успешно сачувана."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
 #, no-c-format
 msgid "Save chapters as XML"
 msgstr "Сачувај поглавља као И&ксМЛ"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:216
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:219
 #: src/mkvtoolnix-gui/merge/output.cpp:556
 #, no-c-format
 msgid "XML chapter files"
 msgstr "ИксМЛ датотеке поглавља"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:808
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:221
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:377
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:810
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:224
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:387
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:191
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:219
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:807
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:809
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1483
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:380
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:452
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:475
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:394
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:474
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:497
 #: src/mkvtoolnix-gui/merge/attachments.cpp:329
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:65
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tab.cpp:291
-#: src/mkvtoolnix-gui/merge/tab.cpp:354
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tab.cpp:295
+#: src/mkvtoolnix-gui/merge/tab.cpp:358
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #: src/mkvtoolnix-gui/util/file_type_filter.cpp:50
 #: src/mkvtoolnix-gui/util/text_display_dialog.cpp:105
 #: src/mkvtoolnix-gui/util/widget.cpp:187
@@ -8641,139 +8656,139 @@ msgstr "ИксМЛ датотеке поглавља"
 msgid "All files"
 msgstr "Све датотеке"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:777
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:781
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:779
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:783
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:213
 #, no-c-format
 msgid "Saving failed"
 msgstr "Није успело чување"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:777
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:779
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:213
 #, no-c-format
 msgid "Creating the file failed. Check to make sure you have permission to write to that directory and that the drive is not full."
 msgstr "Нисам успео да створим датотеку. Проверите да ли имате дозволе за писање у датом директоријуму и да ли имате довољно слободног простора у складишту."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:781
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:783
 #, no-c-format
 msgid "Converting the chapters to XML failed: %1"
 msgstr "Није успело прекодирање поглавља у ИксМЛ: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:804
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:806
 #, no-c-format
 msgid "Save chapters to Matroska or WebM file"
 msgstr "Sačuvaj poglavlja u Matroska ili WebM fajl"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:805
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:211
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:807
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:214
 #: src/mkvtoolnix-gui/merge/output.cpp:555
 #, no-c-format
 msgid "Supported file types"
 msgstr "Подржане врсте датотека"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:806
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:212
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:376
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:808
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:215
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:386
 #: src/mkvtoolnix-gui/merge/output.cpp:444
 #, no-c-format
 msgid "Matroska files"
 msgstr "Матрошка-датотеке"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:807
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:809
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:216
 #: src/mkvtoolnix-gui/merge/output.cpp:444
 #, no-c-format
 msgid "WebM files"
 msgstr "ВебМ-датотеке"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:846
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:848
 #, no-c-format
 msgid "Saving the chapters failed."
 msgstr "Није успело чување поглавља."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:887
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:889
 #, no-c-format
 msgid "Validation failed"
 msgstr "Неуспешна провера"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:931
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:933
 #, no-c-format
 msgid "The chapter UID must be a number if given."
 msgstr "Уколико га наводите, ЈИБ-поглавља мора бити број."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:951
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:953
 #, no-c-format
 msgid "The start time could not be parsed: %1"
 msgstr "Не могу да рашчланим време почетка: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:957
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:959
 #, no-c-format
 msgid "The end time could not be parsed: %1"
 msgstr "Не могу да рашчланим време свршетка: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:960
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:962
 #, no-c-format
 msgid "The end time must be greater than the start time."
 msgstr "Završno vreme mora biti veće od početnog vremena."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:973
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:975
 #, no-c-format
 msgid "The segment UID could not be parsed: %1"
 msgstr "Не може да се рашчлани ЈИБ одељка: %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:983
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:985
 #, no-c-format
 msgid "The segment edition UID must be a positive number if given."
 msgstr "Ако се даје ЈИБ-одељка издања, он мора да буде позитиван број."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:1008
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:1010
 #, no-c-format
 msgid "The edition UID must be a number if given."
 msgstr "Ако се задаје, ЈИБ-издања мора бити број."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:206
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:209
 #: src/mkvtoolnix-gui/merge/output.cpp:551
 #, no-c-format
 msgid "DVDs"
 msgstr ""
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:210
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
 #, fuzzy, no-c-format
 msgid "Append files in chapter editor"
 msgstr "Отвори датотеке уредником поглавља"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:210
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
 #, no-c-format
 msgid "Open files in chapter editor"
 msgstr "Отвори датотеке уредником поглавља"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:214
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:217
 #, no-c-format
 msgid "Blu-ray playlist files"
 msgstr "Датотеке плеј-листе (блуреј)"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:217
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:220
 #: src/mkvtoolnix-gui/merge/output.cpp:557
 #, no-c-format
 msgid "Simple OGM-style chapter files"
 msgstr "Просте, Огм-сличне датотеке поглавља"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:218
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:221
 #, no-c-format
 msgid "Cue sheet files"
 msgstr "Cue sheet fajlovi"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:219
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:222
 #, fuzzy, no-c-format
 msgid "ffmpeg metadata files"
 msgstr "Придружи медија-датотеке"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:220
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:223
 #, no-c-format
 msgid "PotPlayer bookmark files"
 msgstr ""
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:225
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:228
 #, no-c-format
 msgid "Opening %1 file in the chapter editor…"
 msgid_plural "Opening %1 files in the chapter editor…"
@@ -8781,182 +8796,182 @@ msgstr[0] "Уредником поглавља отвори %1 датотеку.
 msgstr[1] "Уредником поглавља отвори %1 датотеке..."
 msgstr[2] "Уредником поглавља отвори %1 датотека..."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:269
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:279
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:989
 #, no-c-format
 msgid "Reload modified file"
 msgstr "Наново учитај измењену датотеку"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:270
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:986
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:280
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
 #, no-c-format
 msgid "The file \"%1\" has been modified. Do you really want to reload it? All changes will be lost."
 msgstr "Измењена је датотека »%1«. Уколико је учитате наново, изгубићете све учињене измене! Да ли то желите?"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:271
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:281
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:990
 #, no-c-format
 msgid "&Reload file"
 msgstr "&Учитај датотеку наново"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:272
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:295
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:994
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:282
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:305
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:996
 #: src/mkvtoolnix-gui/jobs/tool.cpp:558
 #: src/mkvtoolnix-gui/jobs/tool.cpp:623
 #: src/mkvtoolnix-gui/jobs/tool.cpp:661
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:495
-#: src/mkvtoolnix-gui/merge/tab.cpp:516
-#: src/mkvtoolnix-gui/merge/tool.cpp:486
-#: src/mkvtoolnix-gui/merge/tool.cpp:1118
-#: src/mkvtoolnix-gui/merge/tool.cpp:1252
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:508
+#: src/mkvtoolnix-gui/merge/tab.cpp:520
+#: src/mkvtoolnix-gui/merge/tool.cpp:488
+#: src/mkvtoolnix-gui/merge/tool.cpp:1128
+#: src/mkvtoolnix-gui/merge/tool.cpp:1262
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:33
 #: src/mkvtoolnix-gui/watch_jobs/tab.cpp:198
 #, no-c-format
 msgid "Cancel"
 msgstr "Поништи"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:292
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:302
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:989
 #, no-c-format
 msgid "Close modified file"
 msgstr "Сачувај измењену датотеку"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:293
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:985
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:303
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
 #, no-c-format
 msgid "The file \"%1\" has been modified. Do you really want to close? All changes will be lost."
 msgstr "Измењена је датотека »%1«. Уколико је сада затворите, изгубићете све учињене измене! Да ли то желите?"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:294
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:304
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:990
 #, no-c-format
 msgid "&Close file"
 msgstr "&Затвори датотеку"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:346
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:356
 #, no-c-format
 msgid "This template will be used for new chapter entries."
 msgstr "Ова мустра ће да се употребљава у новоствараним уносима поглавља."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:347
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:357
 #, no-c-format
 msgid "The string '<NUM>' will be replaced by the chapter number."
 msgstr "Ниска „<NUM>“ биће замењена одговарајућим бројем поглавља."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:348
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:358
 #, no-c-format
 msgid "The string '<START>' will be replaced by the chapter's start timestamp."
 msgstr "String '<START>' će biti zamenjen sa početnom vremenskom oznakom poglavlja."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:349
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:359
 #, no-c-format
 msgid "The strings '<FILE_NAME>' and '<FILE_NAME_WITH_EXT>', which only work when generating chapters for appended files, will be replaced by the appended file's name (the former leaves the extension out while the latter includes it)."
 msgstr "Stringovi '<FILE_NAME>' i '<FILE_NAME_WITH_EXT>', koji rade samo kada se prave poglavlja za pripojene fajlove, biće zamenjeni sa imenom pripojenog fajla (prvi izostavlja ekstenziju dok je drugi uključuje)."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:351
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:361
 #, fuzzy, no-c-format
 msgid "The string '<TITLE>', which only work when generating chapters for appended files, will be replaced by the appended file's title if one is set."
 msgstr "Stringovi '<FILE_NAME>' i '<FILE_NAME_WITH_EXT>', koji rade samo kada se prave poglavlja za pripojene fajlove, biće zamenjeni sa imenom pripojenog fajla (prvi izostavlja ekstenziju dok je drugi uključuje)."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:353
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:363
 #, no-c-format
 msgid "You can specify a minimum number of places for the chapter number with '<NUM:places>', e.g. '<NUM:3>'."
 msgstr "Најмањи број цифара за број поглавља можете да одредите помоћу „<NUM:број_цифара>“, као нпр. „<NUM:3>“."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:354
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:364
 #, no-c-format
 msgid "The resulting number will be padded with leading zeroes if the number of places is less than specified."
 msgstr "Исходишни број ће имати као предложак нуле ако је број цифара мањи него што је одређено."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:356
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:366
 #, no-c-format
 msgid "You can control the format used by the start timestamp with <START:format>."
 msgstr "Možete kontrolisati format korišćen od strane početne vremenske oznake sa <START:format>."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:357
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:367
 #, no-c-format
 msgid "The format defaults to %H:%M:%S if none is given."
 msgstr "Ako ništa nije naznačeno, podrazumevani format je %H:%M:%S."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:358
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:368
 #, no-c-format
 msgid "Valid format codes are:"
 msgstr "Važeći kodovi formata su:"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:360
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:370
 #, no-c-format
 msgid "%h – hours"
 msgstr "%h – sati"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:361
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:371
 #, no-c-format
 msgid "%H – hours zero-padded to two places"
 msgstr "%H – sati, nulom popunjene dve cifre"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:362
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:372
 #, no-c-format
 msgid "%m – minutes"
 msgstr "%m – minuti"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:363
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:373
 #, no-c-format
 msgid "%M – minutes zero-padded to two places"
 msgstr "%M – minuti, nulom popunjene dve cifre"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:364
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:374
 #, no-c-format
 msgid "%s – seconds"
 msgstr "%s – sekunde"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:365
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:375
 #, no-c-format
 msgid "%S – seconds zero-padded to two places"
 msgstr "%S – sekunde, nulom popunjene dve cifre"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:366
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:376
 #, no-c-format
 msgid "%n – nanoseconds with nine places"
 msgstr "%n – nanosekunde sa devet cifara"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:367
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:377
 #, no-c-format, c++-format
 msgid "%<1-9>n – nanoseconds with up to nine places (e.g. three places with %{}3n)"
 msgstr "%<1-9>n – nanosekunde sa do devet cifara (npr. tri cifre sa %{}3n)"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:370
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:380
 #, fuzzy, no-c-format
 msgid "If nothing is entered, chapters will be generated but no name will be set."
 msgstr "Ако ништа није унето употребљаваће се „%p - %t“."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:375
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:393
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:385
 #: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:413
 #, no-c-format
 msgid "Removing chapters from existing Matroska file"
 msgstr "Uklanjenje poglavlja iz postojećeg Matroska fajla"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:393
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
 #, no-c-format
 msgid "The file you tried to open (%1) does not contain any chapters."
 msgstr "Нема поглавља у датотеци коју сте покушали да отворите (%1)."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:400
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:410
 #, no-c-format
 msgid "Removing the chapters failed."
 msgstr "Uklanjanje poglavlja nije uspelo."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:413
 #, no-c-format
 msgid "All chapters have been removed from the file '%1'."
 msgstr "Uklonjena su sva poglavlja iz fajla '%1'."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:422
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:432
 #, no-c-format
 msgid "&Next chapter editor tab"
 msgstr "&Sledeća kartica"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:423
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:433
 #, no-c-format
 msgid "&Previous chapter editor tab"
 msgstr "&Prethodna kartica"
@@ -9090,7 +9105,7 @@ msgid "&Number of entries to renumber:"
 msgstr "&Broj stavki za promenu numeracije:"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/renumber_sub_chapters_parameters_dialog.h:181
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2433
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2432
 #, no-c-format
 msgid "Na&me template:"
 msgstr "Мус&тра за назив:"
@@ -9114,7 +9129,7 @@ msgstr "Pr&eskoči poglavlja obeležena sa \"skriveno\""
 #: src/mkvtoolnix-gui/forms/header_editor/tab.h:144
 #: src/mkvtoolnix-gui/forms/info/tab.h:152
 #: src/mkvtoolnix-gui/forms/main_window/select_character_set_dialog.h:149
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:405
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:407
 #, no-c-format
 msgid "File name:"
 msgstr "Назив датотеке:"
@@ -9122,7 +9137,7 @@ msgstr "Назив датотеке:"
 #: src/mkvtoolnix-gui/forms/chapter_editor/tab.h:515
 #: src/mkvtoolnix-gui/forms/header_editor/tab.h:145
 #: src/mkvtoolnix-gui/forms/info/tab.h:154
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:406
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:408
 #, no-c-format
 msgid "Directory:"
 msgstr "Директоријум:"
@@ -9183,7 +9198,7 @@ msgid "Names"
 msgstr "Називи"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tab.h:533
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:392
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:417
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2318
 #, no-c-format
 msgid "&Name:"
@@ -9207,15 +9222,15 @@ msgid "Open a file via the \"chapter editor\" menu, the buttons below or drag & 
 msgstr "Отворите датотеку преко изборника »Уредник поглавља«, дугмади испод или превлачењем овде."
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tool.h:193
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:636
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:681
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:652
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:699
 #: src/mkvtoolnix-gui/forms/merge/tool.h:439
 #, no-c-format
 msgid "&New"
 msgstr "&Ново"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tool.h:194
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:685
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:703
 #, no-c-format
 msgid "&Open supported chapter file format"
 msgstr "&Otvori podržan format fajla poglavlja"
@@ -9286,7 +9301,7 @@ msgid "You can add attachments by clicking on the button below, by right-clickin
 msgstr "Možete dodati priloge klikom na dugme ispod, desnim klikom na listu sa stavkama i biranjem opcije \"Dodaj priloge\" iz kontekstnog menija ili prevlačenjem fajlova ovde ili na listu."
 
 #: src/mkvtoolnix-gui/forms/header_editor/attachments_page.h:111
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:410
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:412
 #: src/mkvtoolnix-gui/merge/attachments.cpp:476
 #, no-c-format
 msgid "&Add attachments"
@@ -9299,8 +9314,8 @@ msgstr "Otvori Matroska ili WebM fajl preko menija »urednik zaglavlja«, dugmet
 
 #: src/mkvtoolnix-gui/forms/header_editor/tool.h:180
 #: src/mkvtoolnix-gui/forms/info/tool.h:180
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:667
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:787
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:684
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:806
 #, no-c-format
 msgid "&Open Matroska or WebM file"
 msgstr "&Отвори Matroska или WebM фајл"
@@ -9338,7 +9353,7 @@ msgid "UID:"
 msgstr "UID:"
 
 #: src/mkvtoolnix-gui/forms/header_editor/track_type_page.h:308
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2434
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2433
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2309
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:83
 #, no-c-format
@@ -9534,8 +9549,8 @@ msgid "Open a Matroska or WebM file via the \"info tool\" menu, the button below
 msgstr "Otvori Matroska ili WebM fajl preko menija \"info\", dugmeta ispod ili ga prevuci ovde."
 
 #: src/mkvtoolnix-gui/forms/jobs/tool.h:122
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:291
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:304
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #, no-c-format
 msgid "Job queue"
 msgstr "Заказане радње"
@@ -9570,119 +9585,124 @@ msgstr "&Преузимања"
 msgid "&Cancel"
 msgstr "&Поништи"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:638
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:683
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:654
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:701
 #, no-c-format
 msgid "Ctrl+N"
 msgstr "Ctrl+N"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:640
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:776
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:656
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:795
 #, no-c-format
 msgid "&Save settings"
 msgstr "&Сачувај поставке"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:642
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:677
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:696
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:715
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:798
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:658
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:694
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:714
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:734
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:817
 #, no-c-format
 msgid "Ctrl+S"
 msgstr "Ctrl+S"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:644
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:660
+#, fuzzy, no-c-format
+msgid "Sav&e && close settings"
+msgstr "&Zatvori postavke"
+
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:661
 #: src/mkvtoolnix-gui/forms/merge/tool.h:440
 #, no-c-format
 msgid "&Open settings"
 msgstr "&Отвори поставке"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:646
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:669
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:687
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:789
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:663
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:686
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:705
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:808
 #, no-c-format
 msgid "Ctrl+O"
 msgstr "Ctrl+O"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:648
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:665
 #, no-c-format
 msgid "Sa&ve settings as"
 msgstr "Са&чувај поставке као"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:649
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:666
 #, no-c-format
 msgid "E&xit"
 msgstr "&Изађи"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:651
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:668
 #, no-c-format
 msgid "Ctrl+Q"
 msgstr "Ctrl+Q"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:653
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:777
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:670
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:796
 #, no-c-format
 msgid "Start &multiplexing"
 msgstr "Почни &мултиплексирање"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:655
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:742
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:672
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:761
 #, no-c-format
 msgid "Ctrl+R"
 msgstr "Ctrl+R"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:657
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:674
 #, no-c-format
 msgid "C&reate option file"
 msgstr "С&твори датотеку поставки"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:658
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:675
 #, no-c-format
 msgid "S&how command line"
 msgstr "При&кажи линију наредбе"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:659
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:676
 #, no-c-format
 msgid "&Copy command line to clipboard"
 msgstr "&Умножи линију наредбе у оставу"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:660
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:778
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:677
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:797
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2329
 #, no-c-format
 msgid "Add to job &queue"
 msgstr "Додај у &заказане радње"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:661
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:678
 #, no-c-format
 msgid "&Preferences"
 msgstr "&Поставке"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:663
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:680
 #, no-c-format
 msgid "Ctrl+P"
 msgstr "Ctrl+P"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:665
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:682
 #, no-c-format
 msgid "Check for &updates"
 msgstr "Провери доступност &надоградњи"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:666
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:683
 #, no-c-format
 msgid "&Code of Conduct"
 msgstr "Pr&avila ponašanja"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:671
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:690
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:709
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:717
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:771
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:773
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:775
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:779
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:791
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:688
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:708
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:728
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:736
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:790
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:792
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:794
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:798
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:810
 #: src/mkvtoolnix-gui/forms/merge/command_line_dialog.h:133
 #: src/mkvtoolnix-gui/forms/util/text_display_dialog.h:91
 #: src/mkvtoolnix-gui/main_window/available_update_info_dialog.cpp:103
@@ -9690,506 +9710,513 @@ msgstr "Pr&avila ponašanja"
 msgid "&Close"
 msgstr "&Затвори"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:673
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:692
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:711
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:719
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:793
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:690
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:710
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:730
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:738
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:812
 #, no-c-format
 msgid "Ctrl+W"
 msgstr "Ctrl+W"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:675
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:694
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:713
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:772
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:774
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:780
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:796
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:692
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:712
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:732
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:791
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:793
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:799
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:815
 #: src/mkvtoolnix-gui/forms/util/text_display_dialog.h:89
 #, no-c-format
 msgid "&Save"
 msgstr "&Сачувај"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:679
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:700
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:696
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:716
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:819
+#, no-c-format
+msgid "Sav&e && close"
+msgstr ""
+
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:697
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:719
 #, no-c-format
 msgid "&Reload"
 msgstr "&Учитај наново"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:680
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:698
 #, no-c-format
 msgid "&Validate values"
 msgstr "&Потврди вредности"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:689
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:707
 #, no-c-format
 msgid "A&ppend chapters from supported file format"
 msgstr "Pripoji poglavlja iz podržanog fajl formata"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:698
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:717
 #, no-c-format
 msgid "Save as &XML file"
 msgstr "Сачувај у И&ксМЛ датотеци"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:699
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:718
 #, no-c-format
 msgid "Save to &Matroska or WebM file"
 msgstr "Sačuvaj u &Matroska ili WebM fajl"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:701
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:459
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:720
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:472
 #, no-c-format
 msgid "&Multiplexer"
 msgstr "&Мултиплексер"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:702
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:721
 #, no-c-format
 msgid "&Extraction tool"
 msgstr "Мкв-&издвојница"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:703
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:814
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:460
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:722
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:834
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:473
 #, no-c-format
 msgid "&Info tool"
 msgstr "Алатка &обавештења"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:704
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:723
 #, no-c-format
 msgid "&Header editor"
 msgstr "Уредник &заглавља"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:705
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:724
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:475
 #, no-c-format
 msgid "&Chapter editor"
 msgstr "Уредник &поглавља"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:706
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:725
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:476
 #, no-c-format
 msgid "&Job queue"
 msgstr "Заказане &радње"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:707
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:726
 #, no-c-format
 msgid "Job &output"
 msgstr "Исх&од радње"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:708
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:727
 #, no-c-format
 msgid "&Tag editor"
 msgstr "Уредник &ознака"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:721
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:740
 #, no-c-format
 msgid "MKVToolNix &web site"
 msgstr "Интернет-&адреса Мкв-алатнице"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:722
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:741
 #, no-c-format
 msgid "Community && &help forum"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:723
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:742
 #, no-c-format
 msgid "&FAQ"
 msgstr "&ЧПП"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:724
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:743
 #, no-c-format
 msgid "Known &problems in recent releases"
 msgstr "Познати &проблеми у скорашњим издањима"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:725
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:744
 #, no-c-format
 msgid "Report a &bug"
 msgstr "Известите о &грешки"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:726
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:745
 #, no-c-format
 msgid "S&ystem information"
 msgstr "&Informacija o sistemu"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:727
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:746
 #, no-c-format
 msgid "mkv&merge documentation"
 msgstr "Упутства за рад са Мкв-спојницом"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:728
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:747
 #, no-c-format
 msgid "Remove &successfully completed jobs"
 msgstr "Уклони успешно &свршене радње"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:730
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:749
 #, no-c-format
 msgid "Ctrl+L"
 msgstr "Ctrl+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:732
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:751
 #, no-c-format
 msgid "Remove a&ll jobs"
 msgstr "Уклони с&ве радње"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:733
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:752
 #: src/mkvtoolnix-gui/main_window/status_bar_progress_widget.cpp:168
 #, no-c-format
 msgid "Acknowledge all &warnings"
 msgstr "Примљена сва упозоре&ња"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:734
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:753
 #: src/mkvtoolnix-gui/main_window/status_bar_progress_widget.cpp:169
 #, no-c-format
 msgid "Acknowledge all &errors"
 msgstr "Примљ&ене све погрешке"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:735
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:754
 #, no-c-format
 msgid "Acknowledge &all warnings and errors"
 msgstr "Примљена св&а упозорења и грешке"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:736
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:755
 #, no-c-format
 msgid "Remove &completed jobs"
 msgstr "Уклони свр&шене радње"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:738
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:757
 #, no-c-format
 msgid "Ctrl+Shift+L"
 msgstr "Ctrl+Shift+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:740
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:759
 #, no-c-format
 msgid "Sta&rt all pending jobs"
 msgstr "Z&apočni sve zadatke na čekanju"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:744
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:763
 #, no-c-format
 msgid "Stop &after all running jobs have finished"
 msgstr "Zaustavi &kad se završe svi pokrenuti zadaci"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:745
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:764
 #, no-c-format
 msgid "Abort all running jobs and stop &immediately"
 msgstr "Prekini sve pokrenute zadatke i zaustavi &odmah"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:746
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:765
 #: src/mkvtoolnix-gui/jobs/tool.cpp:709
 #, no-c-format
 msgid "&Find"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:748
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:760
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:767
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:779
 #, no-c-format
 msgid "Ctrl+F"
 msgstr "Ctrl+F"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:750
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:769
 #, no-c-format
 msgid "Find &next"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:752
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:771
 #, no-c-format
 msgid "F3"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:754
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:773
 #, no-c-format
 msgid "Find &previous"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:756
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:775
 #, fuzzy, no-c-format
 msgid "Shift+F3"
 msgstr "Ctrl+Shift+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:758
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:777
 #, no-c-format
 msgid "Copy &first source file's name to file title"
 msgstr "Kopiraj ime prvog izvornog fajla u &naslov fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:762
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:781
 #, no-c-format
 msgid "Copy &destination file's name to file title"
 msgstr "Kopiraj ime &odredišnog fajla u naslov fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:764
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:783
 #, no-c-format
 msgid "Ctrl+D"
 msgstr "Ctrl+D"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:766
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:785
 #, no-c-format
 msgid "Copy file &title to destination file name"
 msgstr "Kopiraj naslov fajla u ime odredišnog fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:768
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:787
 #, no-c-format
 msgid "Ctrl+T"
 msgstr "Ctrl+T"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:770
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:789
 #, no-c-format
 msgid "Remo&ve chapters from existing Matroska file"
 msgstr "&Ukloni poglavlja iz postojećeg Matroska fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:782
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:801
 #, no-c-format
 msgid "Ctrl+F6"
 msgstr "Ctrl+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:785
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:804
 #, no-c-format
 msgid "Ctrl+Shift+F6"
 msgstr "Ctrl+Shift+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:795
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:814
 #, no-c-format
 msgid "Close &all tabs"
 msgstr "Zatvori &sve kartice"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:800
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:820
 #, no-c-format
 msgid "Add files from clip&board"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:801
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:821
 #, fuzzy, no-c-format
 msgid "Save all settings to single file"
 msgstr "Сачувај датотеку подешавања као"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:803
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:823
 #, fuzzy, no-c-format
 msgid "Ctrl+Shift+S"
 msgstr "Ctrl+Shift+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:805
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:825
 #, fuzzy, no-c-format
 msgid "Save all settings to single file as"
 msgstr "Сачувај датотеку подешавања као"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:806
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:808
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:810
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:811
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:826
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:828
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:830
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:831
 #, no-c-format
 msgid "Actions for &all tabs"
 msgstr "&Radnje za sve kartice"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:807
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:827
 #, fuzzy, no-c-format
 msgid "Modif&y selected tracks"
 msgstr "Записи одељака"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:809
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:416
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:829
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:418
 #, no-c-format
 msgid "Modif&y selected track"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:812
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:832
 #, no-c-format
 msgid "S&top job queue"
 msgstr "Заус&тави заказане радње"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:813
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:833
 #, no-c-format
 msgid "&Window"
 msgstr "&Прозор"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2286
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2285
 #, no-c-format
 msgid "MKVToolNix GUI preferences"
 msgstr "Графичке поставке Мкв-алатнице"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2287
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2317
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2325
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2409
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2286
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2316
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2324
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2408
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2195
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2204
 #, no-c-format
 msgid "General options"
 msgstr "Опште поставке"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2288
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2287
 #, fuzzy, no-c-format
 msgid "Number of &recently used entries to remember:"
 msgstr "&Broj stavki za promenu numeracije:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2289
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2288
 #, no-c-format
 msgid "Interface &language:"
 msgstr "Jezik &interfejsa:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2290
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2289
 #, no-c-format
 msgid "&Font && size:"
 msgstr "&Font && veličina:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2291
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2290
 #, fuzzy, no-c-format
 msgid "Use system settings"
 msgstr "&Zatvori postavke"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2292
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2291
 #, fuzzy, no-c-format
 msgid "Light"
 msgstr "Desno"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2293
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2292
 #, no-c-format
 msgid "Dark"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2295
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2294
 #, fuzzy, no-c-format
 msgid "Color palette:"
 msgstr "Kolorni prostor"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2296
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2295
 #, no-c-format
 msgid "Stay on top of other &windows"
 msgstr "Prikaži preko drugih programa"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2297
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2296
 #, no-c-format
 msgid "Disable scaling for &high DPI displays"
 msgstr "&Onemogući skaliranje za ekrane sa visokim DPI"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2298
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2297
 #, no-c-format
 msgid "Disable &tooltips"
 msgstr "Onemogući tooltipove"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2299
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2298
 #, no-c-format
 msgid "Check online for available &updates"
 msgstr "Провери да ли су доступне &надоградње на мрежи"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2300
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2299
 #, fuzzy, no-c-format
 msgid "Use legac&y MIME types for font attachments"
 msgstr "Уклања један или више прилога"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2301
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2300
 #, no-c-format
 msgid "Show debu&gging menu"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2302
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2349
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2301
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2348
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:270
 #, no-c-format
 msgid "Layout"
 msgstr "Распоред"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2303
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2302
 #, no-c-format
 msgid "Tab &position in tab widgets:"
 msgstr "Pozicija &kartica u widget-ima:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2304
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2303
 #, no-c-format
 msgid "&Elide text in tab headers of tab widgets"
 msgstr "&Izostavi tekst u zaglavlju kartice"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2305
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2304
 #, no-c-format
 msgid "Show the tool &selector"
 msgstr "Prikaži &selektor alatki"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2306
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2305
 #, no-c-format
 msgid "Show &buttons for moving list view entries up and down"
 msgstr "Prikaži &dugmad za pomeranje stavki prikazanih u listi, gore i dole"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2307
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2306
 #, no-c-format
 msgid "Warnings"
 msgstr "Упозорења"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2308
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2307
 #, no-c-format
 msgid "Warn before &closing modified tabs"
 msgstr "Упозори пре &затварања измењених језичака"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2309
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2308
 #, no-c-format
 msgid "Warn before &aborting running jobs"
 msgstr "Upozori pre &prekidanja pokrenutih zadataka"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2310
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2309
 #, no-c-format
 msgid "Warn before &overwriting existing items (files, jobs etc.)"
 msgstr "Упозори пре преписивања &постојећих ставки (датотека, радњи...)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2311
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2313
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2315
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2310
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2312
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2314
 #, no-c-format
 msgid "&Only include often used entries in selections"
 msgstr "Uvrsti samo često korišćene unose u selekcije"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2312
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2311
 #, no-c-format
 msgid "&Languages"
 msgstr "&Језици"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2314
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2313
 #, no-c-format
 msgid "C&ountries && regions"
 msgstr "&Земље и региони"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2316
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2315
 #, no-c-format
 msgid "&Character sets"
 msgstr "&Кодне стране"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2318
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2317
 #, no-c-format
 msgid "Default IETF BCP 47 language editing &mode:"
 msgstr "IETF BCP 47 režim uređivanja jezika:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2319
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2318
 #, no-c-format
 msgid "IETF BCP 47 &normalization mode:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2320
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2319
 #, no-c-format
 msgid "Enable language codes from &ISO 639-3 && 639-5"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2321
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2320
 #, fuzzy, no-c-format
 msgid "Language shortcuts"
 msgstr "Језици"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2323
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2322
 #, fuzzy, no-c-format
 msgid "Track name"
 msgstr "Назив &записа:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2327
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2326
 #, no-c-format
 msgid "Warn about missing &audio tracks:"
 msgstr "Upozori kad audio staza nedostaje:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2328
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2327
 #, no-c-format
 msgid "Probe &range percentage:"
 msgstr "Procenat &sadržaja za ispitivanje:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2329
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2328
 #, no-c-format
 msgid "Clearing settings auto&matically:"
 msgstr "&Automatski očisti postavke:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2330
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2329
 #: src/mkvtoolnix-gui/header_editor/bool_value_page.cpp:36
 #: src/mkvtoolnix-gui/header_editor/bool_value_page.cpp:52
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:90
@@ -10200,9 +10227,9 @@ msgstr "&Automatski očisti postavke:"
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:116
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:56
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:66
-#: src/mkvtoolnix-gui/merge/input.cpp:1826
-#: src/mkvtoolnix-gui/merge/input.cpp:1828
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1835
+#: src/mkvtoolnix-gui/merge/input.cpp:1837
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #: src/mkvtoolnix-gui/merge/track_model.cpp:137
 #: src/mkvtoolnix-gui/merge/track_model.cpp:141
 #: src/mkvtoolnix-gui/merge/track_model.cpp:142
@@ -10211,390 +10238,390 @@ msgstr "&Automatski očisti postavke:"
 msgid "No"
 msgstr "Не"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2331
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2330
 #, no-c-format
 msgid "Create new settings"
 msgstr "Napravi nove postavke"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2332
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2331
 #, no-c-format
 msgid "Remove source files"
 msgstr "Ukloni izvorne fajlove"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2333
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2332
 #, no-c-format
 msgid "Close current settings"
 msgstr "Zatvori trenutne postavke"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2335
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2334
 #, no-c-format
 msgid "Location of MediaInfo &GUI:"
 msgstr "Lokacija MediaInfo &GUI:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2336
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2335
 #, no-c-format
 msgid "Process &priority:"
 msgstr "Приоритет &процеса:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2337
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2336
 #, fuzzy, no-c-format
 msgid "Default command-&line escape mode:"
 msgstr "&Dodatni parametri komandne linije:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2338
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2337
 #, no-c-format
 msgid "&Ensure at least one track of each type has its \"track enabled\" flag set"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2339
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2338
 #, no-c-format
 msgid "Adding files"
 msgstr "Додавање датотека"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2340
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2339
 #, no-c-format
 msgid "When adding files via &drag && drop/copy && paste:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2341
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2340
 #, fuzzy, no-c-format
 msgid "When adding m&ultiple files via \"add source files\":"
 msgstr "Додавање или придруживање датотека"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2342
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2341
 #, no-c-format
 msgid "When adding d&irectories via drag && drop/copy && paste:"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2343
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2342
 #: src/mkvtoolnix-gui/forms/merge/adding_appending_files_dialog.h:174
 #, fuzzy, no-c-format
 msgid "Alwa&ys create new mutliplex settings for files containing video tracks"
 msgstr "Створи нове поставке &сједињавања и додај у оне"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2344
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2343
 #, no-c-format
 msgid "Show special drag && drop &zones"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2345
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2344
 #, no-c-format
 msgid "S&ort files && tracks by track type when adding files"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2346
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2345
 #, no-c-format
 msgid "Detect file name se&quences when adding multiple files"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2348
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2347
 #, no-c-format
 msgid "Always s&kip while attaching new files when attachment with same name exists"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2350
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2349
 #, no-c-format
 msgid "Always show the destination file controls &below tabs"
 msgstr "&Uvek prikaži polje sa imenom odredišnog fajla ispod kartica"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2351
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2350
 #, no-c-format
 msgid "Position for the track properties on the \"input\" tab:"
 msgstr "Položaj svojstava staza u kartici \"ulaz\":"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2352
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2351
 #, no-c-format
 msgid "In a &scrollable column on the right of the files and tracks"
 msgstr "U &koloni koja može da se pomera, sa desne strane fajlova i staza"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2353
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2352
 #, no-c-format
 msgid "In &two fixed columns on the right of the files and tracks"
 msgstr "U dve fiksne kolone, sa desne strane fajlova i staza"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2354
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2353
 #, no-c-format
 msgid "In a tab &widget below the files and tracks"
 msgstr "U &dodatnim karticama ispod fajlova i staza"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2355
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2354
 #, fuzzy, no-c-format
 msgid "File && track colors"
 msgstr "Записи одељака"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2356
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2355
 #, fuzzy, no-c-format
 msgid "Use &file && track colors"
 msgstr "Записи одељака"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2358
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2357
 #, no-c-format
 msgid "Revert to default colors"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2360
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2359
 #, no-c-format
 msgid "Predefined video track names"
 msgstr "Predefinisana imena video staza"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2361
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2360
 #, no-c-format
 msgid "Predefined audio track names"
 msgstr "Predefinisana imena audio staza"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2362
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2361
 #, no-c-format
 msgid "Predefined subtitle track names"
 msgstr "Predefinisana imena titl staza"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2363
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2362
 #, no-c-format
 msgid "Predefined split sizes"
 msgstr "Predefinisane veličine"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2364
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2363
 #, no-c-format
 msgid "Predefined split durations"
 msgstr "Predefinisana trajanja"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2365
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2364
 #, no-c-format
 msgid "Defaults for new multiplex settings"
 msgstr "Podrazumevano za nove multipleks postavke"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2366
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2365
 #, no-c-format
 msgid "Default additional co&mmand line options:"
 msgstr "&Dodatni parametri komandne linije:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2368
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2367
 #, no-c-format
 msgid "Defaults for newly added tracks"
 msgstr "Podrazumevano za dodate staze"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2369
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2368
 #, no-c-format
 msgid "Automatically set the file &title from source files"
 msgstr "Сам &наслови датотеку према подацима из улазних датотека"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2370
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2369
 #, no-c-format
 msgid "Automatically clea&r the file title when the last file is removed"
 msgstr "Izbriši naslov izlaznog fajla kada se ukloni poslednji fajl"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2371
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2370
 #, no-c-format
 msgid "Automatically set track &delays from source file name"
 msgstr "Сам постави &кашњење за запис према називу улазне датотеке"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2372
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2371
 #, no-c-format
 msgid "Disable \"de&fault track\" flag for subtitle tracks"
 msgstr "Onemogući zastavicu \"de&fault track\" za titl staze"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2373
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2372
 #, no-c-format
 msgid "Disable additional lossless c&ompression for all track types"
 msgstr "Onemogući dodatnu &lossless kompresiju za sve tipove staza"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2374
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2373
 #, no-c-format
 msgid "Enable dialog &normalization gain removal for audio tracks"
 msgstr "Omogući uklanjanje normalizacije dijaloga za audio staze"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2375
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2374
 #, fuzzy, no-c-format
 msgid "Derive \"forced display\" fla&g for subtitles from file names:"
 msgstr "Izvođenje jezika staza iz naziva fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2376
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2375
 #, fuzzy, no-c-format
 msgid "Derive \"commentar&y\" flag for audio/subtitles from file names:"
 msgstr "Izvođenje jezika staza iz naziva fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2377
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2376
 #, fuzzy, no-c-format
 msgid "Set \"original language\" flag for audio/subtitles for language:"
 msgstr "Izvođenje jezika staza iz naziva fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2378
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2377
 #, fuzzy, no-c-format
 msgid "Derive \"&hearing impaired\" flag for audio/subtitles from file names:"
 msgstr "Izvođenje jezika staza iz naziva fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2379
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2378
 #, no-c-format
 msgid "Default subtitle &charset to set:"
 msgstr "Postavi skup &znakova titlova u:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2380
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2379
 #, fuzzy, no-c-format
 msgid "Derive flags from trac&k names in addition to file names"
 msgstr "Izvođenje jezika staza iz naziva fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2381
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2380
 #, no-c-format
 msgid "Default track languages to set"
 msgstr "Podrazumevani jezici staza"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2382
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2387
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2381
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2386
 #, no-c-format
 msgid "&Audio tracks:"
 msgstr "&Audio staze:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2383
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2388
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2382
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2387
 #, no-c-format
 msgid "&Video tracks:"
 msgstr "&Video staze:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2384
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2389
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2383
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2388
 #, no-c-format
 msgid "&Subtitle tracks:"
 msgstr "&Titl staze:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2385
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2384
 #, no-c-format
 msgid "&When to set the language:"
 msgstr "&Postavi jezik:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2386
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2385
 #, no-c-format
 msgid "Deriving track languages from file names"
 msgstr "Izvođenje jezika staza iz naziva fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2390
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2389
 #, fuzzy, no-c-format
 msgid "&Boundary characters:"
 msgstr "&Кодна страна:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2391
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2390
 #, no-c-format
 msgid "Recognized languages"
 msgstr "Priznati jezici"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2392
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2391
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:274
 #, no-c-format
 msgid "Destination file name"
 msgstr "Ime odredišnog fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2393
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2392
 #, no-c-format
 msgid "&Automatically set the destination file name"
 msgstr "&Automatski podesi ime odredišnog fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2394
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2393
 #, no-c-format
 msgid "&Only use the first source file that contains a video track"
 msgstr "&Koristi samo prvi izvorni fajl koji sadrži video stazu"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2395
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2394
 #, no-c-format
 msgid "Use the &title as the base file name if a title is set"
 msgstr "Koristi &naslov kao osnovu imena fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2396
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2395
 #, fuzzy, no-c-format
 msgid "Use the input file's &directory name instead of the file name"
 msgstr "U suprotnom, ime fajla će biti izvedeno iz imena izvornog fajla."
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2397
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2396
 #, no-c-format
 msgid "Destination directory"
 msgstr "Odredišni direktorijum"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2398
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2397
 #, no-c-format
 msgid "Sa&me directory as the first source file"
 msgstr "&Isti direktorijum kao od prvog izvornog fajla"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2399
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2398
 #, no-c-format
 msgid "Pre&viously used destination directory"
 msgstr "Pret&hodno korišćen odredišni direktorijum"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2400
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2399
 #, no-c-format
 msgid "Directory &relative to first source file's directory:"
 msgstr "Direktorijum &relativan onom od prvog izvornog fajla:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2401
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2400
 #, no-c-format
 msgid "Use fi&xed directory:"
 msgstr "&Стално користи овај директоријум:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2403
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2402
 #, no-c-format
 msgid "Ensure the file name is &unique"
 msgstr "&Postaraj se da ime bude jedinstveno"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2404
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2403
 #, no-c-format
 msgid "Automatically &clear the destination file name when the last file is removed"
 msgstr "Izbriši naziv odredišnog fajla kada se ukloni poslednji fajl"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2405
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2404
 #, no-c-format
 msgid "Recent destination directories"
 msgstr "Nedavno korišćeni odredišni direktorijumi"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2406
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2405
 #, no-c-format
 msgid "Enable copying of items by their type"
 msgstr "Omogući kopiranje stavki prema njihovom tipu"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2407
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2406
 #, no-c-format
 msgid "Enable copying of tracks by their language"
 msgstr "Omogući kopiranje staza po njihovom jeziku"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2408
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2407
 #, no-c-format
 msgid "&Only enable copying of tracks with specific languages by default"
 msgstr "&Po pravilu omogući kopiranje samo staza sa specifičnim jezicima"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2410
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2409
 #, no-c-format
 msgid "Always enable copying for all tracks of the following types regardless of their language:"
 msgstr "Uvek omogući kopiranje za sve staze sledećih tipova bez obzira na njihov jezik:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2411
-#: src/mkvtoolnix-gui/merge/input.cpp:1802
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2410
+#: src/mkvtoolnix-gui/merge/input.cpp:1811
 #, no-c-format
 msgid "&Video"
 msgstr "&Видео"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2412
-#: src/mkvtoolnix-gui/merge/input.cpp:1803
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2411
+#: src/mkvtoolnix-gui/merge/input.cpp:1812
 #, no-c-format
 msgid "&Audio"
 msgstr "&Звук"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2413
-#: src/mkvtoolnix-gui/merge/input.cpp:1804
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2412
+#: src/mkvtoolnix-gui/merge/input.cpp:1813
 #, no-c-format
 msgid "&Subtitles"
 msgstr "&Поднаписи"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2414
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2413
 #, no-c-format
 msgid "Always enable copying of &forced subtitle tracks"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2415
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2414
 #, no-c-format
 msgid "Scanning playlists"
 msgstr "Истражујем плеј-листе"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2416
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2415
 #, no-c-format
 msgid "&Scan directory for other playlists:"
 msgstr "&Skeniraj direktorijum za dodatne plejliste:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2417
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2416
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:142
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:155
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:907
@@ -10604,163 +10631,163 @@ msgstr "&Skeniraj direktorijum za dodatne plejliste:"
 msgid "Always ask the user"
 msgstr "Увек ме питај"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2418
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2417
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:143
 #, no-c-format
 msgid "Always scan for other playlists"
 msgstr "Увек тражи и друге плеј-листе"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2419
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2418
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:144
 #, no-c-format
 msgid "Never scan for other playlists"
 msgstr "Никада не тражи друге плеј-листе"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2421
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2420
 #, no-c-format
 msgid "&Minimum playlist duration:"
 msgstr "&Minimalno trajanje plejliste:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2422
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2421
 #, no-c-format
 msgid "&Ignore playlists meant for menus"
 msgstr ""
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2423
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2422
 #, no-c-format
 msgid "Blu-rays"
 msgstr "Blu-ray"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2424
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2423
 #, no-c-format
 msgid "Add &Blu-ray cover images as attachments"
 msgstr "Dodaj slike omota Blu-ray diskova kao priloge"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2425
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2424
 #, no-c-format
 msgid "Defaults for jobs saving info tool output to text files"
 msgstr "Podrazumevane postavke"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2426
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:288
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2425
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:301
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:278
 #, no-c-format
 msgid "Header editor"
 msgstr "Urednik zaglavlja"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2427
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2426
 #, no-c-format
 msgid "When &dropping files:"
 msgstr "Kada prevučeš &fajlove:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2428
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2427
 #, no-c-format
 msgid "Show dates && times in &UTC instead of the local time zone"
 msgstr "Prikaži datume i vremena u UTC umesto u lokalnoj vremenskoj zoni"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2429
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:289
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2428
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:302
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:279
 #, no-c-format
 msgid "Chapter editor"
 msgstr "Уредник поглавља"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2430
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2429
 #, no-c-format
 msgid "Drop last entry from imported &Blu-ray playlists if it's near the end"
 msgstr "Одбаци последњи унос из увежених &блуреј-плеј-листа које су близу краја"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2431
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2430
 #, no-c-format
 msgid "&Character set for text files:"
 msgstr "&Skup znakova:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2432
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2431
 #, no-c-format
 msgid "Defaults for new chapter entries"
 msgstr "Podrazumevano za nove stavke poglavlja"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2435
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2434
 #, no-c-format
 msgid "Jobs and job output"
 msgstr "Радње и њихов исход"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2436
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2435
 #, no-c-format
 msgid "Always &switch to the job output tool after starting one immediately"
 msgstr "&Uvek prebaci na prozor sa rezultatom zadatka odmah kad započne obrada"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2437
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2436
 #, no-c-format
 msgid "Always use a &default description when adding a job to the queue"
 msgstr "Увек користи &подразумеван опис при додавању радње у заказане радње"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2438
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2437
 #, no-c-format
 msgid "Show &output of all jobs instead of current job only"
 msgstr "&Prikaži rezultat svih zadataka umesto samo aktuelnog zadatka"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2439
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2438
 #, no-c-format
 msgid "Reset the warning and error &counters on exit"
 msgstr "&Resetuj broj upozorenja i grešaka na izlasku"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2440
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2439
 #, no-c-format
 msgid "Remove the output &file when a job ends with errors or when it is aborted"
 msgstr "Ukloni izlazni &fajl kada zadatak završi sa greškom ili kada je prekinut"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2441
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2440
 #, no-c-format
 msgid "Remove com&pleted jobs older than x days:"
 msgstr "U&kloni završene zadatke starije od x dana:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2442
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2441
 #, no-c-format
 msgid "Remove completed jobs from queue on &exit:"
 msgstr "U&kloni završene zadatke sa liste po zatvaranju programa:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2443
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2442
 #, no-c-format
 msgid "&Remove job from queue after completion:"
 msgstr "Ukloni &zadatak sa liste posle obrade:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2444
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2448
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2443
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2447
 #, no-c-format
 msgid "Only if the job completed successfully"
 msgstr "само уколико је успешно завршена"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2445
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2449
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2444
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2448
 #, no-c-format
 msgid "Even if there were warnings"
 msgstr "чак и ако је било упозорења"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2446
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2445
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2449
 #, no-c-format
 msgid "Even if there were errors"
 msgstr "Čak i ako je bilo grešaka"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2452
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2451
 #, no-c-format
 msgid "Ma&ximum number of concurrent jobs:"
 msgstr "Maksimalan broj istovremenih zadataka:"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2453
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2452
 #, no-c-format
 msgid "Executing actions after certain events"
 msgstr "Izvršavanje radnji posle određenih događaja"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2454
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2453
 #, no-c-format
 msgid "&Add action"
 msgstr "&Dodaj radnju"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2455
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2454
 #, no-c-format
 msgid "No actions have been added yet."
 msgstr "Još nije dodata nijedna radnja."
@@ -10770,77 +10797,77 @@ msgstr "Još nije dodata nijedna radnja."
 msgid "Track &name (optional):"
 msgstr "Назив &записа:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:384
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:409
 #, no-c-format
 msgid "C&onfiguration active"
 msgstr "&Konfiguracija aktivna"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:385
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:410
 #, no-c-format
 msgid "After a job completes &successfully"
 msgstr "Kada se zadatak odradi &uspešno"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:386
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:411
 #, no-c-format
 msgid "After a job exits with &warnings"
 msgstr "Kada se zadatak prekine sa &upozorenjima"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:387
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:412
 #, no-c-format
 msgid "After a job exits with an &error or the user aborts the job"
 msgstr "Kada se zadatak odradi sa &greškom ili ga korisnik prekine"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:388
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:413
 #, no-c-format
 msgid "After the job &queue has stopped"
 msgstr "Kada se odrade zadaci sa &liste"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:389
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:414
 #, no-c-format
 msgid "E&xecute now"
 msgstr "&Izvrši odmah"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:390
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:415
 #, no-c-format
 msgid "When to execute:"
 msgstr "Kada izvršiti:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:391
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:416
 #, no-c-format
 msgid "&Type:"
 msgstr "&Tip:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:393
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:418
 #, no-c-format
 msgid "Type-specific settings"
 msgstr "Specifična podešavanja"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:394
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:419
 #, no-c-format
 msgid "&Command line:"
 msgstr "&Komandna linija:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:395
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:420
 #, no-c-format
 msgid "Add &variable"
 msgstr "Dodaj &promenljivu"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:396
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:421
 #, no-c-format
 msgid "A&udio file:"
 msgstr "&Audio fajl:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:397
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:422
 #, no-c-format
 msgid "&Volume:"
 msgstr "&Jačina zvuka:"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:398
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:423
 #, fuzzy, no-c-format
 msgid "Script &file:"
 msgstr "&Preskoči fajl"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:399
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:424
 #, fuzzy, no-c-format
 msgid "Script &code:"
 msgstr "&Pismo:"
@@ -11148,21 +11175,21 @@ msgstr "Видео-особине"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2198
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2235
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:655
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:657
 #, no-c-format
 msgid "Color information"
 msgstr "Kolorna informacija"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2199
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2246
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:660
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:662
 #, fuzzy, no-c-format
 msgid "Color mastering meta information"
 msgstr "Грешка при чувању података"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2200
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2251
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:665
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:667
 #, fuzzy, no-c-format
 msgid "Video projection information"
 msgstr "Дв-видео"
@@ -11802,7 +11829,7 @@ msgstr "mkvtoolnix-gui [--multiplex|--info|--edit-chapters|--edit-headers] <ime 
 
 #: src/mkvtoolnix-gui/gui_cli_parser.cpp:51
 #, no-c-format
-msgid "Listing configuration file names with the extension .mtxcfg causes the GUI to load the those configuration files in the appropriate tool."
+msgid "Listing configuration file names with the extension .mtxcfg causes the GUI to load those configuration files in the appropriate tool."
 msgstr "Приказивање назива датотека подешавања са „.mtxcfg“ наставком у називу омогућава учитавање ових подешавања одговарајућим алатом графичког сучеља."
 
 #: src/mkvtoolnix-gui/gui_cli_parser.cpp:52
@@ -11921,9 +11948,9 @@ msgstr "Zameni prilog"
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:116
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:56
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:66
-#: src/mkvtoolnix-gui/merge/input.cpp:1826
-#: src/mkvtoolnix-gui/merge/input.cpp:1828
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1835
+#: src/mkvtoolnix-gui/merge/input.cpp:1837
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #: src/mkvtoolnix-gui/merge/track_model.cpp:137
 #: src/mkvtoolnix-gui/merge/track_model.cpp:141
 #: src/mkvtoolnix-gui/merge/track_model.cpp:142
@@ -12016,77 +12043,77 @@ msgstr "Snimanje izmenjenih priloga nije uspelo."
 msgid "Error writing Matroska file"
 msgstr "Грешка код уписа Матрошка-датотеке"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:411
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:413
 #, no-c-format
 msgid "&Remove selected attachment"
 msgstr "Уклони елеменат"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:412
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:414
 #: src/mkvtoolnix-gui/merge/attachments.cpp:477
 #, no-c-format
 msgid "Remove a&ll attachments"
 msgstr "Ukloni &sve priloge"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:413
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:415
 #, no-c-format
 msgid "&Save attachment content to a file"
 msgstr "&Sačuvaj sadržaj priloga"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:414
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:416
 #, no-c-format
 msgid "Re&place attachment with a new file"
 msgstr "Zameni prilog sa novim &fajlom"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:415
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:417
 #, no-c-format
 msgid "Replace attachment with a new file and &derive name && MIME type from it"
 msgstr "Zameni prilog sa novim fajlom i &izvedi ime && MIME tip iz njega"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:424
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:149
-#: src/mkvtoolnix-gui/merge/tool.cpp:345
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:426
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:151
+#: src/mkvtoolnix-gui/merge/tool.cpp:347
 #, fuzzy, no-c-format
 msgid "Set &language"
 msgstr "Језик"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:436
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:438
 #, no-c-format
 msgid "Right-click for actions for header elements and attachments"
 msgstr "Desni klik za radnje sa elementima zaglavlja i prilozima"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:730
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:745
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:732
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:747
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:749
 #, no-c-format
 msgid "Header validation"
 msgstr "Провера заглавља"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:730
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:732
 #, no-c-format
 msgid "All header values are OK."
 msgstr "Ваљане су све вредности заглавља"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:745
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:747
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:749
 #, no-c-format
 msgid "There were errors in the header values preventing the headers from being saved. The first error has been selected."
 msgstr "Неправилности у вредностима заглавља су спречиле чување заглавља и довеле до погрешака. Одабрана је прва грешка."
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:807
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:809
 #: src/mkvtoolnix-gui/merge/attachments.cpp:329
 #, no-c-format
 msgid "Add attachments"
 msgstr "Додај прилоге"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:867
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:879
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:869
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:881
 #: src/mkvtoolnix-gui/info/tab.cpp:145
 #: src/mkvtoolnix-gui/merge/attachments.cpp:239
 #, no-c-format
 msgid "Reading failed"
 msgstr "Čitanje nije uspelo"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:869
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:871
 #: src/mkvtoolnix-gui/merge/attachments.cpp:241
 #, no-c-format
 msgid "The file (%1) is too big (%2)."
@@ -12102,20 +12129,20 @@ msgstr "Prikazano vreme i datum je UTC."
 msgid "The date & time shown is in your local time zone."
 msgstr "Prikazano vreme i datum je u vašoj lokalnoj vremenskoj zoni."
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #, no-c-format
 msgid "Open Matroska or WebM files"
 msgstr "Отвори Matroska или WebM фајлови"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #: src/mkvtoolnix-gui/util/widget.cpp:186
 #, no-c-format
 msgid "Matroska and WebM files"
 msgstr "Матрошка и ВебМ-датотеке"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:206
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:208
 #, no-c-format
 msgid "Opening %1 file in the header editor…"
 msgid_plural "Opening %1 files in the header editor…"
@@ -12123,12 +12150,12 @@ msgstr[0] "Уредником заглавља отвори %1 датотеку.
 msgstr[1] "Уредником заглавља отвори %1 датотеке..."
 msgstr[2] "Уредником заглавља отвори %1 датотека..."
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:309
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:318
 #, no-c-format
 msgid "&Next header editor tab"
 msgstr "&Sledeća kartica"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:310
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:319
 #, no-c-format
 msgid "&Previous header editor tab"
 msgstr "&Prethodna kartica"
@@ -12426,7 +12453,7 @@ msgid "Select destination file name"
 msgstr "Izaberite ime odredišnog fajla"
 
 #: src/mkvtoolnix-gui/info/job_settings_widget.cpp:94
-#: src/mkvtoolnix-gui/merge/input.cpp:1412
+#: src/mkvtoolnix-gui/merge/input.cpp:1417
 #: src/mkvtoolnix-gui/watch_jobs/tab.cpp:397
 #, no-c-format
 msgid "Text files"
@@ -12457,28 +12484,28 @@ msgstr "Adler-32: 0x{0:08x}"
 msgid "Known element, but invalid at this position: {0} (ID: 0x{1})"
 msgstr "Poznat element, ali nevažeći na ovoj poziciji: {0} (ID: 0x{1})"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:196
+#: src/mkvtoolnix-gui/info/tab.cpp:198
 #, no-c-format
 msgid "Show &hex dump"
 msgstr "Prikaži &hex damp"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:203
+#: src/mkvtoolnix-gui/info/tab.cpp:205
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:80
 #, no-c-format
 msgid "Error reading Matroska file"
 msgstr "Greška pri čitanju Matroska fajla"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:251
+#: src/mkvtoolnix-gui/info/tab.cpp:253
 #, no-c-format
 msgid "Loading…"
 msgstr "Učitavam..."
 
-#: src/mkvtoolnix-gui/info/tool.cpp:231
+#: src/mkvtoolnix-gui/info/tool.cpp:240
 #, no-c-format
 msgid "&Next info tab"
 msgstr "&Sledeća kartica"
 
-#: src/mkvtoolnix-gui/info/tool.cpp:232
+#: src/mkvtoolnix-gui/info/tool.cpp:241
 #, no-c-format
 msgid "&Previous info tab"
 msgstr "&Prethodna kartica"
@@ -12564,7 +12591,7 @@ msgid "Warnings/Errors"
 msgstr "Upozorenja/Greške"
 
 #: src/mkvtoolnix-gui/jobs/mux_job.cpp:170
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:813
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:826
 #: src/mkvtoolnix-gui/util/file_identifier.cpp:83
 #, no-c-format
 msgid "The mkvmerge executable was not found."
@@ -12580,17 +12607,17 @@ msgstr "Multipleksiranje"
 msgid "Multiplexing to file \"%1\" in directory \"%2\""
 msgstr "Multipleksiram u fajl \"%1\" u direktorijumu \"%2\""
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:229
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:234
 #, no-c-format
 msgid "Program execution failed"
 msgstr "Izvršavanje programa nije uspelo"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:231
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:236
 #, no-c-format
 msgid "The following program could not be executed: %1"
 msgstr "Nije moguće izvršiti sledeći program: %1"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:232
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:237
 #, no-c-format
 msgid "Possible causes are that the program does not exist or that you're not allowed to access it or its directory."
 msgstr "Mogući uzroci su da program ne postoji ili da vam nije dozvoljen pristup njemu ili njegovom direktorijumu."
@@ -12712,25 +12739,25 @@ msgid "Running jobs cannot be edited."
 msgstr "Покренуте радње не могу да се уређују."
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:555
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:492
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:505
 #, no-c-format
 msgid "Abort running jobs"
 msgstr "Prekini pokrenute zadatke"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:556
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:493
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:506
 #, no-c-format
 msgid "Do you really want to abort all currently running jobs?"
 msgstr "Da li zaista želite da prekinete sve trenutno pokrenute zadatke?"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:557
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:494
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:507
 #, no-c-format
 msgid "&Abort jobs"
 msgstr "&Prekini zadatke"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:587
-#: src/mkvtoolnix-gui/merge/tab.cpp:175
+#: src/mkvtoolnix-gui/merge/tab.cpp:177
 #, no-c-format
 msgid "Error loading settings file"
 msgstr "Грешка при учитавању датотеке поставки"
@@ -12852,108 +12879,108 @@ msgstr "Издање %1 „%2“"
 msgid "This has not been implemented yet."
 msgstr "Ово још увек НИЈЕ ПРИМЕЊЕНО!."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:285
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:298
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:269
 #, no-c-format
 msgid "Multiplexer"
 msgstr "Мултиплексер"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:287
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:300
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:277
 #, no-c-format
 msgid "Info tool"
 msgstr "Info"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:292
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:305
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #, no-c-format
 msgid "Job output"
 msgstr "Rezultat zadatka"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:449
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
 #, no-c-format
 msgid "Extraction tool"
 msgstr "Izvlačenje"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:449
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
 #, no-c-format
 msgid "Tag editor"
 msgstr "Urednik tagova"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:458
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:471
 #, no-c-format
 msgid "MKVToolNix &GUI"
 msgstr "Мкв-&алатница"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:461
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:474
 #, no-c-format
 msgid "Header &editor"
 msgstr "&Urednik zaglavlja"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:464
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:477
 #, no-c-format
 msgid "&Job output"
 msgstr "Ис&ход радње"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:465
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:478
 #, no-c-format
 msgid "&Help"
 msgstr "&Помоћ"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:493
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:506
 #, no-c-format
 msgid "There is currently a job running."
 msgstr "Trenutno postoji pokrenut zadatak."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:689
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:702
 #, no-c-format
 msgid "The MKVToolNix Code of Conduct"
 msgstr "MKVToolNix pravila ponašanja"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:694
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:705
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:707
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:718
 #, fuzzy, no-c-format
 msgid "Markdown files"
 msgstr "Матрошка-датотеке"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:703
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:716
 #, no-c-format
 msgid "System information"
 msgstr "Informacija o sistemu"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:809
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:822
 #, no-c-format
 msgid "The file '%1' could not be found in the installation folder."
 msgstr "Fajl '%1' nije pronađen u instalacionom folderu."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:817
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:830
 #, no-c-format
 msgid "The mkvmerge executable was found, but it couldn't be executed."
 msgstr "Mkvmerge izvršni fajl je pronađen, ali nije mogao da se izvrši."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:821
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:834
 #, fuzzy, no-c-format
 msgid "The version line reported by mkvmerge ('%1') could not be recognized."
 msgstr "Не могу да читам ИксМЛ-датотеку ознака „{0}“.\n"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:825
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:838
 #, no-c-format
 msgid "The versions of mkvmerge (%1) and the GUI (%2) differ."
 msgstr "Verzije mkvmerge-a (%1) i GUI-a (%2) se ne slažu."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:829
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:842
 #, no-c-format
 msgid "Temporary files cannot be created. Additional information: %1"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:833
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:846
 #, no-c-format
 msgid "MKVToolNix GUI acts as a portable application but cannot write to its base directory, '%1'. If it should act as an installed application, remove the file '%2'."
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:843
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:856
 #, no-c-format
 msgid "Problem with MKVToolNix installation"
 msgid_plural "Problems with MKVToolNix installation"
@@ -12961,7 +12988,7 @@ msgstr[0] ""
 msgstr[1] ""
 msgstr[2] ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:847
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:860
 #, no-c-format
 msgid "A problem has been detected with this installation of MKVToolNix:"
 msgid_plural "Several problems have been detected with this installation of MKVToolNix:"
@@ -12969,12 +12996,12 @@ msgstr[0] ""
 msgstr[1] ""
 msgstr[2] ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:849
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:862
 #, no-c-format
 msgid "Certain functions won't work correctly in this situation."
 msgstr "Određene funkcije neće raditi kako treba u ovoj situaciji."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:850
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:863
 #, no-c-format
 msgid "Please re-install MKVToolNix or fix the problem manually."
 msgid_plural "Please re-install MKVToolNix or fix the problems manually."
@@ -12982,22 +13009,22 @@ msgstr[0] ""
 msgstr[1] ""
 msgstr[2] ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:999
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1012
 #, fuzzy, no-c-format
 msgid "The audio file '%1' could not be played back."
 msgstr "Не могу да читам ИксМЛ-датотеку ознака „{0}“.\n"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1002
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1015
 #, fuzzy, no-c-format
 msgid "Either the file format or the audio codec is not supported."
 msgstr "Није подржано издвајање записа, ИБ={0} (ИБ-кодека={1}).\n"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1005
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1018
 #, no-c-format
 msgid "No audio device is available for playback, or accessing it failed."
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1008
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1021
 #, fuzzy, no-c-format
 msgid "Error playing audio"
 msgstr "Грешка при учитавању датотеке поставки"
@@ -14035,14 +14062,14 @@ msgid "Select destination directory"
 msgstr "Izaberite odredišni direktorijum"
 
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1481
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:378
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:392
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:63
 #, no-c-format
 msgid "Executable files"
 msgstr "Izvršni fajlovi"
 
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1485
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:383
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:397
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:67
 #, no-c-format
 msgid "Select executable"
@@ -14119,253 +14146,258 @@ msgstr "Језици"
 msgid "Edit language shortcut"
 msgstr "Језици"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:120
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:123
 #, no-c-format
 msgid "Usage and examples"
 msgstr "Upotreba i primeri"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:122
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:125
 #, no-c-format
 msgid "The command line here uses Unix-style shell escaping via the backslash character even on Windows."
 msgstr "Komandna linija ovde koristi escape karakter za ljusku u stilu Unix-a, putem obrnute kose crte čak i u Windows-u."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:123
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:126
 #, no-c-format
 msgid "This means that either backslashes must be doubled or the whole argument must be enclosed in single quotes."
 msgstr "Ovo znači da obrnute kose crte moraju biti duplirane ili ceo argument mora biti pod navodnikom."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:125
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:128
 #, no-c-format
 msgid "Note that on Windows forward slashes can be used instead of backslashes in path names, too."
 msgstr "Znajte da u Windows-u takođe može da se koristi kosa crta umesto obrnute kose crte u putanji do fajla."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:127
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:139
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:130
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:142
 #, no-c-format
 msgid "See below for examples."
 msgstr "Pogledati ispod za primere."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:130
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:133
 #, no-c-format
 msgid "Always use full path names even if the application is located in the same directory as the GUI."
 msgstr "Uvek koristite punu putanju do fajla čak i ako se aplikacija nalazi u istom direktorijumu kao i GUI."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:135
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:138
 #, no-c-format
 msgid "Start file types other than executable files via cmd.exe."
 msgstr "Pokrenite vrste fajlova koji nisu izvršni preko cmd.exe."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:137
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:140
 #, no-c-format
 msgid "Start file types other than executable files via xdg-open."
 msgstr "Pokrenite vrste fajlova koji nisu izvršni preko xdg-open."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:143
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:146
 #, no-c-format
 msgid "Examples"
 msgstr "Primeri"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:145
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:148
 #, no-c-format
 msgid "Play a WAV file with the default application:"
 msgstr "Pokreni WAV fajl sa podrazumevanom aplikacijom:"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:150
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:154
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:153
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:157
 #, no-c-format
 msgid "or"
 msgstr "или"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:168
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:171
 #, no-c-format
 msgid "Shut down the system in one minute:"
 msgstr "Isključi sistem za jedan minut:"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:184
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:187
 #, no-c-format
 msgid "Open the multiplexed file with a player:"
 msgstr "Otvori multipleksiran fajl sa player-om:"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:218
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:227
 #: src/mkvtoolnix-gui/util/settings.cpp:352
 #, no-c-format
 msgid "Execute a program"
 msgstr "Izvrši program"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:219
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:228
 #: src/mkvtoolnix-gui/util/settings.cpp:376
 #, no-c-format
 msgid "Execute a PowerShell script"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:220
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:229
 #: src/mkvtoolnix-gui/util/settings.cpp:364
 #, no-c-format
 msgid "Play an audio file"
 msgstr "Pusti audio fajl"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:221
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:230
 #: src/mkvtoolnix-gui/util/settings.cpp:339
 #, fuzzy, no-c-format
 msgid "Show a desktop notification"
 msgstr "Приказује податке о издању."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:222
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:231
 #: src/mkvtoolnix-gui/util/settings.cpp:340
 #, no-c-format
 msgid "Shut down the computer"
 msgstr "Isključi računar"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:223
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:232
 #: src/mkvtoolnix-gui/util/settings.cpp:341
 #, no-c-format
 msgid "Hibernate the computer"
 msgstr "Pošalji računar u hibernaciju"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:224
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:233
 #: src/mkvtoolnix-gui/util/settings.cpp:342
 #, no-c-format
 msgid "Sleep the computer"
 msgstr "Pošalji računar u sleep mod"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:225
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:234
 #: src/mkvtoolnix-gui/util/settings.cpp:343
 #, fuzzy, no-c-format
 msgid "Delete source files for multiplexer jobs"
 msgstr "Сачувај као &подразумевано за нова сједињавања"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:226
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:235
 #: src/mkvtoolnix-gui/util/settings.cpp:344
 #, fuzzy, no-c-format
 msgid "Quit MKVToolNix"
 msgstr "Мкв-&алатница"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:252
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:261
 #, no-c-format
 msgid "If any of these checkboxes is checked, the action will be executed when the corresponding condition is met."
 msgstr "Ako je neka od ovih postavki čekirana, radnja će biti izvršena kada je odgovarajući uslov ispunjen."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:253
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:262
 #, no-c-format
 msgid "Independent of the checkboxes, every active configuration can be triggered manually from the \"job output\" tool."
 msgstr "Nezavisno od ovih postavki, svaka aktivna konfiguracija može da bude ručno pokrenuta iz alatke \"rezultat zadatka\"."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:255
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:264
 #, no-c-format
 msgid "This is an arbitrary name the GUI can use to refer to this particular configuration."
 msgstr "Ovo je proizvoljno ime koje program može da koristi da uputi na ovu konfiguraciju."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:256
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:265
 #, no-c-format
 msgid "Deactivating this checkbox is a way to disable a configuration temporarily without having to change its parameters."
 msgstr "Isključivanje ove opcije je način da privremeno onemogućite konfiguraciju bez menjanja njenih parametara."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:257
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:266
 #, no-c-format
 msgid "Executes the action immediately."
 msgstr "Izvršava radnju odmah."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:257
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:266
 #, no-c-format
 msgid "Note that most <MTX_…> variables are empty and will be removed for actions that can take variables as arguments."
 msgstr "Znajte da su većina <MTX_…> promenljivih prazne i da će biti obrisane za radnje koje mogu da prime promenljive kao argumente."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:279
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:271
+#, no-c-format
+msgid "Reset the audio file to the default sound."
+msgstr ""
+
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:290
 #, no-c-format
 msgid "Variables for all job types"
 msgstr "Promenljive za zadatke svih tipova"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:280
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:291
 #, no-c-format
 msgid "Job type ('multiplexer' or 'info')"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:281
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:292
 #, no-c-format
 msgid "Job description"
 msgstr "Opis zadatka"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:282
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:293
 #, no-c-format
 msgid "Job start date && time in ISO 8601 format"
 msgstr "Datum && vreme započinjanja zadatka u ISO 8601 formatu"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:283
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:294
 #, no-c-format
 msgid "Job end date && time in ISO 8601 format"
 msgstr "Datum && vreme završetka zadatka u ISO 8601 formatu"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:284
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:295
 #, no-c-format
 msgid "Exit code (0: ok, 1: warnings occurred, 2: errors occurred)"
 msgstr "Exit code (0: ok, 1: ima upozorenja, 2: ima grešaka)"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:286
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:297
 #, no-c-format
 msgid "Variables for multiplex jobs"
 msgstr "Promenljive za multipleksiranje"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:287
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:298
 #, fuzzy, no-c-format
 msgid "Destination file's absolute path"
 msgstr "Ime odredišnog fajla"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:288
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:299
 #, fuzzy, no-c-format
 msgid "Destination folders's absolute path"
 msgstr "Ime odredišnog fajla"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:289
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:300
 #, fuzzy, no-c-format
 msgid "Destination file's base name"
 msgstr "Ime odredišnog fajla"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:290
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:301
 #, fuzzy, no-c-format
 msgid "Destination file's suffix"
 msgstr "Odredišni fajl"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:291
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:302
 #, fuzzy, no-c-format
 msgid "Source files' absolute paths"
 msgstr "Imena izvornih fajlova"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:292
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:303
 #, fuzzy, no-c-format
 msgid "Chapter file's absolute path"
 msgstr "Ime odredišnog fajla"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:294
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:305
 #, no-c-format
 msgid "General variables"
 msgstr "Opšte promenljive"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:295
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:306
 #, no-c-format
 msgid "Current date && time in ISO 8601 format"
 msgstr "Trenutni datum && vreme u ISO 8601 formatu"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:296
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:307
 #, no-c-format
 msgid "MKVToolNix GUI's installation directory"
 msgstr "MKVToolNix GUI instalacioni direktorijum"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:362
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:376
 #, fuzzy, no-c-format
 msgid "example values from the current multiplexer tab"
 msgstr "Dodaj sve fajlove trenutnim multipleks postavkama"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:456
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:478
 #, no-c-format
 msgid "Select audio file"
 msgstr "Izaberite audio fajl"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:475
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:497
 #, no-c-format
 msgid "PowerShell scripts"
 msgstr ""
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:479
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:501
 #, fuzzy, no-c-format
 msgid "Select PowerShell script file"
 msgstr "Одаберите датотеку поглавља"
@@ -14754,9 +14786,9 @@ msgstr[1] "Уклони елеменат"
 msgstr[2] "Уклони елеменат"
 
 #: src/mkvtoolnix-gui/merge/attachments.cpp:444
-#: src/mkvtoolnix-gui/merge/input.cpp:788
-#: src/mkvtoolnix-gui/merge/input.cpp:1781
-#: src/mkvtoolnix-gui/merge/input.cpp:1823
+#: src/mkvtoolnix-gui/merge/input.cpp:793
+#: src/mkvtoolnix-gui/merge/input.cpp:1788
+#: src/mkvtoolnix-gui/merge/input.cpp:1832
 #, no-c-format
 msgid "<Do not change>"
 msgstr "<Ne menjaj>"
@@ -14792,7 +14824,7 @@ msgid "Linux/Unix shells (bash, zsh etc.)"
 msgstr "ГНУ-линукс/Јуникс љуске („bash“, „zsh“, итд.)"
 
 #: src/mkvtoolnix-gui/merge/command_line_dialog.cpp:62
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
 #, no-c-format
 msgid "MKVToolNix option files (JSON-formatted)"
 msgstr "MKVToolNix konfiguracioni fajlovi (JSON-formatirano)"
@@ -14802,336 +14834,336 @@ msgstr "MKVToolNix konfiguracioni fajlovi (JSON-formatirano)"
 msgid "Don't escape"
 msgstr "Не истичи"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:550
+#: src/mkvtoolnix-gui/merge/input.cpp:555
 #, no-c-format
 msgid "Right-click to add, append and remove files"
 msgstr "Додавање, придруживање или уклањање датотека — притисак десног тастера миша"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:551
+#: src/mkvtoolnix-gui/merge/input.cpp:556
 #, no-c-format
 msgid "Right-click for actions for all items"
 msgstr "Desni klik za radnje sa svim stavkama"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:553
+#: src/mkvtoolnix-gui/merge/input.cpp:558
 #, no-c-format
 msgid "If set to 'no' then the selected tracks will not be copied to the destination file."
 msgstr "Ako je postavljeno 'ne' onda izabrane staze neće biti kopirane u odredišni fajl."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:554
+#: src/mkvtoolnix-gui/merge/input.cpp:559
 #, no-c-format
 msgid "A name for this track that players can display helping the user choose the right track to play, e.g. \"director's comments\"."
 msgstr "Назив за овај запис који програми могу да прикажу помажући кориснику при одабиру жељеног записа (нпр. „Примедбе редитеља“)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:555
+#: src/mkvtoolnix-gui/merge/input.cpp:560
 #, no-c-format
 msgid "The language for this track that players can use for automatic track selection and display for the user."
 msgstr "Језичка поставка овог записа коју програми могу самостално да употребе за одабир записа и приказивање у изборницима"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:558
+#: src/mkvtoolnix-gui/merge/input.cpp:563
 #, no-c-format
 msgid "Make this track eligible to be played by default."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/input.cpp:559
+#: src/mkvtoolnix-gui/merge/input.cpp:564
 #, fuzzy, no-c-format
 msgid "Players should prefer tracks with the default track flag set while taking into account user preferences such as the track's language."
 msgstr "Белег „подразумева се“ — запис има предност при репродукцији."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:562
+#: src/mkvtoolnix-gui/merge/input.cpp:567
 #, fuzzy, no-c-format
 msgid "Mark this track as \"forced display\"."
 msgstr "Стави белег запису „присиљава се“."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:563
+#: src/mkvtoolnix-gui/merge/input.cpp:568
 #, no-c-format
 msgid "Use this for tracks containing onscreen text or foreign-language dialogue."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/input.cpp:566
+#: src/mkvtoolnix-gui/merge/input.cpp:571
 #, fuzzy, no-c-format
 msgid "Mark this track as \"enabled\" (the default) or \"disabled\"."
 msgstr "Стави белег запису „присиљава се“."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:567
+#: src/mkvtoolnix-gui/merge/input.cpp:572
 #, no-c-format
 msgid "Players should only consider enabled tracks for playback."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/input.cpp:575
+#: src/mkvtoolnix-gui/merge/input.cpp:580
 #, no-c-format
 msgid "Sets the lossless compression algorithm to be used for this track."
 msgstr "Поставља алгоритам сажимања без губитка квалитета за употребу са овим записом."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:576
+#: src/mkvtoolnix-gui/merge/input.cpp:581
 #, no-c-format
 msgid "If set to 'determine automatically' then mkvmerge will decide whether or not to compress and which algorithm to use based on the track type."
 msgstr "Ако је постављено на „одлучи сам“ онда ће Мкв-спојница да одлучи да ли да сажме запис или не, те, према врсти записа, који алгоритам да употреби."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:577
+#: src/mkvtoolnix-gui/merge/input.cpp:582
 #, no-c-format
 msgid "Currently only certain subtitle formats are compressed with the zlib algorithm."
 msgstr "За сада, само одређене врсте поднаписа могу да се сажимају употребом злиб-алгоритма."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:580
+#: src/mkvtoolnix-gui/merge/input.cpp:585
 #, no-c-format
 msgid "Delay this track's timestamps by a couple of ms."
 msgstr "Помери временске ознаке овог записа за неколицину милисекунди."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:581
+#: src/mkvtoolnix-gui/merge/input.cpp:586
 #, no-c-format
 msgid "The value can be negative, but keep in mind that any frame whose timestamp is negative after this calculation is dropped."
 msgstr "Вредност може да буде и негативна, али, водите рачуна, јер било који кадар са негативном временском ознаком биће одбачен након овог прорачуна."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:582
+#: src/mkvtoolnix-gui/merge/input.cpp:587
 #, no-c-format
 msgid "This works with all track types."
 msgstr "Ово је примењиво за све врсте записа."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:583
-#: src/mkvtoolnix-gui/merge/input.cpp:589
+#: src/mkvtoolnix-gui/merge/input.cpp:588
+#: src/mkvtoolnix-gui/merge/input.cpp:594
 #, fuzzy, no-c-format
 msgid "This option can also be used for chapters."
 msgstr "Ова мустра ће да се употребљава у новоствараним уносима поглавља."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:586
+#: src/mkvtoolnix-gui/merge/input.cpp:591
 #, no-c-format
 msgid "Multiply this track's timestamps with a factor."
 msgstr "Помножи временске ознаке овог записа чиниоцем."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:587
+#: src/mkvtoolnix-gui/merge/input.cpp:592
 #: src/mkvtoolnix-gui/merge/output.cpp:229
 #, no-c-format
 msgid "The value can be given either as a floating point number (e.g. 12.345) or a fraction of numbers (e.g. 123/456.78)."
 msgstr "Vrednost može biti data bilo kao broj sa pokretnim zarezom (npr. 12.345) ili razlomak (npr. 123/456)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:588
+#: src/mkvtoolnix-gui/merge/input.cpp:593
 #, no-c-format
 msgid "This works well for video and subtitle tracks but should not be used with audio tracks."
 msgstr "Ово је употребљиво за записе поднаписа и видеа, али не и за звучне записе."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:592
+#: src/mkvtoolnix-gui/merge/input.cpp:597
 #, no-c-format
 msgid "Forces the default duration or number of frames per second for a track."
 msgstr "Присиљава подразумевано трајање или број кадрова по секунди за запис."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:593
-#: src/mkvtoolnix-gui/merge/input.cpp:607
+#: src/mkvtoolnix-gui/merge/input.cpp:598
+#: src/mkvtoolnix-gui/merge/input.cpp:612
 #, no-c-format
 msgid "The value can be given either as a floating point number (e.g. 12.345) or a fraction of integer values (e.g. 123/456)."
 msgstr "Вредност може да се зада и као број са покретним зарезом (нпр. 12.345) или у облику разломка (нпр. 123/456)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:594
+#: src/mkvtoolnix-gui/merge/input.cpp:599
 #, no-c-format
 msgid "You can specify one of the units 's', 'ms', 'us', 'ns', 'fps', 'i' or 'p'."
 msgstr "Možete navesti jednu od jedinica 's', 'ms', 'us', 'ns', 'fps', 'i' ili 'p'."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:595
+#: src/mkvtoolnix-gui/merge/input.cpp:600
 #, no-c-format
 msgid "If no unit is given, 'fps' will be used."
 msgstr "Ako se ne zada jedinica, koristiće se 'fps'."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:598
+#: src/mkvtoolnix-gui/merge/input.cpp:603
 #, no-c-format
 msgid "Normally mkvmerge does not change the timing information (frame/field rate) stored in the video bitstream."
 msgstr "Природно, Мкв-спојница не мења временске ознаке садржане у битском току (брзина кадрова/поља)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:599
+#: src/mkvtoolnix-gui/merge/input.cpp:604
 #, no-c-format
 msgid "With this option that information is adjusted to match the container's timing information."
 msgstr "Овом опцијом та информација је прилагођена тако да одговара временским ознакама сандука."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:600
+#: src/mkvtoolnix-gui/merge/input.cpp:605
 #, fuzzy, no-c-format
 msgid "There are several potential sources for the container's timing information: a value given on the command line with the '--default-duration' option, the source container or the video bitstream."
 msgstr "Временске ознаке сандука могу да се узму из разних извора: преко опције за линију наредбе (--default-duration), из изворног сандука или изведено из самог битског тока."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:604
-#: src/mkvtoolnix-gui/merge/input.cpp:610
+#: src/mkvtoolnix-gui/merge/input.cpp:609
 #: src/mkvtoolnix-gui/merge/input.cpp:615
+#: src/mkvtoolnix-gui/merge/input.cpp:620
 #, no-c-format
 msgid "The Matroska container format can store the display width/height for a video track."
 msgstr "Формат Матрошка сандука може да чува податке о ширини/висини приказа видео-записа."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:605
+#: src/mkvtoolnix-gui/merge/input.cpp:610
 #, no-c-format
 msgid "This option tells mkvmerge the display aspect ratio to use when it calculates the display width/height."
 msgstr "Овом опцијом задаје се пропорција слике приказа коју ће Мкв-спојници да употреби за прорачун ширине/висине приказа."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:606
-#: src/mkvtoolnix-gui/merge/input.cpp:612
+#: src/mkvtoolnix-gui/merge/input.cpp:611
 #: src/mkvtoolnix-gui/merge/input.cpp:617
+#: src/mkvtoolnix-gui/merge/input.cpp:622
 #, no-c-format
 msgid "Note that many players don't use the display width/height values directly but only use the ratio given by these values when setting the initial window size."
 msgstr "Знајте да многи програми при репродукцији не употребљавају изравно вредности ширине/висине приказа, већ однос ових вредности за постављање почетних димензија прозора."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:611
+#: src/mkvtoolnix-gui/merge/input.cpp:616
 #, no-c-format
 msgid "This parameter is the display width in pixels."
 msgstr "Ово представља ширину приказа (у пикселима)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:616
+#: src/mkvtoolnix-gui/merge/input.cpp:621
 #, no-c-format
 msgid "This parameter is the display height in pixels."
 msgstr "Ово представља висину приказа (у пикселима)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:620
+#: src/mkvtoolnix-gui/merge/input.cpp:625
 #, no-c-format
 msgid "Sets the cropping parameters which tell a player to omit a certain number of pixels on the four sides during playback."
 msgstr "Поставља вредности за орезивање слике са све четири стране (у пикселима), а које програми не би требало да приказују при репродукцији."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:621
+#: src/mkvtoolnix-gui/merge/input.cpp:626
 #, no-c-format
 msgid "This must be a comma-separated list of four numbers for the cropping to be used at the left, top, right and bottom, e.g. '0,20,0,20'."
 msgstr "Ово мора да буде зарезом-одвојен низ четири броја за жељено орезивање слева, одозго, здесна и одоздо, као нпр. „0,20,0,20“."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:622
+#: src/mkvtoolnix-gui/merge/input.cpp:627
 #, no-c-format
 msgid "Note that the video content is not modified by this option."
 msgstr "Напомена: Овом опцијом није измењен видео-садржај."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:623
+#: src/mkvtoolnix-gui/merge/input.cpp:628
 #, no-c-format
 msgid "The values are only stored in the track headers."
 msgstr "Ове вредности се сачуване само у заглављима записа."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:624
+#: src/mkvtoolnix-gui/merge/input.cpp:629
 #, no-c-format
 msgid "Note also that there are not a lot of players that support the cropping parameters."
 msgstr "Рачунајте и на то да већи број уређаја и програма нема примењену подршку за параметар орезивања."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:627
+#: src/mkvtoolnix-gui/merge/input.cpp:632
 #, no-c-format
 msgid "Sets the stereo mode of the video track to this value."
 msgstr "Поставља стерео режим овог записа на овде задату вредност."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:628
+#: src/mkvtoolnix-gui/merge/input.cpp:633
 #, no-c-format
 msgid "If left empty then the track's original stereo mode will be kept or, if it didn't have one, none will be set at all."
 msgstr "Ako je ostavljeno prazno, originalni stereo režim staze će biti zadržan, a ako nije bilo vrednosti ništa neće biti postavljeno."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:631
+#: src/mkvtoolnix-gui/merge/input.cpp:636
 #, no-c-format
 msgid "This track contains SBR AAC/HE-AAC/AAC+ data."
 msgstr "Овај запис садржи Сбр Аак/Хе-Аак/Аак+ податке."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:632
+#: src/mkvtoolnix-gui/merge/input.cpp:637
 #, no-c-format
 msgid "Only needed for AAC source files as SBR AAC cannot be detected automatically for these files."
 msgstr "On je potreban samo za izvorne AAC fajlove, zato što SBR AAC ne može automatski biti otkriven za ove fajlove."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:633
+#: src/mkvtoolnix-gui/merge/input.cpp:638
 #, no-c-format
 msgid "Not needed for AAC tracks read from other container formats like MP4 or Matroska files."
 msgstr "Није потребно за Аак-записе читане из других врста сандука као нпр. Мп4 или Матрошка датотеке."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:636
+#: src/mkvtoolnix-gui/merge/input.cpp:641
 #, no-c-format
 msgid "Drops all HD extensions from an audio track and keeps only its lossy core."
 msgstr "Odbacuje sve HD ekstenzije iz audio staze i zadržava samo njeno lossy jezgro."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:637
+#: src/mkvtoolnix-gui/merge/input.cpp:642
 #, no-c-format
 msgid "This only works with DTS audio tracks."
 msgstr "Употребљиво само са ДТС-звучним записима."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:640
+#: src/mkvtoolnix-gui/merge/input.cpp:645
 #, no-c-format
 msgid "Removes or at least minimizes the dialog normalization gain by modifying audio headers."
 msgstr "Uklanja ili smanjuje normalizaciju dijaloga tako što menja audio zaglavlja."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:641
+#: src/mkvtoolnix-gui/merge/input.cpp:646
 #, no-c-format
 msgid "This only works with AC-3, DTS & TrueHD audio tracks."
 msgstr "Ovo važi samo za AC-3, DTS i TrueHD audio staze."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:644
+#: src/mkvtoolnix-gui/merge/input.cpp:649
 #, no-c-format
 msgid "Selects the character set a subtitle file or chapter information was written with."
 msgstr "Одабира кодну страну којом је уписана датотека поднаписа или подаци поглавља."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:645
+#: src/mkvtoolnix-gui/merge/input.cpp:650
 #, no-c-format
 msgid "Only needed in certain situations:"
 msgstr "Неопходно само у одређеним случајевима:"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:646
+#: src/mkvtoolnix-gui/merge/input.cpp:651
 #, no-c-format
 msgid "for subtitle files that do not use a byte order marker (BOM) and that are not encoded in the system's current character set (%1)"
 msgstr "за датотеке поднаписа који не употребљавају ознаку редоследа бајтова (енг. „BOM“), а који нису кодирани текућом кодном страном (%1) на систему"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:647
+#: src/mkvtoolnix-gui/merge/input.cpp:652
 #, no-c-format
 msgid "for files with chapter information (e.g. OGM, MP4) for which mkvmerge does not detect the encoding correctly"
 msgstr "за датотеке података поглавља (нпр. Огм, Мп4) чије кодирање Мкв-спојница није ваљано препознала."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:650
+#: src/mkvtoolnix-gui/merge/input.cpp:655
 #, no-c-format
 msgid "Selects for which blocks mkvmerge will produce index entries ( = cue entries)."
 msgstr "Одабира блокове за које ће Мкв-спојница да ствара уносе индекса ( = кју-уноси)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:651
+#: src/mkvtoolnix-gui/merge/input.cpp:656
 #, no-c-format
 msgid "\"Determine automatically\" is a good choice for almost all situations."
 msgstr "\"Odredi automatski\"  je dobar izbor za skoro sve situacije."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:654
+#: src/mkvtoolnix-gui/merge/input.cpp:659
 #, no-c-format
 msgid "Free-form edit field for user defined options for this track."
 msgstr "Поље за унос опција за овај запис у слободном облику."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:655
+#: src/mkvtoolnix-gui/merge/input.cpp:660
 #, no-c-format
 msgid "What you input here is added after all the other options the GUI adds so that you could overwrite any of the GUI's options for this track."
 msgstr "Оно што унесете овде додаје се након свих других опција које граф. сучеље додаје, па тако, ове опције могу пребрисати оне претходне, за овај запис."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:656
+#: src/mkvtoolnix-gui/merge/input.cpp:661
 #, no-c-format
 msgid "All occurrences of the string \"<TID>\" will be replaced by the track's track ID."
 msgstr "Свако појављивање ниске „<ЗИБ>“ биће замењено одговарајућим ИБ записа."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1412
+#: src/mkvtoolnix-gui/merge/input.cpp:1417
 #, no-c-format
 msgid "Select timestamp file"
 msgstr "Одаберите датотеку временских ознака"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1424
+#: src/mkvtoolnix-gui/merge/input.cpp:1429
 #: src/mkvtoolnix-gui/merge/output.cpp:468
 #, no-c-format
 msgid "Select tags file"
 msgstr "Одаберите датотеку ознака"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1424
+#: src/mkvtoolnix-gui/merge/input.cpp:1429
 #: src/mkvtoolnix-gui/merge/output.cpp:468
 #, no-c-format
 msgid "XML tag files"
 msgstr "ИксМЛ датотеке ознака"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1559
+#: src/mkvtoolnix-gui/merge/input.cpp:1564
 #, no-c-format
 msgid "Append media files"
 msgstr "Придружи медија-датотеке"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1559
+#: src/mkvtoolnix-gui/merge/input.cpp:1564
 #, no-c-format
 msgid "Add media files"
 msgstr "Додај медија-датотеке"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1671
+#: src/mkvtoolnix-gui/merge/input.cpp:1676
 #, no-c-format
 msgid "Unable to append files"
 msgstr "Не могу да придружим датотеке"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1671
+#: src/mkvtoolnix-gui/merge/input.cpp:1676
 #, no-c-format
 msgid "You cannot add additional parts to files that don't contain tracks."
 msgstr "Не могу да се додају прилепци датотекама које не садрже записе."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1675
+#: src/mkvtoolnix-gui/merge/input.cpp:1680
 #, no-c-format
 msgid "Add media files as additional parts"
 msgstr "Додај медија-датотеке као прилепке"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1752
+#: src/mkvtoolnix-gui/merge/input.cpp:1757
 #, fuzzy, no-c-format
 msgid "&Remove file"
 msgid_plural "&Remove files"
@@ -15139,7 +15171,7 @@ msgstr[0] "&Уклони датотеке"
 msgstr[1] "&Уклони датотеке"
 msgstr[2] "&Уклони датотеке"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1753
+#: src/mkvtoolnix-gui/merge/input.cpp:1758
 #, fuzzy, no-c-format
 msgid "Open file in &MediaInfo"
 msgid_plural "Open files in &MediaInfo"
@@ -15147,7 +15179,7 @@ msgstr[0] "Отвори датотеке уредником заглавља"
 msgstr[1] "Отвори датотеке уредником заглавља"
 msgstr[2] "Отвори датотеке уредником заглавља"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1754
+#: src/mkvtoolnix-gui/merge/input.cpp:1759
 #, fuzzy, no-c-format
 msgid "Select all &items from selected file"
 msgid_plural "Select all &items from selected files"
@@ -15155,7 +15187,7 @@ msgstr[0] "Одабери све записе посебне врс&те"
 msgstr[1] "Одабери све записе посебне врс&те"
 msgstr[2] "Одабери све записе посебне врс&те"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1774
+#: src/mkvtoolnix-gui/merge/input.cpp:1781
 #, fuzzy, no-c-format
 msgid "Open corresponding file in &MediaInfo"
 msgid_plural "Open corresponding files in &MediaInfo"
@@ -15163,126 +15195,136 @@ msgstr[0] "Отвори датотеке уредником заглавља"
 msgstr[1] "Отвори датотеке уредником заглавља"
 msgstr[2] "Отвори датотеке уредником заглавља"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1786
-#: src/mkvtoolnix-gui/merge/input.cpp:1787
+#: src/mkvtoolnix-gui/merge/input.cpp:1793
+#: src/mkvtoolnix-gui/merge/input.cpp:1794
 #, no-c-format
 msgid "&Add files"
 msgstr "&Додај датотеке"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1788
-#: src/mkvtoolnix-gui/merge/input.cpp:1789
+#: src/mkvtoolnix-gui/merge/input.cpp:1795
+#: src/mkvtoolnix-gui/merge/input.cpp:1796
 #, no-c-format
 msgid "A&ppend files"
 msgstr "&Придружи датотеке"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1790
-#: src/mkvtoolnix-gui/merge/input.cpp:1791
+#: src/mkvtoolnix-gui/merge/input.cpp:1797
+#: src/mkvtoolnix-gui/merge/input.cpp:1798
 #, no-c-format
 msgid "Add files as a&dditional parts"
 msgstr "&Додај датотеке као прилепке"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1793
+#: src/mkvtoolnix-gui/merge/input.cpp:1800
 #, no-c-format
 msgid "Remove a&ll files"
 msgstr "Уклони с&ве датотеке"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1795
+#: src/mkvtoolnix-gui/merge/input.cpp:1802
 #, no-c-format
 msgid "Set destination &file name from selected file's name"
 msgstr "Za odredišni fajl koristi ime od izabranog fajla"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1797
+#: src/mkvtoolnix-gui/merge/input.cpp:1804
 #, no-c-format
 msgid "&Select all items"
 msgstr "&Izaberi sve stavke"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1798
+#: src/mkvtoolnix-gui/merge/input.cpp:1805
 #, no-c-format
 msgid "Select all tracks of specific &type"
 msgstr "Одабери све записе посебне врс&те"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1799
+#: src/mkvtoolnix-gui/merge/input.cpp:1806
 #, no-c-format
 msgid "&Enable all items"
 msgstr "&Uključi sve stavke"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1800
+#: src/mkvtoolnix-gui/merge/input.cpp:1807
 #, no-c-format
 msgid "&Disable all items"
 msgstr "&Isključi sve stavke"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1806
-#: src/mkvtoolnix-gui/merge/input.cpp:1811
+#: src/mkvtoolnix-gui/merge/input.cpp:1808
+#, fuzzy, no-c-format
+msgid "E&nable all items from same source file"
+msgstr "Одабери све записе посебне врс&те"
+
+#: src/mkvtoolnix-gui/merge/input.cpp:1809
+#, fuzzy, no-c-format
+msgid "D&isable all items from same source file"
+msgstr "Одабери све записе посебне врс&те"
+
+#: src/mkvtoolnix-gui/merge/input.cpp:1815
+#: src/mkvtoolnix-gui/merge/input.cpp:1820
 #, no-c-format
 msgid "Afterwards &leave the settings as they are."
 msgstr "I ostavi trenutne postavke."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1807
-#: src/mkvtoolnix-gui/merge/input.cpp:1812
+#: src/mkvtoolnix-gui/merge/input.cpp:1816
+#: src/mkvtoolnix-gui/merge/input.cpp:1821
 #, no-c-format
 msgid "Afterwards create &new multiplex settings and close the current ones."
 msgstr "I napravi nove multipleks postavke a zatvori trenutne."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1808
-#: src/mkvtoolnix-gui/merge/input.cpp:1813
+#: src/mkvtoolnix-gui/merge/input.cpp:1817
+#: src/mkvtoolnix-gui/merge/input.cpp:1822
 #, no-c-format
 msgid "Afterwards &close the current multiplex settings."
 msgstr "Po završetku zatvori trenutne postavke."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1809
-#: src/mkvtoolnix-gui/merge/input.cpp:1814
+#: src/mkvtoolnix-gui/merge/input.cpp:1818
+#: src/mkvtoolnix-gui/merge/input.cpp:1823
 #, no-c-format
 msgid "Afterwards &remove all source files."
 msgstr "I ukloni sve izvorne fajlove."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1829
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1838
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #, no-c-format
 msgid "Determine automatically"
 msgstr "Odredi automatski"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1829
+#: src/mkvtoolnix-gui/merge/input.cpp:1838
 #, no-c-format
 msgid "No extra compression"
 msgstr "Bez dodatne kompresije"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "Only for I frames"
 msgstr "Samo za I slike"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "For all frames"
 msgstr "Za sve slike"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "No cues"
 msgstr "Bez cue-ova"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2253
+#: src/mkvtoolnix-gui/merge/input.cpp:2291
 #, no-c-format
 msgid "Executable not found"
 msgstr "Izvršni fajl nije nađen"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2255
+#: src/mkvtoolnix-gui/merge/input.cpp:2293
 #, no-c-format
 msgid "This function requires the application %1."
 msgstr "Ova funkcija zahteva aplikaciju %1."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2256
+#: src/mkvtoolnix-gui/merge/input.cpp:2294
 #, no-c-format
 msgid "Its installation location could not be determined automatically."
 msgstr "Njegova lokacija nije mogla biti utvrđena automatski."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2257
+#: src/mkvtoolnix-gui/merge/input.cpp:2295
 #, no-c-format
 msgid "Please select its location below."
 msgstr "Molim vas izaberite njegovu lokaciju ispod."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2258
+#: src/mkvtoolnix-gui/merge/input.cpp:2296
 #, no-c-format
 msgid "You can download the application from the following URL:"
 msgstr "Možete skinuti aplikaciju sa sledećeg URL-a:"
@@ -15787,239 +15829,239 @@ msgstr "Величина датотеке"
 msgid "(additional part)"
 msgstr "(прилепак)"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:148
+#: src/mkvtoolnix-gui/merge/tab.cpp:150
 #, no-c-format
 msgid "<No destination file>"
 msgstr "<Nema odredišnog fajla>"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:168
+#: src/mkvtoolnix-gui/merge/tab.cpp:170
 #, no-c-format
 msgid "The configuration has been loaded."
 msgstr "Поставке су учитане."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:175
+#: src/mkvtoolnix-gui/merge/tab.cpp:177
 #, no-c-format
 msgid "The settings file '%1' contains invalid settings and was not loaded."
 msgstr "Датотека поставки „%1“ није учитана јер садржи неваљале поставке."
 
 #: src/mkvtoolnix-gui/merge/tab.cpp:208
-#: src/mkvtoolnix-gui/merge/tab.cpp:242
-#: src/mkvtoolnix-gui/merge/tool.cpp:592
+#: src/mkvtoolnix-gui/merge/tab.cpp:244
+#: src/mkvtoolnix-gui/merge/tool.cpp:602
 #, no-c-format
 msgid "The configuration has been saved."
 msgstr "Поставке су сачуване."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
 #, no-c-format
 msgid "Save option file"
 msgstr "Сачувај датотеку опција"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:222
+#: src/mkvtoolnix-gui/merge/tab.cpp:224
 #, no-c-format
 msgid "The option file has been created."
 msgstr "Створена је датотека опција."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #, no-c-format
 msgid "Save settings file as"
 msgstr "Сачувај датотеку подешавања као"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #, no-c-format
 msgid "MKVToolNix GUI config files"
 msgstr "Датотеке графичких поставки Мкв-алатнице"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:425
-#: src/mkvtoolnix-gui/merge/tab.cpp:437
+#: src/mkvtoolnix-gui/merge/tab.cpp:429
+#: src/mkvtoolnix-gui/merge/tab.cpp:441
 #, no-c-format
 msgid "Cannot start multiplexing"
 msgstr "Ne mogu da počnem multipleksiranje"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:425
+#: src/mkvtoolnix-gui/merge/tab.cpp:429
 #, no-c-format
 msgid "You have to set the destination file name before you can start multiplexing or add a job to the job queue."
 msgstr "Morate da postavite odredišni fajl pre nego što možete da počnete multipleksiranje ili dodavanje novog zadatka na listu."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:437
+#: src/mkvtoolnix-gui/merge/tab.cpp:441
 #, no-c-format
 msgid "The destination file name is invalid and must be fixed before you can start multiplexing or add a job to the job queue."
 msgstr "Ime odredišnog fajla je nevažeće i mora se popraviti pre nego što počnete multipleksiranje."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:511
+#: src/mkvtoolnix-gui/merge/tab.cpp:515
 #, no-c-format
 msgid "Create file without audio track"
 msgstr "Napravi fajl bez audio staze"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:513
+#: src/mkvtoolnix-gui/merge/tab.cpp:517
 #, no-c-format
 msgid "With the current multiplex settings the destination file will not contain an audio track."
 msgstr "Sa trenutnim multipleks postavkama, odredišni fajl neće sadržati audio stazu."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:514
+#: src/mkvtoolnix-gui/merge/tab.cpp:518
 #, no-c-format
 msgid "Do you want to continue?"
 msgstr "Da li želite da nastavite?"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:515
+#: src/mkvtoolnix-gui/merge/tab.cpp:519
 #, no-c-format
 msgid "&Create file without audio track"
 msgstr "&Направи файл без аудио стазе"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:591
+#: src/mkvtoolnix-gui/merge/tab.cpp:595
 #, no-c-format
 msgid "Enter job description"
 msgstr "Унесите опис радње"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:591
+#: src/mkvtoolnix-gui/merge/tab.cpp:595
 #, no-c-format
 msgid "Please enter the new job's description."
 msgstr "Унесите опис нове радње."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:607
+#: src/mkvtoolnix-gui/merge/tab.cpp:611
 #, no-c-format
 msgid "Adding the job to the queue failed"
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:349
+#: src/mkvtoolnix-gui/merge/tool.cpp:351
 #, fuzzy, no-c-format
 msgid "Drag & drop files here to add all of them to the current multiplex settings."
 msgstr "Podrazumevano je da se svi fajlovi uvek dodaju u trenutne multipleks postavke."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:350
+#: src/mkvtoolnix-gui/merge/tool.cpp:352
 #, fuzzy, no-c-format
 msgid "Drag & drop files here to create a new multiplex settings tab & add all files there."
 msgstr "Napravi karticu sa novim multipleks postavkama i tu dodaj sve fajlove"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:351
+#: src/mkvtoolnix-gui/merge/tool.cpp:353
 #, no-c-format
 msgid "Drag & drop files here to create a new multiplex settings tab per dropped file & add one file to each new tab."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:352
+#: src/mkvtoolnix-gui/merge/tool.cpp:354
 #, no-c-format
 msgid "Drag & drop image files here to attach them as cover images to be used by players."
 msgstr ""
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:353
+#: src/mkvtoolnix-gui/merge/tool.cpp:355
 #, fuzzy, no-c-format
 msgid "Drag & drop image files here to attach them as general attachments."
 msgstr "Podrazumevano je da se svi fajlovi uvek dodaju u trenutne multipleks postavke."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
 #, no-c-format
 msgid "Open settings file"
 msgstr "Отвори датотеку поставки"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:402
+#: src/mkvtoolnix-gui/merge/tool.cpp:404
 #, no-c-format
 msgid "The job has been added to the job queue."
 msgstr "Zadatak je dodat na listu zadataka."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:483
+#: src/mkvtoolnix-gui/merge/tool.cpp:485
 #, no-c-format
 msgid "Close modified settings"
 msgstr "Zatvori izmenjene postavke"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:484
+#: src/mkvtoolnix-gui/merge/tool.cpp:486
 #, no-c-format
 msgid "The multiplex settings creating \"%1\" have been modified. Do you really want to close? All changes will be lost."
 msgstr "Multipleks postavke koje kreiraju \"%1\" su izmenjene. Da li zaista želite da zatvorite? Sve izmene će biti izgubljene."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:485
+#: src/mkvtoolnix-gui/merge/tool.cpp:487
 #, no-c-format
 msgid "&Close settings"
 msgstr "&Zatvori postavke"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:654
+#: src/mkvtoolnix-gui/merge/tool.cpp:664
 #, no-c-format
 msgid "mkvmerge command line"
 msgstr "Линија наредбе Мкв-спојнице"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:849
+#: src/mkvtoolnix-gui/merge/tool.cpp:859
 #, no-c-format
 msgid "&Next multiplex settings"
 msgstr "&Sledeća kartica"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:850
+#: src/mkvtoolnix-gui/merge/tool.cpp:860
 #, no-c-format
 msgid "&Previous multiplex settings"
 msgstr "&Prethodna kartica"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1118
-#: src/mkvtoolnix-gui/merge/tool.cpp:1119
+#: src/mkvtoolnix-gui/merge/tool.cpp:1128
+#: src/mkvtoolnix-gui/merge/tool.cpp:1129
 #, fuzzy, no-c-format
 msgid "Identifying files"
 msgstr "Додавање датотека"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1155
+#: src/mkvtoolnix-gui/merge/tool.cpp:1165
 #, no-c-format
 msgid "Adding chapter files"
 msgstr "Dodavanje poglavlja"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1157
+#: src/mkvtoolnix-gui/merge/tool.cpp:1167
 #, no-c-format
 msgid "The file '%1' contains chapters."
 msgstr "Fajl '%1' sadrži poglavlja."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1158
-#: src/mkvtoolnix-gui/merge/tool.cpp:1173
-#: src/mkvtoolnix-gui/merge/tool.cpp:1188
+#: src/mkvtoolnix-gui/merge/tool.cpp:1168
+#: src/mkvtoolnix-gui/merge/tool.cpp:1183
+#: src/mkvtoolnix-gui/merge/tool.cpp:1198
 #, no-c-format
 msgid "These aren't treated like other source files in MKVToolNix."
 msgstr "Takvi fajlovi nisu tretirani kao drugi izvorni fajlovi u MKVToolNix-u."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1159
+#: src/mkvtoolnix-gui/merge/tool.cpp:1169
 #, no-c-format
 msgid "Instead such a file must be set via the 'chapter file' option on the 'output' tab."
 msgstr "Umesto toga, takav fajl mora biti učitan preko opcije 'fajl sa poglavljima' u kartici 'izlaz'."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1160
-#: src/mkvtoolnix-gui/merge/tool.cpp:1175
-#: src/mkvtoolnix-gui/merge/tool.cpp:1190
+#: src/mkvtoolnix-gui/merge/tool.cpp:1170
+#: src/mkvtoolnix-gui/merge/tool.cpp:1185
+#: src/mkvtoolnix-gui/merge/tool.cpp:1200
 #, no-c-format
 msgid "The GUI will enter the dropped file's file name into that control replacing any file name which might have been set earlier."
 msgstr "Program će naziv prevučenog fajla uneti u odgovarajuće polje menjajući bilo koji naziv koji je možda postavljen ranije."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1170
+#: src/mkvtoolnix-gui/merge/tool.cpp:1180
 #, no-c-format
 msgid "Adding segment info files"
 msgstr "Dodavanje segment info fajlova"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1172
+#: src/mkvtoolnix-gui/merge/tool.cpp:1182
 #, no-c-format
 msgid "The file '%1' contains segment information."
 msgstr "Fajl '%1' sadrži segment informaciju."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1174
+#: src/mkvtoolnix-gui/merge/tool.cpp:1184
 #, no-c-format
 msgid "Instead such a file must be set via the 'segment info' option on the 'output' tab."
 msgstr "Umesto toga, takav fajl mora biti učitan preko opcije 'segment info' u kartici 'izlaz'."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1185
+#: src/mkvtoolnix-gui/merge/tool.cpp:1195
 #, no-c-format
 msgid "Adding tag files"
 msgstr "Dodavanje tagova"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1187
+#: src/mkvtoolnix-gui/merge/tool.cpp:1197
 #, no-c-format
 msgid "The file '%1' contains tags."
 msgstr "Fajl '%1' sadrži tagove."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1189
+#: src/mkvtoolnix-gui/merge/tool.cpp:1199
 #, no-c-format
 msgid "Instead such a file must be set via the 'global tags' option on the 'output' tab."
 msgstr "Umesto toga, takav fajl mora biti učitan preko opcije 'globalni tagovi' u kartici 'izlaz'."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1205
+#: src/mkvtoolnix-gui/merge/tool.cpp:1215
 #, fuzzy, no-c-format
 msgid "&Continue identification"
 msgstr "Шифровање садржаја"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1252
-#: src/mkvtoolnix-gui/merge/tool.cpp:1257
+#: src/mkvtoolnix-gui/merge/tool.cpp:1262
+#: src/mkvtoolnix-gui/merge/tool.cpp:1267
 #, no-c-format
 msgid "Scanning directory"
 msgstr "Истражујем директоријум"
@@ -16545,12 +16587,12 @@ msgstr "&Sledeća kartica"
 msgid "&Previous job output tab"
 msgstr "&Prethodna kartica"
 
-#: src/mpegparser/M2VParser.cpp:416
+#: src/mpegparser/M2VParser.cpp:429
 #, fuzzy, no-c-format
 msgid "Single field picture detected. Fix the MPEG2 video stream before attempting to multiplex it.\n"
 msgstr "Откривен је кадар са једним пољем пре заглавља „групе слика“ (енг. „GOP“). Поправите Мпег2-видео пре покушаја сједињавања.\n"
 
-#: src/mpegparser/M2VParser.cpp:440
+#: src/mpegparser/M2VParser.cpp:453
 #, no-c-format
 msgid "Found at least one B frame without second reference in a non closed GOP.\n"
 msgstr "Нађена је барем један Б-кадар без другог указивача у отвореној „групи слика“ (енг. „GOP“).\n"

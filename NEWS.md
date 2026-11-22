@@ -1,4 +1,4 @@
-# Version ?
+# Version 104.0 "Chimera" 2026-11-22
 
 ## New features and enhancements
 
@@ -14,14 +14,134 @@
 
 ## Bug fixes
 
+  #6320. Fixes #6321.
+* build system: fixed a syntax error with the upcoming Ruby 4.1.0. Fixes
+  #6334.
+* mkvmerge: AVC/H.264, HEVC/H.265, VC-1, MPEG-1/2 video: when calculating
+  timestamps for frames for which the source container doesn't provide a
+  timestamp (e.g. when reading elementary streams, or for container types
+  where exact timestamps are only available for some of the frames such as
+  MPEG transport/program streams) the timestamps will now be calculated from
+  the stream's last provided timestamp and the frame timing information in the
+  bitstream if that information is present. Fixes timestamp calculation being
+  off by 1ms between what mkvmerge calculates based on nanoseconds vs. what
+  the bitstream's internal clock says. Patch by wingedonezero. Fixes #6323.
+* mkvmerge: AVC/H.264: fix bitstream timing information: when `60000/1001p` is
+  selected the wrong rational `120/1` was written to the bistream. Fixed to
+  write `120.000/1.001` instead. Fixes #6317.
+* mkvmerge: FLAC, Matroska readers: when copying attachments (pictures) from
+  these source file types, the embedded names will be striped of any path
+  component. Reported by Prakash Tomar <prakash_tomar@outlook.com>.
+* mkvmerge: MP4 reader: fixed losing video frames at the end of the file due
+  to not flushing the packetizers under certain circumstances (when the video
+  track isn't the longest track in the file). Introduced during the fix of
+* mkvmerge: MP4 reader: fixed calculating the frame durations by using the
+  duration map from the `stts` atom instead of the difference between
+  consecutive frames. Fixes mostly the duration of the last frame of subtitle
+  tracks which would use the average frame duration before the fix. Fixes
+  #6333.
+* mkvmerge: SSA/ASS reader: fixed file identification taking a long time for
+  large files as all entries were parsed during identification already. Fixes
+  #6324.
+
+## New features and enhancements
+
+* MKVToolNix GUI: multiplexer, chapter & header editors, info tool: added menu
+  entries for saving & closing the current in one step. Implements #6330.
+
+## Security fixes
+
+* mkvextract: attachments: when not specifying a file name to write to
+  mkvextract uses the one stored in the source Matroska file. However, it will
+  now strip all path components from that stored name & only use to the file
+  name portion of it. This one is written to the current working
+  directory. Reported by Prakash Tomar <prakash_tomar@outlook.com>.
+
+
+# Version 103.0 "The Darkness" 2026-10-18
+
+## New features and enhancements
+
+* mkvmerge: AVC/H.264: the stereo mode is now set from the frame packing
+  arrangement SEI message in the video stream if neither the command line
+  nor the container specifies one. This works for MP4, Matroska, AVC
+  elementary stream and MPEG transport stream input and is already known
+  during file identification. Implements the AVC part of #6309.
+* mkvmerge: HEVC/H.265: the stereo mode is now set from the frame packing
+  arrangement SEI message in the video stream if neither the command line
+  nor the container specifies one. This works for MP4, Matroska, HEVC
+  elementary stream and MPEG transport stream input and is already known
+  during file identification. Implements the HEVC part of #6309.
+* MKVToolNix GUI: multiplexer: added new actions to the tracks context menu
+  for enabling/disabling all items belonging to the same source file as the
+  selected item. Implements #6318.
+
+## Bug fixes
+
+* mkvmerge: MP4 reader: fixed losing video frames at the end of the file due
+  to flushing the packetizers too early (when the first track ends instead of
+  only when all tracks in the file have ended). Another byproduct is that
+  `BlockDuration` attributes aren't set for the last frame when they aren't
+  needed anymore. Fixes #6320.
+* MKVToolNix GUI: multiplexer: when identification fails due to an
+  unrecognized or unsupported format, clicking the "Cancel" button in the
+  error dialog shown no longer locks up the GUI in the state of
+  "identification is still running", which disabled most elements. Fixes
+  #6298.
+* MKVToolNix GUI: chapter editor: when adding chapters mandatory elements set
+  to their default values are removed in the underlying data structures. This
+  restores consistency to how the chapter editor worked when copying values
+  from the UI into them for the selected chapter. The result is that those
+  elements won't show up in saved XML/Matroska files even if they have never
+  been selected in the UI. Fixes #6294.
+* macOS: GUI: fixed check boxes in lists such as the multiplexer's track list
+  being invisible on macOS 27 by patching the Qt bundled with the app. Patch
+  by corticalcode, based on the fix J.D. Purcell proposed in QTBUG-150017.
+  Fixes #6307.
+
+
+# Version 102.0 "Little Houses" 2026-09-14
+
+## Bug fixes
+
+* MKVToolNix GUI: executing actions, type "execute a program": all the
+  variables (`<MTX_…>`) will now be replaced again in the argument list to the
+  program to be executed. This was broken in v100. Fixes #6306.
+
+## Security fixes
+
+* CVE-2026-90783: avilib: fixed potential heap overflows/invalid memory access
+  in the ODML index handling due to unsiged integer multiplication wrapping
+  around (colloquially known as "overflowing") with specifically crafted AVI
+  files. Affects only mkvmerge as the other tools do not read AVIs. Reported
+  by Tristan Madani <TristanInSec@gmail.com>.
+
+
+# Version 101.0 "Time To Turn" 2026-08-24
+
+## New features and enhancements
+
+* translations: substantial extension of the Czech translation by Michal
+  Várady.
+
+## Bug fixes
+
+* mkvmerge: TrueHD parser: fixed mkvmerge dropping the last TrueHD frame if
+  its size was smaller than 12 bytes. Fixes #6296.
+* MKVToolNix GUI: job runner: the variable `<MTX_INSTALLATION_DIRECTORY>` will
+  be replaced in the executable position of the command-line for the program
+  to execute again. Fixes #6299.
 * Windows: fixed converting the scalable SVG icons into the bitmap `.ico` ones
   used on Windows so that the grey background remains uniform & doesn't get
   garbled. Fixes #6280.
 
 ## Build system changes
 
-* The bundled libraries `libEBML` & `libMatroska` were updated to v1.4.6 &
-  v1.7.2 respectively.
+* The bundled libraries libEBML & libMatroska were updated to v1.4.7 &
+  v1.7.2 respectively. Those versions fix various possible invalid memory
+  accesses when reading data broken in certain, very specific ways, making
+  them security sensitive.
+* libEBML v1.4.7 & libMatroska v1.7.2 are now required.
 * The meta info file `org.bunkus.mkvtoolnix-gui.appdata.xml` was renamed
   to `org.bunkus.mkvtoolnix-gui.metainfo.xml`.
 

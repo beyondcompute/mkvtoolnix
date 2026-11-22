@@ -212,6 +212,9 @@ Matteo Angelino <matteo.maff@gmail.com>
 Michael Cancilla <michael.cancilla@rovicorp.com>
     * h.265/HEVC support
 
+Michal Várady <miko.vaji@gmail.com>
+    * Czech translation
+
 Mihail Zenkov <mihail.zenkov@gmail.com>
     * Support for reading MP2 audio tracks from OGM files
 
@@ -415,6 +418,10 @@ Vlad Anisimov <uniss@ua.fm>
 
 wck317 <wck317-wck317@yahoo.com>
     * Chinese Traditional translation
+
+wingedonezero <?@?>
+    * Frame timing calculation from bitstream timing information for
+      AVC/H.264, HEVC/H.265, VC-1, MPEG-1/2 video
 
 Xabier (Azpidatziak) Aramendi <azpidatziak@gmail.com>
     * Basque translation of the programs and the installer

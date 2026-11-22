@@ -3,8 +3,8 @@
 <!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN" "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd"
 [
 <!ENTITY product "mkvtoolnix-gui">
-<!ENTITY version "100.0">
-<!ENTITY date "2026-07-05">
+<!ENTITY version "104.0">
+<!ENTITY date "2026-11-22">
 
 <!ENTITY mkvmerge "<citerefentry><refentrytitle>mkvmerge</refentrytitle><manvolnum>1</manvolnum></citerefentry>">
 <!ENTITY mkvinfo "<citerefentry><refentrytitle>mkvinfo</refentrytitle><manvolnum>1</manvolnum></citerefentry>">
@@ -68,7 +68,7 @@
   </para>
 
   <para>
-   Listing configuration file names with the extension <literal>.mtxcfg</literal> causes the GUI to load the those configuration files in
+   Listing configuration file names with the extension <literal>.mtxcfg</literal> causes the GUI to load those configuration files in
    the appropriate tool. Any other file name is added as a source file for multiplexing, opened in the info tool, the chapter editor or in
    the header editor depending on the current mode. The current mode can be changed with <option>--merge</option>, <option>--info</option>,
    <option>--edit-chapters</option> or <option>--edit-headers</option>. The default mode is adding files for multiplexing.

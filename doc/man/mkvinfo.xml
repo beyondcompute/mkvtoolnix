@@ -3,8 +3,8 @@
 <!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN" "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd"
 [
 <!ENTITY product "mkvinfo">
-<!ENTITY version "100.0">
-<!ENTITY date "2026-07-05">
+<!ENTITY version "104.0">
+<!ENTITY date "2026-11-22">
 
 <!ENTITY mkvmerge "<citerefentry><refentrytitle>mkvmerge</refentrytitle><manvolnum>1</manvolnum></citerefentry>">
 <!ENTITY mkvinfo "<citerefentry><refentrytitle>mkvinfo</refentrytitle><manvolnum>1</manvolnum></citerefentry>">
@@ -320,8 +320,8 @@
   </para>
 
   <para>
-   At level 3 and above &mkvinfo; will print some information that is not directly connected to a &matroska; element. All other elements
-   only print stuff about the elements that were just found. Level 3 adds meta information to ease debugging (read: it's intended for
+   At level 3 and above &mkvinfo; will print some information that is not directly connected to a &matroska; element. At all other levels it
+   only prints information about the elements that were just found. Level 3 adds meta information to ease debugging (read: it's intended for
    developers only). All lines written by level 3 are enclosed in square brackets to make filtering them out easy.
   </para>
  </refsect1>

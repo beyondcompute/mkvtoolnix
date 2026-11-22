@@ -225,7 +225,7 @@ class qtmp4_reader_c;
 struct qtmp4_demuxer_c {
   qtmp4_reader_c &m_reader;
 
-  bool ok{}, m_tables_updated{}, m_timestamps_calculated{}, m_enabled{true};
+  bool ok{}, m_tables_updated{}, m_timestamps_calculated{}, m_enabled{true}, m_finished{false};
 
   char type;
   uint32_t id, container_id;
@@ -266,6 +266,7 @@ struct qtmp4_demuxer_c {
   memory_cptr stsd;
   unsigned int stsd_non_priv_struct_size;
   uint32_t v_width, v_height, v_bitdepth, v_display_width_flt{}, v_display_height_flt{};
+  std::optional<stereo_mode_c::mode> v_stereo_mode;
   uint16_t v_color_primaries, v_color_transfer_characteristics, v_color_matrix_coefficients;
   bool m_hevc_is_annex_b{};
   std::deque<int64_t> references;
@@ -377,6 +378,7 @@ struct qtmp4_demuxer_c {
   void derive_track_params_from_ac3_audio_bitstream();
   bool derive_track_params_from_avc_bitstream();
   void derive_track_params_from_dts_audio_bitstream();
+  void derive_track_params_from_hevc_bitstream();
   void derive_track_params_from_mp3_audio_bitstream();
   bool derive_track_params_from_opus_private_data();
   bool derive_track_params_from_vorbis_private_data();
@@ -384,6 +386,7 @@ struct qtmp4_demuxer_c {
 
   void set_packetizer_display_dimensions();
   void set_packetizer_color_properties();
+  void set_packetizer_stereo_mode();
   void set_packetizer_block_addition_mappings();
 
 
@@ -613,6 +616,8 @@ protected:
   virtual std::string read_string_atom(qt_atom_t atom, size_t num_skipped);
 
   virtual void process_atom(qt_atom_t const &parent, int level, std::function<void(qt_atom_t const &)> const &handler);
+
+  virtual file_status_e finish_demuxer(qtmp4_demuxer_c &dmx);
 };
 
 #if FMT_VERSION >= 90000

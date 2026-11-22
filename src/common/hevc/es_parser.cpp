@@ -407,7 +407,7 @@ es_parser_c::handle_pps_nalu(memory_cptr const &nalu,
 void
 es_parser_c::handle_sei_nalu(memory_cptr const &nalu,
                              extra_data_position_e extra_data_position) {
-  if (parse_sei(mpeg::nalu_to_rbsp(nalu), m_user_data))
+  if (parse_sei(mpeg::nalu_to_rbsp(nalu), m_user_data, &m_stereo_mode))
     add_nalu_to_extra_data(nalu, extra_data_position);
 }
 
@@ -649,6 +649,21 @@ es_parser_c::duration_for(mtx::xyzvc::slice_info_t const &si)
                    : -1 != m_container_default_duration                                               ? m_container_default_duration * 2
                    :                                                                                    20000000 * 2;
   return duration;
+}
+
+mtx::xyzvc::frame_timing_t
+es_parser_c::timing_for(mtx::xyzvc::slice_info_t const &si)
+  const {
+  // the SPS gives a picture's length; the other values are a field's
+  if (-1 != m_forced_default_duration)
+    return { m_forced_default_duration, 1'000'000'000, 2 };
+  if ((m_sps_info_list.size() > si.sps) && m_sps_info_list[si.sps].timing_info_valid())
+    return { m_sps_info_list[si.sps].num_units_in_tick, m_sps_info_list[si.sps].time_scale, 1 };
+  if (-1 != m_stream_default_duration)
+    return { m_stream_default_duration, 1'000'000'000, 2 };
+  if (-1 != m_container_default_duration)
+    return { m_container_default_duration, 1'000'000'000, 2 };
+  return { 20'000'000, 1'000'000'000, 2 };
 }
 
 unsigned int

@@ -151,13 +151,13 @@ Tab::load(QString const &fileName) {
   }
 }
 
-void
+bool
 Tab::save() {
   auto p = p_func();
 
   JobSettingsDialog dlg{this, p->m_savedFileName};
   if (dlg.exec() == QDialog::Rejected)
-    return;
+    return false;
 
   auto settings                    = dlg.settings();
   auto newConfig                   = std::make_shared<InfoConfig>();
@@ -180,9 +180,13 @@ Tab::save() {
   job->setDateAdded(QDateTime::currentDateTime());
   job->setDescription(job->displayableDescription());
 
-  if (MainWindow::jobTool()->addJob(std::static_pointer_cast<Jobs::Job>(job))
-      && Util::Settings::get().m_switchToJobOutputAfterStarting)
+  if (!MainWindow::jobTool()->addJob(std::static_pointer_cast<Jobs::Job>(job)))
+    return false;
+
+  if (Util::Settings::get().m_switchToJobOutputAfterStarting)
     MainWindow::get()->switchToTool(MainWindow::watchJobTool());
+
+  return true;
 }
 
 void

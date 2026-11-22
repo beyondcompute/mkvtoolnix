@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: mkvtoolnixgui\n"
 "Report-Msgid-Bugs-To: Moritz Bunkus <mo@bunkus.online>\n"
-"POT-Creation-Date: 2026-06-06 22:19+0200\n"
+"POT-Creation-Date: 2026-11-22 12:24+0100\n"
 "PO-Revision-Date: 2016-01-14 08:27+0000\n"
 "Last-Translator: tmtisfree <tmtisfree@free.fr>, 2016-2026\n"
 "Language-Team: French (http://app.transifex.com/moritz-bunkus/mkvtoolnix/language/fr/)\n"
@@ -45,8 +45,8 @@ msgstr "filtre de premier ordre trouvé dans l'audio du CD/DVD/MPEG"
 #: src/common/kax_info.cpp:867
 #: src/common/kax_info.cpp:880
 #: src/common/stereo_mode.cpp:70
-#: src/input/r_matroska.cpp:131
-#: src/input/r_matroska.cpp:3019
+#: src/input/r_matroska.cpp:135
+#: src/input/r_matroska.cpp:3101
 #: src/mkvtoolnix-gui/info/element_viewer_dialog.cpp:118
 #: src/mkvtoolnix-gui/info/model.cpp:119
 #: src/mkvtoolnix-gui/info/model.cpp:120
@@ -1109,15 +1109,25 @@ msgstr "Indique à mkvmerge d'utiliser les ID de codec A_AC3/BSID9 et A_AC3/BSID
 
 #: src/common/hacks.cpp:73
 #, no-c-format
+msgid "Video frames without a container timestamp (e.g. from elementary stream files) are normally timed by counting fields or frames from the last known timestamp, each timestamp worked out exactly and rounded to the nearest nanosecond."
+msgstr ""
+
+#: src/common/hacks.cpp:74
+#, no-c-format
+msgid "If this hack is enabled, mkvmerge adds up frame durations cut to whole nanoseconds as earlier versions did, which makes the timestamps fall slowly behind the stream's own clock."
+msgstr ""
+
+#: src/common/hacks.cpp:75
+#, no-c-format
 msgid "No help available."
 msgstr "Aucune aide disponible."
 
-#: src/common/hacks.cpp:95
+#: src/common/hacks.cpp:97
 #, no-c-format
 msgid "Valid hacks are:\n"
 msgstr "Les solutions valides sont :\n"
 
-#: src/common/hacks.cpp:119
+#: src/common/hacks.cpp:121
 #, no-c-format, c++-format
 msgid "'{0}' is not a valid hack.\n"
 msgstr "« {0} » n'est pas une solution valide.\n"
@@ -1260,7 +1270,7 @@ msgid "Segment"
 msgstr "Segment"
 
 #: src/common/kax_element_names.cpp:87
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:615
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:617
 #: src/propedit/options.cpp:197
 #: src/propedit/propedit_cli_parser.cpp:167
 #: src/propedit/propedit_cli_parser.cpp:279
@@ -1887,7 +1897,7 @@ msgstr "Indicateur « Affichage forcé »"
 
 #: src/common/kax_element_names.cpp:213
 #: src/common/property_element.cpp:146
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2324
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2323
 #: src/mkvtoolnix-gui/forms/merge/select_disc_library_information_dialog.h:76
 #: src/mkvtoolnix-gui/forms/merge/select_playlist_dialog.h:320
 #: src/mkvtoolnix-gui/forms/merge/select_playlist_dialog.h:334
@@ -2041,7 +2051,7 @@ msgstr "État du codec de référence CUE"
 
 #: src/common/kax_element_names.cpp:246
 #: src/mkvtoolnix-gui/forms/header_editor/attachments_page.h:109
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2347
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2346
 #: src/mkvtoolnix-gui/header_editor/attachments_page.cpp:18
 #: src/propedit/options.cpp:220
 #, no-c-format
@@ -2465,8 +2475,8 @@ msgstr "{0} : une exception s'est produite (message : {1} ; type : {2})."
 #: src/common/kax_file.cpp:58
 #: src/common/kax_file.cpp:64
 #: src/common/kax_file.cpp:70
-#: src/input/r_matroska.cpp:1768
-#: src/input/r_matroska.cpp:2501
+#: src/input/r_matroska.cpp:1846
+#: src/input/r_matroska.cpp:2579
 #, no-c-format
 msgid "This usually indicates a damaged file structure."
 msgstr "Ceci indique généralement une structure de fichier endommagée."
@@ -2474,15 +2484,15 @@ msgstr "Ceci indique généralement une structure de fichier endommagée."
 #: src/common/kax_file.cpp:59
 #: src/common/kax_file.cpp:65
 #: src/common/kax_file.cpp:71
-#: src/input/r_matroska.cpp:1768
-#: src/input/r_matroska.cpp:2501
+#: src/input/r_matroska.cpp:1846
+#: src/input/r_matroska.cpp:2579
 #, no-c-format
 msgid "The file will not be processed further."
 msgstr "Le fichier ne peut pas être traité davantage."
 
 #: src/common/kax_file.cpp:69
-#: src/input/r_matroska.cpp:1767
-#: src/input/r_matroska.cpp:2500
+#: src/input/r_matroska.cpp:1845
+#: src/input/r_matroska.cpp:2578
 #, no-c-format, c++-format
 msgid "{0}: an unknown exception occurred."
 msgstr "{0} : une exception inconnue s'est produite."
@@ -2697,14 +2707,14 @@ msgstr "Piste {0} : {1}, identifiant du codec : {2}{3}{4}{5}\n"
 
 #: src/common/kax_info.cpp:639
 #: src/common/kax_info.cpp:842
-#: src/input/r_matroska.cpp:132
+#: src/input/r_matroska.cpp:136
 #, no-c-format
 msgid "audio"
 msgstr "audio"
 
 #: src/common/kax_info.cpp:640
 #: src/common/kax_info.cpp:843
-#: src/input/r_matroska.cpp:134
+#: src/input/r_matroska.cpp:138
 #, no-c-format
 msgid "video"
 msgstr "vidéo"
@@ -2717,7 +2727,7 @@ msgstr "sous-titres"
 
 #: src/common/kax_info.cpp:642
 #: src/common/kax_info.cpp:845
-#: src/input/r_matroska.cpp:133
+#: src/input/r_matroska.cpp:137
 #, no-c-format
 msgid "buttons"
 msgstr "boutons"
@@ -3185,7 +3195,7 @@ msgid "A unique ID to identify the Track. This should be kept the same when maki
 msgstr "Un identifiant unique pour identifier la piste. Il devrait être conservé lors d'une copie de flux directe de la piste vers un autre fichier."
 
 #: src/common/property_element.cpp:135
-#: src/mkvtoolnix-gui/merge/input.cpp:572
+#: src/mkvtoolnix-gui/merge/input.cpp:577
 #, no-c-format
 msgid "Can be set if the track contains commentary."
 msgstr "Peut être posé si la piste contient un commentaire."
@@ -3211,25 +3221,25 @@ msgid "Can be set for tracks containing onscreen text or foreign-language dialog
 msgstr "Peut être posé les pistes contenant du texte à l'écran ou des dialogues en langues étrangères."
 
 #: src/common/property_element.cpp:139
-#: src/mkvtoolnix-gui/merge/input.cpp:568
+#: src/mkvtoolnix-gui/merge/input.cpp:573
 #, no-c-format
 msgid "Can be set if the track is suitable for users with hearing impairments."
 msgstr "Peut être posé si la piste est adaptée aux malentendants."
 
 #: src/common/property_element.cpp:140
-#: src/mkvtoolnix-gui/merge/input.cpp:571
+#: src/mkvtoolnix-gui/merge/input.cpp:576
 #, no-c-format
 msgid "Can be set if the track is in the content's original language (not a translation)."
 msgstr "Peut être posé si la piste est dans la langue d'origine du contenu (pas une traduction)."
 
 #: src/common/property_element.cpp:141
-#: src/mkvtoolnix-gui/merge/input.cpp:570
+#: src/mkvtoolnix-gui/merge/input.cpp:575
 #, no-c-format
 msgid "Can be set if the track contains textual descriptions of video content suitable for playback via a text-to-speech system for a visually-impaired user."
 msgstr "Peut être posé si la piste contient l'audiodescription de contenu vidéo adaptée à la lecture vocale pour l'utilisateur malvoyant."
 
 #: src/common/property_element.cpp:142
-#: src/mkvtoolnix-gui/merge/input.cpp:569
+#: src/mkvtoolnix-gui/merge/input.cpp:574
 #, no-c-format
 msgid "Can be set if the track is suitable for users with visual impairments."
 msgstr "Peut être posé si la piste est adaptée aux malvoyants."
@@ -4179,17 +4189,22 @@ msgstr "La balise ou l'attribut « {0} » à la position {1} contient des donné
 msgid "The tag or attribute '{0}' at position {1} contains data that is outside its allowed range."
 msgstr "La balise ou l'attribut « {0} » à la position {1} contient des données en dehors de l'intervalle autorisé."
 
-#: src/extract/attachments.cpp:103
+#: src/extract/attachments.cpp:104
 #, no-c-format, c++-format
 msgid "An attachment with the ID {0} was not found.\n"
 msgstr "Une pièce jointe avec l'identifiant {0} est introuvable.\n"
 
-#: src/extract/attachments.cpp:109
+#: src/extract/attachments.cpp:111
+#, no-c-format, c++-format
+msgid "Attachment {0}: neither was a file name to write to given on the command line, nor is one stored in the source file.\n"
+msgstr ""
+
+#: src/extract/attachments.cpp:113
 #, no-c-format, c++-format
 msgid "The attachment #{0}, ID {1}, MIME type {2}, size {3}, is written to '{4}'.\n"
 msgstr "La pièce jointe n° {0}, ID {1}, type MIME {2}, taille {3}, est incorporée à « {4} ».\n"
 
-#: src/extract/attachments.cpp:115
+#: src/extract/attachments.cpp:119
 #: src/extract/cues.cpp:73
 #: src/extract/mkvextract.cpp:79
 #: src/extract/tracks.cpp:390
@@ -4594,7 +4609,7 @@ msgstr "Impossible d'ouvrir le fichier d'horodatages « {0} » en écriture ({1}
 #: src/extract/tracks.cpp:386
 #, no-c-format, c++-format
 msgid "The cue sheet for track {0} will be written to '{1}'.\n"
-msgstr "La feuille de montage CUE pour la piste {0} sera écrite dans le fichier « {1} ».\n"
+msgstr "La feuille de montage CUE pour la piste {0} sera écrite dans le fichier '{1}'.\n"
 
 #: src/extract/tracks.cpp:420
 #, no-c-format, c++-format
@@ -4929,200 +4944,200 @@ msgstr "Impossible de trouver des entêtes DTS valides dans les premières trame
 msgid "Invalid Vorbis headers in AVI audio track."
 msgstr "Entêtes Vorbis invalides dans la piste audio AVI."
 
-#: src/input/r_flac.cpp:91
+#: src/input/r_flac.cpp:92
 #, no-c-format
 msgid "flac_reader: could not initialize the FLAC packetizer.\n"
 msgstr "flac_reader : impossible d'initialiser le module de sortie FLAC.\n"
 
-#: src/input/r_flac.cpp:126
+#: src/input/r_flac.cpp:127
 #, no-c-format
 msgid "+-> Parsing the FLAC file. This can take a LONG time.\n"
 msgstr "+-> Analyse du fichier FLAC. Cela peut prendre BEAUCOUP de temps.\n"
 
-#: src/input/r_flac.cpp:134
+#: src/input/r_flac.cpp:135
 #, no-c-format
 msgid "No metadata block found. This file is broken.\n"
 msgstr "Aucun bloc de métadonnées trouvé. Ce fichier est défectueux.\n"
 
-#: src/input/r_flac.cpp:153
+#: src/input/r_flac.cpp:154
 #, no-c-format, c++-format
 msgid "+-> Pre-parsing FLAC file: {0}%{1}"
 msgstr "+-> Analyse rapide du fichier FLAC : {0}%{1}"
 
-#: src/input/r_flac.cpp:176
+#: src/input/r_flac.cpp:177
 #, no-c-format
 msgid "+-> Pre-parsing FLAC file: 100%\n"
 msgstr "+-> Analyse rapide du fichier FLAC : 100%\n"
 
-#: src/input/r_flac.cpp:181
+#: src/input/r_flac.cpp:182
 #, no-c-format
 msgid "flac_reader: Could not read all header packets.\n"
 msgstr "flac_reader : impossible de lire tous les paquets d'entête.\n"
 
-#: src/input/r_matroska.cpp:135
+#: src/input/r_matroska.cpp:139
 #, no-c-format
 msgid "subtitle"
 msgstr "sous-titre"
 
-#: src/input/r_matroska.cpp:423
+#: src/input/r_matroska.cpp:430
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no WAVEFORMATEX struct present. Therefore we don't have a format ID to identify the audio codec used.\n"
 msgstr "matroska_reader : l'identifiant de codec de la piste {0} est « {1} » mais aucune structure WAVEFORMATEX n'est présente. Il n'y a donc pas d'identifiant de format pour identifier le codec vidéo utilisé.\n"
 
-#: src/input/r_matroska.cpp:445
+#: src/input/r_matroska.cpp:452
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} samples per second, but WAVEFORMATEX says that there are {2}.\n"
 msgstr "matroska_reader : (mode de compatibilité MS, piste {0}) Matroska dit qu'il y a {1} échantillons par seconde mais WAVEFORMATEX dit qu'il y en a {2}.\n"
 
-#: src/input/r_matroska.cpp:454
+#: src/input/r_matroska.cpp:461
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} channels, but the WAVEFORMATEX says that there are {2}.\n"
 msgstr "matroska_reader : (mode de compatibilité MS, piste {0}) Matroska dit qu'il y a {1} canaux mais WAVEFORMATEX dit qu'il y en a {2}.\n"
 
-#: src/input/r_matroska.cpp:463
+#: src/input/r_matroska.cpp:470
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode for track {0}) Matroska says that there are {1} bits per sample, but the WAVEFORMATEX says that there are {2}.\n"
 msgstr "matroska_reader : (mode de compatibilité MS, piste {0}) Matroska dit qu'il y a {1} bits par échantillon mais WAVEFORMATEX dit qu'il y en a {2}.\n"
 
-#: src/input/r_matroska.cpp:478
-#: src/input/r_matroska.cpp:525
-#: src/input/r_matroska.cpp:548
-#: src/input/r_matroska.cpp:735
-#: src/input/r_matroska.cpp:745
-#: src/input/r_matroska.cpp:766
+#: src/input/r_matroska.cpp:485
+#: src/input/r_matroska.cpp:532
+#: src/input/r_matroska.cpp:555
+#: src/input/r_matroska.cpp:813
+#: src/input/r_matroska.cpp:823
+#: src/input/r_matroska.cpp:844
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but the private codec data does not contain valid headers.\n"
 msgstr "matroska_reader : l'identifiant de codec de la piste {0} est « {1} » mais la donnée de codec privé ne contient pas d'entête valide.\n"
 
-#: src/input/r_matroska.cpp:516
+#: src/input/r_matroska.cpp:523
 #, no-c-format, c++-format
 msgid "matroska_reader: mkvmerge was not compiled with FLAC support. Ignoring track {0}.\n"
 msgstr "matroska_reader : mkvmerge n'a pas été compilé avec prise en charge de FLAC, piste {0} ignorée.\n"
 
-#: src/input/r_matroska.cpp:652
+#: src/input/r_matroska.cpp:659
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no BITMAPINFOHEADER struct present. Therefore we don't have a FourCC to identify the video codec used.\n"
 msgstr "matroska_reader : l'identifiant de codec de la piste {0} est « {1} » mais aucun BITMAPINFOHEADER struct n'est présent. Il n'y a donc pas de code FourCC pour identifier le codec vidéo utilisé.\n"
 
-#: src/input/r_matroska.cpp:664
+#: src/input/r_matroska.cpp:671
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode, track {0}) Matroska says video width is {1}, but the BITMAPINFOHEADER says {2}.\n"
 msgstr "matroska_reader : (mode de compatibilité MS, piste {0}) Matroska dit que la largeur vidéo est {1} mais BITMAPINFOHEADER dit {2}.\n"
 
-#: src/input/r_matroska.cpp:673
+#: src/input/r_matroska.cpp:680
 #, no-c-format, c++-format
 msgid "matroska_reader: (MS compatibility mode, track {0}) Matroska says video height is {1}, but the BITMAPINFOHEADER says {2}.\n"
 msgstr "matroska_reader : (mode de compatibilité MS, piste {0}) Matroska dit que la hauteur vidéo est {1} mais BITMAPINFOHEADER dit {2}.\n"
 
-#: src/input/r_matroska.cpp:692
+#: src/input/r_matroska.cpp:764
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no codec private headers.\n"
 msgstr "matroska_reader : l'identifiant de codec de la piste {0} est « {1} » mais il n'y a aucune entête privée de codec.\n"
 
-#: src/input/r_matroska.cpp:718
+#: src/input/r_matroska.cpp:796
 #, no-c-format, c++-format
 msgid "matroska_reader: The width for track {0} was not set.\n"
 msgstr "matroska_reader : la largeur n'est pas définie pour la piste {0}.\n"
 
-#: src/input/r_matroska.cpp:724
+#: src/input/r_matroska.cpp:802
 #, no-c-format, c++-format
 msgid "matroska_reader: The height for track {0} was not set.\n"
 msgstr "matroska_reader : la hauteur n'est pas définie pour la piste {0}.\n"
 
-#: src/input/r_matroska.cpp:784
+#: src/input/r_matroska.cpp:862
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID for track {0} is '{1}', but there was no private data found.\n"
 msgstr "matroska_reader : l'identifiant de codec de la piste {0} est « {1} » mais aucune donnée privée n'a été trouvée.\n"
 
-#: src/input/r_matroska.cpp:797
+#: src/input/r_matroska.cpp:875
 #, no-c-format, c++-format
 msgid "The VobSub subtitle track {0} does not contain its index in the CodecPrivate element."
 msgstr "La piste de sous-titres VobSub {0} ne contient pas son index dans l'élément CodecPrivate."
 
-#: src/input/r_matroska.cpp:798
+#: src/input/r_matroska.cpp:876
 #, no-c-format
 msgid "A default index and with it default settings for the width, height and color palette will be used instead."
 msgstr "Un index par défaut ainsi que les paramètres par défaut de la largeur, hauteur et palette de couleurs seront utilisés à la place."
 
-#: src/input/r_matroska.cpp:831
+#: src/input/r_matroska.cpp:909
 #, no-c-format, c++-format
 msgid "matroska_reader: The CodecID '{0}' for track {1} is unknown.\n"
 msgstr "matroska_reader : l'identifiant de codec « {0} » de la piste {1} est inconnu.\n"
 
-#: src/input/r_matroska.cpp:864
+#: src/input/r_matroska.cpp:942
 #, no-c-format, c++-format
 msgid "matroska_reader: unknown demultiplexer type for track {0}: '{1}'\n"
 msgstr "matroska_reader : type de démultiplexeur inconnu pour la piste {0} : « {1} »\n"
 
-#: src/input/r_matroska.cpp:869
+#: src/input/r_matroska.cpp:947
 #, no-c-format, c++-format
 msgid "matroska_reader: Track {0} seems to be ok.\n"
 msgstr "matroska_reader : la piste {0} semble être correcte.\n"
 
-#: src/input/r_matroska.cpp:1345
+#: src/input/r_matroska.cpp:1423
 #, no-c-format
 msgid "matroska_reader: Pixel width is missing.\n"
 msgstr "matroska_reader : la largeur en pixels est absente.\n"
 
-#: src/input/r_matroska.cpp:1347
+#: src/input/r_matroska.cpp:1425
 #, no-c-format
 msgid "matroska_reader: Pixel height is missing.\n"
 msgstr "matroska_reader : la hauteur en pixels est absente.\n"
 
-#: src/input/r_matroska.cpp:1399
+#: src/input/r_matroska.cpp:1477
 #, no-c-format, c++-format
 msgid "Track {0} is missing its track UID element which is required to be present by the Matroska specification. If the file contains tags then those tags might be broken.\n"
 msgstr "La piste {0} n'a pas son UID de piste dont la présence est requise par la spécification Matroska. Si le fichier contient des balises, celles-ci pourraient être défectueuses.\n"
 
-#: src/input/r_matroska.cpp:1677
+#: src/input/r_matroska.cpp:1755
 #, no-c-format
 msgid "matroska_reader: no EBML head found.\n"
 msgstr "matroska_reader : pas d'entête EBML trouvé.\n"
 
-#: src/input/r_matroska.cpp:1697
-#: src/input/r_matroska.cpp:1710
+#: src/input/r_matroska.cpp:1775
+#: src/input/r_matroska.cpp:1788
 #, no-c-format
 msgid "matroska_reader: No segment found.\n"
 msgstr "matroska_reader : aucun segment trouvé.\n"
 
-#: src/input/r_matroska.cpp:1795
+#: src/input/r_matroska.cpp:1873
 #, no-c-format, c++-format
 msgid "Using the generic output module for track type '{0}'.\n"
 msgstr "utilisation du module de sortie générique pour le type de piste « {0} ».\n"
 
-#: src/input/r_matroska.cpp:1869
+#: src/input/r_matroska.cpp:1947
 #, no-c-format, c++-format
 msgid "Could not keep a track's UID {0} because it is already allocated for another track. A new random UID will be allocated automatically.\n"
 msgstr "Impossible de conserver l'UID de piste {0} car il est déjà alloué à une autre piste. Un nouvel UID sera automatiquement alloué.\n"
 
-#: src/input/r_matroska.cpp:1961
-#: src/input/r_matroska.cpp:1978
+#: src/input/r_matroska.cpp:2039
+#: src/input/r_matroska.cpp:2056
 #, no-c-format
 msgid "Malformed AAC codec initialization data found.\n"
 msgstr "Données d'initialisation du codec AAC mal formées trouvées.\n"
 
-#: src/input/r_matroska.cpp:1971
+#: src/input/r_matroska.cpp:2049
 #, no-c-format, c++-format
 msgid "Malformed codec id '{0}'.\n"
 msgstr "Identifiant de codec « {0} » mal formé.\n"
 
-#: src/input/r_matroska.cpp:2089
+#: src/input/r_matroska.cpp:2167
 #, no-c-format, c++-format
 msgid "'{0}': You're copying an Opus track that was written in experimental mode. The resulting track will be written in final mode, but one detail cannot be recovered from a track written in experimental mode: the end trimming. This means that a decoder might output a few samples more than originally intended. You should re-multiplex from the original Opus file if possible.\n"
 msgstr "« {0} » : une piste Opus écrite en mode expérimental est en train d'être copiée. La piste en résultant sera écrite en mode définitif, mais un détail ne pourra pas être récupéré d'une piste écrite en mode expérimental : la coupure de fin. Ceci signifie qu'un décodeur pourrait émettre quelques échantillons supplémentaires qu'originalement attendu. Il faudrait remultiplexer à partir du fichier Opus d'origine si possible.\n"
 
-#: src/input/r_matroska.cpp:2323
+#: src/input/r_matroska.cpp:2401
 #, no-c-format
 msgid "Unsupported track type for this track.\n"
 msgstr "Type de piste non pris en charge.\n"
 
-#: src/input/r_matroska.cpp:2532
-#: src/input/r_matroska.cpp:2652
+#: src/input/r_matroska.cpp:2610
+#: src/input/r_matroska.cpp:2730
 #, no-c-format, c++-format
 msgid "A block was found at timestamp {0} for track number {1}. However, no headers were found for that track number. The block will be skipped.\n"
 msgstr "Un bloc a été trouvé à l'horodatage {0} pour le numéro de piste {1}. Cependant, aucune entête n'a été trouvée pour ce numéro de piste. Le bloc sera ignoré.\n"
 
-#: src/input/r_matroska.cpp:3002
+#: src/input/r_matroska.cpp:3084
 #, no-c-format, c++-format
 msgid "unknown, format tag 0x{0:04x}"
 msgstr "inconnu, balise de format 0x{0:04x}"
@@ -5232,152 +5247,152 @@ msgstr "flac_header_extraction : impossible d'initialiser le décodeur FLAC.\n"
 msgid "Could not read the FLAC header packets.\n"
 msgstr "Impossible de lire les paquets d'entêtes FLAC.\n"
 
-#: src/input/r_qtmp4.cpp:113
+#: src/input/r_qtmp4.cpp:114
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: '{0}' atom is too small. Expected size: >= {1}. Actual size: {2}.\n"
 msgstr "Lecteur Quicktime/MP4 : l'atome « {0} » est trop petit (taille attendue >= {1}, taille actuelle {2}).\n"
 
-#: src/input/r_qtmp4.cpp:140
+#: src/input/r_qtmp4.cpp:141
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Invalid chunk size {0} at {1}.\n"
 msgstr "Lecteur Quicktime/MP4 : taille de bloc {0} invalide à {1}.\n"
 
-#: src/input/r_qtmp4.cpp:316
+#: src/input/r_qtmp4.cpp:317
 #, no-c-format
 msgid "Quicktime/MP4 reader: Have not found any header atoms.\n"
 msgstr "Lecteur Quicktime/MP4 : aucun atome d'entête trouvé.\n"
 
-#: src/input/r_qtmp4.cpp:319
+#: src/input/r_qtmp4.cpp:320
 #, no-c-format
 msgid "Quicktime/MP4 reader: Have not found the 'mdat' atom. No movie data found.\n"
 msgstr "Lecteur Quicktime/MP4 : atome « mdat » non trouvé. Aucune donnée vidéo trouvée.\n"
 
-#: src/input/r_qtmp4.cpp:458
+#: src/input/r_qtmp4.cpp:459
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers with an unknown or unsupported compression algorithm '{0}'. Aborting.\n"
 msgstr "Lecteur Quicktime/MP4 : ce fichier utilise des entêtes compressées avec un algorithme inconnu ou non pris en charge « {0} ». Abandon.\n"
 
-#: src/input/r_qtmp4.cpp:482
+#: src/input/r_qtmp4.cpp:483
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but the zlib library could not be initialized. Error code from zlib: {0}. Aborting.\n"
 msgstr "Lecteur Quicktime/MP4 : ce fichier utilise des entêtes compressées mais la bibliothèque zlib ne peut pas être initialisée, code d'erreur zlib : {0}. Abandon.\n"
 
-#: src/input/r_qtmp4.cpp:487
+#: src/input/r_qtmp4.cpp:488
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but they could not be uncompressed. Error code from zlib: {0}. Aborting.\n"
 msgstr "Lecteur Quicktime/MP4 : ce fichier utilise des entêtes compressées qui ne peuvent pas être décompressées, code d'erreur zlib : {0}. Abandon.\n"
 
-#: src/input/r_qtmp4.cpp:491
+#: src/input/r_qtmp4.cpp:492
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: This file uses compressed headers, but the expected uncompressed size ({0}) was not what is available after uncompressing ({1}).\n"
 msgstr "Lecteur Quicktime/MP4 : ce fichier utilise des entêtes compressées mais la taille non compressée attendue ({0}) n'est pas celle obtenue après décompression ({1}).\n"
 
-#: src/input/r_qtmp4.cpp:682
+#: src/input/r_qtmp4.cpp:683
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The 'media header' atom ('mdhd') uses the unsupported version {0}.\n"
 msgstr "Lecteur Quicktime/MP4 : l'atome d'entête média (« mdhd ») utilise la version {0} non prise en charge.\n"
 
-#: src/input/r_qtmp4.cpp:687
+#: src/input/r_qtmp4.cpp:688
 #, no-c-format
 msgid "Quicktime/MP4 reader: The 'time scale' parameter was 0. This is not supported.\n"
 msgstr "Lecteur Quicktime/MP4 : le paramètre de coefficient temporel était 0, ce qui n'est pas géré.\n"
 
-#: src/input/r_qtmp4.cpp:1252
+#: src/input/r_qtmp4.cpp:1273
 #, no-c-format, c++-format
 msgid "The MP4 file '{0}' contains chapters whose format was not recognized. This is often the case if the chapters are not encoded in UTF-8. Use the '--chapter-charset' option in order to specify the charset to use.\n"
 msgstr "Le fichier MP4 « {0} » contient des chapitres dont le format n'est pas reconnu. C'est souvent le cas quand les chapitres ne sont pas encodés en UTF-8. Utiliser l'option « --chapter-charset » pour préciser le jeu de caractères à utiliser.\n"
 
-#: src/input/r_qtmp4.cpp:1382
+#: src/input/r_qtmp4.cpp:1403
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The 'size' field is too small in the stream description atom for track ID {0}.\n"
 msgstr "Lecteur Quicktime/MP4 : le champ taille est trop petit dans l'atome de description du flux de la piste d'identifiant {0}.\n"
 
-#: src/input/r_qtmp4.cpp:1389
+#: src/input/r_qtmp4.cpp:1410
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the stream description atom for track ID {0}.\n"
 msgstr "Lecteur Quicktime/MP4 : impossible de lire l'atome de description du flux de la piste d'identifiant {0}.\n"
 
-#: src/input/r_qtmp4.cpp:1763
+#: src/input/r_qtmp4.cpp:1790
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read chunk number {0}/{1} with size {2} from position {3}. Aborting.\n"
 msgstr "Lecteur Quicktime/MP4 : impossible de lire le bloc numéro {0}/{1} de taille {2} à la position {3}. Abandon.\n"
 
-#: src/input/r_qtmp4.cpp:1820
+#: src/input/r_qtmp4.cpp:1864
 #, no-c-format
 msgid "No AC-3 header found in first frame; track will be skipped.\n"
 msgstr "Aucune entête AC-3 trouvée dans la première trame, la piste sera ignorée.\n"
 
-#: src/input/r_qtmp4.cpp:2595
+#: src/input/r_qtmp4.cpp:2647
 #, no-c-format
 msgid "Quicktime/MP4 reader: Constant sample size & variable duration not yet supported. Contact the author if you have such a sample file.\n"
 msgstr "Lecteur Quicktime/MP4 : taille d'échantillon constante et durée variable pas encore prises en charge, contacter l'auteur avec un tel fichier.\n"
 
-#: src/input/r_qtmp4.cpp:3000
+#: src/input/r_qtmp4.cpp:3058
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the sound description atom for track ID {0}.\n"
 msgstr "Lecteur Quicktime/MP4 : impossible de lire l'atome de description audio de la piste d'identifiant {0}.\n"
 
-#: src/input/r_qtmp4.cpp:3010
-#: src/input/r_qtmp4.cpp:3094
+#: src/input/r_qtmp4.cpp:3068
+#: src/input/r_qtmp4.cpp:3152
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Track ID {0} has more than one FourCC. Only using the first one ({1}) and not this one ({2}).\n"
 msgstr "Lecteur Quicktime/MP4 : la piste d'identifiant {0} a plus d'un code FourCC, utilisation du premier ({1}) et pas de celui-ci ({2}).\n"
 
-#: src/input/r_qtmp4.cpp:3036
-#: src/input/r_qtmp4.cpp:3050
+#: src/input/r_qtmp4.cpp:3094
+#: src/input/r_qtmp4.cpp:3108
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the extended sound description atom for track ID {0}.\n"
 msgstr "Lecteur Quicktime/MP4 : impossible de lire l'atome de description audio étendue de la piste d'identifiant {0}.\n"
 
-#: src/input/r_qtmp4.cpp:3085
+#: src/input/r_qtmp4.cpp:3143
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Could not read the video description atom for track ID {0}.\n"
 msgstr "Lecteur Quicktime/MP4 : impossible de lire l'atome de description vidéo de la piste d'identifiant {0}.\n"
 
-#: src/input/r_qtmp4.cpp:3175
+#: src/input/r_qtmp4.cpp:3233
 #, no-c-format, c++-format
 msgid "Track {0}: The AAC information could not be parsed.\n"
 msgstr "Piste {0} : les informations AAC ne peuvent pas être analysées.\n"
 
-#: src/input/r_qtmp4.cpp:3688
-#: src/input/r_qtmp4.cpp:3707
-#: src/input/r_qtmp4.cpp:3755
-#: src/input/r_qtmp4.cpp:3848
+#: src/input/r_qtmp4.cpp:3748
+#: src/input/r_qtmp4.cpp:3767
+#: src/input/r_qtmp4.cpp:3815
+#: src/input/r_qtmp4.cpp:3952
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: Track {0} is missing some data. Broken header atoms?\n"
 msgstr "Lecteur Quicktime/MP4 : des données manquent à la piste {0}. Atomes d'entête défectueux ?\n"
 
-#: src/input/r_qtmp4.cpp:3724
+#: src/input/r_qtmp4.cpp:3784
 #, no-c-format
 msgid "No DTS header found in first frames; track will be skipped.\n"
 msgstr "Aucune entête DTS trouvée dans les premières trames, la piste sera ignorée.\n"
 
-#: src/input/r_qtmp4.cpp:3737
+#: src/input/r_qtmp4.cpp:3797
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The audio track {0} is using an unsupported 'object type id' of {1} in the 'esds' atom. Skipping this track.\n"
 msgstr "Lecteur Quicktime/MP4 : la piste audio {0} utilise l'identifiant de type d'objet {1} non géré dans l'atome « esds ». Piste ignorée.\n"
 
-#: src/input/r_qtmp4.cpp:3742
+#: src/input/r_qtmp4.cpp:3802
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The AAC track {0} is missing the esds atom/the decoder config. Skipping this track.\n"
 msgstr "Lecteur Quicktime/MP4 : la piste AAC {0} n'a pas d'atome esds/configuration du décodeur. Piste ignorée.\n"
 
-#: src/input/r_qtmp4.cpp:3804
+#: src/input/r_qtmp4.cpp:3906
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEG4 part 10/AVC track {0} is missing its decoder config. Skipping this track.\n"
 msgstr "Lecteur Quicktime/MP4 : la piste MPEG-4 part 10/AVC {0} n'a pas sa configuration du décodeur. Piste ignorée.\n"
 
-#: src/input/r_qtmp4.cpp:3811
+#: src/input/r_qtmp4.cpp:3913
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEGH part 2/HEVC track {0} is missing its decoder config. Skipping this track.\n"
 msgstr "Lecteur Quicktime/MP4 : la piste MPEG-H part 2/HEVC {0} n'a pas sa configuration du décodeur. Piste ignorée.\n"
 
-#: src/input/r_qtmp4.cpp:3821
+#: src/input/r_qtmp4.cpp:3925
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: The video track {0} is missing the ESDS atom. Skipping this track.\n"
 msgstr "Lecteur Quicktime/MP4 : la piste vidéo {0} n'a pas l'atome ESDS. Piste ignorée.\n"
 
-#: src/input/r_qtmp4.cpp:3827
+#: src/input/r_qtmp4.cpp:3931
 #, no-c-format, c++-format
 msgid "Quicktime/MP4 reader: MPEG4 track {0} is missing the esds atom/the decoder config. Skipping this track.\n"
 msgstr "Lecteur Quicktime/MP4 : la piste MPEG4 {0} n'a pas d'atome esds/configuration du décodeur. Piste ignorée.\n"
@@ -5565,22 +5580,22 @@ msgstr "Ligne {0} : horodatage négatif rencontré. L'entrée sera ajustée pour
 msgid "Warning in line {0}: The start timestamp is smaller than that of the previous entry. All entries from this file will be sorted by their start time.\n"
 msgstr "Avertissement en ligne {0} : l'horodatage de départ est plus petit que celui de l'entrée précédente. Toutes les entrées de ce fichier vont être triées selon leur temps de début.\n"
 
-#: src/input/subtitles.cpp:421
+#: src/input/subtitles.cpp:416
 #, no-c-format
 msgid "ssa_reader: Invalid format. Could not find the \"Format\" line in the \"[Events]\" section."
 msgstr "ssa_reader : format invalide, ligne « Format » introuvable dans la section « [Events] »."
 
-#: src/input/subtitles.cpp:441
+#: src/input/subtitles.cpp:436
 #, no-c-format, c++-format
 msgid "SSA/ASS: The following line will be skipped as one of the timestamps is less than 0, or the end timestamp is less than the start timestamp: {0}\n"
 msgstr "SSA/ASS : la ligne suivante sera ignorée car un des horodatages est inférieur à 0, ou l'horodatage de fin est inférieur à celui de départ : {0}\n"
 
-#: src/input/subtitles.cpp:578
+#: src/input/subtitles.cpp:577
 #, no-c-format, c++-format
 msgid "Imported font from {0}"
 msgstr "Police importée de {0}"
 
-#: src/input/subtitles.cpp:578
+#: src/input/subtitles.cpp:577
 #, no-c-format, c++-format
 msgid "Imported picture from {0}"
 msgstr "Image importée de {0}"
@@ -7453,7 +7468,7 @@ msgid "The attachment ({0}) is too big ({1})."
 msgstr "La pièce jointe « {0} » a une taille trop grosse ({1})."
 
 #: src/merge/mkvmerge.cpp:1758
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:870
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:872
 #: src/mkvtoolnix-gui/merge/attachments.cpp:242
 #, no-c-format
 msgid "Only files smaller than 2 GiB are supported."
@@ -8448,13 +8463,13 @@ msgid "<Unsaved file>"
 msgstr "<Unsaved file>"
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:226
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:408
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:410
 #, no-c-format
 msgid "&Expand all"
 msgstr "Tout &développer"
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:227
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:409
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:411
 #, no-c-format
 msgid "&Collapse all"
 msgstr "Tout &replier"
@@ -8535,8 +8550,8 @@ msgstr "L'interface ajoutera le segment UID d'un fichier Matroska ou WebM sélec
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:539
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:588
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:624
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:821
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:387
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:823
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:397
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:127
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:153
 #, no-c-format
@@ -8547,18 +8562,18 @@ msgstr "Échec d'analyse du fichier"
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:319
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:390
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:416
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:819
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:385
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:821
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:395
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:151
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:879
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:881
 #: src/mkvtoolnix-gui/info/tab.cpp:145
 #, no-c-format
 msgid "The file you tried to open (%1) could not be read successfully."
 msgstr "Le fichier d'ouverture (%1) ne peut pas être lu avec succès."
 
 #: src/mkvtoolnix-gui/chapter_editor/tab.cpp:391
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:820
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:386
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:822
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:396
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:126
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:148
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:84
@@ -8590,39 +8605,39 @@ msgstr "Message d'erreur de l'analyseur syntaxique : %1"
 msgid "The file has been saved successfully."
 msgstr "Le fichier a été enregistré avac succès."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
 #, no-c-format
 msgid "Save chapters as XML"
 msgstr "Enregistrer les chapitres en XML"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:216
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:219
 #: src/mkvtoolnix-gui/merge/output.cpp:556
 #, no-c-format
 msgid "XML chapter files"
 msgstr "Fichiers de chapitres XML"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:765
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:808
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:221
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:377
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:767
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:810
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:224
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:387
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:191
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:219
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:807
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:809
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1483
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:380
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:452
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:475
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:394
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:474
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:497
 #: src/mkvtoolnix-gui/merge/attachments.cpp:329
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:65
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tab.cpp:291
-#: src/mkvtoolnix-gui/merge/tab.cpp:354
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tab.cpp:295
+#: src/mkvtoolnix-gui/merge/tab.cpp:358
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #: src/mkvtoolnix-gui/util/file_type_filter.cpp:50
 #: src/mkvtoolnix-gui/util/text_display_dialog.cpp:105
 #: src/mkvtoolnix-gui/util/widget.cpp:187
@@ -8631,139 +8646,139 @@ msgstr "Fichiers de chapitres XML"
 msgid "All files"
 msgstr "Tous les fichiers"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:777
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:781
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:779
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:783
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:213
 #, no-c-format
 msgid "Saving failed"
 msgstr "Échec de l'enregistrement"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:777
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:779
 #: src/mkvtoolnix-gui/header_editor/attached_file_page.cpp:213
 #, no-c-format
 msgid "Creating the file failed. Check to make sure you have permission to write to that directory and that the drive is not full."
 msgstr "Échec de création du fichier. Vérifier qu'existe bien la permission d'écrire dans ce dossier et que le lecteur n'est pas plein."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:781
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:783
 #, no-c-format
 msgid "Converting the chapters to XML failed: %1"
 msgstr "Échec de la conversion des chapitres en XML : %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:804
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:806
 #, no-c-format
 msgid "Save chapters to Matroska or WebM file"
 msgstr "Enregistrer les chapitres en fichier Matroska ou WebM"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:805
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:211
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:807
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:214
 #: src/mkvtoolnix-gui/merge/output.cpp:555
 #, no-c-format
 msgid "Supported file types"
 msgstr "Types de fichiers reconnus"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:806
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:212
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:376
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:808
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:215
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:386
 #: src/mkvtoolnix-gui/merge/output.cpp:444
 #, no-c-format
 msgid "Matroska files"
 msgstr "Fichiers Matroska"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:807
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:809
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:216
 #: src/mkvtoolnix-gui/merge/output.cpp:444
 #, no-c-format
 msgid "WebM files"
 msgstr "Fichiers WebM"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:846
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:848
 #, no-c-format
 msgid "Saving the chapters failed."
 msgstr "L'enregistrement des chapitres a échoué."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:887
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:889
 #, no-c-format
 msgid "Validation failed"
 msgstr "Échec de la validation"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:931
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:933
 #, no-c-format
 msgid "The chapter UID must be a number if given."
 msgstr "L'UID de chapitre doit être un nombre s'il est saisi."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:951
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:953
 #, no-c-format
 msgid "The start time could not be parsed: %1"
 msgstr "Le temps de début ne peut pas être analysé : %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:957
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:959
 #, no-c-format
 msgid "The end time could not be parsed: %1"
 msgstr "Le temps final n'a apas pu être analysé : %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:960
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:962
 #, no-c-format
 msgid "The end time must be greater than the start time."
 msgstr "Le temps de fin doit être plus grand que le temps de début."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:973
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:975
 #, no-c-format
 msgid "The segment UID could not be parsed: %1"
 msgstr "L'UID de segment ne peut pas être analysé : %1"
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:983
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:985
 #, no-c-format
 msgid "The segment edition UID must be a positive number if given."
 msgstr "L'UID d'édition de segment doit être un nombre positif si indiqué."
 
-#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:1008
+#: src/mkvtoolnix-gui/chapter_editor/tab.cpp:1010
 #, no-c-format
 msgid "The edition UID must be a number if given."
 msgstr "L'UID d'édition doit être un nombre si indiqué."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:206
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:209
 #: src/mkvtoolnix-gui/merge/output.cpp:551
 #, no-c-format
 msgid "DVDs"
 msgstr "DVD"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:210
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
 #, no-c-format
 msgid "Append files in chapter editor"
 msgstr "Concaténer les fichiers dans l'éditeur de chapitres"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:210
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:213
 #, no-c-format
 msgid "Open files in chapter editor"
 msgstr "Ouvrir des fichiers dans l'éditeur de chapitres"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:214
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:217
 #, no-c-format
 msgid "Blu-ray playlist files"
 msgstr "Fichiers de liste de lecture Blu-ray"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:217
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:220
 #: src/mkvtoolnix-gui/merge/output.cpp:557
 #, no-c-format
 msgid "Simple OGM-style chapter files"
 msgstr "Fichiers de chapitrage style OGM simple"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:218
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:221
 #, no-c-format
 msgid "Cue sheet files"
 msgstr "Fichiers de feuille de montage CUE"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:219
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:222
 #, no-c-format
 msgid "ffmpeg metadata files"
 msgstr "fichiers de métadonnées de ffmpeg"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:220
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:223
 #, no-c-format
 msgid "PotPlayer bookmark files"
 msgstr "Fichiers de marque-pages de PotPlayer"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:225
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:228
 #, no-c-format
 msgid "Opening %1 file in the chapter editor…"
 msgid_plural "Opening %1 files in the chapter editor…"
@@ -8771,14 +8786,14 @@ msgstr[0] "Ouverture de %1 fichier dans l'éditeur de chapitres…"
 msgstr[1] "Ouverture de %1 fichiers dans l'éditeur de chapitres…"
 msgstr[2] "Ouverture de %1 fichiers dans l'éditeur de chapitres…"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:269
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:279
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:989
 #, no-c-format
 msgid "Reload modified file"
 msgstr "Recharger les fichiers modifiés"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:270
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:986
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:280
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
 #, no-c-format
 msgid "The file \"%1\" has been modified. Do you really want to reload it? All changes will be lost."
 msgstr ""
@@ -8786,37 +8801,37 @@ msgstr ""
 "Faut-il vraiment le recharger ?\n"
 "(Toutes les modifications seront perdues.)"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:271
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:281
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:990
 #, no-c-format
 msgid "&Reload file"
 msgstr "&Recharger le fichier"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:272
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:295
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:994
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:282
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:305
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:996
 #: src/mkvtoolnix-gui/jobs/tool.cpp:558
 #: src/mkvtoolnix-gui/jobs/tool.cpp:623
 #: src/mkvtoolnix-gui/jobs/tool.cpp:661
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:495
-#: src/mkvtoolnix-gui/merge/tab.cpp:516
-#: src/mkvtoolnix-gui/merge/tool.cpp:486
-#: src/mkvtoolnix-gui/merge/tool.cpp:1118
-#: src/mkvtoolnix-gui/merge/tool.cpp:1252
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:508
+#: src/mkvtoolnix-gui/merge/tab.cpp:520
+#: src/mkvtoolnix-gui/merge/tool.cpp:488
+#: src/mkvtoolnix-gui/merge/tool.cpp:1128
+#: src/mkvtoolnix-gui/merge/tool.cpp:1262
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:33
 #: src/mkvtoolnix-gui/watch_jobs/tab.cpp:198
 #, no-c-format
 msgid "Cancel"
 msgstr "Annuler"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:292
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:302
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:989
 #, no-c-format
 msgid "Close modified file"
 msgstr "Confirmation de fermeture du fichier modifié"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:293
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:985
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:303
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:987
 #, no-c-format
 msgid "The file \"%1\" has been modified. Do you really want to close? All changes will be lost."
 msgstr ""
@@ -8824,135 +8839,135 @@ msgstr ""
 "Faut-il vraiment le fermer ?\n"
 "(Toutes les modifications seront perdues.)"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:294
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:988
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:304
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:990
 #, no-c-format
 msgid "&Close file"
 msgstr "&Fermer le fichier"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:346
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:356
 #, no-c-format
 msgid "This template will be used for new chapter entries."
 msgstr "Ce modèle sera utilisé pour les nouvelles entrées de chapitres."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:347
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:357
 #, no-c-format
 msgid "The string '<NUM>' will be replaced by the chapter number."
 msgstr "La chaîne « <NUM> » sera remplacée par le numéro de chapitre."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:348
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:358
 #, no-c-format
 msgid "The string '<START>' will be replaced by the chapter's start timestamp."
 msgstr "La chaîne « <START> » sera remplacée par l'horodatage de début de chapitre."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:349
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:359
 #, no-c-format
 msgid "The strings '<FILE_NAME>' and '<FILE_NAME_WITH_EXT>', which only work when generating chapters for appended files, will be replaced by the appended file's name (the former leaves the extension out while the latter includes it)."
 msgstr "Les chaînes '<FILE_NAME>' et '<FILE_NAME_WITH_EXT>', qui ne fonctionnent que lors de la génération de chapitres pour des fichiers concaténés, seront remplacées par le nom de ces fichiers (la deuxième chaîne inclue l'extension du fichier, mais pas la première)."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:351
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:361
 #, no-c-format
 msgid "The string '<TITLE>', which only work when generating chapters for appended files, will be replaced by the appended file's title if one is set."
 msgstr "La chaîne « <TITLE> », qui fonctionne seulement à la génération de chapitres pour les fichiers concaténés, sera remplacée par le titre du fichier concaténé si un est défini."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:353
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:363
 #, no-c-format
 msgid "You can specify a minimum number of places for the chapter number with '<NUM:places>', e.g. '<NUM:3>'."
 msgstr "Il est possible de spécifier un nombre minimal de chiffres pour le nombre de chapitre avec « <NUM:places> », par ex. « <NUM:3> »."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:354
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:364
 #, no-c-format
 msgid "The resulting number will be padded with leading zeroes if the number of places is less than specified."
 msgstr "Des zéros seront ajoutés au début du numéro résultant si le nombre de places est moindre que spécifié."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:356
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:366
 #, no-c-format
 msgid "You can control the format used by the start timestamp with <START:format>."
 msgstr "Le format utilisé par l'horodatage de début peut être contrôlé avec « <START:format> »."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:357
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:367
 #, no-c-format
 msgid "The format defaults to %H:%M:%S if none is given."
 msgstr "Le format par défaut est %H:%M:%S si aucun n'est fourni."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:358
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:368
 #, no-c-format
 msgid "Valid format codes are:"
 msgstr "Les codes de format valides sont :"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:360
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:370
 #, no-c-format
 msgid "%h – hours"
 msgstr "%h – heures"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:361
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:371
 #, no-c-format
 msgid "%H – hours zero-padded to two places"
 msgstr "%H – heures avec deux chiffres"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:362
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:372
 #, no-c-format
 msgid "%m – minutes"
 msgstr "%m – minutes"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:363
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:373
 #, no-c-format
 msgid "%M – minutes zero-padded to two places"
 msgstr "%M – minutes avec deux chiffres"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:364
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:374
 #, no-c-format
 msgid "%s – seconds"
 msgstr "%s – secondes"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:365
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:375
 #, no-c-format
 msgid "%S – seconds zero-padded to two places"
 msgstr "%S – secondes avec deux chiffres"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:366
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:376
 #, no-c-format
 msgid "%n – nanoseconds with nine places"
 msgstr "%n – nanosecondes avec neuf chiffres"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:367
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:377
 #, no-c-format, c++-format
 msgid "%<1-9>n – nanoseconds with up to nine places (e.g. three places with %{}3n)"
 msgstr "%<1-9>n – nanosecondes jusqu'à neuf chiffres (par ex. trois chiffres avec %{}3n)"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:370
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:380
 #, no-c-format
 msgid "If nothing is entered, chapters will be generated but no name will be set."
 msgstr "Si rien n'est saisi, les chapitres seront générés mais aucun nom ne sera défini."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:375
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:393
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:385
 #: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:413
 #, no-c-format
 msgid "Removing chapters from existing Matroska file"
 msgstr "Retrait des chapitres d'un fichier Matroska existant"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:393
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
 #, no-c-format
 msgid "The file you tried to open (%1) does not contain any chapters."
 msgstr "Le fichier d'ouverture (%1) ne contient aucun chapitre."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:400
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:410
 #, no-c-format
 msgid "Removing the chapters failed."
 msgstr "Le retrait des chapitres a échoué."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:403
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:413
 #, no-c-format
 msgid "All chapters have been removed from the file '%1'."
 msgstr "Tous les chapitres ont été retirés du fichier « %1 »."
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:422
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:432
 #, no-c-format
 msgid "&Next chapter editor tab"
 msgstr "Onglet éditeur de chapitres &suivant"
 
-#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:423
+#: src/mkvtoolnix-gui/chapter_editor/tool.cpp:433
 #, no-c-format
 msgid "&Previous chapter editor tab"
 msgstr "Onglet éditeur de chapitres &précédent"
@@ -9086,7 +9101,7 @@ msgid "&Number of entries to renumber:"
 msgstr "&Nombre d'entrées à renuméroter :"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/renumber_sub_chapters_parameters_dialog.h:181
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2433
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2432
 #, no-c-format
 msgid "Na&me template:"
 msgstr "Modèle de no&m :"
@@ -9110,7 +9125,7 @@ msgstr "&Ignorer les chapitres indiqués « Caché  "
 #: src/mkvtoolnix-gui/forms/header_editor/tab.h:144
 #: src/mkvtoolnix-gui/forms/info/tab.h:152
 #: src/mkvtoolnix-gui/forms/main_window/select_character_set_dialog.h:149
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:405
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:407
 #, no-c-format
 msgid "File name:"
 msgstr "Nom du fichier :"
@@ -9118,7 +9133,7 @@ msgstr "Nom du fichier :"
 #: src/mkvtoolnix-gui/forms/chapter_editor/tab.h:515
 #: src/mkvtoolnix-gui/forms/header_editor/tab.h:145
 #: src/mkvtoolnix-gui/forms/info/tab.h:154
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:406
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:408
 #, no-c-format
 msgid "Directory:"
 msgstr "Dossier :"
@@ -9179,7 +9194,7 @@ msgid "Names"
 msgstr "Noms"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tab.h:533
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:392
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:417
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2318
 #, no-c-format
 msgid "&Name:"
@@ -9203,15 +9218,15 @@ msgid "Open a file via the \"chapter editor\" menu, the buttons below or drag & 
 msgstr "Ouvrir un fichier via le menu « Éditeur de chapitres », le bouton ci-dessous ou par glisser-déposer ici."
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tool.h:193
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:636
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:681
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:652
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:699
 #: src/mkvtoolnix-gui/forms/merge/tool.h:439
 #, no-c-format
 msgid "&New"
 msgstr "&Nouvelle fusion"
 
 #: src/mkvtoolnix-gui/forms/chapter_editor/tool.h:194
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:685
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:703
 #, no-c-format
 msgid "&Open supported chapter file format"
 msgstr "&Ouvrir un format de fichier de chapitres pris en charge"
@@ -9282,7 +9297,7 @@ msgid "You can add attachments by clicking on the button below, by right-clickin
 msgstr "Il est possible d'ajouter des pièces jointes en cliquant sur le bouton ci-dessous, par clic droit sur un nœud de l'arborescence puis en sélectionnant « Ajouter des pièces jointes » dans le menu contextuel, ou en glissant-déposant des fichiers ici ou sur l'arborescence."
 
 #: src/mkvtoolnix-gui/forms/header_editor/attachments_page.h:111
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:410
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:412
 #: src/mkvtoolnix-gui/merge/attachments.cpp:476
 #, no-c-format
 msgid "&Add attachments"
@@ -9295,8 +9310,8 @@ msgstr "Ouvrir un fichier Matroska ou WebM par le menu « Éditeur d'entêtes 
 
 #: src/mkvtoolnix-gui/forms/header_editor/tool.h:180
 #: src/mkvtoolnix-gui/forms/info/tool.h:180
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:667
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:787
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:684
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:806
 #, no-c-format
 msgid "&Open Matroska or WebM file"
 msgstr "&Ouvrir un fichier Matroska ou WebM…"
@@ -9334,7 +9349,7 @@ msgid "UID:"
 msgstr "UID :"
 
 #: src/mkvtoolnix-gui/forms/header_editor/track_type_page.h:308
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2434
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2433
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2309
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:83
 #, no-c-format
@@ -9530,8 +9545,8 @@ msgid "Open a Matroska or WebM file via the \"info tool\" menu, the button below
 msgstr "Ouvrir un fichier Matroska ou WebM par le menu « Outil d'informations », le bouton ci-dessous ou par glisser-déposer ici."
 
 #: src/mkvtoolnix-gui/forms/jobs/tool.h:122
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:291
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:304
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #, no-c-format
 msgid "Job queue"
 msgstr "File d'attente"
@@ -9566,119 +9581,124 @@ msgstr "&Télécharger"
 msgid "&Cancel"
 msgstr "A&nnuler"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:638
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:683
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:654
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:701
 #, no-c-format
 msgid "Ctrl+N"
 msgstr "Ctrl+N"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:640
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:776
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:656
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:795
 #, no-c-format
 msgid "&Save settings"
 msgstr "&Enregistrer les paramètres…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:642
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:677
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:696
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:715
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:798
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:658
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:694
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:714
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:734
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:817
 #, no-c-format
 msgid "Ctrl+S"
 msgstr "Ctrl+S"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:644
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:660
+#, no-c-format
+msgid "Sav&e && close settings"
+msgstr "Enregistr&er et fermer les préférences"
+
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:661
 #: src/mkvtoolnix-gui/forms/merge/tool.h:440
 #, no-c-format
 msgid "&Open settings"
 msgstr "&Ouvrir les paramètres…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:646
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:669
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:687
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:789
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:663
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:686
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:705
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:808
 #, no-c-format
 msgid "Ctrl+O"
 msgstr "Ctrl+O"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:648
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:665
 #, no-c-format
 msgid "Sa&ve settings as"
 msgstr "Enre&gistrer les paramètres sous…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:649
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:666
 #, no-c-format
 msgid "E&xit"
 msgstr "&Quitter"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:651
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:668
 #, no-c-format
 msgid "Ctrl+Q"
 msgstr "Ctrl+Q"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:653
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:777
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:670
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:796
 #, no-c-format
 msgid "Start &multiplexing"
 msgstr "Lancer le &multiplexage"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:655
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:742
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:672
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:761
 #, no-c-format
 msgid "Ctrl+R"
 msgstr "Ctrl+R"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:657
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:674
 #, no-c-format
 msgid "C&reate option file"
 msgstr "C&réer un fichier d'options…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:658
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:675
 #, no-c-format
 msgid "S&how command line"
 msgstr "Affic&her la ligne de commande…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:659
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:676
 #, no-c-format
 msgid "&Copy command line to clipboard"
 msgstr "&Copier la ligne de commande dans le presse-papiers"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:660
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:778
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:677
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:797
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2329
 #, no-c-format
 msgid "Add to job &queue"
 msgstr "Ajouter aux tâches en &file d'attente"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:661
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:678
 #, no-c-format
 msgid "&Preferences"
 msgstr "&Préférences…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:663
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:680
 #, no-c-format
 msgid "Ctrl+P"
 msgstr "Ctrl+P"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:665
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:682
 #, no-c-format
 msgid "Check for &updates"
 msgstr "Rechercher une mise à jo&ur…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:666
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:683
 #, no-c-format
 msgid "&Code of Conduct"
 msgstr "&Code de conduite…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:671
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:690
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:709
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:717
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:771
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:773
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:775
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:779
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:791
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:688
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:708
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:728
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:736
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:790
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:792
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:794
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:798
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:810
 #: src/mkvtoolnix-gui/forms/merge/command_line_dialog.h:133
 #: src/mkvtoolnix-gui/forms/util/text_display_dialog.h:91
 #: src/mkvtoolnix-gui/main_window/available_update_info_dialog.cpp:103
@@ -9686,506 +9706,513 @@ msgstr "&Code de conduite…"
 msgid "&Close"
 msgstr "&Fermer"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:673
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:692
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:711
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:719
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:793
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:690
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:710
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:730
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:738
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:812
 #, no-c-format
 msgid "Ctrl+W"
 msgstr "Ctrl+W"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:675
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:694
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:713
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:772
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:774
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:780
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:796
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:692
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:712
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:732
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:791
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:793
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:799
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:815
 #: src/mkvtoolnix-gui/forms/util/text_display_dialog.h:89
 #, no-c-format
 msgid "&Save"
 msgstr "&Enregistrer…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:679
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:700
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:696
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:716
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:819
+#, no-c-format
+msgid "Sav&e && close"
+msgstr "Enregistr&er et fermer"
+
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:697
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:719
 #, no-c-format
 msgid "&Reload"
 msgstr "&Recharger"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:680
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:698
 #, no-c-format
 msgid "&Validate values"
 msgstr "&Valider les valeurs"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:689
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:707
 #, no-c-format
 msgid "A&ppend chapters from supported file format"
 msgstr "A&jouter les chapitres d'un format de fichier pris en charge"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:698
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:717
 #, no-c-format
 msgid "Save as &XML file"
 msgstr "Enregistrer en tant que fichier &XML…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:699
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:718
 #, no-c-format
 msgid "Save to &Matroska or WebM file"
 msgstr "Enregistrer en fichier &Matroska ou WebM"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:701
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:459
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:720
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:472
 #, no-c-format
 msgid "&Multiplexer"
 msgstr "&Multiplexeur"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:702
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:721
 #, no-c-format
 msgid "&Extraction tool"
 msgstr "&Outil d'extraction"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:703
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:814
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:460
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:722
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:834
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:473
 #, no-c-format
 msgid "&Info tool"
 msgstr "&Outil d'informations"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:704
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:723
 #, no-c-format
 msgid "&Header editor"
 msgstr "&Éditeur d'entêtes"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:705
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:724
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:475
 #, no-c-format
 msgid "&Chapter editor"
 msgstr "Éditeur de &chapitres"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:706
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:725
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:476
 #, no-c-format
 msgid "&Job queue"
 msgstr "&File d'attente"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:707
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:726
 #, no-c-format
 msgid "Job &output"
 msgstr "Rapp&ort de tâche"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:708
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:727
 #, no-c-format
 msgid "&Tag editor"
 msgstr "&Éditeur de balises"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:721
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:740
 #, no-c-format
 msgid "MKVToolNix &web site"
 msgstr "Site &Web de MKVToolNix…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:722
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:741
 #, no-c-format
 msgid "Community && &help forum"
 msgstr "Communauté et &aide du forum"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:723
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:742
 #, no-c-format
 msgid "&FAQ"
 msgstr "&FAQ…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:724
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:743
 #, no-c-format
 msgid "Known &problems in recent releases"
 msgstr "&Problèmes connus des versions récentes…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:725
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:744
 #, no-c-format
 msgid "Report a &bug"
 msgstr "Informer d'un pro&blème…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:726
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:745
 #, no-c-format
 msgid "S&ystem information"
 msgstr "Informations s&ystème…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:727
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:746
 #, no-c-format
 msgid "mkv&merge documentation"
 msgstr "Documentation de mkvmerge…"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:728
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:747
 #, no-c-format
 msgid "Remove &successfully completed jobs"
 msgstr "Retirer les tâches effectuées avec &succès"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:730
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:749
 #, no-c-format
 msgid "Ctrl+L"
 msgstr "Ctrl+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:732
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:751
 #, no-c-format
 msgid "Remove a&ll jobs"
 msgstr "Retirer toutes &les tâches"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:733
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:752
 #: src/mkvtoolnix-gui/main_window/status_bar_progress_widget.cpp:168
 #, no-c-format
 msgid "Acknowledge all &warnings"
 msgstr "Acquitter tous les a&vertissements"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:734
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:753
 #: src/mkvtoolnix-gui/main_window/status_bar_progress_widget.cpp:169
 #, no-c-format
 msgid "Acknowledge all &errors"
 msgstr "Acquitter toutes les &erreurs"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:735
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:754
 #, no-c-format
 msgid "Acknowledge &all warnings and errors"
 msgstr "Acquitter tous les &avertissements et erreurs"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:736
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:755
 #, no-c-format
 msgid "Remove &completed jobs"
 msgstr "Retirer les tâches effe&ctuées"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:738
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:757
 #, no-c-format
 msgid "Ctrl+Shift+L"
 msgstr "Ctrl+Shift+L"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:740
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:759
 #, no-c-format
 msgid "Sta&rt all pending jobs"
 msgstr "Lance&r toutes les tâches en attente"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:744
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:763
 #, no-c-format
 msgid "Stop &after all running jobs have finished"
 msgstr "Arrêter &après que toutes les tâches actives soient terminées"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:745
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:764
 #, no-c-format
 msgid "Abort all running jobs and stop &immediately"
 msgstr "Abandonner toutes les tâches actives et arrêter &immédiatement"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:746
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:765
 #: src/mkvtoolnix-gui/jobs/tool.cpp:709
 #, no-c-format
 msgid "&Find"
 msgstr "&Rechercher"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:748
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:760
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:767
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:779
 #, no-c-format
 msgid "Ctrl+F"
 msgstr "Ctrl+F"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:750
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:769
 #, no-c-format
 msgid "Find &next"
 msgstr "Rechercher &suivant"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:752
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:771
 #, no-c-format
 msgid "F3"
 msgstr "F3"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:754
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:773
 #, no-c-format
 msgid "Find &previous"
 msgstr "Rechercher &précédent"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:756
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:775
 #, no-c-format
 msgid "Shift+F3"
 msgstr "Maj+F3"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:758
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:777
 #, no-c-format
 msgid "Copy &first source file's name to file title"
 msgstr "Copier le nom du premier &ficher source en titre de fichier"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:762
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:781
 #, no-c-format
 msgid "Copy &destination file's name to file title"
 msgstr "Copier le nom du fichier &destination en titre de fichier"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:764
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:783
 #, no-c-format
 msgid "Ctrl+D"
 msgstr "Ctrl+D"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:766
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:785
 #, no-c-format
 msgid "Copy file &title to destination file name"
 msgstr "Copier le &titre du fichier vers le nom du fichier destination"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:768
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:787
 #, no-c-format
 msgid "Ctrl+T"
 msgstr "Ctrl+T"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:770
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:789
 #, no-c-format
 msgid "Remo&ve chapters from existing Matroska file"
 msgstr "&Retirer les chapitres d'un fichier Matroska existant"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:782
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:801
 #, no-c-format
 msgid "Ctrl+F6"
 msgstr "Ctrl+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:785
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:804
 #, no-c-format
 msgid "Ctrl+Shift+F6"
 msgstr "Ctrl+Shift+F6"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:795
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:814
 #, no-c-format
 msgid "Close &all tabs"
 msgstr "Fermer &tous les onglets"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:800
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:820
 #, no-c-format
 msgid "Add files from clip&board"
 msgstr "Ajouter des fichiers depuis le &presse-papiers"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:801
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:821
 #, no-c-format
 msgid "Save all settings to single file"
 msgstr "Enregistrer tous les paramètres en un fichier unique"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:803
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:823
 #, no-c-format
 msgid "Ctrl+Shift+S"
 msgstr "Ctrl+Maj+S"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:805
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:825
 #, no-c-format
 msgid "Save all settings to single file as"
 msgstr "Enregistrer tous les paramètres en un fichier unique sous"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:806
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:808
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:810
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:811
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:826
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:828
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:830
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:831
 #, no-c-format
 msgid "Actions for &all tabs"
 msgstr "Actions pour &tous les onglets"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:807
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:827
 #, no-c-format
 msgid "Modif&y selected tracks"
 msgstr "&Modifier les pistes sélectionnées"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:809
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:416
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:829
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:418
 #, no-c-format
 msgid "Modif&y selected track"
 msgstr "&Modifier la piste sélectionnée"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:812
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:832
 #, no-c-format
 msgid "S&top job queue"
 msgstr "&Arrêter les tâches en file d'attente"
 
-#: src/mkvtoolnix-gui/forms/main_window/main_window.h:813
+#: src/mkvtoolnix-gui/forms/main_window/main_window.h:833
 #, no-c-format
 msgid "&Window"
 msgstr "&Fenêtre"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2286
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2285
 #, no-c-format
 msgid "MKVToolNix GUI preferences"
 msgstr "Préférences de MKVToolNix GUI"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2287
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2317
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2325
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2409
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2286
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2316
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2324
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2408
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2195
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2204
 #, no-c-format
 msgid "General options"
 msgstr "Options générales"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2288
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2287
 #, no-c-format
 msgid "Number of &recently used entries to remember:"
 msgstr "Nombre d'entrées &récemment utilisées à mémoriser :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2289
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2288
 #, no-c-format
 msgid "Interface &language:"
 msgstr "Langue de &l'interface :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2290
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2289
 #, no-c-format
 msgid "&Font && size:"
 msgstr "&Police et taille :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2291
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2290
 #, no-c-format
 msgid "Use system settings"
 msgstr "Utiliser les paramètres du système"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2292
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2291
 #, no-c-format
 msgid "Light"
 msgstr "Claire"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2293
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2292
 #, no-c-format
 msgid "Dark"
 msgstr "Sombre"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2295
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2294
 #, no-c-format
 msgid "Color palette:"
 msgstr "Palette de couleurs"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2296
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2295
 #, no-c-format
 msgid "Stay on top of other &windows"
 msgstr "Conserver en avant-plan des autres &fenêtres"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2297
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2296
 #, no-c-format
 msgid "Disable scaling for &high DPI displays"
 msgstr "Désactiver la mise à l'échelle pour les affichages à &haut DPI"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2298
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2297
 #, no-c-format
 msgid "Disable &tooltips"
 msgstr "Désactiver les &info-bulles"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2299
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2298
 #, no-c-format
 msgid "Check online for available &updates"
 msgstr "Rechercher en ligne une mise à jo&ur disponible"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2300
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2299
 #, no-c-format
 msgid "Use legac&y MIME types for font attachments"
 msgstr "Utiliser les t&ypes MIME traditionnels pour les polices de caractères en pièces jointes"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2301
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2300
 #, no-c-format
 msgid "Show debu&gging menu"
 msgstr "Afficher le menu de débo&gage"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2302
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2349
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2301
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2348
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:270
 #, no-c-format
 msgid "Layout"
 msgstr "Disposition"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2303
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2302
 #, no-c-format
 msgid "Tab &position in tab widgets:"
 msgstr "&Position de l'onglet dans les widgets d'onglets :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2304
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2303
 #, no-c-format
 msgid "&Elide text in tab headers of tab widgets"
 msgstr "Adapt&er la longueur du texte dans les entêtes d'onglets"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2305
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2304
 #, no-c-format
 msgid "Show the tool &selector"
 msgstr "Afficher le &sélecteur d'outils"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2306
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2305
 #, no-c-format
 msgid "Show &buttons for moving list view entries up and down"
 msgstr "Afficher les &boutons pour déplacer les entrées vers le haut/bas"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2307
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2306
 #, no-c-format
 msgid "Warnings"
 msgstr "Avertissements"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2308
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2307
 #, no-c-format
 msgid "Warn before &closing modified tabs"
 msgstr "Avertir avant de &fermer des onglets modifiés"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2309
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2308
 #, no-c-format
 msgid "Warn before &aborting running jobs"
 msgstr "Avertir avant d'&abandonner les tâches actives"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2310
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2309
 #, no-c-format
 msgid "Warn before &overwriting existing items (files, jobs etc.)"
 msgstr "Avertir avant d'&écraser les éléments existants (fichiers, tâches, etc.)"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2311
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2313
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2315
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2310
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2312
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2314
 #, no-c-format
 msgid "&Only include often used entries in selections"
 msgstr "&Seulement inclure les entrées souvent utilisées dans les sélections"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2312
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2311
 #, no-c-format
 msgid "&Languages"
 msgstr "&Langues"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2314
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2313
 #, no-c-format
 msgid "C&ountries && regions"
 msgstr "&Pays et régions"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2316
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2315
 #, no-c-format
 msgid "&Character sets"
 msgstr "&Jeux de caractères"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2318
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2317
 #, no-c-format
 msgid "Default IETF BCP 47 language editing &mode:"
 msgstr "&Mode d'édition par défaut de langue IETF BCP 47 :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2319
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2318
 #, no-c-format
 msgid "IETF BCP 47 &normalization mode:"
 msgstr "Mode de &normalisation IETF BCP 47 :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2320
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2319
 #, no-c-format
 msgid "Enable language codes from &ISO 639-3 && 639-5"
 msgstr "Activer les codes de langues depuis &ISO 639-3/639-5"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2321
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2320
 #, no-c-format
 msgid "Language shortcuts"
 msgstr "Raccourcis de langue"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2323
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2322
 #, no-c-format
 msgid "Track name"
 msgstr "Nom de piste"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2327
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2326
 #, no-c-format
 msgid "Warn about missing &audio tracks:"
 msgstr "Avertir sur les pistes &audio manquantes :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2328
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2327
 #, no-c-format
 msgid "Probe &range percentage:"
 msgstr "Pourcentage à examine&r :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2329
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2328
 #, no-c-format
 msgid "Clearing settings auto&matically:"
 msgstr "Purger les paramètres auto&matiquement :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2330
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2329
 #: src/mkvtoolnix-gui/header_editor/bool_value_page.cpp:36
 #: src/mkvtoolnix-gui/header_editor/bool_value_page.cpp:52
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:90
@@ -10196,9 +10223,9 @@ msgstr "Purger les paramètres auto&matiquement :"
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:116
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:56
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:66
-#: src/mkvtoolnix-gui/merge/input.cpp:1826
-#: src/mkvtoolnix-gui/merge/input.cpp:1828
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1835
+#: src/mkvtoolnix-gui/merge/input.cpp:1837
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #: src/mkvtoolnix-gui/merge/track_model.cpp:137
 #: src/mkvtoolnix-gui/merge/track_model.cpp:141
 #: src/mkvtoolnix-gui/merge/track_model.cpp:142
@@ -10207,390 +10234,390 @@ msgstr "Purger les paramètres auto&matiquement :"
 msgid "No"
 msgstr "Non"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2331
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2330
 #, no-c-format
 msgid "Create new settings"
 msgstr "Créer de nouveaux paramètres"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2332
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2331
 #, no-c-format
 msgid "Remove source files"
 msgstr "Retirer les fichiers source"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2333
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2332
 #, no-c-format
 msgid "Close current settings"
 msgstr "Fermer les paramètres actuels"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2335
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2334
 #, no-c-format
 msgid "Location of MediaInfo &GUI:"
 msgstr "Emplacement de l'interface utilisateur de MediaInfo :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2336
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2335
 #, no-c-format
 msgid "Process &priority:"
 msgstr "&Priorité de traitement :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2337
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2336
 #, no-c-format
 msgid "Default command-&line escape mode:"
 msgstr "Mode d'échappement par défaut en ligne de commande :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2338
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2337
 #, no-c-format
 msgid "&Ensure at least one track of each type has its \"track enabled\" flag set"
 msgstr "&S'assurer qu'au moins une piste de chaque type a un indicateur « Piste activée » défini"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2339
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2338
 #, no-c-format
 msgid "Adding files"
 msgstr "Ajout de fichiers"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2340
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2339
 #, no-c-format
 msgid "When adding files via &drag && drop/copy && paste:"
 msgstr "En déposant &des fichiers glissés-déposés ou copiés-collés :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2341
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2340
 #, no-c-format
 msgid "When adding m&ultiple files via \"add source files\":"
 msgstr "En déposant des fichiers multiples via « Ajo&uter des fichiers source » :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2342
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2341
 #, no-c-format
 msgid "When adding d&irectories via drag && drop/copy && paste:"
 msgstr "En ajoutant des dossiers par glisser-déposer ou copier-coller :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2343
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2342
 #: src/mkvtoolnix-gui/forms/merge/adding_appending_files_dialog.h:174
 #, no-c-format
 msgid "Alwa&ys create new mutliplex settings for files containing video tracks"
 msgstr "Tou&jours créer de nouveaux paramètres pour les fichiers contenant des pistes vidéo"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2344
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2343
 #, no-c-format
 msgid "Show special drag && drop &zones"
 msgstr "Afficher les zones de glisser-déposer spéciales"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2345
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2344
 #, no-c-format
 msgid "S&ort files && tracks by track type when adding files"
 msgstr "&Trier les fichiers et pistes par types de piste lors de l'ajout de fichiers"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2346
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2345
 #, no-c-format
 msgid "Detect file name se&quences when adding multiple files"
 msgstr "Détecter les séquences de noms de fichier lors de l'ajout de multiples fichiers"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2348
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2347
 #, no-c-format
 msgid "Always s&kip while attaching new files when attachment with same name exists"
 msgstr "Tou&jours ignorer en attachant de nouveaux fichiers quand une pièce jointe de même nom existe"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2350
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2349
 #, no-c-format
 msgid "Always show the destination file controls &below tabs"
 msgstr "Toujours placer les contrôles de fichiers destination sous les onglets"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2351
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2350
 #, no-c-format
 msgid "Position for the track properties on the \"input\" tab:"
 msgstr "Position des propriétés de piste dans l'onglet « Source » :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2352
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2351
 #, no-c-format
 msgid "In a &scrollable column on the right of the files and tracks"
 msgstr "Dans une colonne à défilement sur la droite des fichiers et pistes"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2353
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2352
 #, no-c-format
 msgid "In &two fixed columns on the right of the files and tracks"
 msgstr "Dans deux colonnes fixes sur la droite des fichiers et pistes"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2354
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2353
 #, no-c-format
 msgid "In a tab &widget below the files and tracks"
 msgstr "Dans un &widget d'onglet sous les fichiers et pistes"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2355
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2354
 #, no-c-format
 msgid "File && track colors"
 msgstr "Couleurs de fichiers et pistes"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2356
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2355
 #, no-c-format
 msgid "Use &file && track colors"
 msgstr "Utiliser des couleurs pour les &fichiers et les pistes"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2358
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2357
 #, no-c-format
 msgid "Revert to default colors"
 msgstr "Revenir aux couleurs par défaut"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2360
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2359
 #, no-c-format
 msgid "Predefined video track names"
 msgstr "Noms de pistes vidéo prédéfinis"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2361
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2360
 #, no-c-format
 msgid "Predefined audio track names"
 msgstr "Noms de pistes audio prédéfinis"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2362
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2361
 #, no-c-format
 msgid "Predefined subtitle track names"
 msgstr "Noms de pistes de sous-titres prédéfinis"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2363
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2362
 #, no-c-format
 msgid "Predefined split sizes"
 msgstr "Tailles de scission prédéfinies"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2364
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2363
 #, no-c-format
 msgid "Predefined split durations"
 msgstr "Durées de scission prédéfinies"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2365
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2364
 #, no-c-format
 msgid "Defaults for new multiplex settings"
 msgstr "Valeurs par défaut des nouveaux paramètres de multiplexage"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2366
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2365
 #, no-c-format
 msgid "Default additional co&mmand line options:"
 msgstr "Autres options par défaut pour la ligne de co&mmande :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2368
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2367
 #, no-c-format
 msgid "Defaults for newly added tracks"
 msgstr "Par défaut pour les pistes nouvellement ajoutées"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2369
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2368
 #, no-c-format
 msgid "Automatically set the file &title from source files"
 msgstr "Définir automatiquement le &titre du fichier à partir des fichiers sources"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2370
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2369
 #, no-c-format
 msgid "Automatically clea&r the file title when the last file is removed"
 msgstr "Efface&r automatiquement le titre de fichier quand le dernier fichier est retiré"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2371
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2370
 #, no-c-format
 msgid "Automatically set track &delays from source file name"
 msgstr "Définir automatiquement le &décalage entre les pistes à partir du nom du fichier source"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2372
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2371
 #, no-c-format
 msgid "Disable \"de&fault track\" flag for subtitle tracks"
 msgstr "Désactiver l'indicateur « Piste par &défaut » pour les pistes de sous-titres"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2373
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2372
 #, no-c-format
 msgid "Disable additional lossless c&ompression for all track types"
 msgstr "Désactiver la c&ompression sans perte additionnelle pour tous les types de piste"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2374
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2373
 #, no-c-format
 msgid "Enable dialog &normalization gain removal for audio tracks"
 msgstr "Activer la suppression du gain de normalisation des dialogues des pistes audio"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2375
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2374
 #, no-c-format
 msgid "Derive \"forced display\" fla&g for subtitles from file names:"
 msgstr "Dériver l'indicateur « affichage forcé » pour les sous-titres depuis les noms de fichiers :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2376
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2375
 #, no-c-format
 msgid "Derive \"commentar&y\" flag for audio/subtitles from file names:"
 msgstr "Déri&ver l'indicateur « Commentaires » de l'audio et des sous-titres depuis les noms de fichiers :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2377
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2376
 #, no-c-format
 msgid "Set \"original language\" flag for audio/subtitles for language:"
 msgstr "Définir l'indicateur « Langue d'origine » de l'audio et des sous-titres pour la langue :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2378
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2377
 #, no-c-format
 msgid "Derive \"&hearing impaired\" flag for audio/subtitles from file names:"
 msgstr "Dériver l'indicateur « &malentendant » pour l'audio/les sous-titres depuis les noms de fichiers :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2379
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2378
 #, no-c-format
 msgid "Default subtitle &charset to set:"
 msgstr "Jeu de &caractères de sous-titres à définir par défaut :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2380
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2379
 #, no-c-format
 msgid "Derive flags from trac&k names in addition to file names"
 msgstr "Dériver les indicateurs depuis les noms de p&istes en plus des noms de fichiers"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2381
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2380
 #, no-c-format
 msgid "Default track languages to set"
 msgstr "Langues par défaut à définir pour les pistes"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2382
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2387
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2381
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2386
 #, no-c-format
 msgid "&Audio tracks:"
 msgstr "Pistes &audio :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2383
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2388
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2382
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2387
 #, no-c-format
 msgid "&Video tracks:"
 msgstr "Pistes &vidéo :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2384
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2389
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2383
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2388
 #, no-c-format
 msgid "&Subtitle tracks:"
 msgstr "Pistes de &sous-titres :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2385
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2384
 #, no-c-format
 msgid "&When to set the language:"
 msgstr "&Quand définir la langue :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2386
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2385
 #, no-c-format
 msgid "Deriving track languages from file names"
 msgstr "Déduction des langues de pistes depuis les noms de  fichiers"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2390
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2389
 #, no-c-format
 msgid "&Boundary characters:"
 msgstr "Caractères de rec&herche :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2391
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2390
 #, no-c-format
 msgid "Recognized languages"
 msgstr "Langues reconnues"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2392
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2391
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:274
 #, no-c-format
 msgid "Destination file name"
 msgstr "Nom du fichier destination"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2393
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2392
 #, no-c-format
 msgid "&Automatically set the destination file name"
 msgstr "Définir &automatiquement le nom du fichier destination"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2394
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2393
 #, no-c-format
 msgid "&Only use the first source file that contains a video track"
 msgstr "&Seulement utiliser le premier fichier source qui contient une piste vidéo"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2395
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2394
 #, no-c-format
 msgid "Use the &title as the base file name if a title is set"
 msgstr "Utiliser le &titre comme base de nom de fichier si un titre est défini"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2396
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2395
 #, no-c-format
 msgid "Use the input file's &directory name instead of the file name"
 msgstr "Utiliser le nom du dossier parent comme nom du fichier"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2397
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2396
 #, no-c-format
 msgid "Destination directory"
 msgstr "Dossier de destination"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2398
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2397
 #, no-c-format
 msgid "Sa&me directory as the first source file"
 msgstr "Mê&me dossier que le fichier source"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2399
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2398
 #, no-c-format
 msgid "Pre&viously used destination directory"
 msgstr "Dossier de destination utilisé a&vant"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2400
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2399
 #, no-c-format
 msgid "Directory &relative to first source file's directory:"
 msgstr "Dossier &relatif au dossier du premier fichier source :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2401
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2400
 #, no-c-format
 msgid "Use fi&xed directory:"
 msgstr "Utiliser le dossier fi&xe :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2403
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2402
 #, no-c-format
 msgid "Ensure the file name is &unique"
 msgstr "S'assurer que le nom du fichier est uni&que"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2404
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2403
 #, no-c-format
 msgid "Automatically &clear the destination file name when the last file is removed"
 msgstr "&Effacer automatiquement le nom de fichier destination quand le dernier fichier est retiré"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2405
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2404
 #, no-c-format
 msgid "Recent destination directories"
 msgstr "Dossiers de destination récents"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2406
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2405
 #, no-c-format
 msgid "Enable copying of items by their type"
 msgstr "Activer la copie des items selon leur type"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2407
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2406
 #, no-c-format
 msgid "Enable copying of tracks by their language"
 msgstr "Activer la copie des pistes selon leur langue"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2408
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2407
 #, no-c-format
 msgid "&Only enable copying of tracks with specific languages by default"
 msgstr "Activer seulement la c&opie de pistes avec des langues spécifiques par défaut"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2410
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2409
 #, no-c-format
 msgid "Always enable copying for all tracks of the following types regardless of their language:"
 msgstr "Toujours activer la copie de toutes les pistes de types suivants quelque soit leur langue :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2411
-#: src/mkvtoolnix-gui/merge/input.cpp:1802
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2410
+#: src/mkvtoolnix-gui/merge/input.cpp:1811
 #, no-c-format
 msgid "&Video"
 msgstr "&Vidéo"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2412
-#: src/mkvtoolnix-gui/merge/input.cpp:1803
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2411
+#: src/mkvtoolnix-gui/merge/input.cpp:1812
 #, no-c-format
 msgid "&Audio"
 msgstr "&Audio"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2413
-#: src/mkvtoolnix-gui/merge/input.cpp:1804
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2412
+#: src/mkvtoolnix-gui/merge/input.cpp:1813
 #, no-c-format
 msgid "&Subtitles"
 msgstr "&Sous-titres"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2414
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2413
 #, no-c-format
 msgid "Always enable copying of &forced subtitle tracks"
 msgstr "Toujours activer la copie des pistes &forcées de sous-titres"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2415
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2414
 #, no-c-format
 msgid "Scanning playlists"
 msgstr "Examen des listes de lecture"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2416
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2415
 #, no-c-format
 msgid "&Scan directory for other playlists:"
 msgstr "Analy&ser le dossier pour d'autres listes de lecture :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2417
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2416
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:142
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:155
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:907
@@ -10600,163 +10627,163 @@ msgstr "Analy&ser le dossier pour d'autres listes de lecture :"
 msgid "Always ask the user"
 msgstr "Toujours demander quoi faire"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2418
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2417
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:143
 #, no-c-format
 msgid "Always scan for other playlists"
 msgstr "Toujours rechercher"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2419
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2418
 #: src/mkvtoolnix-gui/forms/merge/ask_scan_for_playlists_dialog.h:144
 #, no-c-format
 msgid "Never scan for other playlists"
 msgstr "Ne jamais rechercher"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2421
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2420
 #, no-c-format
 msgid "&Minimum playlist duration:"
 msgstr "Durée &minimale de la liste de lecture :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2422
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2421
 #, no-c-format
 msgid "&Ignore playlists meant for menus"
 msgstr "&Ignorer les listes de lectures destinées aux menus"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2423
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2422
 #, no-c-format
 msgid "Blu-rays"
 msgstr "Blu-rays"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2424
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2423
 #, no-c-format
 msgid "Add &Blu-ray cover images as attachments"
 msgstr "Ajouter les images de jaquette du &Blu-ray en pièces jointes"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2425
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2424
 #, no-c-format
 msgid "Defaults for jobs saving info tool output to text files"
 msgstr "Valeurs par défaut pour enregistrer la sortie des tâches de l'outil d'informations en fichiers texte"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2426
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:288
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2425
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:301
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:278
 #, no-c-format
 msgid "Header editor"
 msgstr "Éditeur d'entêtes"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2427
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2426
 #, no-c-format
 msgid "When &dropping files:"
 msgstr "En déposant des fichiers :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2428
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2427
 #, no-c-format
 msgid "Show dates && times in &UTC instead of the local time zone"
 msgstr "Afficher les dates et temps en &UTC plutôt que dans le fuseau horaire local"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2429
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:289
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2428
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:302
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:279
 #, no-c-format
 msgid "Chapter editor"
 msgstr "Éditeur de chapitres"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2430
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2429
 #, no-c-format
 msgid "Drop last entry from imported &Blu-ray playlists if it's near the end"
 msgstr "Retirer la dernière entrée des listes de lecture &Blu-ray importées si elle est proche de la fin"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2431
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2430
 #, no-c-format
 msgid "&Character set for text files:"
 msgstr "&Jeu de caractères pour les fichiers texte :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2432
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2431
 #, no-c-format
 msgid "Defaults for new chapter entries"
 msgstr "Par défaut pour les nouvelles entrées de chapitre"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2435
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2434
 #, no-c-format
 msgid "Jobs and job output"
 msgstr "Tâches et rapport de tâche"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2436
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2435
 #, no-c-format
 msgid "Always &switch to the job output tool after starting one immediately"
 msgstr "Toujours &basculer vers l'outil « Rapport de tâche » après en avoir lancée une immédiatement"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2437
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2436
 #, no-c-format
 msgid "Always use a &default description when adding a job to the queue"
 msgstr "Toujours utiliser une description par &défaut en ajoutant une tâche en file d'attente"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2438
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2437
 #, no-c-format
 msgid "Show &output of all jobs instead of current job only"
 msgstr "Afficher la s&ortie de toutes les tâches au lieu de la tâche actuelle seulement"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2439
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2438
 #, no-c-format
 msgid "Reset the warning and error &counters on exit"
 msgstr "Réinitialiser les &compteurs d'erreurs et d'avertissements à la fermeture"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2440
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2439
 #, no-c-format
 msgid "Remove the output &file when a job ends with errors or when it is aborted"
 msgstr "Retirer le &fichier de sortie quand une tâche se termine avec une erreur ou est abandonnée"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2441
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2440
 #, no-c-format
 msgid "Remove com&pleted jobs older than x days:"
 msgstr "Retirer les tâches effectuées &plus anciennes que x jours :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2442
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2441
 #, no-c-format
 msgid "Remove completed jobs from queue on &exit:"
 msgstr "R&etirer les tâches terminées de la liste d'attente en quittant :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2443
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2442
 #, no-c-format
 msgid "&Remove job from queue after completion:"
 msgstr "&Retirer la tâche de la file d'attente une fois effectuée :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2444
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2448
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2443
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2447
 #, no-c-format
 msgid "Only if the job completed successfully"
 msgstr "Seulement si la tâche s'est déroulée avec succès"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2445
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2449
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2444
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2448
 #, no-c-format
 msgid "Even if there were warnings"
 msgstr "Même s'il y a eu des avertissements"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2446
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2450
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2445
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2449
 #, no-c-format
 msgid "Even if there were errors"
 msgstr "Même s'il y a eu des erreurs"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2452
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2451
 #, no-c-format
 msgid "Ma&ximum number of concurrent jobs:"
 msgstr "Nombre ma&ximal de tâches simultanées :"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2453
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2452
 #, no-c-format
 msgid "Executing actions after certain events"
 msgstr "Exécution des actions après certains évènements"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2454
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2453
 #, no-c-format
 msgid "&Add action"
 msgstr "&Ajouter une action"
 
-#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2455
+#: src/mkvtoolnix-gui/forms/main_window/preferences_dialog.h:2454
 #, no-c-format
 msgid "No actions have been added yet."
 msgstr "Aucune action n'a encore été ajoutée."
@@ -10766,77 +10793,77 @@ msgstr "Aucune action n'a encore été ajoutée."
 msgid "Track &name (optional):"
 msgstr "Nom de la &piste (optionnel) :"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:384
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:409
 #, no-c-format
 msgid "C&onfiguration active"
 msgstr "C&onfiguration active"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:385
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:410
 #, no-c-format
 msgid "After a job completes &successfully"
 msgstr "Après qu'une tâche se soit déroulée avec &succès"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:386
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:411
 #, no-c-format
 msgid "After a job exits with &warnings"
 msgstr "Après qu'une tâche se soit terminée avec des a&vertissements"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:387
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:412
 #, no-c-format
 msgid "After a job exits with an &error or the user aborts the job"
 msgstr "Après qu'une tâche ferme avec une &erreur ou que l'utilisateur l'abandonne"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:388
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:413
 #, no-c-format
 msgid "After the job &queue has stopped"
 msgstr "Après que la file d'attente ait stoppée"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:389
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:414
 #, no-c-format
 msgid "E&xecute now"
 msgstr "E&xécuter maintenant"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:390
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:415
 #, no-c-format
 msgid "When to execute:"
 msgstr "Quand exécuter :"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:391
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:416
 #, no-c-format
 msgid "&Type:"
 msgstr "&Type :"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:393
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:418
 #, no-c-format
 msgid "Type-specific settings"
 msgstr "Paramètres spécifiques au type"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:394
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:419
 #, no-c-format
 msgid "&Command line:"
 msgstr "Ligne de &commande :"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:395
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:420
 #, no-c-format
 msgid "Add &variable"
 msgstr "Ajouter une &variable :"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:396
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:421
 #, no-c-format
 msgid "A&udio file:"
 msgstr "Fichier a&udio :"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:397
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:422
 #, no-c-format
 msgid "&Volume:"
 msgstr "&Volume :"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:398
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:423
 #, no-c-format
 msgid "Script &file:"
 msgstr "&Fichier du script :"
 
-#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:399
+#: src/mkvtoolnix-gui/forms/main_window/prefs_run_program_widget.h:424
 #, no-c-format
 msgid "Script &code:"
 msgstr "&Code du script :"
@@ -11144,21 +11171,21 @@ msgstr "Propriétés vidéo"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2198
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2235
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:655
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:657
 #, no-c-format
 msgid "Color information"
 msgstr "Informations sur les couleurs"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2199
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2246
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:660
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:662
 #, no-c-format
 msgid "Color mastering meta information"
 msgstr "Méta informations sur le matriçage des couleurs"
 
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2200
 #: src/mkvtoolnix-gui/forms/merge/tab.h:2251
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:665
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:667
 #, no-c-format
 msgid "Video projection information"
 msgstr "Informations de projection vidéo"
@@ -11796,7 +11823,7 @@ msgstr "mkvtoolnix-gui [--multiplex|--info|--edit-chapters|--edit-headers] <file
 
 #: src/mkvtoolnix-gui/gui_cli_parser.cpp:51
 #, no-c-format
-msgid "Listing configuration file names with the extension .mtxcfg causes the GUI to load the those configuration files in the appropriate tool."
+msgid "Listing configuration file names with the extension .mtxcfg causes the GUI to load those configuration files in the appropriate tool."
 msgstr "Lister les noms de fichier de configuration conduit l'interface à charger ces fichiers dans l'outil approprié."
 
 #: src/mkvtoolnix-gui/gui_cli_parser.cpp:52
@@ -11915,9 +11942,9 @@ msgstr "Remplacer la pièce jointe"
 #: src/mkvtoolnix-gui/header_editor/track_type_page.cpp:116
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:56
 #: src/mkvtoolnix-gui/merge/attached_file_model.cpp:66
-#: src/mkvtoolnix-gui/merge/input.cpp:1826
-#: src/mkvtoolnix-gui/merge/input.cpp:1828
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1835
+#: src/mkvtoolnix-gui/merge/input.cpp:1837
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #: src/mkvtoolnix-gui/merge/track_model.cpp:137
 #: src/mkvtoolnix-gui/merge/track_model.cpp:141
 #: src/mkvtoolnix-gui/merge/track_model.cpp:142
@@ -12010,77 +12037,77 @@ msgstr "L'enregistrement des pièces jointes modifiées a échoué."
 msgid "Error writing Matroska file"
 msgstr "Erreur à l'écriture du fichier Matroska"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:411
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:413
 #, no-c-format
 msgid "&Remove selected attachment"
 msgstr "&Retirer la pièce jointe sélectionnée"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:412
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:414
 #: src/mkvtoolnix-gui/merge/attachments.cpp:477
 #, no-c-format
 msgid "Remove a&ll attachments"
 msgstr "Retirer toutes &les pièces jointes"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:413
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:415
 #, no-c-format
 msgid "&Save attachment content to a file"
 msgstr "&Enregistrer le contenu de pièce jointe dans un fichier"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:414
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:416
 #, no-c-format
 msgid "Re&place attachment with a new file"
 msgstr "Rem&placer la pièce jointe avec un nouveau fichier"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:415
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:417
 #, no-c-format
 msgid "Replace attachment with a new file and &derive name && MIME type from it"
 msgstr "Remplacer la pièce jointe avec un nouveau fichier en &déduisant nom et type MIME"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:424
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:149
-#: src/mkvtoolnix-gui/merge/tool.cpp:345
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:426
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:151
+#: src/mkvtoolnix-gui/merge/tool.cpp:347
 #, no-c-format
 msgid "Set &language"
 msgstr "Définir la &langue"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:436
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:438
 #, no-c-format
 msgid "Right-click for actions for header elements and attachments"
 msgstr "Cliquer droit pour les actions sur les éléments d'entête et les pièces jointes"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:730
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:745
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:732
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:747
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:749
 #, no-c-format
 msgid "Header validation"
 msgstr "Validation des entêtes"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:730
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:732
 #, no-c-format
 msgid "All header values are OK."
 msgstr "Toutes les valeurs d'entête sont correctes."
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:745
 #: src/mkvtoolnix-gui/header_editor/tab.cpp:747
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:749
 #, no-c-format
 msgid "There were errors in the header values preventing the headers from being saved. The first error has been selected."
 msgstr "Les entêtes sont erronées de sorte qu'elles n'ont pas pu être enregistrées. La première erreur a été sélectionnée."
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:807
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:809
 #: src/mkvtoolnix-gui/merge/attachments.cpp:329
 #, no-c-format
 msgid "Add attachments"
 msgstr "Ajouter des pièces jointes"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:867
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:879
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:869
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:881
 #: src/mkvtoolnix-gui/info/tab.cpp:145
 #: src/mkvtoolnix-gui/merge/attachments.cpp:239
 #, no-c-format
 msgid "Reading failed"
 msgstr "Échec en lecture"
 
-#: src/mkvtoolnix-gui/header_editor/tab.cpp:869
+#: src/mkvtoolnix-gui/header_editor/tab.cpp:871
 #: src/mkvtoolnix-gui/merge/attachments.cpp:241
 #, no-c-format
 msgid "The file (%1) is too big (%2)."
@@ -12096,20 +12123,20 @@ msgstr "Les date et temps affichés sont en UTC."
 msgid "The date & time shown is in your local time zone."
 msgstr "Les date et temps affichés sont dans le fuseau horaire local."
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #, no-c-format
 msgid "Open Matroska or WebM files"
 msgstr "Ouvrir des fichiers Matroska ou WebM"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:202
-#: src/mkvtoolnix-gui/info/tool.cpp:133
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:204
+#: src/mkvtoolnix-gui/info/tool.cpp:135
 #: src/mkvtoolnix-gui/util/widget.cpp:186
 #, no-c-format
 msgid "Matroska and WebM files"
 msgstr "Fichiers WebM et Matroska"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:206
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:208
 #, no-c-format
 msgid "Opening %1 file in the header editor…"
 msgid_plural "Opening %1 files in the header editor…"
@@ -12117,12 +12144,12 @@ msgstr[0] "Ouverture de %1 fichier dans l'éditeur d'entêtes…"
 msgstr[1] "Ouverture de %1 fichiers dans l'éditeur d'entêtes…"
 msgstr[2] "Ouverture de %1 fichiers dans l'éditeur d'entêtes…"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:309
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:318
 #, no-c-format
 msgid "&Next header editor tab"
 msgstr "Onglet éditeur d'entêtes &suivant"
 
-#: src/mkvtoolnix-gui/header_editor/tool.cpp:310
+#: src/mkvtoolnix-gui/header_editor/tool.cpp:319
 #, no-c-format
 msgid "&Previous header editor tab"
 msgstr "Onglet éditeur d'entêtes &précédent"
@@ -12420,7 +12447,7 @@ msgid "Select destination file name"
 msgstr "Sélectionner le nom de fichier destination"
 
 #: src/mkvtoolnix-gui/info/job_settings_widget.cpp:94
-#: src/mkvtoolnix-gui/merge/input.cpp:1412
+#: src/mkvtoolnix-gui/merge/input.cpp:1417
 #: src/mkvtoolnix-gui/watch_jobs/tab.cpp:397
 #, no-c-format
 msgid "Text files"
@@ -12451,28 +12478,28 @@ msgstr "Adler-32 : 0x{0:08x}"
 msgid "Known element, but invalid at this position: {0} (ID: 0x{1})"
 msgstr "Élément connu mais invalide à cette position : {0} (ID : 0x{1})"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:196
+#: src/mkvtoolnix-gui/info/tab.cpp:198
 #, no-c-format
 msgid "Show &hex dump"
 msgstr "Afficher le listage &hex"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:203
+#: src/mkvtoolnix-gui/info/tab.cpp:205
 #: src/mkvtoolnix-gui/util/kax_analyzer.cpp:80
 #, no-c-format
 msgid "Error reading Matroska file"
 msgstr "Erreur lors de la lecture du fichier Matroska"
 
-#: src/mkvtoolnix-gui/info/tab.cpp:251
+#: src/mkvtoolnix-gui/info/tab.cpp:253
 #, no-c-format
 msgid "Loading…"
 msgstr "Chargement…"
 
-#: src/mkvtoolnix-gui/info/tool.cpp:231
+#: src/mkvtoolnix-gui/info/tool.cpp:240
 #, no-c-format
 msgid "&Next info tab"
 msgstr "Onglet d'informations &suivant"
 
-#: src/mkvtoolnix-gui/info/tool.cpp:232
+#: src/mkvtoolnix-gui/info/tool.cpp:241
 #, no-c-format
 msgid "&Previous info tab"
 msgstr "Onglet d'informations &précédent"
@@ -12558,7 +12585,7 @@ msgid "Warnings/Errors"
 msgstr "Avertissements/Erreurs"
 
 #: src/mkvtoolnix-gui/jobs/mux_job.cpp:170
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:813
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:826
 #: src/mkvtoolnix-gui/util/file_identifier.cpp:83
 #, no-c-format
 msgid "The mkvmerge executable was not found."
@@ -12574,17 +12601,17 @@ msgstr "Tâche de multiplexage"
 msgid "Multiplexing to file \"%1\" in directory \"%2\""
 msgstr "Multiplexage du fichier « %1 » dans le dossier « %2 »"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:229
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:234
 #, no-c-format
 msgid "Program execution failed"
 msgstr "Échec de l'exécution du programme"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:231
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:236
 #, no-c-format
 msgid "The following program could not be executed: %1"
 msgstr "Le programme suivant n'a pas pu être exécuté : %1"
 
-#: src/mkvtoolnix-gui/jobs/program_runner.cpp:232
+#: src/mkvtoolnix-gui/jobs/program_runner.cpp:237
 #, no-c-format
 msgid "Possible causes are that the program does not exist or that you're not allowed to access it or its directory."
 msgstr "Les causes possibles sont que le programme n'existe pas ou que les permissions pour accéder au programme ou à son dossier n'ont pas été attribuées."
@@ -12706,25 +12733,25 @@ msgid "Running jobs cannot be edited."
 msgstr "Les tâches actives ne peuvent pas être éditées."
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:555
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:492
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:505
 #, no-c-format
 msgid "Abort running jobs"
 msgstr "Abandonner les tâches actives"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:556
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:493
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:506
 #, no-c-format
 msgid "Do you really want to abort all currently running jobs?"
 msgstr "Faut-il vraiment abandonner toutes les tâches actives ?"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:557
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:494
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:507
 #, no-c-format
 msgid "&Abort jobs"
 msgstr "&Abandonner les tâches"
 
 #: src/mkvtoolnix-gui/jobs/tool.cpp:587
-#: src/mkvtoolnix-gui/merge/tab.cpp:175
+#: src/mkvtoolnix-gui/merge/tab.cpp:177
 #, no-c-format
 msgid "Error loading settings file"
 msgstr "Erreur en chargeant le fichier de paramètres"
@@ -12846,108 +12873,108 @@ msgstr "Version %1 « %2 »"
 msgid "This has not been implemented yet."
 msgstr "Ceci n'a pas encore été implémenté."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:285
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:298
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:269
 #, no-c-format
 msgid "Multiplexer"
 msgstr "Multiplexeur"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:287
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:300
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:277
 #, no-c-format
 msgid "Info tool"
 msgstr "Outil d'infos"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:292
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:450
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:305
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:463
 #, no-c-format
 msgid "Job output"
 msgstr "Rapport de tâche"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:449
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
 #, no-c-format
 msgid "Extraction tool"
 msgstr "Outil d'extraction"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:449
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:462
 #, no-c-format
 msgid "Tag editor"
 msgstr "Éditeur de balises"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:458
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:471
 #, no-c-format
 msgid "MKVToolNix &GUI"
 msgstr "MKVToolNix &GUI"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:461
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:474
 #, no-c-format
 msgid "Header &editor"
 msgstr "Éditeur d'&entêtes"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:464
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:477
 #, no-c-format
 msgid "&Job output"
 msgstr "Rapport de &tâche"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:465
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:478
 #, no-c-format
 msgid "&Help"
 msgstr "&Aide"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:493
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:506
 #, no-c-format
 msgid "There is currently a job running."
 msgstr "Une tâche est actuellement active."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:689
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:702
 #, no-c-format
 msgid "The MKVToolNix Code of Conduct"
 msgstr "Code de conduite de MKVToolNix"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:694
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:705
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:707
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:718
 #, no-c-format
 msgid "Markdown files"
 msgstr "Fichiers Markdown"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:703
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:716
 #, no-c-format
 msgid "System information"
 msgstr "Informations système"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:809
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:822
 #, no-c-format
 msgid "The file '%1' could not be found in the installation folder."
 msgstr "Le fichier « %1 » n'a pas pu être trouvé dans le dossier d'installation."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:817
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:830
 #, no-c-format
 msgid "The mkvmerge executable was found, but it couldn't be executed."
 msgstr "L'exécutable mkvmerge a été trouvé, mais n'a pas pu être lancé."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:821
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:834
 #, no-c-format
 msgid "The version line reported by mkvmerge ('%1') could not be recognized."
 msgstr "La ligne de version renvoyée par mkvmerge (« %1 ») n'a pas pu être reconnue."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:825
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:838
 #, no-c-format
 msgid "The versions of mkvmerge (%1) and the GUI (%2) differ."
 msgstr "Les versions de mkvmerge (%1) et de l'interface (%2) différent."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:829
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:842
 #, no-c-format
 msgid "Temporary files cannot be created. Additional information: %1"
 msgstr "Impossible de créer les fichiers temporaires. Informations supplémentaires : %1"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:833
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:846
 #, no-c-format
 msgid "MKVToolNix GUI acts as a portable application but cannot write to its base directory, '%1'. If it should act as an installed application, remove the file '%2'."
 msgstr "MKVToolNix GUI se comporte en tant qu'application portable mais ne peut pas écrire dans son dossier de base « %1 ». Si elle doit se comporter en tant qu'application installée, retirer le fichier « %2» ."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:843
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:856
 #, no-c-format
 msgid "Problem with MKVToolNix installation"
 msgid_plural "Problems with MKVToolNix installation"
@@ -12955,7 +12982,7 @@ msgstr[0] "Problème à l'installation de MKVToolNix"
 msgstr[1] "Problèmes à l'installation de MKVToolNix"
 msgstr[2] "Problèmes à l'installation de MKVToolNix"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:847
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:860
 #, no-c-format
 msgid "A problem has been detected with this installation of MKVToolNix:"
 msgid_plural "Several problems have been detected with this installation of MKVToolNix:"
@@ -12963,12 +12990,12 @@ msgstr[0] "Un problème a été détecté à l'installation de MKVToolNix :"
 msgstr[1] "Plusieurs problèmes ont été détecté à l'installation de MKVToolNix :"
 msgstr[2] "Plusieurs problèmes ont été détecté à l'installation de MKVToolNix :"
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:849
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:862
 #, no-c-format
 msgid "Certain functions won't work correctly in this situation."
 msgstr "Certaines opérations ne fonctionneront pas correctement dans cette situation."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:850
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:863
 #, no-c-format
 msgid "Please re-install MKVToolNix or fix the problem manually."
 msgid_plural "Please re-install MKVToolNix or fix the problems manually."
@@ -12976,22 +13003,22 @@ msgstr[0] "Merci de réinstaller MKVToolNix ou de corriger le problème manuelle
 msgstr[1] "Merci de réinstaller MKVToolNix ou de corriger les problèmes manuellement."
 msgstr[2] "Merci de réinstaller MKVToolNix ou de corriger les problèmes manuellement."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:999
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1012
 #, no-c-format
 msgid "The audio file '%1' could not be played back."
 msgstr "Le fichier audio « %1 » n'a pas pu être lu."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1002
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1015
 #, no-c-format
 msgid "Either the file format or the audio codec is not supported."
 msgstr "Le format de fichier ou le codec n'est pas pris en charge."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1005
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1018
 #, no-c-format
 msgid "No audio device is available for playback, or accessing it failed."
 msgstr "Aucun périphérique audio n'est disponible ou son accès a échoué."
 
-#: src/mkvtoolnix-gui/main_window/main_window.cpp:1008
+#: src/mkvtoolnix-gui/main_window/main_window.cpp:1021
 #, no-c-format
 msgid "Error playing audio"
 msgstr "Erreur lors de la lecture audio"
@@ -14029,14 +14056,14 @@ msgid "Select destination directory"
 msgstr "Sélectionner le dossier destination"
 
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1481
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:378
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:392
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:63
 #, no-c-format
 msgid "Executable files"
 msgstr "Fichiers d'exécutables"
 
 #: src/mkvtoolnix-gui/main_window/preferences_dialog.cpp:1485
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:383
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:397
 #: src/mkvtoolnix-gui/merge/executable_location_dialog.cpp:67
 #, no-c-format
 msgid "Select executable"
@@ -14113,253 +14140,258 @@ msgstr "Ajouter un raccourci de langue"
 msgid "Edit language shortcut"
 msgstr "Éditer un raccourci de langue"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:120
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:123
 #, no-c-format
 msgid "Usage and examples"
 msgstr "Utilisation et exemples"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:122
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:125
 #, no-c-format
 msgid "The command line here uses Unix-style shell escaping via the backslash character even on Windows."
 msgstr "La ligne de commande utilise ici un échappement de style interpréteur Unix avec le caractère barre oblique même sous Windows."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:123
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:126
 #, no-c-format
 msgid "This means that either backslashes must be doubled or the whole argument must be enclosed in single quotes."
 msgstr "Ceci signifie que soit les barres obliques inverses doivent être doublées, soit l'argument entier doit être entouré par des guillemets simples."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:125
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:128
 #, no-c-format
 msgid "Note that on Windows forward slashes can be used instead of backslashes in path names, too."
 msgstr "NB : sous Windows, les barres obliques peuvent être aussi utilisées à la place des barres obliques inverses dans les noms de chemin."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:127
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:139
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:130
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:142
 #, no-c-format
 msgid "See below for examples."
 msgstr "Voir ci-dessous pour des exemples."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:130
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:133
 #, no-c-format
 msgid "Always use full path names even if the application is located in the same directory as the GUI."
 msgstr "Toujours utiliser les noms complets de chemin même si le programme est situé dans le même dossier que l'interface graphique utilisateur (GUI)."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:135
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:138
 #, no-c-format
 msgid "Start file types other than executable files via cmd.exe."
 msgstr "Lancer d'autres types de fichiers que les exécutables avec cmd.exe."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:137
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:140
 #, no-c-format
 msgid "Start file types other than executable files via xdg-open."
 msgstr "Lancer d'autres types de fichiers que les exécutables avec xdg-open."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:143
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:146
 #, no-c-format
 msgid "Examples"
 msgstr "Exemples"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:145
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:148
 #, no-c-format
 msgid "Play a WAV file with the default application:"
 msgstr "Lire un fichier WAV avec le programme par défaut :"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:150
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:154
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:153
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:157
 #, no-c-format
 msgid "or"
 msgstr "ou"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:168
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:171
 #, no-c-format
 msgid "Shut down the system in one minute:"
 msgstr "Éteindre le système dans une minute :"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:184
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:187
 #, no-c-format
 msgid "Open the multiplexed file with a player:"
 msgstr "Ouvrir le fichier multiplexé avec une application média :"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:218
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:227
 #: src/mkvtoolnix-gui/util/settings.cpp:352
 #, no-c-format
 msgid "Execute a program"
 msgstr "Exécuter un programme"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:219
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:228
 #: src/mkvtoolnix-gui/util/settings.cpp:376
 #, no-c-format
 msgid "Execute a PowerShell script"
 msgstr "Exécuter un script PowerShell"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:220
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:229
 #: src/mkvtoolnix-gui/util/settings.cpp:364
 #, no-c-format
 msgid "Play an audio file"
 msgstr "Jouer un fichier audio"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:221
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:230
 #: src/mkvtoolnix-gui/util/settings.cpp:339
 #, no-c-format
 msgid "Show a desktop notification"
 msgstr "Afficher une notification sur le Bureau"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:222
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:231
 #: src/mkvtoolnix-gui/util/settings.cpp:340
 #, no-c-format
 msgid "Shut down the computer"
 msgstr "Éteindre l'ordinateur"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:223
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:232
 #: src/mkvtoolnix-gui/util/settings.cpp:341
 #, no-c-format
 msgid "Hibernate the computer"
 msgstr "Mettre en veille prolongée"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:224
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:233
 #: src/mkvtoolnix-gui/util/settings.cpp:342
 #, no-c-format
 msgid "Sleep the computer"
 msgstr "Mettre en veille"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:225
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:234
 #: src/mkvtoolnix-gui/util/settings.cpp:343
 #, no-c-format
 msgid "Delete source files for multiplexer jobs"
 msgstr "Supprimer les fichiers source pour les tâches du multiplexeur"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:226
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:235
 #: src/mkvtoolnix-gui/util/settings.cpp:344
 #, no-c-format
 msgid "Quit MKVToolNix"
 msgstr "Quitter MKVToolNix"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:252
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:261
 #, no-c-format
 msgid "If any of these checkboxes is checked, the action will be executed when the corresponding condition is met."
 msgstr "Si une de ces cases à cocher est cochée, l'action sera exécutée quand la condition correspondante sera rencontrée."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:253
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:262
 #, no-c-format
 msgid "Independent of the checkboxes, every active configuration can be triggered manually from the \"job output\" tool."
 msgstr "Indépendamment des cases à cocher, chaque configuration active peut être déclenchée manuellement à partir de l'outil de « Rapport de tâche »."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:255
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:264
 #, no-c-format
 msgid "This is an arbitrary name the GUI can use to refer to this particular configuration."
 msgstr "Ceci est un nom arbitraire que l'interface peut utiliser pour faire référence à cette configuration particulière."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:256
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:265
 #, no-c-format
 msgid "Deactivating this checkbox is a way to disable a configuration temporarily without having to change its parameters."
 msgstr "Décocher cette option permet de désactiver une configuration de manière temporaire sans modifier ses paramètres."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:257
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:266
 #, no-c-format
 msgid "Executes the action immediately."
 msgstr "Exécute l'action immédiatement."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:257
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:266
 #, no-c-format
 msgid "Note that most <MTX_…> variables are empty and will be removed for actions that can take variables as arguments."
 msgstr "Noter que la plupart des variables <MTX_…> sont vides et seront retirées pour les actions qui peuvent prendre des variables comme arguments."
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:279
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:271
+#, no-c-format
+msgid "Reset the audio file to the default sound."
+msgstr "Réinitialise le fichier audio au son prédéfini."
+
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:290
 #, no-c-format
 msgid "Variables for all job types"
 msgstr "Variables pour tous les types de tâches"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:280
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:291
 #, no-c-format
 msgid "Job type ('multiplexer' or 'info')"
 msgstr "Type de tâche (« multiplexeur » ou « infos »)"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:281
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:292
 #, no-c-format
 msgid "Job description"
 msgstr "Description de la tâche"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:282
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:293
 #, no-c-format
 msgid "Job start date && time in ISO 8601 format"
 msgstr "Date et heure de départ de tâche en format ISO 8601"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:283
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:294
 #, no-c-format
 msgid "Job end date && time in ISO 8601 format"
 msgstr "Date et heure de fin de tâche en format ISO 8601"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:284
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:295
 #, no-c-format
 msgid "Exit code (0: ok, 1: warnings occurred, 2: errors occurred)"
 msgstr "Code de fin d'exécution (0 : OK, 1 : avec avertissements, 2 : avec erreurs)"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:286
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:297
 #, no-c-format
 msgid "Variables for multiplex jobs"
 msgstr "Variables pour les tâche de multiplexage"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:287
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:298
 #, no-c-format
 msgid "Destination file's absolute path"
 msgstr "Chemin absolu du fichier destination"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:288
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:299
 #, no-c-format
 msgid "Destination folders's absolute path"
 msgstr "Chemin absolu des dossiers destination"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:289
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:300
 #, no-c-format
 msgid "Destination file's base name"
 msgstr "Nom de base du fichier destination"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:290
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:301
 #, no-c-format
 msgid "Destination file's suffix"
 msgstr "Suffixe du fichier destination"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:291
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:302
 #, no-c-format
 msgid "Source files' absolute paths"
 msgstr "Chemins absolus des fichiers source"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:292
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:303
 #, no-c-format
 msgid "Chapter file's absolute path"
 msgstr "Chemin absolu du fichier de chapitres"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:294
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:305
 #, no-c-format
 msgid "General variables"
 msgstr "Variables générales"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:295
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:306
 #, no-c-format
 msgid "Current date && time in ISO 8601 format"
 msgstr "Date et heure actuelles en format ISO 8601"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:296
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:307
 #, no-c-format
 msgid "MKVToolNix GUI's installation directory"
 msgstr "Répertoire d'installation de l'interface utilisateur de MKVToolNix"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:362
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:376
 #, no-c-format
 msgid "example values from the current multiplexer tab"
 msgstr "comme valeur possible depuis l'onglet de multiplexage actuel"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:456
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:478
 #, no-c-format
 msgid "Select audio file"
 msgstr "Sélectionner un fichier audio"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:475
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:497
 #, no-c-format
 msgid "PowerShell scripts"
 msgstr "Scripts PowerShell"
 
-#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:479
+#: src/mkvtoolnix-gui/main_window/prefs_run_program_widget.cpp:501
 #, no-c-format
 msgid "Select PowerShell script file"
 msgstr "Sélectionner un fichier de script PowerShell"
@@ -14742,9 +14774,9 @@ msgstr[1] "&Retirer les pièces jointes"
 msgstr[2] "&Retirer les pièces jointes"
 
 #: src/mkvtoolnix-gui/merge/attachments.cpp:444
-#: src/mkvtoolnix-gui/merge/input.cpp:788
-#: src/mkvtoolnix-gui/merge/input.cpp:1781
-#: src/mkvtoolnix-gui/merge/input.cpp:1823
+#: src/mkvtoolnix-gui/merge/input.cpp:793
+#: src/mkvtoolnix-gui/merge/input.cpp:1788
+#: src/mkvtoolnix-gui/merge/input.cpp:1832
 #, no-c-format
 msgid "<Do not change>"
 msgstr "<Do not change>"
@@ -14780,7 +14812,7 @@ msgid "Linux/Unix shells (bash, zsh etc.)"
 msgstr "Interpréteurs Linux/Unix (bash, zsh, etc.)"
 
 #: src/mkvtoolnix-gui/merge/command_line_dialog.cpp:62
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
 #, no-c-format
 msgid "MKVToolNix option files (JSON-formatted)"
 msgstr "Fichiers d'options de MKVToolNix (format JSON)"
@@ -14790,336 +14822,336 @@ msgstr "Fichiers d'options de MKVToolNix (format JSON)"
 msgid "Don't escape"
 msgstr "Pas d'échappement"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:550
+#: src/mkvtoolnix-gui/merge/input.cpp:555
 #, no-c-format
 msgid "Right-click to add, append and remove files"
 msgstr "Menu contextuel pour ajouter, concaténer et retirer des fichiers"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:551
+#: src/mkvtoolnix-gui/merge/input.cpp:556
 #, no-c-format
 msgid "Right-click for actions for all items"
 msgstr "Cliquer droit pour des actions sur tous les éléments"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:553
+#: src/mkvtoolnix-gui/merge/input.cpp:558
 #, no-c-format
 msgid "If set to 'no' then the selected tracks will not be copied to the destination file."
 msgstr "Si défini à « Non », les pistes sélectionnées ne seront pas copiées vers le fichier destination."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:554
+#: src/mkvtoolnix-gui/merge/input.cpp:559
 #, no-c-format
 msgid "A name for this track that players can display helping the user choose the right track to play, e.g. \"director's comments\"."
 msgstr "Un nom pour cette piste que les lecteurs pourront afficher pour permettre aux utilisateurs de choisir la bonne piste à lire, par exemple « commentaires du réalisateur »."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:555
+#: src/mkvtoolnix-gui/merge/input.cpp:560
 #, no-c-format
 msgid "The language for this track that players can use for automatic track selection and display for the user."
 msgstr "La langue que les lecteurs utiliseront pour la sélection automatique et l'affichage pour cette piste."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:558
+#: src/mkvtoolnix-gui/merge/input.cpp:563
 #, no-c-format
 msgid "Make this track eligible to be played by default."
 msgstr "Ceci rend cette piste capable d'être lue par défaut."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:559
+#: src/mkvtoolnix-gui/merge/input.cpp:564
 #, no-c-format
 msgid "Players should prefer tracks with the default track flag set while taking into account user preferences such as the track's language."
 msgstr "Les lecteurs devraient préférer les pistes avec l'indicateur « Piste par défaut » posé tandis que les préférences utilisateurs, telle que la langue de la piste, sont prises en compte."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:562
+#: src/mkvtoolnix-gui/merge/input.cpp:567
 #, no-c-format
 msgid "Mark this track as \"forced display\"."
 msgstr "Marquer cette piste comme « Affichage forcé »."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:563
+#: src/mkvtoolnix-gui/merge/input.cpp:568
 #, no-c-format
 msgid "Use this for tracks containing onscreen text or foreign-language dialogue."
 msgstr "Utiliser ceci pour les pistes contenant du texte à l'écran ou des dialogues en langues étrangères."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:566
+#: src/mkvtoolnix-gui/merge/input.cpp:571
 #, no-c-format
 msgid "Mark this track as \"enabled\" (the default) or \"disabled\"."
 msgstr "Marque cette piste comme « activée » (par défaut) ou « désactivée »."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:567
+#: src/mkvtoolnix-gui/merge/input.cpp:572
 #, no-c-format
 msgid "Players should only consider enabled tracks for playback."
 msgstr "Les lecteurs devraient seulement considérer les pistes activées pour la lecture."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:575
+#: src/mkvtoolnix-gui/merge/input.cpp:580
 #, no-c-format
 msgid "Sets the lossless compression algorithm to be used for this track."
 msgstr "Définit l'algorithme de compression sans perte à utiliser pour cette piste."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:576
+#: src/mkvtoolnix-gui/merge/input.cpp:581
 #, no-c-format
 msgid "If set to 'determine automatically' then mkvmerge will decide whether or not to compress and which algorithm to use based on the track type."
 msgstr "Si défini sur « Déterminer automatiquement », mkvmerge décidera s'il faut ou non compresser et l'algorithme à utiliser selon le type de piste."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:577
+#: src/mkvtoolnix-gui/merge/input.cpp:582
 #, no-c-format
 msgid "Currently only certain subtitle formats are compressed with the zlib algorithm."
 msgstr "Seuls certains formats de sous-titres sont actuellement compressés avec l'algorithme zlib."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:580
+#: src/mkvtoolnix-gui/merge/input.cpp:585
 #, no-c-format
 msgid "Delay this track's timestamps by a couple of ms."
 msgstr "Décale l'horodatage de cette piste de quelques ms."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:581
+#: src/mkvtoolnix-gui/merge/input.cpp:586
 #, no-c-format
 msgid "The value can be negative, but keep in mind that any frame whose timestamp is negative after this calculation is dropped."
 msgstr "La valeur peut être négative, mais toute trame dont l'horodatage est négatif après ce calcul est éliminée."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:582
+#: src/mkvtoolnix-gui/merge/input.cpp:587
 #, no-c-format
 msgid "This works with all track types."
 msgstr "Ceci fonctionne avec tous les types de piste."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:583
-#: src/mkvtoolnix-gui/merge/input.cpp:589
+#: src/mkvtoolnix-gui/merge/input.cpp:588
+#: src/mkvtoolnix-gui/merge/input.cpp:594
 #, no-c-format
 msgid "This option can also be used for chapters."
 msgstr "Cette option peut aussi être utilisée pour les chapitres."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:586
+#: src/mkvtoolnix-gui/merge/input.cpp:591
 #, no-c-format
 msgid "Multiply this track's timestamps with a factor."
 msgstr "Multiplie l'horodatage de cette piste par un facteur."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:587
+#: src/mkvtoolnix-gui/merge/input.cpp:592
 #: src/mkvtoolnix-gui/merge/output.cpp:229
 #, no-c-format
 msgid "The value can be given either as a floating point number (e.g. 12.345) or a fraction of numbers (e.g. 123/456.78)."
 msgstr "La valeur peut être exprimée en un nombre à virgule (par ex. 12,345) ou un rapport de nombres (par ex. 123/456,78)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:588
+#: src/mkvtoolnix-gui/merge/input.cpp:593
 #, no-c-format
 msgid "This works well for video and subtitle tracks but should not be used with audio tracks."
 msgstr "Ceci fonctionne bien pour les pistes vidéo ou de sous-titres mais ne doit pas être utilisé avec les pistes audio."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:592
+#: src/mkvtoolnix-gui/merge/input.cpp:597
 #, no-c-format
 msgid "Forces the default duration or number of frames per second for a track."
 msgstr "Force la durée par défaut ou le nombre de trames par seconde d'une piste."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:593
-#: src/mkvtoolnix-gui/merge/input.cpp:607
+#: src/mkvtoolnix-gui/merge/input.cpp:598
+#: src/mkvtoolnix-gui/merge/input.cpp:612
 #, no-c-format
 msgid "The value can be given either as a floating point number (e.g. 12.345) or a fraction of integer values (e.g. 123/456)."
 msgstr "La valeur peut être fournie sous la forme d'un nombre décimal (par exemple 12,345) ou d'une fraction de nombres entiers (par exemple 123/456)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:594
+#: src/mkvtoolnix-gui/merge/input.cpp:599
 #, no-c-format
 msgid "You can specify one of the units 's', 'ms', 'us', 'ns', 'fps', 'i' or 'p'."
 msgstr "Une des unités suivantes peut être spécifiée : « s », « ms », « us », « ns », « fps », « i » ou « p »."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:595
+#: src/mkvtoolnix-gui/merge/input.cpp:600
 #, no-c-format
 msgid "If no unit is given, 'fps' will be used."
 msgstr "Si aucune unité n'est fournie, « fps » sera utilisée."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:598
+#: src/mkvtoolnix-gui/merge/input.cpp:603
 #, no-c-format
 msgid "Normally mkvmerge does not change the timing information (frame/field rate) stored in the video bitstream."
 msgstr "Normalement mkvmerge ne modifie pas l'information temporelle (fréquence de trame/champ) contenue dans le flux binaire vidéo."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:599
+#: src/mkvtoolnix-gui/merge/input.cpp:604
 #, no-c-format
 msgid "With this option that information is adjusted to match the container's timing information."
 msgstr "Avec cette option, cette information est réglée pour correspondre à l'information temporelle du conteneur."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:600
+#: src/mkvtoolnix-gui/merge/input.cpp:605
 #, no-c-format
 msgid "There are several potential sources for the container's timing information: a value given on the command line with the '--default-duration' option, the source container or the video bitstream."
 msgstr "Il existe plusieurs sources potentielles concernant l'information temporelle du conteneur : une valeur fournie en ligne de commande avec l'option « --default-duration », le conteneur source ou le flux binaire vidéo."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:604
-#: src/mkvtoolnix-gui/merge/input.cpp:610
+#: src/mkvtoolnix-gui/merge/input.cpp:609
 #: src/mkvtoolnix-gui/merge/input.cpp:615
+#: src/mkvtoolnix-gui/merge/input.cpp:620
 #, no-c-format
 msgid "The Matroska container format can store the display width/height for a video track."
 msgstr "Le format conteneur Matroska peut stocker la largeur/hauteur à l'écran d'une piste vidéo."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:605
+#: src/mkvtoolnix-gui/merge/input.cpp:610
 #, no-c-format
 msgid "This option tells mkvmerge the display aspect ratio to use when it calculates the display width/height."
 msgstr "Cette option indique à mkvmerge le ratio d'aspect à utiliser pour calculer la hauteur et la largeur à l'écran."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:606
-#: src/mkvtoolnix-gui/merge/input.cpp:612
+#: src/mkvtoolnix-gui/merge/input.cpp:611
 #: src/mkvtoolnix-gui/merge/input.cpp:617
+#: src/mkvtoolnix-gui/merge/input.cpp:622
 #, no-c-format
 msgid "Note that many players don't use the display width/height values directly but only use the ratio given by these values when setting the initial window size."
 msgstr "Noter que beaucoup de lecteurs n'utilisent pas directement la hauteur et la largeur à l'écran mais simplement le rapport de ces valeurs pour définir la taille initiale de la fenêtre."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:611
+#: src/mkvtoolnix-gui/merge/input.cpp:616
 #, no-c-format
 msgid "This parameter is the display width in pixels."
 msgstr "Ce paramètre est la largeur à l'écran en pixels."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:616
+#: src/mkvtoolnix-gui/merge/input.cpp:621
 #, no-c-format
 msgid "This parameter is the display height in pixels."
 msgstr "Ce paramètre est la hauteur à l'écran en pixels."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:620
+#: src/mkvtoolnix-gui/merge/input.cpp:625
 #, no-c-format
 msgid "Sets the cropping parameters which tell a player to omit a certain number of pixels on the four sides during playback."
 msgstr "Définit les paramètres de recadrage qui indiquent au lecteur d'omettre un certain nombre de pixels sur les quatre côtés pendant la lecture."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:621
+#: src/mkvtoolnix-gui/merge/input.cpp:626
 #, no-c-format
 msgid "This must be a comma-separated list of four numbers for the cropping to be used at the left, top, right and bottom, e.g. '0,20,0,20'."
 msgstr "Ce doit être une suite de quatre nombres séparés par une virgule et représentant le recadrage à gauche, en haut, à droite et en bas, par exemple « 0,20,0,20 »."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:622
+#: src/mkvtoolnix-gui/merge/input.cpp:627
 #, no-c-format
 msgid "Note that the video content is not modified by this option."
 msgstr "Noter que le contenu vidéo n'est pas modifié par cette option."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:623
+#: src/mkvtoolnix-gui/merge/input.cpp:628
 #, no-c-format
 msgid "The values are only stored in the track headers."
 msgstr "Les valeurs ne sont stockées que dans les entêtes de piste."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:624
+#: src/mkvtoolnix-gui/merge/input.cpp:629
 #, no-c-format
 msgid "Note also that there are not a lot of players that support the cropping parameters."
 msgstr "Noter également qu'il n'existe pas beaucoup de lecteurs gérant les paramètres de recadrage."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:627
+#: src/mkvtoolnix-gui/merge/input.cpp:632
 #, no-c-format
 msgid "Sets the stereo mode of the video track to this value."
 msgstr "Définit le mode stéréo de la piste vidéo à cette valeur."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:628
+#: src/mkvtoolnix-gui/merge/input.cpp:633
 #, no-c-format
 msgid "If left empty then the track's original stereo mode will be kept or, if it didn't have one, none will be set at all."
 msgstr "Si laissé vide, le mode stéréo d'origine de la piste sera conservé ou, en l'absence, aucun ne sera établi."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:631
+#: src/mkvtoolnix-gui/merge/input.cpp:636
 #, no-c-format
 msgid "This track contains SBR AAC/HE-AAC/AAC+ data."
 msgstr "Cette piste contient des données SBR AAC/HE-AAC/AAC+."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:632
+#: src/mkvtoolnix-gui/merge/input.cpp:637
 #, no-c-format
 msgid "Only needed for AAC source files as SBR AAC cannot be detected automatically for these files."
 msgstr "Seulement requis pour les fichiers source AAC car SBR AAC ne peut pas être détecté automatiquement pour ces fichiers."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:633
+#: src/mkvtoolnix-gui/merge/input.cpp:638
 #, no-c-format
 msgid "Not needed for AAC tracks read from other container formats like MP4 or Matroska files."
 msgstr "Pas nécessaire pour les pistes AAC lues dans les autres formats de conteneurs comme MP4 ou Matroska."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:636
+#: src/mkvtoolnix-gui/merge/input.cpp:641
 #, no-c-format
 msgid "Drops all HD extensions from an audio track and keeps only its lossy core."
 msgstr "Supprime toutes les extensions HD d'une piste audio pour ne conserver que son cœur avec perte."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:637
+#: src/mkvtoolnix-gui/merge/input.cpp:642
 #, no-c-format
 msgid "This only works with DTS audio tracks."
 msgstr "Ceci ne fonctionne qu'avec les pistes audio DTS."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:640
+#: src/mkvtoolnix-gui/merge/input.cpp:645
 #, no-c-format
 msgid "Removes or at least minimizes the dialog normalization gain by modifying audio headers."
 msgstr "Supprime ou au moins minimise le gain de normalisation des dialogues en modifiant les entêtes audio."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:641
+#: src/mkvtoolnix-gui/merge/input.cpp:646
 #, no-c-format
 msgid "This only works with AC-3, DTS & TrueHD audio tracks."
 msgstr "Ceci ne fonctionne qu'avec les pistes audio AC-3, DTS et TrueHD."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:644
+#: src/mkvtoolnix-gui/merge/input.cpp:649
 #, no-c-format
 msgid "Selects the character set a subtitle file or chapter information was written with."
 msgstr "Sélectionne le jeu de caractères avec lequel le fichier de sous-titres et les informations de chapitre ont été écrits. "
 
-#: src/mkvtoolnix-gui/merge/input.cpp:645
+#: src/mkvtoolnix-gui/merge/input.cpp:650
 #, no-c-format
 msgid "Only needed in certain situations:"
 msgstr "Nécessaire seulement dans certaines situations :"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:646
+#: src/mkvtoolnix-gui/merge/input.cpp:651
 #, no-c-format
 msgid "for subtitle files that do not use a byte order marker (BOM) and that are not encoded in the system's current character set (%1)"
 msgstr "pour les fichiers de sous-titres qui n'utilisent pas l'indicateur d'ordre des octets (BOM) et qui ne sont pas codés dans le jeu de caractères actuel du système (%1)"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:647
+#: src/mkvtoolnix-gui/merge/input.cpp:652
 #, no-c-format
 msgid "for files with chapter information (e.g. OGM, MP4) for which mkvmerge does not detect the encoding correctly"
 msgstr "pour les fichiers avec chapitrage (comme OGM, MP4) pour lesquels mkvmerge ne détecte pas correctement l'encodage"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:650
+#: src/mkvtoolnix-gui/merge/input.cpp:655
 #, no-c-format
 msgid "Selects for which blocks mkvmerge will produce index entries ( = cue entries)."
 msgstr "Sélectionne les blocs pour lesquels mkvmerge produira des entrées d'index (= entrées de données CUE)."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:651
+#: src/mkvtoolnix-gui/merge/input.cpp:656
 #, no-c-format
 msgid "\"Determine automatically\" is a good choice for almost all situations."
 msgstr "« Déterminer automatiquement » est un bon choix dans la plupart des situations."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:654
+#: src/mkvtoolnix-gui/merge/input.cpp:659
 #, no-c-format
 msgid "Free-form edit field for user defined options for this track."
 msgstr "Champ d'édition libre pour les options définies par l'utilisateur pour cette piste."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:655
+#: src/mkvtoolnix-gui/merge/input.cpp:660
 #, no-c-format
 msgid "What you input here is added after all the other options the GUI adds so that you could overwrite any of the GUI's options for this track."
 msgstr "Ce qui est saisi ici est ajouté à la suite de toutes les autres options, de sorte qu'il est possible d'écraser n'importe quelle option pour cette piste."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:656
+#: src/mkvtoolnix-gui/merge/input.cpp:661
 #, no-c-format
 msgid "All occurrences of the string \"<TID>\" will be replaced by the track's track ID."
 msgstr "Toutes les occurrences de la chaîne « <TID> » seront remplacées par l'ID de la piste."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1412
+#: src/mkvtoolnix-gui/merge/input.cpp:1417
 #, no-c-format
 msgid "Select timestamp file"
 msgstr "Sélectionner le fichier d'horodatages"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1424
+#: src/mkvtoolnix-gui/merge/input.cpp:1429
 #: src/mkvtoolnix-gui/merge/output.cpp:468
 #, no-c-format
 msgid "Select tags file"
 msgstr "Sélectionner le fichier de balises"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1424
+#: src/mkvtoolnix-gui/merge/input.cpp:1429
 #: src/mkvtoolnix-gui/merge/output.cpp:468
 #, no-c-format
 msgid "XML tag files"
 msgstr "Fichiers de balises XML"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1559
+#: src/mkvtoolnix-gui/merge/input.cpp:1564
 #, no-c-format
 msgid "Append media files"
 msgstr "Concaténer des fichiers multimédia"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1559
+#: src/mkvtoolnix-gui/merge/input.cpp:1564
 #, no-c-format
 msgid "Add media files"
 msgstr "Ajouter des fichiers multimédia"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1671
+#: src/mkvtoolnix-gui/merge/input.cpp:1676
 #, no-c-format
 msgid "Unable to append files"
 msgstr "Impossible de concaténer les fichiers"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1671
+#: src/mkvtoolnix-gui/merge/input.cpp:1676
 #, no-c-format
 msgid "You cannot add additional parts to files that don't contain tracks."
 msgstr "Il n'est pas possible d'ajouter des parties supplémentaires à des fichiers qui ne contiennent pas de pistes."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1675
+#: src/mkvtoolnix-gui/merge/input.cpp:1680
 #, no-c-format
 msgid "Add media files as additional parts"
 msgstr "Ajouter des fichiers multimédia en tant que parties supplémentaires…"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1752
+#: src/mkvtoolnix-gui/merge/input.cpp:1757
 #, no-c-format
 msgid "&Remove file"
 msgid_plural "&Remove files"
@@ -15127,7 +15159,7 @@ msgstr[0] "&Retirer le fichier"
 msgstr[1] "&Retirer les fichiers"
 msgstr[2] "&Retirer les fichiers"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1753
+#: src/mkvtoolnix-gui/merge/input.cpp:1758
 #, no-c-format
 msgid "Open file in &MediaInfo"
 msgid_plural "Open files in &MediaInfo"
@@ -15135,7 +15167,7 @@ msgstr[0] "Ouvrir le fichier dans &MediaInfo"
 msgstr[1] "Ouvrir les fichiers dans &MediaInfo"
 msgstr[2] "Ouvrir les fichiers dans &MediaInfo"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1754
+#: src/mkvtoolnix-gui/merge/input.cpp:1759
 #, no-c-format
 msgid "Select all &items from selected file"
 msgid_plural "Select all &items from selected files"
@@ -15143,7 +15175,7 @@ msgstr[0] "Sélectionner tous les &éléments du fichier sélectionné"
 msgstr[1] "Sélectionner tous les &éléments des fichiers sélectionnés"
 msgstr[2] "Sélectionner tous les &éléments des fichiers sélectionnés"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1774
+#: src/mkvtoolnix-gui/merge/input.cpp:1781
 #, no-c-format
 msgid "Open corresponding file in &MediaInfo"
 msgid_plural "Open corresponding files in &MediaInfo"
@@ -15151,126 +15183,136 @@ msgstr[0] "Ouvrir le fichier correspondant dans &MediaInfo"
 msgstr[1] "Ouvrir les fichiers correspondants dans &MediaInfo"
 msgstr[2] "Ouvrir les fichiers correspondants dans &MediaInfo"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1786
-#: src/mkvtoolnix-gui/merge/input.cpp:1787
+#: src/mkvtoolnix-gui/merge/input.cpp:1793
+#: src/mkvtoolnix-gui/merge/input.cpp:1794
 #, no-c-format
 msgid "&Add files"
 msgstr "&Ajouter des fichiers…"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1788
-#: src/mkvtoolnix-gui/merge/input.cpp:1789
+#: src/mkvtoolnix-gui/merge/input.cpp:1795
+#: src/mkvtoolnix-gui/merge/input.cpp:1796
 #, no-c-format
 msgid "A&ppend files"
 msgstr "&Concaténer des fichiers…"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1790
-#: src/mkvtoolnix-gui/merge/input.cpp:1791
+#: src/mkvtoolnix-gui/merge/input.cpp:1797
+#: src/mkvtoolnix-gui/merge/input.cpp:1798
 #, no-c-format
 msgid "Add files as a&dditional parts"
 msgstr "Ajouter des fichiers en tant que &parties supplémentaires…"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1793
+#: src/mkvtoolnix-gui/merge/input.cpp:1800
 #, no-c-format
 msgid "Remove a&ll files"
 msgstr "Retirer tous &les fichiers"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1795
+#: src/mkvtoolnix-gui/merge/input.cpp:1802
 #, no-c-format
 msgid "Set destination &file name from selected file's name"
 msgstr "Définir le nom du &fichier destination depuis le nom du fichier sélectionné"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1797
+#: src/mkvtoolnix-gui/merge/input.cpp:1804
 #, no-c-format
 msgid "&Select all items"
 msgstr "&Sélectionner tous les éléments"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1798
+#: src/mkvtoolnix-gui/merge/input.cpp:1805
 #, no-c-format
 msgid "Select all tracks of specific &type"
 msgstr "Sélectionner toutes les pistes d'un &type spécifique"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1799
+#: src/mkvtoolnix-gui/merge/input.cpp:1806
 #, no-c-format
 msgid "&Enable all items"
 msgstr "&Activer tous les éléments"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1800
+#: src/mkvtoolnix-gui/merge/input.cpp:1807
 #, no-c-format
 msgid "&Disable all items"
 msgstr "&Désactiver tous les éléments"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1806
-#: src/mkvtoolnix-gui/merge/input.cpp:1811
+#: src/mkvtoolnix-gui/merge/input.cpp:1808
+#, no-c-format
+msgid "E&nable all items from same source file"
+msgstr "A&ctiver tous les éléments d'un même fichier source"
+
+#: src/mkvtoolnix-gui/merge/input.cpp:1809
+#, no-c-format
+msgid "D&isable all items from same source file"
+msgstr "Dé&sactiver tous les éléments d'un même fichier source"
+
+#: src/mkvtoolnix-gui/merge/input.cpp:1815
+#: src/mkvtoolnix-gui/merge/input.cpp:1820
 #, no-c-format
 msgid "Afterwards &leave the settings as they are."
 msgstr "Puis &laisser les paramètres tels quels"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1807
-#: src/mkvtoolnix-gui/merge/input.cpp:1812
+#: src/mkvtoolnix-gui/merge/input.cpp:1816
+#: src/mkvtoolnix-gui/merge/input.cpp:1821
 #, no-c-format
 msgid "Afterwards create &new multiplex settings and close the current ones."
 msgstr "Puis créer de &nouveaux paramètres de multiplexage et fermer ceux actuels"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1808
-#: src/mkvtoolnix-gui/merge/input.cpp:1813
+#: src/mkvtoolnix-gui/merge/input.cpp:1817
+#: src/mkvtoolnix-gui/merge/input.cpp:1822
 #, no-c-format
 msgid "Afterwards &close the current multiplex settings."
 msgstr "Puis &fermer les paramètres de multiplexage actuels"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1809
-#: src/mkvtoolnix-gui/merge/input.cpp:1814
+#: src/mkvtoolnix-gui/merge/input.cpp:1818
+#: src/mkvtoolnix-gui/merge/input.cpp:1823
 #, no-c-format
 msgid "Afterwards &remove all source files."
 msgstr "Puis &retirer tous les fichiers source"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1829
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
-#: src/mkvtoolnix-gui/merge/input.cpp:1831
+#: src/mkvtoolnix-gui/merge/input.cpp:1838
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
+#: src/mkvtoolnix-gui/merge/input.cpp:1840
 #, no-c-format
 msgid "Determine automatically"
 msgstr "Déterminer automatiquement"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1829
+#: src/mkvtoolnix-gui/merge/input.cpp:1838
 #, no-c-format
 msgid "No extra compression"
 msgstr "Aucune compression supplémentaire"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "Only for I frames"
 msgstr "Seulement pour les trames I"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "For all frames"
 msgstr "Pour toutes les trames"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:1830
+#: src/mkvtoolnix-gui/merge/input.cpp:1839
 #, no-c-format
 msgid "No cues"
 msgstr "Aucune feuille de montage"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2253
+#: src/mkvtoolnix-gui/merge/input.cpp:2291
 #, no-c-format
 msgid "Executable not found"
 msgstr "Exécutable introuvable"
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2255
+#: src/mkvtoolnix-gui/merge/input.cpp:2293
 #, no-c-format
 msgid "This function requires the application %1."
 msgstr "Cette fonction nécessite l'application « %1 »."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2256
+#: src/mkvtoolnix-gui/merge/input.cpp:2294
 #, no-c-format
 msgid "Its installation location could not be determined automatically."
 msgstr "Son emplacement d'installation n'a pas pu être déterminé automatiquement."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2257
+#: src/mkvtoolnix-gui/merge/input.cpp:2295
 #, no-c-format
 msgid "Please select its location below."
 msgstr "Sélecionner son emplacement ci-dessous."
 
-#: src/mkvtoolnix-gui/merge/input.cpp:2258
+#: src/mkvtoolnix-gui/merge/input.cpp:2296
 #, no-c-format
 msgid "You can download the application from the following URL:"
 msgstr "L'application peut être téléchargée depuis l'URL suivante :"
@@ -15775,239 +15817,239 @@ msgstr "Taille"
 msgid "(additional part)"
 msgstr "(partie supplémentaire)"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:148
+#: src/mkvtoolnix-gui/merge/tab.cpp:150
 #, no-c-format
 msgid "<No destination file>"
 msgstr "<No destination file>"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:168
+#: src/mkvtoolnix-gui/merge/tab.cpp:170
 #, no-c-format
 msgid "The configuration has been loaded."
 msgstr "La configuration a été chargée."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:175
+#: src/mkvtoolnix-gui/merge/tab.cpp:177
 #, no-c-format
 msgid "The settings file '%1' contains invalid settings and was not loaded."
 msgstr "Le fichier de paramètres « %1 » contient des paramètres invalides et n'a pas été chargé."
 
 #: src/mkvtoolnix-gui/merge/tab.cpp:208
-#: src/mkvtoolnix-gui/merge/tab.cpp:242
-#: src/mkvtoolnix-gui/merge/tool.cpp:592
+#: src/mkvtoolnix-gui/merge/tab.cpp:244
+#: src/mkvtoolnix-gui/merge/tool.cpp:602
 #, no-c-format
 msgid "The configuration has been saved."
 msgstr "La configuration a été enregistrée."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:214
+#: src/mkvtoolnix-gui/merge/tab.cpp:216
 #, no-c-format
 msgid "Save option file"
 msgstr "Enregistrer le fichier d'options sous"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:222
+#: src/mkvtoolnix-gui/merge/tab.cpp:224
 #, no-c-format
 msgid "The option file has been created."
 msgstr "Le fichier d'options a été créé."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #, no-c-format
 msgid "Save settings file as"
 msgstr "Enregistrer le fichier de paramètres sous"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:229
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
-#: src/mkvtoolnix-gui/merge/tool.cpp:544
+#: src/mkvtoolnix-gui/merge/tab.cpp:231
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
+#: src/mkvtoolnix-gui/merge/tool.cpp:554
 #, no-c-format
 msgid "MKVToolNix GUI config files"
 msgstr "Fichiers de configuration de MKVToolNix GUI"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:425
-#: src/mkvtoolnix-gui/merge/tab.cpp:437
+#: src/mkvtoolnix-gui/merge/tab.cpp:429
+#: src/mkvtoolnix-gui/merge/tab.cpp:441
 #, no-c-format
 msgid "Cannot start multiplexing"
 msgstr "Impossible de démarrer le multiplexage"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:425
+#: src/mkvtoolnix-gui/merge/tab.cpp:429
 #, no-c-format
 msgid "You have to set the destination file name before you can start multiplexing or add a job to the job queue."
 msgstr "Il faut définir le nom du fichier destination avant de pouvoir multiplexer ou ajouter une tâche en file d'attente."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:437
+#: src/mkvtoolnix-gui/merge/tab.cpp:441
 #, no-c-format
 msgid "The destination file name is invalid and must be fixed before you can start multiplexing or add a job to the job queue."
 msgstr "Le nom de fichier destination est invalide et doit être corrigé avant de lancer le multiplexage ou d'ajouter une tâche en file d'attente."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:511
+#: src/mkvtoolnix-gui/merge/tab.cpp:515
 #, no-c-format
 msgid "Create file without audio track"
 msgstr "Créer le fichier sans piste audio"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:513
+#: src/mkvtoolnix-gui/merge/tab.cpp:517
 #, no-c-format
 msgid "With the current multiplex settings the destination file will not contain an audio track."
 msgstr "Avec les paramètres de multiplexage actuels, le fichier destination n'aura aucune piste audio."
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:514
+#: src/mkvtoolnix-gui/merge/tab.cpp:518
 #, no-c-format
 msgid "Do you want to continue?"
 msgstr "Faut-il continuer ?"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:515
+#: src/mkvtoolnix-gui/merge/tab.cpp:519
 #, no-c-format
 msgid "&Create file without audio track"
 msgstr "&Créer le fichier sans piste audio"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:591
+#: src/mkvtoolnix-gui/merge/tab.cpp:595
 #, no-c-format
 msgid "Enter job description"
 msgstr "Description de la tâche"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:591
+#: src/mkvtoolnix-gui/merge/tab.cpp:595
 #, no-c-format
 msgid "Please enter the new job's description."
 msgstr "Saisir une description pour la nouvelle tâche :"
 
-#: src/mkvtoolnix-gui/merge/tab.cpp:607
+#: src/mkvtoolnix-gui/merge/tab.cpp:611
 #, no-c-format
 msgid "Adding the job to the queue failed"
 msgstr "Échec de l'ajout de la tâche à la file d'attente"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:349
+#: src/mkvtoolnix-gui/merge/tool.cpp:351
 #, no-c-format
 msgid "Drag & drop files here to add all of them to the current multiplex settings."
 msgstr "Glisser-déposer des fichiers ici pour tous les ajouter aux paramètres de multiplexage courant."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:350
+#: src/mkvtoolnix-gui/merge/tool.cpp:352
 #, no-c-format
 msgid "Drag & drop files here to create a new multiplex settings tab & add all files there."
 msgstr "Glisser-déposer des fichiers ici pour créer un nouvel onglet de paramètres de multiplexage et y ajouter tous les fichiers."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:351
+#: src/mkvtoolnix-gui/merge/tool.cpp:353
 #, no-c-format
 msgid "Drag & drop files here to create a new multiplex settings tab per dropped file & add one file to each new tab."
 msgstr "Glisser-déposer des fichiers ici pour créer un nouvel onglet de paramètres de multiplexage par fichier, et y ajouter un fichier par onglet."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:352
+#: src/mkvtoolnix-gui/merge/tool.cpp:354
 #, no-c-format
 msgid "Drag & drop image files here to attach them as cover images to be used by players."
 msgstr "Glisser-déposer des fichiers ici pour les attacher comme images de jaquette qui seront utilisées par les lecteurs."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:353
+#: src/mkvtoolnix-gui/merge/tool.cpp:355
 #, no-c-format
 msgid "Drag & drop image files here to attach them as general attachments."
 msgstr "Glisser-déposer des fichiers ici pour les attacher comme pièces jointes générales."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:382
+#: src/mkvtoolnix-gui/merge/tool.cpp:384
 #, no-c-format
 msgid "Open settings file"
 msgstr "Ouvrir le fichier de paramètres"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:402
+#: src/mkvtoolnix-gui/merge/tool.cpp:404
 #, no-c-format
 msgid "The job has been added to the job queue."
 msgstr "La tâche a été ajoutée à la file d'attente."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:483
+#: src/mkvtoolnix-gui/merge/tool.cpp:485
 #, no-c-format
 msgid "Close modified settings"
 msgstr "Ferme les paramètres modifiés"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:484
+#: src/mkvtoolnix-gui/merge/tool.cpp:486
 #, no-c-format
 msgid "The multiplex settings creating \"%1\" have been modified. Do you really want to close? All changes will be lost."
 msgstr "Les paramètres de multiplexage ayant créés « %1 » ont été modifiés. Faut-il vraiment fermer ? Toutes les modifications seront perdues."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:485
+#: src/mkvtoolnix-gui/merge/tool.cpp:487
 #, no-c-format
 msgid "&Close settings"
 msgstr "&Fermer les paramètres"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:654
+#: src/mkvtoolnix-gui/merge/tool.cpp:664
 #, no-c-format
 msgid "mkvmerge command line"
 msgstr "Ligne de commande de mkvmerge"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:849
+#: src/mkvtoolnix-gui/merge/tool.cpp:859
 #, no-c-format
 msgid "&Next multiplex settings"
 msgstr "Paramètres de multiplexage &suivants"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:850
+#: src/mkvtoolnix-gui/merge/tool.cpp:860
 #, no-c-format
 msgid "&Previous multiplex settings"
 msgstr "Paramètres de multiplexage &précédents"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1118
-#: src/mkvtoolnix-gui/merge/tool.cpp:1119
+#: src/mkvtoolnix-gui/merge/tool.cpp:1128
+#: src/mkvtoolnix-gui/merge/tool.cpp:1129
 #, no-c-format
 msgid "Identifying files"
 msgstr "Identification des fichiers"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1155
+#: src/mkvtoolnix-gui/merge/tool.cpp:1165
 #, no-c-format
 msgid "Adding chapter files"
 msgstr "Ajout des fichiers de chapitres"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1157
+#: src/mkvtoolnix-gui/merge/tool.cpp:1167
 #, no-c-format
 msgid "The file '%1' contains chapters."
 msgstr "Le fichier « %1 » contient des chapitres."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1158
-#: src/mkvtoolnix-gui/merge/tool.cpp:1173
-#: src/mkvtoolnix-gui/merge/tool.cpp:1188
+#: src/mkvtoolnix-gui/merge/tool.cpp:1168
+#: src/mkvtoolnix-gui/merge/tool.cpp:1183
+#: src/mkvtoolnix-gui/merge/tool.cpp:1198
 #, no-c-format
 msgid "These aren't treated like other source files in MKVToolNix."
 msgstr "Ceux-ci ne sont pas traités comme les autres fichiers source dans MKVToolNix."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1159
+#: src/mkvtoolnix-gui/merge/tool.cpp:1169
 #, no-c-format
 msgid "Instead such a file must be set via the 'chapter file' option on the 'output' tab."
 msgstr "Ce fichier doit plutôt être défini via l'option « Fichier de chapitrage » de l'onglet « Cible »."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1160
-#: src/mkvtoolnix-gui/merge/tool.cpp:1175
-#: src/mkvtoolnix-gui/merge/tool.cpp:1190
+#: src/mkvtoolnix-gui/merge/tool.cpp:1170
+#: src/mkvtoolnix-gui/merge/tool.cpp:1185
+#: src/mkvtoolnix-gui/merge/tool.cpp:1200
 #, no-c-format
 msgid "The GUI will enter the dropped file's file name into that control replacing any file name which might have been set earlier."
 msgstr "Le nom du fichier déposé sera affiché dans ce contrôle en remplacement de tout nom de fichier qui y figurait précédemment."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1170
+#: src/mkvtoolnix-gui/merge/tool.cpp:1180
 #, no-c-format
 msgid "Adding segment info files"
 msgstr "Ajout des fichiers d'informations de segment"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1172
+#: src/mkvtoolnix-gui/merge/tool.cpp:1182
 #, no-c-format
 msgid "The file '%1' contains segment information."
 msgstr "Le fichier « %1 » contient des informations de segments."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1174
+#: src/mkvtoolnix-gui/merge/tool.cpp:1184
 #, no-c-format
 msgid "Instead such a file must be set via the 'segment info' option on the 'output' tab."
 msgstr "Ce fichier doit plutôt être défini via l'option « Informations de segment » de l'onglet « Cible »"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1185
+#: src/mkvtoolnix-gui/merge/tool.cpp:1195
 #, no-c-format
 msgid "Adding tag files"
 msgstr "Ajout des fichiers de balises"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1187
+#: src/mkvtoolnix-gui/merge/tool.cpp:1197
 #, no-c-format
 msgid "The file '%1' contains tags."
 msgstr "Le fichier « %1 » contient des balises."
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1189
+#: src/mkvtoolnix-gui/merge/tool.cpp:1199
 #, no-c-format
 msgid "Instead such a file must be set via the 'global tags' option on the 'output' tab."
 msgstr "Ce fichier doit plutôt être défini via l'option « Balises globales » de l'onglet « Cible »"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1205
+#: src/mkvtoolnix-gui/merge/tool.cpp:1215
 #, no-c-format
 msgid "&Continue identification"
 msgstr "&Continuer l'identification"
 
-#: src/mkvtoolnix-gui/merge/tool.cpp:1252
-#: src/mkvtoolnix-gui/merge/tool.cpp:1257
+#: src/mkvtoolnix-gui/merge/tool.cpp:1262
+#: src/mkvtoolnix-gui/merge/tool.cpp:1267
 #, no-c-format
 msgid "Scanning directory"
 msgstr "Examen du dossier"
@@ -16533,12 +16575,12 @@ msgstr "Onglet rapport de tâche &suivant"
 msgid "&Previous job output tab"
 msgstr "Onglet rapport de tâche &précédent"
 
-#: src/mpegparser/M2VParser.cpp:416
+#: src/mpegparser/M2VParser.cpp:429
 #, no-c-format
 msgid "Single field picture detected. Fix the MPEG2 video stream before attempting to multiplex it.\n"
 msgstr "Image à champ unique détectée. Correction du flux vidéo MPEG2 avant tentative de multiplexage.\n"
 
-#: src/mpegparser/M2VParser.cpp:440
+#: src/mpegparser/M2VParser.cpp:453
 #, no-c-format
 msgid "Found at least one B frame without second reference in a non closed GOP.\n"
 msgstr "Une trame B a été trouvée sans deuxième référence dans un groupe d'images non fermé.\n"

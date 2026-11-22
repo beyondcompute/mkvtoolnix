@@ -24,6 +24,7 @@
 #include "common/list_utils.h"
 #include "common/mpeg.h"
 #include "common/strings/formatting.h"
+#include "common/xyzvc/util.h"
 #include <type_traits>
 #include <unordered_map>
 
@@ -359,13 +360,20 @@ es_parser_c::handle_sei_nalu(memory_cptr const &nalu) {
         psize += value;
       psize += value;
 
-      if (6 == ptype) {         // recovery point
-        m_recovery_point_valid = true;
-        return;
-      } else if (0x80 == ptype)
+      if (0x80 == ptype)
         return;
 
-      r.skip_bits(psize * 8);
+      auto payload_start = r.get_bit_position();
+
+      if (6 == ptype)                               // recovery point
+        m_recovery_point_valid = true;
+
+      else if ((45 == ptype) && !m_stereo_mode)     // frame packing arrangement
+        m_stereo_mode = mtx::xyzvc::parse_frame_packing_arrangement(r);
+
+      // Keep walking: a NAL unit may carry several SEI messages, e.g. a
+      // recovery point followed by a frame packing arrangement.
+      r.set_bit_position(payload_start + psize * 8);
     }
   } catch (...) {
   }
@@ -513,6 +521,23 @@ int64_t
 es_parser_c::duration_for(mtx::xyzvc::slice_info_t const &si)
   const {
   return duration_for_impl(si.sps, si.field_pic_flag);
+}
+
+mtx::xyzvc::frame_timing_t
+es_parser_c::timing_for(mtx::xyzvc::slice_info_t const &si)
+  const {
+  // units: fields (a frame picture lasts two)
+  int64_t units = si.field_pic_flag ? 1 : 2;
+
+  if (-1 != m_forced_default_duration)
+    return { m_forced_default_duration, 1'000'000'000, units };
+  if ((m_sps_info_list.size() > si.sps) && m_sps_info_list[si.sps].timing_info_valid())
+    return { m_sps_info_list[si.sps].timing_info.num_units_in_tick, m_sps_info_list[si.sps].timing_info.time_scale, units };
+  if (-1 != m_stream_default_duration)
+    return { m_stream_default_duration, 1'000'000'000, units };
+  if (-1 != m_container_default_duration)
+    return { m_container_default_duration, 1'000'000'000, units };
+  return { 20'000'000, 1'000'000'000, units };
 }
 
 int64_t

@@ -1,4 +1,4 @@
-MKVToolNix 100.0
+MKVToolNix 104.0
 =================
 
 # Table of contents
@@ -126,8 +126,8 @@ These libraries are:
 - [fmt](http://fmtlib.net/) — a small, safe and fast formatting
   library. Version 8.0.0 or later is required.
 
-- [libEBML v1.4.4](http://dl.matroska.org/downloads/libebml/) or later
-  and [libMatroska v1.7.1](http://dl.matroska.org/downloads/libmatroska/)
+- [libEBML v1.4.7](http://dl.matroska.org/downloads/libebml/) or later
+  and [libMatroska v1.7.2](http://dl.matroska.org/downloads/libmatroska/)
   or later for low-level access to Matroska files. Instructions on how to
   compile them are a bit further down in this file.
 
@@ -159,8 +159,7 @@ built. These include:
 - [libFLAC](http://downloads.xiph.org/releases/flac/) for FLAC
   support (Free Lossless Audio Codec)
 
-- [po4a](https://po4a.alioth.debian.org/) for building the translated
-  man pages
+- [po4a](https://www.po4a.org/) for building the translated man pages
 
 ## 2.3. Building libEBML and libMatroska
 
