@@ -121,17 +121,32 @@ Session::refreshIds() {
       auto extent      = measureExtent(file->m_fileName);
       m_identified[id] = Identified{extent.onDisk, extent.modified};
 
-      auto hasGlobalTags = std::any_of(file->m_tracks.begin(), file->m_tracks.end(), [](auto const &track) {
-        return track->isGlobalTags();
-      });
-      if (hasGlobalTags) {
-        // The reason is kept when there is one. mkvmerge counts the tags of
-        // every container it can read, while the values come back through a
-        // Matroska parser -- so an MP4 reports a count and yields nothing, and
-        // a front-end told only "no values" cannot tell that from a file whose
-        // tags really are empty. It was discarded here, which is why that
-        // looked like a fault in one file rather than a limit on a whole
-        // container.
+      auto tagDetailsComeFromIdentification = (file->m_type == mtx::file_type_e::flac)
+                                              || (file->m_type == mtx::file_type_e::ogm)
+                                              || (file->m_type == mtx::file_type_e::qtmp4);
+      auto lacksTagDetails = [](auto const &track) {
+        return (track->isGlobalTags() || track->isTags()) && (track->m_size > 0) && track->m_simpleTags.isEmpty();
+      };
+
+      // Older configurations saved only the count for these containers.
+      // Re-identify once and retain the saved row's selection and settings.
+      if (tagDetailsComeFromIdentification && std::any_of(file->m_tracks.begin(), file->m_tracks.end(), lacksTagDetails)) {
+        QString why;
+        if (auto current = identifyFile(file->m_fileName, why); current) {
+          for (auto const &track : file->m_tracks) {
+            if (!lacksTagDetails(track))
+              continue;
+
+            auto matching = std::find_if(current->m_tracks.begin(), current->m_tracks.end(), [&track](auto const &candidate) {
+              return track->isGlobalTags() ? candidate->isGlobalTags() : candidate->isTags() && (candidate->m_id == track->m_id);
+            });
+            if (matching != current->m_tracks.end())
+              track->m_simpleTags = (*matching)->m_simpleTags;
+          }
+        } else if (!why.isEmpty())
+          m_globalTagErrors[id] = why;
+
+      } else if (!tagDetailsComeFromIdentification && std::any_of(file->m_tracks.begin(), file->m_tracks.end(), [](auto const &track) { return track->isGlobalTags(); })) {
         QString why;
         if (auto values = readTagValues(file->m_fileName, {}, why); values)
           m_globalTagValues[id] = *values;

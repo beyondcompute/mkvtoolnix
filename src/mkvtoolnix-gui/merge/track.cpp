@@ -415,6 +415,13 @@ Track::saveSettings(Util::ConfigFile &settings)
   settings.setValue("audioEmphasis",                 static_cast<int>(m_audioEmphasis));
   settings.setValue("compression",                   static_cast<int>(m_compression));
   settings.setValue("size",                          static_cast<qulonglong>(m_size));
+  if (!m_simpleTags.isEmpty()) {
+    QVariantList tags;
+    for (auto const &[name, value] : m_simpleTags)
+      tags << QVariantMap{{ Q("name"), name }, { Q("value"), value }};
+
+    settings.setValue("simpleTags", tags);
+  }
   settings.setValue("attachmentDescription",         m_attachmentDescription);
   settings.setValue("hearingImpairedFlag",           m_hearingImpairedFlag);
   settings.setValue("hearingImpairedFlagWasSet",     m_hearingImpairedFlagWasSet);
@@ -499,6 +506,11 @@ Track::loadSettings(MuxConfig::Loader &l) {
   m_audioEmphasis                 = audio_emphasis_c::valid_index(emphasis) ? static_cast<audio_emphasis_c::mode_e>(emphasis) : audio_emphasis_c::unspecified;
   m_compression                   = static_cast<TrackCompression>(l.settings.value("compression").toInt());
   m_size                          = l.settings.value("size").toULongLong();
+  m_simpleTags.clear();
+  for (auto const &entry : l.settings.value("simpleTags").toList()) {
+    auto tag = entry.toMap();
+    m_simpleTags.emplaceBack(tag.value(Q("name")).toString(), tag.value(Q("value")).toString());
+  }
   m_attachmentDescription         = l.settings.value("attachmentDescription").toString();
   m_hearingImpairedFlag           = l.settings.value("hearingImpairedFlag").toBool();
   m_hearingImpairedFlagWasSet     = l.settings.value("hearingImpairedFlagWasSet").toBool();

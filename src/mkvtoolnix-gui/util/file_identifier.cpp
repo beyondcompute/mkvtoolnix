@@ -12,6 +12,7 @@
 #include "common/qt.h"
 #include "common/strings/editing.h"
 #include "common/strings/formatting.h"
+#include "merge/id_result.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/util/cache.h"
@@ -366,6 +367,7 @@ FileIdentifier::cacheProperties()
   properties[u"fileName"_s]             = QDir::toNativeSeparators(p->m_fileName);
   properties[u"fileSize"_s]             = info.size();
   properties[u"fileModificationTime"_s] = info.lastModified().toMSecsSinceEpoch();
+  properties[u"identificationFormatVersion"_s] = ID_JSON_FORMAT_VERSION;
 
   return properties;
 }

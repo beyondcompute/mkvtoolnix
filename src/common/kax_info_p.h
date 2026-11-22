@@ -14,6 +14,7 @@
 #pragma once
 
 #include "common/common_pch.h"
+#include "common/kax_info.h"
 
 namespace mtx::kax_info {
 
