@@ -2277,7 +2277,8 @@ scenario "an attachment is written out under a name of our own making" do |c, tm
   # the file claimed. A shell script named as text is a shell script the desktop
   # will show rather than run, which is the whole point of choosing the extension
   # ourselves.
-  viewed = c.result("merge.viewAttachment", "track" => by_name["../../../escaped"], "into" => into)
+  # Identification strips path components. The preview still reads the stored name and bytes.
+  viewed = c.result("merge.viewAttachment", "track" => by_name.fetch("escaped"), "into" => into)
 
   expect(viewed["kind"] == "text/plain", "the declared font/ttf was believed: #{viewed['kind']}")
   expect(File.dirname(viewed["path"]) == into, "it was written outside the directory asked for: #{viewed['path']}")
