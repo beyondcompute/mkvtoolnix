@@ -3108,8 +3108,14 @@ scenario "a renamed queue file is updated in place and stale copies cannot rerun
   File.binwrite(renamed, pending)
   expect(c.result("jobs.runPending")["ran"] == 0, "a stale pending copy ran again")
   expect(c.result("jobs.list")["jobs"].length == 1, "the queue reported the same UUID twice")
+
+  completed = File.join(tmp_dir, "jobQueue", "zz-completed.mtxcfg")
+  File.rename(original, completed)
+  expect(c.result("jobs.list")["jobs"].map { |entry| entry["status"] } == ["ok"],
+         "renaming the canonical file exposed the stale pending copy")
+  expect(c.result("jobs.runPending")["ran"] == 0, "a pending alias ran without a canonical file")
   c.result("jobs.remove", "uuid" => job["uuid"])
-  expect(!File.exist?(original) && !File.exist?(renamed), "removing the job left a copy behind")
+  expect(!File.exist?(completed) && !File.exist?(renamed), "removing the job left a copy behind")
 end
 
 scenario "a failed queue checkpoint leaves the previous job and the session intact" do |c, tmp_dir|
@@ -3175,8 +3181,18 @@ scenario "a running checkpoint without a queue writer is recovered as aborted" d
   File.write(path, JSON.generate(persisted))
 
   expect(c.result("jobs.list")["jobs"].first["status"] == "aborted", "the inactive job still appears to be running")
+  File.chmod(0o444, path)
+  unless File.writable?(path)
+    c.result("jobs.add", "description" => "unrelated job")
+    expect(c.result("jobs.list")["jobs"].map { |entry| entry["status"] }.sort == ["aborted", "pending-manual"],
+           "an unwritable recovery blocked an unrelated queue mutation")
+    expect(JSON.parse(File.read(path))["status"] == 2, "recovery rewrote the read-only job")
+  end
+  File.chmod(0o644, path)
   expect(c.result("jobs.runPending")["ran"] == 0, "recovery started the interrupted job again")
   expect(JSON.parse(File.read(path))["status"] == 6, "the writer did not persist the recovered status")
+ensure
+  File.chmod(0o644, path) if path && File.exist?(path)
 end
 
 scenario "methods needing a path refuse an empty one" do |c|

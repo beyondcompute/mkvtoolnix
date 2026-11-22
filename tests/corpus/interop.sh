@@ -88,6 +88,12 @@ canonical, already_finished = enqueue("already-finished")
 stale = queue / "stale.mtxcfg"
 stale.write_bytes(canonical.read_bytes())
 update_job(canonical, status=3)
+completed, completed_output = enqueue("already-finished-renamed")
+stale_without_canonical = queue / "a-stale.mtxcfg"
+stale_without_canonical.write_bytes(completed.read_bytes())
+update_job(completed, status=3)
+renamed_completed = queue / "z-completed.mtxcfg"
+completed.rename(renamed_completed)
 renamed, renamed_output = enqueue("renamed")
 actual_path = renamed.with_name("renamed.mtxcfg")
 renamed.rename(actual_path)
@@ -102,7 +108,7 @@ split, _ = enqueue("split-%d", chapters=str(chapters), additionalOptions="--spli
 split_first = work / "split-1.mkv"
 split_collision = work / "split-2.mkv"
 sentinel = b"existing bytes"
-for path in (collision, approved_output, already_finished, split_first, split_collision, replaced_output):
+for path in (collision, approved_output, already_finished, completed_output, split_first, split_collision, replaced_output):
     path.write_bytes(sentinel)
 approve(approved, approved_output)
 approve(split, split_first)
@@ -117,7 +123,7 @@ with gui_log.open("w") as log:
     process = subprocess.Popen([gui], env=env, stdout=log, stderr=log)
 try:
     expected = {ordinary: 3, blocked: 5, approved: 3, replaced: 5, canonical: 3, actual_path: 3,
-                interrupted: 6, split: 5}
+                interrupted: 6, split: 5, renamed_completed: 3}
     for _ in range(150):
         if all(json.loads(job.read_text())["status"] == status for job, status in expected.items()):
             break
@@ -133,6 +139,8 @@ try:
     assert collision.read_bytes() == sentinel, "Qt replaced a destination created after enqueue"
     assert replaced_output.read_bytes() == sentinel, "Qt overwrote a file replaced after approval"
     assert already_finished.read_bytes() == sentinel, "Qt ran a stale copy of a completed job"
+    assert completed_output.read_bytes() == sentinel, "Qt ran a stale alias with no canonical file"
+    assert not completed.exists(), "Qt recreated a canonical file for the stale alias"
     assert not renamed.exists(), "Qt created a second copy of the renamed job"
     assert not interrupted_output.exists(), "Qt restarted an interrupted job"
     assert split_first.read_bytes() == sentinel, "Qt published part of a blocked split mux"
@@ -141,7 +149,7 @@ try:
     split_errors = json.loads(split.read_text())["errors"]
     assert any(split_collision.name in message for message in split_errors), split_errors
     statuses = sorted(line.split()[1] for line in call("queue-list", config).splitlines())
-    assert statuses == ["aborted", "failed", "failed", "failed", "ok", "ok", "ok", "ok"], statuses
+    assert statuses == ["aborted", "failed", "failed", "failed", "ok", "ok", "ok", "ok", "ok"], statuses
     print("interop: both front ends agree on results and keep unapproved files intact")
 finally:
     if process.poll() is None:

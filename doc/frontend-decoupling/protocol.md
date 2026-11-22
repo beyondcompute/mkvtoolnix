@@ -476,7 +476,9 @@ this writes loads back through `Jobs::Job::loadJob`. The GUI holds the writer
 lock while its queue is active. Each core queue mutation holds the same lock
 from load through save. `jobs.list` can read the persisted queue during a run.
 A running checkpoint found with no active writer is reported as aborted. A
-later mutation records that status on disk.
+later mutation records that status when the checkpoint is writable. When
+duplicate job files lack a canonical copy, both runners prefer a copy that
+will stay off the automatic queue.
 
 Queue writes preserve unrelated job files and the GUI's ordering for jobs it
 alone handles. `jobs.runPending` is synchronous and refuses to start while a

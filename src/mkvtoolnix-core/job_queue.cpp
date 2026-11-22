@@ -9,6 +9,7 @@
 #include "common/qt.h"
 #include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-core/metadata_files.h"
+#include "mkvtoolnix-gui/jobs/queue_file.h"
 #include "mkvtoolnix-gui/util/config_file.h"
 #include "mkvtoolnix-gui/util/process_x.h"
 #include "mkvtoolnix-gui/util/settings.h"
@@ -182,9 +183,9 @@ JobQueue::load() {
     auto &previous = loaded[job->uuid];
     if (!previous)
       previous = job;
-    else if (name == QFileInfo{queueFileName(m_directory, job->uuid)}.fileName()) {
-      // Older core versions could leave a stale pending copy beside the
-      // canonical file. Use the canonical state and keep the alias for removal.
+    else if (Jobs::preferQueueFile(QFileInfo{queueFileName(m_directory, job->uuid)}.fileName(),
+                                   job->queueFiles.first(), job->status == QueuedJob::Status::PendingAuto,
+                                   previous->queueFiles.first(), previous->status == QueuedJob::Status::PendingAuto)) {
       job->queueFiles += previous->queueFiles;
       previous = job;
     } else
@@ -197,7 +198,11 @@ JobQueue::load() {
       job->status = QueuedJob::Status::Aborted;
       job->dateFinished = QDateTime::currentDateTime();
       if (m_writerLock)
-        saveJob(*job);
+        try {
+          saveJob(*job);
+        } catch (Util::ProcessX const &ex) {
+          qInfo("Could not record an interrupted job: %s", ex.what());
+        }
     }
 
     // A job on disk but absent from the order list is one the GUI never got to

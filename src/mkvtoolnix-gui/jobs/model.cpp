@@ -14,6 +14,7 @@
 #include "mkvtoolnix-gui/jobs/model.h"
 #include "mkvtoolnix-gui/jobs/mux_job.h"
 #include "mkvtoolnix-gui/jobs/program_runner.h"
+#include "mkvtoolnix-gui/jobs/queue_file.h"
 #include "mkvtoolnix-gui/main_window/main_window.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/util/date_time.h"
@@ -772,7 +773,9 @@ Model::loadJobs() {
         continue;
 
       auto &entry = loaded[job->uuid()];
-      if (!entry.job || (fileName == QFileInfo{job->queueFileName()}.fileName())) {
+      if (!entry.job || preferQueueFile(QFileInfo{job->queueFileName()}.fileName(),
+                                        path, job->status() == Job::PendingAuto,
+                                        entry.paths.first(), entry.job->status() == Job::PendingAuto)) {
         entry.job = job;
         entry.paths.prepend(path);
       } else
