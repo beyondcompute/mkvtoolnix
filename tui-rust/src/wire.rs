@@ -117,6 +117,7 @@ impl Greeting {
             "languages",
             "encodedTrack",
             "trackEditBatch",
+            "moveOutcome",
         ];
         if self.protocol != 1 {
             return Err(format!(
@@ -272,6 +273,13 @@ pub struct MoveTracks {
     /// Folds this move into the one before it, for undo. A drag crosses one row
     /// per call and is one gesture; only the front-end knows where it ends.
     pub continues: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MoveReply {
+    pub moved: bool,
+    #[serde(flatten, deserialize_with = "deserialize_state")]
+    pub state: State,
 }
 
 #[derive(Serialize)]
@@ -724,8 +732,8 @@ methods! {
     RemoveFiles     => "merge.removeFiles",  State, decode_state;
     OpenConfig      => "merge.open",         State, decode_state;
     SaveConfig      => "merge.save",         Acknowledged;
-    MoveFiles       => "merge.moveFiles",    State, decode_state;
-    MoveTracks      => "merge.moveTracks",   State, decode_state;
+    MoveFiles       => "merge.moveFiles",    MoveReply;
+    MoveTracks      => "merge.moveTracks",   MoveReply;
     Undo            => "merge.undo",         State, decode_state;
     Redo            => "merge.redo",         State, decode_state;
     SetTrack        => "merge.setTrack",     StateReply<TrackEditDetails>;

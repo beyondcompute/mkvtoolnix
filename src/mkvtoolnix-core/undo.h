@@ -166,7 +166,9 @@ public:
   /// so, and this decides what that means. Folding two steps can leave a step
   /// that changes nothing, which is dropped: dragging a track down and back up
   /// again is not an edit.
-  void record(QString const &label, Snapshot const &before, Merge::MuxConfig const &config, bool continues = false);
+  // Returns whether this call changed the configuration, even when it
+  // brought a continuing gesture back to its starting point.
+  bool record(QString const &label, Snapshot const &before, Merge::MuxConfig const &config, bool continues = false);
 
   bool undo(Merge::MuxConfig &config);
   bool redo(Merge::MuxConfig &config);

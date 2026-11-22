@@ -317,7 +317,7 @@ UndoStack::holds(Merge::Track const *track)
   return in(m_done) || in(m_undone);
 }
 
-void
+bool
 UndoStack::record(QString const &label,
                   Snapshot const &before,
                   Merge::MuxConfig const &config,
@@ -325,6 +325,9 @@ UndoStack::record(QString const &label,
   auto after = Snapshot::of(config);
   if (!continues)
     m_cancelledGestureLabel.reset();
+
+  if (after == before)
+    return false;
 
   // Part of the gesture already recorded: keep where that gesture started and
   // move its end, so the whole drag is one step.
@@ -353,15 +356,8 @@ UndoStack::record(QString const &label,
     }
 
     m_undone.clear();
-    return;
+    return true;
   }
-
-  // An edit that changed nothing is not an edit. Space on a track that is
-  // already excluded, or up on the topmost track, should not cost an undo --
-  // and a stack full of steps that undo to the same place reads as a key that
-  // does nothing.
-  if (after == before)
-    return;
 
   m_done.push_back(Step{m_cancelledGestureLabel.value_or(label), before, after});
   m_cancelledGestureLabel.reset();
@@ -369,6 +365,7 @@ UndoStack::record(QString const &label,
   // A new edit ends the redo branch. Keeping it would let undo, edit, redo
   // reapply a change to a configuration it was never computed against.
   m_undone.clear();
+  return true;
 }
 
 bool

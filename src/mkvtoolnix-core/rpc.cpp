@@ -765,7 +765,7 @@ Server::dispatch(Rpc::Request const &request) {
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -1866,9 +1866,11 @@ Server::dispatch(Rpc::Request const &request) {
     // A move destroys nothing, but it reorders the list a record holds, so it is
     // recorded like any other edit -- and `continues` folds a drag into one step,
     // as it does for tracks.
-    m_session.undo.record(Q("moving a file"), before, *m_session.config, command->continues);
+    auto moved = m_session.undo.record(Q("moving a file"), before, *m_session.config, command->continues);
     m_session.refreshIds();
-    return DispatchResult::ok(stateObject(m_session));
+    auto state = stateObject(m_session);
+    state[Q("moved")] = moved;
+    return DispatchResult::ok(state);
   }
 
   if (auto const *command = std::get_if<Rpc::MoveTracks>(&request)) {
@@ -1884,10 +1886,12 @@ Server::dispatch(Rpc::Request const &request) {
 
     auto before = Snapshot::of(*m_session.config);
     moveTracksUpOrDown(*m_session.config, tracks, command->direction == Rpc::Direction::Up);
-    m_session.undo.record(Q("reorder"), before, *m_session.config, command->continues);
+    auto moved = m_session.undo.record(Q("reorder"), before, *m_session.config, command->continues);
 
     m_session.refreshIds();
-    return DispatchResult::ok(stateObject(m_session));
+    auto state = stateObject(m_session);
+    state[Q("moved")] = moved;
+    return DispatchResult::ok(state);
   }
 
   if (auto const *command = std::get_if<Rpc::Run>(&request)) {

@@ -331,6 +331,89 @@ fn a_reversed_drag_can_continue_without_absorbing_a_file_close() {
 }
 
 #[test]
+fn a_blocked_first_drag_step_does_not_absorb_an_earlier_edit() {
+    use mtx_tui::app::App;
+    use mtx_tui::command::Request;
+
+    with_core!(client, scratch, {
+        let paths = generate_inputs(
+            scratch,
+            &["Audio.wav", "First.srt", "Second.srt", "Appended.srt"],
+        );
+        let opened = client
+            .call("merge.new", json!({"paths": &paths[..3]}))
+            .unwrap();
+        let parent = opened["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["fileName"] == paths[1])
+            .unwrap();
+        let appended = client
+            .call(
+                "merge.appendFiles",
+                json!({"paths": [&paths[3]], "target": parent["id"]}),
+            )
+            .unwrap();
+        let track = appended["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|track| track["appendedTo"].is_string())
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let titled = client
+            .call(
+                "merge.set",
+                json!({"key": "title", "value": "Keep this title"}),
+            )
+            .unwrap();
+        let before = observe_history(&mut client).0;
+        let mut app = App::new(serde_json::from_value(titled["state"].clone()).unwrap());
+        let mut encoder = None;
+        let mut reordering = false;
+
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::MoveTracks {
+                tracks: vec![track.clone()],
+                up: true,
+            },
+            &mut reordering,
+        );
+        assert!(!reordering, "the blocked step started a drag's undo group");
+        assert_eq!(observe_history(&mut client).0, before);
+
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::MoveTracks {
+                tracks: vec![track],
+                up: false,
+            },
+            &mut reordering,
+        );
+        assert!(reordering, "a successful move did not start the undo group");
+        assert_ne!(observe_history(&mut client).0, before);
+
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::Undo,
+            &mut reordering,
+        );
+        assert_eq!(observe_history(&mut client).0, before);
+        assert_eq!(app.state.global.title, "Keep this title");
+    });
+}
+
+#[test]
 fn redo_restores_the_destination_derived_from_the_track_selection() {
     with_core!(client, scratch, {
         let audio = generate_inputs(scratch, &["Audio.wav"]);

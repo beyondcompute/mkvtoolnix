@@ -40,7 +40,8 @@ follow the types in the property tables below.
 Capabilities are strings, and additive features are announced rather than implied
 by the protocol number, so a partial implementation can say what it supports:
 `merge`, `identify`, `structure`, `options`, `jobs`, `notifications`,
-`trackEditing`, `undo`, `languages`, `encodedTrack`, `trackEditBatch`.
+`trackEditing`, `undo`, `languages`, `encodedTrack`, `trackEditBatch`,
+`moveOutcome`.
 
 ## Identification
 
@@ -137,17 +138,16 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.viewAttachment {track, into}` | writes one attachment out; `{path, kind, bytes}` |
 | `merge.editTags {track, into}` | writes one tags row out as XML, to be edited and handed back; `{path}` |
 | `merge.removeFiles {files, continues?}` | |
-| `merge.moveFiles {files, direction, continues?}` | |
-| `merge.moveTracks {tracks, direction, continues?}` | one position per call |
+| `merge.moveFiles {files, direction, continues?}` | one position per call, with `moved` beside the state fields |
+| `merge.moveTracks {tracks, direction, continues?}` | one position per call, with `moved` beside the state fields |
 | `merge.canDrop {tracks, target?}` | a query, so a front-end can refuse before trying |
 
 `continues` folds an edit into the one before it for undo, and every method that
 can form a multi-call gesture takes it. **The first call's label wins**, and the
 labels do not have to match. A drag crosses one row at a time — that is what makes
 the row move under the pointer — and the front-end is the only thing that knows
-where the gesture ends. It used to carry un-appending too, when that was a close
-and an open; an operation of its own is a better answer than a flag saying "these
-two were one thing".
+where the gesture ends. Start sending `continues` after the first move reports
+`moved: true`. A blocked move leaves history alone.
 
 **Adding and removing files is undoable**, and the files come back as themselves:
 an undo record owns what it removed, so the object is closed rather than

@@ -355,6 +355,8 @@ pub fn apply(
         // `continues` as the track mover has always sent it, and needed for the
         // same reason now that moving a file is recorded: a drag crosses one row
         // at a time and undo should take back the gesture, not the last row of it.
+        // A blocked move has no undo entry. Start grouping only once a move
+        // actually changes the core's configuration.
         Request::MoveFiles { files, up } => client
             .ask(wire::MoveFiles {
                 files,
@@ -363,9 +365,12 @@ pub fn apply(
                 } else {
                     wire::Direction::Down
                 },
-                continues: std::mem::replace(reordering, true),
+                continues: *reordering,
             })
-            .map(Some),
+            .map(|reply| {
+                *reordering |= reply.moved;
+                Some(reply.state)
+            }),
 
         Request::MoveTracks { tracks, up } => client
             .ask(wire::MoveTracks {
@@ -375,9 +380,12 @@ pub fn apply(
                 } else {
                     wire::Direction::Down
                 },
-                continues: std::mem::replace(reordering, true),
+                continues: *reordering,
             })
-            .map(Some),
+            .map(|reply| {
+                *reordering |= reply.moved;
+                Some(reply.state)
+            }),
     };
 
     match reply {
