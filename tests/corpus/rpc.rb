@@ -1164,7 +1164,7 @@ scenario "a scan belongs to its file, not to its position" do |c, tmp_dir|
   # Two files of different lengths, so a swapped answer is visible: with equal
   # ones every arrangement looks correct.
   short = bare_mkv(tmp_dir, "Short.mkv", 1)
-  long  = bare_mkv(tmp_dir, "Long.mkv", 4)
+  long  = bare_mkv(tmp_dir, "Long.mkv", 120)
 
   state = c.result("merge.addFiles", "paths" => [ short, long ])
   ids   = state["files"].each_with_object({}) { |file, all| all[File.basename(file["fileName"])] = file["id"] }
@@ -1172,11 +1172,8 @@ scenario "a scan belongs to its file, not to its position" do |c, tmp_dir|
   started = c.result("merge.measure", {})["started"]
   expect(started.sort == ids.values.sort, "both files should be scanned, got #{started.inspect}")
 
-  # While they are running, which is the whole point of the scenario.
-  during = c.result("merge.state", {})
-  expect(!during["measuring"].empty?, "the reorder should happen during a scan")
-
   moved = c.result("merge.moveFiles", "files" => [ ids["Long.mkv"] ], "direction" => "up")
+  expect(!moved["measuring"].empty?, "the reorder should happen during a scan")
   expect(moved["files"].map { |file| File.basename(file["fileName"]) } == [ "Long.mkv", "Short.mkv" ],
          "the move should have happened: #{moved['files'].map { |f| f['fileName'] }.inspect}")
 

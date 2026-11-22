@@ -394,11 +394,10 @@ Session::scanThreadStarted() {
 
 void
 Session::scanThreadFinished() {
-  {
-    std::lock_guard<std::mutex> lock{m_measurementsMutex};
-    --m_scanThreads;
-  }
-
+  // Shutdown can destroy the session as soon as it observes zero. Notify
+  // while holding the lock so it cannot race destruction of the condition.
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+  --m_scanThreads;
   m_scansFinished.notify_all();
 }
 
