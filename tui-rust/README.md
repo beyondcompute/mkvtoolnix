@@ -455,16 +455,16 @@ available — ordinary terminal input has no key-up, and only kitty-protocol
 terminals report one.
 
 **What comes back is applied as one thing to take back.** Twenty lines changed is
-one press of `u`, which is what `continues` on `merge.setTrack` is for.
+one press of `u`. The TUI submits the saved edits in one `merge.editTracks` call.
+The core validates the batch and returns the resulting project state.
 
 A column's file opens with its name in a box, because every line in one reads
 `t3: yes` and five of the sixteen properties render identically. A row and the
 chapters get no box: their lines are already named — `language:`, `CHAPTER01=`.
 
-**The `cp` column is editable too**, even though keeping a row is `merge.setCopy`
-rather than a `setTrack` property and so is not in the schema. It is the one
-property every kind of row has, and dropping every tags row is one pass down a
-file instead of a dozen keystrokes.
+**The `cp` column is editable too.** The batch represents copy flags separately
+from the properties listed in the schema. Every kind of row has a copy flag, so
+dropping every tags row is one pass down a file instead of a dozen keystrokes.
 
 **A chapters row goes to the chapters**, not to the three properties the schema
 lists for one. They are flattened: a nested or hidden chapter becomes an ordinary
