@@ -169,6 +169,7 @@ static kax_my_duration *s_kax_duration;
 
 static std::unique_ptr<libmatroska::KaxTags> s_kax_tags;
 static mtx::chapters::kax_cptr s_chapters_in_this_file;
+static std::optional<int64_t> s_chapter_split_timestamp;
 
 static std::unique_ptr<libmatroska::KaxAttachments> s_kax_as;
 
@@ -1265,14 +1266,15 @@ check_track_id_validity() {
   }
 }
 
-static std::string
-get_first_chapter_name_in_this_file() {
-  if (!s_chapters_in_this_file)
+static std::optional<std::string>
+get_first_chapter_name(libmatroska::KaxChapters const *chapters,
+                       std::optional<int64_t> at_timestamp = {}) {
+  if (!chapters)
     return {};
 
   std::optional<std::pair<int64_t, std::string>> first_chapter;
 
-  for (auto const &chapters_child : *s_chapters_in_this_file) {
+  for (auto const &chapters_child : *chapters) {
     if (!dynamic_cast<libmatroska::KaxEditionEntry *>(chapters_child))
       continue;
 
@@ -1285,6 +1287,7 @@ get_first_chapter_name_in_this_file() {
       auto chapter_display   = find_child<libmatroska::KaxChapterDisplay>(chapter_atom);
 
       if (   !chapter_display
+          || (at_timestamp && (chapter_timestamp != *at_timestamp))
           || (   first_chapter
               && (chapter_timestamp >= first_chapter->first)))
         continue;
@@ -1293,7 +1296,7 @@ get_first_chapter_name_in_this_file() {
     }
   }
 
-  return first_chapter ? first_chapter->second : ""s;
+  return first_chapter ? std::optional<std::string>{first_chapter->second} : std::nullopt;
 }
 
 /** \brief Transform the output filename and insert the current file number
@@ -1435,8 +1438,9 @@ prepare_tags_for_rendering() {
    attachments if they exist and the chapters if no splitting is used.
 */
 void
-create_next_output_file() {
+create_next_output_file(std::optional<int64_t> chapter_split_timestamp) {
   g_doc_type_version_handler.reset(new mtx::doc_type_version_handler_c);
+  s_chapter_split_timestamp = chapter_split_timestamp;
 
   auto s_debug = debugging_option_c{"splitting"};
   mxdebug_if(s_debug, fmt::format("splitting: Create next destination file; splitting? {0} discarding? {1}\n", g_cluster_helper->splitting(), g_cluster_helper->discarding()));
@@ -1515,7 +1519,7 @@ add_split_points_from_remainig_chapter_numbers() {
     if (g_splitting_by_chapter_numbers[current_number] != 2) {
       auto split_after = chapter_start_timestamps[current_number - 1];
       if (split_after)
-        new_split_points.emplace_back(std::make_pair(split_point_c{split_after, split_point_c::timestamp, true}, current_number));
+        new_split_points.emplace_back(std::make_pair(split_point_c{split_after, split_point_c::chapter, true}, current_number));
     }
 
     g_splitting_by_chapter_numbers[current_number] = 2;
@@ -1818,7 +1822,12 @@ finish_file(bool last_file,
     delete tags_here;
   }
 
-  auto first_chapter_name = get_first_chapter_name_in_this_file();
+  // A split can begin just before the chapter timestamp. The previous chapter
+  // may then be clipped into this part. Name it for the chapter that triggered
+  // the split, while keeping the clipped chapter in the muxed file.
+  auto first_chapter_name = s_chapter_split_timestamp ? get_first_chapter_name(g_kax_chapters.get(), s_chapter_split_timestamp) : std::nullopt;
+  if (!first_chapter_name)
+    first_chapter_name = get_first_chapter_name(s_chapters_in_this_file.get());
 
   if (s_chapters_in_this_file) {
     if (!mtx::hacks::is_engaged(mtx::hacks::NO_CHAPTERS_IN_META_SEEK))
@@ -1857,7 +1866,7 @@ finish_file(bool last_file,
   s_head.reset();
   g_doc_type_version_handler.reset();
 
-  insert_chapter_name_in_output_file_name(original_file_name, first_chapter_name);
+  insert_chapter_name_in_output_file_name(original_file_name, first_chapter_name.value_or(""s));
 }
 
 void

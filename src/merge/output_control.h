@@ -200,7 +200,7 @@ void add_tags(libmatroska::KaxTag &tags);
 void add_chapter_atom(timestamp_c const &start_timestamp, std::string const &name, mtx::bcp47::language_c const &language);
 int64_t add_attachment(attachment_cptr const &attachment);
 
-void create_next_output_file();
+void create_next_output_file(std::optional<int64_t> chapter_split_timestamp = {});
 void finish_file(bool last_file, bool create_new_file = false, bool previously_discarding = false);
 void force_close_output_file();
 void rerender_track_headers();

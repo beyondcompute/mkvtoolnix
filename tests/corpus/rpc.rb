@@ -2399,6 +2399,37 @@ scenario "duplicate chapter split names fail without publishing a partial set" d
   expect(Dir.glob(File.join(tmp_dir, "part-*-Same.mka")).size == 3, "unique names did not keep all three split parts")
 end
 
+scenario "a chapter split uses the chapter that triggered each new part" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir, bytes: 3 * 192_000)
+  chapters = File.join(tmp_dir, "chapters.txt")
+  File.write(chapters, <<~CHAPTERS)
+    CHAPTER01=00:00:00.000
+    CHAPTER01NAME=One
+    CHAPTER02=00:00:01.000
+    CHAPTER02NAME=Two
+    CHAPTER03=00:00:02.000
+    CHAPTER03NAME=Three
+  CHAPTERS
+
+  c.result("merge.addFiles", "paths" => [wav])
+  c.result("merge.set", "key" => "chapters", "value" => chapters)
+  c.result("merge.set", "key" => "split-mode", "value" => "chapters")
+  c.result("merge.set", "key" => "split-options", "value" => "all")
+  c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "part-%c.mka"))
+  c.result("merge.run")
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "ok", "distinct chapter titles collided: #{outcome.inspect}")
+  names = Dir.glob(File.join(tmp_dir, "part-*.mka")).map { |path| File.basename(path) }.sort
+  expect(names == %w[part-One.mka part-Three.mka part-Two.mka], "the split outputs have the wrong chapter names: #{names.inspect}")
+
+  numbered = File.join(tmp_dir, "selected-%d-%c.mka")
+  expect(system(MKVMERGE, "-q", "--split", "chapters:2,3", "--chapters", chapters, "-o", numbered, wav),
+         "splitting at selected chapters failed")
+  selected = Dir.glob(File.join(tmp_dir, "selected-*.mka")).map { |path| File.basename(path) }.sort
+  expect(selected == %w[selected-1-One.mka selected-2-Two.mka selected-3-Three.mka],
+         "the selected split points have the wrong names: #{selected.inspect}")
+end
+
 scenario "edited global-tag rows report the active replacement and its owner" do |c, tmp_dir|
   wav = tag_test_audio(tmp_dir)
   embedded = File.join(tmp_dir, "embedded.xml")

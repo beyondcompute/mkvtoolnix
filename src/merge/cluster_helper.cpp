@@ -190,6 +190,7 @@ cluster_helper_c::split_if_necessary(packet_cptr const &packet) {
     split_now = true;
 
   else if (   (   (split_point_c::timestamp == current_split_point.m_type)
+               || (split_point_c::chapter   == current_split_point.m_type)
                || (split_point_c::parts     == current_split_point.m_type))
            && (timestamp_c::ns(packet->assigned_timestamp - current_split_point.m_point) > timestamp_c::ms(-1)))
     split_now = true;
@@ -246,7 +247,10 @@ cluster_helper_c::split(packet_cptr const &packet) {
   }
 
   if (create_new_file) {
-    create_next_output_file();
+    auto chapter_split_timestamp = current_split_point.m_type == split_point_c::chapter
+                                 ? std::optional<int64_t>{current_split_point.m_point}
+                                 : std::nullopt;
+    create_next_output_file(chapter_split_timestamp);
     if (g_no_linking) {
       m->previous_cluster_ts = -1;
       m->timestamp_offset    = g_video_packetizer ? m->max_video_timestamp_rendered : packet->assigned_timestamp;
