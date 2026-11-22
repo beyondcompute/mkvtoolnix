@@ -42,7 +42,7 @@ public:
   virtual bool isEditable() const override;
 
   virtual Merge::MuxConfig const &config() const;
-  void setApprovedOutputs(QStringList const &paths);
+  void setApprovedOutputFiles(QVariantList const &files);
 
   virtual void runProgramSetupVariables(ProgramRunner::VariableMap &variables) const override;
 

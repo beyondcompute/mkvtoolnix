@@ -442,12 +442,13 @@ Tab::isReadyForMerging() {
   return true;
 }
 
-std::optional<QStringList>
+std::optional<QVariantList>
 Tab::approvedOverwriteOutputs() {
   auto const &config = p_func()->config;
   auto outputs = existingMuxOutputs(config);
+  auto files = identifyMuxOutputs(outputs);
   if (!Util::Settings::get().m_warnBeforeOverwriting)
-    return outputs;
+    return files;
 
   if (!MainWindow::jobTool()->checkIfOverwritingExistingFilesIsOK(outputs))
     return {};
@@ -455,7 +456,7 @@ Tab::approvedOverwriteOutputs() {
   if (!MainWindow::jobTool()->checkIfOverwritingExistingJobIsOK(config.m_destination, config.isSplittingEnabled()))
     return {};
 
-  return outputs;
+  return files;
 }
 
 bool
@@ -554,7 +555,7 @@ Tab::addToJobQueue(bool startNow,
   auto newConfig = std::make_shared<MuxConfig>(p.config);
   auto job       = std::make_shared<Jobs::MuxJob>(startNow ? Jobs::Job::PendingAuto : Jobs::Job::PendingManual, newConfig);
 
-  job->setApprovedOutputs(*approvedOutputs);
+  job->setApprovedOutputFiles(*approvedOutputs);
   job->setDateAdded(QDateTime::currentDateTime());
   job->setDescription(job->displayableDescription());
 

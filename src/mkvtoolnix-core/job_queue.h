@@ -58,7 +58,7 @@ struct QueuedJob {
   int         exitCode{-1};
   QDateTime   dateAdded, dateStarted, dateFinished;
   QStringList queueFiles;
-  QStringList approvedOutputs;
+  QVariantList approvedOutputFiles;
 
   Merge::MuxConfigPtr config;
 };

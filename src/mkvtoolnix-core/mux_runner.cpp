@@ -93,7 +93,7 @@ MuxOutcome
 runMux(Merge::MuxConfig const &config,
        MuxCallbacks const &callbacks,
        bool overwrite,
-       QStringList const &approvedPaths) {
+       QVariantList const &approvedFiles) {
   MuxOutcome outcome;
 
   auto options = config.buildMkvmergeOptions().effectiveOptions(Util::EscapeJSON);
@@ -231,7 +231,7 @@ runMux(Merge::MuxConfig const &config,
   // the names it chose, which are already the names the destination would have
   // given them.
   if ((MuxOutcome::Status::DoneOk == outcome.status) || (MuxOutcome::Status::DoneWarnings == outcome.status))
-    output.publish(overwrite, approvedPaths, report);
+    output.publish(overwrite, approvedFiles, report);
 
   // Deliberately no progress(100) here. MuxJob does not synthesise one --
   // only InfoJob does (info_job.cpp:110) -- so the final progress a front-end

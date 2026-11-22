@@ -14,15 +14,16 @@ cd "$(dirname "$0")/../.."
 
 CORE=src/mkvtoolnix-core/mkvtoolnix-core
 GUI=src/mkvtoolnix-gui/mkvtoolnix-gui
+HARNESS=src/model-harness/model-harness
 
-for binary in "$CORE" "$GUI"; do
-  [ -x "$binary" ] || { echo "interop: $binary is not executable (rake && rake apps:core)"; exit 1; }
+for binary in "$CORE" "$GUI" "$HARNESS"; do
+  [ -x "$binary" ] || { echo "interop: $binary is not executable (rake apps:core apps:mkvtoolnix-gui apps:harness)"; exit 1; }
 done
 
 WORK=$(mktemp -d /tmp/mtx-interop-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 
-python3 - "$WORK" "$CORE" "$GUI" <<'TEST_PY'
+python3 - "$WORK" "$CORE" "$GUI" "$HARNESS" <<'TEST_PY'
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ import sys
 import time
 import wave
 
-work, core, gui = map(Path, sys.argv[1:])
+work, core, gui, harness = map(Path, sys.argv[1:])
 state = work / "state"
 state.mkdir()
 env = dict(os.environ, MTXCORE_TEST_MODE="1", QT_QPA_PLATFORM="offscreen",
@@ -73,10 +74,15 @@ def update_job(path, **changes):
     record.update(changes)
     path.write_text(json.dumps(record))
 
+def approve(job, output):
+    approvals = subprocess.check_output([harness, "approve-outputs", output], env=env, timeout=15)
+    update_job(job, approvedOutputFiles=json.loads(approvals))
+
 ordinary, output = enqueue("output")
 blocked, collision = enqueue("post-enqueue-file")
-approved, approved_output = enqueue("approved-output")
-update_job(approved, approvedOutputs=[str(approved_output)])
+update_job(blocked, approvedOutputs=[str(collision)])
+approved, approved_output = enqueue("approved-café")
+replaced, replaced_output = enqueue("replaced-after-approval")
 
 canonical, already_finished = enqueue("already-finished")
 stale = queue / "stale.mtxcfg"
@@ -95,18 +101,22 @@ chapters.write_text("CHAPTER01=00:00:00.000\nCHAPTER01NAME=One\n"
 split, _ = enqueue("split-%d", chapters=str(chapters), additionalOptions="--split chapters:all")
 split_first = work / "split-1.mkv"
 split_collision = work / "split-2.mkv"
-update_job(split, approvedOutputs=[str(split_first)])
-
 sentinel = b"existing bytes"
-for path in (collision, approved_output, already_finished, split_first, split_collision):
+for path in (collision, approved_output, already_finished, split_first, split_collision, replaced_output):
     path.write_bytes(sentinel)
+approve(approved, approved_output)
+approve(split, split_first)
+approve(replaced, replaced_output)
+replacement = work / "replacement"
+replacement.write_bytes(sentinel)
+replacement.replace(replaced_output)
 
 print("  handing core jobs to the Qt GUI")
 gui_log = work / "gui.log"
 with gui_log.open("w") as log:
     process = subprocess.Popen([gui], env=env, stdout=log, stderr=log)
 try:
-    expected = {ordinary: 3, blocked: 5, approved: 3, canonical: 3, actual_path: 3,
+    expected = {ordinary: 3, blocked: 5, approved: 3, replaced: 5, canonical: 3, actual_path: 3,
                 interrupted: 6, split: 5}
     for _ in range(150):
         if all(json.loads(job.read_text())["status"] == status for job, status in expected.items()):
@@ -121,6 +131,7 @@ try:
     for path in (output, approved_output, renamed_output):
         assert path.read_bytes().startswith(bytes.fromhex("1a45dfa3")), f"{path.name} is not Matroska"
     assert collision.read_bytes() == sentinel, "Qt replaced a destination created after enqueue"
+    assert replaced_output.read_bytes() == sentinel, "Qt overwrote a file replaced after approval"
     assert already_finished.read_bytes() == sentinel, "Qt ran a stale copy of a completed job"
     assert not renamed.exists(), "Qt created a second copy of the renamed job"
     assert not interrupted_output.exists(), "Qt restarted an interrupted job"
@@ -130,7 +141,7 @@ try:
     split_errors = json.loads(split.read_text())["errors"]
     assert any(split_collision.name in message for message in split_errors), split_errors
     statuses = sorted(line.split()[1] for line in call("queue-list", config).splitlines())
-    assert statuses == ["aborted", "failed", "failed", "ok", "ok", "ok", "ok"], statuses
+    assert statuses == ["aborted", "failed", "failed", "failed", "ok", "ok", "ok", "ok"], statuses
     print("interop: both front ends agree on results and keep unapproved files intact")
 finally:
     if process.poll() is None:

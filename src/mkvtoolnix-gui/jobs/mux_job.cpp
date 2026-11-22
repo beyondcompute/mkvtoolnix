@@ -175,7 +175,7 @@ MuxJob::processFinished(int exitCode,
               :                                      Job::Failed;
 
   if (p->output && ((status == Job::DoneOk) || (status == Job::DoneWarnings))) {
-    if (!p->output->publish(false, p->approvedOutputs, [this, &status](QString const &message, bool warning) {
+    if (!p->output->publish(false, p->approvedOutputFiles, [this, &status](QString const &message, bool warning) {
           Q_EMIT lineRead(message, warning ? WarningLine : ErrorLine);
           if (warning)
             status = Job::DoneWarnings;
@@ -246,7 +246,7 @@ MuxJob::saveJobInternal(Util::ConfigFile &settings)
 
   settings.setValue("jobType", "MuxJob");
   settings.setValue("aborted", p->aborted);
-  settings.setValue("approvedOutputs", p->approvedOutputs);
+  settings.setValue("approvedOutputFiles", p->approvedOutputFiles);
 
   settings.beginGroup("muxConfig");
   p->config->save(settings);
@@ -263,7 +263,7 @@ MuxJob::loadMuxJob(Util::ConfigFile &settings) {
 
   auto job               = std::make_shared<MuxJob>(PendingManual, config);
   job->p_func()->aborted = settings.value("aborted", false).toBool();
-  job->setApprovedOutputs(settings.value("approvedOutputs").toStringList());
+  job->setApprovedOutputFiles(settings.value("approvedOutputFiles").toList());
   job->loadJobBasis(settings);
 
   return std::static_pointer_cast<Job>(job);
@@ -279,8 +279,8 @@ MuxJob::config()
 }
 
 void
-MuxJob::setApprovedOutputs(QStringList const &paths) {
-  p_func()->approvedOutputs = paths;
+MuxJob::setApprovedOutputFiles(QVariantList const &files) {
+  p_func()->approvedOutputFiles = files;
 }
 
 void

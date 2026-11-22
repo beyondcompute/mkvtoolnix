@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QTemporaryDir>
+#include <QVariant>
 
 namespace mtx::gui::Merge {
 
@@ -15,7 +16,7 @@ class MuxConfig;
 class MuxOutput {
 public:
   QString prepare(MuxConfig const &config, QStringList &options);
-  bool publish(bool overwrite, QStringList const &approvedPaths,
+  bool publish(bool overwrite, QVariantList const &approvedFiles,
                std::function<void(QString const &, bool warning)> const &report) const;
 
 private:
@@ -25,5 +26,6 @@ private:
 };
 
 QStringList existingMuxOutputs(MuxConfig const &config);
+QVariantList identifyMuxOutputs(QStringList const &paths);
 
 }

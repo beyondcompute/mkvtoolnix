@@ -14,7 +14,7 @@ public:
   QByteArray bytesRead;
   std::unique_ptr<QTemporaryFile> settingsFile;
   std::unique_ptr<Merge::MuxOutput> output;
-  QStringList approvedOutputs;
+  QVariantList approvedOutputFiles;
   QProcess process;
 
 public:

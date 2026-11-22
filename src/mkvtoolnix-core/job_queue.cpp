@@ -83,7 +83,7 @@ saveJob(QueuedJob const &job) {
 
   settings->setValue(Q("jobType"),              Q("MuxJob"));
   settings->setValue(Q("aborted"),              job.status == QueuedJob::Status::Aborted);
-  settings->setValue(Q("approvedOutputs"),      job.approvedOutputs);
+  settings->setValue(Q("approvedOutputFiles"),      job.approvedOutputFiles);
 
   settings->beginGroup(Q("muxConfig"));
   if (job.config)
@@ -126,7 +126,7 @@ loadJob(QString const &fileName) {
   job->dateAdded    = settings->value(Q("dateAdded")).toDateTime();
   job->dateStarted  = settings->value(Q("dateStarted")).toDateTime();
   job->dateFinished = settings->value(Q("dateFinished")).toDateTime();
-  job->approvedOutputs = settings->value(Q("approvedOutputs")).toStringList();
+  job->approvedOutputFiles = settings->value(Q("approvedOutputFiles")).toList();
 
   settings->beginGroup(Q("muxConfig"));
   job->config = std::make_shared<Merge::MuxConfig>();
@@ -282,7 +282,7 @@ JobQueue::runPending(MuxCallbacks const &callbacks) {
     // the next process would silently run it a second time.
     saveJob(*job);
 
-    auto outcome = runMux(*job->config, callbacks, false, job->approvedOutputs);
+    auto outcome = runMux(*job->config, callbacks, false, job->approvedOutputFiles);
 
     job->exitCode     = outcome.exitCode;
     job->output       = outcome.output;

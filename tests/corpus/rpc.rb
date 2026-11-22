@@ -2353,6 +2353,24 @@ scenario "overwrite approval never allows a mux to replace external chapters" do
   outcome = c.wait_for_notification("merge.finished")["params"]
   expect(outcome["status"] == "failed", "muxing replaced an input: #{outcome.inspect}")
   expect(File.binread(chapters) == original, "the chapter input changed")
+
+  c.result("merge.set", "key" => "chapters", "value" => "")
+  c.result("merge.set", "key" => "additional-options", "value" => "--chapters '#{chapters}'")
+  c.result("merge.run", "overwrite" => true)
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "failed", "additional options bypassed input protection: #{outcome.inspect}")
+  expect(File.binread(chapters) == original, "the chapter input from additional options changed")
+end
+
+scenario "overwriting a long filename uses a short backup name" do |c, tmp_dir|
+  path = File.join(tmp_dir, ("a" * 220) + ".mka")
+  File.binwrite(path, "previous output")
+  c.result("merge.addFiles", "paths" => [tag_test_audio(tmp_dir)])
+  c.result("merge.set", "key" => "destination", "value" => path)
+  c.result("merge.run", "overwrite" => true)
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "ok", "the valid destination could not be overwritten: #{outcome.inspect}")
+  expect(File.binread(path, 4) == [0x1a45dfa3].pack("N"), "the new output was not published")
 end
 
 scenario "duplicate chapter split names fail without publishing a partial set" do |c, tmp_dir|

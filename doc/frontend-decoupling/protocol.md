@@ -482,9 +482,10 @@ Queue writes preserve unrelated job files and the GUI's ordering for jobs it
 alone handles. `jobs.runPending` is synchronous and refuses to start while a
 foreground mux is active in the same session. Both front ends stage queued mux
 output and require prior approval for any output they replace. The Qt GUI
-records the existing output paths accepted at enqueue time. New jobs from
-`jobs.add` have no overwrite approval. Job files are replaced atomically. A
-failed checkpoint leaves the last written job state on disk.
+records each approved output file's identity and checks it again at publication.
+Older queue records with path-only approval require fresh approval. New jobs
+from `jobs.add` have no overwrite approval. Job files are replaced atomically.
+A failed checkpoint leaves the last written job state on disk.
 
 ## Notifications
 

@@ -34,6 +34,7 @@
 #include <QCoreApplication>
 #include <QStandardPaths>
 #include <QItemSelectionModel>
+#include <QJsonDocument>
 #include <QMimeData>
 #include <QVector>
 
@@ -41,6 +42,7 @@
 
 #include "common/list_utils.h"
 #include "common/qt.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/attached_file_model.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
@@ -155,6 +157,12 @@ main(int argc,
   QCoreApplication::setApplicationName(   Q("mkvtoolnix-gui"));
 
   auto args = QCoreApplication::arguments();
+
+  if ((args.size() >= 3) && (args[1] == Q("approve-outputs"))) {
+    auto approvals = QJsonDocument::fromVariant(Merge::identifyMuxOutputs(args.mid(2)));
+    std::printf("%s\n", approvals.toJson(QJsonDocument::Compact).constData());
+    return 0;
+  }
 
   if (((args.size() < 4) && (args[1] != Q("loadjob"))) || !mtx::included_in(args[1], Q("build"), Q("remove"), Q("move"), Q("movetracks"), Q("append"), Q("candrop"), Q("loadjob"))) {
     std::fprintf(stderr,

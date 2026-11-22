@@ -5,6 +5,12 @@
 #include <QRegularExpression>
 #include <QUuid>
 
+#if defined(SYS_WINDOWS)
+# include <windows.h>
+#else
+# include <sys/stat.h>
+#endif
+
 #include "common/path.h"
 #include "common/qt.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
@@ -24,6 +30,62 @@ struct PromotedOutput {
   bool hadDestination{};
   bool installed{};
 };
+
+QString
+approvalPath(QString const &path) {
+  auto absolute = QDir::cleanPath(QFileInfo{path}.absoluteFilePath());
+#if defined(SYS_WINDOWS)
+  return absolute.toCaseFolded();
+#elif defined(SYS_APPLE)
+  return absolute.normalized(QString::NormalizationForm_D);
+#else
+  return absolute;
+#endif
+}
+
+QString
+fileIdentity(QString const &path) {
+#if defined(SYS_WINDOWS)
+  auto native = QDir::toNativeSeparators(path).toStdWString();
+  auto file   = CreateFileW(native.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (file == INVALID_HANDLE_VALUE)
+    return {};
+
+  BY_HANDLE_FILE_INFORMATION info{};
+  auto ok = GetFileInformationByHandle(file, &info);
+  CloseHandle(file);
+  if (!ok || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+    return {};
+
+  auto pack = [](DWORD high, DWORD low) { return (static_cast<qulonglong>(high) << 32) | low; };
+  return Q("%1:%2:%3:%4:%5").arg(info.dwVolumeSerialNumber)
+    .arg(pack(info.nFileIndexHigh, info.nFileIndexLow)).arg(pack(info.nFileSizeHigh, info.nFileSizeLow))
+    .arg(pack(info.ftCreationTime.dwHighDateTime, info.ftCreationTime.dwLowDateTime))
+    .arg(pack(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime));
+#else
+  struct stat info{};
+  if ((lstat(mtx::fs::to_path(path).c_str(), &info) != 0) || !S_ISREG(info.st_mode))
+    return {};
+
+# if defined(SYS_APPLE)
+  auto modified = info.st_mtimespec;
+  auto changed  = info.st_ctimespec;
+# else
+  auto modified = info.st_mtim;
+  auto changed  = info.st_ctim;
+# endif
+  return Q("%1:%2:%3:%4:%5|%6:%7").arg(static_cast<qulonglong>(info.st_dev)).arg(static_cast<qulonglong>(info.st_ino))
+    .arg(info.st_size).arg(modified.tv_sec).arg(modified.tv_nsec).arg(changed.tv_sec).arg(changed.tv_nsec);
+#endif
+}
+
+bool
+hasApproval(QVariantMap const &approvedFiles,
+            QString const &path) {
+  auto identity = approvedFiles.value(approvalPath(path)).toString();
+  return !identity.isEmpty() && (identity == fileIdentity(path));
+}
 
 void
 collectSourcePaths(QList<Merge::SourceFilePtr> const &files,
@@ -50,15 +112,61 @@ isSourcePath(QString const &destination,
   });
 }
 
+void
+collectOptionInputs(QStringList const &options,
+                    QStringList &paths) {
+  static auto const trackFileOptions = QStringList{Q("--tags"), Q("--timestamps"), Q("--timecodes")};
+  static auto const fileOptions = QStringList{Q("--chapters"), Q("--global-tags"), Q("--segmentinfo"), Q("--attach-file"), Q("--attach-file-once")};
+  static auto const segmentOptions = QStringList{Q("--segment-uid"), Q("--link-to-previous"), Q("--link-to-next")};
+  static auto const ifoTitle = QRegularExpression{Q("(?<=\\.ifo):[0-9]+$"), QRegularExpression::CaseInsensitiveOption};
+
+  for (qsizetype idx = 0; idx + 1 < options.size(); ++idx) {
+    auto const &option = options[idx];
+    auto const &value  = options[idx + 1];
+    if (fileOptions.contains(option)) {
+      auto path = value;
+      if (option == Q("--chapters"))
+        path.remove(ifoTitle);
+      paths << path;
+      ++idx;
+    } else if (trackFileOptions.contains(option)) {
+      auto colon = value.indexOf(QLatin1Char{':'});
+      if (colon >= 0)
+        paths << value.mid(colon + 1).trimmed();
+      ++idx;
+    } else if (segmentOptions.contains(option)) {
+      auto references = option == Q("--segment-uid") ? value.split(QLatin1Char{','}) : QStringList{value};
+      for (auto const &reference : references)
+        if (reference.startsWith(QLatin1Char{'='}))
+          paths << reference.mid(1);
+      ++idx;
+    }
+  }
+}
+
+}
+
+QVariantList
+identifyMuxOutputs(QStringList const &paths) {
+  QVariantList files;
+  for (auto const &path : paths)
+    if (auto identity = fileIdentity(path); !identity.isEmpty())
+      files << QVariantMap{{Q("path"), approvalPath(path)}, {Q("identity"), identity}};
+  return files;
 }
 
 bool
 MuxOutput::publish(bool overwrite,
-                   QStringList const &approvedPaths,
+                   QVariantList const &approvedFiles,
                    std::function<void(QString const &, bool)> const &report) const {
   QDir working{m_stage->path()};
   QList<PromotedOutput> outputs;
   auto transaction = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  QVariantMap approvals;
+  for (auto const &value : approvedFiles) {
+    auto approval = value.toMap();
+    approvals.insert(approval.value(Q("path")).toString(), approval.value(Q("identity")));
+  }
 
   for (auto const &name : working.entryList(QDir::Files | QDir::Hidden)) {
     auto destination = m_parent.filePath(name);
@@ -70,12 +178,7 @@ MuxOutput::publish(bool overwrite,
       return false;
     }
 
-#if defined(SYS_WINDOWS)
-    auto approved = approvedPaths.contains(destination, Qt::CaseInsensitive);
-#else
-    auto approved = approvedPaths.contains(destination);
-#endif
-    if (exists && ((!overwrite && !approved) || !info.isFile())) {
+    if (exists && ((!overwrite && !hasApproval(approvals, destination)) || !info.isFile())) {
       report(QY("The destination already exists: %1").arg(destination), false);
       return false;
     }
@@ -83,7 +186,7 @@ MuxOutput::publish(bool overwrite,
     outputs << PromotedOutput{
       working.filePath(name),
       destination,
-      m_parent.filePath(Q(".mkvtoolnix-core-backup-%1-%2").arg(transaction, name)),
+      m_parent.filePath(Q(".mkvtoolnix-core-backup-%1-%2").arg(transaction).arg(outputs.size())),
       exists,
       false,
     };
@@ -102,11 +205,28 @@ MuxOutput::publish(bool overwrite,
       break;
     }
 
+    auto approval = approvals.value(approvalPath(output.destination)).toString();
+    if (output.hadDestination && !overwrite && (approval != fileIdentity(output.destination))) {
+      report(QY("The destination changed after overwrite was approved: %1").arg(output.destination), false);
+      failed = true;
+      break;
+    }
+
     // Keep the previous output recoverable until the replacement is in place.
     // This is especially important for split jobs: if output three fails, the
     // first two must not leave the destination as a mixture of old and new.
     if (output.hadDestination && !QFile::rename(output.destination, output.backup)) {
       report(QY("The file could not be moved into place: %1").arg(output.destination), false);
+      failed = true;
+      break;
+    }
+
+    // Opening the destination for publication may race another rename. A POSIX
+    // rename itself updates ctime, so compare the remaining fields after moving it.
+    if (output.hadDestination && !overwrite && (approval.section(u'|', 0, 0) != fileIdentity(output.backup).section(u'|', 0, 0))) {
+      if (!QFile::rename(output.backup, output.destination))
+        report(QY("The previous output is still available at: %1").arg(output.backup), false);
+      report(QY("The destination changed after overwrite was approved: %1").arg(output.destination), false);
       failed = true;
       break;
     }
@@ -165,6 +285,7 @@ MuxOutput::prepare(MuxConfig const &config,
   for (auto const &attachment : config.m_attachments)
     m_inputs << attachment->m_fileName;
   collectSourcePaths(config.m_files, m_inputs);
+  collectOptionInputs(options, m_inputs);
   m_inputs.removeAll(QString{});
   m_inputs.removeDuplicates();
 
