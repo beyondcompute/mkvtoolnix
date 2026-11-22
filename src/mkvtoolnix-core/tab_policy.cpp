@@ -6,6 +6,7 @@
 #include "mkvtoolnix-gui/util/file.h"
 #include "common/strings/formatting.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/settings.h"
 
@@ -139,34 +140,8 @@ checkReadyToMux(Merge::MuxConfig const &config) {
 
 std::optional<QString>
 findExistingDestination(Merge::MuxConfig const &config) {
-  auto nativeDestination = QDir::toNativeSeparators(config.m_destination);
-  QFileInfo destinationInfo{nativeDestination};
-
-  if (destinationInfo.exists())
-    return nativeDestination;
-
-  if (!config.isSplittingEnabled())
-    return {};
-
-  // When splitting, mkvmerge writes <base>-001.<suffix> rather than <base>.<suffix>,
-  // so the files at risk are not the configured destination.
-#if defined(SYS_WINDOWS)
-  auto options = QRegularExpression::CaseInsensitiveOption;
-#else
-  auto options = QRegularExpression::NoPatternOption;
-#endif
-
-  auto baseName = QRegularExpression::escape(destinationInfo.completeBaseName());
-  auto suffix   = QRegularExpression::escape(destinationInfo.suffix());
-  auto pattern  = Q("^%1-\\d+%2%3$").arg(baseName).arg(suffix.isEmpty() ? Q("") : Q("\\.")).arg(suffix);
-  auto re       = QRegularExpression{pattern, options};
-  auto dir      = destinationInfo.dir();
-
-  for (auto const &existing : dir.entryList(QDir::NoFilter, QDir::Name | QDir::IgnoreCase))
-    if (re.match(existing).hasMatch())
-      return QDir::toNativeSeparators(dir.filePath(existing));
-
-  return {};
+  auto paths = Merge::existingMuxOutputs(config);
+  return paths.isEmpty() ? std::optional<QString>{} : QDir::toNativeSeparators(paths.first());
 }
 
 namespace {

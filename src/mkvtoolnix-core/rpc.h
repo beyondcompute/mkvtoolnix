@@ -47,6 +47,7 @@ enum class RpcError {
   UnknownObject  = -32001,   // a file or track id that names nothing
   IdentifyFailed = -32002,
   InvalidConfig  = -32003,   // the .mtxcfg was refused
+  QueueUnavailable = -32004,
 };
 
 // What a method produced. Errors are tagged rather than inferred: the first

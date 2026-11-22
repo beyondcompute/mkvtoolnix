@@ -11,6 +11,7 @@ public:
   Job::Status status;
   QString description;
   QStringList output, warnings, errors, fullOutput;
+  QStringList queueFiles;
   unsigned int progress{}, exitCode{std::numeric_limits<unsigned int>::max()};
   int warningsAcknowledged{}, errorsAcknowledged{};
   QDateTime dateAdded, dateStarted, dateFinished;

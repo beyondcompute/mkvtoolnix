@@ -153,7 +153,7 @@ pub fn apply(
         // Both answer at once -- the mux runs on its own thread -- so the state
         // is refetched to pick up `muxing`, and the progress arrives as
         // notifications from then on.
-        Request::Mux => client.ask(wire::Run {}).map(|_| None),
+        Request::Mux { overwrite } => client.ask(wire::Run { overwrite }).map(|_| None),
         Request::Abort => client.ask(wire::Abort {}).map(|_| None),
 
         // Not to the core: this is the one request in the program that goes to
@@ -258,10 +258,15 @@ pub fn apply(
         Request::SaveConfig { path } => {
             refetch = false;
             let shown = path.clone();
-            client.ask(wire::SaveConfig { path }).map(|_| {
-                note = Some(format!("saved {shown}"));
-                None
-            })
+            client
+                .ask(wire::SaveConfig {
+                    path,
+                    persist_metadata: true,
+                })
+                .map(|_| {
+                    note = Some(format!("saved {shown}"));
+                    None
+                })
         }
 
         Request::RemoveFiles { files } => client.ask(wire::RemoveFiles { files }).map(Some),
@@ -796,18 +801,7 @@ fn apply_notifications(
                         };
                         format!("muxing finished with {} {unit}", finished.warnings)
                     }
-                    // Named, because a stopped mux can leave a short file at
-                    // the destination with an ordinary name -- mkvmerge
-                    // sanitises what it wrote, so it plays, which makes it look
-                    // finished. Running again overwrites it.
-                    wire::Outcome::Aborted => {
-                        match application.state.global.destination.rsplit('/').next() {
-                            Some(name) if !name.is_empty() => {
-                                format!("muxing stopped — {name} is incomplete")
-                            }
-                            _ => "muxing stopped".to_owned(),
-                        }
-                    }
+                    wire::Outcome::Aborted => "muxing stopped".to_owned(),
                     wire::Outcome::Failed => format!(
                         "muxing failed: {}",
                         finished
@@ -1053,6 +1047,21 @@ mod tests {
         let last = application.messages().last().unwrap();
         assert_eq!(last.text, "warning 3069");
         assert_eq!(last.severity, app::Severity::Warning);
+    }
+
+    #[test]
+    fn an_aborted_mux_does_not_report_an_incomplete_destination() {
+        let mut state = State::default();
+        state.global.destination = "output.mkv".to_owned();
+        let mut application = App::new(state);
+        assert!(apply_notifications(
+            &[note(
+                wire::Finished::NAME,
+                serde_json::json!({"status":"aborted"})
+            )],
+            &mut application,
+        ));
+        assert_eq!(application.message.as_deref(), Some("muxing stopped"));
     }
 
     #[test]

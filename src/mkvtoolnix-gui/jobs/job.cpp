@@ -300,13 +300,31 @@ Job::queueLocation() {
 QString
 Job::queueFileName()
   const {
-  return u"%1/%2.mtxcfg"_s.arg(queueLocation()).arg(p_func()->uuid.toString());
+  auto p = p_func();
+  if (!p->queueFiles.isEmpty())
+    return p->queueFiles.first();
+
+  return u"%1/%2.mtxcfg"_s.arg(queueLocation()).arg(p->uuid.toString());
 }
 
 void
+Job::setQueueFiles(QStringList const &paths) {
+  p_func()->queueFiles = paths;
+}
+
+bool
 Job::removeQueueFile()
   const {
-  QFile{queueFileName()}.remove();
+  auto paths = p_func()->queueFiles;
+  if (paths.isEmpty())
+    paths << queueFileName();
+  // Keep the current copy if an older alias could not be removed.
+  for (auto it = paths.crbegin(); it != paths.crend(); ++it) {
+    QFileInfo info{*it};
+    if ((info.exists() || info.isSymLink()) && !QFile::remove(*it))
+      return false;
+  }
+  return true;
 }
 
 void
@@ -320,9 +338,14 @@ Job::saveQueueFile() {
   if (!isModified() && QFileInfo{ fileName }.exists())
     return;
 
-  auto settings = Util::ConfigFile::create(fileName);
+  auto settings = Util::ConfigFile::create(fileName, true);
   saveJob(*settings);
-  settings->save();
+  try {
+    settings->save();
+  } catch (...) {
+    p->modified = true;
+    throw;
+  }
 }
 
 void
@@ -372,8 +395,11 @@ Job::loadJobBasis(Util::ConfigFile &settings) {
   if (p->uuid.isNull())
     p->uuid = QUuid::createUuid();
 
-  if (Running == p->status)
+  if (Running == p->status) {
     p->status = Aborted;
+    p->dateFinished = QDateTime::currentDateTime();
+    p->modified = true;
+  }
 
   if (Util::Settings::get().m_resetJobWarningErrorCountersOnExit) {
     p->warningsAcknowledged = p->warnings.count();

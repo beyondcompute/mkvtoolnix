@@ -180,10 +180,9 @@ Tab::save() {
   job->setDateAdded(QDateTime::currentDateTime());
   job->setDescription(job->displayableDescription());
 
-  if (Util::Settings::get().m_switchToJobOutputAfterStarting)
+  if (MainWindow::jobTool()->addJob(std::static_pointer_cast<Jobs::Job>(job))
+      && Util::Settings::get().m_switchToJobOutputAfterStarting)
     MainWindow::get()->switchToTool(MainWindow::watchJobTool());
-
-  MainWindow::jobTool()->addJob(std::static_pointer_cast<Jobs::Job>(job));
 }
 
 void

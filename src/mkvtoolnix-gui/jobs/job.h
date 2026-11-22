@@ -95,7 +95,8 @@ public:
   void setPendingManual();
 
   QString queueFileName() const;
-  void removeQueueFile() const;
+  void setQueueFiles(QStringList const &paths);
+  bool removeQueueFile() const;
   void saveQueueFile();
   void saveJob(Util::ConfigFile &settings);
 

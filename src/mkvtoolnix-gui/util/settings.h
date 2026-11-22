@@ -14,6 +14,7 @@
 #include "mkvtoolnix-gui/merge/enums.h"
 #include "mkvtoolnix-gui/util/recently_used_strings.h"
 
+class QLockFile;
 class QSettings;
 class QSplitter;
 
@@ -340,6 +341,7 @@ public:
   static void convertOldSettings();
 
   static QString iniFileLocation();
+  static std::unique_ptr<QLockFile> lockJobQueue(QString const &directory);
   static QString iniFileName();
 
   static QString cacheDirLocation(QString const &subDir);

@@ -525,14 +525,9 @@ UNDECIDED
     hand-editing Matroska tags XML. Worth doing only with a shape for it that is
     better than that.
 
-    TWO WARTS in what is built, both about chapters:
-
-    The edited chapter file lives in the run's scratch directory, which goes when
-    the run does. Fine while a session is a session; wrong the moment somebody
-    saves a .mtxcfg, which would point at a path that no longer exists. Where it
-    *should* live is a real question -- beside the destination writes to the
-    user's disk without being asked -- and it wants answering before saving
-    .mtxcfg is built.
+    Saving a .mtxcfg now copies edited chapters and tags beside the saved
+    configuration, so it can reopen after the TUI removes the run's scratch
+    directory.
 
     Undo did not take it back cleanly, and now does: globals joined the snapshot,
     built from the same table merge.globalSchema publishes so a key added there

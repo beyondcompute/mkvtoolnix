@@ -8,11 +8,7 @@
 # offscreen platform plugin, so it is not part of "rake tests:corpus"; run it
 # with "rake tests:interop".
 #
-# The GUI has no "run the queue and quit" mode, so it is stopped by a timeout.
-# That is fine here -- the job status is written when it changes, not only on a
-# clean close. It does mean a leftover process must be cleaned up, and that
-# matters beyond tidiness: MKVToolNix does single-instance detection, so a stray
-# instance makes the next run exit immediately and do nothing.
+# The GUI runs until each job's terminal state is on disk.
 set -e
 cd "$(dirname "$0")/../.."
 
@@ -24,41 +20,124 @@ for binary in "$CORE" "$GUI"; do
 done
 
 WORK=$(mktemp -d /tmp/mtx-interop-XXXXXX)
-trap 'pkill -f "$PWD/$GUI" 2>/dev/null; rm -rf "$WORK"' EXIT
+trap 'rm -rf "$WORK"' EXIT
 
-mkdir -p "$WORK/state"
-printf '1\n00:00:01,000 --> 00:00:04,000\nText\n\n' > "$WORK/Clip.ger.srt"
-python3 - "$WORK/Clip.eng.wav" <<'PY'
-import sys, wave
-w = wave.open(sys.argv[1], "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
-w.writeframes(b"\x00\x00\x00\x00" * 4800); w.close()
-PY
+python3 - "$WORK" "$CORE" "$GUI" <<'TEST_PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import wave
 
-# HOME is deliberately not overridden: Qt builds its test-mode paths from it,
-# so relocating HOME puts the identification cache back in the real one.
-export MTXCORE_TEST_MODE=1
-export MKVTOOLNIX_GUI_STATE_DIR="$WORK/state" MKVTOOLNIX_GUI_CONFIG_FILE="$WORK/state/gui.ini"
+work, core, gui = map(Path, sys.argv[1:])
+state = work / "state"
+state.mkdir()
+env = dict(os.environ, MTXCORE_TEST_MODE="1", QT_QPA_PLATFORM="offscreen",
+           MKVTOOLNIX_GUI_STATE_DIR=str(state), MKVTOOLNIX_GUI_CONFIG_FILE=str(state / "gui.ini"))
+if sys.platform == "darwin":
+    qt_home = work / ".qttest"
+    qt_home.mkdir()
+    env["CFFIXED_USER_HOME"] = str(qt_home)
 
-"$CORE" build "$WORK/job.mtxcfg" "$WORK/Clip.eng.wav" "$WORK/Clip.ger.srt" > /dev/null 2>&1
-python3 - "$WORK/job.mtxcfg" "$WORK/OUT.mkv" <<'PY'
-import json, sys
-path = sys.argv[1]
-config = json.load(open(path))
-config["global"]["destination"] = sys.argv[2]
-json.dump(config, open(path, "w"))
-PY
-"$CORE" queue-add "$WORK/job.mtxcfg" start > /dev/null 2>&1
+wave_path = work / "Clip.eng.wav"
+with wave.open(str(wave_path), "wb") as audio:
+    audio.setparams((2, 2, 48_000, 0, "NONE", "uncompressed"))
+    audio.writeframes(b"\0" * (4 * 3 * 48_000))
+subtitle = work / "Clip.ger.srt"
+subtitle.write_text("1\n00:00:01,000 --> 00:00:04,000\nText\n\n")
+config = work / "project.mtxcfg"
+queue = state / "jobQueue"
 
-echo "  core queued a job; handing the queue to the GUI"
+def call(*args):
+    result = subprocess.run([core, *args], env=env, text=True, capture_output=True, timeout=15)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
+    return result.stdout
 
-QT_QPA_PLATFORM=offscreen timeout 60 "$GUI" > "$WORK/gui.log" 2>&1 || true
-pkill -f "$PWD/$GUI" 2>/dev/null || true
+call("build", config, wave_path, subtitle)
+project = json.loads(config.read_text())
 
-[ -f "$WORK/OUT.mkv" ] || { echo "  FAIL: the GUI did not produce the destination file"; exit 1; }
+def enqueue(name, **settings):
+    destination = work / (name + ".mkv")
+    global_settings = dict(project["global"], destination=str(destination), **settings)
+    config.write_text(json.dumps({**project, "global": global_settings}))
+    before = set(queue.glob("*.mtxcfg"))
+    call("queue-add", config, "start")
+    job, = set(queue.glob("*.mtxcfg")) - before
+    return job, destination
 
-status=$("$CORE" queue-list "$WORK/job.mtxcfg" 2>/dev/null | awk '{print $2}')
-[ "$status" = "ok" ] || { echo "  FAIL: the core reads the job back as '$status', expected 'ok'"; exit 1; }
+def update_job(path, **changes):
+    record = json.loads(path.read_text())
+    record.update(changes)
+    path.write_text(json.dumps(record))
 
-echo "  the GUI ran it and wrote $(wc -c < "$WORK/OUT.mkv" | tr -d ' ') bytes"
-echo "  the core reads the finished job back as: $status"
-echo "interop: the core and the GUI share a queue"
+ordinary, output = enqueue("output")
+blocked, collision = enqueue("post-enqueue-file")
+approved, approved_output = enqueue("approved-output")
+update_job(approved, approvedOutputs=[str(approved_output)])
+
+canonical, already_finished = enqueue("already-finished")
+stale = queue / "stale.mtxcfg"
+stale.write_bytes(canonical.read_bytes())
+update_job(canonical, status=3)
+renamed, renamed_output = enqueue("renamed")
+actual_path = renamed.with_name("renamed.mtxcfg")
+renamed.rename(actual_path)
+interrupted, interrupted_output = enqueue("interrupted")
+update_job(interrupted, status=2)
+
+chapters = work / "chapters.txt"
+chapters.write_text("CHAPTER01=00:00:00.000\nCHAPTER01NAME=One\n"
+                    "CHAPTER02=00:00:01.000\nCHAPTER02NAME=Two\n"
+                    "CHAPTER03=00:00:02.000\nCHAPTER03NAME=Three\n")
+split, _ = enqueue("split-%d", chapters=str(chapters), additionalOptions="--split chapters:all")
+split_first = work / "split-1.mkv"
+split_collision = work / "split-2.mkv"
+update_job(split, approvedOutputs=[str(split_first)])
+
+sentinel = b"existing bytes"
+for path in (collision, approved_output, already_finished, split_first, split_collision):
+    path.write_bytes(sentinel)
+
+print("  handing core jobs to the Qt GUI")
+gui_log = work / "gui.log"
+with gui_log.open("w") as log:
+    process = subprocess.Popen([gui], env=env, stdout=log, stderr=log)
+try:
+    expected = {ordinary: 3, blocked: 5, approved: 3, canonical: 3, actual_path: 3,
+                interrupted: 6, split: 5}
+    for _ in range(150):
+        if all(json.loads(job.read_text())["status"] == status for job, status in expected.items()):
+            break
+        if process.poll() is not None:
+            raise RuntimeError(gui_log.read_text())
+        time.sleep(0.1)
+    else:
+        actual = {job.name: json.loads(job.read_text())["status"] for job in expected}
+        raise RuntimeError(f"unexpected Qt queue statuses: {actual}\n{gui_log.read_text()}")
+
+    for path in (output, approved_output, renamed_output):
+        assert path.read_bytes().startswith(bytes.fromhex("1a45dfa3")), f"{path.name} is not Matroska"
+    assert collision.read_bytes() == sentinel, "Qt replaced a destination created after enqueue"
+    assert already_finished.read_bytes() == sentinel, "Qt ran a stale copy of a completed job"
+    assert not renamed.exists(), "Qt created a second copy of the renamed job"
+    assert not interrupted_output.exists(), "Qt restarted an interrupted job"
+    assert split_first.read_bytes() == sentinel, "Qt published part of a blocked split mux"
+    assert split_collision.read_bytes() == sentinel, "Qt replaced an unapproved split destination"
+    assert not (work / "split-3.mkv").exists(), "Qt published part of a blocked split mux"
+    split_errors = json.loads(split.read_text())["errors"]
+    assert any(split_collision.name in message for message in split_errors), split_errors
+    statuses = sorted(line.split()[1] for line in call("queue-list", config).splitlines())
+    assert statuses == ["aborted", "failed", "failed", "ok", "ok", "ok", "ok"], statuses
+    print("interop: both front ends agree on results and keep unapproved files intact")
+finally:
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+TEST_PY

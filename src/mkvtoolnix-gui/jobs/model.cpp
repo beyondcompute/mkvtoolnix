@@ -2,6 +2,7 @@
 
 #include <QAbstractItemView>
 #include <QDebug>
+#include <QFileInfo>
 #include <QMutexLocker>
 #include <QSettings>
 #include <QTimer>
@@ -18,6 +19,7 @@
 #include "mkvtoolnix-gui/util/date_time.h"
 #include "mkvtoolnix-gui/util/ini_config_file.h"
 #include "mkvtoolnix-gui/util/model.h"
+#include "mkvtoolnix-gui/util/process_x.h"
 #include "mkvtoolnix-gui/util/settings.h"
 #include "mkvtoolnix-gui/watch_jobs/tab.h"
 #include "mkvtoolnix-gui/watch_jobs/tool.h"
@@ -25,6 +27,15 @@
 namespace mtx::gui::Jobs {
 
 namespace {
+
+void
+saveQueueFileWithLogging(Job &job) {
+  try {
+    job.saveQueueFile();
+  } catch (Util::ProcessX const &ex) {
+    job.addLineToInternalLogs(Q(ex.what()), Job::ErrorLine);
+  }
+}
 
 QString
 formatStatusForSorting(JobPtr const &job) {
@@ -290,8 +301,7 @@ Model::removeJobsIf(std::function<bool(Job const &)> predicate) {
   for (auto row = rowCount(); 0 < row; --row) {
     auto job = m_jobsById[idFromRow(row - 1)].get();
 
-    if (predicate(*job)) {
-      job->removeQueueFile();
+    if (predicate(*job) && job->removeQueueFile()) {
       m_jobsById.remove(job->id());
       toBeRemoved[job] = true;
       removeRow(row - 1);
@@ -373,7 +383,7 @@ Model::onStatusChanged(uint64_t id,
   updateProgress();
 
   if (newStatus != Job::Running)
-    job.saveQueueFile();
+    saveQueueFileWithLogging(job);
 
   startNextAutoJob();
 
@@ -681,6 +691,7 @@ Model::convertJobQueueToSeparateIniFiles() {
     reg->remove(u"job %1"_s.arg(idx));
   reg->setValue("order", order);
   reg->endGroup();
+  reg->sync();
 }
 
 void
@@ -714,7 +725,7 @@ Model::saveJobs() {
   for (auto row = 0, numRows = rowCount(); row < numRows; ++row) {
     auto &job = m_jobsById[idFromRow(row)];
 
-    job->saveQueueFile();
+    saveQueueFileWithLogging(*job);
     order << job->uuid().toString();
   }
 
@@ -734,37 +745,54 @@ Model::loadJobs() {
   m_toBeProcessed.clear();
   removeRows(0, rowCount());
 
-  auto order       = Util::Settings::registry()->value("jobQueue/order").toStringList();
+  auto registry = Util::Settings::registry();
+  registry->sync();
+  auto order       = registry->value("jobQueue/order").toStringList();
   auto orderByUuid = QHash<QString, int>{};
   auto orderIdx    = 0;
 
   for (auto const &uuid : order)
     orderByUuid[uuid] = orderIdx++;
 
-  auto queueLocation = Job::queueLocation();
-  auto jobQueueFiles = QDir{queueLocation}.entryList(QStringList{} << u"*.mtxcfg"_s, QDir::Files);
+  auto queueDirectory = QDir{Job::queueLocation()};
+  auto jobQueueFiles  = queueDirectory.entryList(QStringList{} << u"*.mtxcfg"_s, QDir::Files, QDir::Name);
   auto knownJobs     = QList<JobPtr>{};
   auto unknownJobs   = QList<JobPtr>{};
+  struct JobFiles {
+    JobPtr job;
+    QStringList paths;
+  };
+  QHash<QUuid, JobFiles> loaded;
 
   for (auto const &fileName : jobQueueFiles) {
     try {
-      auto job = Job::loadJob(u"%1/%2"_s.arg(queueLocation).arg(fileName));
+      auto path = queueDirectory.absoluteFilePath(fileName);
+      auto job  = Job::loadJob(path);
       if (!job)
         continue;
 
-      auto uuid = job->uuid().toString();
-
-      if (orderByUuid.contains(uuid))
-        knownJobs << job;
-      else
-        unknownJobs << job;
+      auto &entry = loaded[job->uuid()];
+      if (!entry.job || (fileName == QFileInfo{job->queueFileName()}.fileName())) {
+        entry.job = job;
+        entry.paths.prepend(path);
+      } else
+        entry.paths << path;
 
     } catch (Merge::InvalidSettingsX &) {
     }
   }
 
+  for (auto const &entry : loaded) {
+    entry.job->setQueueFiles(entry.paths);
+    if (entry.job->isModified())
+      saveQueueFileWithLogging(*entry.job);
+    (orderByUuid.contains(entry.job->uuid().toString()) ? knownJobs : unknownJobs) << entry.job;
+  }
+
   mtx::sort::by(knownJobs.begin(),   knownJobs.end(),   [&orderByUuid](JobPtr const &job) { return orderByUuid[ job->uuid().toString() ];   });
-  mtx::sort::by(unknownJobs.begin(), unknownJobs.end(),             [](JobPtr const &job) { return Util::displayableDate(job->dateAdded()); });
+  std::sort(unknownJobs.begin(), unknownJobs.end(), [](JobPtr const &a, JobPtr const &b) {
+    return (a->dateAdded() == b->dateAdded()) ? (a->queueFileName() < b->queueFileName()) : (a->dateAdded() < b->dateAdded());
+  });
 
   for (auto const &job : knownJobs)
     add(job);

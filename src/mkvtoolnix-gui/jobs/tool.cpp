@@ -22,6 +22,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QList>
+#include <QLockFile>
 #include <QMenu>
 #include <QMessageBox>
 #include <QString>
@@ -70,12 +71,20 @@ Tool::Tool(QWidget *parent,
 Tool::~Tool() {
 }
 
-void
+bool
 Tool::loadAndStart() {
+  if (m_queueLock)
+    return true;
+
+  m_queueLock = Util::Settings::lockJobQueue(Job::queueLocation());
+  if (!m_queueLock)
+    return false;
+
   Model::convertJobQueueToSeparateIniFiles();
   m_model->loadJobs();
 
   m_model->start();
+  return true;
 }
 
 Model *
@@ -177,8 +186,12 @@ Tool::setupActions() {
 
   connect(mw,                                               &MainWindow::preferencesChanged,                  this,    &Tool::retranslateUi);
   connect(mw,                                               &MainWindow::preferencesChanged,                  this,    &Tool::setupMoveJobsButtons);
-  connect(mw,                                               &MainWindow::aboutToClose,                        m_model, &Model::removeCompletedJobsBeforeExiting);
-  connect(mw,                                               &MainWindow::aboutToClose,                        m_model, &Model::saveJobs);
+  connect(mw, &MainWindow::aboutToClose, this, [this]() {
+    if (m_queueLock) {
+      m_model->removeCompletedJobsBeforeExiting();
+      m_model->saveJobs();
+    }
+  });
 
   connect(MainWindow::watchCurrentJobTab(),                 &WatchJobs::Tab::watchCurrentJobTabCleared,       m_model, &Model::resetTotalProgress);
 }
@@ -369,10 +382,19 @@ Tool::onStopQueueImmediately() {
   stopQueue(true);
 }
 
-void
+bool
 Tool::addJob(JobPtr const &job) {
+  if (!loadAndStart()) {
+    Util::MessageBox::critical(this)
+      ->title(QY("Adding the job to the queue failed"))
+      .text(QY("The job queue could not be locked for writing."))
+      .exec();
+    return false;
+  }
+
   job->saveQueueFile();
   m_model->add(job);
+  return true;
 }
 
 bool
@@ -394,9 +416,7 @@ Tool::addJobFile(QString const &fileName) {
     if (job->description().isEmpty())
       job->setDescription(job->displayableDescription());
 
-    addJob(job);
-
-    return true;
+    return addJob(job);
 
   } catch (Merge::InvalidSettingsX &) {
   }
@@ -419,9 +439,7 @@ Tool::addDroppedFileAsJob(QString const &fileName) {
     job->setDateAdded(QDateTime::currentDateTime());
     job->setDescription(job->displayableDescription());
 
-    addJob(job);
-
-    return true;
+    return addJob(job);
 
   } catch (Merge::InvalidSettingsX &) {
   }
@@ -454,6 +472,8 @@ Tool::setupToolTips() {
 void
 Tool::toolShown() {
   MainWindow::get()->showTheseMenusOnly({ m_jobQueueMenu });
+  if (!loadAndStart())
+    MainWindow::get()->setStatusBarMessage(QY("The job queue could not be locked for writing."));
 }
 
 void
@@ -627,15 +647,34 @@ Tool::checkIfOverwritingExistingFileIsOK(QString const &existingDestination) {
 }
 
 bool
+Tool::checkIfOverwritingExistingFilesIsOK(QStringList const &paths) {
+  if (paths.isEmpty() || !Util::Settings::get().m_warnBeforeOverwriting)
+    return true;
+  if (paths.size() == 1)
+    return checkIfOverwritingExistingFileIsOK(QDir::toNativeSeparators(paths.first()));
+
+  QStringList displayed;
+  for (auto const &path : paths)
+    displayed << QDir::toNativeSeparators(path);
+
+  QMessageBox question{QMessageBox::Question, QY("Overwrite existing files"),
+                       QY("The output files listed in the details already exist and may be overwritten. Do you want to continue?"),
+                       QMessageBox::Yes | QMessageBox::No, this};
+  question.setDetailedText(displayed.join(u'\n'));
+  question.setDefaultButton(QMessageBox::No);
+  return question.exec() == QMessageBox::Yes;
+}
+
+bool
 Tool::checkIfOverwritingExistingJobIsOK(QString const &newDestination,
-                                        bool isMuxJobAndSplittingEnabled) {
+                                        std::optional<bool> muxSplitting) {
   if (!Util::Settings::get().m_warnBeforeOverwriting)
     return true;
 
   auto jobWithSameDestinationExists = false;
   auto nativeNewDestination         = QDir::toNativeSeparators(newDestination);
 
-  m_model->withAllJobs([&jobWithSameDestinationExists, &nativeNewDestination, isMuxJobAndSplittingEnabled](Jobs::Job &job) {
+  m_model->withAllJobs([&jobWithSameDestinationExists, &nativeNewDestination, muxSplitting](Jobs::Job &job) {
     auto jobDestination        = job.destinationFileName();
     auto jobIsSplittingEnabled = dynamic_cast<Jobs::MuxJob *>(&job) && static_cast<Jobs::MuxJob &>(job).config().isSplittingEnabled();
 
@@ -644,7 +683,7 @@ Tool::checkIfOverwritingExistingJobIsOK(QString const &newDestination,
       return;
 
     if (   (QDir::toNativeSeparators(jobDestination) == nativeNewDestination)
-        && (jobIsSplittingEnabled                    == isMuxJobAndSplittingEnabled))
+        && (jobIsSplittingEnabled                    == muxSplitting.value_or(false)))
       jobWithSameDestinationExists = true;
   });
 
@@ -652,12 +691,13 @@ Tool::checkIfOverwritingExistingJobIsOK(QString const &newDestination,
     return true;
 
   auto answer = Util::MessageBox::question(this)
-    ->title(QY("Overwrite existing file"))
+    ->title(muxSplitting ? QY("Another job has the same destination") : QY("Overwrite existing file"))
     .text(u"%1 %2 %3"_s
           .arg(QY("A job creating the file '%1' is already in the job queue.").arg(newDestination))
-          .arg(QY("If you add another job with the same destination file then file created before will be overwritten."))
-          .arg(QY("Do you want to overwrite the file?")))
-    .buttonLabel(QMessageBox::Yes, QY("&Overwrite file"))
+          .arg(muxSplitting ? QY("The new job will fail if its output would overwrite a file you have not approved.")
+                            : QY("If you add another job with the same destination file then file created before will be overwritten."))
+          .arg(muxSplitting ? QY("Do you want to add it anyway?") : QY("Do you want to overwrite the file?")))
+    .buttonLabel(QMessageBox::Yes, muxSplitting ? QY("&Add job") : QY("&Overwrite file"))
     .buttonLabel(QMessageBox::No,  QY("Cancel"))
     .exec();
 

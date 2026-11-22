@@ -127,6 +127,7 @@ fn sent() -> Vec<(&'static str, Value)> {
             wire::SaveConfig::NAME,
             as_json(&wire::SaveConfig {
                 path: "job.mtxcfg".to_owned(),
+                persist_metadata: true,
             }),
         ),
         (
@@ -183,7 +184,7 @@ fn sent() -> Vec<(&'static str, Value)> {
                 value: "o.mkv".to_owned(),
             }),
         ),
-        (wire::Run::NAME, as_json(&wire::Run {})),
+        (wire::Run::NAME, as_json(&wire::Run { overwrite: false })),
         (wire::Abort::NAME, as_json(&wire::Abort {})),
         (wire::Measure::NAME, as_json(&wire::Measure {})),
         (

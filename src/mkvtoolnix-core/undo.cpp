@@ -131,6 +131,7 @@ Layout
 Layout::of(Merge::MuxConfig const &config) {
   Layout layout;
   layout.files = config.m_files;
+  layout.firstInputFileName = config.m_firstInputFileName;
 
   auto note = [&layout](Merge::SourceFilePtr const &file) {
     layout.appended[file.get()]   = file->m_appendedFiles;
@@ -156,6 +157,7 @@ void
 Layout::restore(Merge::MuxConfig &config)
   const {
   config.m_files = files;
+  config.m_firstInputFileName = firstInputFileName;
 
   for (auto it = appended.begin(); it != appended.end(); ++it)
     it.key()->m_appendedFiles = it.value();
@@ -224,6 +226,7 @@ bool
 Layout::operator==(Layout const &other)
   const {
   return (files == other.files)
+      && (firstInputFileName == other.firstInputFileName)
       && (appended == other.appended)
       && (parts == other.parts)
       && (appendedTo == other.appendedTo)

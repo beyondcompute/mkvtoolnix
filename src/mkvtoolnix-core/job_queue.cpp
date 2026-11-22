@@ -8,7 +8,9 @@
 
 #include "common/qt.h"
 #include "mkvtoolnix-core/job_queue.h"
+#include "mkvtoolnix-core/metadata_files.h"
 #include "mkvtoolnix-gui/util/config_file.h"
+#include "mkvtoolnix-gui/util/process_x.h"
 #include "mkvtoolnix-gui/util/settings.h"
 
 namespace mtx::gui::Core {
@@ -29,13 +31,13 @@ describeStatus(QueuedJob::Status status) {
   return Q("unknown");
 }
 
-QString
-QueuedJob::fileName(QString const &queueDir)
-  const {
-  return Q("%1/%2.mtxcfg").arg(queueDir).arg(uuid.toString());
-}
-
 namespace {
+
+QString
+queueFileName(QString const &directory,
+              QUuid const &uuid) {
+  return Q("%1/%2.mtxcfg").arg(directory, uuid.toString());
+}
 
 // Mirrors Job::queueLocation().
 QString
@@ -43,13 +45,26 @@ defaultQueueDirectory() {
   return Q("%1/%2").arg(Util::Settings::iniFileLocation()).arg(Q("jobQueue"));
 }
 
+QStringList
+readQueueOrder() {
+  auto registry = Util::Settings::registry();
+  registry->sync();
+  return registry->value(Q("jobQueue/order")).toStringList();
+}
+
+void
+saveQueueOrder(QStringList const &order) {
+  auto registry = Util::Settings::registry();
+  registry->setValue(Q("jobQueue/order"), order);
+  registry->sync();
+}
+
 // Field names and grouping come from Job::saveJob() and
 // MuxJob::saveJobInternal(); anything written differently would produce a file
 // the GUI cannot read.
 void
-saveJob(QueuedJob const &job,
-        QString const &fileName) {
-  auto settings = Util::ConfigFile::create(fileName);
+saveJob(QueuedJob const &job) {
+  auto settings = Util::ConfigFile::create(job.queueFiles.first(), true);
 
   settings->setValue(Q("uuid"),                 job.uuid);
   settings->setValue(Q("status"),               static_cast<unsigned int>(job.status));
@@ -68,6 +83,7 @@ saveJob(QueuedJob const &job,
 
   settings->setValue(Q("jobType"),              Q("MuxJob"));
   settings->setValue(Q("aborted"),              job.status == QueuedJob::Status::Aborted);
+  settings->setValue(Q("approvedOutputs"),      job.approvedOutputs);
 
   settings->beginGroup(Q("muxConfig"));
   if (job.config)
@@ -96,6 +112,10 @@ loadJob(QString const &fileName) {
 
   auto job          = std::make_shared<QueuedJob>();
   job->uuid         = settings->value(Q("uuid")).toUuid();
+  if (job->uuid.isNull())
+    return {};
+
+  job->queueFiles   = { fileName };
   job->status       = static_cast<QueuedJob::Status>(settings->value(Q("status")).toUInt());
   job->description  = settings->value(Q("description")).toString();
   job->output       = settings->value(Q("output")).toStringList();
@@ -106,6 +126,7 @@ loadJob(QString const &fileName) {
   job->dateAdded    = settings->value(Q("dateAdded")).toDateTime();
   job->dateStarted  = settings->value(Q("dateStarted")).toDateTime();
   job->dateFinished = settings->value(Q("dateFinished")).toDateTime();
+  job->approvedOutputs = settings->value(Q("approvedOutputs")).toStringList();
 
   settings->beginGroup(Q("muxConfig"));
   job->config = std::make_shared<Merge::MuxConfig>();
@@ -128,23 +149,56 @@ JobQueue::JobQueue(QString const &queueDir)
 {
 }
 
+bool
+JobQueue::lockForWriting() {
+  if (!m_writerLock)
+    m_writerLock = Util::Settings::lockJobQueue(m_directory);
+
+  return static_cast<bool>(m_writerLock);
+}
+
 void
 JobQueue::load() {
   m_jobs.clear();
 
-  auto order = Util::Settings::registry()->value(Q("jobQueue/order")).toStringList();
+  // A listing can read through a live writer's lock. When nobody holds it,
+  // any persisted Running state is an interrupted job.
+  auto listingLock = (!m_writerLock && QDir{m_directory}.exists()) ? Util::Settings::lockJobQueue(m_directory) : nullptr;
+
+  auto order = readQueueOrder();
   QHash<QString, int> positionOf;
 
   for (int idx = 0, count = order.size(); idx < count; ++idx)
     positionOf[order.at(idx)] = idx;
 
-  QList<QueuedJobPtr> known, unknown;
-
-  for (auto const &name : QDir{m_directory}.entryList(QStringList{} << Q("*.mtxcfg"), QDir::Files)) {
-    auto job = loadJob(Q("%1/%2").arg(m_directory).arg(name));
+  QHash<QUuid, QueuedJobPtr> loaded;
+  auto directory = QDir{m_directory};
+  for (auto const &name : directory.entryList(QStringList{} << Q("*.mtxcfg"), QDir::Files, QDir::Name)) {
+    auto job = loadJob(directory.filePath(name));
 
     if (!job)
       continue;
+
+    auto &previous = loaded[job->uuid];
+    if (!previous)
+      previous = job;
+    else if (name == QFileInfo{queueFileName(m_directory, job->uuid)}.fileName()) {
+      // Older core versions could leave a stale pending copy beside the
+      // canonical file. Use the canonical state and keep the alias for removal.
+      job->queueFiles += previous->queueFiles;
+      previous = job;
+    } else
+      previous->queueFiles += job->queueFiles;
+  }
+
+  QList<QueuedJobPtr> known, unknown;
+  for (auto const &job : loaded) {
+    if ((m_writerLock || listingLock) && (job->status == QueuedJob::Status::Running)) {
+      job->status = QueuedJob::Status::Aborted;
+      job->dateFinished = QDateTime::currentDateTime();
+      if (m_writerLock)
+        saveJob(*job);
+    }
 
     // A job on disk but absent from the order list is one the GUI never got to
     // record -- keep it rather than dropping it.
@@ -156,29 +210,10 @@ JobQueue::load() {
   });
 
   std::sort(unknown.begin(), unknown.end(), [](auto const &a, auto const &b) {
-    return a->dateAdded < b->dateAdded;
+    return (a->dateAdded == b->dateAdded) ? (a->queueFiles.first() < b->queueFiles.first()) : (a->dateAdded < b->dateAdded);
   });
 
   m_jobs = known + unknown;
-}
-
-void
-JobQueue::save()
-  const {
-  QDir{}.mkpath(m_directory);
-
-  QStringList order;
-
-  for (auto const &job : m_jobs) {
-    saveJob(*job, job->fileName(m_directory));
-    order << job->uuid.toString();
-  }
-
-  auto registry = Util::Settings::registry();
-  registry->beginGroup(Q("jobQueue"));
-  registry->setValue(Q("order"), order);
-  registry->endGroup();
-  registry->sync();
 }
 
 QueuedJobPtr
@@ -190,9 +225,22 @@ JobQueue::add(Merge::MuxConfigPtr const &config,
   job->status      = startNow ? QueuedJob::Status::PendingAuto : QueuedJob::Status::PendingManual;
   job->description = description;
   job->dateAdded   = QDateTime::currentDateTime();
-  job->config      = config;
+  job->queueFiles  = { queueFileName(m_directory, job->uuid) };
 
+  saveWithMetadata(config, job->queueFiles.first(), [&job](auto const &snapshot) {
+    job->config = snapshot;
+    saveJob(*job);
+  });
   m_jobs << job;
+
+  // Retain the GUI's entries for job types this process cannot load or run.
+  auto order = readQueueOrder();
+  for (auto const &queued : m_jobs) {
+    auto uuid = queued->uuid.toString();
+    if (!order.contains(uuid))
+      order << uuid;
+  }
+  saveQueueOrder(order);
 
   return job;
 }
@@ -201,8 +249,17 @@ bool
 JobQueue::remove(QUuid const &uuid) {
   for (int idx = 0, count = m_jobs.size(); idx < count; ++idx)
     if (m_jobs.at(idx)->uuid == uuid) {
-      QFile{m_jobs.at(idx)->fileName(m_directory)}.remove();
+      auto const &files = m_jobs.at(idx)->queueFiles;
+      // Remove aliases first so a failure cannot expose an older state.
+      for (auto it = files.crbegin(); it != files.crend(); ++it) {
+        QFile file{*it};
+        if (!file.remove())
+          throw Util::ProcessX{to_utf8(QY("Removing the file '%1' failed. Error message from the system: %2").arg(*it, file.errorString()))};
+      }
       m_jobs.removeAt(idx);
+      auto order = readQueueOrder();
+      order.removeAll(uuid.toString());
+      saveQueueOrder(order);
       return true;
     }
 
@@ -223,9 +280,9 @@ JobQueue::runPending(MuxCallbacks const &callbacks) {
 
     // A crash during runMux must not leave this as PendingAuto on disk, where
     // the next process would silently run it a second time.
-    save();
+    saveJob(*job);
 
-    auto outcome = runMux(*job->config, callbacks);
+    auto outcome = runMux(*job->config, callbacks, false, job->approvedOutputs);
 
     job->exitCode     = outcome.exitCode;
     job->output       = outcome.output;
@@ -242,7 +299,7 @@ JobQueue::runPending(MuxCallbacks const &callbacks) {
 
     // Written after every job, so an interrupted run leaves the queue
     // describing what actually happened rather than what was planned.
-    save();
+    saveJob(*job);
   }
 
   return ran;

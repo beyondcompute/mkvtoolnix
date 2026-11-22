@@ -191,7 +191,7 @@ pub enum Request {
         key: String,
         value: String,
     },
-    Mux,
+    Mux { overwrite: bool },
     Abort,
     /// One property, many tracks. The core takes a map and applies it across a
     /// list; one key is all any surface here sets at a time, and naming it
@@ -264,7 +264,7 @@ impl Request {
             | Self::MoveFiles { .. }
             | Self::MoveTracks { .. }
             | Self::SetGlobal { .. }
-            | Self::Mux
+            | Self::Mux { .. }
             | Self::Abort
             | Self::SetTrack { .. } => false,
         }
@@ -333,6 +333,6 @@ mod tests {
             up: true
         }
         .brings_files());
-        assert!(!Request::Mux.brings_files());
+        assert!(!Request::Mux { overwrite: false }.brings_files());
     }
 }

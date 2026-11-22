@@ -349,6 +349,9 @@ main(int argc,
       }
 
       filesModel.removeFiles(toRemove);
+      // Tab::onRemoveFiles() resets the naming source when the model is empty.
+      if (config->m_files.isEmpty())
+        config->m_firstInputFileName.clear();
       config->save(args[3]);
 
       std::printf("wrote %s (%d files, %d tracks)\n", to_utf8(args[3]).c_str(),

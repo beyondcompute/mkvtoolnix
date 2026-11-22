@@ -420,3 +420,16 @@ beforehand is what made that verifiable rather than hoped for.
 **Enabling the unit tests proved nothing about this work.** 290 tests pass and
 cover `src/common`, `src/merge` and `src/propedit` — none of the code written
 here. Establishing a baseline is worthwhile; mistaking it for coverage is not.
+
+## 12. Test which files an operation changes
+
+The mux runner staged its media output. `--redirect-output` could truncate an
+existing destination before the publish check. Adding a job under the queue's
+writer lock rewrote completed jobs and reset their GUI warning acknowledgements.
+Both failures were visible in the files left after the call.
+
+When moving an operation behind a new core, check which files it creates or
+changes. Seed existing files with known contents, check that unrelated files
+stay byte-identical, and assert what remains on failure. Use the real child
+process for option parsing and filename collisions, and a fake when you need
+precise timing. [RPC regression tests](../../tests/corpus/rpc.rb)

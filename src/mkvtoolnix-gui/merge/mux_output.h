@@ -1,0 +1,29 @@
+#pragma once
+
+#include <functional>
+#include <memory>
+
+#include <QDir>
+#include <QTemporaryDir>
+
+namespace mtx::gui::Merge {
+
+class MuxConfig;
+
+// An individual mux writes beside its final destination. Both front ends use
+// the same checks when publishing the actual output names chosen by mkvmerge.
+class MuxOutput {
+public:
+  QString prepare(MuxConfig const &config, QStringList &options);
+  bool publish(bool overwrite, QStringList const &approvedPaths,
+               std::function<void(QString const &, bool warning)> const &report) const;
+
+private:
+  QDir m_parent;
+  std::unique_ptr<QTemporaryDir> m_stage;
+  QStringList m_inputs;
+};
+
+QStringList existingMuxOutputs(MuxConfig const &config);
+
+}

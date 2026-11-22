@@ -68,6 +68,6 @@ struct MuxCallbacks {
 // Writes the configuration to a temporary options file and runs
 // "mkvmerge --gui-mode @file", exactly as MuxJob::start() does, reporting
 // progress and output through the callbacks as it goes.
-MuxOutcome runMux(Merge::MuxConfig const &config, MuxCallbacks const &callbacks = {});
+MuxOutcome runMux(Merge::MuxConfig const &config, MuxCallbacks const &callbacks = {}, bool overwrite = false, QStringList const &approvedPaths = {});
 
 }

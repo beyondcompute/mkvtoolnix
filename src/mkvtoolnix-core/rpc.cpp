@@ -36,6 +36,7 @@
 #include "mkvtoolnix-core/global_props.h"
 #include "mkvtoolnix-core/job_queue.h"
 #include "mkvtoolnix-core/languages.h"
+#include "mkvtoolnix-core/metadata_files.h"
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-core/rpc.h"
 #include "mkvtoolnix-core/tab_policy.h"
@@ -109,33 +110,6 @@ metadataReplacementTarget(Merge::MuxConfig const &config,
       return track->m_tags;
 
   return {};
-}
-
-QString
-metadataReplacementPath(Merge::Track const &row) {
-  if (!row.isChapters() && !row.isGlobalTags() && !row.isTags())
-    return {};
-
-  // Make sure a track-tags row still names an owner. Chapters/global tags need
-  // no lookup, but this also keeps a detached or malformed tags row from being
-  // presented as a working edit merely because its marker survived.
-  if (row.isTags()) {
-    if (!row.m_file)
-      return {};
-
-    auto hasOwner = std::any_of(row.m_file->m_tracks.begin(), row.m_file->m_tracks.end(), [&row](auto const &track) {
-      return track->isRegular() && (track->m_id == row.m_id);
-    });
-    if (!hasOwner)
-      return {};
-  }
-
-  // Chapters and global tags have one configuration-wide path even when
-  // several source rows exist. The row's otherwise-unused `m_tags` remembers
-  // which one owns an edit, whether that edit is currently included or not. It
-  // is part of the ordinary track snapshot and serialization, so deselecting,
-  // undoing and saving do not erase the edited file.
-  return row.m_tags;
 }
 
 bool
@@ -286,33 +260,38 @@ describeTrack(Session const &session,
   if (track.isChapters() || track.isGlobalTags() || track.isTags())
     object[Q("entries")] = static_cast<qint64>(track.m_size);
 
-  // Identification flattens track-tag values onto their owning stream, but a
-  // global-tags row has no owner and otherwise exposes only its count. The
-  // session reads these once per source file; state carries them so a pure
-  // renderer can show the same values the editor opens.
-  if (track.isGlobalTags() && track.m_file) {
+  // An edited metadata file supersedes the source's count and values, even
+  // when it becomes unreadable after the edit was applied.
+  auto replacement = metadataReplacementPath(track);
+  if (!replacement.isEmpty()) {
+    object[Q("overridden")]  = true;
+    object[Q("replacement")] = replacement;
+    object[Q("copy")]        = metadataReplacementActive(*session.config, track);
+    object.remove(Q("entries"));
+
+    QString error;
+    QJsonArray values;
+    if (auto entries = metadataEntries(track, replacement, error, &values); entries) {
+      object[Q("entries")] = static_cast<qint64>(*entries);
+      if (track.isGlobalTags() || track.isTags())
+        object[Q("metadataValues")] = values;
+
+    } else
+      object[Q("metadataUnread")] = error;
+
+  } else if (!track.m_simpleTags.isEmpty()) {
+    QJsonArray values;
+    for (auto const &[name, value] : track.m_simpleTags)
+      values.append(QJsonObject{ { Q("name"), name }, { Q("value"), value } });
+
+    object[Q("metadataValues")] = values;
+
+  } else if (track.isGlobalTags() && track.m_file) {
     auto fileId = session.idFor(track.m_file);
     object[Q("metadataValues")] = session.globalTagValues(fileId);
 
-    // And why there are none, when there are none to be had. The count comes
-    // from mkvmerge, which reads every container it knows; the values come back
-    // through a Matroska parser, so a source that is not Matroska reports a
-    // number and yields nothing. Saying so is the difference between a row that
-    // looks broken and one that has told you what it can.
-    // Identification's own entries, for the containers whose tags cannot be
-    // read back out of the file. The count and the values then come from one
-    // place -- the reader that will also do the muxing -- rather than from a
-    // second parser of ours that could disagree with it.
-    if (!track.m_simpleTags.isEmpty()) {
-      QJsonArray values;
-      for (auto const &[name, value] : track.m_simpleTags)
-        values.append(QJsonObject{ { Q("name"), name }, { Q("value"), value } });
-
-      object[Q("metadataValues")] = values;
-    }
-
     auto why = session.globalTagError(fileId);
-    if (!why.isEmpty() && track.m_simpleTags.isEmpty()) {
+    if (!why.isEmpty()) {
       // Without the file name it leads with. The reason is attached to one
       // file's row, which already says which file it is, and a path repeated
       // into a details pane wraps over several lines and buries the sentence
@@ -322,29 +301,6 @@ describeTrack(Session const &session,
         why = why.mid(name.length() + 1);
 
       object[Q("metadataUnread")] = why;
-    }
-  }
-
-  // An edited metadata file supersedes this embedded row. The row remains the
-  // thing a front-end points at; the path's storage location and the fact that
-  // the embedded copy bit is off are implementation details. Report the state
-  // explicitly, and report the edited count rather than leaving the original
-  // number on screen in a stronger style.
-  auto replacement = metadataReplacementPath(track);
-  if (!replacement.isEmpty()) {
-    object[Q("overridden")]  = true;
-    object[Q("replacement")] = replacement;
-    // `copy` is the UI/API question: does this row contribute metadata? The
-    // embedded copy bit is necessarily false while an edit is active, but
-    // exposing that implementation bit made saving an edit visibly untick it.
-    object[Q("copy")] = metadataReplacementActive(*session.config, track);
-
-    QString ignored;
-    QJsonArray values;
-    if (auto entries = metadataEntries(track, replacement, ignored, &values); entries) {
-      object[Q("entries")] = static_cast<qint64>(*entries);
-      if (track.isGlobalTags() || track.isTags())
-        object[Q("metadataValues")] = values;
     }
   }
 
@@ -467,7 +423,10 @@ stateObject(Session const &session) {
   // filesystem fact, reported like the source files' sizes are so a front-end can
   // ask before it overwrites; whether splitting is on is derived from which of
   // the split settings hold values.
-  global[Q("destinationExists")] = !config.m_destination.isEmpty() && QFileInfo::exists(config.m_destination);
+  auto existingDestination = findExistingDestination(config);
+  global[Q("destinationExists")] = existingDestination.has_value();
+  if (existingDestination)
+    global[Q("existingDestination")] = *existingDestination;
   global[Q("splitting")]         = config.isSplittingEnabled();
   root[Q("global")]              = global;
 
@@ -705,6 +664,7 @@ mutatesMergeConfiguration(QString const &method) {
       || (method == Q("merge.open"))
       || (method == Q("merge.addFiles"))
       || (method == Q("merge.appendFiles"))
+      || (method == Q("merge.unappendFiles"))
       || (method == Q("merge.removeFiles"))
       || (method == Q("merge.replaceMetadata"))
       || (method == Q("merge.setCopy"))
@@ -801,7 +761,13 @@ Server::dispatch(QString const &method,
     //
     // The same thing merge.open means, by the same mechanism: a starting point
     // is whatever the stack was cleared over.
-    auto paths = stringList(params[Q("paths")]);
+    auto pathsValue = params[Q("paths")];
+    if (!pathsValue.isUndefined()) {
+      auto entries = pathsValue.toArray();
+      if (!pathsValue.isArray() || !std::all_of(entries.begin(), entries.end(), [](auto const &entry) { return entry.isString() && !entry.toString().isEmpty(); }))
+        return DispatchResult::error(RpcError::InvalidParams, Q("merge.new paths must be an array of non-empty strings"));
+    }
+    auto paths = stringList(pathsValue);
 
     QString error;
     auto identified = identifyAll(paths, error);
@@ -855,8 +821,18 @@ Server::dispatch(QString const &method,
     if (path.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("merge.save needs a path"));
 
+    auto persistMetadata = params[Q("persistMetadata")];
+    if (!persistMetadata.isUndefined() && !persistMetadata.isBool())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.save persistMetadata must be a boolean"));
+
     try {
-      m_session.config->save(path);
+      if (persistMetadata.toBool()) {
+        saveWithMetadata(m_session.config, path, [&path](auto const &snapshot) {
+          snapshot->save(path);
+        });
+        m_session.config->m_configFileName = path;
+      } else
+        m_session.config->save(path);
     } catch (std::exception const &ex) {
       return DispatchResult::error(RpcError::InternalError, Q("saving %1 failed: %2").arg(path).arg(QString::fromUtf8(ex.what())));
     }
@@ -1606,10 +1582,6 @@ Server::dispatch(QString const &method,
     auto before = Snapshot::of(*m_session.config);
     auto copy   = params[Q("copy")].toBool();
 
-    // The applied value is returned rather than assumed: asking for true on a
-    // track whose parent is excluded yields false, and a front-end that
-    // assumed otherwise would show a tick the configuration does not have.
-    QJsonArray applied;
     for (auto const &track : tracks) {
       auto slot = metadataReplacementSlot(*m_session.config, *track);
       if (slot && !track->m_tags.isEmpty()) {
@@ -1623,11 +1595,10 @@ Server::dispatch(QString const &method,
 
         // Never copy the embedded row beside the edit, active or parked.
         setMuxThis(*track, false);
-        applied.append(copy);
         continue;
       }
 
-      applied.append(setMuxThis(*track, copy));
+      setMuxThis(*track, copy);
     }
 
     // `continues` because a document edit can change copy beside ordinary track
@@ -1648,6 +1619,12 @@ Server::dispatch(QString const &method,
     applyDestination(*m_session.config,
                      computeDestination(*m_session.config, m_session.config->m_destination, false,
                                         DestinationEnv::defaults()));
+
+    // A later track can change an earlier one through a shared slot or an
+    // append relationship. Report the final effective values in request order.
+    QJsonArray applied;
+    for (auto const *track : tracks)
+      applied.append(metadataReplacementPath(*track).isEmpty() ? track->m_muxThis : metadataReplacementActive(*m_session.config, *track));
 
     result[Q("applied")] = applied.size() == 1 ? applied.first() : QJsonValue{applied};
     return DispatchResult::ok(result);
@@ -1961,6 +1938,10 @@ Server::dispatch(QString const &method,
   }
 
   if (method == Q("merge.run")) {
+    auto approval = params[Q("overwrite")];
+    if (!approval.isUndefined() && !approval.isBool())
+      return DispatchResult::error(RpcError::InvalidParams, Q("merge.run overwrite must be a boolean"));
+    auto overwrite = approval.toBool();
     // Started rather than performed. A mux is minutes; a reply that took
     // minutes would stall every other request behind it, since the dispatch
     // loop reads one message at a time -- and a front-end that could not ask
@@ -1978,7 +1959,7 @@ Server::dispatch(QString const &method,
 
     m_session.scanThreadStarted();
 
-    std::thread{[this, config]() {
+    std::thread{[this, config, overwrite]() {
       at_scope_exit_c finished([this]() {
         m_session.endMuxing();
         m_session.scanThreadFinished();
@@ -2007,7 +1988,7 @@ Server::dispatch(QString const &method,
       QJsonObject params;
 
       try {
-        auto outcome = runMux(*config, callbacks);
+        auto outcome = runMux(*config, callbacks, overwrite);
 
         params[Q("status")]   = describeMuxStatus(outcome.status);
         params[Q("exitCode")] = outcome.exitCode;
@@ -2053,31 +2034,37 @@ Server::dispatch(QString const &method,
 
   if (method == Q("jobs.add")) {
     JobQueue queue;
+    if (!queue.lockForWriting())
+      return DispatchResult::error(RpcError::QueueUnavailable, QY("The job queue could not be locked for writing."));
     queue.load();
 
     auto job = queue.add(m_session.config,
                          params[Q("description")].toString(),
                          params[Q("startNow")].toBool());
-    queue.save();
-
     return DispatchResult::ok(describeJob(*job));
   }
 
   if (method == Q("jobs.remove")) {
     JobQueue queue;
+    if (!queue.lockForWriting())
+      return DispatchResult::error(RpcError::QueueUnavailable, QY("The job queue could not be locked for writing."));
     queue.load();
 
     auto uuid = QUuid::fromString(params[Q("uuid")].toString());
     if (!queue.remove(uuid))
       return DispatchResult::error(RpcError::UnknownObject, Q("no such job: %1").arg(params[Q("uuid")].toString()));
 
-    queue.save();
     result[Q("removed")] = params[Q("uuid")].toString();
     return DispatchResult::ok(result);
   }
 
   if (method == Q("jobs.runPending")) {
+    if (m_session.muxing())
+      return DispatchResult::error(RpcError::InvalidParams, Q("queued jobs cannot run while a foreground mux is running"));
+
     JobQueue queue;
+    if (!queue.lockForWriting())
+      return DispatchResult::error(RpcError::QueueUnavailable, QY("The job queue could not be locked for writing."));
     queue.load();
 
     MuxCallbacks callbacks;
@@ -2094,7 +2081,6 @@ Server::dispatch(QString const &method,
     };
 
     result[Q("ran")] = static_cast<int>(queue.runPending(callbacks));
-    queue.save();
     return DispatchResult::ok(result);
   }
 
@@ -2139,7 +2125,16 @@ Server::handle(QJsonObject const &request) {
     return reply;
   }
 
-  auto outcome = dispatch(method, request[Q("params")].toObject());
+  auto outcome = [&] {
+    auto params = request[Q("params")];
+    if (!params.isUndefined() && !params.isObject())
+      return DispatchResult::error(RpcError::InvalidParams, Q("params must be an object"));
+    try {
+      return dispatch(method, params.toObject());
+    } catch (std::exception const &ex) {
+      return DispatchResult::error(RpcError::InternalError, QString::fromUtf8(ex.what()));
+    }
+  }();
 
   // A notification gets no reply even when it failed; there is nobody waiting
   // for one, and inventing an id to answer would be worse than silence.

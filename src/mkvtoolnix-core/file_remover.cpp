@@ -8,6 +8,21 @@ namespace mtx::gui::Core {
 
 namespace {
 
+bool
+hasSharedMetadataOwner(Merge::MuxConfig const &config,
+                       Merge::TrackType type,
+                       QString const &path) {
+  if (path.isEmpty())
+    return false;
+
+  auto ownsReplacement = [&](Merge::Track const *track) {
+    return track->isType(type) && !track->m_muxThis && (track->m_tags == path);
+  };
+  return std::any_of(config.m_tracks.begin(), config.m_tracks.end(), [&](auto const *track) {
+    return ownsReplacement(track) || std::any_of(track->m_appendedTracks.begin(), track->m_appendedTracks.end(), ownsReplacement);
+  });
+}
+
 void
 removeTrack(Merge::MuxConfig &config,
             Merge::Track *track) {
@@ -116,7 +131,8 @@ removeOneFile(Merge::MuxConfig &config,
 
 void
 removeFiles(Merge::MuxConfig &config,
-            QList<Merge::SourceFile *> const &files) {
+            QList<Merge::SourceFile *> const &files,
+            FileRemoval removal) {
   QSet<Merge::SourceFile *> filesToRemove{ files.begin(), files.end() };
   QSet<Merge::Track *>      tracksToRemove;
 
@@ -133,8 +149,18 @@ removeFiles(Merge::MuxConfig &config,
     }
   }
 
+  auto closing = removal == FileRemoval::Close;
+  auto hasEditedChapters = closing && hasSharedMetadataOwner(config, Merge::TrackType::Chapters, config.m_chapters);
+  auto hasEditedGlobalTags = closing && hasSharedMetadataOwner(config, Merge::TrackType::GlobalTags, config.m_globalTags);
   reDistributeAppendedTracks(config, filesToRemove);
   removeTracks(config, tracksToRemove);
+
+  // Only row-owned edits leave with an owner. Paths set on the configuration
+  // directly remain usable after closing a source.
+  if (hasEditedChapters && !hasSharedMetadataOwner(config, Merge::TrackType::Chapters, config.m_chapters))
+    config.m_chapters.clear();
+  if (hasEditedGlobalTags && !hasSharedMetadataOwner(config, Merge::TrackType::GlobalTags, config.m_globalTags))
+    config.m_globalTags.clear();
 
   // Non-regular files first: a regular file may still be referenced as the
   // parent of an appended one while that one is being detached.
@@ -148,6 +174,9 @@ removeFiles(Merge::MuxConfig &config,
 
   for (auto const &file : regular)
     removeOneFile(config, file);
+
+  if (closing && config.m_files.isEmpty())
+    config.m_firstInputFileName.clear();
 }
 
 }

@@ -1436,7 +1436,7 @@ end
 
 if $build_mkvtoolnix_gui
   $mtxcore_gui_sources = %w{
-    merge/attachment merge/mux_config merge/source_file merge/track
+    merge/attachment merge/mux_config merge/mux_output merge/source_file merge/track
     util/cache util/command_line_options util/config_file util/file
     util/file_identifier util/ini_config_file util/json util/json_config_file
     util/message_box util/option_file util/process util/recently_used_strings
@@ -1476,7 +1476,7 @@ end
 if $build_mkvtoolnix_gui
   $mtxharness_gui_sources = %w{
     jobs/job jobs/mux_job
-    merge/attached_file_model merge/attachment merge/attachment_model merge/mux_config
+    merge/attached_file_model merge/attachment merge/attachment_model merge/mux_config merge/mux_output
     merge/source_file merge/source_file_model merge/track merge/track_model mime_types
     util/cache util/command_line_options util/config_file util/file util/file_identifier
     util/ini_config_file util/json util/json_config_file util/message_box util/model

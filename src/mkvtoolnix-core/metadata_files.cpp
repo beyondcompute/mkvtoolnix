@@ -1,0 +1,106 @@
+#include "common/common_pch.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QSet>
+#include <QTemporaryDir>
+
+#include "common/qt.h"
+#include "mkvtoolnix-core/metadata_files.h"
+#include "mkvtoolnix-gui/merge/source_file.h"
+#include "mkvtoolnix-gui/merge/track.h"
+#include "mkvtoolnix-gui/util/process_x.h"
+
+namespace mtx::gui::Core {
+
+QString
+metadataReplacementPath(Merge::Track const &row) {
+  if (!row.isChapters() && !row.isGlobalTags() && !row.isTags())
+    return {};
+
+  // Make sure a track-tags row still names an owner. Chapters/global tags need
+  // no lookup, but this also keeps a detached or malformed tags row from being
+  // presented as a working edit merely because its marker survived.
+  if (row.isTags()) {
+    if (!row.m_file)
+      return {};
+
+    auto hasOwner = std::any_of(row.m_file->m_tracks.begin(), row.m_file->m_tracks.end(), [&row](auto const &track) {
+      return track->isRegular() && (track->m_id == row.m_id);
+    });
+    if (!hasOwner)
+      return {};
+  }
+
+  // Chapters and global tags have one configuration-wide path even when
+  // several source rows exist. The row's otherwise-unused `m_tags` remembers
+  // which one owns an edit, whether that edit is currently included or not. It
+  // is part of the ordinary track snapshot and serialization, so deselecting,
+  // undoing and saving do not erase the edited file.
+  return row.m_tags;
+}
+
+void
+saveWithMetadata(Merge::MuxConfigPtr const &config,
+                 QString const &target,
+                 std::function<void(Merge::MuxConfigPtr const &)> const &save) {
+  auto eachTrack = [](Merge::MuxConfig const &mux, auto const &visit) {
+    auto walk = [&visit](auto const &self, Merge::SourceFile const &file) -> void {
+      for (auto const &track : file.m_tracks)
+        visit(*track);
+      for (auto const &child : file.m_appendedFiles)
+        self(self, *child);
+      for (auto const &part : file.m_additionalParts)
+        self(self, *part);
+    };
+    for (auto const &file : mux.m_files)
+      walk(walk, *file);
+  };
+
+  QSet<QString> editedPaths;
+  eachTrack(*config, [&editedPaths](Merge::Track const &track) {
+    if (auto path = metadataReplacementPath(track); !path.isEmpty())
+      editedPaths.insert(path);
+  });
+
+  if (editedPaths.isEmpty()) {
+    save(config);
+    return;
+  }
+
+  auto parent = QFileInfo{target}.absoluteDir();
+  parent.mkpath(Q("."));
+  QTemporaryDir assets{parent.filePath(Q("mkvtoolnix-metadata-XXXXXX"))};
+  if (!assets.isValid())
+    throw Util::ProcessX{to_utf8(QY("Creating a directory for the project's metadata in '%1' failed: %2").arg(parent.path(), assets.errorString()))};
+
+  QHash<QString, QString> copies;
+  for (auto const &path : editedPaths) {
+    auto source = QFile{path};
+    auto suffix = QFileInfo{path}.suffix();
+    auto name   = QString::number(copies.size() + 1);
+    if (!suffix.isEmpty())
+      name += Q(".") + suffix;
+    auto destination = assets.filePath(name);
+    if (!source.copy(destination))
+      throw Util::ProcessX{to_utf8(QY("Copying the metadata file '%1' failed: %2").arg(path, source.errorString()))};
+    copies.insert(path, destination);
+  }
+
+  // Rewrite both the row markers and the mux options on the saved snapshot.
+  // The live session and its undo history keep their original paths.
+  auto relocate = [&copies](QString &path) {
+    path = copies.value(path, path);
+  };
+  auto saved = std::make_shared<Merge::MuxConfig>(*config);
+  relocate(saved->m_chapters);
+  relocate(saved->m_globalTags);
+  eachTrack(*saved, [&relocate](Merge::Track &track) {
+    relocate(track.m_tags);
+  });
+
+  save(saved);
+  assets.setAutoRemove(false);
+}
+
+}

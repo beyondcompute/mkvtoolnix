@@ -17,10 +17,8 @@
    what this writes -- see the job-file scenarios in tests/corpus/differential.rb,
    which check the uuid, status and description it recovers.
 
-   **Single writer.** Nothing here locks. The GUI holds its queue in memory and
-   rewrites it wholesale, so two processes managing one directory would lose
-   jobs. Until that is designed, run one or the other, not both — see plan.md
-   phase 4.
+   The GUI holds the writer lock while its in-memory queue is active. The core
+   holds the same lock for each queue mutation, from load through the final save.
 */
 
 #pragma once
@@ -28,6 +26,7 @@
 #include "common/common_pch.h"
 
 #include <QDateTime>
+#include <QLockFile>
 #include <QUuid>
 
 #include "mkvtoolnix-core/mux_runner.h"
@@ -58,10 +57,10 @@ struct QueuedJob {
   unsigned    progress{};
   int         exitCode{-1};
   QDateTime   dateAdded, dateStarted, dateFinished;
+  QStringList queueFiles;
+  QStringList approvedOutputs;
 
   Merge::MuxConfigPtr config;
-
-  QString fileName(QString const &queueDir) const;
 };
 
 using QueuedJobPtr = std::shared_ptr<QueuedJob>;
@@ -71,26 +70,27 @@ public:
   explicit JobQueue(QString const &queueDir = {});
 
   QString directory() const { return m_directory; }
+  bool lockForWriting();
 
   // Reads every *.mtxcfg in the queue directory, ordered by the registry's
   // jobQueue/order, with anything unlisted appended by date added.
   void load();
-  void save() const;
 
   QList<QueuedJobPtr> const &jobs() const { return m_jobs; }
 
-  // Queues a configuration. startNow chooses between the two pending states,
+  // Saves a new job. startNow chooses between the two pending states,
   // which is the GUI's "add to queue" versus "start muxing".
   QueuedJobPtr add(Merge::MuxConfigPtr const &config, QString const &description, bool startNow);
 
   bool remove(QUuid const &uuid);
 
-  // Runs pending-automatic jobs in order until none remain, saving after each
+  // Runs pending-automatic jobs in order, saving each job's own state
   // so that an interrupted run leaves an accurate queue behind.
   unsigned runPending(MuxCallbacks const &callbacks = {});
 
 private:
   QString             m_directory;
+  std::unique_ptr<QLockFile> m_writerLock;
   QList<QueuedJobPtr> m_jobs;
 };
 

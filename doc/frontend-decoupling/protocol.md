@@ -50,18 +50,33 @@ by the protocol number, so a partial implementation can say what it supports:
 |---|---|
 | `merge.new {paths?}` | discards it and starts over, optionally from these files |
 | `merge.open {path}` | loads a `.mtxcfg` |
-| `merge.save {path}` | atomically writes one, or answers an error without replacing the previous file |
+| `merge.save {path, persistMetadata?}` | atomically writes one, or answers an error without replacing the previous file |
 | `merge.state` | the whole state, display-shaped |
 | `merge.buildOptions` | the mkvmerge command line it would run |
 | `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |
-| `merge.run` | starts a mux; answers `started` at once |
+| `merge.run {overwrite?}` | starts a mux; answers `started` at once |
 | `merge.abort` | asks the running one to stop |
+
+With `persistMetadata: true`, saving copies edited chapter and tag files used
+by metadata rows to a directory beside the project and writes those paths into
+the saved configuration. The TUI uses this option so its saved projects survive
+removal of its scratch directory. Keep the saved files and their metadata
+directory in place when reopening the project. Other metadata paths remain
+external references.
 
 A mux runs off the dispatch thread and the state reports `muxing` while it does
 -- the same arrangement as `merge.measure`, for the same reason: a reply that
 took minutes would stall every other request behind it, and a front-end that
-could ask nothing meanwhile could neither draw progress nor stop it. mkvmerge is
-killed rather than asked politely, which is what the GUI does too.
+could ask nothing meanwhile could neither draw progress nor stop it. On Unix,
+the core interrupts mkvmerge and kills it if it fails to stop. On Windows, the
+core kills the child process.
+
+The core stages mux output beside the destination. It refuses to replace an
+existing output unless this run sends `overwrite: true`. Source files are
+protected even after overwrite is confirmed. State includes `destinationExists`
+and, when present, `existingDestination`, which can name an existing split file.
+Mux diagnostics arrive through the protocol. Core runs reject `--redirect-output`
+and `-r` in additional options.
 
 A file reports `appended`, and `appendedTo` when it is -- the same pair a track
 carries. Both are needed rather than one: the flag says how to draw it, and the
@@ -87,12 +102,16 @@ interleaves files, and an attachment has no place in that order anyway.
 When an edited chapters or tags file supersedes an embedded row, that row also
 reports `overridden: true`, `replacement`, and the edited file's effective
 `entries` count. Tags rows additionally report `metadataValues` so a table does
-not keep showing the source's stale name/value pairs. Embedded global tags carry
-the same field: identification reports only their count, so the core reads and
-caches their values once per source file. `copy` answers whether the effective
-metadata is included: it stays true for an active edit even though the core
+not keep showing the source's stale name/value pairs. An unreadable replacement
+reports `metadataUnread` instead of a count or values. For containers that
+identify tag entries, embedded global and track tags also carry `metadataValues`.
+The core reads embedded Matroska global tags once per source file. `copy` stays
+true for an active edit even though the core
 suppresses the embedded content underneath. `overridden` distinguishes that state
 from the embedded source and lets a deselected edit retain its path.
+Closing the last row that owns an active shared chapters or global-tags edit
+clears that edit from the configuration. Paths set directly through `merge.set`
+remain independent of source rows.
 
 `merge.state` is the shape every mutating call returns, so a front-end replaces
 its state rather than patching it. Patching means knowing the rules — that
@@ -290,7 +309,7 @@ source track use the UID of the joined output track.
 | method | answers |
 |---|---|
 | `merge.replaceMetadata {track, path}` | atomically replaces that chapters/tags row; an empty path restores it; returns state |
-| `merge.setCopy {track?, tracks?, copy, continues?}` | `applied` — the *effective* value |
+| `merge.setCopy {track?, tracks?, copy, continues?}` | `applied` — final effective values in request order, or one value for a single row |
 | `merge.setTrack {tracks, props, continues?}` | `{applied, skipped, state}` |
 | `merge.set {key, value, continues?}` | one global; answers with the stored value |
 | `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
@@ -448,13 +467,24 @@ them itself.
 | `jobs.remove {uuid}` | `removed` — the uuid it took off the queue |
 | `jobs.runPending` | runs them, streaming `jobs.progress` and `jobs.line` |
 
-`jobs.add` queues the configuration that is open. Both its parameters are
-optional and neither is guessed at: an absent description means the core writes
-its own, and `startNow` defaults to false, which queues without running.
+`jobs.add` queues the configuration that is open and stores copies of edited
+metadata beside the queue file. `startNow` defaults to false, which queues
+without running.
 
 The on-disk queue is the GUI's own format, and `differential.rb` checks that what
-this writes loads back through `Jobs::Job::loadJob`. **Single writer**: nothing
-locks, so run this or the GUI, not both.
+this writes loads back through `Jobs::Job::loadJob`. The GUI holds the writer
+lock while its queue is active. Each core queue mutation holds the same lock
+from load through save. `jobs.list` can read the persisted queue during a run.
+A running checkpoint found with no active writer is reported as aborted. A
+later mutation records that status on disk.
+
+Queue writes preserve unrelated job files and the GUI's ordering for jobs it
+alone handles. `jobs.runPending` is synchronous and refuses to start while a
+foreground mux is active in the same session. Both front ends stage queued mux
+output and require prior approval for any output they replace. The Qt GUI
+records the existing output paths accepted at enqueue time. New jobs from
+`jobs.add` have no overwrite approval. Job files are replaced atomically. A
+failed checkpoint leaves the last written job state on disk.
 
 ## Notifications
 
@@ -482,6 +512,7 @@ Standard JSON-RPC codes, plus:
 |---|---|
 | `-32001` | `UnknownObject` — an id naming nothing live |
 | `-32002` | `IdentifyFailed` |
+| `-32004` | `QueueUnavailable` — the queue could not be locked for writing |
 
 An id that no longer names a live object is *not found*, rather than found and
 stale: nothing here dereferences a remembered pointer.

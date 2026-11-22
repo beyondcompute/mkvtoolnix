@@ -5039,7 +5039,7 @@ impl App {
                 if self.facts.overwrites() {
                     Effect::Local
                 } else {
-                    Effect::Ask(Request::Mux)
+                    Effect::Ask(Request::Mux { overwrite: false })
                 }
             }
 
@@ -5402,17 +5402,20 @@ impl App {
                     Action::EditDestination => self.begin_destination(),
 
                     Action::Mux => {
-                        let name = self
-                            .state
-                            .global
-                            .destination
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned();
+                        let global = &self.state.global;
+                        let path = global
+                            .existing_destination
+                            .as_deref()
+                            .unwrap_or(&global.destination);
+                        let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+                        let question = if global.splitting {
+                            format!("{name} exists — overwrite existing split outputs?")
+                        } else {
+                            format!("{name} exists — overwrite it?")
+                        };
                         self.mode = Mode::Confirming(Confirm {
-                            question: format!("{name} exists — overwrite it?"),
-                            then: Request::Mux,
+                            question,
+                            then: Request::Mux { overwrite: true },
                             chosen: None,
                         });
                     }
@@ -9118,7 +9121,7 @@ mod tests {
         );
         assert_eq!(
             with("/x/out.mkv", true, false).effect_of(Action::Mux),
-            Effect::Ask(Request::Mux)
+            Effect::Ask(Request::Mux { overwrite: false })
         );
 
         // While one runs, the same key stops it: it is the only thing that key
@@ -9153,7 +9156,7 @@ mod tests {
         // Nothing there: straight to it.
         assert_eq!(
             with(false).effect_of(Action::Mux),
-            Effect::Ask(Request::Mux)
+            Effect::Ask(Request::Mux { overwrite: false })
         );
 
         // Something there: a question, and no request until it is answered.
@@ -9183,7 +9186,7 @@ mod tests {
         // Yes is the request that was being confirmed -- carried by the
         // question rather than worked out again afterwards.
         app.act(Action::Mux);
-        assert_eq!(app.answer(true), Some(Request::Mux));
+        assert_eq!(app.answer(true), Some(Request::Mux { overwrite: true }));
         assert_eq!(app.mode(), &Mode::Browsing);
     }
 

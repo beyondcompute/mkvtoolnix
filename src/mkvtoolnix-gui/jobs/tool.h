@@ -9,6 +9,7 @@
 #include "mkvtoolnix-gui/util/files_drag_drop_handler.h"
 
 class QAction;
+class QLockFile;
 class QMenu;
 
 namespace mtx::gui::Jobs {
@@ -25,6 +26,7 @@ protected:
   std::unique_ptr<Ui::Tool> ui;
 
   Model *m_model;
+  std::unique_ptr<QLockFile> m_queueLock;
 
   QAction *m_startAutomaticallyAction, *m_startManuallyAction, *m_viewOutputAction, *m_removeAction, *m_acknowledgeSelectedWarningsAction, *m_acknowledgeSelectedErrorsAction, *m_acknowledgeSelectedWarningsErrorsAction;
   QAction *m_openFolderAction, *m_editAndRemoveAction, *m_editCopyAction, *m_startImmediatelyAction;
@@ -47,13 +49,14 @@ public:
   virtual void setupActions() override;
 
   Model *model() const;
-  void addJob(JobPtr const &job);
+  bool addJob(JobPtr const &job);
   bool addJobFile(QString const &fileName);
   bool addDroppedFileAsJob(QString const &fileName);
-  void loadAndStart();
+  bool loadAndStart();
 
   bool checkIfOverwritingExistingFileIsOK(QString const &existingDestination);
-  bool checkIfOverwritingExistingJobIsOK(QString const &newDestination, bool isMuxJobAndSplittingEnabled = false);
+  bool checkIfOverwritingExistingFilesIsOK(QStringList const &paths);
+  bool checkIfOverwritingExistingJobIsOK(QString const &newDestination, std::optional<bool> muxSplitting = {});
 
 public Q_SLOTS:
   virtual void retranslateUi();

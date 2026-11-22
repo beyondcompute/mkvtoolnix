@@ -8,6 +8,7 @@
 #include "mkvtoolnix-gui/jobs/mux_job.h"
 #include "mkvtoolnix-gui/jobs/tool.h"
 #include "mkvtoolnix-gui/main_window/main_window.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/tab.h"
 #include "mkvtoolnix-gui/merge/tab_p.h"
 #include "mkvtoolnix-gui/merge/tool.h"
@@ -441,48 +442,20 @@ Tab::isReadyForMerging() {
   return true;
 }
 
-QString
-Tab::findExistingDestination()
-  const {
-  auto &p                = *p_func();
-  auto nativeDestination = QDir::toNativeSeparators(p.config.m_destination);
-  QFileInfo destinationInfo{nativeDestination};
+std::optional<QStringList>
+Tab::approvedOverwriteOutputs() {
+  auto const &config = p_func()->config;
+  auto outputs = existingMuxOutputs(config);
+  if (!Util::Settings::get().m_warnBeforeOverwriting)
+    return outputs;
 
-  if (destinationInfo.exists())
-    return nativeDestination;
-
-  if (!p.config.isSplittingEnabled())
+  if (!MainWindow::jobTool()->checkIfOverwritingExistingFilesIsOK(outputs))
     return {};
 
-#if defined(SYS_WINDOWS)
-  auto rePatternOptions     = QRegularExpression::CaseInsensitiveOption;
-#else
-  auto rePatternOptions     = QRegularExpression::NoPatternOption;
-#endif
-  auto destinationBaseName  = QRegularExpression::escape(destinationInfo.completeBaseName());
-  auto destinationSuffix    = QRegularExpression::escape(destinationInfo.suffix());
-  auto splitNameTestPattern = u"^%1-\\d+%2%3$"_s.arg(destinationBaseName).arg(destinationSuffix.isEmpty() ? u""_s : u"\\."_s).arg(destinationSuffix);
-  auto splitNameTestRE      = QRegularExpression{splitNameTestPattern, rePatternOptions};
-  auto destinationDir       = destinationInfo.dir();
+  if (!MainWindow::jobTool()->checkIfOverwritingExistingJobIsOK(config.m_destination, config.isSplittingEnabled()))
+    return {};
 
-  for (auto const &existingFileName : destinationDir.entryList(QDir::NoFilter, QDir::Name | QDir::IgnoreCase))
-    if (splitNameTestRE.match(existingFileName).hasMatch())
-      return QDir::toNativeSeparators(destinationDir.filePath(existingFileName));
-
-  return {};
-}
-
-bool
-Tab::checkIfOverwritingIsOK() {
-  if (!Util::Settings::get().m_warnBeforeOverwriting)
-    return true;
-
-  auto existingDestination = findExistingDestination();
-
-  if (!existingDestination.isEmpty() && !MainWindow::jobTool()->checkIfOverwritingExistingFileIsOK(existingDestination))
-    return false;
-
-  return MainWindow::jobTool()->checkIfOverwritingExistingJobIsOK(p_func()->config.m_destination, p_func()->config.isSplittingEnabled());
+  return outputs;
 }
 
 bool
@@ -570,15 +543,18 @@ Tab::addToJobQueue(bool startNow,
   setOutputFileNameMaybe();
   ensureAtLeastOneTrackEnabledMaybe();
 
-  if (   !isReadyForMerging()
-      || !checkIfOverwritingIsOK()
-      || !checkIfMissingAudioTrackIsOK())
+  if (!isReadyForMerging())
+    return;
+
+  auto approvedOutputs = approvedOverwriteOutputs();
+  if (!approvedOutputs || !checkIfMissingAudioTrackIsOK())
     return;
 
   auto &cfg      = Util::Settings::get();
   auto newConfig = std::make_shared<MuxConfig>(p.config);
   auto job       = std::make_shared<Jobs::MuxJob>(startNow ? Jobs::Job::PendingAuto : Jobs::Job::PendingManual, newConfig);
 
+  job->setApprovedOutputs(*approvedOutputs);
   job->setDateAdded(QDateTime::currentDateTime());
   job->setDescription(job->displayableDescription());
 
@@ -600,7 +576,8 @@ Tab::addToJobQueue(bool startNow,
     MainWindow::get()->switchToTool(MainWindow::watchJobTool());
 
   try {
-    MainWindow::jobTool()->addJob(std::static_pointer_cast<Jobs::Job>(job));
+    if (!MainWindow::jobTool()->addJob(std::static_pointer_cast<Jobs::Job>(job)))
+      return;
 
   } catch (Util::ProcessX const &ex) {
     Util::MessageBox::critical(MainWindow::get())

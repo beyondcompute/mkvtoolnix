@@ -6,15 +6,12 @@
 # include <csignal>
 # include <sys/types.h>
 #endif
-#include <QDir>
-#include <QFileInfo>
 #include <QTemporaryFile>
-#include <QUuid>
 #include <QRegularExpression>
 
-#include "common/at_scope_exit.h"
 #include "common/qt.h"
 #include "mkvtoolnix-core/mux_runner.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/util/command_line_options.h"
 #include "mkvtoolnix-gui/util/option_file.h"
 #include "mkvtoolnix-gui/util/settings.h"
@@ -89,145 +86,37 @@ processLine(QString const &rawLine,
   report(line, 'i');
 }
 
-struct PromotedOutput {
-  QString source;
-  QString destination;
-  QString backup;
-  bool hadDestination{};
-  bool installed{};
-};
-
-void
-promoteOutputs(QDir const &working,
-               QDir const &parent,
-               MuxOutcome &outcome,
-               MuxCallbacks const &callbacks) {
-  QList<PromotedOutput> outputs;
-  auto transaction = QUuid::createUuid().toString(QUuid::WithoutBraces);
-
-  for (auto const &name : working.entryList(QDir::Files | QDir::NoDotAndDotDot)) {
-    auto destination = parent.filePath(name);
-    outputs << PromotedOutput{
-      working.filePath(name),
-      destination,
-      parent.filePath(Q(".mkvtoolnix-core-backup-%1-%2").arg(transaction, name)),
-      QFileInfo::exists(destination),
-      false,
-    };
-  }
-
-  auto reportFailure = [&outcome, &callbacks](QString const &destination) {
-    ++outcome.errors;
-    auto message = QY("The file could not be moved into place: %1").arg(destination);
-    outcome.output << message;
-    outcome.errorLines << message;
-
-    if (callbacks.line)
-      callbacks.line(outcome.output.last(), 'e');
-
-    outcome.status = MuxOutcome::Status::Failed;
-  };
-
-  for (auto &output : outputs) {
-    // Keep the previous output recoverable until the replacement is in place.
-    // This is especially important for split jobs: if output three fails, the
-    // first two must not leave the destination as a mixture of old and new.
-    if (output.hadDestination && !QFile::rename(output.destination, output.backup)) {
-      reportFailure(output.destination);
-      break;
-    }
-
-    if (!QFile::rename(output.source, output.destination)) {
-      if (output.hadDestination)
-        QFile::rename(output.backup, output.destination);
-
-      reportFailure(output.destination);
-      break;
-    }
-
-    output.installed = true;
-  }
-
-  if (outcome.status == MuxOutcome::Status::Failed) {
-    for (auto it = outputs.rbegin(); it != outputs.rend(); ++it) {
-      if (!it->installed)
-        continue;
-
-      QFile::remove(it->destination);
-      if (it->hadDestination)
-        QFile::rename(it->backup, it->destination);
-    }
-
-    return;
-  }
-
-  // Only after every new output is secure can the old set be discarded.
-  for (auto const &output : outputs) {
-    if (!output.hadDestination || QFile::remove(output.backup))
-      continue;
-
-    ++outcome.warnings;
-    auto message = QY("The previous output could not be removed: %1").arg(output.backup);
-    outcome.output << message;
-    outcome.warningLines << message;
-    if (callbacks.line)
-      callbacks.line(outcome.output.last(), 'w');
-
-    if (outcome.status == MuxOutcome::Status::DoneOk)
-      outcome.status = MuxOutcome::Status::DoneWarnings;
-  }
-}
 
 }
 
 MuxOutcome
 runMux(Merge::MuxConfig const &config,
-       MuxCallbacks const &callbacks) {
+       MuxCallbacks const &callbacks,
+       bool overwrite,
+       QStringList const &approvedPaths) {
   MuxOutcome outcome;
 
-  // Written into a working directory beside the destination, and moved into
-  // place only when the mux finishes cleanly. Writing straight to the
-  // destination means every interruption leaves something wearing the finished
-  // file's name -- and mkvmerge sanitises what it has written on SIGINT, so
-  // that something plays and looks finished.
-  //
-  // A directory rather than a `.part` file because splitting produces several
-  // outputs, named by mkvmerge from the one path it was given. Beside the
-  // destination rather than in the system's temporary area so the move is a
-  // rename within one filesystem: atomic, and not a second copy of fifty
-  // gigabytes.
-  QFileInfo wanted{config.m_destination};
-  QDir parent{wanted.absolutePath()};
-
-  auto workingName = Q(".mkvtoolnix-core-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces).left(8));
-  auto working     = QDir{parent.filePath(workingName)};
-
-  auto staged = !config.m_destination.isEmpty() && parent.exists() && parent.mkpath(workingName);
-  auto target = staged ? working.filePath(wanted.fileName()) : config.m_destination;
-
-  // The configuration keeps the real destination: merge.buildOptions has to go
-  // on showing what was asked for, and a .mtxcfg saved from this session must
-  // open in the GUI pointing at the right place. So the substitution is made in
-  // the options, at the moment of running, and nowhere else.
   auto options = config.buildMkvmergeOptions().effectiveOptions(Util::EscapeJSON);
+  Merge::MuxOutput output;
+  auto report = [&outcome, &callbacks](QString const &message, bool warning) {
+    outcome.output << message;
+    if (warning) {
+      ++outcome.warnings;
+      outcome.warningLines << message;
+      outcome.status = MuxOutcome::Status::DoneWarnings;
+    } else {
+      ++outcome.errors;
+      outcome.errorLines << message;
+      outcome.status = MuxOutcome::Status::Failed;
+    }
+    if (callbacks.line)
+      callbacks.line(message, warning ? 'w' : 'e');
+  };
 
-  if (staged) {
-    auto at = options.indexOf(Q("--output"));
-
-    if ((at >= 0) && ((at + 1) < options.size()))
-      options[at + 1] = target;
-    else
-      staged = false;
+  if (auto error = output.prepare(config, options); !error.isEmpty()) {
+    report(error, false);
+    return outcome;
   }
-
-  at_scope_exit_c cleanUp([&]() {
-    // Whatever is left is removed. A stopped mux leaves a playable fragment --
-    // that is what the SIGINT handler produces -- and a playable fragment is
-    // exactly the kind of thing that gets mistaken for the output. Anything
-    // moved out of here has already gone.
-    if (staged)
-      working.removeRecursively();
-  });
 
   // MuxJob::start() passes the options through a temporary JSON file rather
   // than argv, which is what keeps very long command lines working.
@@ -341,9 +230,8 @@ runMux(Merge::MuxConfig const &config,
   // or the several that splitting names for itself. They move together, keeping
   // the names it chose, which are already the names the destination would have
   // given them.
-  if (staged && ((MuxOutcome::Status::DoneOk == outcome.status) || (MuxOutcome::Status::DoneWarnings == outcome.status))) {
-    promoteOutputs(working, parent, outcome, callbacks);
-  }
+  if ((MuxOutcome::Status::DoneOk == outcome.status) || (MuxOutcome::Status::DoneWarnings == outcome.status))
+    output.publish(overwrite, approvedPaths, report);
 
   // Deliberately no progress(100) here. MuxJob does not synthesise one --
   // only InfoJob does (info_job.cpp:110) -- so the final progress a front-end

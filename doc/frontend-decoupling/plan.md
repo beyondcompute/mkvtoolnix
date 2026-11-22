@@ -17,7 +17,7 @@ Status, by phase:
 | 1 — core skeleton + seam A corpus | **done**, except the RPC layer, which was deliberately deferred |
 | 2 — seam B, identification and defaults | **done**, and validated against the running GUI |
 | 3 — structure operations | **done** — add, remove, move and drop-legality, all differentially checked |
-| 4 — job queue | **done** — running a mux (`#GUI#` protocol, exit-code mapping, seam D), plus queueing, ordering and persistence. Verified end to end: the core queues a job and the real GUI runs it (`rake tests:interop`). Not done: concurrency, and a design for two processes sharing one queue directory |
+| 4 — job queue | **done** — running a mux (`#GUI#` protocol, exit-code mapping, seam D), plus queueing, ordering and persistence. The core and GUI use a shared writer lock. `rake tests:interop` covers handing a job from the core to the GUI. |
 | 5 — lift policy out of `Tab` | **done for the rules that operate on a configuration** — destination, title, copy-this-track, the pre-mux checks, overwrite detection and attachment admission. What remains in `Tab` is selection handling and widget wiring, which a front-end supplies itself |
 | 6 — front-end | **done** — `tui-rust/` is a terminal front-end over the RPC layer: files and tracks from `merge.state`, editing, reordering, undo, measuring, a real mux, and a second sidecar for re-encoding. `tests/against_the_real_core.rs` drives it against the real core |
 
@@ -233,9 +233,9 @@ stream and final on-disk queue state. Characterizes `MuxJob::processLine` (`mux_
 and the exit-code map (`:147-165`). Hooks in with **zero patches** — just set
 `Settings::get().m_mkvmergeExe`.
 
-**Decision required:** the queue dir (`Settings::iniFileLocation()/jobQueue`) will be shared with
-a running Qt GUI. For v1, single-writer with an advisory lock; second instance refuses to manage
-the queue. Do not attempt concurrent multi-writer.
+The queue is single-writer. The GUI holds the queue directory's advisory lock
+while its queue is active. The core holds the same lock for each write operation,
+including the full run of pending jobs.
 
 ## Phase 5 — Lift policy out of `Tab` · ✅ DONE (for config-level rules)
 

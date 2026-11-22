@@ -16,6 +16,7 @@
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/util/config_file.h"
 #include "mkvtoolnix-gui/util/option_file.h"
+#include "mkvtoolnix-gui/util/process_x.h"
 #include "mkvtoolnix-gui/util/settings.h"
 
 namespace mtx::gui::Jobs {
@@ -67,13 +68,27 @@ MuxJob::abort() {
 
 void
 MuxJob::start() {
-  auto p          = p_func();
-  p->aborted      = false;
-  p->settingsFile = Util::OptionFile::createTemporary("MKVToolNix-GUI-MuxJob", p->config->buildMkvmergeOptions().effectiveOptions(Util::EscapeJSON));
+  auto p = p_func();
+  p->aborted = false;
+  p->bytesRead.clear();
 
   setStatus(Job::Running);
   setProgress(0);
 
+  auto options = p->config->buildMkvmergeOptions().effectiveOptions(Util::EscapeJSON);
+  p->output = std::make_unique<Merge::MuxOutput>();
+  if (auto error = p->output->prepare(*p->config, options); !error.isEmpty()) {
+    failToStart(error);
+    return;
+  }
+
+  try {
+    p->settingsFile = Util::OptionFile::createTemporary("MKVToolNix-GUI-MuxJob", options);
+    saveQueueFile();
+  } catch (Util::ProcessX const &ex) {
+    failToStart(Q(ex.what()));
+    return;
+  }
   p->process.start(Util::Settings::get().actualMkvmergeExe(), QStringList{} << "--gui-mode" << QString{"@%1"}.arg(p->settingsFile->fileName()), QIODevice::ReadOnly);
 }
 
@@ -148,6 +163,7 @@ MuxJob::processFinished(int exitCode,
                         QProcess::ExitStatus exitStatus) {
   auto p = p_func();
 
+  readAvailable();
   if (!p->bytesRead.isEmpty())
     processLine(QString::fromUtf8(p->bytesRead));
 
@@ -158,6 +174,18 @@ MuxJob::processFinished(int exitCode,
               : 1 == exitCode                      ? Job::DoneWarnings
               :                                      Job::Failed;
 
+  if (p->output && ((status == Job::DoneOk) || (status == Job::DoneWarnings))) {
+    if (!p->output->publish(false, p->approvedOutputs, [this, &status](QString const &message, bool warning) {
+          Q_EMIT lineRead(message, warning ? WarningLine : ErrorLine);
+          if (warning)
+            status = Job::DoneWarnings;
+        })) {
+      status = Job::Failed;
+      p->exitCode = 2;
+    }
+  }
+  p->output.reset();
+  p->settingsFile.reset();
   setStatus(status);
 
   if (p->quitAfterFinished)
@@ -167,9 +195,23 @@ MuxJob::processFinished(int exitCode,
 void
 MuxJob::processError(QProcess::ProcessError error) {
   if (QProcess::FailedToStart == error)
-    Q_EMIT lineRead(QY("The mkvmerge executable was not found."), ErrorLine);
+    failToStart(QY("The mkvmerge executable was not found."));
+}
 
+void
+MuxJob::failToStart(QString const &message) {
+  auto p = p_func();
+  p->output.reset();
+  p->settingsFile.reset();
+  p->exitCode = 2;
+  Q_EMIT lineRead(message, ErrorLine);
   setStatus(Job::Failed);
+}
+
+void
+MuxJob::maybeRemoveOutputFile() {
+  // An aborted or failed mux only wrote into the staging directory. A file at
+  // the destination may belong to someone else or be the last good output.
 }
 
 QString
@@ -204,6 +246,7 @@ MuxJob::saveJobInternal(Util::ConfigFile &settings)
 
   settings.setValue("jobType", "MuxJob");
   settings.setValue("aborted", p->aborted);
+  settings.setValue("approvedOutputs", p->approvedOutputs);
 
   settings.beginGroup("muxConfig");
   p->config->save(settings);
@@ -220,6 +263,7 @@ MuxJob::loadMuxJob(Util::ConfigFile &settings) {
 
   auto job               = std::make_shared<MuxJob>(PendingManual, config);
   job->p_func()->aborted = settings.value("aborted", false).toBool();
+  job->setApprovedOutputs(settings.value("approvedOutputs").toStringList());
   job->loadJobBasis(settings);
 
   return std::static_pointer_cast<Job>(job);
@@ -232,6 +276,11 @@ MuxJob::config()
 
   Q_ASSERT(!!p->config);
   return *p->config;
+}
+
+void
+MuxJob::setApprovedOutputs(QStringList const &paths) {
+  p_func()->approvedOutputs = paths;
 }
 
 void

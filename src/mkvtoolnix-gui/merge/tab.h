@@ -329,9 +329,8 @@ protected:
   virtual void addAttachmentsFromIdentifiedBluray(mtx::bluray::disc_library::info_t const &info);
 
   virtual bool isReadyForMerging();
-  virtual bool checkIfOverwritingIsOK();
+  virtual std::optional<QStringList> approvedOverwriteOutputs();
   virtual bool checkIfMissingAudioTrackIsOK();
-  virtual QString findExistingDestination() const;
 
   virtual void setTitleMaybe(QVector<SourceFilePtr> const &files);
   virtual void setTitleMaybe(QString const &title);

@@ -42,6 +42,7 @@ public:
   virtual bool isEditable() const override;
 
   virtual Merge::MuxConfig const &config() const;
+  void setApprovedOutputs(QStringList const &paths);
 
   virtual void runProgramSetupVariables(ProgramRunner::VariableMap &variables) const override;
 
@@ -55,6 +56,8 @@ protected:
   void setupMuxJobConnections();
   void processBytesRead();
   void processLine(QString const &rawLine);
+  void failToStart(QString const &message);
+  void maybeRemoveOutputFile() override;
   virtual void saveJobInternal(Util::ConfigFile &settings) const;
 
 Q_SIGNALS:

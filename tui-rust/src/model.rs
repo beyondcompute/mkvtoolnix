@@ -89,6 +89,8 @@ pub struct Global {
     /// and stat-ing it here would be answering a question about a string.
     #[serde(rename = "destinationExists", default)]
     pub destination_exists: bool,
+    #[serde(rename = "existingDestination", default)]
+    pub existing_destination: Option<String>,
     #[serde(default)]
     pub title: String,
     #[serde(default)]

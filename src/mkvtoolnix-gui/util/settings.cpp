@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QDebug>
+#include <QLockFile>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QSettings>
@@ -416,6 +417,20 @@ Settings::iniFileLocation() {
 #else
   return u"%1/%2/%3"_s.arg(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)).arg(App::organizationName()).arg(App::applicationName());
 #endif
+}
+
+std::unique_ptr<QLockFile>
+Settings::lockJobQueue(QString const &directory) {
+  if (!QDir{}.mkpath(directory))
+    return {};
+
+  auto lock = std::make_unique<QLockFile>(QDir{directory}.filePath(Q(".write.lock")));
+  // Both a mux and a GUI session can legitimately hold the lock for hours.
+  lock->setStaleLockTime(0);
+  if (!lock->tryLock(0))
+    return {};
+
+  return lock;
 }
 
 QString

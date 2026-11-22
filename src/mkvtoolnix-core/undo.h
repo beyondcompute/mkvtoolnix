@@ -78,6 +78,7 @@ struct Arrangement {
 /// naming them by pointer across a removal.
 struct Layout {
   QList<Merge::SourceFilePtr> files;
+  QString firstInputFileName;
   QHash<Merge::SourceFile *, QList<Merge::SourceFilePtr>> appended;
   QHash<Merge::SourceFile *, QList<Merge::SourceFilePtr>> parts;
 

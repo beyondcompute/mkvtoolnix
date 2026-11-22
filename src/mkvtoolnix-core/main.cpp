@@ -195,7 +195,7 @@ main(int argc,
                  "       %s muxthis   <in.mtxcfg> <out.mtxcfg> <track> yes|no\n"
                  "       %s preflight <in.mtxcfg> [<out.mtxcfg>]\n"
                  "       %s attach    <in.mtxcfg> <out.mtxcfg> <file> [force]\n"
-                 "       %s run       <in.mtxcfg>\n"
+                 "       %s run       <in.mtxcfg> [--overwrite]\n"
                  "       %s queue-add  <in.mtxcfg> [start]\n"
                  "       %s queue-list <any.mtxcfg>\n"
                  "       %s queue-run  <any.mtxcfg>\n"
@@ -287,11 +287,14 @@ main(int argc,
 
     if (mtx::included_in(command, Q("queue-add"), Q("queue-list"), Q("queue-run"))) {
       Core::JobQueue queue;
+      if ((command != Q("queue-list")) && !queue.lockForWriting()) {
+        std::fprintf(stderr, "error: the job queue could not be locked for writing\n");
+        return 1;
+      }
       queue.load();
 
       if (command == Q("queue-add")) {
         queue.add(config, QFileInfo{config->m_destination}.fileName(), (args.size() >= 4) && (args[3] == Q("start")));
-        queue.save();
         std::printf("queued (%d job(s))\n", static_cast<int>(queue.jobs().size()));
         return 0;
       }
@@ -395,7 +398,7 @@ main(int argc,
         std::printf("%s %s\n", 'w' == kind ? "warning" : 'e' == kind ? "error" : "info", to_utf8(text).c_str());
       };
 
-      auto outcome = Core::runMux(*config, callbacks);
+      auto outcome = Core::runMux(*config, callbacks, args.value(3) == Q("--overwrite"));
 
       std::printf("status %s\nexit %d\nwarnings %u\nerrors %u\n",
                   to_utf8(outcome.describe()).c_str(), outcome.exitCode, outcome.warnings, outcome.errors);

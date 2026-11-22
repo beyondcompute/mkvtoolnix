@@ -20,6 +20,8 @@
 
 namespace mtx::gui::Core {
 
+enum class FileRemoval { Close, Move };
+
 // Removes the given files and everything that depends on them: appended files
 // cascade, and every track belonging to a removed file goes with it.
 //
@@ -27,6 +29,6 @@ namespace mtx::gui::Core {
 // own file survives but whose parent's file does not — are moved onto the
 // first remaining file rather than being dropped, mirroring
 // TrackModel::reDistributeAppendedTracksForFileRemoval().
-void removeFiles(Merge::MuxConfig &config, QList<Merge::SourceFile *> const &files);
+void removeFiles(Merge::MuxConfig &config, QList<Merge::SourceFile *> const &files, FileRemoval removal = FileRemoval::Close);
 
 }

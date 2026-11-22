@@ -765,11 +765,14 @@ scenario "a running mux can be stopped" do |c, tmp_dir|
     #GUI#progress 100%
   SCRIPT
   c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  c.result("jobs.add", "startNow" => true)
   c.result("merge.run")
 
   # The session answers while it runs. That is the point of the thread, and it
   # is what makes stopping possible at all.
   expect(c.result("merge.state")["muxing"] == true, "the state should say one is running")
+  queued = c.call("jobs.runPending")
+  expect(queued.dig("error", "message")&.include?("foreground mux"), "the queue could block abort: #{queued.inspect}")
 
   stopped = c.result("merge.abort")
   expect(stopped["stopping"] == true, "abort should report that it asked")
@@ -798,6 +801,25 @@ scenario "a running mux can be stopped" do |c, tmp_dir|
   expect(reply["error"], "aborting nothing should say so")
 end
 
+scenario "queue operations leave unrelated completed jobs byte-identical" do |c, tmp_dir|
+  with_fake_mux(tmp_dir, "#exit 0\n")
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  old = c.result("jobs.add", "description" => "completed earlier")
+  file = File.join(tmp_dir, "jobQueue", "{#{old['uuid']}}.mtxcfg")
+  completed = JSON.parse(File.read(file))
+  completed.merge!("status" => 4, "warnings" => [ "earlier warning" ],
+                   "warningsAcknowledged" => 1, "fullOutput" => [ "Warning: earlier warning" ])
+  original = JSON.generate(completed)
+  File.binwrite(file, original)
+
+  pending = c.result("jobs.add", "description" => "new job", "startNow" => true)
+  expect(File.binread(file) == original, "adding a job rewrote completed history")
+  expect(c.result("jobs.runPending")["ran"] == 1, "the new job did not run")
+  expect(File.binread(file) == original, "running a job rewrote completed history")
+  c.result("jobs.remove", "uuid" => pending["uuid"])
+  expect(File.binread(file) == original, "removing a job rewrote completed history")
+end
+
 scenario "a running mux freezes the configuration it is writing" do |c, tmp_dir|
   with_fake_mux(tmp_dir, <<~SCRIPT)
     #exit 0
@@ -805,14 +827,16 @@ scenario "a running mux freezes the configuration it is writing" do |c, tmp_dir|
     #sleep 30
     #GUI#progress 100%
   SCRIPT
-  before = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  before = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  appended = before["files"].find { |file| file["appended"] }
   c.result("merge.run")
 
   [
     [ "merge.new", {} ],
-    [ "merge.open", { "path" => fixture(tmp_dir, "appended.mtxcfg") } ],
+    [ "merge.open", { "path" => fixture(tmp_dir, "input.mtxcfg") } ],
     [ "merge.set", { "key" => "destination", "value" => File.join(tmp_dir, "different.mkv") } ],
     [ "merge.removeFiles", { "files" => [ before["files"].first["id"] ] } ],
+    [ "merge.unappendFiles", { "files" => [ appended["id"] ] } ],
   ].each do |method, params|
     reply = c.call(method, params)
     expect(reply["error"], "#{method} changed a configuration while it was being muxed")
@@ -837,7 +861,7 @@ scenario "a successful staged mux replaces an existing destination" do |c, tmp_d
   FileUtils.mkdir_p(File.dirname(destination))
   File.write(destination, "previous output")
 
-  c.result("merge.run")
+  c.result("merge.run", "overwrite" => true)
   outcome = c.wait_for_notification("merge.finished")["params"]
 
   expect(outcome["status"] == "ok", "replacement failed: #{outcome.inspect}")
@@ -2115,7 +2139,16 @@ scenario "starting over from files keeps what it cannot carry out" do |c, tmp_di
   # way merge.open loads into a temporary and only adopts it on success.
   open_file = bare_mkv(tmp_dir, "Open.mkv", 1)
   c.result("merge.addFiles", "paths" => [ open_file ])
+  c.result("merge.set", "key" => "title", "value" => "Unsaved title")
   before = c.result("merge.state")
+
+  [ [open_file], { "paths" => open_file }, { "paths" => nil }, { "paths" => [42] } ].each do |params|
+    reply = c.call("merge.new", params)
+    expect(reply.dig("error", "code") == -32602, "merge.new accepted malformed parameters: #{params.inspect}")
+    after = c.result("merge.state")
+    expect(after.values_at("files", "global", "undo", "redo") == before.values_at("files", "global", "undo", "redo"),
+           "malformed parameters changed the session")
+  end
 
   reply = c.call("merge.new", "paths" => [ File.join(tmp_dir, "no-such-file.mkv") ])
   expect(reply["error"], "merge.new accepted a path that does not exist")
@@ -2127,6 +2160,21 @@ scenario "starting over from files keeps what it cannot carry out" do |c, tmp_di
 
   # Without paths it still means what it always meant.
   expect(c.result("merge.new", {})["files"].empty?, "merge.new should discard what is open")
+end
+
+scenario "the next first input determines the name after close or undo" do |c, tmp_dir|
+  first  = bare_mkv(tmp_dir, "Earlier.mkv", 1)
+  second = bare_mkv(tmp_dir, "Later.mkv", 1)
+
+  %w[merge.removeFiles merge.undo].each do |method|
+    c.result("merge.new")
+    state = c.result("merge.addFiles", "paths" => [ first ])
+    params = method == "merge.removeFiles" ? { "files" => [state["files"].first["id"]] } : {}
+    expect(c.result(method, params)["files"].empty?, "the only source should be gone")
+    state = c.result("merge.addFiles", "paths" => [ second ])
+    destination = state.dig("global", "destination")
+    expect(File.basename(destination).start_with?("Later"), "the last closed file still determines #{destination}")
+  end
 end
 
 scenario "a file rewritten while it is open is reported as stale" do |c, tmp_dir|
@@ -2275,11 +2323,180 @@ scenario "an attachment is written out under a name of our own making" do |c, tm
   expect(wrong["message"].include?("not an attachment"), "unexpected error: #{wrong['message']}")
 end
 
-def tag_test_audio(tmp_dir)
+def tag_test_audio(tmp_dir, bytes: 4_800)
   wav = File.join(tmp_dir, "Silence.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 4_800, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 4_800 ]
-                      .pack("a4Va8VvvVVvva4V") + ("\0" * 4_800))
+  File.binwrite(wav, [ "RIFF", 36 + bytes, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", bytes ]
+                      .pack("a4Va8VvvVVvva4V") + ("\0" * bytes))
   wav
+end
+
+scenario "mux diagnostic redirection cannot replace the destination" do |c, tmp_dir|
+  c.result("merge.addFiles", "paths" => [ tag_test_audio(tmp_dir) ])
+  destination = File.join(tmp_dir, "existing.mka")
+  File.binwrite(destination, "previous output")
+  c.result("merge.set", "key" => "destination", "value" => destination)
+  c.result("merge.set", "key" => "additional-options", "value" => "--redirect-output '#{destination}'")
+  c.result("merge.run")
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "failed" && outcome["exitCode"] == -1, "redirection reached mkvmerge: #{outcome.inspect}")
+  expect(File.binread(destination) == "previous output", "diagnostics replaced the destination")
+end
+
+scenario "overwrite approval never allows a mux to replace external chapters" do |c, tmp_dir|
+  chapters = File.join(tmp_dir, "chapters.txt")
+  original = "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Existing chapter\n"
+  File.binwrite(chapters, original)
+  c.result("merge.addFiles", "paths" => [tag_test_audio(tmp_dir)])
+  c.result("merge.set", "key" => "chapters", "value" => chapters)
+  c.result("merge.set", "key" => "destination", "value" => chapters)
+  c.result("merge.run", "overwrite" => true)
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "failed", "muxing replaced an input: #{outcome.inspect}")
+  expect(File.binread(chapters) == original, "the chapter input changed")
+end
+
+scenario "duplicate chapter split names fail without publishing a partial set" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir, bytes: 3 * 192_000)
+  chapters = File.join(tmp_dir, "chapters.txt")
+  File.write(chapters, <<~CHAPTERS)
+    CHAPTER01=00:00:00.000
+    CHAPTER01NAME=Same
+    CHAPTER02=00:00:01.000
+    CHAPTER02NAME=Same
+    CHAPTER03=00:00:02.000
+    CHAPTER03NAME=Same
+  CHAPTERS
+  c.result("merge.addFiles", "paths" => [ wav ])
+  c.result("merge.set", "key" => "chapters", "value" => chapters)
+  c.result("merge.set", "key" => "split-mode", "value" => "chapters")
+  c.result("merge.set", "key" => "split-options", "value" => "all")
+  c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "part-%c.mka"))
+  c.result("merge.run", "overwrite" => true)
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "failed" && outcome["errors"] > 0, "duplicate output names went undiagnosed: #{outcome.inspect}")
+  expect(Dir.glob(File.join(tmp_dir, "part-*.mka")).empty?, "mux published part of the split output set")
+
+  numbered = File.join(tmp_dir, "part-%d-%c.mka")
+  expect(system(MKVMERGE, "-q", "--split", "chapters:all", "--chapters", chapters, "-o", numbered, wav), "numbered chapter split failed")
+  expect(Dir.glob(File.join(tmp_dir, "part-*-Same.mka")).size == 3, "unique names did not keep all three split parts")
+end
+
+scenario "edited global-tag rows report the active replacement and its owner" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir)
+  embedded = File.join(tmp_dir, "embedded.xml")
+  xml = ->(value) { "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>#{value}</String></Simple></Tag></Tags>" }
+  File.write(embedded, xml.call("Original"))
+  inputs = %w[first second].map do |name|
+    path = File.join(tmp_dir, "#{name}.mka")
+    expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", path, "--global-tags", embedded, wav), "could not make #{name} input")
+    path
+  end
+  state = c.result("merge.addFiles", "paths" => inputs)
+  rows = state["tracks"].select { |track| track["type"] == "global-tags" }
+  replacements = rows.each_with_index.map do |row, index|
+    path = File.join(tmp_dir, "edited-#{index}.xml")
+    File.write(path, xml.call("Edited #{index}"))
+    c.result("merge.replaceMetadata", "track" => row["id"], "path" => path)
+    path
+  end
+  File.unlink(replacements.last)
+  unread = c.result("merge.state")["tracks"].find { |track| track["id"] == rows.last["id"] }
+  expect(unread["copy"] && unread["overridden"] && unread["metadataUnread"], "missing replacement did not report a read error")
+  expect(!unread.key?("metadataValues") && !unread.key?("entries"), "missing replacement exposed source metadata")
+  File.write(replacements.last, xml.call("Edited 1"))
+
+  applied = c.result("merge.setCopy", "tracks" => rows.map { |row| row["id"] }, "copy" => true)
+  expect(applied["applied"] == [ false, true ], "two different replacements cannot both own the global slot")
+  closed = c.result("merge.removeFiles", "files" => [ rows.last["file"] ])
+  expect(closed.fetch("global").fetch("globalTags").empty?, "the removed row left its replacement active")
+  restored = c.result("merge.undo")
+  expect(restored["global"]["globalTags"] == replacements.last, "undo did not restore the replacement")
+
+  c.result("merge.set", "key" => "globalTags", "value" => embedded)
+  closed = c.result("merge.removeFiles", "files" => [ rows.last["file"] ])
+  expect(closed["global"]["globalTags"] == embedded, "closing a source cleared an independently configured tag file")
+end
+
+scenario "overwrite approval never allows a mux to replace an input" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir)
+  original = File.binread(wav)
+  c.result("merge.addFiles", "paths" => [ wav ])
+  c.result("merge.set", "key" => "destination", "value" => wav)
+  c.result("merge.run", "overwrite" => true)
+  outcome = c.wait_for_notification("merge.finished")["params"]
+
+  expect(outcome["status"] == "failed", "mux accepted its source as the destination")
+  expect(File.binread(wav) == original, "mux changed the input")
+end
+
+scenario "split destinations are reported and existing outputs require approval" do |c, tmp_dir|
+  c.result("merge.addFiles", "paths" => [ tag_test_audio(tmp_dir) ])
+  destination = File.join(tmp_dir, "split")
+  existing = File.join(tmp_dir, "split-001")
+  File.write(existing, "previous output")
+  c.result("merge.set", "key" => "destination", "value" => destination)
+  c.result("merge.set", "key" => "split-mode", "value" => "duration")
+  c.result("merge.set", "key" => "split-options", "value" => "1s")
+  state = c.result("merge.state")["global"]
+  expect(state["destinationExists"] && state["existingDestination"] == existing, "split output was not reported: #{state.inspect}")
+
+  c.result("merge.run")
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "failed" && outcome["exitCode"] == 0, "expected a refusal after muxing: #{outcome.inspect}")
+  expect(File.read(existing) == "previous output", "unapproved mux replaced a split output")
+end
+
+scenario "a hidden staged output is published" do |c, tmp_dir|
+  c.result("merge.addFiles", "paths" => [ tag_test_audio(tmp_dir) ])
+  destination = File.join(tmp_dir, ".hidden.mka")
+  c.result("merge.set", "key" => "destination", "value" => destination)
+  c.result("merge.run")
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "ok" && File.size?(destination), "hidden output was not published: #{outcome.inspect}")
+end
+
+scenario "identified tag entries survive cache hits and configuration reloads" do |c, tmp_dir|
+  next unless system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
+
+  wav = tag_test_audio(tmp_dir)
+  supported_extensions = c.result("prefs.fileTypes").fetch("types").flat_map { |type| type.fetch("extensions") }
+  { "m4a" => [ "aac", "global_tags", "global-tags" ], "flac" => [ "flac", "track_tags", "tags" ] }.each do |extension, (codec, group, type)|
+    next if extension == "flac" && !supported_extensions.include?("flac")
+
+    source = File.join(tmp_dir, "tagged.#{extension}")
+    expect(system("ffmpeg", "-v", "error", "-i", wav, "-c:a", codec, "-metadata", "artist=Test Artist", source), "could not generate #{extension} fixture")
+    identification, status = Open3.capture2(MKVMERGE, "-J", source)
+    expect(status.success?, "could not identify #{source}")
+    identified = JSON.parse(identification)
+    entries = identified.fetch(group).first.fetch("entries")
+    expect(!entries.empty?, "#{extension} identification has no tag values")
+
+    version = identified.fetch("identification_format_version")
+    schema = JSON.parse(File.read(File.join(ROOT_DIR, "doc/json-schema/mkvmerge-identification-output-schema-v#{version}.json")))
+    schema.fetch("properties").fetch(group).fetch("items").fetch("properties").fetch("entries")
+
+    check_values = ->(state) do
+      row = state["tracks"].find { |track| track["type"] == type }
+      expect(row && row["metadataValues"] == entries, "#{extension} RPC tag entries differ: #{row.inspect}")
+    end
+    2.times { check_values.call(c.result("merge.new", "paths" => [ source ])) }
+    config = File.join(tmp_dir, "#{extension}.mtxcfg")
+    c.result("merge.save", "path" => config)
+    check_values.call(c.result("merge.open", "path" => config))
+
+    old_config = JSON.parse(File.read(config))
+    strip_tag_entries = ->(value) do
+      if value.is_a?(Hash)
+        value.delete("simpleTags")
+        value.each_value(&strip_tag_entries)
+      elsif value.is_a?(Array)
+        value.each(&strip_tag_entries)
+      end
+    end
+    strip_tag_entries.call(old_config)
+    File.write(config, JSON.generate(old_config))
+    check_values.call(c.result("merge.open", "path" => config))
+  end
 end
 
 def mux_and_extract_tags(client, output)
@@ -2638,12 +2855,79 @@ scenario "edited tags replace the file's own rather than joining them" do |c, tm
   first = c.result("merge.state")["tracks"].find { |candidate| candidate["id"] == globals[0]["id"] }
   expect(first["overridden"], "reselecting another row discarded the edit")
 
+  moved_file = globals[0]["file"]
+  target = globals[1]["file"]
+  moved = c.result("merge.appendFiles", "target" => target, "files" => [ moved_file ])
+  expect(moved.dig("global", "globalTags") == writing["path"], "moving the owner cleared its active tag replacement")
+  returned = c.result("merge.unappendFiles", "files" => [ moved_file ])
+  expect(returned.dig("global", "globalTags") == writing["path"], "un-appending the owner cleared its active tag replacement")
+
   saved = File.join(tmp_dir, "metadata-override.mtxcfg")
   c.result("merge.save", "path" => saved)
   reopened = c.result("merge.open", "path" => saved)
   overridden = reopened["tracks"].select { |candidate| candidate["overridden"] }
   expect(overridden.size == 1 && overridden.first["replacement"] == writing["path"],
          "saving and reopening lost which row owns the override: #{overridden.inspect}")
+end
+
+scenario "saving edited metadata keeps the project usable after scratch cleanup" do |c, tmp_dir|
+  scratch = File.join(tmp_dir, "scratch")
+  Dir.mkdir(scratch)
+  chapters = File.join(scratch, "chapters.txt")
+  tags = File.join(scratch, "tags.xml")
+  File.write(chapters, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Original chapter\n")
+  File.write(tags, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>Original tag</String></Simple></Tag></Tags>")
+  source = File.join(tmp_dir, "source.mka")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", source,
+                "--chapters", chapters, "--global-tags", tags, "--tags", "0:#{tags}", tag_test_audio(tmp_dir)),
+         "could not build the metadata fixture")
+
+  state = c.result("merge.addFiles", "paths" => [source])
+  edited = { "chapters" => chapters, "global-tags" => tags, "tags" => tags }
+  File.write(chapters, File.read(chapters).sub("Original chapter", "Edited chapter"))
+  File.write(tags, File.read(tags).sub("Original tag", "Edited tag"))
+  rows = edited.keys.to_h do |type|
+    row = state["tracks"].find { |track| track["type"] == type }
+    expect(row, "missing #{type} row in fixture")
+    c.result("merge.replaceMetadata", "track" => row["id"], "path" => edited.fetch(type))
+    [type, row["id"]]
+  end
+  c.result("merge.setCopy", "track" => rows.fetch("global-tags"), "copy" => false)
+  queued_output = File.join(tmp_dir, "queued.mka")
+  c.result("merge.set", "key" => "destination", "value" => queued_output)
+  before = c.result("merge.state")
+
+  saved = File.join(tmp_dir, "saved.mtxcfg")
+  params = { "path" => saved, "persistMetadata" => true }
+  c.result("merge.save", params)
+  expect(c.result("merge.state").values_at("global", "tracks", "undo") == before.values_at("global", "tracks", "undo"),
+         "saving changed the live replacements or undo")
+  bytes = File.binread(saved)
+  assets = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
+  c.result("jobs.add", "startNow" => true)
+  FileUtils.remove_entry(scratch)
+
+  expect(c.call("merge.save", params)["error"], "missing replacement files should make a save fail")
+  expect(File.binread(saved) == bytes, "a failed save replaced the project")
+  expect(Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*")) == assets, "a failed save left unused metadata")
+  expect(c.result("jobs.runPending")["ran"] == 1, "the saved queue did not run")
+  expect(c.result("jobs.list")["jobs"].first["status"] == "ok", "the queued edits still depend on scratch")
+  muxed, status = Open3.capture2(File.join(ROOT_DIR, "src", "mkvextract"), queued_output, "chapters")
+  expect(status.success? && muxed.include?("Edited chapter"), "the queued chapter edit did not reach the output")
+
+  reopened = c.result("merge.open", "path" => saved)
+  edited.each_key do |type|
+    row = reopened["tracks"].find { |track| track["type"] == type }
+    expect(row["overridden"] && File.file?(row["replacement"]), "the saved #{type} edit is unavailable")
+    expect(row["copy"] == (type != "global-tags"), "the saved #{type} selection changed")
+    c.result("merge.setCopy", "track" => row["id"], "copy" => true) if type == "global-tags"
+  end
+
+  output = File.join(tmp_dir, "persisted.mka")
+  xml = mux_and_extract_tags(c, output)
+  expect(xml.scan("<String>Edited tag</String>").length == 2, "the global and track tag edits did not both reach the output")
+  chapters_xml, status = Open3.capture2(File.join(ROOT_DIR, "src", "mkvextract"), output, "chapters")
+  expect(status.success? && chapters_xml.include?("Edited chapter"), "the saved chapter edit did not reach the output")
 end
 
 scenario "new discards the open configuration" do |c, tmp_dir|
@@ -2789,16 +3073,53 @@ scenario "runPending runs a queued job and streams its output" do |c, tmp_dir|
   expect(listed["warnings"] == 1, "the warning was not retained: #{listed.inspect}")
 end
 
+scenario "a renamed queue file is updated in place and stale copies cannot rerun" do |c, tmp_dir|
+  with_fake_mux(tmp_dir, "#exit 0\n#GUI#progress 100%\n")
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  job = c.result("jobs.add", "description" => "renamed", "startNow" => true)
+  original = File.join(tmp_dir, "jobQueue", "{#{job['uuid']}}.mtxcfg")
+  renamed = File.join(tmp_dir, "jobQueue", "renamed.mtxcfg")
+  pending = File.binread(original)
+  File.rename(original, renamed)
+
+  expect(c.result("jobs.runPending")["ran"] == 1, "the renamed job did not run")
+  expect(!File.exist?(original), "running created a second queue file")
+  expect(c.result("jobs.list")["jobs"].map { |entry| entry["status"] } == ["ok"], "the renamed file was not updated")
+
+  FileUtils.cp(renamed, original)
+  File.binwrite(renamed, pending)
+  expect(c.result("jobs.runPending")["ran"] == 0, "a stale pending copy ran again")
+  expect(c.result("jobs.list")["jobs"].length == 1, "the queue reported the same UUID twice")
+  c.result("jobs.remove", "uuid" => job["uuid"])
+  expect(!File.exist?(original) && !File.exist?(renamed), "removing the job left a copy behind")
+end
+
+scenario "a failed queue checkpoint leaves the previous job and the session intact" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  job = c.result("jobs.add", "description" => "read-only", "startNow" => true)
+  path = File.join(tmp_dir, "jobQueue", "{#{job['uuid']}}.mtxcfg")
+  before = File.binread(path)
+  File.chmod(0o444, path)
+  unless File.writable?(path)
+    reply = c.call("jobs.runPending")
+    expect(reply.dig("error", "code") == -32603, "the queue checkpoint did not return an RPC error")
+    expect(File.binread(path) == before, "a failed checkpoint changed the job on disk")
+    expect(c.result("jobs.list")["jobs"].first["status"] == "pending-auto", "the failed job was no longer pending")
+  end
+ensure
+  File.chmod(0o644, path) if path && File.exist?(path)
+end
+
 scenario "a running queued job is persisted before it finishes" do |c, tmp_dir|
   with_fake_mux(tmp_dir, <<~SCRIPT)
     #exit 0
     #GUI#progress 1%
-    #sleep 1
-    Multiplexing took 1 second.
+    #sleep 2
+    Multiplexing took 2 seconds.
   SCRIPT
 
   c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
-  c.result("jobs.add", "description" => "crash-safe", "startNow" => true)
+  job = c.result("jobs.add", "description" => "crash-safe", "startNow" => true)
 
   # A notification keeps the dispatch occupied without waiting for a reply.
   # Seeing progress means runMux has begun, so the job must already say Running
@@ -2811,10 +3132,33 @@ scenario "a running queued job is persisted before it finishes" do |c, tmp_dir|
   persisted = JSON.parse(File.read(queue_files.first))
   expect(persisted["status"] == 2, "the in-flight job was not persisted as Running: #{persisted['status'].inspect}")
 
+  other = Client.new(tmp_dir)
+  begin
+    expect(other.result("jobs.list")["jobs"].first["status"] == "running", "the second session cannot read the running queue")
+    refused = other.call("jobs.remove", "uuid" => job["uuid"])
+    expect(refused.dig("error", "code") == -32004, "the second session could write the running queue: #{refused.inspect}")
+  ensure
+    other.close
+  end
+
   # Wait for the synchronous dispatch to leave runMux before asking again.
   c.wait_for_notification("jobs.line")
   listed = c.result("jobs.list")["jobs"].first
   expect(listed["status"] == "ok", "the queued job did not finish: #{listed.inspect}")
+  expect(c.result("jobs.remove", "uuid" => job["uuid"])["removed"] == job["uuid"], "the finished run left the queue locked")
+end
+
+scenario "a running checkpoint without a queue writer is recovered as aborted" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  job = c.result("jobs.add", "startNow" => true)
+  path = File.join(tmp_dir, "jobQueue", "{#{job['uuid']}}.mtxcfg")
+  persisted = JSON.parse(File.read(path))
+  persisted["status"] = 2
+  File.write(path, JSON.generate(persisted))
+
+  expect(c.result("jobs.list")["jobs"].first["status"] == "aborted", "the inactive job still appears to be running")
+  expect(c.result("jobs.runPending")["ran"] == 0, "recovery started the interrupted job again")
+  expect(JSON.parse(File.read(path))["status"] == 6, "the writer did not persist the recovered status")
 end
 
 scenario "methods needing a path refuse an empty one" do |c|

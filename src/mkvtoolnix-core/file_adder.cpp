@@ -256,7 +256,7 @@ takeOut(Merge::MuxConfig &config,
   if (!held)
     return {};
 
-  removeFiles(config, { file });
+  removeFiles(config, { file }, FileRemoval::Move);
   detachLinks(*held);
 
   return held;

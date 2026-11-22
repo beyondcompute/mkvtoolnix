@@ -169,6 +169,8 @@ pub struct OpenConfig {
 #[derive(Serialize)]
 pub struct SaveConfig {
     pub path: String,
+    #[serde(rename = "persistMetadata")]
+    pub persist_metadata: bool,
 }
 
 /// One position, within the list the file is in.
@@ -298,7 +300,9 @@ pub struct SetGlobal {
 }
 
 #[derive(Serialize)]
-pub struct Run {}
+pub struct Run {
+    pub overwrite: bool,
+}
 
 #[derive(Serialize)]
 pub struct Abort {}
