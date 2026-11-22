@@ -99,8 +99,13 @@ struct SetTracksResult {
   QString             error;    // set when the request itself was malformed
 };
 
-// Applies `props` to every track it legitimately can. A track appears in the
-// result either with what was applied or with why nothing was.
-SetTracksResult setTrackProperties(QList<Merge::Track *> const &tracks, QJsonObject const &props);
+struct TrackPropertyEdit {
+  Merge::Track *track;
+  QJsonObject props;
+};
+
+// Validates all edits before writing any. Each result reports what reached
+// the track or why the property did not apply.
+SetTracksResult setTrackProperties(QList<TrackPropertyEdit> const &edits);
 
 }

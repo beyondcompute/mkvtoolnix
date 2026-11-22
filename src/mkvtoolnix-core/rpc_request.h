@@ -107,6 +107,18 @@ struct SetTrack {
   bool continues;
 };
 
+struct TrackEdit {
+  struct Copy { bool copy; };
+  struct Property { QString key; QJsonValue value; };
+  QString track;
+  std::variant<Copy, Property> change;
+};
+
+struct EditTracks {
+  static constexpr bool changesConfiguration = true;
+  QList<TrackEdit> edits;
+};
+
 struct SetGlobal {
   static constexpr bool changesConfiguration = true;
   QString key;
@@ -125,7 +137,7 @@ using Request = std::variant<Hello, Shutdown, State, Measure, BuildOptions, Vali
                              GlobalSchema, TrackSchema, FileTypes, ListJobs, RunPending,
                              New, Open, Save, Run, Identify, AddFiles, InstallEncodedTrack, AppendFiles, UnappendFiles,
                              RemoveFiles, MoveFiles, MoveTracks, CanDrop, ChaptersOf, ViewAttachment,
-                             EditTags, ReplaceMetadata, SetCopy, SetTrack, SetGlobal, Undo, Redo,
+                             EditTags, ReplaceMetadata, SetCopy, SetTrack, EditTracks, SetGlobal, Undo, Redo,
                              Languages, AddJob, RemoveJob>;
 
 struct InvalidParameters { QString message; };

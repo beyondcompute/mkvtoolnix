@@ -63,6 +63,7 @@ macro_rules! with_core {
 enum HistoryAction {
     Title(u8),
     TrackName(usize, bool),
+    EditTracks(usize, bool, bool),
     Copy(usize, bool),
     CopyVideo(bool),
     MoveTracks(usize, Vec<bool>),
@@ -81,6 +82,8 @@ fn history_action() -> impl Strategy<Value = HistoryAction> {
     prop_oneof![
         (0u8..3).prop_map(Title),
         (row.clone(), any::<bool>()).prop_map(|(row, name)| TrackName(row, name)),
+        (row.clone(), any::<bool>(), any::<bool>())
+            .prop_map(|(row, name, copy)| EditTracks(row, name, copy)),
         (row.clone(), any::<bool>()).prop_map(|(row, copy)| Copy(row, copy)),
         any::<bool>().prop_map(CopyVideo),
         (row.clone(), proptest::collection::vec(any::<bool>(), 1..4))
@@ -140,6 +143,19 @@ fn edit_history(
                 (
                     "merge.setTrack",
                     json!({"tracks": [track["id"]], "props": {"name": name}}),
+                )
+            }
+            EditTracks(row, named, copy) => {
+                let Some(track) = row_at(tracks, *row) else {
+                    return false;
+                };
+                let name = if *named { "Alternate" } else { "" };
+                (
+                    "merge.editTracks",
+                    json!({"edits": [
+                        {"kind": "property", "track": track["id"], "key": "name", "value": name},
+                        {"kind": "copy", "track": track["id"], "copy": copy},
+                    ]}),
                 )
             }
             Copy(row, copy) => {
@@ -1555,6 +1571,99 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
             rendered_tags_line(&app).contains('✓'),
             "reselecting the edit did not visibly restore its check"
         );
+    });
+}
+
+#[test]
+fn a_mixed_track_edit_commits_once_and_returns_the_resulting_state() {
+    use mtx_tui::wire::{EditTracks, TrackEdit};
+
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["One.wav", "Two.wav"]);
+        let initial = client.call("merge.new", json!({"paths": paths})).unwrap();
+        let id = |row: usize| initial["tracks"][row]["id"].as_str().unwrap().to_owned();
+        client
+            .call("merge.set", json!({"key": "title", "value": "First edit"}))
+            .unwrap();
+        let before = observe_history(&mut client).0;
+        let reply = client
+            .ask(EditTracks {
+                edits: vec![
+                    TrackEdit::Property {
+                        track: id(0),
+                        key: "name".into(),
+                        value: json!("Commentary"),
+                    },
+                    TrackEdit::Copy {
+                        track: id(1),
+                        copy: false,
+                    },
+                    TrackEdit::Property {
+                        track: id(1),
+                        key: "defaultDuration".into(),
+                        value: json!("25p"),
+                    },
+                ],
+            })
+            .unwrap();
+        assert_eq!(reply.details.applied.len(), 2);
+        assert_eq!(reply.details.applied[0].id, id(0));
+        assert_eq!(reply.details.applied[0].values["name"], "Commentary");
+        assert_eq!(reply.details.applied[1].id, id(1));
+        assert_eq!(reply.details.applied[1].values["copy"], false);
+        assert_eq!(reply.details.skipped.len(), 1);
+        assert_eq!(reply.details.skipped[0].reason, "type-mismatch");
+        assert_eq!(reply.state.tracks[0].stream().unwrap().name(), "Commentary");
+        assert!(!reply.state.tracks[1].copy);
+        let after = observe_history(&mut client).0;
+        client.call("merge.undo", json!({})).unwrap();
+        assert_eq!(observe_history(&mut client), (before, [true, true]));
+        client.call("merge.redo", json!({})).unwrap();
+        assert_eq!(observe_history(&mut client), (after, [true, false]));
+    });
+}
+
+#[test]
+fn an_invalid_track_edit_batch_preserves_state_and_redo() {
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["One.wav", "Two.wav"]);
+        let initial = client.call("merge.new", json!({"paths": paths})).unwrap();
+        let tracks = initial["tracks"].as_array().unwrap();
+        client
+            .call("merge.set", json!({"key": "title", "value": "Later"}))
+            .unwrap();
+        let redo_target = observe_history(&mut client).0;
+        let before = client.call("merge.undo", json!({})).unwrap();
+        assert_eq!(before["redo"]["can"], true);
+        let before = observe_history(&mut client);
+
+        let valid = json!({"kind": "property", "track": tracks[0]["id"], "key": "name", "value": "Changed"});
+        for (invalid, code) in [
+            (
+                json!({"kind": "property", "track": tracks[1]["id"], "key": "language", "value": "%%%"}),
+                -32602,
+            ),
+            (
+                json!({"kind": "property", "track": tracks[1]["id"], "key": "forced", "value": "yes"}),
+                -32602,
+            ),
+            (
+                json!({"kind": "copy", "track": "closed-track", "copy": false}),
+                -32001,
+            ),
+            (valid.clone(), -32602),
+        ] {
+            let result = client.call(
+                "merge.editTracks",
+                json!({"edits": [
+                    valid, {"kind": "copy", "track": tracks[0]["id"], "copy": false}, invalid,
+                ]}),
+            );
+            assert!(matches!(result, Err(CallError::Rpc(error)) if error.code == code));
+            assert_eq!(observe_history(&mut client), before);
+        }
+        client.call("merge.redo", json!({})).unwrap();
+        assert_eq!(observe_history(&mut client).0, redo_target);
     });
 }
 

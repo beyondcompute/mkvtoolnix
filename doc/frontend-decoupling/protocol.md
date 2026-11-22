@@ -40,7 +40,7 @@ follow the types in the property tables below.
 Capabilities are strings, and additive features are announced rather than implied
 by the protocol number, so a partial implementation can say what it supports:
 `merge`, `identify`, `structure`, `options`, `jobs`, `notifications`,
-`trackEditing`, `undo`, `languages`, `encodedTrack`.
+`trackEditing`, `undo`, `languages`, `encodedTrack`, `trackEditBatch`.
 
 ## Identification
 
@@ -60,8 +60,8 @@ by the protocol number, so a partial implementation can say what it supports:
 | `merge.state` | the whole state, display-shaped |
 | `merge.buildOptions` | the mkvmerge command line it would run |
 | `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |
-| `merge.run {overwrite?}` | starts a mux; answers `started` at once |
-| `merge.abort` | asks the running one to stop |
+| `merge.run {overwrite?}` | starts a mux and returns `{started, state}` |
+| `merge.abort` | asks the running mux to stop and returns `{stopping, state}` |
 
 With `persistMetadata: true`, saving copies edited chapter and tag files used
 by metadata rows to a directory beside the project and writes those paths into
@@ -119,8 +119,9 @@ Closing the last row that owns an active shared chapters or global-tags edit
 clears that edit from the configuration. Paths set directly through `merge.set`
 remain independent of source rows.
 
-`merge.state` is the shape every mutating call returns, so a front-end replaces
-its state rather than patching it. Patching means knowing the rules — that
+`merge.state` is the snapshot returned directly by structural edits and under
+`state` when a reply also reports an edit's outcome. A front-end replaces
+its state from that snapshot. Patching means knowing the rules — that
 excluding a parent excludes its appended tracks, that adding a file recomputes
 the title and the destination — and those rules are the reason this seam exists.
 
@@ -316,9 +317,10 @@ source track use the UID of the joined output track.
 | method | answers |
 |---|---|
 | `merge.replaceMetadata {track, path}` | atomically replaces that chapters/tags row; an empty path restores it; returns state |
-| `merge.setCopy {track?, tracks?, copy, continues?}` | `applied` — final effective values in request order, or one value for a single row |
+| `merge.setCopy {track?, tracks?, copy, continues?}` | `{applied, state}` with final effective values in request order, or one value for a single row |
 | `merge.setTrack {tracks, props, continues?}` | `{applied, skipped, state}` |
-| `merge.set {key, value, continues?}` | one global; answers with the stored value |
+| `merge.editTracks {edits}` | applies a document of track edits as one undo step and returns `{applied, skipped, state}` |
+| `merge.set {key, value, continues?}` | one global, with `{key, value, state}` containing the stored value |
 | `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
 | `merge.globalSchema` | the globals, their kinds, and their current values |
 
@@ -362,10 +364,14 @@ and naming it anything else is a label.
 exists so that a front-end's "keep or drop every tags row" arrives as one call
 and is therefore one thing to undo, rather than twenty-five.
 
-`setTrack` sets *one* set of values across many tracks, so many tracks with many
-different values is one call each — a column edited somewhere else and handed
-back, for instance. `continues` folds that run into one undo step, the same flag
-and the same reason as a drag: only the caller knows where the gesture ends.
+`setTrack` sets one set of values across many tracks. `editTracks` also takes
+different values per track and can combine them with copy changes. Each entry
+is either `{kind: "property", track, key, value}` or `{kind: "copy", track, copy}`.
+A track and property can occur only once in the batch. An unknown track or an
+invalid edit rejects the whole request before the configuration or history
+changes. Inapplicable properties are reported in `skipped`, alongside the
+edits that were applied. When several copy changes interact, the response
+reports the final effective copy values.
 
 **Every property `setTrack` writes, `merge.state` reports** — all sixteen, on
 every track, whatever their value. Empty and false are sent rather than omitted,

@@ -116,6 +116,7 @@ impl Greeting {
             "undo",
             "languages",
             "encodedTrack",
+            "trackEditBatch",
         ];
         if self.protocol != 1 {
             return Err(format!(
@@ -173,10 +174,16 @@ pub struct InstallEncodedTrack<'a> {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct InstalledTrack {
+pub struct Replacement {
     pub track: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StateReply<Details = Acknowledged> {
     #[serde(deserialize_with = "deserialize_state")]
     pub state: State,
+    #[serde(flatten)]
+    pub details: Details,
 }
 
 /// The configuration a session starts from.
@@ -284,18 +291,6 @@ pub struct SetCopy {
     pub copy: bool,
 }
 
-/// One track's copy flag, as half of a gesture.
-///
-/// A third struct rather than an optional field, for the reason the other two are
-/// separate: a keystroke must not carry `continues`, and a struct that can omit it
-/// makes forgetting it the default.
-#[derive(Serialize)]
-pub struct SetCopyContinuing {
-    pub track: String,
-    pub copy: bool,
-    pub continues: bool,
-}
-
 /// Several tracks' copy flags, in one call.
 ///
 /// One call rather than one per track, because keeping or dropping every tags row
@@ -306,30 +301,34 @@ pub struct SetCopyMany {
     pub copy: bool,
 }
 
-/// The same method with `continues`, for a run of edits that is one gesture.
-///
-/// A second struct rather than an optional field, as with `SetCopy` and
-/// `SetCopyMany`: one keystroke is one step and must not carry the flag, and a
-/// struct that could omit it makes forgetting it the default.
 #[derive(Serialize)]
-pub struct SetTrackMany {
-    pub tracks: Vec<String>,
-    pub props: serde_json::Map<String, serde_json::Value>,
-    /// Folds this call into the one before it. False on the first of a run, true
-    /// on the rest.
-    pub continues: bool,
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TrackEdit {
+    Copy {
+        track: String,
+        copy: bool,
+    },
+    Property {
+        track: String,
+        key: String,
+        value: serde_json::Value,
+    },
+}
+
+#[derive(Serialize)]
+pub struct EditTracks {
+    pub edits: Vec<TrackEdit>,
 }
 
 #[derive(Serialize)]
 pub struct SetTrack {
     pub tracks: Vec<String>,
-    /// The one place a `Value` still crosses this boundary outbound, and it
-    /// belongs here: which property is being set is chosen by the cell under the
+    /// Which property is being set is chosen by the cell under the
     /// cursor, and their values are variously flags, strings and numbers.
     ///
     /// It could be checked against `merge.trackSchema`, and deliberately is not:
     /// that would keep a second copy of the rules the core owns. The core answers
-    /// `skipped` with a reason instead, which [`Edited`] carries and the status
+    /// `skipped` with a reason instead, which [`TrackEditDetails`] carries and the status
     /// line reports -- an unknown property is refused rather than guessed at.
     pub props: serde_json::Map<String, serde_json::Value>,
 }
@@ -342,14 +341,18 @@ pub struct ReplaceMetadata {
     pub path: String,
 }
 
-/// What `merge.setTrack` answers: what it wrote, what it declined, and the state.
+/// What a track edit wrote and what it declined, beside the committed state.
 #[derive(Debug, Deserialize)]
-pub struct Edited {
-    #[allow(dead_code)]
-    pub applied: Vec<serde_json::Value>,
+pub struct TrackEditDetails {
+    pub applied: Vec<AppliedTrackEdit>,
     pub skipped: Vec<Skipped>,
-    #[serde(deserialize_with = "deserialize_state")]
-    pub state: State,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AppliedTrackEdit {
+    pub id: String,
+    #[serde(flatten)]
+    pub values: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One track an edit did not reach, and why.
@@ -713,7 +716,7 @@ methods! {
     Shutdown        => "core.shutdown",      Acknowledged;
     WholeState      => "merge.state",        State, decode_state;
     AddFiles        => "merge.addFiles",     State, decode_state;
-    InstallEncodedTrack<'_> => "merge.installEncodedTrack", InstalledTrack;
+    InstallEncodedTrack<'_> => "merge.installEncodedTrack", StateReply<Replacement>;
     NewConfig       => "merge.new",           State, decode_state;
     AppendFiles     => "merge.appendFiles",  State, decode_state;
     AppendOpenFiles => "merge.appendFiles",  State, decode_state;
@@ -725,8 +728,8 @@ methods! {
     MoveTracks      => "merge.moveTracks",   State, decode_state;
     Undo            => "merge.undo",         State, decode_state;
     Redo            => "merge.redo",         State, decode_state;
-    SetTrack        => "merge.setTrack",     Edited;
-    SetTrackMany    => "merge.setTrack",     Edited;
+    SetTrack        => "merge.setTrack",     StateReply<TrackEditDetails>;
+    EditTracks      => "merge.editTracks",   StateReply<TrackEditDetails>;
     Languages<'_>   => "prefs.languages",    Vocabulary;
     FileTypes       => "prefs.fileTypes",    SupportedTypes;
     TrackSchema     => "merge.trackSchema",  Schema;
@@ -735,16 +738,11 @@ methods! {
     EditTags<'_>    => "merge.editTags",     Tagged;
     ReplaceMetadata => "merge.replaceMetadata", State, decode_state;
 
-    // Answered with something this front-end does not read. `setCopy` reports the
-    // *effective* value, which it then re-reads the state for anyway -- and note
-    // before typing it that `applied` is a bare value for one track and an array
-    // for several, so a reader needs both shapes.
-    SetCopy         => "merge.setCopy",      Acknowledged;
-    SetCopyMany     => "merge.setCopy",      Acknowledged;
-    SetCopyContinuing => "merge.setCopy",    Acknowledged;
-    SetGlobal       => "merge.set",          Acknowledged;
-    Run             => "merge.run",          Acknowledged;
-    Abort           => "merge.abort",        Acknowledged;
+    SetCopy         => "merge.setCopy",      StateReply;
+    SetCopyMany     => "merge.setCopy",      StateReply;
+    SetGlobal       => "merge.set",          StateReply;
+    Run             => "merge.run",          StateReply;
+    Abort           => "merge.abort",        StateReply;
     Measure         => "merge.measure",      Acknowledged;
 
     Probe           => "encode.probe",       Ffmpeg;

@@ -514,6 +514,58 @@ errorObject(RpcError code,
   return error;
 }
 
+void
+applyCopy(Merge::MuxConfig &config,
+          Merge::Track &track,
+          bool copy) {
+  auto slot = metadataReplacementSlot(config, track);
+  if (slot && !track.m_tags.isEmpty()) {
+    // Selecting an edited metadata row activates the replacement and keeps
+    // the embedded row excluded. Deselecting parks the edit for later use.
+    if (copy)
+      *slot = track.m_tags;
+    else if (*slot == track.m_tags)
+      slot->clear();
+    setMuxThis(track, false);
+    return;
+  }
+  setMuxThis(track, copy);
+}
+
+bool
+effectiveCopy(Merge::MuxConfig const &config,
+              Merge::Track const &track) {
+  return metadataReplacementPath(track).isEmpty() ? track.m_muxThis : metadataReplacementActive(config, track);
+}
+
+void
+refreshDestination(Merge::MuxConfig &config) {
+  applyDestination(config, computeDestination(config, config.m_destination, false, DestinationEnv::defaults()));
+}
+
+DispatchResult
+committedEdit(Session const &session,
+              QJsonObject details) {
+  details[Q("state")] = stateObject(session);
+  return DispatchResult::ok(details);
+}
+
+DispatchResult
+trackEditsReply(Session const &session,
+                QList<TrackOutcome> const &outcomes) {
+  QJsonArray applied, skipped;
+  for (auto const &outcome : outcomes) {
+    auto id = session.idFor(outcome.track);
+    if (outcome.skippedReason.isEmpty()) {
+      auto fields = outcome.applied;
+      fields[Q("id")] = id;
+      applied << fields;
+    } else
+      skipped << QJsonObject{{Q("id"), id}, {Q("reason"), outcome.skippedReason}};
+  }
+  return committedEdit(session, {{Q("applied"), applied}, {Q("skipped"), skipped}});
+}
+
 // Every path, or none of them. All-or-nothing so that a caller which is about to
 // discard the open configuration -- merge.new -- can find out that a path is bad
 // while it still has something to go back to.
@@ -713,7 +765,7 @@ Server::dispatch(Rpc::Request const &request) {
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -1131,28 +1183,24 @@ Server::dispatch(Rpc::Request const &request) {
     auto const originalIndex = config.m_tracks.indexOf(original);
     config.m_tracks.move(sourceIndex, originalIndex + (sourceIndex > originalIndex ? 1 : 0));
     setMuxThis(*replacement, false);
-    auto refreshDestination = [&config]() {
-      applyDestination(config, computeDestination(config, config.m_destination, false, DestinationEnv::defaults()));
-    };
-    refreshDestination();
+    refreshDestination(config);
     m_session.undo.record(Q("adding an encoded track"), before, config);
 
     // Preserve the two selection undo steps without exposing either
     // intermediate configuration to another request.
     before = Snapshot::of(config);
     setMuxThis(*original, false);
-    refreshDestination();
+    refreshDestination(config);
     m_session.undo.record(Q("copy"), before, config);
 
     before = Snapshot::of(config);
     setMuxThis(*replacement, true);
-    refreshDestination();
+    refreshDestination(config);
     m_session.undo.record(Q("copy"), before, config);
 
     m_session.refreshIds();
     result[Q("track")] = m_session.idFor(replacement);
-    result[Q("state")] = stateObject(m_session);
-    return DispatchResult::ok(result);
+    return committedEdit(m_session, result);
   }
 
   if (auto const *command = std::get_if<Rpc::AppendFiles>(&request)) {
@@ -1511,26 +1559,8 @@ Server::dispatch(Rpc::Request const &request) {
     }
 
     auto before = Snapshot::of(*m_session.config);
-    auto copy   = command->copy;
-
-    for (auto const &track : tracks) {
-      auto slot = metadataReplacementSlot(*m_session.config, *track);
-      if (slot && !track->m_tags.isEmpty()) {
-        // The marker is the edited value; the target slot is whether it is
-        // active. Toggling copy moves only the latter. The edit itself survives
-        // until the explicit restore operation (Ctrl+U in the TUI) clears it.
-        if (copy)
-          *slot = track->m_tags;
-        else if (*slot == track->m_tags)
-          slot->clear();
-
-        // Never copy the embedded row beside the edit, active or parked.
-        setMuxThis(*track, false);
-        continue;
-      }
-
-      setMuxThis(*track, copy);
-    }
+    for (auto track : tracks)
+      applyCopy(*m_session.config, *track, command->copy);
 
     // The suffix follows what is going in. Dropping the video from a film leaves
     // an audio file, and mkvtoolnix calls that `.mka` -- Tab::onMuxThisChanged
@@ -1541,9 +1571,7 @@ Server::dispatch(Rpc::Request const &request) {
     // The same call `merge.addFiles` makes, so the same rule decides: nothing is
     // touched if the destination is one the user typed, or if the settings say
     // not to derive one at all.
-    applyDestination(*m_session.config,
-                     computeDestination(*m_session.config, m_session.config->m_destination, false,
-                                        DestinationEnv::defaults()));
+    refreshDestination(*m_session.config);
 
     // Keep the derived destination in the same undo step as the selection.
     m_session.undo.record(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config,
@@ -1553,10 +1581,10 @@ Server::dispatch(Rpc::Request const &request) {
     // append relationship. Report the final effective values in request order.
     QJsonArray applied;
     for (auto const *track : tracks)
-      applied.append(metadataReplacementPath(*track).isEmpty() ? track->m_muxThis : metadataReplacementActive(*m_session.config, *track));
+      applied.append(effectiveCopy(*m_session.config, *track));
 
     result[Q("applied")] = applied.size() == 1 ? applied.first() : QJsonValue{applied};
-    return DispatchResult::ok(result);
+    return committedEdit(m_session, result);
   }
 
   if (std::holds_alternative<Rpc::Undo>(request) || std::holds_alternative<Rpc::Redo>(request)) {
@@ -1636,7 +1664,7 @@ Server::dispatch(Rpc::Request const &request) {
     // The stored value, which is not always the one sent: a language is
     // normalised, and an enum comes back as its canonical name.
     result[Q("value")] = *applied;
-    return DispatchResult::ok(result);
+    return committedEdit(m_session, result);
   }
 
   if (std::holds_alternative<Rpc::FileTypes>(request)) {
@@ -1727,56 +1755,68 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (auto const *command = std::get_if<Rpc::SetTrack>(&request)) {
-    QList<Merge::Track *> tracks;
+    QList<TrackPropertyEdit> edits;
 
     for (auto const &id : command->tracks) {
       auto track = m_session.track(id);
       if (!track)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
-      tracks << track;
+      edits << TrackPropertyEdit{track, command->props};
     }
 
 
     auto before  = Snapshot::of(*m_session.config);
-    auto outcome = setTrackProperties(tracks, command->props);
+    auto outcome = setTrackProperties(edits);
 
     if (!outcome.error.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, outcome.error);
 
-    // After the refusal, so a request that changed nothing leaves no step. The
-    // stack drops a no-op edit of its own accord, but a refused request never
-    // reaches it at all.
-    //
-    // `continues` for the same reason a drag has it, and for a case the others
-    // cannot cover: one call sets one value across many tracks, so twenty tracks
-    // with twenty *different* values is twenty calls, and undoing them one at a
-    // time is not undoing what the caller did. Which run of calls is one gesture
-    // is the caller's to know -- editing a whole column somewhere else and
-    // handing back the result is one, twenty keystrokes are twenty.
     m_session.undo.record(Q("edit"), before, *m_session.config, command->continues);
+    return trackEditsReply(m_session, outcome.outcomes);
+  }
 
-    // Reported per track, and as what was applied rather than what was asked.
-    QJsonArray applied, skipped;
+  if (auto const *command = std::get_if<Rpc::EditTracks>(&request)) {
+    auto &config = *m_session.config;
+    QList<TrackPropertyEdit> properties;
+    QList<Merge::Track *> tracks;
+    for (auto const &edit : command->edits) {
+      auto track = m_session.track(edit.track);
+      if (!track)
+        return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(edit.track));
 
-    for (auto const &one : outcome.outcomes)
-      if (one.skippedReason.isEmpty()) {
-        auto object = one.applied;
-        object[Q("id")] = m_session.idFor(one.track);
-        applied << object;
+      tracks << track;
+      if (auto property = std::get_if<Rpc::TrackEdit::Property>(&edit.change))
+        properties << TrackPropertyEdit{track, {{property->key, property->value}}};
+    }
 
-      } else {
-        QJsonObject object;
-        object[Q("id")]     = m_session.idFor(one.track);
-        object[Q("reason")] = one.skippedReason;
-        skipped << object;
+    auto before = Snapshot::of(config);
+    auto propertyResults = setTrackProperties(properties);
+    if (!propertyResults.error.isEmpty())
+      return DispatchResult::error(RpcError::InvalidParams, propertyResults.error);
+
+    // Property edits validate across the whole batch before writing. Copy edits
+    // can then apply in request order, including dependent parent/child tracks.
+    auto hasCopyEdit = false;
+    for (qsizetype idx = 0; idx < tracks.size(); ++idx)
+      if (auto copy = std::get_if<Rpc::TrackEdit::Copy>(&command->edits[idx].change)) {
+        applyCopy(config, *tracks[idx], copy->copy);
+        hasCopyEdit = true;
       }
+    if (hasCopyEdit)
+      refreshDestination(config);
 
-    result[Q("applied")] = applied;
-    result[Q("skipped")] = skipped;
-    // Included so one round trip suffices: the caller replaces its mirror from
-    // the reply instead of following up with merge.state.
-    result[Q("state")]   = stateObject(m_session);
-    return DispatchResult::ok(result);
+    QList<TrackOutcome> outcomes;
+    auto property = propertyResults.outcomes.cbegin();
+    for (qsizetype idx = 0; idx < tracks.size(); ++idx) {
+      auto track = tracks[idx];
+      if (std::holds_alternative<Rpc::TrackEdit::Copy>(command->edits[idx].change))
+        outcomes << TrackOutcome{track, {{Q("copy"), effectiveCopy(config, *track)}}, {}};
+      else
+        outcomes << *property++;
+    }
+
+    m_session.undo.record(Q("editing tracks"), before, config);
+    return trackEditsReply(m_session, outcomes);
   }
 
   if (auto const *command = std::get_if<Rpc::CanDrop>(&request)) {
@@ -1915,7 +1955,7 @@ Server::dispatch(Rpc::Request const &request) {
     }}.detach();
 
     result[Q("started")] = true;
-    return DispatchResult::ok(result);
+    return committedEdit(m_session, result);
   }
 
   if (std::holds_alternative<Rpc::Abort>(request)) {
@@ -1924,7 +1964,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     m_session.stopMuxing();
     result[Q("stopping")] = true;
-    return DispatchResult::ok(result);
+    return committedEdit(m_session, result);
   }
 
   if (std::holds_alternative<Rpc::ListJobs>(request)) {

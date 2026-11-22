@@ -167,11 +167,19 @@ fn sent() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
-            wire::SetCopyContinuing::NAME,
-            as_json(&wire::SetCopyContinuing {
-                track: "t0".to_owned(),
-                copy: false,
-                continues: true,
+            wire::EditTracks::NAME,
+            as_json(&wire::EditTracks {
+                edits: vec![
+                    wire::TrackEdit::Copy {
+                        track: "t0".to_owned(),
+                        copy: false,
+                    },
+                    wire::TrackEdit::Property {
+                        track: "t1".to_owned(),
+                        key: "language".to_owned(),
+                        value: Value::String("de".to_owned()),
+                    },
+                ],
             }),
         ),
         (

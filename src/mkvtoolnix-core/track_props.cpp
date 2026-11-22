@@ -171,22 +171,28 @@ applyOne(Merge::Track &track,
 } // anonymous namespace
 
 SetTracksResult
-setTrackProperties(QList<Merge::Track *> const &tracks,
-                   QJsonObject const &props) {
+setTrackProperties(QList<TrackPropertyEdit> const &edits) {
   SetTracksResult result;
 
-  if (props.isEmpty()) {
-    result.error = Q("no properties given");
-    return result;
-  }
-
-  // Reject the whole request on an unknown key rather than silently applying
-  // the rest: a front-end with a typo should hear about it, not half-succeed.
-  for (auto const &key : props.keys())
-    if (!findTrackProperty(key)) {
-      result.error = Q("unknown property: %1").arg(key);
+  for (auto const &[track, props] : edits) {
+    if (props.isEmpty()) {
+      result.error = Q("no properties given");
       return result;
     }
+
+    for (auto it = props.begin(); it != props.end(); ++it) {
+      auto property = findTrackProperty(it.key());
+      if (!property) {
+        result.error = Q("unknown property: %1").arg(it.key());
+        return result;
+      }
+      auto isBool = property->kind == PropKind::Bool;
+      if (isBool ? !it.value().isBool() : !it.value().isString()) {
+        result.error = Q("%1 must be %2").arg(it.key(), isBool ? Q("a boolean") : Q("a string"));
+        return result;
+      }
+    }
+  }
 
   // Twice over the same pairs: once asking, once doing. A value that cannot be
   // stored -- a language tag that does not parse -- must cost nothing, and
@@ -198,7 +204,7 @@ setTrackProperties(QList<Merge::Track *> const &tracks,
   // unusable value was not. QJsonObject::keys() is sorted, so whether that
   // showed depended on the alphabet.
   for (auto write : { false, true })
-  for (auto track : tracks) {
+  for (auto const &[track, props] : edits) {
     TrackOutcome outcome;
     outcome.track = track;
 

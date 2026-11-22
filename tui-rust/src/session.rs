@@ -98,35 +98,19 @@ pub fn apply(
     // declined to do, and applied after the state is adopted so that
     // adopting cannot clear it.
     let mut note: Option<String> = None;
-    // Most calls whose reply is not a state changed the state and need one
-    // fetched. Saving is deliberately the exception: it writes a snapshot and
-    // changes nothing on screen.
-    let mut refetch = true;
-
     // Asked of the request before it is sent, because the reply is a whole state
     // and a whole state does not say what arrived in it. See
     // `Request::brings_files`.
     let brings_files = request.brings_files();
 
     let reply = match request {
-        Request::SetCopy { track, copy } => client.ask(wire::SetCopy { track, copy }).map(|_| None),
+        Request::SetCopy { track, copy } => client
+            .ask(wire::SetCopy { track, copy })
+            .map(|reply| Some(reply.state)),
+        Request::SetCopyMany { tracks, copy } => client
+            .ask(wire::SetCopyMany { tracks, copy })
+            .map(|reply| Some(reply.state)),
 
-        // One call per track, because the core has no bulk setCopy --
-        // and one refetch afterwards rather than twenty-six, since only
-        // the last state matters. The first failure stops the run: a
-        // half-applied "drop all tags" is worse than a refused one.
-        // One call, not one per track. Keeping or dropping every tags
-        // row is one decision, and sending it as one call is what makes
-        // it one thing to take back rather than twenty-five.
-        Request::SetCopyMany { tracks, copy } => {
-            client.ask(wire::SetCopyMany { tracks, copy }).map(|_| None)
-        }
-
-        // The reply carries the new state and what it declined to do.
-        // `skipped` is read rather than predicted: which properties
-        // apply to which track type is the core's to know, and a
-        // front-end that decided for itself would be keeping a second
-        // copy of the schema.
         Request::SetTrack {
             tracks,
             property,
@@ -134,27 +118,19 @@ pub fn apply(
         } => {
             let mut props = serde_json::Map::new();
             props.insert(property.clone(), value);
-
-            client.ask(wire::SetTrack { tracks, props }).map(|edited| {
-                note = refused(&edited.skipped, &property);
-                // Nested there, where every other method answers with the state
-                // itself: setTrack has three things to report.
-                Some(edited.state)
+            client.ask(wire::SetTrack { tracks, props }).map(|reply| {
+                note = refused(&reply.details.skipped, &property);
+                Some(reply.state)
             })
         }
 
-        // Answers with the stored value rather than a state -- a destination is
-        // normalised on the way in -- so the state is refetched afterwards, the
-        // way setCopy's is.
-        Request::SetGlobal { key, value } => {
-            client.ask(wire::SetGlobal { key, value }).map(|_| None)
-        }
-
-        // Both answer at once -- the mux runs on its own thread -- so the state
-        // is refetched to pick up `muxing`, and the progress arrives as
-        // notifications from then on.
-        Request::Mux { overwrite } => client.ask(wire::Run { overwrite }).map(|_| None),
-        Request::Abort => client.ask(wire::Abort {}).map(|_| None),
+        Request::SetGlobal { key, value } => client
+            .ask(wire::SetGlobal { key, value })
+            .map(|reply| Some(reply.state)),
+        Request::Mux { overwrite } => client
+            .ask(wire::Run { overwrite })
+            .map(|reply| Some(reply.state)),
+        Request::Abort => client.ask(wire::Abort {}).map(|reply| Some(reply.state)),
 
         // Not to the core: this is the one request in the program that goes to
         // the other sidecar. The result becomes a file, and a file is something
@@ -256,7 +232,6 @@ pub fn apply(
         Request::OpenConfig { path } => client.ask(wire::OpenConfig { path }).map(Some),
 
         Request::SaveConfig { path } => {
-            refetch = false;
             let shown = path.clone();
             client
                 .ask(wire::SaveConfig {
@@ -320,73 +295,45 @@ pub fn apply(
             Ok(None)
         }
 
-        // What came back from the editor. One call per track, because setTrack
-        // writes one set of values across many and these are many values -- and
-        // `continues` on all but the first is what makes the whole session one
-        // press of `u` rather than one per line.
         Request::SetMany { edits } => {
-            let mut first = true;
-            let mut declined = Vec::new();
-            let mut done = 0;
-
-            let outcome = edits.iter().try_for_each(|edit| {
-                let continues = !std::mem::replace(&mut first, false);
-
-                // `copy` is not a setTrack property -- keeping a row is
-                // merge.setCopy, a different call with rules of its own. It is
-                // still a column, and the one every kind of row has. See
-                // `document::the_copy_column`.
-                if edit.property == "copy" {
-                    return client
-                        .ask(wire::SetCopyContinuing {
-                            track: edit.track.clone(),
-                            copy: edit.value.as_bool().unwrap_or(false),
-                            continues,
+            let edits = edits
+                .into_iter()
+                .map(|edit| {
+                    let crate::document::Edit {
+                        track,
+                        property,
+                        value,
+                    } = edit;
+                    if property == "copy" {
+                        let copy = value.as_bool().ok_or_else(|| {
+                            CallError::Protocol("a document copy edit must carry a boolean".into())
+                        })?;
+                        Ok(wire::TrackEdit::Copy { track, copy })
+                    } else {
+                        Ok(wire::TrackEdit::Property {
+                            track,
+                            key: property,
+                            value,
                         })
-                        .map(|_| done += 1);
-                }
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>();
 
-                let mut props = serde_json::Map::new();
-                props.insert(edit.property.clone(), edit.value.clone());
-
-                client
-                    .ask(wire::SetTrackMany {
-                        tracks: vec![edit.track.clone()],
-                        props,
-                        continues,
-                    })
-                    .map(|edited| {
-                        declined.extend(edited.skipped);
-                        done += 1;
-                    })
-            });
-
-            // The count, and anything the core would not do. Said even when
-            // every line took: the screen shows the table, and "16 tracks
-            // changed" is the difference between believing it worked and
-            // checking sixteen rows.
-            match outcome {
-                Ok(()) => {
-                    note = Some(match (done, declined.first()) {
-                        (_, Some(first)) => format!(
-                            "{done} changed, {} declined: {}",
-                            declined.len(),
-                            first.reason
+            edits
+                .and_then(|edits| client.ask(wire::EditTracks { edits }))
+                .map(|reply| {
+                    let applied = reply.details.applied.len();
+                    note = Some(match reply.details.skipped.first() {
+                        Some(first) => format!(
+                            "{applied} applied, {} declined: {}",
+                            reply.details.skipped.len(),
+                            first.reason,
                         ),
-                        (1, None) => "1 track changed".to_owned(),
-                        (many, None) => format!("{many} tracks changed"),
+                        None if applied == 1 => "1 track edit applied".to_owned(),
+                        None => format!("{applied} track edits applied"),
                     });
-                    Ok(None)
-                }
-
-                // Part of the way through, and saying so. The core applied what
-                // it applied; pretending otherwise would leave the reader
-                // looking for changes that are there.
-                Err(error) => {
-                    note = Some(format!("{done} changed, then: {error}"));
-                    Ok(None)
-                }
-            }
+                    Some(reply.state)
+                })
         }
 
         // One core operation owns the invariant: the edited file is active if
@@ -397,8 +344,8 @@ pub fn apply(
             client.ask(wire::ReplaceMetadata { track, path }).map(Some)
         }
 
-        Request::Undo => client.ask(wire::Undo {}).map(|_| None),
-        Request::Redo => client.ask(wire::Redo {}).map(|_| None),
+        Request::Undo => client.ask(wire::Undo {}).map(Some),
+        Request::Redo => client.ask(wire::Redo {}).map(Some),
 
         // A drag crosses one row at a time -- that is what makes the row
         // move under the pointer -- so it is several calls by necessity.
@@ -434,21 +381,7 @@ pub fn apply(
     };
 
     match reply {
-        // Every mutating call returns the new state; adopt it rather
-        // than patching, because patching means knowing rules the core
-        // owns.
-        //
-        // Already a `State` by the time it arrives: the parse happens where the
-        // message does, so a state that will not read is one error from one
-        // place rather than a second failure mode at each site.
         Ok(Some(state)) => application.adopt(state),
-
-        // setCopy answers with what it applied rather than a state, so
-        // re-read it.
-        Ok(None) if refetch => match client.ask(wire::WholeState {}) {
-            Ok(state) => application.adopt(state),
-            Err(error) => application.message = Some(error.to_string()),
-        },
 
         Ok(None) => {}
 
@@ -562,7 +495,7 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
     }) {
         Ok(installed) => {
             application.adopt(installed.state);
-            application.encoded(installed.track, job.track.clone());
+            application.encoded(installed.details.track, job.track.clone());
             measure(client, application);
             "re-encoded — the new track is in place, the original is unselected".to_owned()
         }

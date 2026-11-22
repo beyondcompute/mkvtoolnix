@@ -3,6 +3,7 @@
 #include <type_traits>
 
 #include <QJsonArray>
+#include <QSet>
 
 #include "common/qt.h"
 #include "mkvtoolnix-core/rpc_request.h"
@@ -90,6 +91,13 @@ public:
     if (!value.isObject())
       invalid(name, Q("must be an object"));
     return value.toObject();
+  }
+
+  QJsonArray array(QString const &name) const {
+    auto entries = m_object.value(name).toArray();
+    if (entries.isEmpty())
+      invalid(name, Q("must be a non-empty array"));
+    return entries;
   }
 
   [[noreturn]] void invalid(QString const &name, QString const &reason) const {
@@ -195,6 +203,29 @@ decodeRequest(QString const &method,
   }
   if (method == Q("merge.setTrack"))
     return SetTrack{p.list(Q("tracks")), p.object(Q("props")), p.flag(Q("continues"))};
+  if (method == Q("merge.editTracks")) {
+    QList<TrackEdit> edits;
+    QSet<std::pair<QString, QString>> seen;
+    for (auto const &entry : p.array(Q("edits"))) {
+      auto editObject = entry.toObject();
+      Parameters edit{method, editObject};
+      auto track = edit.text(Q("track"));
+      auto kind  = edit.text(Q("kind"));
+      QString key;
+      if (kind == Q("copy")) {
+        key = Q("copy");
+        edits << TrackEdit{track, TrackEdit::Copy{edit.flag(Q("copy"), true)}};
+      } else if (kind == Q("property")) {
+        key = edit.text(Q("key"));
+        edits << TrackEdit{track, TrackEdit::Property{key, edit.value(Q("value"))}};
+      } else
+        edit.invalid(Q("kind"), Q("must be copy or property"));
+      if (seen.contains({track, key}))
+        edit.invalid(Q("edits"), Q("must not repeat a property for the same track"));
+      seen.insert({track, key});
+    }
+    return EditTracks{std::move(edits)};
+  }
   if (method == Q("merge.set"))
     return SetGlobal{p.text(Q("key")), p.value(Q("value")), p.flag(Q("continues"))};
 
