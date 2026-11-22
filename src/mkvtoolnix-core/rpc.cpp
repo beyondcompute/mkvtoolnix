@@ -514,14 +514,6 @@ errorObject(RpcError code,
   return error;
 }
 
-QStringList
-stringList(QJsonValue const &value) {
-  QStringList list;
-  for (auto const &entry : value.toArray())
-    list << entry.toString();
-  return list;
-}
-
 // Every path, or none of them. All-or-nothing so that a caller which is about to
 // discard the open configuration -- merge.new -- can find out that a path is bad
 // while it still has something to go back to.
@@ -658,24 +650,6 @@ Server::notify(QString const &method,
 
 namespace {
 
-bool
-mutatesMergeConfiguration(QString const &method) {
-  return (method == Q("merge.new"))
-      || (method == Q("merge.open"))
-      || (method == Q("merge.addFiles"))
-      || (method == Q("merge.appendFiles"))
-      || (method == Q("merge.unappendFiles"))
-      || (method == Q("merge.removeFiles"))
-      || (method == Q("merge.replaceMetadata"))
-      || (method == Q("merge.setCopy"))
-      || (method == Q("merge.undo"))
-      || (method == Q("merge.redo"))
-      || (method == Q("merge.set"))
-      || (method == Q("merge.setTrack"))
-      || (method == Q("merge.moveFiles"))
-      || (method == Q("merge.moveTracks"));
-}
-
 QJsonObject
 describeJob(QueuedJob const &job) {
   QJsonObject object;
@@ -689,27 +663,6 @@ describeJob(QueuedJob const &job) {
   return object;
 }
 
-// A direction, said rather than defaulted.
-//
-// This was `params[Q("direction")].toString() == Q("up")` at both call sites,
-// which reads an absent key -- or a misspelled one, or "Up" -- as *down*. So a
-// caller that meant up moved the track the other way and was told it worked, and
-// a move is an edit rather than a query. The documentation has always listed
-// `direction` as required; only the code was generous.
-// Takes the word rather than the object, so that the parameter is read where it
-// is used: `tests/corpus/rpc.rb` compares the keys each handler reads against the
-// ones protocol.md promises, and a read hidden inside a helper is a read it cannot
-// see -- it said so the moment this was written the other way.
-std::optional<bool>
-upwards(QString const &named) {
-  if (named == Q("up"))
-    return true;
-  if (named == Q("down"))
-    return false;
-
-  return std::nullopt;
-}
-
 QString
 describeMuxStatus(MuxOutcome::Status status) {
   return status == MuxOutcome::Status::DoneOk       ? Q("ok")
@@ -721,18 +674,17 @@ describeMuxStatus(MuxOutcome::Status status) {
 } // anonymous namespace
 
 DispatchResult
-Server::dispatch(QString const &method,
-                 QJsonObject const &params) {
+Server::dispatch(Rpc::Request const &request) {
   QJsonObject result;
 
   // The worker below owns an immutable snapshot, but allowing the visible
   // configuration to change while that snapshot is being muxed is still a
   // trap: the destination and track choices on screen would no longer describe
   // the file being written. Queries, saving, progress and abort remain usable.
-  if (m_session.muxing() && mutatesMergeConfiguration(method))
+  if (m_session.muxing() && Rpc::changesConfiguration(request))
     return DispatchResult::error(RpcError::InvalidParams, Q("the configuration cannot be changed while a mux is running"));
 
-  if (method == Q("core.hello")) {
+  if (std::holds_alternative<Rpc::Hello>(request)) {
     result[Q("protocol")] = PROTOCOL_VERSION;
     result[Q("version")]  = Q(get_version_info("mkvtoolnix-core"));
 
@@ -747,12 +699,12 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("core.shutdown")) {
+  if (std::holds_alternative<Rpc::Shutdown>(request)) {
     m_shutdown = true;
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.new")) {
+  if (auto const *command = std::get_if<Rpc::New>(&request)) {
     // Optionally with files: "start over from these". A session's opening
     // configuration is not an edit to it -- nothing preceded it to go back to --
     // and this is where a front-end says so. Without it, the files named on a
@@ -761,16 +713,8 @@ Server::dispatch(QString const &method,
     //
     // The same thing merge.open means, by the same mechanism: a starting point
     // is whatever the stack was cleared over.
-    auto pathsValue = params[Q("paths")];
-    if (!pathsValue.isUndefined()) {
-      auto entries = pathsValue.toArray();
-      if (!pathsValue.isArray() || !std::all_of(entries.begin(), entries.end(), [](auto const &entry) { return entry.isString() && !entry.toString().isEmpty(); }))
-        return DispatchResult::error(RpcError::InvalidParams, Q("merge.new paths must be an array of non-empty strings"));
-    }
-    auto paths = stringList(pathsValue);
-
     QString error;
-    auto identified = identifyAll(paths, error);
+    auto identified = identifyAll(command->paths, error);
 
     // Before the reset, so a mistyped path costs nothing. The configuration that
     // is open outlives a merge.new that could not be carried out, exactly as it
@@ -789,10 +733,8 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(stateObject(m_session));
   }
 
-  if (method == Q("merge.open")) {
-    auto path = params[Q("path")].toString();
-    if (path.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.open needs a path"));
+  if (auto const *command = std::get_if<Rpc::Open>(&request)) {
+    auto const &path = command->path;
 
     // Loaded into a temporary and only adopted on success. Resetting first
     // would mean a front-end that opens a corrupt file loses whatever it had
@@ -816,17 +758,11 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(stateObject(m_session));
   }
 
-  if (method == Q("merge.save")) {
-    auto path = params[Q("path")].toString();
-    if (path.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.save needs a path"));
-
-    auto persistMetadata = params[Q("persistMetadata")];
-    if (!persistMetadata.isUndefined() && !persistMetadata.isBool())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.save persistMetadata must be a boolean"));
+  if (auto const *command = std::get_if<Rpc::Save>(&request)) {
+    auto const &path = command->path;
 
     try {
-      if (persistMetadata.toBool()) {
+      if (command->persistMetadata) {
         saveWithMetadata(m_session.config, path, [&path](auto const &snapshot) {
           snapshot->save(path);
         });
@@ -844,10 +780,10 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.state"))
+  if (std::holds_alternative<Rpc::State>(request))
     return DispatchResult::ok(stateObject(m_session));
 
-  if (method == Q("merge.measure")) {
+  if (std::holds_alternative<Rpc::Measure>(request)) {
     // Per-track byte counts and bitrates, for the files that carry no
     // statistics tags. mkvmerge writes those into everything it produces; a
     // file from another muxer has none, and then the only way to know is to
@@ -1065,7 +1001,7 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(measurementResult);
   }
 
-  if (method == Q("merge.buildOptions")) {
+  if (std::holds_alternative<Rpc::BuildOptions>(request)) {
     // DontEscape, because a front-end receives an argv array and spawns
     // mkvmerge directly.
     //
@@ -1084,7 +1020,7 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("identify.file")) {
+  if (auto const *command = std::get_if<Rpc::Identify>(&request)) {
     // Identify without adding. A front-end offering a file picker wants to
     // show what a file contains before committing to it, and merge.addFiles
     // is a one-way door -- it applies the defaults engine, sorts by type and
@@ -1097,9 +1033,7 @@ Server::dispatch(QString const &method,
     // hermetic identification by putting a fake mkvmerge on PATH, with no
     // patch at all, so the door would buy a second route to a property we
     // already have at a price we have been avoiding paying.
-    auto path = params[Q("path")].toString();
-    if (path.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("identify.file needs a path"));
+    auto const &path = command->path;
 
     QString error;
     auto file = identifyFile(path, error);
@@ -1125,15 +1059,13 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.addFiles")) {
+  if (auto const *command = std::get_if<Rpc::AddFiles>(&request)) {
     // Recorded rather than clearing the stack. A record owns the files it names,
     // so the ones this adds stay alive when an undo takes them out again -- which
     // is what lets a redo put back the same objects, with the ids and the ticks
     // they had, instead of reading them off the disk a second time.
     auto before = Snapshot::of(*m_session.config);
-    auto paths = stringList(params[Q("paths")]);
-    if (paths.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.addFiles needs paths"));
+    auto const &paths = command->paths;
 
     QString error;
     auto identified = identifyAll(paths, error);
@@ -1147,43 +1079,20 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(stateObject(m_session));
   }
 
-  if (method == Q("merge.appendFiles")) {
+  if (auto const *command = std::get_if<Rpc::AppendFiles>(&request)) {
     auto before = Snapshot::of(*m_session.config);
     // The other half of adding. mkvmerge concatenates an appended file onto the
     // one it is appended to instead of muxing them side by side, which is what
     // people reach for when a recording is split across several files.
-    // Absent and unknown are different failures, and saying so is not
-    // pedantry: an absent key reads as an empty string, an empty string finds
-    // no file, and "no such file: " -- naming nothing -- is what a front-end
-    // spelling this key differently got for every append it ever sent. One of
-    // those is a bug in the caller's message and the other is a bug in its
-    // bookkeeping, and a caller cannot tell them apart from one code.
-    auto targetId = params[Q("target")].toString();
-    if (targetId.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles needs a target"));
-
+    auto const &targetId = command->target;
     auto target = m_session.file(targetId);
     if (!target)
       return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(targetId));
 
-    // Paths to read, or files already open to move -- one of the two, the same
-    // shape merge.setCopy uses for `track` and `tracks`. A request carrying both
-    // is refused rather than half honoured: they mean different things about the
-    // files that come out the other end (fresh objects, or the same ones), and a
-    // caller that sent both has not decided which it wanted.
-    auto wantsPaths = params.contains(Q("paths"));
-    auto wantsOpen  = params.contains(Q("files"));
-
-    if (wantsPaths && wantsOpen)
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles takes paths or files, not both"));
-
-    if (!wantsPaths && !wantsOpen)
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles needs paths or files"));
-
-    if (wantsOpen) {
+    if (auto const *open = std::get_if<Rpc::AppendFiles::OpenFiles>(&command->sources)) {
       QList<Merge::SourceFile *> files;
 
-      for (auto const &id : stringList(params[Q("files")])) {
+      for (auto const &id : open->files) {
         auto file = m_session.file(id);
         if (!file)
           return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));
@@ -1209,8 +1118,6 @@ Server::dispatch(QString const &method,
         files << file;
       }
 
-      if (files.isEmpty())
-        return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles needs files"));
 
       appendOpenFiles(*m_session.config, target, files);
 
@@ -1231,10 +1138,7 @@ Server::dispatch(QString const &method,
       return DispatchResult::ok(stateObject(m_session));
     }
 
-    auto paths = stringList(params[Q("paths")]);
-    if (paths.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.appendFiles needs paths"));
-
+    auto const &paths = std::get<Rpc::AppendFiles::Paths>(command->sources).paths;
     QString error;
     auto identified = identifyAll(paths, error);
 
@@ -1251,19 +1155,17 @@ Server::dispatch(QString const &method,
     // gesture. It is no longer what makes un-appending one step -- that has its
     // own method now -- but a drag that drops four files is still one thing to
     // take back.
-    m_session.undo.record(Q("appending"), before, *m_session.config, params[Q("continues")].toBool());
+    m_session.undo.record(Q("appending"), before, *m_session.config, command->continues);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
 
-  if (method == Q("merge.chaptersOf")) {
+  if (auto const *command = std::get_if<Rpc::ChaptersOf>(&request)) {
     // Identification says how many chapters a file has, which is all the merge
     // side ever needed: mkvmerge either copies them or does not. Editing them
     // needs the chapters themselves, and the only way to have them is to open
     // the file -- so this does what mkvextract does, with the same writer.
-    auto id = params[Q("file")].toString();
-    if (id.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.chaptersOf needs a file"));
+    auto const &id = command->file;
 
     auto file = m_session.file(id);
     if (!file)
@@ -1316,7 +1218,7 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.viewAttachment")) {
+  if (auto const *command = std::get_if<Rpc::ViewAttachment>(&request)) {
     // An attachment's bytes are only in the file, so looking at one means
     // reading it out -- the same shape as merge.chaptersOf. What comes back is a
     // path a front-end can hand to the desktop.
@@ -1325,13 +1227,9 @@ Server::dispatch(QString const &method,
     // sniffed rather than believed. See mkvtoolnix-core/attachments.h: on every
     // desktop the handler is chosen by the extension, so writing the extension
     // ourselves is the only thing that makes the allowlist mean anything.
-    auto id = params[Q("track")].toString();
-    if (id.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.viewAttachment needs a track"));
+    auto const &id = command->track;
 
-    auto into = params[Q("into")].toString();
-    if (into.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.viewAttachment needs a directory to write into"));
+    auto const &into = command->into;
 
     auto track = m_session.track(id);
     if (!track)
@@ -1362,18 +1260,14 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.editTags")) {
+  if (auto const *command = std::get_if<Rpc::EditTags>(&request)) {
     // A tags row reports a count, so seeing what is in it means reading the file --
     // the same shape as merge.chaptersOf and merge.viewAttachment. What comes back
     // is a path a front-end can hand to a viewer, written read-only because nothing
     // reads it back.
-    auto id = params[Q("track")].toString();
-    if (id.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("%1 needs a track").arg(method));
+    auto const &id = command->track;
 
-    auto into = params[Q("into")].toString();
-    if (into.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("%1 needs a directory to write into").arg(method));
+    auto const &into = command->into;
 
     auto row = m_session.track(id);
     if (!row)
@@ -1420,7 +1314,7 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.unappendFiles")) {
+  if (auto const *command = std::get_if<Rpc::UnappendFiles>(&request)) {
     auto before = Snapshot::of(*m_session.config);
 
     // The one operation the Qt GUI has no counterpart for, and the reason it is
@@ -1428,9 +1322,7 @@ Server::dispatch(QString const &method,
     // reads it off the disk a second time and gives back a different object --
     // new ids, the selections a newly added file gets, nothing left of what a
     // scan measured. This moves it, so none of that is lost.
-    auto ids = stringList(params[Q("files")]);
-    if (ids.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.unappendFiles needs files"));
+    auto const &ids = command->files;
 
     QList<Merge::SourceFile *> files;
 
@@ -1462,18 +1354,9 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(stateObject(m_session));
   }
 
-  if (method == Q("merge.removeFiles")) {
+  if (auto const *command = std::get_if<Rpc::RemoveFiles>(&request)) {
     auto before = Snapshot::of(*m_session.config);
-    // `files`, as the documentation promises and as every other method here
-    // names the objects it acts on -- `tracks`, `paths`, `target`. It read
-    // `ids` while the front-end sent `files`, and an untyped bag makes that
-    // silent: an absent key is an empty list, an empty list removes nothing,
-    // and the reply is a successful state with the file still in it. Empty is
-    // refused now for the same reason -- asking to remove nothing is a bug in
-    // the caller, and a no-op that answers ok is how this hid.
-    auto ids = stringList(params[Q("files")]);
-    if (ids.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.removeFiles needs files"));
+    auto const &ids = command->files;
 
     QVector<Merge::SourceFile *> files;
 
@@ -1491,18 +1374,13 @@ Server::dispatch(QString const &method,
     // fresh reading of the same path. Its id, its ticks and what a scan learned
     // about it all come back with it.
     m_session.undo.record(files.size() > 1 ? Q("closing files") : Q("closing a file"), before, *m_session.config,
-                          params[Q("continues")].toBool());
+                          command->continues);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
 
-  if (method == Q("merge.replaceMetadata")) {
-    auto id = params[Q("track")].toString();
-    if (id.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.replaceMetadata needs a track"));
-
-    if (!params[Q("path")].isString())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.replaceMetadata needs a path"));
+  if (auto const *command = std::get_if<Rpc::ReplaceMetadata>(&request)) {
+    auto const &id = command->track;
 
     auto row = m_session.track(id);
     if (!row)
@@ -1512,7 +1390,7 @@ Server::dispatch(QString const &method,
     if (!slot)
       return DispatchResult::error(RpcError::InvalidParams, Q("%1 is not a chapters or tags row").arg(id));
 
-    auto path = params[Q("path")].toString();
+    auto const &path = command->path;
     if (!path.isEmpty()) {
       QString error;
       if (!metadataEntries(*row, path, error))
@@ -1547,40 +1425,17 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(stateObject(m_session));
   }
 
-  if (method == Q("merge.setCopy")) {
-    // One track or many. Many because a front-end's "keep or drop every tags
-    // row" is one decision, and sending it as one call is what makes it one
-    // thing to undo rather than twenty-five.
-    // Named, rather than an empty id standing in for a missing key. Without
-    // this the fallback produced a list holding one empty string, which failed
-    // the lookup below as "no such track: " -- naming nothing, and telling a
-    // caller its bookkeeping was wrong when its message was.
-    if (!params.contains(Q("track")) && !params.contains(Q("tracks")))
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.setCopy needs a track or tracks"));
-
+  if (auto const *command = std::get_if<Rpc::SetCopy>(&request)) {
     QList<Merge::Track *> tracks;
-    auto named = params.contains(Q("tracks")) ? stringList(params[Q("tracks")]) : QStringList{params[Q("track")].toString()};
-
-    for (auto const &id : named) {
+    for (auto const &id : command->tracks) {
       auto track = m_session.track(id);
       if (!track)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
       tracks << track;
     }
 
-    if (tracks.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.setCopy needs a track"));
-
-    // Said, not assumed. `toBool()` on an absent key is false, so a request that
-    // named a track and forgot to say what to do with it *unticked* the track --
-    // an edit nobody asked for, answered as though they had. A value that is not
-    // a boolean is the same mistake with a different spelling: `"true"` reads as
-    // false here.
-    if (!params[Q("copy")].isBool())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.setCopy needs copy to be true or false"));
-
     auto before = Snapshot::of(*m_session.config);
-    auto copy   = params[Q("copy")].toBool();
+    auto copy   = command->copy;
 
     for (auto const &track : tracks) {
       auto slot = metadataReplacementSlot(*m_session.config, *track);
@@ -1605,7 +1460,7 @@ Server::dispatch(QString const &method,
     // properties. The front-end is the only thing that knows those calls came
     // from one saved document.
     m_session.undo.record(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config,
-                          params[Q("continues")].toBool());
+                          command->continues);
 
     // The suffix follows what is going in. Dropping the video from a film leaves
     // an audio file, and mkvtoolnix calls that `.mka` -- Tab::onMuxThisChanged
@@ -1630,8 +1485,8 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if ((method == Q("merge.undo")) || (method == Q("merge.redo"))) {
-    auto moved = method == Q("merge.undo") ? m_session.undo.undo(*m_session.config)
+  if (std::holds_alternative<Rpc::Undo>(request) || std::holds_alternative<Rpc::Redo>(request)) {
+    auto moved = std::holds_alternative<Rpc::Undo>(request) ? m_session.undo.undo(*m_session.config)
                                            : m_session.undo.redo(*m_session.config);
 
     // Rebuilt, which it never used to need: undo changed fields and order, and
@@ -1650,7 +1505,7 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(state);
   }
 
-  if (method == Q("merge.globalSchema")) {
+  if (std::holds_alternative<Rpc::GlobalSchema>(request)) {
     // The output-tab fields, published rather than hand-listed on both sides.
     // Each carries its current value too, so a front-end can render the pane
     // from one call instead of a schema call plus a state read.
@@ -1687,12 +1542,12 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.set")) {
-    auto key    = params[Q("key")].toString();
+  if (auto const *command = std::get_if<Rpc::SetGlobal>(&request)) {
+    auto key    = command->key;
     auto before = Snapshot::of(*m_session.config);
 
     QString error;
-    auto applied = setGlobalProperty(*m_session.config, key, params[Q("value")], error);
+    auto applied = setGlobalProperty(*m_session.config, key, command->value, error);
 
     if (!applied)
       return DispatchResult::error(RpcError::InvalidParams, error);
@@ -1701,7 +1556,7 @@ Server::dispatch(QString const &method,
     // reason every other property method has it: a saved document can contain
     // globals and track properties, and the front-end is the only thing that
     // knows those calls were one gesture.
-    m_session.undo.record(Q("edit"), before, *m_session.config, params[Q("continues")].toBool());
+    m_session.undo.record(Q("edit"), before, *m_session.config, command->continues);
 
     result[Q("key")]   = key;
     // The stored value, which is not always the one sent: a language is
@@ -1710,7 +1565,7 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("prefs.fileTypes")) {
+  if (std::holds_alternative<Rpc::FileTypes>(request)) {
     // What this build can read, as mkvmerge's own table of it -- the same table
     // the Qt GUI builds its file dialog's filters from (Util::FileTypeFilter).
     //
@@ -1744,17 +1599,15 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("prefs.languages")) {
+  if (auto const *command = std::get_if<Rpc::Languages>(&request)) {
     // Searched rather than listed: there are 8,783 of them, and half a megabyte
     // of JSON at startup to serve the session that opens a picker is not a
     // trade worth making. See languages.h.
-    auto limit = params.contains(Q("limit")) ? params[Q("limit")].toInt() : 40;
-
-    result[Q("languages")] = languagesMatching(params[Q("query")].toString(), std::max(1, limit));
+    result[Q("languages")] = languagesMatching(command->query, std::max(1, command->limit));
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.trackSchema")) {
+  if (std::holds_alternative<Rpc::TrackSchema>(request)) {
     // The applicability rules, served rather than duplicated. A front-end
     // renders its editor from this and gets "cropping is video-only" right
     // without knowing it -- which is the point, because that fact belongs to
@@ -1799,21 +1652,19 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.setTrack")) {
+  if (auto const *command = std::get_if<Rpc::SetTrack>(&request)) {
     QList<Merge::Track *> tracks;
 
-    for (auto const &id : stringList(params[Q("tracks")])) {
+    for (auto const &id : command->tracks) {
       auto track = m_session.track(id);
       if (!track)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
       tracks << track;
     }
 
-    if (tracks.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.setTrack needs tracks"));
 
     auto before  = Snapshot::of(*m_session.config);
-    auto outcome = setTrackProperties(tracks, params[Q("props")].toObject());
+    auto outcome = setTrackProperties(tracks, command->props);
 
     if (!outcome.error.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, outcome.error);
@@ -1828,7 +1679,7 @@ Server::dispatch(QString const &method,
     // time is not undoing what the caller did. Which run of calls is one gesture
     // is the caller's to know -- editing a whole column somewhere else and
     // handing back the result is one, twenty keystrokes are twenty.
-    m_session.undo.record(Q("edit"), before, *m_session.config, params[Q("continues")].toBool());
+    m_session.undo.record(Q("edit"), before, *m_session.config, command->continues);
 
     // Reported per track, and as what was applied rather than what was asked.
     QJsonArray applied, skipped;
@@ -1854,12 +1705,12 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.canDrop")) {
+  if (auto const *command = std::get_if<Rpc::CanDrop>(&request)) {
     // A query, not an attempt. A front-end asks before offering the move, so
     // it can grey the option out rather than let a user try and be refused --
     // which is the whole reason drop_rules returns a reason instead of a bool.
     QList<Merge::Track *> selected;
-    for (auto const &id : stringList(params[Q("tracks")])) {
+    for (auto const &id : command->tracks) {
       auto track = m_session.track(id);
       if (!track)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
@@ -1868,7 +1719,7 @@ Server::dispatch(QString const &method,
 
     // An absent or empty target means the root: "make these top-level".
     Merge::Track *target = nullptr;
-    auto targetId        = params[Q("target")].toString();
+    auto targetId        = command->target;
     if (!targetId.isEmpty() && (targetId != Q("root"))) {
       target = m_session.track(targetId);
       if (!target)
@@ -1882,17 +1733,11 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.moveFiles")) {
+  if (auto const *command = std::get_if<Rpc::MoveFiles>(&request)) {
     auto before = Snapshot::of(*m_session.config);
     // `files`, and refused when empty -- see merge.removeFiles for what the
     // other spelling cost.
-    auto ids = stringList(params[Q("files")]);
-    if (ids.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveFiles needs files"));
-
-    auto up = upwards(params[Q("direction")].toString());
-    if (!up)
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveFiles needs a direction of up or down"));
+    auto const &ids = command->files;
 
     QList<Merge::SourceFile *> files;
     for (auto const &id : ids) {
@@ -1902,46 +1747,37 @@ Server::dispatch(QString const &method,
       files << file;
     }
 
-    moveFilesUpOrDown(*m_session.config, files, *up);
+    moveFilesUpOrDown(*m_session.config, files, command->direction == Rpc::Direction::Up);
 
     // A move destroys nothing, but it reorders the list a record holds, so it is
     // recorded like any other edit -- and `continues` folds a drag into one step,
     // as it does for tracks.
-    m_session.undo.record(Q("moving a file"), before, *m_session.config, params[Q("continues")].toBool());
+    m_session.undo.record(Q("moving a file"), before, *m_session.config, command->continues);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
 
-  if (method == Q("merge.moveTracks")) {
+  if (auto const *command = std::get_if<Rpc::MoveTracks>(&request)) {
     QList<Merge::Track *> tracks;
 
-    for (auto const &id : stringList(params[Q("tracks")])) {
+    for (auto const &id : command->tracks) {
       auto track = m_session.track(id);
       if (!track)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
       tracks << track;
     }
 
-    if (tracks.isEmpty())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveTracks needs tracks"));
-
-    auto up = upwards(params[Q("direction")].toString());
-    if (!up)
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.moveTracks needs a direction of up or down"));
 
     auto before = Snapshot::of(*m_session.config);
-    moveTracksUpOrDown(*m_session.config, tracks, *up);
-    m_session.undo.record(Q("reorder"), before, *m_session.config, params[Q("continues")].toBool());
+    moveTracksUpOrDown(*m_session.config, tracks, command->direction == Rpc::Direction::Up);
+    m_session.undo.record(Q("reorder"), before, *m_session.config, command->continues);
 
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
 
-  if (method == Q("merge.run")) {
-    auto approval = params[Q("overwrite")];
-    if (!approval.isUndefined() && !approval.isBool())
-      return DispatchResult::error(RpcError::InvalidParams, Q("merge.run overwrite must be a boolean"));
-    auto overwrite = approval.toBool();
+  if (auto const *command = std::get_if<Rpc::Run>(&request)) {
+    auto overwrite = command->overwrite;
     // Started rather than performed. A mux is minutes; a reply that took
     // minutes would stall every other request behind it, since the dispatch
     // loop reads one message at a time -- and a front-end that could not ask
@@ -2012,7 +1848,7 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.abort")) {
+  if (std::holds_alternative<Rpc::Abort>(request)) {
     if (!m_session.muxing())
       return DispatchResult::error(RpcError::InvalidParams, Q("nothing is running"));
 
@@ -2021,7 +1857,7 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("jobs.list")) {
+  if (std::holds_alternative<Rpc::ListJobs>(request)) {
     JobQueue queue;
     queue.load();
 
@@ -2032,33 +1868,32 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("jobs.add")) {
+  if (auto const *command = std::get_if<Rpc::AddJob>(&request)) {
     JobQueue queue;
     if (!queue.lockForWriting())
       return DispatchResult::error(RpcError::QueueUnavailable, QY("The job queue could not be locked for writing."));
     queue.load();
 
     auto job = queue.add(m_session.config,
-                         params[Q("description")].toString(),
-                         params[Q("startNow")].toBool());
+                         command->description,
+                         command->startNow);
     return DispatchResult::ok(describeJob(*job));
   }
 
-  if (method == Q("jobs.remove")) {
+  if (auto const *command = std::get_if<Rpc::RemoveJob>(&request)) {
     JobQueue queue;
     if (!queue.lockForWriting())
       return DispatchResult::error(RpcError::QueueUnavailable, QY("The job queue could not be locked for writing."));
     queue.load();
 
-    auto uuid = QUuid::fromString(params[Q("uuid")].toString());
-    if (!queue.remove(uuid))
-      return DispatchResult::error(RpcError::UnknownObject, Q("no such job: %1").arg(params[Q("uuid")].toString()));
+    if (!queue.remove(command->uuid))
+      return DispatchResult::error(RpcError::UnknownObject, Q("no such job: %1").arg(command->uuidText));
 
-    result[Q("removed")] = params[Q("uuid")].toString();
+    result[Q("removed")] = command->uuidText;
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("jobs.runPending")) {
+  if (std::holds_alternative<Rpc::RunPending>(request)) {
     if (m_session.muxing())
       return DispatchResult::error(RpcError::InvalidParams, Q("queued jobs cannot run while a foreground mux is running"));
 
@@ -2084,7 +1919,7 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  if (method == Q("merge.validate")) {
+  if (std::holds_alternative<Rpc::Validate>(request)) {
     // Two different questions, both of which the GUI asks before muxing.
     //
     // findErrorInStructure() checks that the object graph is internally
@@ -2104,7 +1939,7 @@ Server::dispatch(QString const &method,
     return DispatchResult::ok(result);
   }
 
-  return DispatchResult::error(RpcError::MethodNotFound, Q("unknown method: %1").arg(method));
+  return DispatchResult::error(RpcError::InternalError, Q("request has no handler"));
 }
 
 std::optional<QJsonObject>
@@ -2126,11 +1961,13 @@ Server::handle(QJsonObject const &request) {
   }
 
   auto outcome = [&] {
-    auto params = request[Q("params")];
-    if (!params.isUndefined() && !params.isObject())
-      return DispatchResult::error(RpcError::InvalidParams, Q("params must be an object"));
     try {
-      return dispatch(method, params.toObject());
+      auto command = Rpc::decodeRequest(method, request[Q("params")]);
+      if (!command)
+        return DispatchResult::error(RpcError::MethodNotFound, Q("unknown method: %1").arg(method));
+      return dispatch(*command);
+    } catch (Rpc::InvalidParameters const &ex) {
+      return DispatchResult::error(RpcError::InvalidParams, ex.message);
     } catch (std::exception const &ex) {
       return DispatchResult::error(RpcError::InternalError, QString::fromUtf8(ex.what()));
     }

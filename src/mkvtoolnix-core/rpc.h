@@ -26,6 +26,7 @@
 #include <QJsonObject>
 #include <QString>
 
+#include "mkvtoolnix-core/rpc_request.h"
 #include "mkvtoolnix-core/session.h"
 
 namespace mtx::gui::Core {
@@ -86,7 +87,7 @@ private:
   Session &m_session;
   bool     m_shutdown{};
 
-  DispatchResult dispatch(QString const &method, QJsonObject const &params);
+  DispatchResult dispatch(Rpc::Request const &request);
 };
 
 }

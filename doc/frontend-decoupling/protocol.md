@@ -24,6 +24,12 @@ An id survives every edit that changes a field or an order, and does not survive
 anything that rebuilds the objects — `merge.open`, `merge.new`, or removing and
 re-adding a file. See `session.h`.
 
+The core decodes named parameters before executing a request. Malformed values,
+missing required fields, and conflicting alternatives return `-32602` before
+the handler runs. Optional values use their defaults when omitted. Unknown
+parameter names are ignored for forward compatibility. Merge property values
+follow the types in the property tables below.
+
 ## Handshake
 
 | method | answers |
@@ -131,7 +137,7 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.removeFiles {files, continues?}` | |
 | `merge.moveFiles {files, direction, continues?}` | |
 | `merge.moveTracks {tracks, direction, continues?}` | one position per call |
-| `merge.canDrop {tracks, target}` | a query, so a front-end can refuse before trying |
+| `merge.canDrop {tracks, target?}` | a query, so a front-end can refuse before trying |
 
 `continues` folds an edit into the one before it for undo, and every method that
 can form a multi-call gesture takes it. **The first call's label wins**, and the
@@ -440,7 +446,7 @@ position.
 
 | method | answers |
 |---|---|
-| `prefs.languages {query, limit?}` | `languages` — `[{tag, name, common}]` |
+| `prefs.languages {query?, limit?}` | `languages` — `[{tag, name, common}]` |
 | `prefs.fileTypes` | `types` — `[{title, extensions}]`, what this build can read |
 
 Searched rather than listed: there are 8,783 of them. An empty query is the

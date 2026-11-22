@@ -1359,7 +1359,8 @@ scenario "the documented protocol is the one that answers" do |c, _tmp_dir|
   doc    = File.read(File.join(CORPUS_DIR, "..", "..", "doc", "frontend-decoupling", "protocol.md"))
   source = File.read(File.join(CORPUS_DIR, "..", "..", "src", "mkvtoolnix-core", "rpc.cpp"))
 
-  dispatched = source.scan(/method == Q\("([a-zA-Z.]+)"\)/).flatten.uniq.sort
+  decoder = File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc_request.cpp"))
+  dispatched = decoder.scan(/method == Q\("([a-zA-Z.]+)"\)/).flatten.uniq.sort
 
   # Only the tables. Prose names methods that were dropped -- identify.fromJson,
   # merge.patch -- and naming them is the point of the prose; a reference is what
@@ -1393,11 +1394,9 @@ scenario "each method reads the parameters it is documented to take" do |_c, _tm
   # this: read both sides and refuse to let them drift, the same as the scenario
   # above and for the same reason.
   doc    = File.read(File.join(CORPUS_DIR, "..", "..", "doc", "frontend-decoupling", "protocol.md"))
-  source = File.read(File.join(CORPUS_DIR, "..", "..", "src", "mkvtoolnix-core", "rpc.cpp"))
+  source = File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc_request.cpp"))
 
-  # Each method's handler, taken as the text from its own `if` to the next one.
-  # Crude, and enough: a handler that reads a parameter does it inside its own
-  # block, and anything hoisted out of one is named in the exception list below.
+  # Each method's decoder declares its parameter reads in a single block.
   starts = source.enum_for(:scan, /if \(method == Q\("([a-zA-Z.]+)"\)\)/).map { [Regexp.last_match(1), Regexp.last_match.begin(0)] }
   blocks = starts.each_with_index.to_h do |(method, from), index|
     to = starts[index + 1]&.last || source.length
@@ -1426,11 +1425,7 @@ scenario "each method reads the parameters it is documented to take" do |_c, _tm
     block = blocks[method]
     next unless block   # the notifications table, and anything not dispatched
 
-    # Reads, not writes. `merge.run` builds its progress notifications in local
-    # objects it also calls `params`, and assigning to one of those says nothing
-    # about what the request takes -- it was the first thing this caught, and it
-    # was not a drift.
-    read = block.scan(/params\[Q\("([a-zA-Z]+)"\)\](?!\s*=[^=])/).flatten.uniq
+    read = block.scan(/\bp\.\w+\(Q\("([a-zA-Z]+)"\)/).flatten.uniq
 
     undocumented = read.sort - names
     expect(undocumented.empty?,
@@ -3235,6 +3230,45 @@ scenario "methods needing a path refuse an empty one" do |c|
 
   reply = c.call("merge.addFiles", "paths" => [])
   expect(reply["error"], "merge.addFiles accepted an empty list")
+end
+
+scenario "malformed parameters reach neither the session nor the queue" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  file = state["files"].first["id"]
+  track = state["tracks"].first["id"]
+  saved = File.join(tmp_dir, "saved.mtxcfg")
+  File.binwrite(saved, "previous project")
+
+  requests = [
+    ["merge.save", {"path" => saved, "persistMetadata" => "true"}, "persistMetadata"],
+    ["merge.setTrack", {"tracks" => [track], "props" => ["name", "new"]}, "props"],
+    ["merge.setCopy", {"track" => track, "tracks" => [track], "copy" => false}, "track"],
+    ["merge.setCopy", {"track" => track, "copy" => false, "continues" => 1}, "continues"],
+    ["merge.appendFiles", {"target" => file, "paths" => [saved], "files" => [file]}, "paths"],
+    ["merge.removeFiles", {"files" => [file, 1]}, "files"],
+    ["merge.set", {"key" => "title"}, "value"],
+    ["merge.canDrop", {"tracks" => [track], "target" => false}, "target"],
+    ["prefs.languages", {"query" => "en", "limit" => 1.5}, "limit"],
+    ["merge.run", {"overwrite" => "true"}, "overwrite"],
+    ["jobs.add", {"description" => "unwanted", "startNow" => "true"}, "startNow"],
+    ["jobs.remove", {"uuid" => "invalid"}, "uuid"],
+  ]
+  requests.each do |method, params, field|
+    error = c.call(method, params).fetch("error")
+    expect(error["code"] == -32602 && error["message"].include?(field),
+           "#{method} returned the wrong error for #{field}: #{error.inspect}")
+  end
+  expect(c.result("merge.state") == state, "an invalid request changed the session")
+  expect(c.result("jobs.list")["jobs"].empty?, "an invalid request wrote a queue entry")
+  expect(!File.exist?(File.join(tmp_dir, "jobQueue")), "an invalid request touched the queue directory")
+  expect(File.binread(saved) == "previous project", "an invalid save replaced an existing project")
+
+  job = c.result("jobs.add")
+  expect(c.call("jobs.remove", "uuid" => job["uuid"] + "suffix").dig("error", "code") == -32602,
+         "a UUID with trailing characters was accepted")
+  expect(c.result("jobs.list")["jobs"].first["uuid"] == job["uuid"], "a malformed UUID removed a job")
+  braced = "{#{job['uuid'].upcase}}"
+  expect(c.result("jobs.remove", "uuid" => braced)["removed"] == braced, "a valid braced UUID was refused")
 end
 
 scenario "an edit that does not say what it means is refused" do |c, tmp_dir|
