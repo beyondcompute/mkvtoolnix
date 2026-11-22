@@ -3828,10 +3828,10 @@ impl App {
                     .property_lines
                     .get(self.properties.cursor())
                     .is_some_and(Option::is_some);
-                if !still_a_field {
-                    if let Some(first) = self.property_lines.iter().position(Option::is_some) {
-                        self.properties.place(first);
-                    }
+                if !still_a_field
+                    && let Some(first) = self.property_lines.iter().position(Option::is_some)
+                {
+                    self.properties.place(first);
                 }
             }
             self.focus = focus;
@@ -4060,10 +4060,10 @@ pub fn rows_of(state: &State, tags: crate::layout::TagsTreatment) -> Vec<Row> {
                     Row::Stream(at)
                 });
 
-                if let Some(tags) = state.tags_row_for(track) {
-                    if let Some(at) = state.position_of(&tags.id) {
-                        rows.push(Row::Tags(at));
-                    }
+                if let Some(tags) = state.tags_row_for(track)
+                    && let Some(at) = state.position_of(&tags.id)
+                {
+                    rows.push(Row::Tags(at));
                 }
             }
             rows
@@ -5065,14 +5065,13 @@ impl App {
                 // An overridden metadata row is one value despite being stored
                 // as a path plus an excluded embedded row. Ctrl+U clears that
                 // value through the same atomic operation that installed it.
-                if self.focus == Focus::Tracks {
-                    if let Some(track) = self.current_track().filter(|track| track.is_overridden())
-                    {
-                        return Effect::Ask(Request::ReplaceMetadata {
-                            track: track.id.clone(),
-                            path: String::new(),
-                        });
-                    }
+                if self.focus == Focus::Tracks
+                    && let Some(track) = self.current_track().filter(|track| track.is_overridden())
+                {
+                    return Effect::Ask(Request::ReplaceMetadata {
+                        track: track.id.clone(),
+                        path: String::new(),
+                    });
                 }
 
                 if self.focus == Focus::Properties {
@@ -5581,20 +5580,18 @@ impl App {
         // and setting a track index into a row cursor moved the highlight on
         // every refetch -- which is every toggle -- while the properties pane
         // went on describing whatever row the index really pointed at.
-        if let Some(id) = was_on {
-            let at = self.state.position_of(&id);
-            if let Some(at) = at {
-                if let Some(row) = self.rows().iter().position(|row| row.track() == Some(at)) {
-                    let len = self.rows().len();
-                    self.tracks.place(row, len);
-                }
-            }
+        if let Some(id) = was_on
+            && let Some(at) = self.state.position_of(&id)
+            && let Some(row) = self.rows().iter().position(|row| row.track() == Some(at))
+        {
+            let len = self.rows().len();
+            self.tracks.place(row, len);
         }
 
-        if let Some(id) = file_was_on {
-            if let Some(at) = self.state.files.iter().position(|file| file.id == id) {
-                self.files.place(at, self.state.files.len());
-            }
+        if let Some(id) = file_was_on
+            && let Some(at) = self.state.files.iter().position(|file| file.id == id)
+        {
+            self.files.place(at, self.state.files.len());
         }
 
         // Both lists may have shrunk under their cursors, which is what this puts
@@ -5815,12 +5812,11 @@ impl App {
             return None;
         }
 
-        if let KeyCode::Char(character) = key {
-            if !modifiers.contains(KeyModifiers::CONTROL) {
-                if let Some(prompt) = self.prompt_mut() {
-                    prompt.insert(character);
-                }
-            }
+        if let KeyCode::Char(character) = key
+            && !modifiers.contains(KeyModifiers::CONTROL)
+            && let Some(prompt) = self.prompt_mut()
+        {
+            prompt.insert(character);
         }
 
         None
@@ -6199,12 +6195,11 @@ impl App {
         else {
             // Printable characters, once the table has had the first say. A
             // control chord that named nothing above is not one of them.
-            if let (KeyCode::Char(character), false) =
-                (key, modifiers.contains(KeyModifiers::CONTROL))
+            if let KeyCode::Char(character) = key
+                && !modifiers.contains(KeyModifiers::CONTROL)
+                && let Mode::Saving(field) = &mut self.mode
             {
-                if let Mode::Saving(field) = &mut self.mode {
-                    field.accept(character);
-                }
+                field.accept(character);
             }
             return None;
         };
@@ -6216,11 +6211,11 @@ impl App {
             }
             SavingAction::NewDirectory => self.open_new_directory(),
             SavingAction::Leave => {
-                if let Mode::Saving(field) = &mut self.mode {
-                    if field.creating.take().is_some() {
-                        field.spot = Spot::Field;
-                        return None;
-                    }
+                if let Mode::Saving(field) = &mut self.mode
+                    && field.creating.take().is_some()
+                {
+                    field.spot = Spot::Field;
+                    return None;
                 }
                 self.remember_saving();
                 self.mode = Mode::Browsing;
@@ -6494,12 +6489,11 @@ impl App {
             // every letter as text, so `ctrl+u` typed a `u` into the path: a
             // keystroke doing the one thing it certainly did not mean. A control
             // combination this field has no meaning for does nothing instead.
-            if let (KeyCode::Char(character), false) =
-                (key, modifiers.contains(KeyModifiers::CONTROL))
+            if let KeyCode::Char(character) = key
+                && !modifiers.contains(KeyModifiers::CONTROL)
+                && let Mode::Opening(field) = &mut self.mode
             {
-                if let Mode::Opening(field) = &mut self.mode {
-                    field.accept(character);
-                }
+                field.accept(character);
             }
             return None;
         };

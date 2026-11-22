@@ -47,7 +47,8 @@ macro_rules! with_core {
     ($client:ident, $scratch:ident, $body:block) => {{
         let dir = tempfile::tempdir().expect("a scratch directory");
         let $scratch = dir.path();
-        match connect($scratch) {
+        let connection = connect($scratch);
+        match connection {
             None => eprintln!("skipped: mkvtoolnix-core is not built (rake apps:core)"),
             Some(mut $client) => {
                 $body

@@ -504,15 +504,15 @@ pub fn lines_for(
             // Elided in the middle rather than wrapped: the title is at the
             // front and the extension at the back, and the forty characters of
             // codec inventory between them are what nobody is reading.
-            if state.files.len() > 1 {
-                if let Some(file) = state.source_of(track) {
-                    let room = (body.width as usize).saturating_sub(label_width);
-                    fact(
-                        &mut lines,
-                        "Source file",
-                        &super::elide_middle(file.base_name(), room),
-                    );
-                }
+            if state.files.len() > 1
+                && let Some(file) = state.source_of(track)
+            {
+                let room = (body.width as usize).saturating_sub(label_width);
+                fact(
+                    &mut lines,
+                    "Source file",
+                    &super::elide_middle(file.base_name(), room),
+                );
             }
 
             // One row per fact. The table's detail column crams these into one

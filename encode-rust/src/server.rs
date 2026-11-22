@@ -68,10 +68,10 @@ impl State {
     fn request_stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
 
-        if let Ok(mut held) = self.child.lock() {
-            if let Some(child) = held.as_mut() {
-                let _ = child.kill();
-            }
+        if let Ok(mut held) = self.child.lock()
+            && let Some(child) = held.as_mut()
+        {
+            let _ = child.kill();
         }
     }
 
@@ -417,10 +417,10 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> w
 
         // Abort or shutdown may have won the race between marking the job as
         // active and registering its child. Honour it before reading a byte.
-        if state.stopping.load(Ordering::SeqCst) {
-            if let Some(child) = held.as_mut() {
-                let _ = child.kill();
-            }
+        if state.stopping.load(Ordering::SeqCst)
+            && let Some(child) = held.as_mut()
+        {
+            let _ = child.kill();
         }
     }
 

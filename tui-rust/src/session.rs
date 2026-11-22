@@ -71,10 +71,10 @@ pub fn measure(client: &mut Client, application: &mut app::App) {
         return;
     }
 
-    if client.ask(wire::Measure {}).is_ok() {
-        if let Ok(state) = client.ask(wire::WholeState {}) {
-            application.adopt(state);
-        }
+    if client.ask(wire::Measure {}).is_ok()
+        && let Ok(state) = client.ask(wire::WholeState {})
+    {
+        application.adopt(state);
     }
 }
 

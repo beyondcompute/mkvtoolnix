@@ -744,10 +744,10 @@ pub fn detect() -> Mode {
 /// The same, with the reason. For `--theme-probe`, so "why is it dark" is
 /// answerable without reading this file.
 pub fn detected() -> (&'static str, Mode) {
-    if let Ok(chosen) = std::env::var("MTXTUI_THEME") {
-        if let Some(mode) = Mode::parse(&chosen) {
-            return ("MTXTUI_THEME", mode);
-        }
+    if let Ok(chosen) = std::env::var("MTXTUI_THEME")
+        && let Some(mode) = Mode::parse(&chosen)
+    {
+        return ("MTXTUI_THEME", mode);
     }
 
     // Before COLORFGBG, because it asks rather than guesses.

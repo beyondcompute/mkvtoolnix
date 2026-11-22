@@ -1335,18 +1335,17 @@ fn interactive(
                 // the edge". The idle poll supplies that missing clock: one
                 // ordinary reorder per tick carries the held row past the fold,
                 // and the viewport follows its cursor on the next frame.
-                if let Some(action) = pointer.autoscroll() {
-                    if application.is_available(action) {
-                        if let Some(request) = application.act(action) {
-                            apply(
-                                &mut client,
-                                &mut encoder,
-                                &mut application,
-                                request,
-                                &mut reordering,
-                            );
-                        }
-                    }
+                if let Some(action) = pointer.autoscroll()
+                    && application.is_available(action)
+                    && let Some(request) = application.act(action)
+                {
+                    apply(
+                        &mut client,
+                        &mut encoder,
+                        &mut application,
+                        request,
+                        &mut reordering,
+                    );
                 }
 
                 // And is the file still the file? The core answers that with
@@ -1531,16 +1530,15 @@ fn interactive(
                     if let (MouseEventKind::Down(MouseButton::Left), Some(Some(answer))) = (
                         mouse.kind,
                         ui::confirm::hit(area, &question, mouse.column, mouse.row),
-                    ) {
-                        if let Some(request) = application.answer(answer) {
-                            apply(
-                                &mut client,
-                                &mut encoder,
-                                &mut application,
-                                request,
-                                &mut reordering,
-                            );
-                        }
+                    ) && let Some(request) = application.answer(answer)
+                    {
+                        apply(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            request,
+                            &mut reordering,
+                        );
                     }
 
                     continue;
@@ -1585,19 +1583,19 @@ fn interactive(
                             // field where its buttons start rather than counting.
                             let action = entry >= field.save_at();
                             application.point_in_saving(entry);
-                            if action {
-                                if let Some(request) = application.key_in_saving(
+                            if action
+                                && let Some(request) = application.key_in_saving(
                                     crossterm::event::KeyCode::Enter,
                                     crossterm::event::KeyModifiers::NONE,
-                                ) {
-                                    apply(
-                                        &mut client,
-                                        &mut encoder,
-                                        &mut application,
-                                        request,
-                                        &mut reordering,
-                                    );
-                                }
+                                )
+                            {
+                                apply(
+                                    &mut client,
+                                    &mut encoder,
+                                    &mut application,
+                                    request,
+                                    &mut reordering,
+                                );
                             }
                         }
                         (MouseEventKind::ScrollDown, Some(_)) => {
@@ -1657,28 +1655,25 @@ fn interactive(
                     continue;
                 }
 
-                if let crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) =
-                    mouse.kind
-                {
-                    if let Some(spot) = drawn
+                if let event::MouseEventKind::Down(event::MouseButton::Left) = mouse.kind
+                    && let Some(spot) = drawn
                         .hints
                         .iter()
                         .find(|spot| spot.holds(mouse.column, mouse.row))
+                {
+                    if application.is_available(spot.action)
+                        && let Some(request) = application.act(spot.action)
                     {
-                        if application.is_available(spot.action) {
-                            if let Some(request) = application.act(spot.action) {
-                                apply(
-                                    &mut client,
-                                    &mut encoder,
-                                    &mut application,
-                                    request,
-                                    &mut reordering,
-                                );
-                            }
-                        }
-
-                        continue;
+                        apply(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            request,
+                            &mut reordering,
+                        );
                     }
+
+                    continue;
                 }
 
                 let offsets = mouse::Offsets {

@@ -258,10 +258,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::super
 
     // Last, over the rows: it is a list of what the next keystroke chooses
     // between, so it has to be readable even where a row would be.
-    if view.mode.choosing().is_some() {
-        if let Some(row) = super::cursor_screen_row(body, header_height, view.row_cursor, offset) {
-            super::language_hints(frame, area, view, row);
-        }
+    if view.mode.choosing().is_some()
+        && let Some(row) = super::cursor_screen_row(body, header_height, view.row_cursor, offset)
+    {
+        super::language_hints(frame, area, view, row);
     }
 
     bar

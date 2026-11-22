@@ -1373,10 +1373,10 @@ impl Track {
             facts.push(("Resolution", dimensions));
         }
 
-        if let Some(dimensions) = text("display_dimensions") {
-            if Some(&dimensions) != stored.as_ref() {
-                facts.push(("Displayed as", dimensions));
-            }
+        if let Some(dimensions) = text("display_dimensions")
+            && Some(&dimensions) != stored.as_ref()
+        {
+            facts.push(("Displayed as", dimensions));
         }
 
         // video_bit_depth comes from the SPS, color_bits_per_channel from the
@@ -1414,11 +1414,11 @@ impl Track {
 
         // default_duration is nanoseconds per frame, which is a frame rate
         // turned inside out. Video people think in frames per second.
-        if let Some(nanoseconds) = number("default_duration") {
-            if nanoseconds > 0 {
-                let fps = 1_000_000_000.0 / nanoseconds as f64;
-                facts.push(("Frame rate", format!("{fps:.3} fps")));
-            }
+        if let Some(nanoseconds) = number("default_duration")
+            && nanoseconds > 0
+        {
+            let fps = 1_000_000_000.0 / nanoseconds as f64;
+            facts.push(("Frame rate", format!("{fps:.3} fps")));
         }
 
         if let Some(duration) = text("tag_duration") {
@@ -1431,13 +1431,12 @@ impl Track {
         // hundred bits per second that says nothing except that the film has
         // dialogue in it. The stream size below carries what is worth knowing.
         let carries_a_bitrate = matches!(self.kind.as_str(), "audio" | "video");
-        if carries_a_bitrate {
-            if let Some(bps) = text("tag_bps")
+        if carries_a_bitrate
+            && let Some(bps) = text("tag_bps")
                 .and_then(|v| v.parse::<u64>().ok())
                 .or_else(|| self.stream().and_then(|stream| stream.measured_bitrate()))
-            {
-                facts.push(("Bitrate", human_bitrate(bps)));
-            }
+        {
+            facts.push(("Bitrate", human_bitrate(bps)));
         }
 
         if let Some(bytes) = self.size_in_bytes() {

@@ -219,14 +219,15 @@ impl Client {
         thread::spawn(move || {
             use std::io::BufRead;
             for line in BufReader::new(child_stderr).lines().map_while(Result::ok) {
-                if let Ok(mut sink) = stderr_sink.lock() {
-                    // Bounded: the core is chatty during identification and this
-                    // would otherwise grow for the life of the session.
-                    if sink.len() >= 500 {
-                        sink.remove(0);
-                    }
-                    sink.push(line);
+                let Ok(mut sink) = stderr_sink.lock() else {
+                    continue;
+                };
+                // Bounded: the core is chatty during identification and this
+                // would otherwise grow for the life of the session.
+                if sink.len() >= 500 {
+                    sink.remove(0);
                 }
+                sink.push(line);
             }
         });
 

@@ -1,7 +1,7 @@
 [package]
 name    = "encode-protocol"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 # The messages the front-end and the encoder sidecar exchange, declared once for
 # both ends. Unlike the core's protocol -- whose other end is C++ and can only be
 # checked, by `tests/corpus/rpc.rb` -- this seam has Rust on both sides, so it can

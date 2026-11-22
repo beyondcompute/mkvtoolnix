@@ -356,19 +356,20 @@ pub(super) fn row_for<'a>(
         // text needs a caret -- so this is an explicit mode, entered with
         // enter and left with enter or esc. That is the bargain the language
         // cell escapes by being two characters long.
-        if *column == Column::Name && cursor {
-            if let Some(prompt) = view.mode.entering_what(crate::app::Editing::Name) {
-                // Without the cell cursor's reverse. The caret is a reverse
-                // of its own, and two of them cancel -- which is exactly what
-                // happened: the cell went black and the caret vanished into
-                // it. While a prompt is open the caret *is* the cursor.
-                spans.extend(typed(
-                    prompt,
-                    *width as usize,
-                    cell_style.remove_modifier(Modifier::REVERSED),
-                ));
-                continue;
-            }
+        if *column == Column::Name
+            && cursor
+            && let Some(prompt) = view.mode.entering_what(crate::app::Editing::Name)
+        {
+            // Without the cell cursor's reverse. The caret is a reverse
+            // of its own, and two of them cancel -- which is exactly what
+            // happened: the cell went black and the caret vanished into
+            // it. While a prompt is open the caret *is* the cursor.
+            spans.extend(typed(
+                prompt,
+                *width as usize,
+                cell_style.remove_modifier(Modifier::REVERSED),
+            ));
+            continue;
         }
 
         // The bar sits in the cell's own last column, on the cell's own grey. The
@@ -975,15 +976,15 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
     // The selector belongs to the language cell in every tags arrangement.
     // Keeping this only in the stacked renderer made --tags=rows and --tags=sub
     // accept typed languages while drawing no matches at all.
-    if view.mode.choosing().is_some() {
-        if let Some(row) = cursor_screen_row(
+    if view.mode.choosing().is_some()
+        && let Some(row) = cursor_screen_row(
             body,
             view.layout.tracks_header.height(),
             view.row_cursor,
             offset,
-        ) {
-            language_hints(frame, area, view, row);
-        }
+        )
+    {
+        language_hints(frame, area, view, row);
     }
 
     bar

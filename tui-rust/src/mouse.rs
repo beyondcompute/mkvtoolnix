@@ -62,31 +62,31 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
 
     // The properties pane first: its wrapped lines are rows now that some carry
     // controls, so a click can aim Enter at the value it visibly landed on.
-    if let Some(editor) = panes.editor {
-        if contains(editor, x, y) {
-            let body = inner(layout, editor);
-            return Some(Hit {
-                pane: Pane::Properties,
-                row: row_in(body, y, 0, offsets.properties),
-                header: false,
-                column: None,
-                edge: None,
-            });
-        }
+    if let Some(editor) = panes.editor
+        && contains(editor, x, y)
+    {
+        let body = inner(layout, editor);
+        return Some(Hit {
+            pane: Pane::Properties,
+            row: row_in(body, y, 0, offsets.properties),
+            header: false,
+            column: None,
+            edge: None,
+        });
     }
 
-    if let Some(files) = panes.files {
-        if contains(files, x, y) {
-            let body = inner(layout, files);
+    if let Some(files) = panes.files
+        && contains(files, x, y)
+    {
+        let body = inner(layout, files);
 
-            return Some(Hit {
-                pane: Pane::Files,
-                row: row_in(body, y, 0, offsets.files),
-                header: false,
-                column: None,
-                edge: edge_in(body, y, 0),
-            });
-        }
+        return Some(Hit {
+            pane: Pane::Files,
+            row: row_in(body, y, 0, offsets.files),
+            header: false,
+            column: None,
+            edge: edge_in(body, y, 0),
+        });
     }
 
     if contains(panes.tracks, x, y) {
