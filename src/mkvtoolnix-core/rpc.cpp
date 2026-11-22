@@ -1532,12 +1532,6 @@ Server::dispatch(Rpc::Request const &request) {
       setMuxThis(*track, copy);
     }
 
-    // `continues` because a document edit can change copy beside ordinary track
-    // properties. The front-end is the only thing that knows those calls came
-    // from one saved document.
-    m_session.undo.record(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config,
-                          command->continues);
-
     // The suffix follows what is going in. Dropping the video from a film leaves
     // an audio file, and mkvtoolnix calls that `.mka` -- Tab::onMuxThisChanged
     // re-derives the destination for exactly this reason, and until now this
@@ -1550,6 +1544,10 @@ Server::dispatch(Rpc::Request const &request) {
     applyDestination(*m_session.config,
                      computeDestination(*m_session.config, m_session.config->m_destination, false,
                                         DestinationEnv::defaults()));
+
+    // Keep the derived destination in the same undo step as the selection.
+    m_session.undo.record(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config,
+                          command->continues);
 
     // A later track can change an earlier one through a shared slot or an
     // append relationship. Report the final effective values in request order.

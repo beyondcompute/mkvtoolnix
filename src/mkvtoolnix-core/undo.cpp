@@ -240,6 +240,9 @@ Globals::of(Merge::MuxConfig const &config) {
   for (auto const &property : globalProperties())
     globals.values[property.key] = globalValue(config, property);
 
+  globals.destinationAuto             = config.m_destinationAuto;
+  globals.destinationUniquenessSuffix = config.m_destinationUniquenessSuffix;
+
   return globals;
 }
 
@@ -255,12 +258,17 @@ Globals::restore(Merge::MuxConfig &config)
     QString ignored;
     setGlobalProperty(config, it.key(), it.value(), ignored);
   }
+
+  config.m_destinationAuto             = destinationAuto;
+  config.m_destinationUniquenessSuffix = destinationUniquenessSuffix;
 }
 
 bool
 Globals::operator==(Globals const &other)
   const {
-  return values == other.values;
+  return (values == other.values)
+      && (destinationAuto == other.destinationAuto)
+      && (destinationUniquenessSuffix == other.destinationUniquenessSuffix);
 }
 
 Snapshot
@@ -315,6 +323,8 @@ UndoStack::record(QString const &label,
                   Merge::MuxConfig const &config,
                   bool continues) {
   auto after = Snapshot::of(config);
+  if (!continues)
+    m_cancelledGestureLabel.reset();
 
   // Part of the gesture already recorded: keep where that gesture started and
   // move its end, so the whole drag is one step.
@@ -332,13 +342,15 @@ UndoStack::record(QString const &label,
   // whether or not they were one gesture, which is the same mistake. The flag is
   // the front-end's statement that this call continues the last one, and it is
   // the only thing that can know.
-  if (continues && !m_done.isEmpty()) {
+  if (continues && !m_cancelledGestureLabel && !m_done.isEmpty()) {
     m_done.back().after = after;
 
     // Back where it started. Dragging a track down and up again is not an edit,
     // and leaving the step would make undo a key that appears to do nothing.
-    if (m_done.back().after == m_done.back().before)
+    if (m_done.back().after == m_done.back().before) {
+      m_cancelledGestureLabel = m_done.back().label;
       m_done.pop_back();
+    }
 
     m_undone.clear();
     return;
@@ -351,7 +363,8 @@ UndoStack::record(QString const &label,
   if (after == before)
     return;
 
-  m_done.push_back(Step{label, before, after});
+  m_done.push_back(Step{m_cancelledGestureLabel.value_or(label), before, after});
+  m_cancelledGestureLabel.reset();
 
   // A new edit ends the redo branch. Keeping it would let undo, edit, redo
   // reapply a change to a configuration it was never computed against.
@@ -360,6 +373,7 @@ UndoStack::record(QString const &label,
 
 bool
 UndoStack::undo(Merge::MuxConfig &config) {
+  m_cancelledGestureLabel.reset();
   if (m_done.isEmpty())
     return false;
 
@@ -372,6 +386,7 @@ UndoStack::undo(Merge::MuxConfig &config) {
 
 bool
 UndoStack::redo(Merge::MuxConfig &config) {
+  m_cancelledGestureLabel.reset();
   if (m_undone.isEmpty())
     return false;
 
@@ -396,6 +411,7 @@ UndoStack::redoLabel()
 
 void
 UndoStack::clear() {
+  m_cancelledGestureLabel.reset();
   m_done.clear();
   m_undone.clear();
 }

@@ -34,6 +34,7 @@
 
 #include "common/common_pch.h"
 
+#include <optional>
 #include <QHash>
 #include <QJsonValue>
 #include <QList>
@@ -124,6 +125,7 @@ struct Layout {
 /// which is the state the pair exists to prevent.
 struct Globals {
   QHash<QString, QJsonValue> values;
+  QString destinationAuto, destinationUniquenessSuffix;
 
   static Globals of(Merge::MuxConfig const &config);
   void restore(Merge::MuxConfig &config) const;
@@ -194,6 +196,9 @@ private:
   };
 
   QList<Step> m_done, m_undone;
+  // A gesture can return to its starting point and then continue. Its
+  // original label survives even though it currently has no undo step.
+  std::optional<QString> m_cancelledGestureLabel;
 };
 
 }

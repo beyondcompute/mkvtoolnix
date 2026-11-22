@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use proptest::prelude::*;
 use serde_json::{json, Value};
 
 use mtx_tui::layout::Layout;
@@ -56,6 +57,311 @@ macro_rules! with_core {
             }
         }
     }};
+}
+
+#[derive(Clone, Debug)]
+enum HistoryAction {
+    Title(u8),
+    TrackName(usize, bool),
+    Copy(usize, bool),
+    CopyVideo(bool),
+    MoveTracks(usize, Vec<bool>),
+    MoveFile(usize, bool),
+    Open(usize),
+    Close(usize),
+    Append(usize),
+    Unappend(usize),
+    Undo,
+    Redo,
+}
+
+fn history_action() -> impl Strategy<Value = HistoryAction> {
+    use HistoryAction::*;
+    let row = 0usize..8;
+    prop_oneof![
+        (0u8..3).prop_map(Title),
+        (row.clone(), any::<bool>()).prop_map(|(row, name)| TrackName(row, name)),
+        (row.clone(), any::<bool>()).prop_map(|(row, copy)| Copy(row, copy)),
+        any::<bool>().prop_map(CopyVideo),
+        (row.clone(), proptest::collection::vec(any::<bool>(), 1..4))
+            .prop_map(|(row, steps)| MoveTracks(row, steps)),
+        (row.clone(), any::<bool>()).prop_map(|(row, up)| MoveFile(row, up)),
+        (0usize..6).prop_map(Open),
+        row.clone().prop_map(Close),
+        row.clone().prop_map(Append),
+        row.prop_map(Unappend),
+        Just(Undo),
+        Just(Redo),
+    ]
+}
+
+#[derive(Debug, PartialEq)]
+struct Project {
+    state: Value,
+    argv: Value,
+}
+
+fn observe_history(client: &mut Client) -> (Project, [bool; 2]) {
+    let mut state = client.call("merge.state", json!({})).unwrap();
+    let fields = state.as_object_mut().unwrap();
+    let available =
+        ["undo", "redo"].map(|key| fields.remove(key).unwrap()["can"].as_bool().unwrap());
+    let argv = client.call("merge.buildOptions", json!({})).unwrap();
+    (Project { state, argv }, available)
+}
+
+fn row_at(rows: &[Value], row: usize) -> Option<&Value> {
+    rows.get(row % rows.len().max(1))
+}
+
+// Drive the actual protocol. The oracle records observable checkpoints, so it
+// doesn't need a second implementation of track selection or file ordering.
+fn edit_history(
+    client: &mut Client,
+    project: &Project,
+    action: &HistoryAction,
+    paths: &[String],
+) -> bool {
+    use HistoryAction::*;
+    let files = project.state["files"].as_array().unwrap();
+    let tracks = project.state["tracks"].as_array().unwrap();
+    let direction = |up| if up { "up" } else { "down" };
+    let (method, params) =
+        match action {
+            Title(value) => {
+                let title = ["", "Cut A", "Cut B"][*value as usize];
+                ("merge.set", json!({"key": "title", "value": title}))
+            }
+            TrackName(row, named) => {
+                let Some(track) = row_at(tracks, *row) else {
+                    return false;
+                };
+                let name = if *named { "Alternate" } else { "" };
+                (
+                    "merge.setTrack",
+                    json!({"tracks": [track["id"]], "props": {"name": name}}),
+                )
+            }
+            Copy(row, copy) => {
+                let Some(track) = row_at(tracks, *row) else {
+                    return false;
+                };
+                ("merge.setCopy", json!({"track": track["id"], "copy": copy}))
+            }
+            CopyVideo(copy) => {
+                let Some(track) = tracks.iter().find(|track| track["type"] == "video") else {
+                    return false;
+                };
+                ("merge.setCopy", json!({"track": track["id"], "copy": copy}))
+            }
+            MoveTracks(row, steps) => {
+                let Some(track) = row_at(tracks, *row) else {
+                    return false;
+                };
+                let mut before = project.state["tracks"].clone();
+                let mut moved = false;
+                for &up in steps {
+                    let state = client.call("merge.moveTracks", json!({
+                    "tracks": [track["id"]], "direction": direction(up), "continues": moved,
+                })).unwrap();
+                    moved |= before != state["tracks"];
+                    before = state["tracks"].clone();
+                }
+                return moved;
+            }
+            MoveFile(row, up) => {
+                let Some(file) = row_at(files, *row) else {
+                    return false;
+                };
+                (
+                    "merge.moveFiles",
+                    json!({"files": [file["id"]], "direction": direction(*up)}),
+                )
+            }
+            Open(row) => {
+                let path = &paths[*row];
+                if files.iter().any(|file| file["fileName"] == path.as_str()) {
+                    return false;
+                }
+                ("merge.addFiles", json!({"paths": [path]}))
+            }
+            Close(row) => {
+                let Some(file) = row_at(files, *row) else {
+                    return false;
+                };
+                ("merge.removeFiles", json!({"files": [file["id"]]}))
+            }
+            Append(row) => {
+                let standalone_audio: Vec<_> = files
+                    .iter()
+                    .filter(|file| {
+                        file["appended"] == false
+                            && file["fileName"].as_str().unwrap().ends_with(".wav")
+                            && !files.iter().any(|child| child["appendedTo"] == file["id"])
+                    })
+                    .collect();
+                if standalone_audio.len() < 2 {
+                    return false;
+                }
+                let from = standalone_audio[*row % standalone_audio.len()];
+                let to = standalone_audio[(*row + 1) % standalone_audio.len()];
+                (
+                    "merge.appendFiles",
+                    json!({"files": [from["id"]], "target": to["id"]}),
+                )
+            }
+            Unappend(row) => {
+                let Some(file) = row_at(files, *row).filter(|file| file["appended"] == true) else {
+                    return false;
+                };
+                ("merge.unappendFiles", json!({"files": [file["id"]]}))
+            }
+            Undo | Redo => unreachable!("history navigation is handled by the oracle"),
+        };
+    client.call(method, params).unwrap();
+    false
+}
+
+fn check_history(actions: &[HistoryAction]) -> proptest::test_runner::TestCaseResult {
+    with_core!(client, scratch, {
+        let mut paths =
+            generate_inputs(scratch, &["Alpha.wav", "Beta.wav", "Gamma.wav", "Text.srt"]);
+        let video = scratch.join("Picture.h264");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tests/corpus/fixtures/bitdepth-avc-8.h264"
+            ),
+            &video,
+        )
+        .unwrap();
+        paths.push(video.to_str().unwrap().to_owned());
+        paths.extend(generate_inputs(scratch, &["Extra.wav"]));
+        client
+            .call("merge.new", json!({"paths": &paths[..5]}))
+            .unwrap();
+        let (initial, available) = observe_history(&mut client);
+        prop_assert_eq!(available, [false, false]);
+        let mut history = vec![initial];
+        let mut at = 0usize;
+
+        for action in actions
+            .iter()
+            .cloned()
+            .chain(std::iter::repeat_n(HistoryAction::Undo, actions.len()))
+            .chain(std::iter::repeat_n(HistoryAction::Redo, actions.len()))
+        {
+            let edit = match action {
+                HistoryAction::Undo => {
+                    client.call("merge.undo", json!({})).unwrap();
+                    at = at.saturating_sub(1);
+                    None
+                }
+                HistoryAction::Redo => {
+                    client.call("merge.redo", json!({})).unwrap();
+                    at = (at + 1).min(history.len() - 1);
+                    None
+                }
+                _ => Some(edit_history(&mut client, &history[at], &action, &paths)),
+            };
+            let (actual, available) = observe_history(&mut client);
+            if let Some(moved) = edit {
+                let changed = actual != history[at];
+                if moved || changed {
+                    history.truncate(at + 1);
+                }
+                if changed {
+                    history.push(actual);
+                    at += 1;
+                }
+            } else {
+                for key in ["global", "files", "tracks"] {
+                    prop_assert_eq!(
+                        &actual.state[key],
+                        &history[at].state[key],
+                        "{:?}, checkpoint {}, field {}",
+                        action,
+                        at,
+                        key
+                    );
+                }
+                prop_assert_eq!(
+                    &actual.argv,
+                    &history[at].argv,
+                    "{:?}, checkpoint {} argv",
+                    action,
+                    at
+                );
+            }
+            prop_assert_eq!(
+                available,
+                [at > 0, at + 1 < history.len()],
+                "{:?}, checkpoint {} history",
+                action,
+                at
+            );
+        }
+    });
+    Ok(())
+}
+
+#[test]
+fn a_reversed_drag_can_continue_without_absorbing_a_file_close() {
+    check_history(&[
+        HistoryAction::Close(0),
+        HistoryAction::MoveTracks(0, vec![false, true, false]),
+    ])
+    .unwrap();
+}
+
+#[test]
+fn redo_restores_the_destination_derived_from_the_track_selection() {
+    with_core!(client, scratch, {
+        let audio = generate_inputs(scratch, &["Audio.wav"]);
+        let video = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/corpus/fixtures/bitdepth-avc-8.h264"
+        );
+        let initial = client
+            .call("merge.new", json!({"paths": [&audio[0], video]}))
+            .unwrap();
+        let track = initial["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|track| track["type"] == "video")
+            .unwrap();
+        let destination = |state: &Value| state["global"]["destination"].as_str().unwrap().to_owned();
+        assert!(destination(&initial).ends_with(".mkv"));
+
+        client
+            .call("merge.setCopy", json!({"track": track["id"], "copy": false}))
+            .unwrap();
+        let audio_only = client.call("merge.state", json!({})).unwrap();
+        assert!(destination(&audio_only).ends_with(".mka"));
+        let undone = client.call("merge.undo", json!({})).unwrap();
+        assert_eq!(destination(&undone), destination(&initial));
+        let redone = client.call("merge.redo", json!({})).unwrap();
+        assert_eq!(destination(&redone), destination(&audio_only));
+
+        // The filename must still be recognized as automatic after redo.
+        client
+            .call("merge.setCopy", json!({"track": track["id"], "copy": true}))
+            .unwrap();
+        let restored = client.call("merge.state", json!({})).unwrap();
+        assert_eq!(destination(&restored), destination(&initial));
+    });
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 32, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn undo_and_redo_restore_every_project_checkpoint(
+        actions in proptest::collection::vec(history_action(), 1..25),
+    ) {
+        check_history(&actions)?;
+    }
 }
 
 #[test]
