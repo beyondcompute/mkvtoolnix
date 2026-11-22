@@ -73,6 +73,7 @@ struct MoveFiles {
   QStringList files;
   Direction direction;
   bool continues;
+  QString afterMove;
 };
 
 struct MoveTracks {
@@ -80,6 +81,7 @@ struct MoveTracks {
   QStringList tracks;
   Direction direction;
   bool continues;
+  QString afterMove;
 };
 
 struct CanDrop { QStringList tracks; QString target; };

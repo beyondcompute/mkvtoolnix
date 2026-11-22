@@ -178,9 +178,11 @@ decodeRequest(QString const &method,
   if (method == Q("merge.removeFiles"))
     return RemoveFiles{p.list(Q("files")), p.flag(Q("continues"))};
   if (method == Q("merge.moveFiles"))
-    return MoveFiles{p.list(Q("files")), p.direction(Q("direction")), p.flag(Q("continues"))};
+    return MoveFiles{p.list(Q("files")), p.direction(Q("direction")), p.flag(Q("continues")),
+                     p.has(Q("afterMove")) ? p.text(Q("afterMove")) : QString{}};
   if (method == Q("merge.moveTracks"))
-    return MoveTracks{p.list(Q("tracks")), p.direction(Q("direction")), p.flag(Q("continues"))};
+    return MoveTracks{p.list(Q("tracks")), p.direction(Q("direction")), p.flag(Q("continues")),
+                      p.has(Q("afterMove")) ? p.text(Q("afterMove")) : QString{}};
   if (method == Q("merge.canDrop"))
     return CanDrop{p.list(Q("tracks"), true), p.optionalText(Q("target"))};
 

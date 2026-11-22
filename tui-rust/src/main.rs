@@ -381,7 +381,7 @@ fn language_key(
     encoder: &mut Option<Client>,
     application: &mut app::App,
     key: crossterm::event::KeyEvent,
-    reordering: &mut bool,
+    reordering: &mut Option<wire::MoveCheckpoint>,
 ) -> bool {
     use app::{Intent, Next};
 
@@ -1181,7 +1181,7 @@ fn interactive(
     // Whether the drag in progress has already moved something. The first move
     // of a gesture starts an undo step and the rest join it; without this, the
     // first would join whatever edit happened to be on the stack before.
-    let mut reordering = false;
+    let mut reordering = None;
 
     let outcome = loop {
         // Refitted every pass rather than once at startup: the narrow columns
@@ -1203,7 +1203,9 @@ fn interactive(
 
         // The gesture is over the moment the button is: a keyboard reorder after
         // a drag is a new edit, not a continuation of it.
-        reordering &= pointer.is_dragging();
+        if !pointer.is_dragging() {
+            reordering = None;
+        }
 
         // Scrolling depends on the terminal's current size, so it is settled
         // here, against the same split the renderer will use, rather than in the

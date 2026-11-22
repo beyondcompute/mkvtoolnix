@@ -323,11 +323,12 @@ UndoStack::record(QString const &label,
                   Merge::MuxConfig const &config,
                   bool continues) {
   auto after = Snapshot::of(config);
-  if (!continues)
-    m_cancelledGestureLabel.reset();
-
   if (after == before)
     return false;
+
+  ++m_revision;
+  if (!continues)
+    m_cancelledGestureLabel.reset();
 
   // Part of the gesture already recorded: keep where that gesture started and
   // move its end, so the whole drag is one step.
@@ -370,10 +371,11 @@ UndoStack::record(QString const &label,
 
 bool
 UndoStack::undo(Merge::MuxConfig &config) {
-  m_cancelledGestureLabel.reset();
   if (m_done.isEmpty())
     return false;
 
+  ++m_revision;
+  m_cancelledGestureLabel.reset();
   auto step = m_done.takeLast();
   step.before.restore(config);
   m_undone.push_back(step);
@@ -383,10 +385,11 @@ UndoStack::undo(Merge::MuxConfig &config) {
 
 bool
 UndoStack::redo(Merge::MuxConfig &config) {
-  m_cancelledGestureLabel.reset();
   if (m_undone.isEmpty())
     return false;
 
+  ++m_revision;
+  m_cancelledGestureLabel.reset();
   auto step = m_undone.takeLast();
   step.after.restore(config);
   m_done.push_back(step);
@@ -408,6 +411,7 @@ UndoStack::redoLabel()
 
 void
 UndoStack::clear() {
+  ++m_revision;
   m_cancelledGestureLabel.reset();
   m_done.clear();
   m_undone.clear();

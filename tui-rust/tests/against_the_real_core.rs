@@ -176,11 +176,20 @@ fn edit_history(
                 };
                 let mut before = project.state["tracks"].clone();
                 let mut moved = false;
+                let mut checkpoint = None;
                 for &up in steps {
-                    let state = client.call("merge.moveTracks", json!({
-                    "tracks": [track["id"]], "direction": direction(up), "continues": moved,
-                })).unwrap();
-                    moved |= before != state["tracks"];
+                    let mut params = json!({"tracks": [track["id"]], "direction": direction(up)});
+                    if let Some(last_move) = &checkpoint {
+                        params["afterMove"] = json!(last_move);
+                    }
+                    let state = client.call("merge.moveTracks", params).unwrap();
+                    let changed = before != state["tracks"];
+                    assert_eq!(state["moved"], changed);
+                    assert_eq!(state["moveCheckpoint"].is_string(), changed);
+                    if changed {
+                        checkpoint = state["moveCheckpoint"].as_str().map(str::to_owned);
+                    }
+                    moved |= changed;
                     before = state["tracks"].clone();
                 }
                 return moved;
@@ -373,7 +382,7 @@ fn a_blocked_first_drag_step_does_not_absorb_an_earlier_edit() {
         let before = observe_history(&mut client).0;
         let mut app = App::new(serde_json::from_value(titled["state"].clone()).unwrap());
         let mut encoder = None;
-        let mut reordering = false;
+        let mut reordering = None;
 
         mtx_tui::session::apply(
             &mut client,
@@ -385,7 +394,10 @@ fn a_blocked_first_drag_step_does_not_absorb_an_earlier_edit() {
             },
             &mut reordering,
         );
-        assert!(!reordering, "the blocked step started a drag's undo group");
+        assert!(
+            reordering.is_none(),
+            "the blocked step started a drag's undo group"
+        );
         assert_eq!(observe_history(&mut client).0, before);
 
         mtx_tui::session::apply(
@@ -398,7 +410,10 @@ fn a_blocked_first_drag_step_does_not_absorb_an_earlier_edit() {
             },
             &mut reordering,
         );
-        assert!(reordering, "a successful move did not start the undo group");
+        assert!(
+            reordering.is_some(),
+            "a successful move did not start the undo group"
+        );
         assert_ne!(observe_history(&mut client).0, before);
 
         mtx_tui::session::apply(
@@ -410,6 +425,57 @@ fn a_blocked_first_drag_step_does_not_absorb_an_earlier_edit() {
         );
         assert_eq!(observe_history(&mut client).0, before);
         assert_eq!(app.state.global.title, "Keep this title");
+    });
+}
+
+#[test]
+fn a_drag_cannot_absorb_an_edit_made_between_successful_steps() {
+    use mtx_tui::app::App;
+    use mtx_tui::command::Request;
+
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["One.srt", "Two.srt", "Three.srt"]);
+        let opened = client.call("merge.new", json!({"paths": paths})).unwrap();
+        let track = opened["tracks"][0]["id"].as_str().unwrap().to_owned();
+        let mut app = App::new(serde_json::from_value(opened).unwrap());
+        let mut encoder = None;
+        let mut reordering = None;
+        let step = || Request::MoveTracks {
+            tracks: vec![track.clone()],
+            up: false,
+        };
+
+        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, step(), &mut reordering);
+        let after_first_move = observe_history(&mut client).0;
+        assert!(reordering.is_some());
+        client
+            .call(
+                "merge.set",
+                json!({"key": "title", "value": "Keep this title"}),
+            )
+            .unwrap();
+        let after_title = observe_history(&mut client).0;
+
+        mtx_tui::session::apply(&mut client, &mut encoder, &mut app, step(), &mut reordering);
+        assert_ne!(observe_history(&mut client).0, after_title);
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::Undo,
+            &mut reordering,
+        );
+        assert_eq!(observe_history(&mut client).0, after_title);
+        assert_eq!(app.state.global.title, "Keep this title");
+
+        mtx_tui::session::apply(
+            &mut client,
+            &mut encoder,
+            &mut app,
+            Request::Undo,
+            &mut reordering,
+        );
+        assert_eq!(observe_history(&mut client).0, after_first_move);
     });
 }
 
@@ -1076,7 +1142,7 @@ fn the_requests_the_app_sends_are_the_ones_the_core_answers() {
 
         let mut app = App::new(state);
         let mut encoder = None;
-        let mut reordering = false;
+        let mut reordering = None;
         let mut send = |app: &mut App, request| {
             mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };
@@ -1215,7 +1281,7 @@ fn moving_a_file_keeps_the_cursor_on_it() {
 
         let mut app = App::new(state);
         let mut encoder = None;
-        let mut reordering = false;
+        let mut reordering = None;
 
         // The first file gets a child, which is what makes one step cross two
         // rows.
@@ -1318,7 +1384,7 @@ fn edited_chapters_replace_the_ones_in_the_file_rather_than_joining_them() {
 
         let mut app = App::new(state);
         let mut encoder = None;
-        let mut reordering = false;
+        let mut reordering = None;
 
         let row = app
             .state
@@ -1451,7 +1517,7 @@ fn edited_tags_replace_a_row_rather_than_joining_it() {
 
         let mut app = App::new(state);
         let mut encoder = None;
-        let mut reordering = false;
+        let mut reordering = None;
 
         let row = app
             .state
@@ -1782,7 +1848,7 @@ fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
 
         let mut app = App::new(state);
         let mut encoder = None;
-        let mut reordering = false;
+        let mut reordering = None;
         let mut send = |app: &mut App, request| {
             mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };
@@ -1888,7 +1954,7 @@ fn the_files_a_session_starts_with_are_not_undoable() {
 
         let mut app = App::new(State::default());
         let mut encoder = None;
-        let mut reordering = false;
+        let mut reordering = None;
         let mut send = |app: &mut App, request| {
             mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };
@@ -1954,7 +2020,7 @@ fn a_file_can_be_appended_onto_the_one_above_it() {
 
         let mut app = App::new(state);
         let mut encoder = None;
-        let mut reordering = false;
+        let mut reordering = None;
         let mut send = |app: &mut App, request| {
             mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };
@@ -2064,7 +2130,7 @@ fn an_appended_file_can_be_stood_on_its_own() {
 
         let mut app = App::new(state);
         let mut encoder = None;
-        let mut reordering = false;
+        let mut reordering = None;
         let mut send = |app: &mut App, request| {
             mtx_tui::session::apply(&mut client, &mut encoder, app, request, &mut reordering);
         };

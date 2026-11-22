@@ -170,6 +170,8 @@ public:
   // brought a continuing gesture back to its starting point.
   bool record(QString const &label, Snapshot const &before, Merge::MuxConfig const &config, bool continues = false);
 
+  QString checkpoint() const { return QString::number(m_revision); }
+
   bool undo(Merge::MuxConfig &config);
   bool redo(Merge::MuxConfig &config);
 
@@ -198,6 +200,7 @@ private:
   };
 
   QList<Step> m_done, m_undone;
+  quint64 m_revision{};
   // A gesture can return to its starting point and then continue. Its
   // original label survives even though it currently has no undo step.
   std::optional<QString> m_cancelledGestureLabel;

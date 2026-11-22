@@ -139,7 +139,7 @@ fn sent() -> Vec<(&'static str, Value)> {
             as_json(&wire::MoveFiles {
                 files: vec!["f0".to_owned()],
                 direction: wire::Direction::Down,
-                continues: false,
+                after_move: None,
             }),
         ),
         (
@@ -147,7 +147,7 @@ fn sent() -> Vec<(&'static str, Value)> {
             as_json(&wire::MoveTracks {
                 tracks: vec!["t0".to_owned()],
                 direction: wire::Direction::Up,
-                continues: false,
+                after_move: None,
             }),
         ),
         (wire::Undo::NAME, as_json(&wire::Undo {})),

@@ -98,7 +98,7 @@ struct Harness {
     core: Client,
     encoder: Option<Client>,
     app: App,
-    reordering: bool,
+    reordering: Option<mtx_tui::wire::MoveCheckpoint>,
 }
 
 impl Harness {
@@ -145,7 +145,7 @@ impl Harness {
                 core,
                 encoder,
                 app,
-                reordering: false,
+                reordering: None,
             },
             scratch,
         ))

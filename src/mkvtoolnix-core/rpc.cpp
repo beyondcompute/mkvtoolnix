@@ -550,6 +550,23 @@ committedEdit(Session const &session,
   return DispatchResult::ok(details);
 }
 
+bool
+continuesMove(UndoStack const &history,
+              bool continues,
+              QString const &afterMove) {
+  return afterMove.isEmpty() ? continues : afterMove == history.checkpoint();
+}
+
+DispatchResult
+moveReply(Session const &session,
+          bool moved) {
+  auto state = stateObject(session);
+  state[Q("moved")] = moved;
+  if (moved)
+    state[Q("moveCheckpoint")] = session.undo.checkpoint();
+  return DispatchResult::ok(state);
+}
+
 DispatchResult
 trackEditsReply(Session const &session,
                 QList<TrackOutcome> const &outcomes) {
@@ -765,7 +782,7 @@ Server::dispatch(Rpc::Request const &request) {
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -1866,11 +1883,10 @@ Server::dispatch(Rpc::Request const &request) {
     // A move destroys nothing, but it reorders the list a record holds, so it is
     // recorded like any other edit -- and `continues` folds a drag into one step,
     // as it does for tracks.
-    auto moved = m_session.undo.record(Q("moving a file"), before, *m_session.config, command->continues);
+    auto continues = continuesMove(m_session.undo, command->continues, command->afterMove);
+    auto moved = m_session.undo.record(Q("moving a file"), before, *m_session.config, continues);
     m_session.refreshIds();
-    auto state = stateObject(m_session);
-    state[Q("moved")] = moved;
-    return DispatchResult::ok(state);
+    return moveReply(m_session, moved);
   }
 
   if (auto const *command = std::get_if<Rpc::MoveTracks>(&request)) {
@@ -1886,12 +1902,11 @@ Server::dispatch(Rpc::Request const &request) {
 
     auto before = Snapshot::of(*m_session.config);
     moveTracksUpOrDown(*m_session.config, tracks, command->direction == Rpc::Direction::Up);
-    auto moved = m_session.undo.record(Q("reorder"), before, *m_session.config, command->continues);
+    auto continues = continuesMove(m_session.undo, command->continues, command->afterMove);
+    auto moved = m_session.undo.record(Q("reorder"), before, *m_session.config, continues);
 
     m_session.refreshIds();
-    auto state = stateObject(m_session);
-    state[Q("moved")] = moved;
-    return DispatchResult::ok(state);
+    return moveReply(m_session, moved);
   }
 
   if (auto const *command = std::get_if<Rpc::Run>(&request)) {

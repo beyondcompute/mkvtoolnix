@@ -17,7 +17,7 @@
 //! **Not [`crate::command::Request`].** A request is what the application wants;
 //! these are how it is said. They are deliberately different types, because they
 //! are not the same shape: `Request::Encode` becomes an `encode.run` plus
-//! bookkeeping, `Request::MoveTracks` gains a `continues` flag that lives in the
+//! bookkeeping, `Request::MoveTracks` gains a checkpoint that lives in the
 //! event loop rather than in the intention, and `Request::SetCopyMany` is the
 //! same method as `Request::SetCopy` in its plural form. Folding the two together
 //! would put the protocol's spelling into the vocabulary the front-end thinks in.
@@ -118,6 +118,7 @@ impl Greeting {
             "encodedTrack",
             "trackEditBatch",
             "moveOutcome",
+            "moveCheckpoint",
         ];
         if self.protocol != 1 {
             return Err(format!(
@@ -260,24 +261,27 @@ pub struct SaveConfig {
 pub struct MoveFiles {
     pub files: Vec<String>,
     pub direction: Direction,
-    /// Folds this step into the one before it, so a drag is one thing to undo.
-    /// The track mover has always sent it; a file move is recorded now, so it
-    /// needs it too.
-    pub continues: bool,
+    #[serde(rename = "afterMove", skip_serializing_if = "Option::is_none")]
+    pub after_move: Option<MoveCheckpoint>,
 }
 
 #[derive(Serialize)]
 pub struct MoveTracks {
     pub tracks: Vec<String>,
     pub direction: Direction,
-    /// Folds this move into the one before it, for undo. A drag crosses one row
-    /// per call and is one gesture; only the front-end knows where it ends.
-    pub continues: bool,
+    #[serde(rename = "afterMove", skip_serializing_if = "Option::is_none")]
+    pub after_move: Option<MoveCheckpoint>,
 }
+
+/// Identifies the undo history immediately after a successful move.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct MoveCheckpoint(String);
 
 #[derive(Debug, Deserialize)]
 pub struct MoveReply {
-    pub moved: bool,
+    #[serde(rename = "moveCheckpoint")]
+    pub checkpoint: Option<MoveCheckpoint>,
     #[serde(flatten, deserialize_with = "deserialize_state")]
     pub state: State,
 }
@@ -849,12 +853,12 @@ mod tests {
         let moved = serde_json::to_value(MoveTracks {
             tracks: vec!["t1".into()],
             direction: Direction::Up,
-            continues: false,
+            after_move: Some(MoveCheckpoint("14".into())),
         })
         .unwrap();
         assert_eq!(
             moved,
-            serde_json::json!({ "tracks": ["t1"], "direction": "up", "continues": false })
+            serde_json::json!({ "tracks": ["t1"], "direction": "up", "afterMove": "14" })
         );
         assert_eq!(
             serde_json::to_value(Direction::Down).unwrap(),

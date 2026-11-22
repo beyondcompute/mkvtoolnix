@@ -92,7 +92,7 @@ pub fn apply(
     encoder: &mut Option<Client>,
     application: &mut app::App,
     request: Request,
-    reordering: &mut bool,
+    reordering: &mut Option<wire::MoveCheckpoint>,
 ) {
     // Set by an arm that has something to say about what the core
     // declined to do, and applied after the state is adopted so that
@@ -347,16 +347,8 @@ pub fn apply(
         Request::Undo => client.ask(wire::Undo {}).map(Some),
         Request::Redo => client.ask(wire::Redo {}).map(Some),
 
-        // A drag crosses one row at a time -- that is what makes the row
-        // move under the pointer -- so it is several calls by necessity.
-        // `continues` is what makes it one thing to undo: the core sees
-        // three identical calls and cannot tell a gesture from three
-        // keypresses, and the pointer is the only thing that can.
-        // `continues` as the track mover has always sent it, and needed for the
-        // same reason now that moving a file is recorded: a drag crosses one row
-        // at a time and undo should take back the gesture, not the last row of it.
-        // A blocked move has no undo entry. Start grouping only once a move
-        // actually changes the core's configuration.
+        // Each step uses the last checkpoint from this drag. The core can
+        // group it only while that checkpoint is still current.
         Request::MoveFiles { files, up } => client
             .ask(wire::MoveFiles {
                 files,
@@ -365,10 +357,12 @@ pub fn apply(
                 } else {
                     wire::Direction::Down
                 },
-                continues: *reordering,
+                after_move: reordering.clone(),
             })
             .map(|reply| {
-                *reordering |= reply.moved;
+                if let Some(checkpoint) = reply.checkpoint {
+                    *reordering = Some(checkpoint);
+                }
                 Some(reply.state)
             }),
 
@@ -380,10 +374,12 @@ pub fn apply(
                 } else {
                     wire::Direction::Down
                 },
-                continues: *reordering,
+                after_move: reordering.clone(),
             })
             .map(|reply| {
-                *reordering |= reply.moved;
+                if let Some(checkpoint) = reply.checkpoint {
+                    *reordering = Some(checkpoint);
+                }
                 Some(reply.state)
             }),
     };
