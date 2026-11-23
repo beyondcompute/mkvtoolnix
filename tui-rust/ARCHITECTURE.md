@@ -34,6 +34,16 @@ frontend may map a track id to a table row, tree index or selected object, but
 it must not let one of those presentation indices escape as object identity.
 Every adopted state can reorder or rebuild the displayed collection.
 
+The current headless core reuses upstream's mux engine, defaults, and project
+serializer. That keeps upstream syncs focused on shared behavior. If we
+experiment with a Rust core component, project editing and Undo are one
+bounded slice with the real-core history tests as a reference. Scan worker
+orchestration is a separate slice with TLA+ counterexamples and deterministic
+RPC replays. Either experiment can run behind the existing protocol and use
+the C++ reader. Source-level contracts and concurrency tests could add evidence
+about a Rust implementation, while the model records shutdown and progress
+assumptions. [Scan model scope](../tests/model-checking/README.md)
+
 ## What another frontend should reuse
 
 | Concern | Intended treatment |

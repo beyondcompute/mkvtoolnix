@@ -1,13 +1,7 @@
 # Learnings
 
-Companion to [README.md](README.md) (what is true of MKVToolNix),
-[plan.md](plan.md) (what to do) and [testing.md](testing.md) (how it is checked).
-
-This document holds the transferable part: lessons that would apply to any
-similar effort, each anchored to the specific incident that produced it. Several
-correct a belief stated confidently earlier in the same effort.
-
----
+Patterns from the frontend split, with the incident that made each one worth
+keeping. See the [architecture notes](README.md) and [testing strategy](testing.md).
 
 ## 1. Reading the code is not knowing the behaviour
 
@@ -106,7 +100,7 @@ and the same hand-port.
 
 So the copies stay, deliberately mirror-shaped, each naming the model function
 it mirrors, and the price is `tests/corpus/differential.rb`. Duplication is only
-dangerous when nothing notices divergence. See README §6.13.
+dangerous when nothing notices divergence. [Ownership decisions](README.md#ownership-and-shared-policy)
 
 The general form: **before deduplicating, ask who owns each copy.** Shared code
 across an ownership boundary is not a simplification.
@@ -121,7 +115,7 @@ None of this was visible from the outside — every one of those runs was green
 and the coverage numbers went up. The only thing that surfaced them was
 breaking the implementation on purpose and demanding a failure.
 
-`testing.md` §3–5 has the catalogue and the protocol. The compressed version:
+See [checks that catch the intended failure](testing.md#check-that-a-failure-would-be-visible).
 **coverage says a line ran, not that anything would notice if it changed.**
 
 ## 7. Ownership decides what is observable
@@ -183,227 +177,31 @@ It is now a standing check in `differential.rb`: every job file the core writes
 is fed to the GUI's own loader, and the recovered status is asserted. Verified
 to fail by writing a bogus `jobType`.
 
-## 10. A typed language buys nothing at an untyped seam
+## 10. Validate messages at both ends of a process boundary
 
-The re-encode feature shipped eleven defects in one sitting. Not one of them was
-the kind of fault Rust exists to prevent -- no memory error, no null, no data
-race, no integer that was the wrong width. Every single one lived at a boundary
-where the other side was a subprocess:
+A renamed field in an encoder reply became a confident false value. A
+misspelled request key used to default to stream zero, which could encode the
+wrong track and report success. The same pattern made a missing file list
+look like a successful no-op. Required fields should fail during decoding,
+before a command changes state. Accept extra fields where the protocol
+allows future additions.
 
-| Defect | The seam |
-|---|---|
-| `probe["found"]`; the sidecar sends `available` | JSON reply |
-| Sidecar looked for at a path nothing builds to | filesystem |
-| ffmpeg's legend parsed as an encoder called `=` | `-encoders` output |
-| Progress needed a duration nobody sent, so nothing was sent | two processes each correct alone |
-| `-mapping_family 1` does not fix a 5.1(side) layout | ffmpeg's command line |
-| A re-encoded track inherited the source's `NUMBER_OF_BYTES` | another muxer's metadata |
-| 128k default for a 5.1 track | the domain itself |
+Give distinct outcomes distinct representations. An encoder can be running
+with unknown progress, unavailable on this machine, or unable to start.
+Collapsing those into a missing percentage or empty list made the interface
+describe the wrong problem.
 
-`serde_json::Value` is dynamically typed. `value["found"]` on an object without
-that key returns `Null`, and `as_bool().unwrap_or(false)` turns it into a
-confident `false`. That is Python's failure mode, inside a Rust program, paying
-Rust's syntax cost and receiving none of its guarantee. The compiler was never
-asked a question it could answer.
+Share message types when both sides can use them, as the Rust encoder and TUI
+do. Across languages, validate each side against the documented contract and
+drive the actual client against the real server. Direct RPC tests once spelled
+parameters the same way as the server, so they passed while the application's
+own request was wrong. [Core contract](protocol.md) · [Testing strategy](testing.md)
 
-Where the seam *was* typed, it worked immediately and without being asked twice.
-Making the probe's reply a struct turned the same typo from a silent wrong
-answer three layers downstream into `missing field 'found'` at the point the
-message arrived.
-
-### The two shapes that actually paid
-
-**A struct at every reply.** A missing field becomes an error where the message
-is read, and the field name is written once instead of at each use. Required
-rather than `#[serde(default)]` for anything load-bearing: defaulting `common`
-to false would quietly make every encoder uncommon, which is the eighty-one-item
-list the shortlist exists to prevent.
-
-**An enum for every outcome, including the bad ones.** Two bugs came from states
-the type could not express:
-
-* `App::encoding: Option<u8>` could not say "running, and nobody knows how far",
-  so an encode whose length ffmpeg had not reported rendered as *not running* --
-  the nearest representable falsehood. It is `Encoding::{Idle, Running(Option<u8>)}`.
-* `encoders: Vec<Encoder>` used empty for four different situations: not asked
-  yet, no sidecar built, a sidecar that would not start, and a machine with no
-  ffmpeg. Three are ours and one is the user's, and all four read as "this track
-  cannot be encoded". It is `Encoders::{Unasked, Missing(paths), Unstartable(why),
-  NoFfmpeg, Ready(..)}`, and a test asserts that no two of their messages read
-  alike and that none contains the word "or" -- the previous message said "not
-  running, **or** found no ffmpeg", because the code did not know which.
-
-Both were added *after* the bug. Both would have prevented it.
-
-### The rule
-
-**Parse at the boundary; do not index across it.** A `Value` that survives past
-the function that received it is a decision deferred to a place that cannot make
-it. The same applies to the other seams, which are not JSON but behave
-identically: a flag passed to ffmpeg, a path expected to hold a binary, a
-metadata tag believed because it was there. In each case the fix was to ask the
-other side rather than assume -- `ffmpeg -codecs` for what is lossless,
-`-h encoder=X` for what layouts it takes, `-i` for what the source is.
-
-### The same seam, outbound
-
-This lesson was written about replies and it is not about replies. Two defects
-found later were the request side of the identical fault, and they had been live
-since the day each was written:
-
-| Defect | The seam |
-|---|---|
-| `merge.appendFiles` reads `target`; the front-end sent `to` | JSON request |
-| `merge.removeFiles` read `ids`; the front-end sent `files` | JSON request |
-
-`json!({ "to": target })` is a `Value` built by hand, which is `probe["found"]`
-with the arrow reversed: the field name is a string literal that nothing ties to
-the `to` in the enum it came from, and the receiver reads a key that is not there.
-A missing key on the way *in* at least yields `Null`; on the way *out* it yields
-nothing at all, and the far side supplies its own default. `params["target"]` on
-an object without it is an empty QString, an empty QString is a file id naming
-nothing, and the front-end got "no such file: " naming none. The removal was
-worse: an absent list is an empty list, an empty list of files removes nothing,
-and the reply is a *successful* state with the file still in it.
-
-Three layers of tests passed throughout, and the reason is worth more than the
-bugs. Every test was written by reading the core, so every test spelled the key
-the way the core did. A test that agrees with the implementation it was derived
-from is a mirror, not a check -- lesson 6 again, from a direction it did not
-anticipate.
-
-What holds them now is not the compiler, which cannot reach across a process
-boundary into C++, but two external checks. `tests/corpus/rpc.rb` compares this
-protocol's documented parameter names against the ones `rpc.cpp` reads, both
-directions -- it found four drifts on its first run, of which the two above were
-live. And `against_the_real_core.rs` gained a case that drives `session::apply`
-rather than writing its own `json!`, so the spelling under test is the
-application's own.
-
-Neither is the fix the rule above asks for. Serialising each request from a struct
-would make the field name and the wire key one name, which is what "do not index
-across it" means when the message is going out.
-
-### Where this stands
-
-Both directions are typed. `src/wire.rs` declares every message either server
-exchanges with this front-end -- one line per method carrying its dispatch name,
-its parameters and the shape of its answer -- and `Client::ask` is the only way a
-request leaves. `session.rs`, `encoder.rs` and `main.rs` mention
-`serde_json::Value` not at all.
-
-"No literals left" was claimed once before it was true, which is worth recording
-next to the claim. `core.shutdown` was still going out as a string with a
-hand-built params object, from inside the transport rather than from the
-application -- a place a survey of call sites walks straight past, and one the
-front-end's own coverage test could not see because the method was not declared.
-The audit that found it also names the two remaining ways to slip past the types:
-
-* `Client::call` and `Client::notify` stay public for the protocol tests, which
-  need to send a malformed frame and an unknown method on purpose. Nothing in the
-  application uses them.
-* A `Method` implemented by hand rather than through the table would work and
-  would be invisible to every check below, because `SENT` is what the table emits.
-
-Two `Value`s remain, both deliberately:
-
-* **`merge.setTrack`'s `props`**, outbound. Which property is being set is chosen
-  by the cell under the cursor, and the values are variously flags, strings and
-  numbers. It could be checked against `merge.trackSchema` and is not, because
-  that is a second copy of rules the core owns -- it answers `skipped` with a
-  reason instead, which is typed and reported.
-* **A track's `properties`**, inbound. The identification output verbatim,
-  `tag_*` and all, which is a dynamic map by design; `model.rs` parses each value
-  where it reads it.
-
-### A seam is only untyped if one of its ends is not yours
-
-The lesson's title is right and its scope was too wide. There are two seams here,
-and they are not the same kind of problem:
-
-* **The core.** Its other end is `rpc.cpp`, where a parameter is a lookup in a
-  `QJsonObject` and a missing one is a default. No Rust type can reach across
-  that, so the best available is to compare the two spellings and complain --
-  which is what the checks below do, and what two shipped defects were needed to
-  motivate.
-* **The encoder.** Both of its ends are ours and in one workspace, and the seam
-  was untyped only because nobody had made it one thing. `encode-protocol` is that
-  one thing: the requests, the replies and the notification payloads, declared
-  once and used by `mtx-tui` and `mtx-encode` both. Renaming a field there fails
-  to compile on both sides at once, which is verified by doing it -- two errors in
-  each crate.
-
-The sidecar's half was the worse of the two while it lasted, and it lasted
-longer because it was never counted. It read
-`params.get("track").and_then(Value::as_u64).unwrap_or(0)`: a request whose field
-name did not match encoded **track zero**, which is a real track, and reported
-success. Every field it cannot sensibly guess is required now, and a request
-missing one is refused with an error naming it.
-
-So the generalisation worth carrying: *where both ends of a seam are yours, do not
-check it -- close it.* Checks are what you build when you cannot.
-
-### Walk the seams deliberately, and do it three times
-
-Every hole in this story was found by an audit rather than by use, and each audit
-found something after the previous one had declared the work finished:
-
-| Asked | Found |
-|---|---|
-| "why is this possible?" | two live defects, `to`/`target` and `ids`/`files` |
-| "are you sure?" | `core.shutdown` still sent as a literal, from inside the transport |
-| "are you sure?" | the sidecar completing requests out of thin air -- `track` to zero |
-| "are. you. sure." | `deny_unknown_fields` on `undo`, one core release from breaking every state |
-| "then check" | three defaults in the C++ dispatcher that turned a malformed request into an edit |
-
-The pattern is worth more than the list: **every hole was in a place the previous
-survey had excluded.** The first grep skipped `client.rs`; the second audit covered
-the client and not the server; the third looked at code and not at serde
-attributes; the fourth looked at Rust and not at the C++ on the other side. A
-survey shaped by what you expect to find will keep returning what you expect.
-
-So when a change moves messages about -- a refactor, a new method, a new field, a
-rename, a second front-end, a third process -- walk the seam by enumeration
-instead:
-
-1. **Every send path.** Not "every call site I remember": grep for the transport's
-   own write, and follow what reaches it. `core.shutdown` was sent by the client
-   itself, which no survey of application code would ever have listed.
-2. **Every read.** Both replies and notifications, and on both ends of a seam that
-   has two of yours.
-3. **Every strictness setting.** `deny_unknown_fields`, `#[serde(default)]`,
-   required versus optional. Strict about presence, lenient about the unfamiliar --
-   and check that each one is on the right side of that line, because both
-   mistakes are silent and one of them is fatal.
-4. **Every default on the far side.** `unwrap_or`, `toBool()`, `toString()` on an
-   absent key. Ask what an *absent* value does, and ask it separately for queries
-   and for edits: a query that answers wrongly is a bug, and an edit that proceeds
-   anyway changes the file somebody is about to write.
-5. **Then break one thing on purpose** and watch the failure arrive. Renaming a
-   field in `encode-protocol` produced two compile errors in each crate; deleting
-   one guard in `rpc.cpp` produced the corpus failure that guard exists for. A
-   check nobody has seen fail is a check nobody has tested -- lesson 6, one layer
-   up.
-
-A smaller note from the same round, in the spirit of lesson 8: the parameter check
-shapes the C++ it guards. Hoisting a `params[...]` read into a helper made the read
-invisible to it, and it said so -- so the helper takes the *value* and the read
-stays where a reader of that handler can see it.
-
-What the types do not reach is the far side, and three checks stand where a
-compiler cannot:
-
-| Check | What it holds |
-|---|---|
-| `tests/corpus/rpc.rb`, "each method reads the parameters it is documented to take" | protocol.md against what `rpc.cpp` reads |
-| `tui-rust/tests/documented_protocol.rs` | what the application serialises against what the documents promise |
-| `against_the_real_core.rs`, "the requests the app sends are the ones the core answers" | the application's own requests, against the real core |
-
-Each was written after a defect the other two would not have caught, and each was
-sabotage-checked by reintroducing it. The first found four drifts on its first
-run; the second fails on a renamed field before anything is sent; the third is the
-only one that would notice a core that starts refusing a request it used to
-accept.
+When changing a protocol, walk send paths in the transport as well as the
+application. Audit requests, replies, notifications, and defaults on both
+sides. Shutdown was still sending an undeclared message after the normal
+application calls had been typed. Reintroduce a known defect to check that
+the test fails at the boundary it claims to cover.
 
 ## 11. Process notes
 
@@ -433,3 +231,33 @@ changes. Seed existing files with known contents, check that unrelated files
 stay byte-identical, and assert what remains on failure. Use the real child
 process for option parsing and filename collisions, and a fake when you need
 precise timing. [RPC regression tests](../../tests/corpus/rpc.rb)
+
+## 13. Check the media as well as the reported result
+
+An audio tag row disappeared after a language edit. Comparing extracted XML
+and remuxing with the language unchanged showed that the only original audio
+tag, `DURATION`, had become a generated statistic. Identification excludes
+statistics from its editable tag count. A custom audio `COMMENT` survived the
+same remux and kept the row visible.
+
+A sparse input produced an audio file whose header spanned nearly the entire
+movie. Packet timestamps revealed more than 47 minutes of gaps, and decoding
+found a damaged packet. A control input truncated at EOF produced a shorter
+file with exit code 0. Compare the metadata, packet coverage and tool outcome
+before drawing conclusions from any one of them. [Recovery decision](interrupting-a-mux.md#incomplete-inputs)
+
+## 14. Test the steps that can happen between two successful operations
+
+The scan model originally combined decrementing the worker count and signaling
+the waiter. That removed the interval in which shutdown could observe zero
+workers while the last worker still needed the session. Modeling the count,
+lifetime, and wake-up separately exposed premature exit and a missing-wake
+stall. Check that a model's atomic steps correspond to the implementation's
+lock boundaries, then replay important schedules against the real core.
+[Scan lifecycle model](../../tests/model-checking/README.md)
+
+The Undo tests had a similar gap. Their generator sent a continuation only
+after a successful move. A real drag could start with a blocked move and then
+absorb an unrelated title edit on its first successful step. Exercise blocked
+steps and intervening edits in a gesture, and group only around a move
+checkpoint the core has confirmed. [Move checkpoints](protocol.md#files-and-tracks)

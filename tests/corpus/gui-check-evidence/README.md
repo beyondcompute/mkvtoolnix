@@ -20,8 +20,6 @@ machine, the media is rebuilt by `gui_check.rb --make-kit`, and the font is a
 copied system one. Only this screenshot is kept, because a modal dialog is the
 one result the procedure cannot recreate as a file.
 
-`../gui-check-runs/add-path/` additionally holds the two configurations saved
-from the GUI during the earlier add-path comparison behind findings 16 and 17.
-Those are older evidence for a scenario this procedure does not cover; if that
-directory is ever cleared, what they established survives only as prose in
-`doc/frontend-decoupling/README.md`.
+`../gui-check-runs/add-path/` holds the two older configurations used to
+compare automatic naming in both input orders. The [recorded comparison](../../../doc/frontend-decoupling/README.md#the-real-gui-comparison)
+explains what they established.

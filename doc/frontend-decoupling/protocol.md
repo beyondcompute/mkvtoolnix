@@ -1,14 +1,8 @@
-# The JSON-RPC surface, as built
+# Core RPC reference
 
-`plan.md` sketched this before any of it existed, and the sketch is no longer
-what the core answers to: it names `merge.patch`, `prefs.get` and `merge.canMove`
-which were never built, and omits fifteen methods that were. This file is the
-surface itself.
-
-**Kept honest by a test.** `tests/corpus/rpc.rb` has a scenario that reads this
-file and the dispatch table in `src/mkvtoolnix-core/rpc.cpp` and fails if either
-names a method the other does not. A reference nobody checks becomes a second
-sketch within a month; this one cannot drift without a red test.
+The Ruby RPC and Rust client tests check the method and parameter names in
+this reference against the code on both sides of the wire. For design rationale,
+see the [frontend notes](README.md).
 
 ## Framing
 
@@ -49,7 +43,13 @@ by the protocol number, so a partial implementation can say what it supports:
 |---|---|
 | `identify.file {path}` | one file's tracks, without adding it to anything |
 
-`identify.fromJson` was designed and dropped — the reason is in `plan.md`.
+The fork's [mkvmerge identification schema v22](../json-schema/mkvmerge-identification-output-schema-v22.json)
+includes optional name/value `entries` arrays on global and track tag groups.
+This schema version belongs to `mkvmerge -J`. The RPC protocol has its own
+version. Tag values survive cache hits and project reload. For older MP4, FLAC,
+or OGM projects that saved only a count, the core tries to recover the values
+from the input and keeps the saved row's selection and settings.
+
 
 ## The configuration
 
@@ -187,142 +187,40 @@ takes the `copy` of the track it joins — mkvmerge concatenates the two, so a t
 that disagreed with the one it continues would be half in the output — and a track
 with no counterpart in the target is appended to the last one and excluded.
 
-**`merge.chaptersOf` is the one read that opens a file.** Everything else answers
-from the configuration; a chapters row reports a count and nothing more, because
-a count is all muxing needs — mkvmerge either copies them or does not. Editing
-them needs the chapters, so this does what `mkvextract chapters` does, on the file
-a `file` id names.
+`merge.chaptersOf` returns chapters in timestamp order, including nested,
+hidden, and disabled entries. Each entry has `at`, `name`, and `edition`.
+It can also have `nestedUnder`, `hidden`, `disabled`, and `alsoCalled`.
+Timestamps use the simple chapter format (`00:00:00.000`), truncated to
+milliseconds. The extra fields identify information that a flat chapter
+list cannot preserve. When using that format with `merge.replaceMetadata`,
+strip editor notes and pass only `CHAPTERxx=` and `CHAPTERxxNAME=` lines.
 
-Each answers `{at, name, edition}`, plus `nestedUnder`, `hidden`, `disabled` and
-`alsoCalled` where they say something. `at` is spelled as the simple chapter
-format spells it — `00:00:00.000` — so what a front-end writes into a file is what
-mkvmerge's own writer would have written, including the truncation to
-milliseconds.
+`merge.viewAttachment` takes an attachment row ID and writes a read-only
+preview into `into`. The core chooses a safe filename and derives the
+type and extension from the bytes. The filename and declared MIME type
+embedded in the source are user-controlled. Supported previews cover
+fonts, common raster images, PDF, and plain text.
+[Preview implementation](../../src/mkvtoolnix-core/attachments.cpp)
 
-**Flattened, not filtered**, and that is the difference from `mkvextract`.
-`write_simple` skips a hidden or disabled chapter and never descends into a nested
-one: on a file with a nested chapter and a hidden one it answers one of three, and
-says nothing about the other two. Right for extracting, wrong for offering to
-edit. This answers all of them in timestamp order and says what each one is, so a
-flat list can hold every chapter and a front-end can say what flattening cost —
-the nesting, the second edition, the names in other languages.
+Keep the preview path alive after handing it to the desktop. Some
+applications accept the open request and read the file later.
 
-Writing them back uses `merge.replaceMetadata`: mkvmerge reads seven chapter
-formats, and the core installs the edited file as `--chapters <path>` while it
-stops copying the embedded row in the same operation.
-Note that its own simple *parser* accepts nothing but `CHAPTERxx=` and
-`CHAPTERxxNAME=` lines — a file with a comment in it is not even recognised as
-simple — so anything a front-end writes for a person to read has to come back out
-before the path is handed over.
+`merge.editTags` writes editable Matroska XML for the selected row into
+`into`. A global row carries tags without a track target. A track row
+carries tags applicable to that track. The export removes track UID targets
+and generated statistics because muxing supplies them again. Other targets
+and authored tags are preserved.
 
-**`merge.viewAttachment` is the other one**, and for the same reason: an
-attachment's bytes are only in the file. It writes one into the directory `into`
-names and answers with the path, so a front-end can hand that to the desktop —
-`open`, `xdg-open`, `start`. `track` is an attachment row's id; a stream is
-refused by name rather than by failure, so a caller can tell the two apart.
+Pass the edited document to `merge.replaceMetadata` for the same row. The
+core installs the replacement and suppresses the corresponding embedded
+metadata in one undoable edit. The row remains selected while the edited
+metadata is active.
 
-**Nothing the file says about the attachment is used.** Its name and its declared
-MIME type are both written by whoever built it, and that is not the person
-running the front-end. So:
-
-- The name we write is ours. Only a run of `[A-Za-z0-9_-]` is taken from theirs,
-  at most forty characters, and the ordinal is always in it — no separator, no
-  dot, nothing that can compose into a traversal or a second extension, and two
-  attachments with the same name cannot land on one path. `../../../escaped` is a
-  legal attachment name and we would be *writing* to it.
-- The declared type is not consulted at all. The bytes are sniffed, and `kind` is
-  what they turned out to be — a shell script that calls itself `font/ttf` comes
-  back as `text/plain`.
-
-**The extension is the allowlist.** Every desktop picks the handler by extension,
-so writing the extension ourselves is what makes the restriction real: it stops
-being a filter something might slip past and becomes a construction, since only a
-recognised kind has an extension to write. Fonts, PNG/JPEG/GIF/WebP, PDF and
-plain text; anything else is refused, and refused is not a claim that it is
-dangerous — only that we have nothing to say about it. A script written as `.txt`
-is a script the desktop displays instead of running.
-
-**Written read-only**, because nothing reads this copy back. Someone who marks up
-an attached PDF and saves would otherwise be writing into a temporary file that is
-going to be reaped, with no error anywhere and the work simply gone. That is also
-the line between the two handovers: an editor round-trip is writable, and a view
-is not.
-
-Where `into` should point is the front-end's business, but note the one thing it
-must not be: a directory the front-end deletes on exit. `open` returns as soon as
-the desktop accepts the request, and some handlers keep the path and read it again
-later — Font Book when the font is actually installed, Preview on save.
-
-**`merge.editTags` is the third read that opens a file**, and the one that filters.
-A tags row reports a count because a count is all muxing needs; what the tags *say*
-is only in the file. It writes the XML `mkvextract tags` writes, through the same
-converter, into the directory `into` names.
-
-**One row, not the whole file.** `mkvextract` puts every tag in one document — the
-file's own and each track's, under one `<Tags>` root, told apart only by whether a
-`<Targets>` carries a `<TrackUID>`. That is right for extracting and wrong here,
-because the table has a row per set: a key pressed on "tags for t0" that showed the
-global ones too would be describing something the reader did not point at. So a
-track's row keeps the tags targeting its UID, and the global row keeps the ones
-targeting no track.
-
-The UID is not the row's id. A tags row is identified by the *track id* it belongs
-to, and a tag targets that track's `KaxTrackUID`; identification reports both, so
-the core resolves it among the file's own tracks rather than reading the file twice.
-
-**What mkvmerge supplies is left out, and it does not have to be carried through** --
-which is what makes the document smaller rather than lossy. Two things go:
-
-- The `<TrackUID>` in `<Targets>`, because the option the file is handed to supplies
-  it: `--tags 0:file` attaches the tags to track 0 and writes the UID itself, and
-  `--global-tags` targets nothing by definition. Measured with a document carrying no
-  `<Targets>` at all.
-- The statistics — `BPS`, `DURATION`, `NUMBER_OF_FRAMES`, `_STATISTICS_*` — because
-  mkvmerge writes those into everything it produces and recomputes them for the
-  output. Which names count is read from the file's own `_STATISTICS_TAGS` rather
-  than listed anywhere, so a file that names different ones is still handled;
-  `mtx::tags::remove_track_statistics` works on `<Simple>` elements, so an authored
-  tag sharing a `<Tag>` with statistics survives.
-
-**The rest of `<Targets>` stays.** A `TargetTypeValue`, `EditionUID`, `ChapterUID` or
-`AttachmentUID` says something the option cannot, and dropping one would be deciding
-that a file's tagging is simpler than it is. So the element goes only when the UID
-was all it held.
-
-The round trip is asserted end to end: the edit lands, the UID comes back, the target
-type survives and the statistics are regenerated. A document that could not go back
-in would be a screenshot.
-
-There was a read-only twin of this for an hour, for looking at a row without being
-able to change it. It is gone: once a row can be edited, a call that only shows it is
-strictly less, and the argument for read-only — nothing reads that copy back —
-stopped being true the moment something did.
-
-No count in the reply, deliberately. The row already carries one, and it counts
-`<Simple>` elements where this would have counted `<Tag>`: two numbers for one row,
-both true and disagreeing.
-
-The edited file is handed back by naming the row it supersedes. The core derives
-whether that means `--chapters`, `--global-tags` or a track's `tags` property;
-front-ends do not duplicate that mapping. Nothing here parses tag content beyond
-the same XML reader used to validate and count it: mkvmerge remains the authority
-on the format.
-
-**Tags compose the way chapters do**, which is the part to get right. A source
-file's tags are copied when its row is ticked, and `--global-tags` adds more, so an
-edited file and a copied embedded row put both sets in the output. Editing one
-means activating the path while suppressing the embedded content underneath. The
-visible row remains selected because the edited metadata is included. Those
-halves are one core operation, so no intermediate duplicate state is observable
-and one undo restores both.
-
-A tag with several track UIDs appears in each applicable track's row. A track UID
-of zero applies to all tracks in the source segment.
+A shared tag belongs to each track named in its targets. A track UID of zero
+applies to every track in the source segment. During muxing, each selected
+track gets a copy targeting its output UID. When tracks are appended, tags
+from each selected contributing track use the joined output track's UID.
 [Matroska specification](https://www.rfc-editor.org/rfc/rfc9559.html#section-5.1.8.1.1.3)
-
-During muxing, each selected track gets its own copy of a shared tag with the
-output track's UID. When tracks are appended, selected tags from each contributing
-source track use the UID of the joined output track.
 
 ### Properties
 
@@ -438,27 +336,16 @@ stack and the first undo of a session closes the file that was asked for.
 |---|---|
 | `merge.measure` | `started` — which files a scan began on |
 
-Per-track byte counts for files carrying no statistics tags. Runs off the
-dispatch thread; the state reports `measuring` while it does, so a front-end
-draws its spinner from the state rather than remembering what `started` said.
+Measurement runs off the dispatch thread. The core skips files with an
+active or cached measurement, files that provide their own sizes, and inputs
+reported as `short` or `sparse`. `started` lists newly scheduled file IDs.
+State's `measuring` includes both queued and running scans.
 
-The core skips files with active or cached measurements, files that provide
-their own sizes, and inputs reported as `short` or `sparse`. `started` lists
-the files newly scheduled.
-
-One walk at a time, whatever a front-end asks for -- reading four files at once
-thrashes the disk more than it gains, and the code doing the walk was written for a
-program that reads one file and exits. So a `measure` over several files is a
-queue, and `measuring` names every file in it rather than only the one in progress.
-
-**Closing a file stops the scan of it.** The notification arrives with `error:
-"the file was closed"` and no numbers, and the file leaves `measuring`. Two things
-follow for a front-end: an id in `measuring` may briefly name a file that is no
-longer in `files`, so it must be read as "this file, if it is here" rather than as
-an index into anything; and the scan's answer can never reappear against a
-different file, because ids come from a counter that never goes back. Reordering
-the list changes nothing at all: a scan belongs to the file's id, not to its
-position.
+Closing a file abandons its pending measurement. A completion notification
+for that scan can report `error: "the file was closed"` with no statistics.
+An ID may briefly appear in `measuring` after its row has closed. Match
+measurements by file ID, since reordering does not change their owner.
+[Measurement trade-offs](measuring-track-sizes.md)
 
 ## Preferences
 

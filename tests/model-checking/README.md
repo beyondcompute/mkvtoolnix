@@ -2,9 +2,10 @@
 
 The model follows scan reservation, worker launch and cleanup, file removal
 and Undo, and shutdown in [Session](../../src/mkvtoolnix-core/session.cpp)
-and [the RPC worker](../../src/mkvtoolnix-core/rpc.cpp). The checked model
-allows two file IDs and three worker slots so it can explore a retry while a
-previous worker is still retiring.
+and [the RPC worker](../../src/mkvtoolnix-core/rpc.cpp). The default bound is
+two file IDs and three worker slots, enough to explore a retry while a
+previous worker is still retiring. The November 2026 check also passed with
+three file IDs and three worker slots, exploring 2,051,544 distinct states.
 
 TLC checks that each file has at most one pending scan, only one worker holds
 the scan lock, and an abandoned scan cannot commit a result. A result committed
@@ -17,10 +18,12 @@ The model abstracts the file read as a success or failure and assumes the
 modeled transitions match the locking in the C++ implementation. The mux
 worker and filesystem behavior are outside this check.
 
-The [real-core RPC suite](../corpus/rpc.rb) replays both failing schedules
+The [real-core RPC suite](../corpus/rpc.rb) replays two model counterexamples
 with a test-only gate. One test closes a file after a successful read and
 checks the result cache after Undo. The other requests shutdown after the
 measuring flag clears and releases the worker only once shutdown is waiting.
+The later retirement and wake-up review exercised its additional schedules
+in TLC.
 
 ## Run TLC
 
@@ -33,6 +36,9 @@ model_dir=$(mktemp -d)
 cp tests/model-checking/ScanLifecycle.tla tests/model-checking/ScanLifecycle.cfg "$model_dir"
 (cd "$model_dir" && java -jar "$TLA2TOOLS_JAR" -workers 2 ScanLifecycle)
 ```
+
+For the larger run, set `FileCount = 3` in the scratch copy of
+`ScanLifecycle.cfg` and keep `WorkerCount = 3`.
 
 To exercise the invariants, generate three variants in that directory.
 `SplitFinish` uses a stale eligibility decision and violates `NoLateResult`.

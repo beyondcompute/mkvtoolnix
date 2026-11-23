@@ -1,26 +1,12 @@
 # Changes worth sending upstream
 
-Working notes for this fork. Upstream is <https://codeberg.org/mbunkus/mkvtoolnix>;
-we are branched from `release-98.0`.
+Candidate patches from the frontend split. The fork follows
+[upstream MKVToolNix](https://codeberg.org/mbunkus/mkvtoolnix) and has merged
+v104.0. The original split started from `release-98.0`.
 
-Everything here was found while building `src/mkvtoolnix-core` and the
-behavioural corpus (see `doc/frontend-decoupling/`). These are the changes that
-stand on their own — they fix or clarify something regardless of whether anyone
-ever builds an alternative front-end — as distinct from the fork-only work.
-
-**Nothing in the plan depends on any of this being accepted.** The fork's
-requirement is to keep *receiving* upstream's work cheaply; it is not assumed
-that upstream wants ours. The architecture already reflects that — logic is
-deliberately duplicated rather than shared across the ownership boundary, with
-`tests/corpus/differential.rb` detecting drift (see
-`doc/frontend-decoupling/README.md` §6.13).
-
-So these are offered because they are genuinely useful, not because anything
-waits on them. Items 1 and 2 fix real defects and cost a maintainer nothing to
-read. Items 3 and 4 exist only because our use case wants them, and are listed
-for completeness rather than expectation.
-
----
+These notes collect changes that could be reviewed independently of the
+frontend split. See the [ownership decisions](doc/frontend-decoupling/README.md#ownership-and-shared-policy)
+for how the fork handles shared policy and upstream syncs.
 
 ## Ready to send
 
