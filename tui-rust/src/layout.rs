@@ -56,6 +56,7 @@ pub struct Columns {
     pub copy: u16,
     /// Track type glyph column (kept separate from `kind` so read-only greying does not swallow its hue).
     pub glyph: u16,
+    /// Track type label width cap, including values below the preferred three cells.
     pub kind: u16,
     pub codec: u16,
     pub language: u16,
@@ -232,7 +233,8 @@ impl Layout {
             .map(|track| display_width(&track.kind_cell()).min(u16::MAX as usize) as u16)
             .max()
             .unwrap_or(0)
-            .clamp(3, self.columns.kind);
+            .max(3)
+            .min(self.columns.kind);
 
         // Measure only tag rows; hide the column (width 0) when no track carries tags.
         let counted = state
@@ -558,6 +560,23 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_type_column_respects_caps_below_three_cells() {
+        let state = serde_json::from_str(r#"{"global":{},"tracks":[{"id":"t0","type":"audio"}]}"#)
+            .expect("an audio track");
+        let mut layout = Layout::default();
+        assert_eq!(layout.fitted(&state).columns.kind, 5);
+        assert_eq!(
+            layout.fitted(&crate::model::State::default()).columns.kind,
+            3
+        );
+
+        for cap in [0, 1, 2] {
+            layout.columns.kind = cap;
+            assert_eq!(layout.fitted(&state).columns.kind, cap);
+        }
+    }
 
     #[test]
     fn the_detail_column_is_sized_by_what_this_table_draws() {

@@ -236,9 +236,11 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
     }
 }
 
-/// Overwrites a cell's symbol without altering its existing border/rule style.
+/// Overwrites an in-bounds cell's symbol while preserving its style.
 pub fn stamp(frame: &mut Frame, x: u16, y: u16, symbol: &str) {
-    frame.buffer_mut()[(x, y)].set_symbol(symbol);
+    if let Some(cell) = frame.buffer_mut().cell_mut((x, y)) {
+        cell.set_symbol(symbol);
+    }
 }
 
 pub fn titled_block(
@@ -669,6 +671,23 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use super::*;
+
+    #[test]
+    fn stamp_updates_only_an_existing_cell_symbol() {
+        let mut terminal = Terminal::new(TestBackend::new(1, 1)).unwrap();
+        terminal
+            .draw(|frame| {
+                frame.buffer_mut()[(0, 0)].set_style(Style::default().add_modifier(Modifier::BOLD));
+                stamp(frame, 0, 0, "├");
+                stamp(frame, 1, 0, "x");
+                stamp(frame, 0, 1, "y");
+            })
+            .unwrap();
+
+        let cell = &terminal.backend().buffer()[(0, 0)];
+        assert_eq!(cell.symbol(), "├");
+        assert!(cell.modifier.contains(Modifier::BOLD));
+    }
 
     #[test]
     fn autoscroll_strengthens_the_existing_edge_mark() {

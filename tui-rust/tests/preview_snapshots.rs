@@ -7,6 +7,35 @@ use mtx_tui::preview::*;
 use mtx_tui::theme::{CursorState, Theme};
 use mtx_tui::ui::{self, Focus};
 
+#[test]
+fn confirmation_stays_inside_tiny_frames() {
+    let state = sample_state();
+    let layout = Layout::default();
+    let mut app = mtx_tui::app::App::new(state.clone());
+    app.confirm_incomplete_mux(false);
+    let confirm = app.mode().confirming().expect("a confirmation dialog");
+    let question = confirm.question();
+
+    for width in [0, 1, 19, 20] {
+        for height in [0, 24] {
+            let area = ratatui::layout::Rect::new(0, 0, width, height);
+            let buffer = render_confirm(&state, &layout, width, height, confirm);
+            assert_eq!(buffer.area, area);
+
+            assert_eq!(
+                ui::confirm::hit(area, question, 0, height / 2).is_some(),
+                width > 0 && height > 0
+            );
+            for y in 0..height {
+                assert_eq!(ui::confirm::hit(area, question, width, y), None);
+            }
+            for x in 0..=width {
+                assert_eq!(ui::confirm::hit(area, question, x, height), None);
+            }
+        }
+    }
+}
+
 /// The chosen answer is highlighted, and neither is when the box opens.
 ///
 /// The footer follows: Enter is named only once an arrow has given it

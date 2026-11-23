@@ -51,7 +51,7 @@ pub struct Action {
 }
 
 pub(super) fn box_width(area: Rect) -> u16 {
-    area.width.saturating_sub(8).clamp(20, 72)
+    area.width.saturating_sub(8).clamp(20, 72).min(area.width)
 }
 
 fn window(at: usize, total: usize, most: usize) -> usize {
@@ -105,7 +105,7 @@ impl Placement {
             + usize::from(actions)
             + footer;
 
-        let width = box_width(area).min(area.width);
+        let width = box_width(area);
         let height = (lines as u16 + FRAME).min(area.height);
         let area = Rect {
             x: area.x + area.width.saturating_sub(width) / 2,

@@ -447,20 +447,11 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     the fix and passes in `just test-tui`. See tui-rust/README.md for the
     fallback behavior when captions cannot fit.
 
-[ ] Fix out-of-bounds panics on tiny terminals (`confirm`, `editor`, `layout`).
-    Files: tui-rust/src/ui/confirm.rs:64,167,
-           tui-rust/src/ui/editor.rs:236-269,
-           tui-rust/src/layout.rs:509-516
-    Problem: (1) `confirm::Placement::of` clamps `width` to `20..=72` without
-    `.min(area.width)`, causing `frame.render_widget(Clear, placement.area)` to
-    panic in `ratatui 0.29` on terminals narrower than 20 columns. (2)
-    `editor::tee_headings` calls `stamp(frame, area.x, y, ...)` without checking
-    `area.width > 0`, panicking on `0xN` terminals. (3) `Layout::fitted` calls
-    `.clamp(3, self.columns.kind)`, panicking if user config sets
-    `columns.kind < 3`.
-    Fix: Add `.min(area.width)` in `confirm.rs`, return early when
-    `area.width == 0` in `tee_headings`, and replace `.clamp(3, self.columns.kind)`
-    with `.max(3).min(self.columns.kind)` (or clamp lower bound by upper bound).
+[x] Prevent tiny-layout panics in TUI dialogs, border markers, and type sizing.
+    See `confirmation_stays_inside_tiny_frames` in
+    tui-rust/tests/preview_snapshots.rs and the unit tests in tui-rust/src/layout.rs,
+    tui-rust/src/ui/editor.rs, and tui-rust/src/ui/mod.rs. All four regressions
+    failed before the fix and pass in `just test-tui`.
 
 [x] Restore `Shift+Tab` bindings for pane navigation and dialogs.
     See `without_backtab_shift` in tui-rust/src/keys.rs. All three regression

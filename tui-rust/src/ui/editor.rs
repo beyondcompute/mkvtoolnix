@@ -184,6 +184,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
 
 /// Stamps `├` into the left border beside visible section headings.
 fn tee_headings(frame: &mut Frame, area: Rect, headings: &[usize], offset: usize, rows: usize) {
+    if area.width < 2 {
+        return;
+    }
+
     for line in headings
         .iter()
         .filter(|&&line| line >= offset && line < offset + rows)
@@ -423,10 +427,28 @@ pub fn lines_for(
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
     use ratatui::style::{Modifier, Style};
     use ratatui::text::{Line, Span};
 
     use super::{display_width, wrap};
+
+    #[test]
+    fn a_section_heading_needs_room_in_the_pane() {
+        for width in [0, 1] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 5)).unwrap();
+            terminal
+                .draw(|frame| {
+                    let area = frame.area();
+                    super::tee_headings(frame, area, &[0], 0, 3);
+                })
+                .unwrap();
+
+            let buffer = terminal.backend().buffer();
+            assert!(buffer.content.iter().all(|cell| cell.symbol() != "├"));
+        }
+    }
 
     #[test]
     fn the_form_cursor_marks_the_value_and_not_its_label() {
