@@ -22,9 +22,6 @@
      <property name="currentIndex">
       <number>0</number>
      </property>
-     <property name="styleSheet">
-      <string notr="true">QHeaderView::section { font-size: 13pt; }</string>
-     </property>
      <widget class="QWidget" name="inputTab">
       <attribute name="title">
        <string>&amp;Input</string>

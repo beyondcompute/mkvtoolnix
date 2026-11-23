@@ -74,7 +74,6 @@ public Q_SLOTS:
 
   virtual void toolShown() override;
   virtual void tabTitleChanged();
-  virtual void setDNDZonesVisible(bool visible);
 
   virtual void identifyMultipleFiles(QStringList const &fileNamesToIdentify, Qt::MouseButtons mouseButtons, std::optional<Util::Settings::MergeAddingAppendingFilesPolicy> forcedDecision = std::nullopt);
   virtual void handleIdentifiedFiles(IdentificationPack pack);

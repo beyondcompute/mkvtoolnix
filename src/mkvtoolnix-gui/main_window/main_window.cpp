@@ -261,9 +261,6 @@ MainWindow::setupConnections() {
   connect(jobModel,                               &Jobs::Model::queueStatusChanged,                       this,                 &MainWindow::startStopQueueSpinnerForQueue);
   connect(jobModel,                               &Jobs::Model::queueStatusChanged,                       this,                 &MainWindow::inhibitSleepWhileQueueIsRunning);
   connect(currentJobTab,                          &WatchJobs::Tab::watchCurrentJobTabCleared,             p->statusBarProgress, &StatusBarProgressWidget::reset);
-  connect(p->statusBarProgress,                   &StatusBarProgressWidget::dndVisibilityToggled,         p->toolMerge,         &Merge::Tool::setDNDZonesVisible);
-
-  p->toolMerge->setDNDZonesVisible(p->statusBarProgress->isDNDZonesVisible());
 
   // Auxiliary actions:
   connect(this,                                   &MainWindow::preferencesChanged,                        this,                 &MainWindow::setToolSelectorVisibility);

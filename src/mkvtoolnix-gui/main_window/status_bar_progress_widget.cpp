@@ -1,10 +1,8 @@
 #include "common/common_pch.h"
 
 #include <QAction>
-#include <QCheckBox>
 #include <QMenu>
 #include <QMouseEvent>
-#include <QSignalBlocker>
 #include <QTimer>
 
 #include "common/qt.h"
@@ -13,7 +11,6 @@
 #include "mkvtoolnix-gui/watch_jobs/tool.h"
 #include "mkvtoolnix-gui/main_window/main_window.h"
 #include "mkvtoolnix-gui/main_window/status_bar_progress_widget.h"
-#include "mkvtoolnix-gui/util/settings.h"
 
 namespace mtx::gui {
 
@@ -38,7 +35,6 @@ StatusBarProgressWidget::StatusBarProgressWidget(QWidget *parent)
   auto p = p_func();
 
   p->ui->setupUi(this);
-  setDNDZonesVisible(Util::Settings::get().m_mergeShowDNDZones);
 
   p->m_pixmaps << QIcon::fromTheme(u"dialog-warning"_s).pixmap(16, 16);
   p->m_pixmaps << QIcon::fromTheme(u"dialog-warning-grayscale"_s).pixmap(16, 16);
@@ -48,16 +44,6 @@ StatusBarProgressWidget::StatusBarProgressWidget(QWidget *parent)
   p->m_timer.setInterval(1000);
 
   connect(&p->m_timer, &QTimer::timeout, this, &StatusBarProgressWidget::updateWarningsAndErrorsIcons);
-  connect(p->ui->cbShowDND, &QCheckBox::toggled, this, [this](bool checked) {
-    auto &settings = Util::Settings::get();
-
-    if (settings.m_mergeShowDNDZones != checked) {
-      settings.m_mergeShowDNDZones = checked;
-      settings.save();
-    }
-
-    Q_EMIT dndVisibilityToggled(checked);
-  });
 }
 
 StatusBarProgressWidget::~StatusBarProgressWidget() {
@@ -120,9 +106,6 @@ StatusBarProgressWidget::retranslateUi() {
   p_func()->ui->retranslateUi(this);
 
   setLabelTextsAndToolTip();
-
-  auto toolTip = Util::Settings::get().m_uiDisableToolTips ? QString{} : QY("Show drag && drop zones");
-  p_func()->ui->cbShowDND->setToolTip(toolTip);
 }
 
 void
@@ -167,18 +150,6 @@ StatusBarProgressWidget::updateWarningsAndErrorsIcons() {
   p->ui->errorsIconLabel  ->setPixmap(p->m_pixmaps[2 + errorOffset]);
 
   ++p->m_timerStep;
-}
-
-bool
-StatusBarProgressWidget::isDNDZonesVisible() const {
-  return p_func()->ui->cbShowDND->isChecked();
-}
-
-void
-StatusBarProgressWidget::setDNDZonesVisible(bool visible) {
-  auto p = p_func();
-  QSignalBlocker blocker{p->ui->cbShowDND};
-  p->ui->cbShowDND->setChecked(visible);
 }
 
 void

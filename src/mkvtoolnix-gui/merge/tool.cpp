@@ -330,20 +330,6 @@ Tool::toolShown() {
 }
 
 void
-Tool::setDNDZonesVisible(bool visible) {
-  auto &settings = Util::Settings::get();
-
-  if (settings.m_mergeShowDNDZones != visible) {
-    settings.m_mergeShowDNDZones = visible;
-    settings.save();
-  }
-
-  auto &p = *p_func();
-  p.ui->gbDragAndDrop->setVisible(visible);
-  p.ui->gbDragAndDrop->updateGeometry();
-}
-
-void
 Tool::retranslateUi() {
   auto &p            = *p_func();
   auto buttonToolTip = Util::Settings::get().m_uiDisableToolTips ? u""_s : App::translate("CloseButton", "Close Tab");

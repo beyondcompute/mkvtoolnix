@@ -7,11 +7,11 @@
     <x>0</x>
     <y>0</y>
     <width>681</width>
-    <height>20</height>
+    <height>25</height>
    </rect>
   </property>
   <property name="sizePolicy">
-   <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+   <sizepolicy hsizetype="Preferred" vsizetype="Minimum">
     <horstretch>0</horstretch>
     <verstretch>0</verstretch>
    </sizepolicy>
@@ -197,18 +197,12 @@
      <property name="value">
       <number>0</number>
      </property>
-    <property name="format">
-     <string extracomment="Current task's progress">%p%</string>
-    </property>
-    <property name="maximumSize">
-     <size>
-      <width>16777215</width>
-      <height>14</height>
-     </size>
-    </property>
-   </widget>
-  </item>
-  <item>
+     <property name="format">
+      <string extracomment="Current task's progress">%p%</string>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QProgressBar" name="totalProgress">
      <property name="sizePolicy">
       <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -219,28 +213,8 @@
      <property name="value">
       <number>0</number>
      </property>
-    <property name="format">
-     <string extracomment="Total queue progress">%p%</string>
-    </property>
-    <property name="maximumSize">
-     <size>
-      <width>16777215</width>
-      <height>14</height>
-     </size>
-    </property>
-   </widget>
-  </item>
-   <item>
-    <widget class="Line" name="line_4">
-     <property name="orientation">
-      <enum>Qt::Vertical</enum>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QCheckBox" name="cbShowDND">
-     <property name="text">
-      <string>D&amp;&amp;D</string>
+     <property name="format">
+      <string extracomment="Total queue progress">%p%</string>
      </property>
     </widget>
    </item>

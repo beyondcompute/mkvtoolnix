@@ -286,16 +286,11 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     against spec bounds (`0..=6` AVC / `0..=8` HEVC).
     Fix: Align docstrings with behavior and clamp/reject out-of-spec values.
 
-[ ] Reduce unrelated Qt GUI diff surface on the decoupling branch.
-    Files: src/mkvtoolnix-gui/forms/*.ui,
-           src/mkvtoolnix-gui/main_window/status_bar_progress_widget.*,
-           src/mkvtoolnix-gui/merge/tool.*,
-           src/mkvtoolnix-gui/util/settings.cpp:596
-    Problem: Cosmetic GUI tweaks and flipping `m_mergeShowDNDZones` default to
-    `false` are mixed with backend-splitting changes, adding merge-conflict
-    surface on every upstream MKVToolNix release.
-    Fix: Split unrelated GUI preference/UI tweaks into a separate branch or
-    drop them from the core-splitting branch.
+[x] Reduce unrelated Qt GUI diff surface on the decoupling branch.
+    The five local Qt layout and drag-and-drop commits live on
+    `gui-customizations` (created at `7053e4259`).
+    Their Qt diff was reversed on `gui-backend-split` to reduce conflicts
+    when merging upstream releases.
 
 
 RUST FRAMING (`rpc-framing`)
