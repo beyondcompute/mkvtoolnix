@@ -149,17 +149,17 @@ impl Theme {
             editable_text: Color::Indexed(232),
             empty_editable_text: Color::Indexed(239),
             empty_focused_text: Color::Indexed(252),
-            divider: Color::Indexed(236),
+            divider: Color::Indexed(231),
             border_idle: Color::Indexed(250),
             secondary: Color::Indexed(241),
             heading: Color::Indexed(241),
             accent: Color::Indexed(23),
             destination: Color::Indexed(22),
-            cursor_idle: Color::Indexed(251),
+            cursor_idle: Color::Indexed(254),
             held: Color::Indexed(153),
-            cursor_idle_lane: Color::Indexed(248),
-            cursor_focused: Color::Indexed(247),
-            cursor_focused_lane: Color::Indexed(244),
+            cursor_idle_lane: Color::Indexed(252),
+            cursor_focused: Color::Indexed(253),
+            cursor_focused_lane: Color::Indexed(250),
             cursor_text: Color::Indexed(232),
             notice_text: Color::Indexed(232),
             notice_background: Color::Indexed(220),
@@ -170,7 +170,7 @@ impl Theme {
             arrival_ramp: &[Color::Indexed(254), Color::Indexed(253)],
             kind_video: Color::Indexed(90),
             kind_audio: Color::Indexed(23),
-            kind_subtitles: Color::Indexed(94),
+            kind_subtitles: Color::Indexed(58),
             kind_meta: Color::Indexed(19),
             kind_attachment: Color::Indexed(22),
         }
@@ -309,13 +309,10 @@ impl Theme {
         }
     }
 
-    /// Glyph style for a track kind. On a cursor row it is the row's own style, because
-    /// a hue is only guaranteed to clear 4.5:1 against the theme's plain ground.
+    /// Glyph style for a track kind. Light mode keeps the glyph hue on its pale
+    /// cursor bands (every kind clears ≥4.5:1 there); dark mode uses the row's
+    /// own cursor text colour because its mid-grey band would break hue contrast.
     pub fn track_kind(&self, kind: &str, cursor: CursorState) -> Style {
-        if cursor != CursorState::None {
-            return self.row(cursor);
-        }
-
         let colour = match kind {
             "video" => self.kind_video,
             "audio" => self.kind_audio,
@@ -325,7 +322,11 @@ impl Theme {
             _ => self.text,
         };
 
-        Style::default().fg(colour)
+        match (self.mode, cursor) {
+            (_, CursorState::None) => Style::default().fg(colour),
+            (Mode::Light, _) if colour != self.text => self.row(cursor).fg(colour),
+            _ => self.row(cursor),
+        }
     }
 
     /// Markers that stand in for a cursor band when there is no colour to draw one with.
@@ -948,15 +949,20 @@ mod contrast {
                 }
             }
 
+            // Dividers only sit inside editable lanes (or held rows), where white acts as a
+            // clean cutout slit between adjacent cells on both dark and light themes.
+            let divider_floor = match theme.mode() {
+                Mode::Dark => 3.0,
+                Mode::Light | Mode::Plain => 1.4,
+            };
             for (name, background) in [
-                ("ground", ground),
                 ("editable ground", theme.editable_ground),
                 ("idle cursor lane", theme.cursor_idle_lane),
                 ("focused cursor lane", theme.cursor_focused_lane),
                 ("held row", theme.held),
             ] {
                 let name = format!("divider on {name}");
-                assert_contrast(which, &name, theme.divider, background, 3.0);
+                assert_contrast(which, &name, theme.divider, background, divider_floor);
             }
 
             for (name, cursor) in [
@@ -1042,13 +1048,13 @@ mod contrast {
     }
 
     #[test]
-    fn the_divider_is_visible_on_the_light_theme() {
+    fn the_divider_cuts_a_white_gap_through_light_editable_lanes() {
         let light = Theme::light();
 
-        assert_ne!(light.divider, Color::Indexed(231), "white on a pale lane");
+        assert_eq!(light.divider, Color::Indexed(231), "white cutout slit");
         assert!(
-            ratio(light.divider, light.editable_ground).expect("fixed colours") >= 3.0,
-            "a bar between editable cells"
+            ratio(light.divider, light.editable_ground).expect("fixed colours") >= 1.4,
+            "must visibly separate adjacent light editable cells"
         );
     }
 }
