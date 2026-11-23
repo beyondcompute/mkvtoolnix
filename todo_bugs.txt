@@ -272,15 +272,20 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
 RUST FRAMING (`rpc-framing`)
 ----------------------------
 
-[ ] Retry `ErrorKind::Interrupted` (`EINTR`) in `read_frame`.
+[x] Retry `ErrorKind::Interrupted` (`EINTR`) in `read_frame`.
     Files: rpc-framing/src/lib.rs:130-140
     Problem: Replacing `read_exact` with a manual `input.read(...)` loop dropped
     `EINTR` retry. Any signal (`SIGWINCH` on terminal resize in `mtx-tui`,
     `SIGCHLD` when `ffmpeg` exits in `mtx-encode`) interrupting `read(2)` returns
     `FramingError::Io(Interrupted)` and tears down the RPC connection.
     Fix: `Err(e) if e.kind() == ErrorKind::Interrupted => continue`.
+    Done: `fill` and the new raw header reader (`fill_buf`) both retry
+    `Interrupted`. Verified by `retries_interrupted_reads_in_header_and_body`
+    (one-byte `BufReader` over a reader failing every other call) and
+    `fill_retries_interrupted_reads`; Kani `fill_survives_short_reads` now
+    injects symbolic interrupts.
 
-[ ] Bound header line length, header count, and upfront allocation in
+[x] Bound header line length, header count, and upfront allocation in
     `read_frame`, and enforce `MAXIMUM_MESSAGE` in `write_frame`.
     Files: rpc-framing/src/lib.rs:73-150
     Problem: (1) `read_line` has no byte cap and the header loop has no count
@@ -295,6 +300,16 @@ RUST FRAMING (`rpc-framing`)
     digits for `Content-Length`, reject conflicting duplicates, report
     mid-header EOF cleanly, grow body buffer incrementally or cap per-chunk,
     and check `MAXIMUM_MESSAGE` in `write_frame`.
+    Done: header lines are raw bytes capped at `MAXIMUM_HEADER_LINE` (1024,
+    terminator included), at most `MAXIMUM_HEADERS` (32) per frame; length is
+    ASCII digits with optional ASCII whitespace; identical duplicates pass,
+    differing ones are `BadHeader`; mid-header EOF is `BadHeader("the stream
+    ended inside the header")`; the body grows from 64 KiB by doubling with
+    exact `Truncated` counts; `write_frame` now returns
+    `Result<(), FramingError>` and refuses `TooLarge` before writing (callers
+    compile unchanged). Unit tests in `rpc-framing/src/lib.rs` cover each
+    case; Kani adds `length_accepts_only_ascii_digits` and
+    `header_line_stops_at_the_first_newline_or_the_cap`.
 
 
 ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
