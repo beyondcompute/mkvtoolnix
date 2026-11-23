@@ -293,23 +293,38 @@ fn captions(shown: &[(Column, u16)], view: &View) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Every caption and the column it starts at, in display order.
-fn caption_row(shown: &[(Column, u16)]) -> Vec<(usize, usize, String)> {
-    let text = |index: usize, short: &[bool]| {
-        let (column, _) = shown[index];
-        let (long, brief) = column.caption();
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaptionForm {
+    Full,
+    Brief,
+    Omitted,
+}
 
-        if short[index] { brief } else { long }.to_owned()
-    };
+impl CaptionForm {
+    fn text(self, column: Column) -> &'static str {
+        let (full, brief) = column.caption();
 
-    let mut short = vec![false; shown.len()];
+        match self {
+            Self::Full => full,
+            Self::Brief => brief,
+            Self::Omitted => "",
+        }
+    }
+}
+
+/// Each caption's column index, horizontal offset, and text in display order.
+fn caption_row(shown: &[(Column, u16)]) -> Vec<(usize, usize, &'static str)> {
+    let mut forms = vec![CaptionForm::Full; shown.len()];
 
     for _ in 0..=shown.len() {
-        match place(shown, &short, &text) {
+        match place(shown, &forms) {
             Ok(placed) => return placed,
             Err(blocked) => {
                 let earlier = (0..blocked)
-                    .filter(|&index| !short[index] && !text(index, &short).is_empty())
+                    .filter(|&index| {
+                        forms[index] == CaptionForm::Full
+                            && !forms[index].text(shown[index].0).is_empty()
+                    })
                     .max_by_key(|&index| {
                         let (long, brief) = shown[index].0.caption();
                         let overhang = long.chars().count().saturating_sub(shown[index].1 as usize);
@@ -322,35 +337,37 @@ fn caption_row(shown: &[(Column, u16)]) -> Vec<(usize, usize, String)> {
                     });
 
                 match earlier {
-                    Some(index) => short[index] = true,
-                    None if !short[blocked] => short[blocked] = true,
+                    Some(index) => forms[index] = CaptionForm::Brief,
+                    None if forms[blocked] == CaptionForm::Full => {
+                        forms[blocked] = CaptionForm::Brief
+                    }
                     None => break,
                 }
             }
         }
     }
 
+    // Placement skips omitted captions, so every retry removes a candidate.
     loop {
-        match place(shown, &short, &text) {
+        match place(shown, &forms) {
             Ok(placed) => return placed,
-            Err(blocked) => short[blocked] = true,
+            Err(blocked) => forms[blocked] = CaptionForm::Omitted,
         }
     }
 }
 
 fn place(
     shown: &[(Column, u16)],
-    short: &[bool],
-    text: &impl Fn(usize, &[bool]) -> String,
-) -> Result<Vec<(usize, usize, String)>, usize> {
+    forms: &[CaptionForm],
+) -> Result<Vec<(usize, usize, &'static str)>, usize> {
     let starts = crate::layout::starts_of(shown);
-    let leans = leans_of(shown, short, text, &starts);
+    let leans = leans_of(shown, forms, &starts);
 
     let mut placed = Vec::new();
     let mut at = 0usize;
 
-    for (index, (_, width)) in shown.iter().enumerate() {
-        let caption = text(index, short);
+    for (index, (column, width)) in shown.iter().enumerate() {
+        let caption = forms[index].text(*column);
         if caption.is_empty() {
             continue;
         }
@@ -449,12 +466,7 @@ fn tick(on: bool) -> String {
     if on { "✓".to_owned() } else { String::new() }
 }
 
-fn leans_of(
-    shown: &[(Column, u16)],
-    short: &[bool],
-    text: &impl Fn(usize, &[bool]) -> String,
-    starts: &[u16],
-) -> Vec<i32> {
+fn leans_of(shown: &[(Column, u16)], forms: &[CaptionForm], starts: &[u16]) -> Vec<i32> {
     let mut leans: Vec<i32> = vec![0; shown.len()];
     let mut group = 0;
 
@@ -464,18 +476,18 @@ fn leans_of(
             end += 1;
         }
 
-        let captions: Vec<String> = (group..end)
-            .map(|index| text(index, short))
-            .filter(|caption| !caption.is_empty())
+        let captions: Vec<_> = (group..end)
+            .map(|index| (index, forms[index].text(shown[index].0)))
+            .filter(|(_, caption)| !caption.is_empty())
             .collect();
         let run = captions
             .iter()
-            .map(|caption| caption.chars().count())
+            .map(|(_, caption)| caption.chars().count())
             .sum::<usize>()
             + captions.len().saturating_sub(1);
         let cells = (starts[end - 1] + shown[end - 1].1 - starts[group]) as usize;
 
-        if let Some(first) = (group..end).find(|index| !text(*index, short).is_empty()) {
+        if let Some(&(first, _)) = captions.first() {
             leans[first] = (run.saturating_sub(cells) / 2) as i32;
         }
 
@@ -814,7 +826,22 @@ mod tests {
     use proptest::prelude::*;
     use ratatui::layout::Rect;
 
-    use super::{cursor_screen_row, match_window};
+    use super::{Column, caption_row, cursor_screen_row, match_window};
+
+    #[test]
+    fn caption_row_omits_an_unplaceable_caption_and_keeps_later_ones() {
+        let shown = [
+            (Column::Default, 1),
+            (Column::Forced, 1),
+            (Column::Language, 5),
+            (Column::Name, 6),
+        ];
+
+        assert_eq!(
+            caption_row(&shown),
+            [(0, 0, "d"), (2, 2, "lang"), (3, 7, "name")]
+        );
+    }
 
     proptest! {
         #[test]

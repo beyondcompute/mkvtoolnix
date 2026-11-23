@@ -442,14 +442,10 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
 RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
 ------------------------------------------------
 
-[ ] Fix infinite loop in track header `caption_row`.
-    Files: tui-rust/src/ui/tracks.rs:575-584
-    Problem: After shortening all eligible captions, the fallback loop intends
-    to drop unplaceable captions, but executes `Err(blocked) => short[blocked] = true`
-    (already `true`), looping forever when a mandatory column is configured too
-    narrow to fit its brief caption.
-    Fix: Track a separate `dropped: Vec<bool>` mask and mark `dropped[blocked] = true`
-    so each iteration makes progress and terminates.
+[x] Fix infinite loop in track header `caption_row`.
+    The one-cell flag regression in tui-rust/src/ui/tracks.rs timed out before
+    the fix and passes in `just test-tui`. See tui-rust/README.md for the
+    fallback behavior when captions cannot fit.
 
 [ ] Fix out-of-bounds panics on tiny terminals (`confirm`, `editor`, `layout`).
     Files: tui-rust/src/ui/confirm.rs:64,167,

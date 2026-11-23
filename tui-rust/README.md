@@ -94,9 +94,9 @@ its fields and scrolling first, and crosses out only at its true top or bottom.
 `Tab` cycles every focus stop and `Shift+Tab` cycles back. `f`, `t`, `p` and `d`
 focus one directly. `Enter` changes the focused value, including the destination.
 
-Captions are laid out over the columns rather than by them, so a cell three
-columns wide can carry the word "def". A caption leans into slack, shortens when
-leaning is not enough, and never leaves the column it names.
+Track captions can use nearby space to line up with their columns. The header
+abbreviates captions when space is tight and omits captions it still cannot
+place. You can still use the column's cells without its caption.
 
 **Forced is offered on subtitle tracks, and on any track that already has it.**
 mkvmerge takes the flag on audio and video too, but it means "play this whatever
