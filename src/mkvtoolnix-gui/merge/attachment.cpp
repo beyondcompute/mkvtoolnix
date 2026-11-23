@@ -30,7 +30,8 @@ Attachment::saveSettings(Util::ConfigFile &settings)
   settings.setValue("description", m_description);
   settings.setValue("MIMEType",    m_MIMEType);
   settings.setValue("style",       static_cast<int>(m_style));
-  if (!m_coverName.isEmpty())      settings.setValue("coverName",     m_coverName);
+  // Keep the key used when cover art was the only way to set an output name.
+  if (!m_outputName.isEmpty())     settings.setValue("coverName",     m_outputName);
   if (!m_smallCoverData.isEmpty()) settings.setValue("smallCover",     m_smallCoverData);
   if (!m_copy)                    settings.setValue("copy",          false);
 }
@@ -42,7 +43,7 @@ Attachment::loadSettings(MuxConfig::Loader &l) {
   m_description = l.settings.value("description").toString();
   m_MIMEType    = l.settings.value("MIMEType").toString();
   m_style       = static_cast<Style>(l.settings.value("style").toInt());
-  m_coverName   = l.settings.value("coverName").toString();
+  m_outputName  = l.settings.value("coverName").toString();
   m_smallCoverData = l.settings.value("smallCover").toString();
   m_copy        = l.settings.value("copy", true).toBool();
 

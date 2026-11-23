@@ -350,6 +350,7 @@ enum What {
     Counted { entries: u64 },
     Attached {
         name: String,
+        original_name: Option<String>,
         content_type: String,
         bytes: Option<u64>,
     },
@@ -384,6 +385,8 @@ struct Wire {
     language: String,
     #[serde(default)]
     name: String,
+    #[serde(rename = "originalName", default)]
+    original_name: Option<String>,
     #[serde(default)]
     copy: bool,
     #[serde(default)]
@@ -492,6 +495,7 @@ impl<'de> Deserialize<'de> for Track {
             },
             "attachment" => What::Attached {
                 name: wire.name,
+                original_name: wire.original_name,
                 content_type: wire.codec,
                 bytes: wire.bytes,
             },
@@ -616,6 +620,14 @@ impl Track {
 
     pub fn generated_cover(&self) -> bool {
         self.properties.get("generatedCover").and_then(serde_json::Value::as_bool) == Some(true)
+    }
+
+    /// Name restored by clearing an attachment's output name.
+    pub fn attachment_original_name(&self) -> Option<&str> {
+        match &self.what {
+            What::Attached { original_name, .. } => original_name.as_deref(),
+            _ => None,
+        }
     }
     /// Fixed 3-column flag summary (`D` default, `F` forced, `!` disabled).
     pub fn flag_glyphs(&self) -> String {

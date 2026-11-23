@@ -5,6 +5,7 @@
 #include "common/bcp47.h"
 #include "common/qt.h"
 #include "mkvtoolnix-core/track_props.h"
+#include "mkvtoolnix-gui/merge/attachment.h"
 
 namespace mtx::gui::Core {
 
@@ -12,17 +13,15 @@ using TT = Merge::TrackType;
 
 namespace {
 
-// The four track types that carry editable properties. Attachments, tags and
-// global tags have none: the GUI's control lists do not mention them, and its
-// track tree offers only the copy checkbox for them.
 QList<TT> const audioVideoSubs{TT::Audio, TT::Video, TT::Subtitles};
+QList<TT> const namedTypes    {TT::Audio, TT::Video, TT::Subtitles, TT::Attachment};
 QList<TT> const subsOnly      {TT::Subtitles};
 QList<TT> const timingTypes   {TT::Audio, TT::Video, TT::Subtitles, TT::Chapters};
 QList<TT> const subsChapters  {TT::Subtitles, TT::Chapters};
 QList<TT> const videoOnly     {TT::Video};
 
-// Which types each property reaches, and whether an appended track inherits it,
-// transcribed from Tab::setupControlLists() (merge/input.cpp:50-140). The
+// Stream and chapter applicability comes from Tab::setupControlLists()
+// (merge/input.cpp:50-140). Attachment names are written independently. The
 // audio/video/subtitle lists there decide the first column; membership of
 // notIfAppendingControls decides the second.
 //
@@ -33,7 +32,7 @@ QList<TT> const videoOnly     {TT::Video};
 // identity a segment inherits.
 std::vector<TrackProperty> const &properties() {
   static std::vector<TrackProperty> const s_properties{
-    { Q("name"),             Q("Track name"),        PropKind::String,   audioVideoSubs, true,  {} },
+    { Q("name"),             Q("Name"),              PropKind::String,   namedTypes,     true,  {} },
     { Q("language"),         Q("Language"),          PropKind::Language, audioVideoSubs, true,  {} },
     { Q("default"),          Q("Default track"),     PropKind::Bool,     audioVideoSubs, true,  {} },
     { Q("forced"),           Q("Forced display"),    PropKind::Bool,     audioVideoSubs, true,  {} },
@@ -89,17 +88,13 @@ namespace {
 // Returns the value actually stored, which is not always the value asked for --
 // a language is normalised on the way in, so "ger" comes back as "de".
 //
-// `write` is what makes a bad value cost nothing. Every branch validates before
-// it assigns, so the same call answers "would this work" and "do it" -- which is
-// what lets setTrackProperties check the whole request against every track
-// before touching any of them. Two functions, one checking and one writing,
-// would be two lists of setters to keep in step.
+// A null track validates the value without writing it, so the whole batch can
+// be checked before any edit is applied.
 std::optional<QJsonValue>
-applyOne(Merge::Track &track,
+applyOne(Merge::Track *track,
          TrackProperty const &property,
          QJsonValue const &value,
-         QString &error,
-         bool write) {
+         QString &error) {
   auto const key = property.key;
 
   if (property.kind == PropKind::Language) {
@@ -110,8 +105,8 @@ applyOne(Merge::Track &track,
       return {};
     }
 
-    if (write)
-      track.m_language = parsed;
+    if (track)
+      track->m_language = parsed;
 
     return QJsonValue{Q(parsed.format())};
   }
@@ -125,8 +120,8 @@ applyOne(Merge::Track &track,
     }
 
     if (key == Q("compression")) {
-      if (write)
-        track.m_compression = choice == Q("none") ? Merge::TrackCompression::None
+      if (track)
+        track->m_compression = choice == Q("none") ? Merge::TrackCompression::None
                             : choice == Q("zlib") ? Merge::TrackCompression::Zlib
                             :                       Merge::TrackCompression::Default;
       return QJsonValue{choice};
@@ -136,14 +131,14 @@ applyOne(Merge::Track &track,
   if (property.kind == PropKind::Bool) {
     auto on = value.toBool();
 
-    if      (key == Q("default"))          { if (write) track.m_defaultTrackFlag     = on; }
-    else if (key == Q("hearingImpaired"))  { if (write) track.m_hearingImpairedFlag  = on; }
-    else if (key == Q("visualImpaired"))   { if (write) track.m_visualImpairedFlag   = on; }
-    else if (key == Q("textDescriptions")) { if (write) track.m_textDescriptionsFlag = on; }
-    else if (key == Q("original"))         { if (write) track.m_originalFlag         = on; }
-    else if (key == Q("commentary"))       { if (write) track.m_commentaryFlag       = on; }
-    else if (key == Q("forced"))           { if (write) setUnsignedFlag(track.m_forcedTrackFlag,  on); }
-    else if (key == Q("enabled"))          { if (write) setUnsignedFlag(track.m_trackEnabledFlag, on); }
+    if      (key == Q("default"))          { if (track) track->m_defaultTrackFlag     = on; }
+    else if (key == Q("hearingImpaired"))  { if (track) track->m_hearingImpairedFlag  = on; }
+    else if (key == Q("visualImpaired"))   { if (track) track->m_visualImpairedFlag   = on; }
+    else if (key == Q("textDescriptions")) { if (track) track->m_textDescriptionsFlag = on; }
+    else if (key == Q("original"))         { if (track) track->m_originalFlag         = on; }
+    else if (key == Q("commentary"))       { if (track) track->m_commentaryFlag       = on; }
+    else if (key == Q("forced"))           { if (track) setUnsignedFlag(track->m_forcedTrackFlag,  on); }
+    else if (key == Q("enabled"))          { if (track) setUnsignedFlag(track->m_trackEnabledFlag, on); }
     else {
       error = Q("no setter for %1").arg(key);
       return {};
@@ -154,12 +149,12 @@ applyOne(Merge::Track &track,
 
   auto text = value.toString();
 
-  if      (key == Q("name"))            { if (write) track.m_name            = text; }
-  else if (key == Q("tags"))            { if (write) track.m_tags            = text; }
-  else if (key == Q("characterSet"))    { if (write) track.m_characterSet    = text; }
-  else if (key == Q("delay"))           { if (write) track.m_delay           = text; }
-  else if (key == Q("stretchBy"))       { if (write) track.m_stretchBy       = text; }
-  else if (key == Q("defaultDuration")) { if (write) track.m_defaultDuration = text; }
+  if      (key == Q("name"))            { if (track) track->m_name            = text; }
+  else if (key == Q("tags"))            { if (track) track->m_tags            = text; }
+  else if (key == Q("characterSet"))    { if (track) track->m_characterSet    = text; }
+  else if (key == Q("delay"))           { if (track) track->m_delay           = text; }
+  else if (key == Q("stretchBy"))       { if (track) track->m_stretchBy       = text; }
+  else if (key == Q("defaultDuration")) { if (track) track->m_defaultDuration = text; }
   else {
     error = Q("no setter for %1").arg(key);
     return {};
@@ -168,13 +163,36 @@ applyOne(Merge::Track &track,
   return QJsonValue{text};
 }
 
+QString
+setAttachmentName(Merge::MuxConfig &config,
+                  EditableRow const &row,
+                  QString const &name) {
+  if (auto track = std::get_if<Merge::Track *>(&row)) {
+    (*track)->m_attachmentOutputName = name == (*track)->m_name ? QString{} : name;
+    return (*track)->attachmentOutputName();
+  }
+
+  auto index = std::get<qsizetype>(row);
+  auto attachment = config.m_attachments.at(index);
+  auto outputName = name == attachment->m_name ? QString{} : name;
+  // Undo snapshots share the attachment pointer. Replace it only on change.
+  if (attachment->m_outputName != outputName) {
+    attachment = std::make_shared<Merge::Attachment>(*attachment);
+    attachment->m_outputName = outputName;
+    config.m_attachments[index] = attachment;
+  }
+  return attachment->outputName();
+}
+
 } // anonymous namespace
 
 SetTracksResult
-setTrackProperties(QList<TrackPropertyEdit> const &edits) {
+setTrackProperties(Merge::MuxConfig &config,
+                   QList<TrackPropertyEdit> const &edits) {
   SetTracksResult result;
 
-  for (auto const &[track, props] : edits) {
+  for (auto const &edit : edits) {
+    auto const &props = edit.props;
     if (props.isEmpty()) {
       result.error = Q("no properties given");
       return result;
@@ -191,16 +209,18 @@ setTrackProperties(QList<TrackPropertyEdit> const &edits) {
         result.error = Q("%1 must be %2").arg(it.key(), isBool ? Q("a boolean") : Q("a string"));
         return result;
       }
-      if (!applyOne(*track, *property, it.value(), result.error, false))
+      if (!applyOne(nullptr, *property, it.value(), result.error))
         return result;
     }
   }
 
   // Applicability decides where valid edits go. Validation above must visit
   // even skipped properties so a malformed value cannot partially commit a batch.
-  for (auto const &[track, props] : edits) {
-    TrackOutcome outcome;
-    outcome.track = track;
+  for (auto const &[row, props] : edits) {
+    auto embedded = std::get_if<Merge::Track *>(&row);
+    auto track = embedded ? *embedded : nullptr;
+    auto type  = track ? track->m_type : TT::Attachment;
+    TrackOutcome outcome{row, {}, {}};
 
     auto typeMismatched = false;
     auto wasAppended    = false;
@@ -208,18 +228,23 @@ setTrackProperties(QList<TrackPropertyEdit> const &edits) {
     for (auto const &key : props.keys()) {
       auto property = findTrackProperty(key);
 
-      if (!property->appliesToType(track->m_type)) {
+      if (!property->appliesToType(type)) {
         typeMismatched = true;
         continue;
       }
 
-      if (property->skipWhenAppended && track->isAppended()) {
+      if (property->skipWhenAppended && track && !track->isAttachment() && track->isAppended()) {
         wasAppended = true;
         continue;
       }
 
+      if ((type == TT::Attachment) && (key == Q("name"))) {
+        outcome.applied[key] = setAttachmentName(config, row, props[key].toString());
+        continue;
+      }
+
       QString error;
-      auto applied = applyOne(*track, *property, props[key], error, true);
+      auto applied = applyOne(track, *property, props[key], error);
 
       if (!applied) {
         result.error = error;

@@ -115,6 +115,13 @@ same flag `--attachments` is built from, so excluding one really does take its
 bytes out. They come after the streams: `m_tracks` is in mux order, which
 interleaves files, and an attachment has no place in that order anyway.
 
+Embedded and separately added attachments report `name` as the output filename
+and `originalName` as the name restored when the override is cleared. Use the
+`name` property with `merge.setTrack` or `merge.editTracks` to rename either
+kind, including attachments from appended sources. An empty string restores
+`originalName`, and `applied` reports the resulting name. The edit is undoable
+and saved with the project. The embedded attachment keeps its bytes and UID.
+
 When an edited chapters or tags file supersedes an embedded row, that row also
 reports `overridden: true`, `replacement`, and the edited file's effective
 `entries` count. Tags rows additionally report `metadataValues` so a table does
@@ -165,8 +172,8 @@ preview before making any changes. The embedded attachment is renamed in the
 mux so its bytes and UID are preserved. Generated thumbnails follow their
 parent's copy state and are saved with the project so reopening it does not
 depend on temporary files. State reports the thumbnail as an attachment with
-`properties.generatedCover`. Change its inclusion through the cover selector
-or the parent's copy flag.
+`properties.generatedCover`. Its name is derived from the parent's output name.
+Manage the thumbnail through the cover selector or the parent's copy flag.
 
 `continues` folds an edit into the one before it for undo, and every method that
 can form a multi-call gesture takes it. **The first call's label wins**, and the

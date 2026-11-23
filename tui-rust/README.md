@@ -419,8 +419,13 @@ lose its tag row on remux, when mkvmerge regenerates it as a statistic.
 
 ## Attachments and cover art
 
-Press `Ctrl+O` (**attach**) to add files as attachments. In a Matroska project,
-select an included JPEG or PNG attachment and press `c` to edit the four cover slots.
+Press `Ctrl+O` (**attach**) to add files as attachments. Move to the **Name**
+cell of an added or embedded attachment and press `Enter` to edit the filename
+stored in the next mux. Press `Ctrl+U` on that cell to restore the original name.
+Undo and Redo work for both edits.
+
+In a Matroska project, select an included JPEG or PNG attachment and press `c`
+to edit the four cover slots.
 **Open image…** stages a JPEG or PNG in the current slot until **Apply**.
 The small slots can generate a thumbnail from the corresponding full-size
 image. Review the names under **Will rename** before applying the edit.

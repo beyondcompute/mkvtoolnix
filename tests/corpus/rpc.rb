@@ -456,6 +456,7 @@ scenario "the track schema describes what applies where" do |c|
          "a track's tags file is a path, got #{by_key['tags']['kind'].inspect}")
   expect(by_key["name"]["kind"] == "string",
          "a track name is a value, got #{by_key['name']['kind'].inspect}")
+  expect(by_key["name"]["appliesTo"].include?("attachment"), "attachment rows should offer Name")
 
   # A `string` property with a syntax says what the syntax is. Three of them have
   # one that mkvmerge defines and the kind cannot express -- a front-end printing
@@ -1055,6 +1056,73 @@ scenario "an attachment is a row, with the bytes it will add" do |c, tmp_dir|
   expect(without > streams, "the streams are still there: #{without} against #{streams}")
 end
 
+scenario "attachment names survive editing, undo, project reload and muxing" do |c, tmp_dir|
+  embedded = File.join(tmp_dir, "embedded.txt")
+  added = File.join(tmp_dir, "added.txt")
+  File.write(embedded, "embedded payload\n")
+  File.write(added, "added payload\n")
+  primary = bare_mkv(tmp_dir, "primary.mkv", 1)
+  source = bare_mkv(tmp_dir, "source.mkv", 1, ["--attach-file", embedded])
+  identify = ->(path) do
+    json, status = Open3.capture2(MKVMERGE, "-J", path)
+    expect(status.success?, "could not identify #{path}")
+    # mkvmerge normalizes option arguments to NFD on macOS.
+    JSON.parse(json).fetch("attachments").to_h { |row| [row.fetch("file_name").unicode_normalize, row] }
+  end
+  opened = c.result("merge.new", "paths" => [primary])
+  c.result("merge.appendFiles", "paths" => [source], "target" => opened.fetch("files").first.fetch("id"))
+  before = c.result("merge.addAttachments", "paths" => [added])
+  attachments = ->(state) { state.fetch("tracks").select { |row| row["type"] == "attachment" } }
+  originals = attachments.call(before).to_h { |row| [row.fetch("originalName"), row.fetch("id")] }
+  embedded_id = originals.fetch("embedded.txt")
+  added_id = originals.fetch("added.txt")
+  rename = ->(id, value) { {"kind" => "property", "track" => id, "key" => "name", "value" => value} }
+  rejected = c.call("merge.editTracks", "edits" => [rename.call(embedded_id, "changed.txt"), rename.call(added_id, 123)])
+  expect(rejected.dig("error", "code") == -32602, "expected an invalid attachment name error")
+  expect(c.result("merge.state") == before, "a rejected batch changed the project")
+
+  embedded_name = "Embedded: résumé.txt"
+  added_name = "Added notes.txt"
+  applied = c.result("merge.setTrack", "tracks" => [embedded_id], "props" => {"name" => embedded_name})
+  expect(applied.fetch("applied") == [{"id" => embedded_id, "name" => embedded_name}], "wrong embedded rename result")
+  batch = c.result("merge.editTracks", "edits" => [
+    rename.call(added_id, added_name), {"kind" => "copy", "track" => added_id, "copy" => false},
+  ])
+  row = ->(state) { attachments.call(state).find { |entry| entry["id"] == added_id } }
+  expect(row.call(batch.fetch("state")).values_at("name", "copy") == [added_name, false],
+         "the batch lost the added attachment's rename or copy edit")
+  expect(row.call(c.result("merge.undo")).values_at("name", "copy") == ["added.txt", true], "undo should restore both values")
+  expect(row.call(c.result("merge.redo")).values_at("name", "copy") == [added_name, false], "redo should restore both edits")
+  c.result("merge.setCopy", "track" => added_id, "copy" => true)
+
+  ids = [embedded_id, added_id]
+  reset = c.result("merge.setTrack", "tracks" => ids, "props" => {"name" => ""})
+  expect(reset.fetch("applied").map { |entry| entry.fetch("name") } == %w[embedded.txt added.txt],
+         "clearing should report the original names")
+  c.result("merge.undo")
+  config = File.join(tmp_dir, "renames.mtxcfg")
+  c.result("merge.save", "path" => config)
+  reopened = c.result("merge.open", "path" => config)
+  expect(attachments.call(reopened).map { |entry| entry.fetch("name") } == [embedded_name, added_name],
+         "reload lost an attachment name")
+
+  output = File.join(tmp_dir, "renamed.mkv")
+  c.result("merge.set", "key" => "destination", "value" => output)
+  c.result("merge.run")
+  outcome = c.wait_for_notification("merge.finished").fetch("params")
+  expect(outcome["status"] == "ok", "mux failed: #{outcome.inspect}")
+  muxed = identify.call(output)
+  expect(muxed.keys.sort == [added_name, embedded_name], "wrong attachment names in the mux: #{muxed.keys.inspect}")
+  expect(muxed.fetch(embedded_name).dig("properties", "uid") == identify.call(source).fetch("embedded.txt").dig("properties", "uid"),
+         "the embedded attachment's UID changed")
+  [ [embedded_name, embedded], [added_name, added] ].each_with_index do |(name, original), index|
+    extracted = File.join(tmp_dir, "extracted-#{index}")
+    expect(system(File.join(ROOT_DIR, "src", "mkvextract"), output, "attachments",
+                  "#{muxed.fetch(name).fetch('id')}:#{extracted}", out: File::NULL), "could not extract #{name}")
+    expect(File.binread(extracted) == File.binread(original), "the bytes changed for #{name}")
+  end
+end
+
 scenario "cover art commits the reviewed names and thumbnail as one edit" do |c, tmp_dir|
   png = ->(name, width, height, colour) do
     chunk = ->(type, data) do
@@ -1112,6 +1180,8 @@ scenario "cover art commits the reviewed names and thumbnail as one edit" do |c,
   expect(c.result("merge.coverArt") == previewed, "Redo did not restore the selected attachments")
   generated = applied["tracks"].find { |row| row.dig("properties", "generatedCover") }
   expect(generated && generated["bytes"].positive?, "the generated attachment is missing from state")
+  rename = c.call("merge.setTrack", "tracks" => [generated.fetch("id")], "props" => {"name" => "other.png"})
+  expect(rename["error"] && c.result("merge.coverArt") == previewed, "the generated attachment accepted a direct rename")
   view = c.result("merge.viewAttachment", "track" => generated.fetch("id"), "into" => tmp_dir)
   expect(File.binread(view.fetch("path")).byteslice(16, 8).unpack("NN") == [120, 180], "wrong thumbnail dimensions")
 

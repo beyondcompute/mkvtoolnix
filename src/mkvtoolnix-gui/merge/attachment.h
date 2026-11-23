@@ -31,7 +31,7 @@ public:
   };
 
   QString m_fileName, m_name, m_description, m_MIMEType;
-  QString m_coverName, m_smallCoverData;
+  QString m_outputName, m_smallCoverData;
   QUuid m_sessionId{QUuid::createUuid()};
   bool m_copy{true};
   Style m_style;
@@ -45,7 +45,7 @@ public:
   virtual void guessMIMEType();
 
   void buildMkvmergeOptions(Util::CommandLineOptions &options) const;
-  QString outputName() const { return m_coverName.isEmpty() ? m_name : m_coverName; }
+  QString outputName() const { return m_outputName.isEmpty() ? m_name : m_outputName; }
   static void buildSmallCoverOptions(Util::CommandLineOptions &options, QString const &name,
                                     QString const &mime, QString const &data, bool once = false);
 };

@@ -183,12 +183,13 @@ impl Column {
 
     /// Whether `track` can be edited in this column.
     pub fn is_editable_for(self, track: &crate::model::Track) -> bool {
-        if !self.is_editable() {
+        if !self.is_editable() || track.generated_cover() {
             return false;
         }
 
         if !track.is_stream() {
-            return self == Self::Copy;
+            return self == Self::Copy
+                || (self == Self::Name && track.attachment_original_name().is_some());
         }
 
         // Offer forced display only on subtitles, or on other streams where it is already set so it can be cleared.

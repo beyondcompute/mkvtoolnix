@@ -344,11 +344,11 @@ coverArtPlan(Session &session, QJsonArray const &choices, QJsonObject const *app
       image.embedded->m_attachmentOutputName = override;
       image.embedded->m_smallCoverData = small;
     } else if (at >= originalCount) {
-      image.external->m_coverName = override;
+      image.external->m_outputName = override;
       image.external->m_smallCoverData = small;
     } else if ((name != image.name) || (small != image.small)) {
       auto updated = std::make_shared<Merge::Attachment>(*image.external);
-      updated->m_coverName = override;
+      updated->m_outputName = override;
       updated->m_smallCoverData = small;
       auto index = session.config->m_attachments.indexOf(image.external);
       session.config->m_attachments[index] = updated;

@@ -82,6 +82,19 @@ attachmentId(Merge::Attachment const &attachment) {
   return attachment.m_sessionId.toString(QUuid::WithoutBraces);
 }
 
+std::optional<EditableRow>
+findEditableRow(Session const &session, QString const &id) {
+  if (auto track = session.track(id))
+    return EditableRow{track};
+
+  auto const &attachments = session.config->m_attachments;
+  for (qsizetype index = 0; index < attachments.size(); ++index)
+    if (attachmentId(*attachments.at(index)) == id)
+      return EditableRow{index};
+
+  return {};
+}
+
 QString
 smallAttachmentId(QString const &parent) {
   return Q("small-cover-%1").arg(parent);
@@ -341,8 +354,10 @@ describeTrack(Session const &session,
   // stream's, and a front-end summing what the output will weigh cannot see them
   // otherwise: a font pack for a subtitle track is tens of megabytes, which is an
   // order more than a container costs.
-  if (track.isAttachment())
-    object[Q("bytes")] = static_cast<qint64>(track.m_size);
+  if (track.isAttachment()) {
+    object[Q("bytes")]        = static_cast<qint64>(track.m_size);
+    object[Q("originalName")] = track.m_name;
+  }
 
   // The identification output, verbatim: pixel_dimensions, audio_channels,
   // audio_sampling_frequency, and whatever else mkvmerge reported. Without it
@@ -508,7 +523,8 @@ stateObject(Session const &session) {
     auto id = attachmentId(*attachment);
     tracks << QJsonObject{{Q("id"), id},
                           {Q("type"), Q("attachment")}, {Q("codec"), attachment->m_MIMEType},
-                          {Q("name"), attachment->outputName()}, {Q("copy"), attachment->m_copy},
+                          {Q("name"), attachment->outputName()}, {Q("originalName"), attachment->m_name},
+                          {Q("copy"), attachment->m_copy},
                           {Q("bytes"), QFileInfo{attachment->m_fileName}.size()}};
     if (!attachment->m_smallCoverData.isEmpty())
       tracks << smallAttachment(id, attachment->outputName(), attachment->m_MIMEType,
@@ -557,8 +573,19 @@ errorObject(RpcError code,
 
 void
 applyCopy(Merge::MuxConfig &config,
-          Merge::Track &track,
+          EditableRow const &row,
           bool copy) {
+  if (auto index = std::get_if<qsizetype>(&row)) {
+    auto const &attachment = config.m_attachments.at(*index);
+    if (attachment->m_copy != copy) {
+      auto updated = std::make_shared<Merge::Attachment>(*attachment);
+      updated->m_copy = copy;
+      config.m_attachments[*index] = updated;
+    }
+    return;
+  }
+
+  auto &track = *std::get<Merge::Track *>(row);
   auto slot = metadataReplacementSlot(config, track);
   if (slot && !track.m_tags.isEmpty()) {
     // Selecting an edited metadata row activates the replacement and keeps
@@ -575,7 +602,11 @@ applyCopy(Merge::MuxConfig &config,
 
 bool
 effectiveCopy(Merge::MuxConfig const &config,
-              Merge::Track const &track) {
+              EditableRow const &row) {
+  if (auto index = std::get_if<qsizetype>(&row))
+    return config.m_attachments.at(*index)->m_copy;
+
+  auto const &track = *std::get<Merge::Track *>(row);
   return metadataReplacementPath(track).isEmpty() ? track.m_muxThis : metadataReplacementActive(config, track);
 }
 
@@ -644,7 +675,9 @@ trackEditsReply(Session const &session,
                 QList<TrackOutcome> const &outcomes) {
   QJsonArray applied, skipped;
   for (auto const &outcome : outcomes) {
-    auto id = session.idFor(outcome.track);
+    auto index = std::get_if<qsizetype>(&outcome.row);
+    auto id = index ? attachmentId(*session.config->m_attachments.at(*index))
+                    : session.idFor(std::get<Merge::Track *>(outcome.row));
     if (outcome.skippedReason.isEmpty()) {
       auto fields = outcome.applied;
       fields[Q("id")] = id;
@@ -1684,36 +1717,17 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (auto const *command = std::get_if<Rpc::SetCopy>(&request)) {
-    QList<std::variant<Merge::Track *, Merge::AttachmentPtr>> tracks;
+    QList<EditableRow> tracks;
     for (auto const &id : command->tracks) {
-      auto track = m_session.track(id);
-      if (track) {
-        tracks << track;
-        continue;
-      }
-      auto const &attachments = m_session.config->m_attachments;
-      auto it = std::find_if(attachments.cbegin(), attachments.cend(), [&](auto const &attachment) {
-        return attachmentId(*attachment) == id;
-      });
-      if (it == attachments.cend())
+      auto row = findEditableRow(m_session, id);
+      if (!row)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
-      tracks << *it;
+      tracks << *row;
     }
 
     auto before = Snapshot::of(*m_session.config);
-    for (auto const &row : tracks) {
-      if (auto track = std::get_if<Merge::Track *>(&row))
-        applyCopy(*m_session.config, **track, command->copy);
-      else {
-        auto const &attachment = std::get<Merge::AttachmentPtr>(row);
-        auto index = m_session.config->m_attachments.indexOf(attachment);
-        if ((index >= 0) && (attachment->m_copy != command->copy)) {
-          auto updated = std::make_shared<Merge::Attachment>(*attachment);
-          updated->m_copy = command->copy;
-          m_session.config->m_attachments[index] = updated;
-        }
-      }
-    }
+    for (auto const &row : tracks)
+      applyCopy(*m_session.config, row, command->copy);
 
     // The suffix follows what is going in. Dropping the video from a film leaves
     // an audio file, and mkvtoolnix calls that `.mka` -- Tab::onMuxThisChanged
@@ -1733,12 +1747,8 @@ Server::dispatch(Rpc::Request const &request) {
     // A later track can change an earlier one through a shared slot or an
     // append relationship. Report the final effective values in request order.
     QJsonArray applied;
-    for (auto const &row : tracks) {
-      if (auto track = std::get_if<Merge::Track *>(&row))
-        applied.append(effectiveCopy(*m_session.config, **track));
-      else
-        applied.append(command->copy);
-    }
+    for (auto const &row : tracks)
+      applied.append(effectiveCopy(*m_session.config, row));
 
     result[Q("applied")] = applied.size() == 1 ? applied.first() : QJsonValue{applied};
     return committedEdit(m_session, result);
@@ -1915,15 +1925,14 @@ Server::dispatch(Rpc::Request const &request) {
     QList<TrackPropertyEdit> edits;
 
     for (auto const &id : command->tracks) {
-      auto track = m_session.track(id);
-      if (!track)
+      auto row = findEditableRow(m_session, id);
+      if (!row)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
-      edits << TrackPropertyEdit{track, command->props};
+      edits << TrackPropertyEdit{*row, command->props};
     }
 
-
     auto before  = Snapshot::of(*m_session.config);
-    auto outcome = setTrackProperties(edits);
+    auto outcome = setTrackProperties(*m_session.config, edits);
 
     if (!outcome.error.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, outcome.error);
@@ -1935,28 +1944,28 @@ Server::dispatch(Rpc::Request const &request) {
   if (auto const *command = std::get_if<Rpc::EditTracks>(&request)) {
     auto &config = *m_session.config;
     QList<TrackPropertyEdit> properties;
-    QList<Merge::Track *> tracks;
+    QList<EditableRow> rows;
     for (auto const &edit : command->edits) {
-      auto track = m_session.track(edit.track);
-      if (!track)
+      auto row = findEditableRow(m_session, edit.track);
+      if (!row)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(edit.track));
 
-      tracks << track;
+      rows << *row;
       if (auto property = std::get_if<Rpc::TrackEdit::Property>(&edit.change))
-        properties << TrackPropertyEdit{track, {{property->key, property->value}}};
+        properties << TrackPropertyEdit{*row, {{property->key, property->value}}};
     }
 
     auto before = Snapshot::of(config);
-    auto propertyResults = setTrackProperties(properties);
+    auto propertyResults = setTrackProperties(config, properties);
     if (!propertyResults.error.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, propertyResults.error);
 
     // Property edits validate across the whole batch before writing. Copy edits
     // can then apply in request order, including dependent parent/child tracks.
     auto hasCopyEdit = false;
-    for (qsizetype idx = 0; idx < tracks.size(); ++idx)
+    for (qsizetype idx = 0; idx < rows.size(); ++idx)
       if (auto copy = std::get_if<Rpc::TrackEdit::Copy>(&command->edits[idx].change)) {
-        applyCopy(config, *tracks[idx], copy->copy);
+        applyCopy(config, rows[idx], copy->copy);
         hasCopyEdit = true;
       }
     if (hasCopyEdit)
@@ -1964,10 +1973,10 @@ Server::dispatch(Rpc::Request const &request) {
 
     QList<TrackOutcome> outcomes;
     auto property = propertyResults.outcomes.cbegin();
-    for (qsizetype idx = 0; idx < tracks.size(); ++idx) {
-      auto track = tracks[idx];
+    for (qsizetype idx = 0; idx < rows.size(); ++idx) {
+      auto const &row = rows[idx];
       if (std::holds_alternative<Rpc::TrackEdit::Copy>(command->edits[idx].change))
-        outcomes << TrackOutcome{track, {{Q("copy"), effectiveCopy(config, *track)}}, {}};
+        outcomes << TrackOutcome{row, {{Q("copy"), effectiveCopy(config, row)}}, {}};
       else
         outcomes << *property++;
     }

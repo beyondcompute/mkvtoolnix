@@ -32,6 +32,8 @@
 
 #include "common/common_pch.h"
 
+#include <variant>
+
 #include <QJsonObject>
 #include <QString>
 
@@ -62,7 +64,7 @@ struct TrackProperty {
   QString    label;
   PropKind   kind;
   QList<Merge::TrackType> appliesTo;
-  bool       skipWhenAppended;
+  bool       skipWhenAppended; // Attachment names are independent of appending.
   QStringList choices;      // Enum only
 
   /// What a valid value looks like, for a person typing one.
@@ -88,8 +90,12 @@ std::vector<TrackProperty> const &trackProperties();
 
 TrackProperty const *findTrackProperty(QString const &key);
 
+// Embedded rows are tracks. A separately added attachment is addressed by its
+// config index so multiple edits can replace its shared pointer in one batch.
+using EditableRow = std::variant<Merge::Track *, qsizetype>;
+
 struct TrackOutcome {
-  Merge::Track *track{};
+  EditableRow   row;
   QJsonObject   applied;        // key -> the value actually set
   QString       skippedReason;  // set only when nothing was applied
 };
@@ -100,12 +106,12 @@ struct SetTracksResult {
 };
 
 struct TrackPropertyEdit {
-  Merge::Track *track;
+  EditableRow row;
   QJsonObject props;
 };
 
 // Validates all edits before writing any. Each result reports what reached
 // the track or why the property did not apply.
-SetTracksResult setTrackProperties(QList<TrackPropertyEdit> const &edits);
+SetTracksResult setTrackProperties(Merge::MuxConfig &config, QList<TrackPropertyEdit> const &edits);
 
 }

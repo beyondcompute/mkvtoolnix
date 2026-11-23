@@ -404,9 +404,7 @@ pub fn current(track: &Track, key: &str) -> String {
 
     match key {
         "copy" => yes_no(track.copy),
-        "name" => stream
-            .map(|stream| stream.name().to_owned())
-            .unwrap_or_default(),
+        "name" => track.name_display(),
         "language" => stream
             .map(|stream| stream.language().to_owned())
             .unwrap_or_default(),

@@ -2765,7 +2765,7 @@ impl App {
         self.state
             .tracks
             .iter()
-            .filter(|track| property.applies_to(&track.kind))
+            .filter(|track| !track.generated_cover() && property.applies_to(&track.kind))
             .collect()
     }
 
@@ -3525,6 +3525,7 @@ impl App {
             Action::EditRow => match self.current_track() {
                 Some(track) if track.is_chapters() => "edit chapters",
                 Some(track) if track.is_tags_row() => "edit tags",
+                Some(track) if track.is_attachment() => "edit attachment",
                 _ => "edit track",
             },
 
@@ -3645,7 +3646,7 @@ impl App {
                     Target::Tags(track.id.clone()),
                 ))),
                 track
-                    if track.is_stream()
+                    if (track.is_stream() || track.attachment_original_name().is_some())
                         && self
                             .schema
                             .iter()
@@ -3788,7 +3789,12 @@ impl App {
                             self.set_here("language", serde_json::Value::String("und".to_owned())),
                         ))
                     }
-                    Column::Name if stream.is_some_and(|stream| !stream.name().is_empty()) => {
+                    Column::Name
+                        if track
+                            .attachment_original_name()
+                            .is_some_and(|original| track.name_display() != original)
+                            || stream.is_some_and(|stream| !stream.name().is_empty()) =>
+                    {
                         Some(Transition::Ask(
                             self.set_here("name", serde_json::Value::String(String::new())),
                         ))
@@ -4143,14 +4149,11 @@ impl App {
     }
 
     fn begin_prompt(&mut self) {
-        let Some(name) = self
-            .current_track()
-            .and_then(|track| track.stream())
-            .map(|stream| stream.name().to_owned())
-        else {
+        let Some(track) = self.current_track() else {
             return;
         };
 
+        let name = track.name_display();
         let tracks = self.selected();
 
         self.mode = Mode::Entering(Prompt {
@@ -4394,12 +4397,14 @@ impl App {
             return None;
         };
 
-        let value = prompt.value().trim().to_owned();
+        let text = prompt.value();
+        let value = text.trim();
 
-        if (value == prompt.was) || prompt.tracks.is_empty() {
+        if text == prompt.was || value == prompt.was || prompt.tracks.is_empty() {
             return None;
         }
 
+        let value = value.to_owned();
         let property = match prompt.what {
             Editing::Name => "name".to_owned(),
             Editing::Property => prompt.property?,
@@ -9450,7 +9455,7 @@ mod tests {
     /// A schema shaped like the core's, small enough to read.
     fn a_schema() -> Vec<crate::wire::Property> {
         serde_json::from_str(
-            r#"[{"key":"name","label":"Track name","kind":"string","appliesTo":["audio","video","subtitles"]},
+            r#"[{"key":"name","label":"Name","kind":"string","appliesTo":["audio","video","subtitles","attachment"]},
                 {"key":"language","label":"Language","kind":"language","appliesTo":["audio","video","subtitles"]},
                 {"key":"characterSet","label":"Character set","kind":"string","appliesTo":["subtitles","chapters"]}]"#,
         )
@@ -9704,11 +9709,11 @@ mod tests {
             "a chapters row did not reach its chapters"
         );
 
-        // An attachment has neither, and is dark for the simpler reason.
+        // An older core omits originalName and offers attachment preview only.
         app.tracks.move_to(2, 3, 6);
         assert!(
             !app.is_available(Action::EditRow),
-            "an attachment was offered properties it cannot have"
+            "an attachment from an older core was offered a name editor"
         );
 
         // A tags row goes to its tags, by the row -- a file has one set of chapters and several sets of tags, and which row was pressed is the whole question.
@@ -9728,6 +9733,70 @@ mod tests {
             Some(Request::Externalise(Target::Tags("t1".to_owned()))),
             "a tags row did not reach its tags"
         );
+    }
+
+    #[test]
+    fn attachment_names_are_editable_and_clear_to_the_original() {
+        use crate::command::Target;
+        use crate::layout::Column::{Copy, Name};
+
+        let state = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[
+                {"id":"t0","type":"attachment","file":"f0","name":"Poster.png","originalName":"cover.png"},
+                {"id":"added","type":"attachment","name":"notes.txt","originalName":"notes.txt"},
+                {"id":"small-cover-t0","type":"attachment","name":"small_Poster.png","properties":{"generatedCover":true}}
+            ]}"#,
+        )
+        .expect("attachment state");
+        let mut app = App::new(state);
+        app.learn_schema(a_schema());
+        app.set_viewport(6, 6, 6, 6);
+        app.set_editable_columns(vec![Copy, Name]);
+        app.act(Action::CrossPane(Side::Right));
+        assert_eq!(app.cell().map(Cell::column), Some(Name));
+        assert_eq!(
+            app.act(Action::ClearCell),
+            Some(Request::SetTrack {
+                tracks: vec!["t0".to_owned()],
+                property: "name".to_owned(),
+                value: "".into(),
+            })
+        );
+        app.act(Action::Edit);
+        assert_eq!(
+            app.prompt().expect("an embedded name prompt").value(),
+            "Poster.png"
+        );
+        assert!(app.commit_prompt().is_none());
+
+        app.act(Action::MoveCursor(Direction::Down));
+        assert!(!app.is_available(Action::ClearCell));
+        app.act(Action::Edit);
+        let prompt = app.prompt_mut().expect("an added attachment name prompt");
+        assert_eq!(prompt.value(), "notes.txt");
+        prompt.jump(false);
+        prompt.insert('m');
+        assert_eq!(
+            app.commit_prompt(),
+            Some(Request::SetTrack {
+                tracks: vec!["added".to_owned()],
+                property: "name".to_owned(),
+                value: "mnotes.txt".into(),
+            })
+        );
+        assert_eq!(
+            app.act(Action::EditRow),
+            Some(Request::Externalise(Target::Row("added".to_owned())))
+        );
+        assert_eq!(app.rows_for("name").len(), 2);
+
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(
+            app.current_track().map(|track| track.id.as_str()),
+            Some("small-cover-t0")
+        );
+        assert!(!app.is_available(Action::Edit));
+        assert!(!app.is_available(Action::EditRow));
     }
 
     #[test]
