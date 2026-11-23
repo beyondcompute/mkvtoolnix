@@ -1,7 +1,7 @@
 //! Off-screen frame rendering helpers for CLI diagnostics and snapshot tests.
 
-use ratatui::backend::TestBackend;
 use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 
 use crate::layout::Layout;
 use crate::model::State;
@@ -223,6 +223,7 @@ pub fn render_prompt(
     render_view_full(
         state,
         layout,
+        &Theme::dark(),
         width,
         height,
         row_cursor,
@@ -249,6 +250,7 @@ pub fn render_typing(
     render_view_full(
         state,
         layout,
+        &Theme::dark(),
         width,
         height,
         row_cursor,
@@ -274,6 +276,7 @@ pub fn render_opening(
     render_view_full(
         state,
         layout,
+        &Theme::dark(),
         width,
         height,
         0,
@@ -299,6 +302,7 @@ pub fn render_confirm(
     render_view_full(
         state,
         layout,
+        &Theme::dark(),
         width,
         height,
         0,
@@ -324,6 +328,7 @@ pub fn render_saving(
     render_view_full(
         state,
         layout,
+        &Theme::dark(),
         width,
         height,
         0,
@@ -380,6 +385,7 @@ pub fn render_view_measuring(
     render_view_full(
         state,
         layout,
+        &Theme::dark(),
         width,
         height,
         row_cursor,
@@ -473,6 +479,7 @@ pub fn render_scrolled_with_spots(
     render_view_full(
         state,
         layout,
+        &Theme::dark(),
         width,
         height,
         row_cursor,
@@ -510,6 +517,7 @@ pub fn render_in_mode(
     render_view_full(
         state,
         layout,
+        &Theme::dark(),
         width,
         height,
         0,
@@ -523,6 +531,34 @@ pub fn render_in_mode(
     )
 }
 
+/// Renders one frame in `theme`, with the tracks pane focused and the cursor on `row_cursor`.
+pub fn render_in_theme(
+    state: &State,
+    layout: &Layout,
+    theme: &Theme,
+    width: u16,
+    height: u16,
+    row_cursor: usize,
+) -> ratatui::buffer::Buffer {
+    let (buffer, _) = render_view_full(
+        state,
+        layout,
+        theme,
+        width,
+        height,
+        row_cursor,
+        0,
+        Focus::Tracks,
+        None,
+        None,
+        Vec::new(),
+        &crate::app::Mode::Browsing,
+        None,
+    );
+
+    buffer
+}
+
 /// Renders one frame with an optional status `said` message, returning the buffer and pointer targets.
 pub fn said_with_spots(
     state: &State,
@@ -534,6 +570,7 @@ pub fn said_with_spots(
     render_view_full(
         state,
         layout,
+        &Theme::dark(),
         width,
         height,
         0,
@@ -550,6 +587,7 @@ pub fn said_with_spots(
 fn render_view_full(
     state: &State,
     layout: &Layout,
+    theme: &Theme,
     width: u16,
     height: u16,
     row_cursor: usize,
@@ -566,7 +604,6 @@ fn render_view_full(
     let mut terminal =
         Terminal::new(TestBackend::new(width, height)).expect("the test backend cannot fail");
 
-    let theme = Theme::dark();
     let cursor_track = crate::app::rows_of(state)
         .get(row_cursor)
         .and_then(|row| row.track())
@@ -583,7 +620,7 @@ fn render_view_full(
         facts: &facts,
         schema: &[],
         layout,
-        theme: &theme,
+        theme,
         focus,
         row_cursor,
         file_cursor: 0,

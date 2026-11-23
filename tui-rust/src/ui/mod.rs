@@ -1,10 +1,10 @@
 //! Pure frame renderer and shared UI widgets.
 
+use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders};
-use ratatui::Frame;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::layout::Layout;
@@ -241,16 +241,6 @@ pub fn stamp(frame: &mut Frame, x: u16, y: u16, symbol: &str) {
     frame.buffer_mut()[(x, y)].set_symbol(symbol);
 }
 
-pub fn border_style(theme: &Theme, focused: bool) -> Style {
-    if focused {
-        Style::default()
-            .fg(theme.accent)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(theme.border_idle)
-    }
-}
-
 pub fn titled_block(
     _layout: &Layout,
     theme: &Theme,
@@ -265,7 +255,7 @@ pub fn titled_block(
     Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(border_style(theme, focused))
+        .border_style(theme.border(focused))
         .title(title.patch_style(if focused {
             Style::default().add_modifier(Modifier::BOLD)
         } else {
@@ -411,18 +401,6 @@ pub fn caret_spans(value: &str, caret: usize, width: usize, style: Style) -> Vec
     ]
 }
 
-/// Foreground color for a track kind glyph.
-pub fn colour_for_kind(theme: &Theme, kind: &str) -> Color {
-    match kind {
-        "video" => Color::Magenta,
-        "audio" => Color::Cyan,
-        "subtitles" => Color::Yellow,
-        "chapters" | "tags" | "global-tags" => theme.glyph_blue,
-        "attachment" => Color::Green,
-        _ => Color::Reset,
-    }
-}
-
 /// Formats a table header according to `style`.
 pub fn header_lines(
     style: crate::layout::HeaderStyle,
@@ -485,15 +463,9 @@ pub fn captions_in_border(
 
 /// Box-drawing horizontal rule in the pane's border color.
 pub fn rule(theme: &Theme, focused: bool, width: u16) -> Line<'static> {
-    let colour = if focused {
-        theme.accent
-    } else {
-        theme.border_idle
-    };
-
     Line::from(Span::styled(
         "─".repeat(width as usize),
-        Style::default().fg(colour),
+        theme.rule(focused),
     ))
 }
 
@@ -517,7 +489,7 @@ pub fn tracks_title(theme: &Theme, census: crate::model::Census, width: u16) -> 
     if caveats.is_empty() || full.chars().count() + 4 <= width as usize {
         return Line::from(vec![
             Span::raw(format!("Tracks ({counted}")),
-            Span::styled(caveats, theme.dim().remove_modifier(Modifier::BOLD)),
+            Span::styled(caveats, theme.caveat()),
             Span::raw(")"),
         ]);
     }
@@ -526,7 +498,7 @@ pub fn tracks_title(theme: &Theme, census: crate::model::Census, width: u16) -> 
     if format!("Tracks ({counted}{short})").chars().count() + 4 <= width as usize {
         return Line::from(vec![
             Span::raw(format!("Tracks ({counted}")),
-            Span::styled(short, theme.dim().remove_modifier(Modifier::BOLD)),
+            Span::styled(short, theme.caveat()),
             Span::raw(")"),
         ]);
     }
@@ -596,7 +568,7 @@ pub fn scroll_track(
         return None;
     }
 
-    let thumb_style = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
+    let thumb_style = theme.scrollbar_thumb();
     let thumb = thumb(rows, total, offset);
     let x = area.x + area.width - 1;
     let first = area.y + 1 + header_height;
@@ -693,8 +665,8 @@ pub fn inner(_layout: &Layout, area: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
-    use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     use super::*;
 
@@ -716,16 +688,20 @@ mod tests {
         };
 
         assert!(at_bottom(None).contains("⌄⌄⌄⌄"));
-        assert!(at_bottom(Some(DragFeedback::Scrolling(
-            crate::app::Pane::Tracks,
-            crate::app::Direction::Down,
-        )))
-        .contains("↓↓↓↓"));
-        assert!(at_bottom(Some(DragFeedback::Blocked(
-            crate::app::Pane::Tracks,
-            crate::app::Direction::Down,
-        )))
-        .contains("××××"));
+        assert!(
+            at_bottom(Some(DragFeedback::Scrolling(
+                crate::app::Pane::Tracks,
+                crate::app::Direction::Down,
+            )))
+            .contains("↓↓↓↓")
+        );
+        assert!(
+            at_bottom(Some(DragFeedback::Blocked(
+                crate::app::Pane::Tracks,
+                crate::app::Direction::Down,
+            )))
+            .contains("××××")
+        );
     }
 
     #[test]
@@ -843,10 +819,7 @@ mod tests {
 
         assert_eq!(text, "Tracks (27 · 1 chapter · 15 tags)");
         assert_eq!(title.spans[1].content, " · 1 chapter · 15 tags");
-        assert_eq!(
-            title.spans[1].style,
-            theme.dim().remove_modifier(Modifier::BOLD)
-        );
+        assert_eq!(title.spans[1].style, theme.caveat());
         assert_eq!(
             title.spans[0].style,
             Style::default(),

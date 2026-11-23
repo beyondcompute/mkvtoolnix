@@ -1,21 +1,21 @@
 //! Scrollable session diagnostics log pane.
 
+use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use ratatui::Frame;
 
-use super::{titled_block, View};
+use super::{View, titled_block};
 use crate::app::{LogPosition, Severity};
 
 fn appearance(view: &View, severity: Severity) -> (&'static str, Style) {
-    let (mark, color) = match severity {
-        Severity::Refused => ("·", view.theme.text),
-        Severity::Warning => ("!", view.theme.accent),
-        Severity::Failed => ("×", view.theme.alert),
+    let mark = match severity {
+        Severity::Refused => "·",
+        Severity::Warning => "!",
+        Severity::Failed => "×",
     };
-    (mark, Style::default().fg(color))
+    (mark, view.theme.severity(severity))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

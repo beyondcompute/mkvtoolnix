@@ -29,11 +29,12 @@ gets back. See [Frontend boundaries](ARCHITECTURE.md) for the rationale.
 
 ## Light and dark terminals
 
-Use `--theme light` or `--theme dark` to choose a theme, or set
-`MTXTUI_THEME` for a default. `--theme-probe` reports the choice and its
-source. Automatic detection asks the terminal for its background color,
-with a deadline for terminals that stay silent, then falls back to
-`COLORFGBG` and finally dark.
+Use `--theme light`, `--theme dark`, or `--theme plain` to choose a theme, or
+set `MTXTUI_THEME` for a default. `--theme-probe` reports the choice and its
+source. Automatic detection honours non-empty `NO_COLOR` and `TERM=dumb`
+(selecting `plain`, which emits no colour codes and distinguishes states via
+modifiers), then asks the terminal for its background color with a deadline for
+terminals that stay silent, falling back to `COLORFGBG` and finally dark.
 
 Test contrast on complete foreground/background pairs. Individually
 reasonable colors once produced nearly unreadable cursor and input text.

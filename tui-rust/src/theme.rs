@@ -1,11 +1,15 @@
-//! Dark and light colour palettes, contrast rules, and terminal background detection.
+//! Dark, light and plain palettes, contrast rules, and terminal background detection.
 
 use ratatui::style::{Color, Modifier, Style};
+
+use crate::app::Severity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Mode {
     Dark,
     Light,
+    /// No colour at all: every state is carried by a terminal modifier.
+    Plain,
 }
 
 /// Cursor highlight state for a table row.
@@ -26,41 +30,42 @@ impl CursorState {
     }
 }
 
-/// Theme palette for dark or light terminal backgrounds.
+/// Theme palette for dark, light or colourless terminals.
 ///
 /// Every text-bearing token clears ≥4.5:1 WCAG contrast against conservative
 /// terminal grounds (`Indexed(234)` `#1c1c1c` for dark, `Indexed(255)` `#eeeeee`
-/// for light), enforced by `themes_meet_their_contrast_targets`.
+/// for light), enforced by `themes_meet_their_contrast_targets`. The palette is
+/// private: callers ask for a semantic `Style`, so a colour is never paired with
+/// the wrong ground. `Theme::plain` holds only `Color::Reset`.
 #[derive(Debug, Clone, Copy)]
-#[allow(clippy::manual_non_exhaustive)]
 pub struct Theme {
-    /// Seals the struct against literal construction outside this module (`Theme::of` is the entry point).
-    _sealed: (),
-    pub mode: Mode,
+    mode: Mode,
     /// Ordinary values (`Color::Reset` to respect the user's terminal foreground).
-    pub text: Color,
+    text: Color,
     /// Values that cannot be edited.
-    pub read_only: Color,
+    read_only: Color,
     /// Background lane under editable cells.
     editable_ground: Color,
     /// Background band under status-bar hints that open a surface.
     handover_ground: Color,
-    /// Divider bar between adjacent editable cells (`Indexed(231)` white in the 256-colour cube).
-    pub divider: Color,
+    /// Divider bar between adjacent editable cells; must stay visible on `editable_ground`.
+    divider: Color,
     /// Explicit foreground on `editable_ground` and `handover_ground`.
     editable_text: Color,
-    /// Per-theme blue for chapters and tags glyphs.
-    pub glyph_blue: Color,
+    /// Foreground of an empty (placeholder) value on `editable_ground`.
+    empty_editable_text: Color,
+    /// Foreground of an empty value inside an `accent`-backed control.
+    empty_focused_text: Color,
     /// Border colour for unfocused panes.
-    pub border_idle: Color,
+    border_idle: Color,
     /// Captions, borders, and secondary labels.
-    pub secondary: Color,
+    secondary: Color,
     /// Caption over an editable column.
-    pub heading: Color,
+    heading: Color,
     /// Focused pane border and active accent.
-    pub accent: Color,
+    accent: Color,
     /// Destination path colour.
-    pub destination: Color,
+    destination: Color,
     /// Cursor row background in an unfocused pane.
     cursor_idle: Color,
     /// Background band for a row currently being dragged.
@@ -76,25 +81,33 @@ pub struct Theme {
     notice_text: Color,
     notice_background: Color,
     /// Persistent data alert colour and notice pair.
-    pub alert: Color,
+    alert: Color,
     alert_text: Color,
     alert_background: Color,
-    /// Foreground text inside an active `accent`-backed text entry cell.
+    /// Foreground text inside an active `accent`-backed control.
     accent_text: Color,
+    /// Background stops easing a newly available `handover` band in (empty: no fade).
+    arrival_ramp: &'static [Color],
+    /// Track-kind glyph colours on the theme's own ground (`kind_meta` also colours directories).
+    kind_video: Color,
+    kind_audio: Color,
+    kind_subtitles: Color,
+    kind_meta: Color,
+    kind_attachment: Color,
 }
 
 impl Theme {
     pub fn dark() -> Self {
         Self {
-            _sealed: (),
             mode: Mode::Dark,
             text: Color::Reset,
             read_only: Color::Indexed(245),
             editable_ground: Color::Indexed(237),
             handover_ground: Color::Indexed(241),
             editable_text: Color::Indexed(231),
+            empty_editable_text: Color::Indexed(249),
+            empty_focused_text: Color::Indexed(236),
             divider: Color::Indexed(231),
-            glyph_blue: Color::Indexed(33),
             border_idle: Color::Indexed(240),
             secondary: Color::Indexed(245),
             heading: Color::Indexed(245),
@@ -112,20 +125,31 @@ impl Theme {
             alert_text: Color::Indexed(224),
             alert_background: Color::Indexed(52),
             accent_text: Color::Indexed(232),
+            arrival_ramp: &[
+                Color::Indexed(235),
+                Color::Indexed(237),
+                Color::Indexed(239),
+                Color::Indexed(241),
+            ],
+            kind_video: Color::Indexed(213),
+            kind_audio: Color::Indexed(80),
+            kind_subtitles: Color::Indexed(221),
+            kind_meta: Color::Indexed(39),
+            kind_attachment: Color::Indexed(114),
         }
     }
 
     pub fn light() -> Self {
         Self {
-            _sealed: (),
             mode: Mode::Light,
             text: Color::Reset,
             read_only: Color::Indexed(241),
             editable_ground: Color::Indexed(252),
             handover_ground: Color::Indexed(253),
             editable_text: Color::Indexed(232),
-            divider: Color::Indexed(231),
-            glyph_blue: Color::Indexed(19),
+            empty_editable_text: Color::Indexed(239),
+            empty_focused_text: Color::Indexed(252),
+            divider: Color::Indexed(236),
             border_idle: Color::Indexed(250),
             secondary: Color::Indexed(241),
             heading: Color::Indexed(241),
@@ -143,6 +167,53 @@ impl Theme {
             alert_text: Color::Indexed(88),
             alert_background: Color::Indexed(224),
             accent_text: Color::Indexed(231),
+            arrival_ramp: &[Color::Indexed(254), Color::Indexed(253)],
+            kind_video: Color::Indexed(90),
+            kind_audio: Color::Indexed(23),
+            kind_subtitles: Color::Indexed(94),
+            kind_meta: Color::Indexed(19),
+            kind_attachment: Color::Indexed(22),
+        }
+    }
+
+    /// No colour codes at all (`NO_COLOR`, `TERM=dumb`, `--theme plain`).
+    /// Focus, cursors, controls and alerts are told apart by modifiers alone.
+    pub fn plain() -> Self {
+        let reset = Color::Reset;
+
+        Self {
+            mode: Mode::Plain,
+            text: reset,
+            read_only: reset,
+            editable_ground: reset,
+            handover_ground: reset,
+            editable_text: reset,
+            empty_editable_text: reset,
+            empty_focused_text: reset,
+            divider: reset,
+            border_idle: reset,
+            secondary: reset,
+            heading: reset,
+            accent: reset,
+            destination: reset,
+            cursor_idle: reset,
+            held: reset,
+            cursor_idle_lane: reset,
+            cursor_focused: reset,
+            cursor_focused_lane: reset,
+            cursor_text: reset,
+            notice_text: reset,
+            notice_background: reset,
+            alert: reset,
+            alert_text: reset,
+            alert_background: reset,
+            accent_text: reset,
+            arrival_ramp: &[],
+            kind_video: reset,
+            kind_audio: reset,
+            kind_subtitles: reset,
+            kind_meta: reset,
+            kind_attachment: reset,
         }
     }
 
@@ -150,6 +221,19 @@ impl Theme {
         match mode {
             Mode::Dark => Self::dark(),
             Mode::Light => Self::light(),
+            Mode::Plain => Self::plain(),
+        }
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Adds `modifier` only on the colourless theme, where it is the sole carrier of meaning.
+    fn plain_only(&self, style: Style, modifier: Modifier) -> Style {
+        match self.mode {
+            Mode::Plain => style.add_modifier(modifier),
+            _ => style,
         }
     }
 
@@ -158,30 +242,142 @@ impl Theme {
     }
 
     pub fn dim(&self) -> Style {
-        Style::default().fg(self.secondary)
+        let style = Style::default().fg(self.secondary);
+        self.plain_only(style, Modifier::DIM)
+    }
+
+    /// Secondary text that keeps regular weight inside a bold (focused) title.
+    pub fn caveat(&self) -> Style {
+        self.dim().remove_modifier(Modifier::BOLD)
     }
 
     pub fn read_only(&self) -> Style {
-        Style::default().fg(self.read_only)
+        let style = Style::default().fg(self.read_only);
+        self.plain_only(style, Modifier::DIM)
+    }
+
+    /// Foreground for emphasis and the active accent (focused border, spinner, estimate).
+    pub fn accent(&self) -> Style {
+        let style = Style::default().fg(self.accent);
+        self.plain_only(style, Modifier::BOLD)
+    }
+
+    /// Destination paths and output progress.
+    pub fn destination(&self) -> Style {
+        let style = Style::default().fg(self.destination);
+        self.plain_only(style, Modifier::ITALIC)
+    }
+
+    /// Directory entries in a file browser (shares `kind_meta` with chapters and tags).
+    pub fn directory(&self) -> Style {
+        let style = Style::default().fg(self.kind_meta);
+        self.plain_only(style, Modifier::BOLD)
+    }
+
+    /// Pane border, bold and accented when the pane has focus.
+    pub fn border(&self, focused: bool) -> Style {
+        match focused {
+            true => self.accent().add_modifier(Modifier::BOLD),
+            false => self.plain_only(Style::default().fg(self.border_idle), Modifier::DIM),
+        }
+    }
+
+    /// Horizontal rule under a table header: accented with focus, but never bold.
+    pub fn rule(&self, focused: bool) -> Style {
+        match focused {
+            true => self.accent(),
+            false => self.border(false),
+        }
+    }
+
+    /// The filled part of a progress bar (draw it as spaces).
+    pub fn progress_fill(&self) -> Style {
+        let style = Style::default().bg(self.accent);
+        self.plain_only(style, Modifier::REVERSED)
+    }
+
+    pub fn scrollbar_thumb(&self) -> Style {
+        self.normal().add_modifier(Modifier::BOLD)
+    }
+
+    /// Mark and colour of a log line of the given severity.
+    pub fn severity(&self, severity: Severity) -> Style {
+        match severity {
+            Severity::Refused => self.normal(),
+            Severity::Warning => self.accent(),
+            Severity::Failed => self.alert_foreground(),
+        }
+    }
+
+    /// Glyph style for a track kind. On a cursor row it is the row's own style, because
+    /// a hue is only guaranteed to clear 4.5:1 against the theme's plain ground.
+    pub fn track_kind(&self, kind: &str, cursor: CursorState) -> Style {
+        if cursor != CursorState::None {
+            return self.row(cursor);
+        }
+
+        let colour = match kind {
+            "video" => self.kind_video,
+            "audio" => self.kind_audio,
+            "subtitles" => self.kind_subtitles,
+            "chapters" | "tags" | "global-tags" => self.kind_meta,
+            "attachment" => self.kind_attachment,
+            _ => self.text,
+        };
+
+        Style::default().fg(colour)
+    }
+
+    /// Markers that stand in for a cursor band when there is no colour to draw one with.
+    fn cursor_marker(&self, cursor: CursorState) -> Modifier {
+        match (self.mode, cursor) {
+            (Mode::Plain, CursorState::Idle) => Modifier::UNDERLINED,
+            (Mode::Plain, CursorState::Focused) => Modifier::REVERSED,
+            _ => Modifier::empty(),
+        }
     }
 
     /// Base style for a table row.
     pub fn row(&self, cursor: CursorState) -> Style {
-        match cursor {
-            CursorState::None => self.normal(),
-            CursorState::Idle => Style::default().fg(self.cursor_text).bg(self.cursor_idle),
-            CursorState::Focused => Style::default()
-                .fg(self.cursor_text)
-                .bg(self.cursor_focused),
-        }
+        let band = match cursor {
+            CursorState::None => return self.normal(),
+            CursorState::Idle => self.cursor_idle,
+            CursorState::Focused => self.cursor_focused,
+        };
+
+        Style::default()
+            .fg(self.cursor_text)
+            .bg(band)
+            .add_modifier(self.cursor_marker(cursor))
     }
 
     /// Style for a row currently being dragged by the pointer.
     pub fn held_row(&self) -> Style {
-        Style::default()
+        let style = Style::default()
             .fg(self.cursor_text)
             .bg(self.held)
-            .add_modifier(Modifier::BOLD)
+            .add_modifier(Modifier::BOLD);
+        self.plain_only(style, Modifier::REVERSED | Modifier::ITALIC)
+    }
+
+    /// A row whose track or file is left out of the output: `DIM` over ordinary text,
+    /// `ITALIC` on a cursor row (where `DIM` would break the band's contrast).
+    pub fn excluded_row(&self, cursor: CursorState) -> Style {
+        self.excluded_cell(self.row(cursor), cursor)
+    }
+
+    /// Marks one cell of an excluded row. `DIM` on a cell that is already muted grey
+    /// (or `DIM`) would fall below readable contrast, so those cells go italic instead.
+    pub fn excluded_cell(&self, style: Style, cursor: CursorState) -> Style {
+        let muted = style.add_modifier.contains(Modifier::DIM)
+            || style.fg.is_some_and(|fg| {
+                fg != Color::Reset && [self.read_only, self.secondary, self.heading].contains(&fg)
+            });
+
+        match (cursor, muted) {
+            (CursorState::None, false) => style.add_modifier(Modifier::DIM),
+            _ => style.add_modifier(Modifier::ITALIC),
+        }
     }
 
     /// Read-only cell style in or out of a cursor row.
@@ -195,28 +391,31 @@ impl Theme {
     /// Emphasises an overridden metadata value (accent + bold off-cursor, bold on-cursor, never dimmed).
     pub fn changed_value(&self, style: Style, cursor: CursorState) -> Style {
         let style = match cursor {
-            CursorState::None => style.fg(self.accent),
+            CursorState::None => style.patch(self.accent()),
             _ => style,
         };
 
-        style
+        self.plain_only(style, Modifier::ITALIC)
             .add_modifier(Modifier::BOLD)
             .remove_modifier(Modifier::DIM)
     }
 
     /// Editable cell style in or out of a cursor row.
     pub fn editable_cell(&self, cursor: CursorState) -> Style {
-        match cursor {
-            CursorState::None => Style::default()
-                .fg(self.editable_text)
-                .bg(self.editable_ground),
-            CursorState::Idle => Style::default()
-                .fg(self.cursor_text)
-                .bg(self.cursor_idle_lane),
-            CursorState::Focused => Style::default()
-                .fg(self.cursor_text)
-                .bg(self.cursor_focused_lane),
-        }
+        let lane = match cursor {
+            CursorState::None => {
+                return Style::default()
+                    .fg(self.editable_text)
+                    .bg(self.editable_ground);
+            }
+            CursorState::Idle => self.cursor_idle_lane,
+            CursorState::Focused => self.cursor_focused_lane,
+        };
+
+        Style::default()
+            .fg(self.cursor_text)
+            .bg(lane)
+            .add_modifier(self.cursor_marker(cursor))
     }
 
     /// Secondary label drawn on a table row.
@@ -230,31 +429,50 @@ impl Theme {
     /// Marks the active cursor cell (`text_entry` when taking text, `REVERSED` otherwise)
     /// and strips `DIM` so reversed cells on excluded rows remain readable.
     pub fn cursor_cell(&self, style: Style, takes_text: bool) -> Style {
-        let marked = match takes_text {
-            true => style.patch(self.text_entry()),
-            false => style.add_modifier(Modifier::REVERSED),
+        let marked = match (self.mode, takes_text) {
+            (Mode::Plain, takes_text) => {
+                // A plain focused row is already `REVERSED`, so the cell steps out of it.
+                let flipped = match style.add_modifier.contains(Modifier::REVERSED) {
+                    true => style.remove_modifier(Modifier::REVERSED),
+                    false => style.add_modifier(Modifier::REVERSED),
+                };
+
+                match takes_text {
+                    true => flipped.add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+                    false => flipped,
+                }
+            }
+            (_, true) => style.patch(self.text_entry()),
+            (_, false) => style.add_modifier(Modifier::REVERSED),
         };
 
         marked.remove_modifier(Modifier::DIM)
     }
 
-    /// Style for a cell actively accepting text input.
-    pub fn text_entry(&self) -> Style {
-        Style::default()
+    /// A control that is active but not taking text: a focused button, option or choice.
+    pub fn active_control(&self) -> Style {
+        let style = Style::default()
             .fg(self.accent_text)
             .bg(self.accent)
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            .add_modifier(Modifier::BOLD);
+        self.plain_only(style, Modifier::REVERSED)
+    }
+
+    /// Style for a cell actively accepting text input: an `active_control` that is underlined.
+    pub fn text_entry(&self) -> Style {
+        self.active_control().add_modifier(Modifier::UNDERLINED)
     }
 
     /// An empty value on an editable or focused control still needs readable contrast.
     pub fn empty_control_value(&self, focused: bool) -> Style {
-        let (style, gray) = match (self.mode, focused) {
-            (Mode::Dark, false) => (self.editable_cell(CursorState::None), 249),
-            (Mode::Light, false) => (self.editable_cell(CursorState::None), 239),
-            (Mode::Dark, true) => (self.text_entry(), 236),
-            (Mode::Light, true) => (self.text_entry(), 252),
+        let (style, colour) = match focused {
+            false => (
+                self.plain_only(self.editable_cell(CursorState::None), Modifier::DIM),
+                self.empty_editable_text,
+            ),
+            true => (self.active_control(), self.empty_focused_text),
         };
-        style.fg(Color::Indexed(gray)).add_modifier(Modifier::ITALIC)
+        style.fg(colour).add_modifier(Modifier::ITALIC)
     }
 
     /// Background for the unfilled portion of a progress bar.
@@ -264,35 +482,27 @@ impl Theme {
 
     /// Status-bar hint style for actions that open a modal surface.
     pub fn handover(&self) -> Style {
-        Style::default()
+        let style = Style::default()
             .fg(self.editable_text)
-            .bg(self.handover_ground)
-    }
-
-    /// Greyscale ramp stops for easing in a newly available `handover` hint band.
-    fn arrival(&self) -> &'static [Color] {
-        match self.mode {
-            Mode::Dark => &[
-                Color::Indexed(235),
-                Color::Indexed(237),
-                Color::Indexed(239),
-                Color::Indexed(241),
-            ],
-            Mode::Light => &[Color::Indexed(254), Color::Indexed(253)],
-        }
+            .bg(self.handover_ground);
+        self.plain_only(style, Modifier::REVERSED)
     }
 
     /// Style for a `handover` hint band `age_ms` after becoming available.
     pub fn handover_arriving(&self, age_ms: u128) -> Style {
         let text = Style::default().fg(self.editable_text);
-        let ramp = self.arrival();
+        let ramp = self.arrival_ramp;
+
+        let Some(last) = ramp.len().checked_sub(1) else {
+            return self.handover();
+        };
 
         let slices = ramp.len() as u128 + 1;
         let at = (age_ms.min(Self::ARRIVAL_MS) * slices / Self::ARRIVAL_MS) as usize;
 
         match at.checked_sub(1) {
             None => text,
-            Some(stop) => text.bg(ramp[stop.min(ramp.len() - 1)]),
+            Some(stop) => text.bg(ramp[stop.min(last)]),
         }
     }
 
@@ -313,24 +523,35 @@ impl Theme {
     }
 
     pub fn notice(&self) -> Style {
-        Style::default()
+        let style = Style::default()
             .fg(self.notice_text)
-            .bg(self.notice_background)
+            .bg(self.notice_background);
+        self.plain_only(style, Modifier::REVERSED)
     }
 
     pub fn alert_notice(&self) -> Style {
-        Style::default()
+        let style = Style::default()
             .fg(self.alert_text)
-            .bg(self.alert_background)
+            .bg(self.alert_background);
+        self.plain_only(
+            style,
+            Modifier::REVERSED | Modifier::BOLD | Modifier::UNDERLINED,
+        )
     }
 
     pub fn footer(&self) -> Style {
-        Style::default().fg(self.secondary)
+        self.dim()
+    }
+
+    /// Persistent data alert, off a cursor row.
+    fn alert_foreground(&self) -> Style {
+        let style = Style::default().fg(self.alert);
+        self.plain_only(style, Modifier::BOLD | Modifier::UNDERLINED)
     }
 
     pub fn alert_mark(&self, cursor: CursorState) -> Style {
         match cursor {
-            CursorState::None => Style::default().fg(self.alert),
+            CursorState::None => self.alert_foreground(),
             _ => self.alert_notice(),
         }
     }
@@ -338,7 +559,7 @@ impl Theme {
     /// Highlight mark on the source file of the currently selected track.
     pub fn source_mark(&self, cursor: CursorState) -> Style {
         match cursor {
-            CursorState::None => Style::default().fg(self.accent),
+            CursorState::None => self.accent(),
             _ => self.row(cursor),
         }
     }
@@ -346,9 +567,7 @@ impl Theme {
     /// Spinner style on a file row currently being measured.
     pub fn working_mark(&self, cursor: CursorState) -> Style {
         match cursor {
-            CursorState::None => Style::default()
-                .fg(self.accent)
-                .add_modifier(Modifier::BOLD),
+            CursorState::None => self.accent().add_modifier(Modifier::BOLD),
             _ => self.row(cursor).add_modifier(Modifier::BOLD),
         }
     }
@@ -438,8 +657,8 @@ pub fn parse_background(reply: &str) -> Option<Mode> {
     Some(mode_for_rgb(red, green, blue))
 }
 
-/// Chooses `Mode::Light` when relative sRGB luminance exceeds the 0.179 WCAG midpoint.
-fn mode_for_rgb(red: f64, green: f64, blue: f64) -> Mode {
+/// WCAG 2.1 relative luminance of sRGB channels in `0.0..=1.0`.
+fn relative_luminance(red: f64, green: f64, blue: f64) -> f64 {
     let linear = |channel: f64| {
         if channel <= 0.04045 {
             channel / 12.92
@@ -447,51 +666,97 @@ fn mode_for_rgb(red: f64, green: f64, blue: f64) -> Mode {
             ((channel + 0.055) / 1.055).powf(2.4)
         }
     };
-    let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
 
-    if luminance > 0.179 {
+    0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+}
+
+/// Chooses `Mode::Light` when relative sRGB luminance exceeds the 0.179 WCAG midpoint.
+fn mode_for_rgb(red: f64, green: f64, blue: f64) -> Mode {
+    if relative_luminance(red, green, blue) > 0.179 {
         Mode::Light
     } else {
         Mode::Dark
     }
 }
 
-/// Detects the theme mode from `MTXTUI_THEME`, OSC 11 background query, or `COLORFGBG` (defaulting to `Mode::Dark`).
+/// Detects the theme mode; see [`detected`] for the order of precedence.
 pub fn detect() -> Mode {
     detected().1
 }
 
+/// The environment variables that choose a theme, as read (`None` when unset).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Environment<'a> {
+    pub mtxtui_theme: Option<&'a str>,
+    pub no_color: Option<&'a str>,
+    pub term: Option<&'a str>,
+    pub colorfgbg: Option<&'a str>,
+}
+
 /// Same as [`detect`], returning the detection source description for `--theme-probe`.
+///
+/// Precedence: `MTXTUI_THEME`, then `NO_COLOR` (set and non-empty, per no-color.org),
+/// `TERM=dumb`, the terminal's own background (OSC 11), `COLORFGBG`, and finally dark.
 pub fn detected() -> (&'static str, Mode) {
-    if let Ok(chosen) = std::env::var("MTXTUI_THEME")
-        && let Some(mode) = Mode::parse(&chosen)
-    {
+    let read = |name: &str| std::env::var(name).ok();
+    let (theme, no_color, term, colorfgbg) = (
+        read("MTXTUI_THEME"),
+        read("NO_COLOR"),
+        read("TERM"),
+        read("COLORFGBG"),
+    );
+
+    choose(
+        Environment {
+            mtxtui_theme: theme.as_deref(),
+            no_color: no_color.as_deref(),
+            term: term.as_deref(),
+            colorfgbg: colorfgbg.as_deref(),
+        },
+        query_background,
+    )
+}
+
+/// [`detected`] with the environment and the (slow, terminal-touching) OSC 11 query passed in.
+/// A colourless choice never runs `query`.
+pub fn choose(env: Environment, query: impl FnOnce() -> Option<Mode>) -> (&'static str, Mode) {
+    if let Some(mode) = env.mtxtui_theme.and_then(Mode::parse) {
         return ("MTXTUI_THEME", mode);
     }
 
-    if let Some(mode) = query_background() {
+    if env.no_color.is_some_and(|value| !value.is_empty()) {
+        return ("NO_COLOR", Mode::Plain);
+    }
+
+    if env.term == Some("dumb") {
+        return ("TERM=dumb", Mode::Plain);
+    }
+
+    if let Some(mode) = query() {
         return ("the terminal's own background (OSC 11)", mode);
     }
 
-    let Ok(value) = std::env::var("COLORFGBG") else {
+    let Some(value) = env.colorfgbg else {
         return (
             "nothing -- neither the terminal nor the environment said",
             Mode::Dark,
         );
     };
 
-    let Some(background) = value.rsplit(';').next().and_then(|n| n.parse::<u8>().ok()) else {
-        return ("COLORFGBG, which did not parse", Mode::Dark);
-    };
+    match colorfgbg_mode(value) {
+        Some(mode) => ("COLORFGBG", mode),
+        None => ("COLORFGBG, which did not parse", Mode::Dark),
+    }
+}
 
-    (
-        "COLORFGBG",
-        if is_light(background) {
-            Mode::Light
-        } else {
-            Mode::Dark
-        },
-    )
+/// Reads the background slot (the last `;` field) of a `COLORFGBG` value.
+fn colorfgbg_mode(value: &str) -> Option<Mode> {
+    let background = value.rsplit(';').next()?.parse::<u8>().ok()?;
+
+    Some(match is_light(background) {
+        true => Mode::Light,
+        false => Mode::Dark,
+    })
 }
 
 impl Mode {
@@ -499,6 +764,7 @@ impl Mode {
         match name.trim().to_ascii_lowercase().as_str() {
             "light" => Some(Mode::Light),
             "dark" => Some(Mode::Dark),
+            "plain" => Some(Mode::Plain),
             _ => None,
         }
     }
@@ -562,27 +828,13 @@ fn indexed_rgb(index: u8) -> (f64, f64, f64) {
 mod contrast {
     use super::*;
 
-    fn rgb(colour: Color) -> Option<(f64, f64, f64)> {
-        let index = match colour {
-            Color::Indexed(index) => index,
-            _ => return None,
-        };
-
-        Some(indexed_rgb(index))
-    }
-
     fn luminance(colour: Color) -> Option<f64> {
-        let channel = |v: f64| {
-            let v = v / 255.0;
-            if v <= 0.03928 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
+        let Color::Indexed(index) = colour else {
+            return None;
         };
-        let (r, g, b) = rgb(colour)?;
+        let (red, green, blue) = indexed_rgb(index);
 
-        Some(0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b))
+        Some(relative_luminance(red / 255.0, green / 255.0, blue / 255.0))
     }
 
     fn ratio(a: Color, b: Color) -> Option<f64> {
@@ -612,21 +864,43 @@ mod contrast {
         assert_contrast(which, name, foreground, background, 4.5);
     }
 
-    #[test]
-    fn themes_meet_their_contrast_targets() {
-        for (theme, ground, which) in [
+    const KINDS: [&str; 6] = [
+        "video",
+        "audio",
+        "subtitles",
+        "chapters",
+        "attachment",
+        "tags",
+    ];
+
+    fn themes() -> [(Theme, Color, &'static str); 2] {
+        [
             (Theme::dark(), DARK_GROUND, "dark"),
             (Theme::light(), LIGHT_GROUND, "light"),
-        ] {
-            for (name, colour, floor) in [
-                ("secondary", theme.secondary, 4.5),
-                ("read_only", theme.read_only, 4.5),
-                ("heading", theme.heading, 4.5),
-                ("accent", theme.accent, 4.5),
-                ("destination", theme.destination, 4.5),
-                ("alert", theme.alert, 4.5),
+        ]
+    }
+
+    #[test]
+    fn themes_meet_their_contrast_targets() {
+        for (theme, ground, which) in themes() {
+            for (name, colour) in [
+                ("secondary", theme.secondary),
+                ("read_only", theme.read_only),
+                ("heading", theme.heading),
+                ("accent", theme.accent),
+                ("destination", theme.destination),
+                ("alert", theme.alert),
+                ("video kind", theme.kind_video),
+                ("audio kind", theme.kind_audio),
+                ("subtitles kind", theme.kind_subtitles),
+                ("meta kind", theme.kind_meta),
+                ("attachment kind", theme.kind_attachment),
+                (
+                    "handover arriving, at once",
+                    fg_of(theme.handover_arriving(0)),
+                ),
             ] {
-                assert_contrast(which, name, colour, ground, floor);
+                assert_contrast(which, name, colour, ground, 4.5);
             }
 
             for (name, style) in [
@@ -644,6 +918,8 @@ mod contrast {
                     "focused cursor lane",
                     theme.editable_cell(CursorState::Focused),
                 ),
+                ("held row", theme.held_row()),
+                ("active control", theme.active_control()),
                 ("text entry", theme.text_entry()),
                 ("handover band", theme.handover()),
                 (
@@ -656,8 +932,31 @@ mod contrast {
                 ),
                 ("notice", theme.notice()),
                 ("alert notice", theme.alert_notice()),
+                ("idle excluded row", theme.excluded_row(CursorState::Idle)),
+                (
+                    "focused excluded row",
+                    theme.excluded_row(CursorState::Focused),
+                ),
             ] {
                 assert_style_contrast(which, name, style);
+            }
+
+            for kind in KINDS {
+                for cursor in [CursorState::Idle, CursorState::Focused] {
+                    let name = format!("{kind} glyph on a {cursor:?} cursor row");
+                    assert_style_contrast(which, &name, theme.track_kind(kind, cursor));
+                }
+            }
+
+            for (name, background) in [
+                ("ground", ground),
+                ("editable ground", theme.editable_ground),
+                ("idle cursor lane", theme.cursor_idle_lane),
+                ("focused cursor lane", theme.cursor_focused_lane),
+                ("held row", theme.held),
+            ] {
+                let name = format!("divider on {name}");
+                assert_contrast(which, &name, theme.divider, background, 3.0);
             }
 
             for (name, cursor) in [
@@ -680,6 +979,77 @@ mod contrast {
                 );
             }
         }
+    }
+
+    fn fg_of(style: Style) -> Color {
+        style.fg.expect("a foreground")
+    }
+
+    #[test]
+    fn an_excluded_row_is_faded_off_the_cursor_and_italic_on_it() {
+        for (theme, _, which) in themes() {
+            let off = theme.excluded_row(CursorState::None);
+            assert_eq!(off.fg, Some(Color::Reset), "{which}: ordinary text");
+            assert!(off.add_modifier.contains(Modifier::DIM), "{which}");
+
+            for cursor in [CursorState::Idle, CursorState::Focused] {
+                let on = theme.excluded_row(cursor);
+                assert!(on.add_modifier.contains(Modifier::ITALIC), "{which}");
+                assert!(
+                    !on.add_modifier.contains(Modifier::DIM),
+                    "{which}: DIM would break the cursor band's contrast"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_muted_cell_is_not_faded_a_second_time() {
+        for (theme, _, which) in themes() {
+            let muted =
+                theme.excluded_cell(theme.read_only_cell(CursorState::None), CursorState::None);
+            assert_eq!(muted.fg, Some(theme.read_only), "{which}: keeps its grey");
+            assert!(!muted.add_modifier.contains(Modifier::DIM), "{which}");
+            assert!(muted.add_modifier.contains(Modifier::ITALIC), "{which}");
+
+            let editable =
+                theme.excluded_cell(theme.editable_cell(CursorState::None), CursorState::None);
+            assert!(editable.add_modifier.contains(Modifier::DIM), "{which}");
+        }
+    }
+
+    #[test]
+    fn the_five_kinds_are_told_apart_by_colour() {
+        for (theme, _, which) in themes() {
+            let mut seen = Vec::new();
+            for kind in ["video", "audio", "subtitles", "chapters", "attachment"] {
+                let colour = theme.track_kind(kind, CursorState::None).fg;
+                assert!(!seen.contains(&colour), "{which}: {kind} repeats a hue");
+                seen.push(colour);
+            }
+
+            assert_eq!(
+                theme.track_kind("tags", CursorState::None),
+                theme.track_kind("chapters", CursorState::None),
+                "{which}: chapters and tags share a hue"
+            );
+            assert_eq!(
+                theme.track_kind("something else", CursorState::None).fg,
+                Some(Color::Reset),
+                "{which}: an unknown kind is ordinary text"
+            );
+        }
+    }
+
+    #[test]
+    fn the_divider_is_visible_on_the_light_theme() {
+        let light = Theme::light();
+
+        assert_ne!(light.divider, Color::Indexed(231), "white on a pale lane");
+        assert!(
+            ratio(light.divider, light.editable_ground).expect("fixed colours") >= 3.0,
+            "a bar between editable cells"
+        );
     }
 }
 
@@ -787,6 +1157,8 @@ mod tests {
         assert_eq!(Mode::parse("light"), Some(Mode::Light));
         assert_eq!(Mode::parse("Dark"), Some(Mode::Dark));
         assert_eq!(Mode::parse("  LIGHT "), Some(Mode::Light));
+        assert_eq!(Mode::parse("plain"), Some(Mode::Plain));
+        assert_eq!(Mode::parse(" PLAIN "), Some(Mode::Plain));
 
         assert_eq!(Mode::parse("lite"), None);
         assert_eq!(Mode::parse(""), None);
@@ -794,8 +1166,8 @@ mod tests {
 
     #[test]
     fn ordinary_text_is_the_terminals_own_foreground() {
-        for theme in [Theme::dark(), Theme::light()] {
-            assert_eq!(theme.text, Color::Reset, "in {:?} mode", theme.mode);
+        for theme in [Theme::dark(), Theme::light(), Theme::plain()] {
+            assert_eq!(theme.text, Color::Reset, "in {:?} mode", theme.mode());
         }
     }
 
@@ -814,7 +1186,7 @@ mod tests {
             assert!(
                 heading.fg != text.fg || heading.add_modifier.contains(Modifier::BOLD),
                 "a caption is indistinguishable from a value in {:?} mode",
-                theme.mode
+                theme.mode()
             );
             assert_ne!(heading.fg, text.fg, "a caption should recede, not match");
         }
@@ -823,36 +1195,340 @@ mod tests {
     #[test]
     fn read_only_is_always_a_different_colour_from_ordinary_text() {
         for theme in [Theme::dark(), Theme::light()] {
-            assert_ne!(theme.read_only, theme.text, "in {:?} mode", theme.mode);
+            assert_ne!(theme.read_only, theme.text, "in {:?} mode", theme.mode());
         }
     }
 
     #[test]
     fn colorfgbg_is_read_when_it_is_there_and_guessed_at_when_not() {
-        fn mode_for(value: &str) -> Mode {
-            match value.rsplit(';').next().and_then(|n| n.parse::<u8>().ok()) {
-                Some(background) if is_light(background) => Mode::Light,
-                _ => Mode::Dark,
-            }
-        }
-
-        assert_eq!(mode_for("15;0"), Mode::Dark, "white on black");
-        assert_eq!(mode_for("0;15"), Mode::Light, "black on white");
-        assert_eq!(mode_for("0;7"), Mode::Light, "black on light grey");
+        assert_eq!(colorfgbg_mode("15;0"), Some(Mode::Dark), "white on black");
+        assert_eq!(colorfgbg_mode("0;15"), Some(Mode::Light), "black on white");
         assert_eq!(
-            mode_for("15;234"),
-            Mode::Dark,
+            colorfgbg_mode("0;7"),
+            Some(Mode::Light),
+            "black on light grey"
+        );
+        assert_eq!(
+            colorfgbg_mode("15;234"),
+            Some(Mode::Dark),
             "a dark 256-colour background"
         );
         assert_eq!(
-            mode_for("0;255"),
-            Mode::Light,
+            colorfgbg_mode("0;255"),
+            Some(Mode::Light),
             "a light 256-colour background"
         );
+        assert_eq!(colorfgbg_mode("nonsense"), None, "an unparseable value");
+    }
+
+    fn no_terminal() -> Option<Mode> {
+        panic!("a colourless or explicit choice must not query the terminal");
+    }
+
+    #[test]
+    fn no_color_asks_for_the_plain_theme_without_touching_the_terminal() {
+        let env = Environment {
+            no_color: Some("1"),
+            colorfgbg: Some("0;15"),
+            ..Environment::default()
+        };
+
+        assert_eq!(choose(env, no_terminal), ("NO_COLOR", Mode::Plain));
+    }
+
+    #[test]
+    fn an_empty_no_color_is_the_same_as_none() {
+        let env = Environment {
+            no_color: Some(""),
+            ..Environment::default()
+        };
+
         assert_eq!(
-            mode_for("nonsense"),
-            Mode::Dark,
-            "an unparseable value guesses dark"
+            choose(env, || Some(Mode::Light)),
+            ("the terminal's own background (OSC 11)", Mode::Light)
         );
+    }
+
+    #[test]
+    fn a_dumb_terminal_gets_the_plain_theme_without_touching_the_terminal() {
+        let env = Environment {
+            term: Some("dumb"),
+            ..Environment::default()
+        };
+        assert_eq!(choose(env, no_terminal), ("TERM=dumb", Mode::Plain));
+
+        let env = Environment {
+            term: Some("xterm-256color"),
+            ..Environment::default()
+        };
+        assert_eq!(choose(env, || Some(Mode::Dark)).1, Mode::Dark);
+    }
+
+    #[test]
+    fn detection_follows_its_documented_precedence() {
+        let everything = Environment {
+            mtxtui_theme: Some("light"),
+            no_color: Some("1"),
+            term: Some("dumb"),
+            colorfgbg: Some("15;0"),
+        };
+        assert_eq!(
+            choose(everything, no_terminal),
+            ("MTXTUI_THEME", Mode::Light)
+        );
+
+        let plain_by_choice = Environment {
+            mtxtui_theme: Some("plain"),
+            ..Environment::default()
+        };
+        assert_eq!(
+            choose(plain_by_choice, no_terminal),
+            ("MTXTUI_THEME", Mode::Plain)
+        );
+
+        let unusable_choice = Environment {
+            mtxtui_theme: Some("sepia"),
+            no_color: Some("1"),
+            ..Environment::default()
+        };
+        assert_eq!(choose(unusable_choice, no_terminal).1, Mode::Plain);
+
+        let asked = Environment {
+            colorfgbg: Some("15;0"),
+            ..Environment::default()
+        };
+        assert_eq!(
+            choose(asked, || Some(Mode::Light)).1,
+            Mode::Light,
+            "the terminal's own answer beats COLORFGBG"
+        );
+        assert_eq!(
+            choose(asked, || None),
+            ("COLORFGBG", Mode::Dark),
+            "COLORFGBG answers when the terminal does not"
+        );
+
+        let garbled = Environment {
+            colorfgbg: Some("nonsense"),
+            ..Environment::default()
+        };
+        assert_eq!(
+            choose(garbled, || None),
+            ("COLORFGBG, which did not parse", Mode::Dark)
+        );
+        assert_eq!(choose(Environment::default(), || None).1, Mode::Dark);
+    }
+
+    /// Every style `Theme` hands out, for a sweep over all of them.
+    fn every_style(theme: &Theme) -> Vec<(String, Style)> {
+        let mut styles: Vec<(String, Style)> = vec![
+            ("normal".into(), theme.normal()),
+            ("dim".into(), theme.dim()),
+            ("caveat".into(), theme.caveat()),
+            ("read_only".into(), theme.read_only()),
+            ("accent".into(), theme.accent()),
+            ("destination".into(), theme.destination()),
+            ("directory".into(), theme.directory()),
+            ("border(true)".into(), theme.border(true)),
+            ("border(false)".into(), theme.border(false)),
+            ("progress_fill".into(), theme.progress_fill()),
+            ("scrollbar_thumb".into(), theme.scrollbar_thumb()),
+            ("held_row".into(), theme.held_row()),
+            ("active_control".into(), theme.active_control()),
+            ("text_entry".into(), theme.text_entry()),
+            (
+                "empty_control_value(false)".into(),
+                theme.empty_control_value(false),
+            ),
+            (
+                "empty_control_value(true)".into(),
+                theme.empty_control_value(true),
+            ),
+            ("editable_background".into(), theme.editable_background()),
+            ("handover".into(), theme.handover()),
+            ("divider".into(), theme.divider()),
+            ("heading".into(), theme.heading()),
+            ("notice".into(), theme.notice()),
+            ("alert_notice".into(), theme.alert_notice()),
+            ("footer".into(), theme.footer()),
+            (
+                "cursor_cell(text)".into(),
+                theme.cursor_cell(theme.normal(), true),
+            ),
+            (
+                "cursor_cell(reversed)".into(),
+                theme.cursor_cell(theme.normal(), false),
+            ),
+        ];
+
+        for age in [0, Theme::ARRIVAL_MS / 3, Theme::ARRIVAL_MS, u128::MAX] {
+            styles.push((
+                format!("handover_arriving({age})"),
+                theme.handover_arriving(age),
+            ));
+        }
+
+        for severity in [Severity::Refused, Severity::Warning, Severity::Failed] {
+            styles.push((format!("severity({severity:?})"), theme.severity(severity)));
+        }
+
+        for cursor in [CursorState::None, CursorState::Idle, CursorState::Focused] {
+            for (name, style) in [
+                ("row", theme.row(cursor)),
+                ("excluded_row", theme.excluded_row(cursor)),
+                (
+                    "excluded_cell",
+                    theme.excluded_cell(theme.editable_cell(cursor), cursor),
+                ),
+                ("read_only_cell", theme.read_only_cell(cursor)),
+                ("editable_cell", theme.editable_cell(cursor)),
+                ("secondary_cell", theme.secondary_cell(cursor)),
+                (
+                    "changed_value",
+                    theme.changed_value(theme.row(cursor), cursor),
+                ),
+                ("alert_mark", theme.alert_mark(cursor)),
+                ("source_mark", theme.source_mark(cursor)),
+                ("working_mark", theme.working_mark(cursor)),
+            ] {
+                styles.push((format!("{name}({cursor:?})"), style));
+            }
+
+            for kind in [
+                "video",
+                "audio",
+                "subtitles",
+                "chapters",
+                "tags",
+                "attachment",
+                "?",
+            ] {
+                styles.push((
+                    format!("track_kind({kind}, {cursor:?})"),
+                    theme.track_kind(kind, cursor),
+                ));
+            }
+        }
+
+        styles
+    }
+
+    #[test]
+    fn the_plain_theme_emits_no_colour_at_all() {
+        let theme = Theme::plain();
+        let colourless = |colour: Option<Color>| matches!(colour, None | Some(Color::Reset));
+
+        let debug = format!("{theme:?}");
+        assert!(
+            !debug.contains("Indexed") && !debug.contains("Rgb"),
+            "a palette entry is not Color::Reset: {debug}"
+        );
+
+        for (name, style) in every_style(&theme) {
+            assert!(colourless(style.fg), "plain {name} has fg {:?}", style.fg);
+            assert!(colourless(style.bg), "plain {name} has bg {:?}", style.bg);
+            assert!(
+                colourless(style.underline_color),
+                "plain {name} has underline colour {:?}",
+                style.underline_color
+            );
+        }
+    }
+
+    #[test]
+    fn the_colour_themes_still_use_colour() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let coloured = every_style(&theme)
+                .into_iter()
+                .filter(|(_, style)| matches!(style.fg, Some(Color::Indexed(_))))
+                .count();
+
+            assert!(coloured > 20, "{:?} has gone grey", theme.mode());
+        }
+    }
+
+    #[test]
+    fn plain_tells_states_apart_by_modifier_alone() {
+        let theme = Theme::plain();
+        let modifiers = |style: Style| style.add_modifier;
+
+        let (none, idle, focused) = (
+            modifiers(theme.row(CursorState::None)),
+            modifiers(theme.row(CursorState::Idle)),
+            modifiers(theme.row(CursorState::Focused)),
+        );
+        assert_ne!(none, idle, "an idle cursor row looks like no cursor");
+        assert_ne!(idle, focused, "focus is not visible on the cursor row");
+        assert!(focused.contains(Modifier::REVERSED));
+        assert_eq!(
+            modifiers(theme.editable_cell(CursorState::Focused)),
+            focused,
+            "the lane follows its row"
+        );
+
+        assert!(
+            theme
+                .active_control()
+                .add_modifier
+                .contains(Modifier::REVERSED)
+        );
+        assert!(
+            theme
+                .text_entry()
+                .add_modifier
+                .contains(Modifier::UNDERLINED)
+        );
+        assert_ne!(
+            modifiers(theme.active_control()),
+            modifiers(theme.text_entry()),
+            "taking text looks like merely being active"
+        );
+
+        assert!(theme.handover().add_modifier.contains(Modifier::REVERSED));
+        assert_eq!(
+            theme.handover_arriving(0),
+            theme.handover(),
+            "there is no fade without colour"
+        );
+        assert_ne!(
+            modifiers(theme.notice()),
+            modifiers(theme.alert_notice()),
+            "an alert is only a notice"
+        );
+        assert_ne!(
+            modifiers(theme.alert_mark(CursorState::None)),
+            modifiers(theme.normal()),
+            "an alert mark is plain text"
+        );
+        assert_ne!(
+            modifiers(theme.border(true)),
+            modifiers(theme.border(false)),
+            "the focused pane is not marked"
+        );
+        assert!(theme.read_only().add_modifier.contains(Modifier::DIM));
+        assert_ne!(
+            modifiers(theme.changed_value(theme.normal(), CursorState::None)),
+            modifiers(theme.normal())
+        );
+
+        let excluded = theme.excluded_row(CursorState::None);
+        assert!(excluded.add_modifier.contains(Modifier::DIM));
+    }
+
+    #[test]
+    fn a_plain_cursor_cell_stands_out_of_a_reversed_row() {
+        let theme = Theme::plain();
+        let row = theme.row(CursorState::Focused);
+
+        let cell = theme.cursor_cell(row, false);
+        assert!(
+            !cell.add_modifier.contains(Modifier::REVERSED)
+                && cell.sub_modifier.contains(Modifier::REVERSED),
+            "reversing a reversed row would hide the cursor"
+        );
+
+        let typing = theme.cursor_cell(row, true);
+        assert!(typing.add_modifier.contains(Modifier::UNDERLINED));
+        assert_ne!(typing, cell, "taking text looks like merely being there");
     }
 }

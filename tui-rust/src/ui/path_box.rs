@@ -1,10 +1,10 @@
 //! Shared layout, rendering, and hit-testing for path modal dialogs (Open and Save).
 
+use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use ratatui::Frame;
 
 use crate::layout::Layout;
 use crate::theme::Theme;
@@ -186,7 +186,7 @@ fn body(surface: &Surface, theme: &Theme, placement: &Placement) -> Vec<Line<'st
         return Vec::new();
     }
     let width = placement.inner.width;
-    let path = Style::default().fg(theme.destination);
+    let path = theme.destination();
 
     // Align all field values to the widest visible label.
     let fields = &surface.fields_before[surface.fields_before.len() - placement.fields..];
@@ -225,7 +225,7 @@ fn body(surface: &Surface, theme: &Theme, placement: &Placement) -> Vec<Line<'st
             } else if row.dim {
                 theme.dim()
             } else if row.apart {
-                Style::default().fg(theme.glyph_blue)
+                theme.directory()
             } else {
                 theme.normal()
             };
@@ -326,7 +326,13 @@ pub(super) fn button(shown: &str, width: usize) -> String {
     }
 }
 
-fn field_line(field: &Field, theme: &Theme, width: u16, path: Style, labels: usize) -> Line<'static> {
+fn field_line(
+    field: &Field,
+    theme: &Theme,
+    width: u16,
+    path: Style,
+    labels: usize,
+) -> Line<'static> {
     let room = (width as usize).saturating_sub(2 + labels);
     let value = if field.dim { theme.dim() } else { path };
     let mut spans = vec![Span::raw(" ")];

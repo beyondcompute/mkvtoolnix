@@ -284,7 +284,7 @@ impl Preview {
             Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
         let block = Block::bordered()
             .title(" Attachments · cover art preview ")
-            .border_style(ui::border_style(theme, self.editing.is_none()));
+            .border_style(theme.border(self.editing.is_none()));
         let viewport = block.inner(main);
         let cursor_row = CursorState::for_row(true, self.editing.is_none());
         let start = self

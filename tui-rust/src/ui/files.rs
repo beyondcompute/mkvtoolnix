@@ -1,14 +1,14 @@
 //! Source files pane.
 
+use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use ratatui::Frame;
 
 use crate::theme::CursorState;
 
-use super::{display_width, elide_middle, fit, inner, titled_block, Focus, View};
+use super::{Focus, View, display_width, elide_middle, fit, inner, titled_block};
 
 /// Mark for a short or sparse file.
 const MARK: &str = "▲";
@@ -94,7 +94,7 @@ pub fn render(
             false => view.theme.row(cursor_state),
         };
         if file.appended && held.is_none() {
-            row = row.add_modifier(Modifier::DIM);
+            row = view.theme.excluded_cell(row, cursor_state);
         }
 
         let from_here = source == Some(file.id.as_str());

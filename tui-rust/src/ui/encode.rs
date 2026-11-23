@@ -1,14 +1,13 @@
 //! Re-encode settings modal dialog surface.
 
+use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use ratatui::Frame;
 
 use crate::app::Encode;
 
-use super::{display_width, elide_end, fit, View};
+use super::{View, display_width, elide_end, fit};
 
 const MOST: usize = 14;
 
@@ -129,10 +128,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             view.theme,
             Line::from(vec![
                 Span::styled(" re-encode ", view.theme.heading()),
-                Span::styled(
-                    setup.subject().to_owned(),
-                    Style::default().fg(view.theme.text),
-                ),
+                Span::styled(setup.subject().to_owned(), view.theme.normal()),
                 Span::raw(" "),
             ]),
             true,
@@ -170,10 +166,7 @@ fn body(setup: &Encode, view: &View, width: u16, most: usize, air: bool) -> Vec<
         let chosen = offset == setup.at();
 
         let style = match chosen {
-            true => view
-                .theme
-                .text_entry()
-                .remove_modifier(Modifier::UNDERLINED),
+            true => view.theme.active_control(),
             false => view.theme.dim(),
         };
 

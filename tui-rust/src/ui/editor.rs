@@ -1,17 +1,17 @@
 //! Track properties pane.
 
+use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use ratatui::Frame;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::layout::Layout;
 use crate::model::State;
-use crate::theme::Theme;
+use crate::theme::{CursorState, Theme};
 
-use super::{display_width, fit, inner, prefix_within, titled_block, Focus, View};
+use super::{Focus, View, display_width, fit, inner, prefix_within, titled_block};
 
 /// Separators after which a long token (e.g. `V_MPEG4/ISO/AVC`) may wrap.
 const BREAK_AFTER: [char; 3] = ['/', '-', '_'];
@@ -183,13 +183,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
 }
 
 /// Stamps `├` into the left border beside visible section headings.
-fn tee_headings(
-    frame: &mut Frame,
-    area: Rect,
-    headings: &[usize],
-    offset: usize,
-    rows: usize,
-) {
+fn tee_headings(frame: &mut Frame, area: Rect, headings: &[usize], offset: usize, rows: usize) {
     for line in headings
         .iter()
         .filter(|&&line| line >= offset && line < offset + rows)
@@ -265,20 +259,14 @@ pub fn lines_for(
             if selected > 1 {
                 lines.push(Line::from(Span::styled(
                     format!("editing {selected} tracks"),
-                    Style::default()
-                        .fg(theme.accent)
-                        .add_modifier(Modifier::BOLD),
+                    theme.accent().add_modifier(Modifier::BOLD),
                 )));
                 lines.push(Line::from(""));
             }
 
             let section = |lines: &mut Vec<Line>, headings: &mut Vec<usize>, title: &str| {
                 headings.push(lines.len());
-                let style = if focused {
-                    Style::default().fg(theme.accent)
-                } else {
-                    theme.dim()
-                };
+                let style = if focused { theme.accent() } else { theme.dim() };
 
                 lines.push(Line::from(vec![
                     Span::raw(" "),
@@ -312,7 +300,7 @@ pub fn lines_for(
                     Span::styled(fit("Type", label_width.saturating_sub(2)), theme.dim()),
                     Span::styled(
                         track.glyph(),
-                        Style::default().fg(super::colour_for_kind(theme, &track.kind)),
+                        theme.track_kind(&track.kind, CursorState::None),
                     ),
                     Span::raw(" "),
                     Span::styled(fit(&track.kind, value_width), theme.normal()),

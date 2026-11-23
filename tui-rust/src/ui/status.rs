@@ -1,12 +1,12 @@
 //! Status and key-hint bar.
 
+use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use ratatui::Frame;
 
-use super::{display_width, elide_middle, View};
+use super::{View, display_width, elide_middle};
 
 /// Display-cell width of a hint entry (key + space + label + 2-cell trailing gap).
 pub(crate) fn cost_of(hint: &crate::ui::Hint) -> usize {
@@ -240,12 +240,12 @@ fn progress_row(view: &View, width: u16, single_row: bool) -> Line<'static> {
 
     Line::from(vec![
         Span::styled(label, view.theme.heading()),
-        Span::styled(" ".repeat(filled), Style::default().bg(view.theme.accent)),
+        Span::styled(" ".repeat(filled), view.theme.progress_fill()),
         Span::styled(
             " ".repeat(room.saturating_sub(filled)),
             view.theme.editable_background(),
         ),
-        Span::styled(estimate, Style::default().fg(view.theme.accent)),
+        Span::styled(estimate, view.theme.accent()),
         Span::styled(stop, view.theme.dim()),
         Span::styled(log, view.theme.dim()),
     ])
@@ -273,10 +273,7 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
         Some(percent) => {
             let filled = room * (percent.min(100)) as usize / 100;
             vec![
-                Span::styled(
-                    "\u{2593}".repeat(filled),
-                    Style::default().fg(view.theme.destination),
-                ),
+                Span::styled("\u{2593}".repeat(filled), view.theme.destination()),
                 Span::styled(
                     "\u{2591}".repeat(room.saturating_sub(filled)),
                     view.theme.read_only(),
@@ -291,10 +288,7 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
 
             vec![
                 Span::styled("\u{2591}".repeat(at), view.theme.read_only()),
-                Span::styled(
-                    "\u{2593}".repeat(WIDE.min(room)),
-                    Style::default().fg(view.theme.destination),
-                ),
+                Span::styled("\u{2593}".repeat(WIDE.min(room)), view.theme.destination()),
                 Span::styled(
                     "\u{2591}".repeat(room.saturating_sub(at + WIDE)),
                     view.theme.read_only(),
@@ -305,15 +299,10 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
 
     let mut spans = vec![Span::styled(
         label,
-        Style::default()
-            .fg(view.theme.destination)
-            .add_modifier(Modifier::BOLD),
+        view.theme.destination().add_modifier(Modifier::BOLD),
     )];
     spans.extend(bar);
-    spans.push(Span::styled(
-        estimate,
-        Style::default().fg(view.theme.destination),
-    ));
+    spans.push(Span::styled(estimate, view.theme.destination()));
     spans.push(Span::styled("  e stops", view.theme.dim()));
 
     Line::from(spans)
@@ -341,7 +330,7 @@ fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<
     let mut spans = vec![
         Span::styled(" \u{2192} ", view.theme.dim()),
         Span::styled(elide_middle(shown, for_path), {
-            let path = Style::default().fg(view.theme.destination);
+            let path = view.theme.destination();
             if view.focus == crate::app::Focus::Destination {
                 view.theme.cursor_cell(path, false)
             } else {
@@ -351,10 +340,7 @@ fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<
     ];
 
     if let Some(estimate) = estimate {
-        spans.push(Span::styled(
-            estimate,
-            Style::default().fg(view.theme.destination),
-        ));
+        spans.push(Span::styled(estimate, view.theme.destination()));
     }
 
     spans
@@ -513,7 +499,7 @@ mod tests {
 
         assert_eq!(
             estimate_colour(&bar),
-            Some(theme.accent),
+            theme.accent().fg,
             "the mux estimate is not its bar's accent"
         );
 
@@ -525,7 +511,7 @@ mod tests {
 
         assert_eq!(
             estimate_colour(&bar),
-            Some(theme.destination),
+            theme.destination().fg,
             "the encode estimate is not the hue its own bar is drawn in"
         );
     }

@@ -1,14 +1,14 @@
 //! Open and Append file dialog surface.
 
-use ratatui::layout::Rect;
 use ratatui::Frame;
+use ratatui::layout::Rect;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::{Opening, Opens};
 use crate::layout::Layout;
 use crate::theme::Theme;
 
-use super::{path_box, View};
+use super::{View, path_box};
 
 pub fn hit(
     area: Rect,

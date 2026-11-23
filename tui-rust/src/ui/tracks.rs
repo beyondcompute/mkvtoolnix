@@ -1,16 +1,16 @@
 //! Track table and stacked tags section renderer.
 
+use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use ratatui::Frame;
 
 use crate::layout::Column;
 use crate::model::Track;
 use crate::theme::CursorState;
 
-use super::{colour_for_kind, display_width, elide_end, fit, inner, titled_block, Focus, View};
+use super::{Focus, View, display_width, elide_end, fit, inner, titled_block};
 
 /// Width of the column naming the track a tags row belongs to.
 const ABOUT_WIDTH: usize = 18;
@@ -158,7 +158,7 @@ fn row_for<'a>(
         }
 
         if *column == Column::Grip && cursor_state == CursorState::None {
-            cell_style = cell_style.fg(view.theme.text);
+            cell_style = cell_style.patch(view.theme.normal());
         }
 
         if !cell.trim().is_empty()
@@ -171,11 +171,11 @@ fn row_for<'a>(
         }
 
         if *column == Column::Glyph {
-            cell_style = cell_style.fg(colour_for_kind(view.theme, &track.kind));
+            cell_style = cell_style.patch(view.theme.track_kind(&track.kind, cursor_state));
         }
 
         if !track.copy {
-            cell_style = cell_style.add_modifier(Modifier::DIM);
+            cell_style = view.theme.excluded_cell(cell_style, cursor_state);
         }
 
         let changed = match column {
@@ -272,9 +272,7 @@ fn captions(shown: &[(Column, u16)], view: &View) -> Line<'static> {
                     spans.push(Span::styled(" ".to_owned(), view.theme.heading()));
                     spans.push(Span::styled(
                         spinner.clone(),
-                        ratatui::style::Style::default()
-                            .fg(view.theme.accent)
-                            .add_modifier(Modifier::BOLD),
+                        view.theme.accent().add_modifier(Modifier::BOLD),
                     ));
                     spans.push(Span::styled(" ".repeat(blank - 2), view.theme.heading()));
                 }
@@ -282,7 +280,7 @@ fn captions(shown: &[(Column, u16)], view: &View) -> Line<'static> {
             }
         }
 
-        let style = view.theme.heading().remove_modifier(Modifier::BOLD);
+        let style = view.theme.dim();
         at = position + caption.chars().count();
 
         if shown[index].0 == Column::Size {
@@ -386,12 +384,7 @@ fn match_window(at: usize, total: usize, shown: usize) -> usize {
         .min(total.saturating_sub(shown))
 }
 
-fn cursor_screen_row(
-    body: Rect,
-    header: u16,
-    cursor: usize,
-    offset: usize,
-) -> Option<u16> {
+fn cursor_screen_row(body: Rect, header: u16, cursor: usize, offset: usize) -> Option<u16> {
     let visible = cursor.checked_sub(offset)?;
     let rows = body.height.saturating_sub(header) as usize;
 
@@ -440,9 +433,7 @@ fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u16) {
         let chosen = index == field.at();
 
         let style = if chosen {
-            view.theme
-                .text_entry()
-                .remove_modifier(Modifier::UNDERLINED)
+            view.theme.active_control()
         } else {
             view.theme.editable_cell(CursorState::None)
         };
@@ -455,11 +446,7 @@ fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u16) {
 }
 
 fn tick(on: bool) -> String {
-    if on {
-        "✓".to_owned()
-    } else {
-        String::new()
-    }
+    if on { "✓".to_owned() } else { String::new() }
 }
 
 fn leans_of(
@@ -746,10 +733,10 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
         .filter(|mark| !mark.is_empty());
 
     let cursor_state = CursorState::for_row(cursor, view.focus == Focus::Tracks);
-    let mut style = view.theme.row(cursor_state);
-    if !tags_row.copy {
-        style = style.add_modifier(Modifier::DIM);
-    }
+    let style = match tags_row.copy {
+        true => view.theme.row(cursor_state),
+        false => view.theme.excluded_row(cursor_state),
+    };
 
     let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + fixed(view, width));
     let about = fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH);
@@ -773,7 +760,7 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
         ),
         Span::styled(
             "⌗",
-            style.patch(ratatui::style::Style::default().fg(colour_for_kind(view.theme, "tags"))),
+            style.patch(view.theme.track_kind("tags", cursor_state)),
         ),
         Span::styled(
             mark.unwrap_or(" ").to_owned(),

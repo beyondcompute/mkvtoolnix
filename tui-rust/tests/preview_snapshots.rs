@@ -559,33 +559,49 @@ fn a_dropped_track_says_so_in_every_cell() {
         buffer[(at, row)].style()
     };
 
-    let faint = |style: ratatui::style::Style| {
-        style.add_modifier.contains(ratatui::style::Modifier::DIM)
-    };
+    use ratatui::style::Modifier;
 
+    let faint = |style: ratatui::style::Style| style.add_modifier.contains(Modifier::DIM);
+    let italic = |style: ratatui::style::Style| style.add_modifier.contains(Modifier::ITALIC);
+
+    // Text and hues are faded with the terminal's own faint, over the palette
+    // rather than instead of it, so the kind stays findable by hue.
     for (what, want) in [
         ("the kind glyph", "\u{266a}"),
-        ("a read-only cell", "AC-3"),
         ("an editable cell", "Director"),
     ] {
         assert!(
             faint(cell(row, want)),
             "{what} of the dropped row is not faint"
         );
-        // And it still carries its own colour underneath: faint is applied
-        // over the palette rather than instead of it, so the kind stays
-        // findable by hue in a list that has dropped rows in it.
-        assert_ne!(
-            cell(row, "\u{266a}").fg,
-            cell(row, "AC-3").fg,
-            "the glyph lost its hue to the fade"
-        );
     }
+
+    // A read-only cell is already muted grey, and faint over grey is
+    // unreadable, so it says "dropped" in italics and keeps its grey.
+    let grey = cell(row, "AC-3");
+    assert!(
+        italic(grey) && !faint(grey),
+        "a muted cell of the dropped row is stacked with faint, or says nothing"
+    );
+    assert_eq!(
+        grey.fg,
+        cell(kept, "AC-3").fg,
+        "the muted cell lost its checked grey"
+    );
+    assert_ne!(
+        cell(row, "\u{266a}").fg,
+        grey.fg,
+        "the glyph lost its hue to the fade"
+    );
 
     // And the fade means "dropped" rather than "a track": a kept row must
     // not wear it, or the table says nothing by saying it everywhere.
     for want in ["\u{266a}", "AC-3", "Surround"] {
-        assert!(!faint(cell(kept, want)), "a kept track is drawn faint");
+        let style = cell(kept, want);
+        assert!(
+            !faint(style) && !italic(style),
+            "a kept track is drawn as dropped"
+        );
     }
 }
 
@@ -608,14 +624,14 @@ fn the_facts_in_a_tags_row_are_grey_and_the_tick_is_not() {
     let glyph = at("\u{2317}").expect("the tags glyph");
     assert_eq!(
         buffer[(glyph + 2, row)].style().fg,
-        Some(theme.read_only),
+        theme.read_only().fg,
         "the type is not editable"
     );
 
     let tick = at("\u{2713}").expect("the copy tick");
     assert_ne!(
         buffer[(tick, row)].style().fg,
-        Some(theme.read_only),
+        theme.read_only().fg,
         "but the tick is"
     );
 }
@@ -740,7 +756,7 @@ fn the_keep_all_control_is_stronger_than_the_captions_around_it() {
         .expect("the word \"for\"");
     assert_eq!(
         buffer[(word, y)].style().fg,
-        Some(theme.secondary),
+        theme.dim().fg,
         "the captions keep theirs"
     );
 }
@@ -1224,12 +1240,12 @@ fn the_section_heading_lights_up_with_its_pane() {
 
     assert_eq!(
         heading_colour(Focus::Properties),
-        Some(theme.accent),
+        theme.accent().fg,
         "awake in the focused pane"
     );
     assert_eq!(
         heading_colour(Focus::Tracks),
-        Some(theme.secondary),
+        theme.dim().fg,
         "and dim when the focus is elsewhere"
     );
 }
@@ -1317,7 +1333,7 @@ fn an_edited_tags_table_draws_the_active_values_and_marks_its_count() {
     );
     let count = column_of(line, "2").expect("the effective count") as u16;
     let style = buffer[(count, row as u16)].style();
-    assert_eq!(style.fg, Some(theme.accent), "the count is not accented");
+    assert_eq!(style.fg, theme.accent().fg, "the count is not accented");
     assert!(
         style.add_modifier.contains(ratatui::style::Modifier::BOLD),
         "the count is not bold"
@@ -1485,7 +1501,7 @@ fn a_file_that_changed_underneath_us_is_marked_apart_from_an_incomplete_one() {
     let mark_at = column_of(&text[row], "≠").expect("the mark") as u16;
     assert_eq!(
         buffer[(mark_at, row as u16)].style().fg,
-        Some(theme.alert),
+        theme.alert_mark(CursorState::None).fg,
         "the mark shares the alert hue"
     );
 
@@ -1580,7 +1596,7 @@ fn an_incomplete_file_says_so_in_the_column_that_owns_size() {
     let mark_at = column_of(&text[row], "▲").expect("the mark") as u16;
     assert_eq!(
         buffer[(mark_at, row as u16)].style().fg,
-        Some(theme.alert),
+        theme.alert_mark(CursorState::None).fg,
         "the mark shares the hue"
     );
 
@@ -3106,7 +3122,7 @@ fn what_the_core_cannot_read_is_quieter_but_still_there() {
     // first and the field opens on the first entry, so neither of these is it.
     assert_eq!(
         colour_of("Show.mkv"),
-        Some(theme.text),
+        theme.normal().fg,
         "a file the core reads should be at full strength"
     );
     assert_eq!(
@@ -3824,7 +3840,7 @@ fn the_file_being_read_says_so_on_its_own_row() {
     let at = column_of(&text[row], spinner).expect("the spinner") as u16;
     assert_eq!(
         buffer[(at, row as u16)].style().fg,
-        Some(theme.accent),
+        theme.accent().fg,
         "in the accent"
     );
     assert!(
@@ -3943,7 +3959,7 @@ fn the_file_a_row_came_from_is_marked_in_the_files_pane() {
     // drawn in everywhere else on screen.
     let at = column_of(&text[marked], "\u{25b8}").expect("the mark") as u16;
     let buffer = render_scrolled(&state, &layout, 130, 30, row, 0);
-    assert_eq!(buffer[(at, marked as u16)].style().fg, Some(theme.accent));
+    assert_eq!(buffer[(at, marked as u16)].style().fg, theme.accent().fg);
 
     // And the mark has a lane of its own, so the names do not move when it
     // arrives -- the reason it is not simply put in front of the name.
@@ -3988,7 +4004,7 @@ fn a_band_and_a_mark_on_one_row_do_not_argue() {
     );
     assert_ne!(
         style.fg,
-        Some(theme.accent),
+        theme.accent().fg,
         "the mark's hue is fighting the band for the name"
     );
 }
@@ -4067,7 +4083,7 @@ fn the_cursor_row_stays_marked_when_its_pane_is_not_focused() {
     // The properties pane describes whichever row the cursor is on, so
     // reading that pane while the row it describes is invisible is reading
     // an answer with the question missing.
-    use ratatui::style::{Color, Modifier, Style};
+    use ratatui::style::{Modifier, Style};
 
     let state = sample_state();
     let layout = Layout::default();
@@ -4132,9 +4148,10 @@ fn the_cursor_row_stays_marked_when_its_pane_is_not_focused() {
         "and the two are told apart by shade"
     );
 
-    // And the band does not flatten what it sits under. Scanning a list for
-    // "the audio tracks" by hue should not stop working on one row because
-    // the details pane happens to be describing it.
+    // The glyph is still there on the band, but in the band's own checked
+    // foreground: a type hue is only guaranteed to clear 4.5:1 on the plain
+    // ground, and a hue patched onto the cursor band did not (the shape of
+    // the glyph still says which type it is). The hue stays on every other row.
     let buffer = render_focused(&state, &layout, 100, 24, Focus::Properties);
     let cursor_row = (0..buffer.area.height)
         .find(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].symbol() == "⋮"))
@@ -4145,8 +4162,19 @@ fn the_cursor_row_stays_marked_when_its_pane_is_not_focused() {
 
     assert_eq!(
         buffer[(glyph_x, cursor_row)].fg,
-        Color::Magenta,
-        "the glyph keeps its type's colour on the band"
+        theme
+            .track_kind("video", CursorState::Idle)
+            .fg
+            .expect("a foreground"),
+        "the glyph is drawn in the band's own foreground"
+    );
+    assert_ne!(
+        buffer[(glyph_x, cursor_row)].fg,
+        theme
+            .track_kind("video", CursorState::None)
+            .fg
+            .expect("a hue"),
+        "not in a hue that was never checked against the band"
     );
     assert_eq!(
         buffer[(glyph_x, cursor_row)].style().bg,
@@ -4165,15 +4193,12 @@ fn the_type_glyph_carries_its_types_colour() {
     let state = sample_state();
     let layout = Layout::default();
 
-    // Blue comes from the theme rather than from the sixteen: navy vanishes
-    // on a dark ground and the bright one comes out violet in several
-    // profiles, so it is the one glyph hue that differs per theme.
+    // Every hue is an indexed palette entry from the theme, never one of the
+    // sixteen the user's terminal profile may remap into something unreadable.
     let theme = Theme::dark();
-    let expected_for = |kind: &str| match kind {
-        "video" => Color::Magenta,
-        "audio" => Color::Cyan,
-        "subtitles" => Color::Yellow,
-        _ => theme.glyph_blue,
+    let expected_for = |kind: &str| match theme.track_kind(kind, CursorState::None).fg {
+        Some(colour @ Color::Indexed(_)) => colour,
+        other => panic!("{kind} should have an indexed hue, not {other:?}"),
     };
 
     // The pane, once per track. Checked separately from the table because an
@@ -4223,12 +4248,22 @@ fn the_type_glyph_carries_its_types_colour() {
             .map(|(x, y)| buffer[(x, y)].fg)
             .collect();
 
+        // The cursor row's glyph is in the band's own foreground instead.
+        let on_the_band = [
+            theme.row(CursorState::Idle).fg,
+            theme.row(CursorState::Focused).fg,
+        ];
+
         assert!(!found.is_empty(), "no {glyph} in the table at all");
         assert!(
             found
                 .iter()
-                .all(|colour| { (*colour == expected) || (*colour == Color::Reset) }),
+                .all(|colour| *colour == expected || on_the_band.contains(&Some(*colour))),
             "the table's {glyph} is not {expected:?} everywhere: {found:?}"
+        );
+        assert!(
+            glyph == "▣" || found.contains(&expected),
+            "no {glyph} off the cursor row carries its hue: {found:?}"
         );
         assert!(
             !found.contains(&Color::DarkGray),
@@ -4443,7 +4478,7 @@ fn the_bar_between_two_flags_is_white_even_under_the_cursor() {
         let style = buffer[(x, y)].style();
         assert_eq!(
             style.fg,
-            Some(theme.divider),
+            theme.divider().fg,
             "the bar at ({x},{y}) should be white"
         );
         assert!(
@@ -4856,7 +4891,7 @@ fn a_running_scan_says_so_in_the_column_it_is_filling() {
         .expect("one on the size caption's row, which is what the scan is filling in");
     let style = scanning[(x, y)].style();
 
-    assert_eq!(style.fg, Some(theme.accent), "in the accent colour");
+    assert_eq!(style.fg, theme.accent().fg, "in the accent colour");
     assert!(
         style.add_modifier.contains(ratatui::style::Modifier::BOLD),
         "and bold"
@@ -4914,8 +4949,8 @@ fn the_pane_you_are_in_is_the_only_coloured_one() {
         (at("Files ("), at("Tracks ("))
     };
 
-    let live = ("│".to_owned(), Some(theme.accent));
-    let quiet = ("│".to_owned(), Some(theme.border_idle));
+    let live = ("│".to_owned(), theme.accent().fg);
+    let quiet = ("│".to_owned(), theme.border(false).fg);
 
     assert_eq!(
         frames(Focus::Tracks),
@@ -4932,7 +4967,8 @@ fn the_pane_you_are_in_is_the_only_coloured_one() {
     // border to the ratio meant for text made every idle frame as loud as
     // its own captions.
     assert_ne!(
-        theme.border_idle, theme.secondary,
+        theme.border(false).fg,
+        theme.dim().fg,
         "a border is not a caption"
     );
 }

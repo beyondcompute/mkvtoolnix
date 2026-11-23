@@ -1,11 +1,11 @@
 //! Confirmation modal dialog surface.
 
+use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use ratatui::Frame;
 
-use super::{fit, path_box, View};
+use super::{View, fit, path_box};
 
 fn answers(chosen: Option<bool>) -> Vec<path_box::Action> {
     vec![
@@ -95,7 +95,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .collect();
     lines.push(Line::from(""));
 
-    lines.push(path_box::action_line(width, &answers(confirm.chosen()), view.theme));
+    lines.push(path_box::action_line(
+        width,
+        &answers(confirm.chosen()),
+        view.theme,
+    ));
 
     let footer = match confirm.chosen().is_some() {
         true => " arrows choose  enter answers  esc cancel",

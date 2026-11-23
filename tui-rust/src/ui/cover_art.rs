@@ -190,11 +190,15 @@ pub struct View<'a> {
 }
 
 fn selection_highlight(theme: &Theme) -> Style {
-    theme.text_entry().remove_modifier(Modifier::UNDERLINED)
+    theme.active_control()
 }
 
 fn special_option(theme: &Theme, base: Style, focused: bool) -> Style {
-    let style = if focused { base } else { base.fg(theme.accent) };
+    let style = if focused {
+        base
+    } else {
+        base.patch(theme.accent())
+    };
     style.add_modifier(Modifier::BOLD | Modifier::ITALIC)
 }
 
@@ -213,9 +217,7 @@ fn selector_line(
         theme.editable_cell(CursorState::None)
     };
     let value = match choice {
-        Choice::None => theme
-            .empty_control_value(focused)
-            .remove_modifier(Modifier::UNDERLINED),
+        Choice::None => theme.empty_control_value(focused),
         Choice::Generate => special_option(theme, chrome, focused),
         Choice::Attached(_) => chrome,
     };
@@ -310,7 +312,7 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
             let mut lines = Vec::new();
             let mut focused_output = None;
             let mut has_inline_output = false;
-            let output_style = theme.normal().fg(theme.destination);
+            let output_style = theme.destination();
 
             for (slot, output) in Slot::ALL.into_iter().zip(output_names) {
                 let focused = control == Control::Selector(slot);
@@ -399,9 +401,7 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
                         Entry::Choice(Choice::None) => (
                             "   None".to_owned(),
                             if focused {
-                                theme
-                                    .empty_control_value(true)
-                                    .remove_modifier(Modifier::UNDERLINED)
+                                theme.empty_control_value(true)
                             } else {
                                 theme.dim().add_modifier(Modifier::ITALIC)
                             },
@@ -416,7 +416,11 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
                         Entry::OpenImage => {
                             let label = "+ Open image…";
                             let button = path_box::button(label, display_width(label) + 4);
-                            let style = if focused { base } else { base.fg(theme.accent) };
+                            let style = if focused {
+                                base
+                            } else {
+                                base.patch(theme.accent())
+                            };
                             (format!(" {button}"), style.add_modifier(Modifier::BOLD))
                         }
                     };

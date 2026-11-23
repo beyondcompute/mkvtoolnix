@@ -1,11 +1,11 @@
 //! Save configuration and output destination dialog surface.
 
-use ratatui::layout::Rect;
 use ratatui::Frame;
+use ratatui::layout::Rect;
 
 use crate::app::Saving;
 
-use super::{path_box, View};
+use super::{View, path_box};
 
 pub fn hit(area: Rect, field: &Saving, x: u16, y: u16) -> Option<Option<usize>> {
     path_box::hit(area, &surface(field), x, y)

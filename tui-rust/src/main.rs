@@ -44,7 +44,7 @@ struct Options {
     #[arg(long)]
     once: bool,
 
-    /// Pin the theme instead of asking the terminal whether it is light or dark.
+    /// Pin the theme (dark, light, or plain) instead of detecting it automatically.
     #[arg(long, value_enum)]
     theme: Option<theme::Mode>,
 
