@@ -1,0 +1,776 @@
+TODO: BUGS AND ARCHITECTURAL ISSUES
+===================================
+
+Findings from the core-splitting and rust-tui review. Ordered roughly by
+severity within each area.
+
+[ ] outstanding   [x] done   [-] decided against, or parked indefinitely
+
+
+C++ CORE: CONCURRENCY, SAFETY AND LIFECYCLE
+-------------------------------------------
+
+[ ] Fix data race (C++ UB) on `kax_info::private_c::m_abort`.
+    Files: src/common/kax_info_p.h:65, src/common/kax_info.cpp:1172,1402-1404,
+           src/mkvtoolnix-core/session.cpp:359,391
+    Problem: `m_abort` is a plain non-atomic `bool`. The RPC dispatch thread
+    writes it via `m_scanner->abort()` under `m_measurementsMutex`, while the
+    detached scan worker reads `p->m_abort` without synchronization. On
+    weakly-ordered CPUs or with optimization, the loop can miss cancellation or
+    hoist the read.
+    Fix: Make `m_abort` a `std::atomic<bool>` (relaxed load/store is enough, or
+    release/acquire).
+
+[ ] Guard `::kill()` against `processId() == 0` in `runMux`.
+    Files: src/mkvtoolnix-core/mux_runner.cpp:229-254
+    Problem: `callbacks.stopping()` is checked before checking whether the child
+    is still running. If `mkvmerge` exits right before abort is observed,
+    `QProcess::processId()` returns 0 and `::kill(0, SIGINT)` sends SIGINT to
+    the entire process group, killing `mkvtoolnix-core` and potentially the
+    frontend.
+    Fix: Only call `::kill(pid, SIGINT)` when `auto pid = process.processId(); pid > 0`.
+
+[ ] Ignore `SIGPIPE` in `mkvtoolnix-core serve` and catch non-`std::exception`
+    in `merge.run`.
+    Files: src/mkvtoolnix-core/main.cpp:166-183,
+           src/mkvtoolnix-core/rpc.cpp:1978-1993
+    Problem: (1) `serve` never sets `SIGPIPE` to `SIG_IGN`. If a client closes
+    stdout while a scan or mux worker writes a notification, `SIGPIPE` kills the
+    core immediately without running `stopScanning()`, orphaning any active
+    `mkvmerge` child. (2) Unlike `merge.measure` (rpc.cpp:1071), the `merge.run`
+    worker only catches `std::exception` and lacks `catch (...)`, so any other
+    exception terminates the process without calling `endMuxing()`.
+    Fix: Ignore `SIGPIPE` on Unix in `serve` mode and add `catch (...)` to the
+    `merge.run` worker.
+
+[ ] Align client shutdown timeout with `mux_runner`'s SIGINT wait.
+    Files: tui-rust/src/core/client.rs:33,379-396,
+           src/mkvtoolnix-core/mux_runner.cpp:247-250
+    Problem: `Client::SHUTDOWN_TIMEOUT` is 5 seconds, while `runMux` waits up to
+    10 seconds for `mkvmerge` to finalize cues on `SIGINT` before sending
+    `SIGKILL`. Quitting the TUI during a mux can `SIGKILL` `mkvtoolnix-core` at
+    5s, orphaning `mkvmerge` and leaving `.mkvtoolnix-core-XXXXXX` staging dirs
+    behind.
+    Fix: Raise `SHUTDOWN_TIMEOUT` above the core's escalation window (e.g. 12s)
+    or make shutdown escalation shorter/configurable.
+
+[ ] Drain or merge `QProcess` stderr in `runMux`.
+    Files: src/mkvtoolnix-core/mux_runner.cpp:188-206
+    Problem: `QProcess` defaults to `SeparateChannels`, and `drain()` only reads
+    stdout. If `mkvmerge` or a linked library writes more than the OS pipe
+    buffer (~64 KB) to stderr, the child blocks forever.
+    Fix: Read and drain stderr (or merge/forward it explicitly without breaking
+    `#GUI#` stdout parsing).
+
+[ ] Fix Undo-during-cancelled-scan race that strands a file unmeasured.
+    Files: src/mkvtoolnix-core/session.cpp:307-316,346-360,410-418,
+           src/mkvtoolnix-core/rpc.cpp:985-988,1079-1102
+    Problem: Closing a file marks its ID in `m_abandoned` while it remains in
+    `m_measuring`. If the user hits Undo before the aborted scan thread reaches
+    `finishMeasuring`, the TUI sends `merge.measure`, `beginMeasuring` returns
+    false (still in `m_measuring`), and moments later the old thread finishes,
+    discards results, and clears `m_measuring`. The restored file never gets
+    scanned again for the rest of the session.
+    Fix: Either track per-scan generation/re-queue restored files when an
+    abandoned scan retires, or clear abandonment if the file is live again
+    before abort took effect.
+
+
+C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
+----------------------------------------------------
+
+[ ] Snapshot and restore `m_attachedFiles` in `UndoStack`.
+    Files: src/mkvtoolnix-core/undo.cpp:16-26,46-57 (compare undo.cpp:204 and
+           session.cpp:159-162)
+    Problem: `collect()` walks `file.m_tracks` but omits `file.m_attachedFiles`.
+    Toggling `copy` (`m_muxThis`) on an embedded attachment compares equal
+    (`after == before`), so the edit is never recorded on the Undo stack. When
+    combined with other edits in `merge.editTracks`, Undo fails to restore the
+    attachment's `copy` flag.
+    Fix: Include `file.m_attachedFiles` in `collect()` in `undo.cpp`.
+
+[ ] Block staging and overwrite-protection bypasses in `MuxOutput::prepare`.
+    Files: src/mkvtoolnix-gui/merge/mux_output.cpp:295-309,
+           src/mkvtoolnix-gui/merge/mux_config.cpp:694,880-895
+    Problem: `MuxOutput::prepare` only rewrites the first `--output` and only
+    checks exact tokens `--redirect-output` and `-r`. Because `additionalOptions`
+    are appended later, passing `-o <path>`, a second `--output <path>`,
+    `--redirect-output=<path>`, `-r<path>`, or `@optionfile` bypasses staging,
+    overwrite approval, and source-file protection.
+    Fix: Reject any extra `-o`, `--output`, `--output=*`, `--redirect-output`,
+    `--redirect-output=*`, `-r*`, or `@*` option in `additionalOptions` / after
+    the primary `--output`.
+
+[ ] Record `merge.installEncodedTrack` as one Undo step (matching docs).
+    Files: src/mkvtoolnix-core/rpc.cpp:1218-1238,
+           doc/frontend-decoupling/transcoding.md:11-13
+    Problem: `transcoding.md` promises one project edit and one Undo step, but
+    `rpc.cpp` calls `m_session.undo.record(...)` three separate times without
+    folding (`continues = true`). Undoing an encode requires three Undo presses.
+    Fix: Record a single Undo step covering file insertion, move, and both copy
+    flag changes (or fold the follow-up records with `continues = true`).
+
+[ ] Validate value types strictly in `setGlobalProperty` (`merge.set`).
+    Files: src/mkvtoolnix-core/global_props.cpp:123-167,
+           doc/frontend-decoupling/protocol.md:21-25
+    Problem: Contrary to the `-32602` validation contract, invalid Bool strings
+    silently become `false`, unparseable Unsigned values (`"abc"`, `null`,
+    non-integers) silently become `0` (`text.toInt()` ignores `ok`), and
+    non-string values for `destination`/`title`/`chapters`/etc. silently coerce
+    to `""` and clear the field.
+    Fix: Validate JSON types (and `toInt(&ok)` for CLI strings) before mutating
+    `config`, returning an error on malformed values.
+
+[ ] Harden C++ `readMessage` framing parser and align with `rpc-framing`.
+    Files: src/mkvtoolnix-core/rpc.cpp:660-713,
+           rpc-framing/src/lib.rs:73-116
+    Problem: `readMessage` has no cap on header line length or header count,
+    uses `std::strtoul` without checking `endptr`/`errno` (`"abc"` parses as 0,
+    `"10foo"` parses as 10), silently skips colon-less lines (while Rust returns
+    `BadHeader`), and overwrites duplicate `Content-Length` headers.
+    Fix: Bound header line length and header count, require strict ASCII digits
+    for `Content-Length`, and reject conflicting duplicate `Content-Length`
+    headers on both sides.
+
+[ ] Avoid filename collisions across open files in `merge.editTags` and
+    `merge.viewAttachment`.
+    Files: src/mkvtoolnix-core/rpc.cpp:1465-1470,
+           src/mkvtoolnix-core/attachments.cpp:277-286
+    Problem: Both name output files using per-file ordinals (`tags-global`,
+    `tags-<trackId>`, `attachment-<ordinal>-<stem>`). If two open files have
+    global tags or track 0 tags (or attachment 1 with the same stem) and a
+    client reuses the same `into` directory, the second call overwrites the
+    first file on disk.
+    Fix: Include the stable session ID (`track`/`file` ID) or generate a unique
+    collision-free leaf name.
+
+[ ] Handle statistics-only tag rows cleanly in `readTagsRow`.
+    Files: src/mkvtoolnix-core/tags.cpp:168-176
+    Problem: `kept` is counted before `hideWhatMkvmergeSupplies` removes
+    generated statistics tags (`DURATION`, `BPS`, etc.). A track carrying only
+    statistics tags passes `kept > 0` and exports an empty `<Tags/>` document,
+    which then fails validation on reload.
+    Fix: Check `tags->ListSize() == 0` after `hideWhatMkvmergeSupplies` (or
+    recount remaining tags).
+
+[ ] Clean up orphaned `mkvtoolnix-metadata-XXXXXX` directories.
+    Files: src/mkvtoolnix-core/metadata_files.cpp:73-104,
+           src/mkvtoolnix-core/job_queue.cpp:242-245,261-279,
+           src/mkvtoolnix-core/rpc.cpp:914-919
+    Problem: Every `merge.save {persistMetadata: true}` creates a fresh
+    `mkvtoolnix-metadata-XXXXXX` directory beside the `.mtxcfg`, orphaning
+    previous ones. `JobQueue::remove` deletes the `.mtxcfg` files but never
+    removes the metadata directory created by `JobQueue::add`.
+    Fix: Track or reap obsolete metadata directories when overwriting a project
+    or removing a queued job (while ensuring no other live reference uses them).
+
+[ ] Revisit `FileExtent::completeness` `Sparse` false positives on compressed
+    filesystems and top-level EBML `Void` handling.
+    Files: src/mkvtoolnix-core/file_extent.cpp:59-62,142-178
+    Problem: (1) On APFS/ZFS/Btrfs with transparent filesystem compression, an
+    intact file can legitimately have `st_blocks * 512 < 0.9 * st_size`, causing
+    false `Sparse` classification that blocks `merge.measure`, fails queued jobs
+    in `jobs.runPending`, and forces recovery warnings. (2) Line 176 breaks out
+    of the top-level header walk if an EBML `Void` (`0xEC`) sits between
+    `EBMLHead` and `Segment`, leaving `matroska = false` and `declared` unset.
+    Fix: Allow stepping over top-level `Void` elements before `Segment`, and
+    avoid treating filesystem compression as sparse holes (e.g. probe actual
+    hole extents with `SEEK_DATA`/`SEEK_HOLE` where available, or detect
+    compressed files).
+
+
+UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
+-------------------------------------------------
+
+[ ] Fix `#include` order in `r_matroska.cpp` (headers before `common_pch.h`).
+    Files: src/input/r_matroska.cpp:15-17
+    Problem: `common/avc/util.h` and `common/hevc/util.h` are included before
+    `common/common_pch.h`, violating MKVToolNix's precompiled header rules.
+    Fix: Move both includes below `#include "common/common_pch.h"`.
+
+[ ] Add null checks and handle duplicate destinations in
+    `add_appended_track_tags()`.
+    Files: src/merge/output_control.cpp:578-597
+    Problem: `find_packetizer_by_id(root_track)->get_uid()` (line 591) and
+    `find_packetizer_by_id(track_id)->add_track_tags(uid)` (line 594)
+    dereference pointers without null checks. Also `std::map::emplace` silently
+    drops a second mapping targeting the same destination track.
+    Fix: Check both pointers for null before dereferencing and verify multi-
+    append chain behavior.
+
+[ ] Review standalone `mkvmerge --split chapters:all -o "ch-%c.mkv"` overwrite
+    regression and `.`/`..` chapter-name edge cases.
+    Files: src/merge/output_control.cpp:1661-1690
+    Problem: (1) Switching `boost::filesystem::rename` to `QFile::rename`
+    prevents intra-run duplicate chapter names from clobbering each other, but
+    causes standalone CLI re-runs over existing files from a prior run to fail
+    (unlike every other `mkvmerge` output mode). (2) `s_invalid_char_re` strips
+    `/` (and Windows reserved chars), but if the template is bare `%c` and a
+    chapter is named `.` or `..` (or empty), the target path still resolves to
+    the directory or parent directory.
+    Fix: Track filenames already created in the current run to prevent intra-run
+    collisions without breaking CLI overwrites of pre-existing outputs, and
+    reject/sanitize `.`, `..`, and empty resolved basenames.
+
+[ ] Track fork `ID_JSON_FORMAT_VERSION` bump and track-tag reload errors.
+    Files: src/merge/id_result.h:37, src/mkvtoolnix-core/session.cpp:133-155,
+           src/mkvtoolnix-core/rpc.cpp:291-306
+    Problem: (1) Bumping `ID_JSON_FORMAT_VERSION` from 21 to 22 in the fork
+    will collide if upstream MKVToolNix v105+ defines its own v22 schema.
+    (2) When re-identifying an old MP4/FLAC/OGM `.mtxcfg` fails in
+    `Session::refreshIds()`, the error is stored only in `m_globalTagErrors`,
+    which `describeTrack()` only reads for `GlobalTags` rows; track `Tags` rows
+    silently drop the error.
+    Fix: Plan an upstream-safe version/extension strategy for identification
+    tag entries, and surface re-identification errors on track `Tags` rows too.
+
+[ ] Extend `merge.save` overwrite protection beyond `m_files` and avoid holding
+    `m_measurementsMutex` across test notification I/O.
+    Files: src/mkvtoolnix-core/rpc.cpp:549-557,910-912,2167-2170,
+           src/mkvtoolnix-core/session.cpp:398-406
+    Problem: (1) `merge.save` checks `containsSource(m_files, path)` but does
+    not check external attachments, playlist files, or chapter/tag/segmentinfo
+    paths (unlike `mux_output.cpp:91-103,279-287`). (2) In `stopScanning`, the
+    `onWait` test observer invokes `notify()` (blocking stdout I/O under
+    `s_outputMutex`) while holding `m_measurementsMutex`, blocking worker
+    retirement if stdout stalls.
+    Fix: Share or mirror `mux_output.cpp`'s input-path collection for
+    `merge.save`, and emit `test.waitingForScanWorkers` without holding
+    `m_measurementsMutex` across I/O.
+
+[ ] Fix latent `kax_info_c` API bugs.
+    Files: src/common/kax_info.cpp:154-160,1265, src/common/kax_info.h:90-92
+    Problem: (1) `set_quiet(false)` does not restore `g_mm_stdio` because
+    `p->m_out` remains non-null (`mm_null_io_c`). (2) `bitrate()` checks
+    `duration_ns ? ... : 0`; a negative `duration_ns` on malformed timestamps
+    casts a negative double to `uint64_t` (UB). (3) `display_track_info()` uses
+    `p->m_statistics[track->tnum]`, inserting `{0,0,0}` entries for 0-block
+    tracks in non-quiet mode whereas quiet mode omits them.
+    Fix: Reset `m_out` on `set_quiet(false)`, check `duration_ns > 0`, and use
+    `find()` in `display_track_info()`.
+
+[ ] Fix Qt GUI job-queue parity gaps (damaged canonical alias & overwrite pref).
+    Files: src/mkvtoolnix-gui/jobs/model.cpp:746-795,
+           src/mkvtoolnix-gui/merge/tab.cpp:450-465,554,
+           src/mkvtoolnix-gui/jobs/mux_job.cpp:178,
+           src/mkvtoolnix-gui/info/tab.cpp:183
+    Problem: (1) `Model::loadJobs()` does not skip aliases when the canonical
+    `{uuid}.mtxcfg` is damaged (unlike `job_queue.cpp:200`). (2) When
+    `m_warnBeforeOverwriting` is `false`, `MuxJob` still calls
+    `publish(false, approvedOutputFiles)` using a queue-time snapshot, so files
+    created/modified between queueing and execution fail instead of overwriting.
+    (3) `info/tab.cpp:183` calls `addJob()` without catching `Util::ProcessX`.
+    Fix: Mirror the canonical-file check in `Model::loadJobs()`, honor
+    `!m_warnBeforeOverwriting` on publish, and catch `Util::ProcessX` in
+    `info/tab.cpp`.
+
+[ ] Fix Windows linker flags in `Rakefile` and stale-binary test order in
+    `rake tests:tui`.
+    Files: Rakefile:1255-1271,1470,1505-1515
+    Problem: (1) `mkvtoolnix-core` links `"-mwindows"` on Windows, turning a
+    stdin/stdout JSON-RPC binary into a GUI-subsystem executable without console
+    stdio. (2) `model-harness` omits `:ole32, :powrprof, :uuid` on Windows.
+    (3) `rake tests:tui` runs `cd tui-rust && cargo test` *before* building
+    `encode-rust`, so `tests/against_encoder.rs` tests a stale `mtx-encode`
+    binary from an earlier build.
+    Fix: Remove `"-mwindows"` from `mkvtoolnix-core`, add the missing Windows
+    libs to `model-harness`, and run `cargo build --bins` at workspace root
+    before running `tests:tui`.
+
+[ ] Fix AVC/HEVC bit-depth docstring mismatch and add range checks.
+    Files: src/common/avc/es_parser.h:72-79, src/common/hevc/es_parser.h:70-77,
+           src/common/avc/util.cpp:241,530-541, src/common/hevc/util.cpp:641
+    Problem: Docstrings claim bit depth is absent for profiles not carrying it
+    in the SPS, while the code returns `Some(8)` (matching H.264 default).
+    Corrupt Exp-Golomb `bit_depth_luma_minus8` values are not range-checked
+    against spec bounds (`0..=6` AVC / `0..=8` HEVC).
+    Fix: Align docstrings with behavior and clamp/reject out-of-spec values.
+
+[ ] Reduce unrelated Qt GUI diff surface on the decoupling branch.
+    Files: src/mkvtoolnix-gui/forms/*.ui,
+           src/mkvtoolnix-gui/main_window/status_bar_progress_widget.*,
+           src/mkvtoolnix-gui/merge/tool.*,
+           src/mkvtoolnix-gui/util/settings.cpp:596
+    Problem: Cosmetic GUI tweaks and flipping `m_mergeShowDNDZones` default to
+    `false` are mixed with backend-splitting changes, adding merge-conflict
+    surface on every upstream MKVToolNix release.
+    Fix: Split unrelated GUI preference/UI tweaks into a separate branch or
+    drop them from the core-splitting branch.
+
+
+RUST FRAMING (`rpc-framing`)
+----------------------------
+
+[ ] Retry `ErrorKind::Interrupted` (`EINTR`) in `read_frame`.
+    Files: rpc-framing/src/lib.rs:130-140
+    Problem: Replacing `read_exact` with a manual `input.read(...)` loop dropped
+    `EINTR` retry. Any signal (`SIGWINCH` on terminal resize in `mtx-tui`,
+    `SIGCHLD` when `ffmpeg` exits in `mtx-encode`) interrupting `read(2)` returns
+    `FramingError::Io(Interrupted)` and tears down the RPC connection.
+    Fix: `Err(e) if e.kind() == ErrorKind::Interrupted => continue`.
+
+[ ] Bound header line length, header count, and upfront allocation in
+    `read_frame`, and enforce `MAXIMUM_MESSAGE` in `write_frame`.
+    Files: rpc-framing/src/lib.rs:73-150
+    Problem: (1) `read_line` has no byte cap and the header loop has no count
+    cap. (2) `vec![0u8; length]` allocates up to 64 MiB immediately before
+    reading any body bytes. (3) Non-UTF-8 bytes in ignored headers return
+    `FramingError::Io(InvalidData)` instead of reading raw bytes or returning
+    `BadHeader`. (4) Mid-header EOF returns `Truncated { expected: 0, got: 0 }`.
+    (5) `value.parse::<usize>()` accepts leading `+` and `str::trim()` strips
+    Unicode whitespace; duplicate `Content-Length` silently overwrites.
+    (6) `write_frame` does not enforce `body.len() <= MAXIMUM_MESSAGE`.
+    Fix: Read header bytes with a strict size/count cap, validate ASCII-only
+    digits for `Content-Length`, reject conflicting duplicates, report
+    mid-header EOF cleanly, grow body buffer incrementally or cap per-chunk,
+    and check `MAXIMUM_MESSAGE` in `write_frame`.
+
+
+ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
+---------------------------------------------------------
+
+[ ] Parse bitrate when ffmpeg appends disposition suffixes like `(default)`.
+    Files: encode-rust/src/ffmpeg.rs:188-191
+    Problem: `ffmpeg -i` formats primary tracks as `384 kb/s (default)` (or
+    `(forced)`, `(original)`, `(comment)`) with no comma before the parenthetical.
+    `field.strip_suffix(" kb/s")` fails on nearly every default audio track,
+    leaving `bitrate_bps = None` and breaking bitrate-ladder capping. Also
+    `kilo * 1000` can overflow `u64`, and a later invalid `" kb/s"` field
+    overwrites a previously parsed bitrate with `None`.
+    Fix: Strip trailing parentheticals before checking `" kb/s"`, use checked
+    multiplication, and preserve an already-parsed bitrate on non-numeric fields.
+
+[ ] Fix `lossless_encoders` misclassification of hybrid lossy/lossless codecs.
+    Files: encode-rust/src/ffmpeg.rs:120-126
+    Problem: `ffmpeg -codecs` marks hybrid codecs like `DEAILS dts (encoders:
+    dca)` and `DEAILS wavpack` with both `L` (`flags[4]`) and `S` (`flags[5]`).
+    Checking only `flags[5] == b'S'` marks the lossy `dca` encoder as lossless
+    and hides its bitrate picker.
+    Fix: Require `flags[4] != b'L'` (purely lossless) or handle known hybrid
+    encoders explicitly.
+
+[ ] Escape source and output paths passed to `ffmpeg` and preserve OsString.
+    Files: encode-rust/src/ffmpeg.rs:159-162,352-353,459
+    Problem: Relative paths containing `:` before a slash (e.g. `Show: Ep 1.mkv`)
+    are interpreted by ffmpeg as URL protocols (`http:`, `concat:`, `pipe:`,
+    etc.), and output paths starting with `-` are interpreted as CLI flags or
+    stdout. `to_string_lossy()` also corrupts non-UTF-8 Unix paths.
+    Fix: Prefix local paths with `file:` (or resolve to safe paths) and pass
+    `OsStr`/`OsString` to `Command` directly.
+
+[ ] Anchor `duration_in` and `stream_line` against metadata/multi-program
+    collisions, and validate `encode.source` stream kind.
+    Files: encode-rust/src/ffmpeg.rs:182-215,486-491,511-524,
+           encode-rust/src/server.rs:241-258
+    Problem: (1) `duration_in` uses `text.find("Duration: ")`, which matches
+    filenames or container `Metadata:` tags printed above the real duration
+    line; its `hours * 3_600_000 + ...` arithmetic is unchecked and truncates
+    fractional milliseconds. (2) `stream_line` uses `starts_with("Stream #0:{track}")`
+    without checking the delimiter (`:`, `[`, `(`), colliding `#0:1` with `#0:10`
+    when streams aren't listed contiguously (e.g. multi-program MPEG-TS).
+    (3) `encode.source` never checks `about.kind == "audio"`, returning video
+    bitrates when track IDs diverge on non-MKV containers.
+    Fix: Match `  Duration: ` at line start after `Input #0`, use saturating/
+    checked math with rounding, require a non-digit delimiter after `{track}`,
+    and reject non-audio streams in `encode.source`.
+
+[ ] Stop dropping child stdout/stderr drain threads on non-UTF-8 bytes and cap
+    stderr memory.
+    Files: encode-rust/src/ffmpeg.rs:583-589, encode-rust/src/server.rs:432,
+           tui-rust/src/core/client.rs:237
+    Problem: `BufReader::lines().map_while(Result::ok)` exits on the first
+    non-UTF-8 byte, closing the pipe and sending `SIGPIPE` to `ffmpeg` or
+    `mkvtoolnix-core`. `ffmpeg::drain` also collects stderr with no size cap,
+    risking OOM or frames exceeding `MAXIMUM_MESSAGE` (64 MiB).
+    Fix: Read raw byte lines (`read_until(b'\n')` + `String::from_utf8_lossy`)
+    and keep a bounded tail buffer for stderr.
+
+[ ] Fix worker panic wedge, early-return cleanup leak, and abort-vs-finish race
+    in `encode-rust`.
+    Files: encode-rust/src/server.rs:263,334-342,374-386,457-486
+    Problem: (1) If the worker thread panics, `state.encoding` stays `true`
+    forever, `encode.finished` is never sent, and the reserved output file is
+    leaked. (2) Line 485 (`None => return failed(...)`) skips removing
+    `job.output` and joining `complaints`. (3) `encode.abort` checks `encoding`
+    which stays `true` after line 459, so an abort can reply `{stopping: true}`
+    right before `encode.finished {status: "ok"}`. (4) `create_new(true)` closes
+    the fd before `ffmpeg -y` reopens by path (TOCTOU symlink window in shared
+    directories).
+    Fix: Use a RAII guard in the worker to always reset `encoding` and clean up
+    uncommitted output, join `complaints` on all exits, synchronize stop/finish
+    state, and stage output inside a private temp directory beside the target
+    before atomic rename.
+
+[ ] Avoid remixing lossless codecs via fallback `aformat` and fix minor
+    `ffmpeg.rs` helpers.
+    Files: encode-rust/src/ffmpeg.rs:26-41,195-210,416-427,561-567,573-580
+    Problem: (1) `flac` declares no `Supported channel layouts:`, so `Job`
+    injects `aformat=channel_layouts=7.1|5.1|5.0|quad|4.0|3.0|stereo|mono`,
+    silently remixing lossless `2.1`/`3.1`/`4.1`/`6.0`/`6.1`/`7.0` audio.
+    (2) `percent_from` can overflow `(microseconds / 1_000) * 100` on huge
+    `out_time_us`. (3) `which` only checks `is_file()` (misses Unix execute bits
+    and Windows `.exe`). (4) `Ffmpeg::find()` ignores `output.status.success()`.
+    (5) `Ffmpeg::source` omits `cube`, `hexadecagonal`, and `22.2` layouts.
+    Fix: Skip the fallback `aformat` filter for lossless codecs (or include all
+    valid layouts), use `u128`/saturating math in `percent_from`, check execute
+    permissions / `.exe` in `which`, and require exit success in `Ffmpeg::find()`.
+
+[ ] Fix sidecar startup, handshake, and path discovery in `tui-rust`.
+    Files: tui-rust/src/encoder.rs:42-90,101-129,
+           tui-rust/src/main.rs:270,308-325,
+           tui-rust/src/session.rs:783-798
+    Problem: (1) `encoder::start` never sends `core.hello` to verify protocol
+    version. (2) When `!probe.available`, it keeps the idle `mtx-encode` process
+    and 3 threads alive for the whole session. (3) `main.rs` spawns `mtx-encode`
+    (running 3 `ffmpeg` probes) even for `--once`/`--inspect`/`--gallery`, then
+    `SIGKILL`s it on drop. (4) `available_encoded_path` uses `!candidate.exists()`,
+    which passes on dangling symlinks and then fails `create_new` (`-32013`);
+    it also assumes the source directory is writable (fails on read-only mounts).
+    (5) `encoder::candidates()` only checks compile-time `CARGO_MANIFEST_DIR`
+    and never checks `current_exe().parent()` or `$PATH`; `MTX_ENCODE=""` yields
+    `Missing([""])`.
+    Fix: Perform `core.hello`, shut down `mtx-encode` on `NoFfmpeg`, only start
+    `mtx-encode` in `interactive()`, check `symlink_metadata().is_err()` in
+    `available_encoded_path`, and include `current_exe().parent()` / `$PATH` in
+    candidate lookup.
+
+[ ] Resolve mkvmerge track ID vs ffmpeg stream index mismatch on non-MKV files.
+    Files: tui-rust/src/session.rs:750-758, encode-rust/src/server.rs:292-318,
+           doc/frontend-decoupling/transcoding.md:17-25
+    Problem: The TUI passes mkvmerge's `trackId` as ffmpeg's stream index. If
+    numbering diverges and lands on a *different* audio stream (e.g. MP4/TS),
+    the audio-kind check passes and the wrong audio track is encoded.
+    Fix: Match streams by codec/language/stream-id/uid metadata or query
+    `ffprobe`/container stream IDs before encoding.
+
+
+RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
+------------------------------------------------
+
+[ ] Fix infinite loop in track header `caption_row`.
+    Files: tui-rust/src/ui/tracks.rs:575-584
+    Problem: After shortening all eligible captions, the fallback loop intends
+    to drop unplaceable captions, but executes `Err(blocked) => short[blocked] = true`
+    (already `true`), looping forever when a mandatory column is configured too
+    narrow to fit its brief caption.
+    Fix: Track a separate `dropped: Vec<bool>` mask and mark `dropped[blocked] = true`
+    so each iteration makes progress and terminates.
+
+[ ] Fix out-of-bounds panics on tiny terminals (`confirm`, `editor`, `layout`).
+    Files: tui-rust/src/ui/confirm.rs:64,167,
+           tui-rust/src/ui/editor.rs:236-269,
+           tui-rust/src/layout.rs:509-516
+    Problem: (1) `confirm::Placement::of` clamps `width` to `20..=72` without
+    `.min(area.width)`, causing `frame.render_widget(Clear, placement.area)` to
+    panic in `ratatui 0.29` on terminals narrower than 20 columns. (2)
+    `editor::tee_headings` calls `stamp(frame, area.x, y, ...)` without checking
+    `area.width > 0`, panicking on `0xN` terminals. (3) `Layout::fitted` calls
+    `.clamp(3, self.columns.kind)`, panicking if user config sets
+    `columns.kind < 3`.
+    Fix: Add `.min(area.width)` in `confirm.rs`, return early when
+    `area.width == 0` in `tee_headings`, and replace `.clamp(3, self.columns.kind)`
+    with `.max(3).min(self.columns.kind)` (or clamp lower bound by upper bound).
+
+[ ] Fix dead `Shift+Tab` (`BackTab`) bindings across main loop and dialogs.
+    Files: tui-rust/src/keys.rs:232,432-439,
+           tui-rust/src/app.rs:2232,2495,5761,6211
+    Problem: `crossterm 0.28` always emits `KeyCode::BackTab` with
+    `KeyModifiers::SHIFT`, while `default_keymap`, `CONFIRM_KEYS`, and
+    `SAVING_KEYS` bind `BackTab` with `KeyModifiers::NONE` and `action_for` only
+    ignores `SHIFT` for `KeyCode::Char(_)`. Shift+Tab does nothing in real
+    terminals.
+    Fix: Normalize/ignore `KeyModifiers::SHIFT` for `KeyCode::BackTab` (or match
+    both `NONE` and `SHIFT`) across all key tables, and test with
+    `KeyModifiers::SHIFT`.
+
+[ ] Preserve `KeyEventKind::Repeat` on Kitty-protocol terminals.
+    Files: tui-rust/src/main.rs:449-452,1394
+    Problem: `request_unambiguous_keys()` enables `REPORT_EVENT_TYPES`, and the
+    event loop drops any key with `key.kind != KeyEventKind::Press`. Holding an
+    arrow key or Backspace stops repeating on Kitty, Ghostty, WezTerm, iTerm2,
+    and Alacritty.
+    Fix: Accept `KeyEventKind::Press | KeyEventKind::Repeat` (ignoring only
+    `KeyEventKind::Release`), or drop `REPORT_EVENT_TYPES` if release events
+    are unused.
+
+[ ] Route status-bar hint clicks through `externalise`, `hand_to_the_desktop`,
+    and `settle_the_surface`.
+    Files: tui-rust/src/main.rs:1674-1693 (compare main.rs:1817-1855),
+           tui-rust/src/session.rs:295-307
+    Problem: Clicking a hint button in the status bar passes the `Request`
+    directly to `session::apply`, bypassing `externalise()`,
+    `hand_to_the_desktop()`, and `settle_the_surface()`. Clicking `x`, `ctrl+x`,
+    or `v` shows `"the editor needs a terminal"` / `"viewing needs a desktop"`
+    inside the running interactive TUI, and clicking any hint leaves an open
+    language cell unsettled.
+    Fix: Route hint-click actions through the same dispatch pipeline as keyboard
+    actions.
+
+[ ] Pop and re-push `KeyboardEnhancementFlags` around `$EDITOR` and in the
+    panic hook; fix `$EDITOR` shell/Windows issues.
+    Files: tui-rust/src/editor.rs:30-50,57-67,79-91,112-129,
+           tui-rust/src/main.rs:1042-1052
+    Problem: (1) `editor::release()` and the panic hook omit
+    `PopKeyboardEnhancementFlags`, leaking Kitty CSI-u / release sequences into
+    `$EDITOR` or the parent shell on panic; `editor::reclaim()` never re-pushes
+    them if an editor popped them. (2) If `LeaveAlternateScreen` succeeds and
+    `disable_raw_mode()` fails in `release()`, `edit()` returns without
+    reclaiming the screen; `open()` leaks the temp `.conf` file on `Err`.
+    (3) `sh -c "{} \"$1\""` fails on Windows and breaks on unquoted paths with
+    spaces or `#` in `$VISUAL`/`$EDITOR`.
+    Fix: Include `Pop`/`PushKeyboardEnhancementFlags` in `release`/`reclaim` and
+    panic hook, use a RAII guard for terminal restoration and temp-file cleanup,
+    and support Windows editor invocation.
+
+[ ] Fix off-by-one row geometry under `BorderStyle::None` across panes and
+    dialogs.
+    Files: tui-rust/src/ui/mod.rs:403,1066-1076,
+           tui-rust/src/ui/confirm.rs:64,77,90,110,
+           tui-rust/src/ui/encode.rs:68-71,226-237,
+           tui-rust/src/ui/tracks.rs:687,
+           tui-rust/src/main.rs:1219-1228,
+           tui-rust/src/mouse.rs:68,81,93
+    Problem: `titled_block` always renders a title row even with `Borders::NONE`
+    (consuming 1 top row in ratatui), but `ui::inner` returns `area` unchanged
+    for `BorderStyle::None`. Mouse hits, viewport heights, and the language
+    popup are all off by 1 row in borderless mode. `confirm` and `encode` also
+    hardcode bordered insets and ignore `BorderStyle::None` (and `encode` clips
+    its footer at `area.height <= 6`).
+    Fix: Subtract the 1-row title bar in `ui::inner` for `BorderStyle::None`
+    (matching `path_box.rs:88-90`) and pass `BorderStyle` into `confirm` and
+    `encode`.
+
+[ ] Reset pointer drag/scrollbar state when modals open and block modal
+    click-through.
+    Files: tui-rust/src/main.rs:1346,1522-1673,
+           tui-rust/src/mouse.rs:358-360
+    Problem: (1) If a modal opens mid-drag, `Up(Left)` is consumed or ignored
+    without clearing `held`/`bar`/`edge`, and idle `pointer.autoscroll()` keeps
+    firing `Action::Reorder` while the modal is open. (2) `Event::Mouse` handles
+    `Confirm`, `Open`, and `Save`, but falls through to log scroll and
+    background scrollbars while `Encode` or `Prompt` is open.
+    Fix: Clear pointer drag/bar state whenever `mode().owns_the_keyboard()` is
+    true, suppress `autoscroll()` when covered, and gate mouse handling for
+    `Encode` and `Prompt` modals.
+
+[ ] Fix Alt/Super character insertion in text prompts and dialog fields.
+    Files: tui-rust/src/app.rs:5835-5839,6218-6223,6512-6517
+    Problem: Text input checks only `!modifiers.contains(KeyModifiers::CONTROL)`,
+    so `Alt`/`Super` key chords insert literal characters into prompts and
+    Open/Save fields.
+    Fix: Reject `KeyModifiers::ALT | KeyModifiers::SUPER` (except intentional
+    AltGr where appropriate) when inserting characters.
+
+[ ] Deduplicate `Prompt` grapheme editing against `insert_at`/`backspace_at`.
+    Files: tui-rust/src/app.rs:1486-1538,2837-2853
+    Problem: `Prompt::insert` and `Prompt::backspace` duplicate the free
+    functions `insert_at`/`backspace_at`, omitting the defensive caret clamp in
+    `backspace_at` (line 1515) and `graphemes_before` boundary handling in
+    `insert_at` (line 1499).
+    Fix: Delegate `Prompt` editing directly to `insert_at`/`backspace_at`/
+    `delete_at`.
+
+
+RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
+-----------------------------------------------
+
+[ ] Stop refetching full `merge.state` on every `merge.progress` notification.
+    Files: tui-rust/src/session.rs:608,671-685,
+           src/mkvtoolnix-core/rpc.cpp:364-478
+    Problem: Setting `refresh = true` on every `merge.progress` tick triggers up
+    to 100 full `merge.state` RPCs during a mux. Each `merge.state` re-opens
+    every source file (`measureExtent`), re-parses every overridden metadata
+    XML/chapter file, and scans the split output directory, even though the
+    configuration is immutable while muxing.
+    Fix: Do not set `refresh = true` on `merge.progress` (only on
+    `merge.measured` and `merge.finished`, or if `!application.state.muxing`).
+
+[ ] Only run `measure()` after a successful `brings_files` RPC.
+    Files: tui-rust/src/session.rs:398-422
+    Problem: `if brings_files { measure(client, application); }` runs even when
+    `reply` was `Err(...)`, contradicting the comment on line 419 and issuing
+    extra round-trips after failed/disconnected requests.
+    Fix: Gate `measure()` on `reply.is_ok()`.
+
+[ ] Fix UI rendering, contrast, and layout edge cases.
+    Files: tui-rust/src/layout.rs:384-389,648-658,727-746,967-979,
+           tui-rust/src/ui/editor.rs:569,
+           tui-rust/src/ui/status.rs:118,206-293,470-485,
+           tui-rust/src/ui/tracks.rs:210-216,
+           tui-rust/src/ui/tracks/stacked.rs:51-55,357,434-471,
+           tui-rust/src/ui/path_box.rs:100,235-239,273,290-296,316-320,
+           tui-rust/src/mouse.rs:99
+    Problems:
+    - `Column::Tags` is still listed in `carries_its_own_margins()` (layout.rs:387)
+      despite its docstring, producing zero gap before 3-digit tag counts
+      (`12.34 MB517`).
+    - `ui/editor.rs:569` uses `theme.normal().patch(theme.editable_background())`
+      (`Color::Reset` fg on `editable_ground` bg), violating `Theme`'s contrast
+      rule (`theme.rs:447-451`; should use `editable_cell`).
+    - `ui/status.rs:206-293` wraps to the last hint row without re-checking
+      available width, and the truncation loop pops spans without removing stale
+      clickable `Spot`s; `area.height == 0` still emits `Spot`s at `y = area.y`.
+    - `ui/status.rs:471` indeterminate encode bar wobbles/overflows when
+      `room <= 8` (including `room == 0`).
+    - `ui/tracks.rs:210-216` replaces the last `char` with the drag mark,
+      breaking row width on 2-cell CJK characters or 0-width combining marks.
+    - `ui/tracks/stacked.rs:434-471` overflows `body.width` when a tag count has
+      >= 4 digits (and misaligns tick if `tick_at == 0`).
+    - `mouse.rs:99` reports `header: true` on the bottom border of a 2-row
+      tracks pane (`body.height == 0`).
+    - `ui/path_box.rs` (uncommitted): `surface.empty` is not fitted to width,
+      `room.saturating_sub(2)` wastes 2 columns before eliding names, and
+      error status lines use `theme.dim()` (and fall back to footer when
+      `actions` is empty, potentially clipping key hints).
+    - `layout.rs:727-746,967-979`: `columns_for_width` over-budgets fixed gaps
+      by 2-3 cells vs display order; `minimum_tracks_width` hardcodes `+ 9`.
+    - `Layout::scroll_off` (layout.rs:104) is dead/unused; `pace.rs:19-25`
+      comments disagree with `remaining()`/`stepped()` (shows `"0:00 left"` at
+      99% of short slow runs).
+
+[ ] Fix path dialog, symlink, and filesystem edge cases in `paths.rs`.
+    Files: tui-rust/src/paths.rs:28-30,64-125,150-163,
+           tui-rust/src/app.rs:1340-1355,
+           tui-rust/src/main.rs:202-206
+    Problems:
+    - `entry.file_type().is_dir()` does not follow symlinks, so symlinked
+      directories (e.g. `~/Movies -> /Volumes/...`) fail to descend in Open and
+      disappear in Save/Destination.
+    - `parent_directory` fails on paths ending in `..` (`Path::file_name()` is
+      `None`).
+    - `expand("~")` with `HOME=""` turns `~/media` into `/media`; `HOME="/"`
+      produces `//media`; `with_separator` produces `"foo//"` if already
+      terminated.
+    - `Saving::relist` (`app.rs:1340-1355`) truncates `paths::matching` to 200
+      entries *before* filtering by extension and prefix, hiding targets in
+      large directories.
+    - Predictable `/tmp` paths (`/tmp/mtx-tui-<pid>` and
+      `/tmp/mkvtoolnix-tui-viewed-attachments`) risk collisions/symlink issues on
+      multi-user hosts.
+    - `to_string_lossy()` corrupts non-UTF-8 Unix filenames to U+FFFD.
+
+[ ] Fix `document.rs` round-trip bugs on whitespace, newlines, and chapter keys.
+    Files: tui-rust/src/document.rs:137-142,190-194,230,285,349-374,395,408-410,
+           439-444,531
+    Problems:
+    - `read_chapters` calls `line.trim()` at line 395 before `split_once('=')`,
+      stripping trailing spaces from chapter names in contradiction to line 439.
+    - `lines()` trims values while `read_column`/`read_row` compare against
+      untrimmed `current()`, turning untouched leading/trailing whitespace into
+      spurious edits.
+    - Raw `\n` in track names, filenames, or chapter names/notes injects
+      uncommented lines that fail parsing even when saved untouched.
+    - `read_chapters` only checks `key.ends_with("NAME")` without validating the
+      `CHAPTER` prefix.
+
+[ ] Fix `viewer::show` zombie processes on Unix and broken launcher on Windows.
+    Files: tui-rust/src/viewer.rs:72-80,93-105
+    Problem: `.spawn().map(|_| ())` drops `Child` without reaping, leaking a
+    zombie `open`/`xdg-open` process per preview. On Windows,
+    `Command::new("start")` always fails with `NotFound` because `start` is a
+    `cmd.exe` built-in.
+    Fix: Reap launcher children (e.g. spawn a lightweight waiter or double-fork)
+    and invoke `cmd /C start "" <path>` (or ShellExecuteW) on Windows.
+
+[ ] Fix OSC 11 terminal probe escape-byte leak, `EINTR`, non-interactive runs,
+    and `parse_background` overflow.
+    Files: tui-rust/src/theme.rs:622-709, tui-rust/src/main.rs:221
+    Problems:
+    - `main.rs:221` runs `selected_theme` (opening `/dev/tty` in raw mode) even
+      for `--once`, `--inspect`, and `--gallery`.
+    - `poll()` treats `EINTR` (`ready <= 0`) as timeout; a slow terminal (>120ms,
+      e.g. SSH/tmux) or `Ctrl+G` typeahead leaves the OSC 11 reply in flight to
+      echo into the shell or inject bogus keys into the TUI. Sending a trailing
+      DA1 (`\x1b[c`) sentinel avoids waiting the full 120ms and bounds draining.
+    - `16u64.pow(digits.len() as u32)` overflows/panics on >= 16 leading-zero
+      hex digits, and `parse_background` does not verify the `\x1b]11;` prefix.
+    - No `Drop` guard restores raw mode if `query_background` panics.
+
+
+ARCHITECTURAL DEBT AND DESIGN GAPS
+----------------------------------
+
+[ ] Stop forcing `MTXCORE_TEST_MODE=1` and disposable `prefs.ini` in normal
+    interactive `mtx-tui` runs.
+    Files: tui-rust/src/main.rs:240-248, src/mkvtoolnix-core/rpc.cpp:744
+    Problem: Interactive TUI sessions ignore the user's MKVToolNix preferences,
+    bypass the persistent identification cache (using `.qttest`), and keep test
+    pause hooks enabled in production.
+    Fix: Use real user settings/cache by default and reserve `MTXCORE_TEST_MODE`
+    + disposable state dir for an explicit `--isolated` / test flag.
+
+[ ] Move long-running RPCs off the blocking UI loop or make `Client` cancellable
+    / recoverable.
+    Files: tui-rust/src/core/client.rs:32,298-335,
+           tui-rust/src/session.rs:86-428,
+           encode-rust/src/server.rs:281-351
+    Problem: Synchronous 60s blocking RPCs (`merge.addFiles`, `merge.open`,
+    `merge.chaptersOf`, `encode.source`, `encode.run` pre-probes) freeze UI
+    rendering and input; hitting `REQUEST_TIMEOUT` drops `outgoing` and
+    permanently kills the core session. On `mtx-encode`, `start()` runs
+    `Ffmpeg::find`, `source`, and `channel_layouts` synchronously on the
+    dispatch thread before checking `state.encoding`, stalling `encode.abort`.
+    Fix: Decouple in-flight requests from the render loop (or add busy UI +
+    cancellation) and avoid running slow probes synchronously on `mtx-encode`'s
+    dispatch thread.
+
+[ ] Split `tui-rust/src/app.rs` (13,559 lines; 7,114 prod) and thin `main.rs`
+    (2,379 lines; 1,879 prod).
+    Files: tui-rust/src/app.rs, tui-rust/src/main.rs,
+           tui-rust/ARCHITECTURE.md:107-139
+    Problem: `app.rs` bundles navigation, viewports, grapheme editing, 4 modal
+    state machines (`Opening`, `Saving`, `Encode`, `Confirm`), log history, and
+    encoder state in one file. Interactive routing in `main.rs` sits outside the
+    library crate where unit/integration tests cannot reach it.
+    Fix: Split `app.rs` into submodules (`modals/`, `navigation`, `editing`,
+    `encoding`, `log`) and move testable interactive command dispatch into the
+    library crate.
+
+
+TESTING, CONTRACT CHECKING AND MODEL-CHECKING GAPS
+--------------------------------------------------
+
+[ ] Close `documented_protocol.rs` blind spots for optional fields and duplicate
+    method names.
+    Files: tui-rust/tests/documented_protocol.rs:138-152,254-263,316-328
+    Problem: `MoveFiles`/`MoveTracks` pass `after_move: None` and `Encode`
+    passes `duration_ms: None` (skipped during serialization), so their wire
+    names are never validated against the docs. `BTreeSet<&str>` deduplication
+    hides dropped request structs that share a method name (`AppendOpenFiles`,
+    `SetCopyMany`).
+    Fix: Populate optional fields with `Some(...)` in `sent()` and verify each
+    request struct (not just deduplicated method names).
+
+[ ] Tighten `tests/corpus/rpc.rb` parameter-check regex and broaden
+    `differential.rb` inputs.
+    Files: tests/corpus/rpc.rb:1356-1440,
+           tests/corpus/differential.rb:119-135
+    Problem: `rpc.rb` only matches `p.<fn>(Q("([a-zA-Z]+)"))`, missing nested
+    decoders (like `edit.*` in `merge.editTracks`) and required-vs-optional
+    checks. `differential.rb` only tests single-track `.wav`/`.srt` files and
+    never tests multi-track Matroska files with video, chapters, tags, and
+    attachments.
+    Fix: Extend `rpc.rb` to inspect nested parameter decoders and required flags,
+    and add multi-track Matroska fixtures with chapters/tags/attachments to
+    `differential.rb`.
+
+[ ] Align `ScanLifecycle.tla` with C++ lock scope and shared `m_scanThreads`.
+    Files: tests/model-checking/ScanLifecycle.tla:97-112,
+           src/mkvtoolnix-core/rpc.cpp:1012-1102,1955-1998
+    Problem: `ScanLifecycle.tla` releases `m_scanMutex` before `Retire` and
+    omits `notify()`, whereas C++ holds `m_scanMutex` across `notify()` (so a
+    blocked stdout pipe stalls all other scan workers and shutdown). The model
+    also omits `merge.run` workers even though they share `m_scanThreads`.
+    Fix: Model `notify()` under the scan lock (or release `scanning` before
+    `notify()` in `rpc.cpp`) and include mux workers sharing `m_scanThreads`.
+
+[ ] Expand TUI property/unit test ranges for tiny terminals, `BorderStyle::None`,
+    and real `crossterm` modifier combinations.
+    Files: tui-rust/src/mouse.rs:519, tui-rust/src/keys.rs,
+           tui-rust/src/app.rs
+    Problem: Geometry proptests start at `20x6` with `Layout::default()` (never
+    covering `< 20` width, `0x0`/`1x1`, or `BorderStyle::None`), and key tests
+    inject `BackTab` with `KeyModifiers::NONE` instead of crossterm's `SHIFT`.
+    Fix: Test `0..=200` widths, `0..=60` heights, all `BorderStyle` variants,
+    and real crossterm `KeyModifiers::SHIFT` for `BackTab` plus
+    `KeyEventKind::Repeat`.
