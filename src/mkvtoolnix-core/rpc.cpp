@@ -33,6 +33,7 @@
 #include "common/version.h"
 #include "common/xml/ebml_tags_converter.h"
 #include "mkvtoolnix-core/attachments.h"
+#include "mkvtoolnix-core/cover_art.h"
 #include "mkvtoolnix-core/chapters.h"
 #include "mkvtoolnix-core/destination.h"
 #include "mkvtoolnix-core/file_extent.h"
@@ -51,6 +52,7 @@
 #include "mkvtoolnix-core/track_mover.h"
 #include "mkvtoolnix-core/track_props.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
+#include "mkvtoolnix-gui/merge/attachment.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/command_line_options.h"
 #include "mkvtoolnix-gui/util/settings.h"
@@ -73,6 +75,24 @@ nameForType(Merge::TrackType type) {
     case Merge::TrackType::Attachment: return Q("attachment");
   }
   return Q("unknown");
+}
+
+QString
+attachmentId(Merge::Attachment const &attachment) {
+  return attachment.m_sessionId.toString(QUuid::WithoutBraces);
+}
+
+QString
+smallAttachmentId(QString const &parent) {
+  return Q("small-cover-%1").arg(parent);
+}
+
+QJsonObject
+smallAttachment(QString const &parent, QString const &name, QString const &mime, QString const &data, bool copy) {
+  return {{Q("id"), smallAttachmentId(parent)}, {Q("type"), Q("attachment")}, {Q("codec"), mime},
+          {Q("name"), Q("small_") + name}, {Q("copy"), copy},
+          {Q("bytes"), static_cast<qint64>(QByteArray::fromBase64(data.toLatin1()).size())},
+          {Q("properties"), QJsonObject{{Q("generatedCover"), true}}}};
 }
 
 // The configuration stores edited metadata in three different places because
@@ -191,7 +211,7 @@ describeTrack(Session const &session,
   object[Q("type")]     = nameForType(track.m_type);
   object[Q("codec")]    = track.m_codec;
   object[Q("language")] = Q(track.m_language.format());
-  object[Q("name")]     = track.m_name;
+  object[Q("name")]     = track.isAttachment() ? track.attachmentOutputName() : track.m_name;
   object[Q("copy")]     = track.m_muxThis;
   object[Q("enabled")]  = track.m_trackEnabledFlag == 1;
   object[Q("default")]  = track.m_defaultTrackFlag;
@@ -467,8 +487,12 @@ stateObject(Session const &session) {
   // which interleaves files, so there is no "after this file's tracks" position to
   // put them in. An attachment has no place in the track order anyway.
   auto attachmentsOf = [&session, &tracks](Merge::SourceFile const &file) {
-    for (auto const &attached : file.m_attachedFiles)
+    for (auto const &attached : file.m_attachedFiles) {
       tracks << describeTrack(session, *attached);
+      if (!attached->m_smallCoverData.isEmpty())
+        tracks << smallAttachment(session.idFor(attached.get()), attached->attachmentOutputName(),
+                                  attached->m_codec, attached->m_smallCoverData, attached->m_muxThis);
+    }
   };
 
   for (auto const &file : config.m_files) {
@@ -479,6 +503,16 @@ stateObject(Session const &session) {
     // builds its own `--attachments`.
     for (auto const &appended : file->m_appendedFiles)
       attachmentsOf(*appended);
+  }
+  for (auto const &attachment : config.m_attachments) {
+    auto id = attachmentId(*attachment);
+    tracks << QJsonObject{{Q("id"), id},
+                          {Q("type"), Q("attachment")}, {Q("codec"), attachment->m_MIMEType},
+                          {Q("name"), attachment->outputName()}, {Q("copy"), attachment->m_copy},
+                          {Q("bytes"), QFileInfo{attachment->m_fileName}.size()}};
+    if (!attachment->m_smallCoverData.isEmpty())
+      tracks << smallAttachment(id, attachment->outputName(), attachment->m_MIMEType,
+                                attachment->m_smallCoverData, attachment->m_copy);
   }
   root[Q("tracks")] = tracks;
 
@@ -865,7 +899,7 @@ Server::dispatch(Rpc::Request const &request) {
     // so a partial implementation can declare what it supports and a driver
     // can skip the rest instead of failing it.
     QJsonArray capabilities;
-    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint" })
+    for (auto const &name : { "merge", "identify", "structure", "options", "jobs", "notifications", "trackEditing", "undo", "languages", "encodedTrack", "trackEditBatch", "moveOutcome", "moveCheckpoint", "coverArt" })
       capabilities << Q(name);
     result[Q("capabilities")] = capabilities;
 
@@ -1410,7 +1444,70 @@ Server::dispatch(Rpc::Request const &request) {
     return DispatchResult::ok(result);
   }
 
+  if (std::holds_alternative<Rpc::CoverArtContext>(request))
+    return DispatchResult::ok(coverArtContext(m_session));
+
+  if (auto const *command = std::get_if<Rpc::AddAttachments>(&request)) {
+    if (m_session.config->m_webmMode)
+      return DispatchResult::error(RpcError::InvalidParams, Q("WebM does not support attachments"));
+    QList<Merge::AttachmentPtr> additions;
+    for (auto const &path : command->paths) {
+      QFileInfo info{path};
+      if (!info.isFile() || !info.isReadable() || (info.size() <= 0))
+        return DispatchResult::error(RpcError::InvalidParams, Q("Cannot attach %1").arg(path));
+      auto result = prepareAttachment(*m_session.config, info.absoluteFilePath(), true);
+      if (!result.attachment)
+        return DispatchResult::error(RpcError::InvalidParams, Q("Attachment %1 exceeds the Matroska size limit").arg(path));
+      additions << result.attachment;
+    }
+    auto before = Snapshot::of(*m_session.config);
+    m_session.config->m_attachments << additions;
+    m_session.undo.record(Q("adding attachments"), before, *m_session.config);
+    return DispatchResult::ok(stateObject(m_session));
+  }
+
+  if (auto const *command = std::get_if<Rpc::PreviewCoverArt>(&request)) {
+    QString error;
+    auto preview = coverArtPlan(m_session, command->choices, nullptr, error);
+    return preview ? DispatchResult::ok(*preview) : DispatchResult::error(RpcError::InvalidParams, error);
+  }
+
+  if (auto const *command = std::get_if<Rpc::ApplyCoverArt>(&request)) {
+    QString error;
+    if (coverArtPlan(m_session, command->choices, &command->preview, error))
+      return DispatchResult::ok(stateObject(m_session));
+    return DispatchResult::error(RpcError::InvalidParams, error);
+  }
+
   if (auto const *command = std::get_if<Rpc::ViewAttachment>(&request)) {
+    auto const &id = command->track;
+    auto respond = [](std::optional<Viewable> const &viewable, QString const &error) {
+      if (!viewable)
+        return DispatchResult::error(RpcError::IdentifyFailed, error);
+      return DispatchResult::ok(QJsonObject{{Q("path"), viewable->path}, {Q("kind"), viewable->kind},
+                                           {Q("bytes"), static_cast<double>(viewable->bytes)}});
+    };
+    auto viewSmall = [&](QString const &data) {
+      QString error;
+      auto viewable = viewAttachmentData(QByteArray::fromBase64(data.toLatin1()), command->into, error);
+      return respond(viewable, error);
+    };
+    if (id.startsWith(Q("small-cover-"))) {
+      auto parent = m_session.track(id.mid(QStringLiteral("small-cover-").size()));
+      if (parent && parent->isAttachment() && !parent->m_smallCoverData.isEmpty())
+        return viewSmall(parent->m_smallCoverData);
+    }
+    for (auto const &attachment : m_session.config->m_attachments) {
+      auto parent = attachmentId(*attachment);
+      if ((id == smallAttachmentId(parent)) && !attachment->m_smallCoverData.isEmpty())
+        return viewSmall(attachment->m_smallCoverData);
+      if (id == parent) {
+        QString error;
+        auto viewable = viewAttachmentFile(attachment->m_fileName, command->into, error);
+        return respond(viewable, error);
+      }
+    }
+
     // An attachment's bytes are only in the file, so looking at one means
     // reading it out -- the same shape as merge.chaptersOf. What comes back is a
     // path a front-end can hand to the desktop.
@@ -1419,8 +1516,6 @@ Server::dispatch(Rpc::Request const &request) {
     // sniffed rather than believed. See mkvtoolnix-core/attachments.h: on every
     // desktop the handler is chosen by the extension, so writing the extension
     // ourselves is the only thing that makes the allowlist mean anything.
-    auto const &id = command->track;
-
     auto const &into = command->into;
 
     auto track = m_session.track(id);
@@ -1443,13 +1538,7 @@ Server::dispatch(Rpc::Request const &request) {
     QString error;
     auto viewable = extractAttachment(file->m_fileName, uid, ordinal, into, error);
 
-    if (!viewable)
-      return DispatchResult::error(RpcError::IdentifyFailed, error);
-
-    result[Q("path")]  = viewable->path;
-    result[Q("kind")]  = viewable->kind;
-    result[Q("bytes")] = static_cast<double>(viewable->bytes);
-    return DispatchResult::ok(result);
+    return respond(viewable, error);
   }
 
   if (auto const *command = std::get_if<Rpc::EditTags>(&request)) {
@@ -1618,17 +1707,36 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (auto const *command = std::get_if<Rpc::SetCopy>(&request)) {
-    QList<Merge::Track *> tracks;
+    QList<std::variant<Merge::Track *, Merge::AttachmentPtr>> tracks;
     for (auto const &id : command->tracks) {
       auto track = m_session.track(id);
-      if (!track)
+      if (track) {
+        tracks << track;
+        continue;
+      }
+      auto const &attachments = m_session.config->m_attachments;
+      auto it = std::find_if(attachments.cbegin(), attachments.cend(), [&](auto const &attachment) {
+        return attachmentId(*attachment) == id;
+      });
+      if (it == attachments.cend())
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
-      tracks << track;
+      tracks << *it;
     }
 
     auto before = Snapshot::of(*m_session.config);
-    for (auto track : tracks)
-      applyCopy(*m_session.config, *track, command->copy);
+    for (auto const &row : tracks) {
+      if (auto track = std::get_if<Merge::Track *>(&row))
+        applyCopy(*m_session.config, **track, command->copy);
+      else {
+        auto const &attachment = std::get<Merge::AttachmentPtr>(row);
+        auto index = m_session.config->m_attachments.indexOf(attachment);
+        if ((index >= 0) && (attachment->m_copy != command->copy)) {
+          auto updated = std::make_shared<Merge::Attachment>(*attachment);
+          updated->m_copy = command->copy;
+          m_session.config->m_attachments[index] = updated;
+        }
+      }
+    }
 
     // The suffix follows what is going in. Dropping the video from a film leaves
     // an audio file, and mkvtoolnix calls that `.mka` -- Tab::onMuxThisChanged
@@ -1648,8 +1756,12 @@ Server::dispatch(Rpc::Request const &request) {
     // A later track can change an earlier one through a shared slot or an
     // append relationship. Report the final effective values in request order.
     QJsonArray applied;
-    for (auto const *track : tracks)
-      applied.append(effectiveCopy(*m_session.config, *track));
+    for (auto const &row : tracks) {
+      if (auto track = std::get_if<Merge::Track *>(&row))
+        applied.append(effectiveCopy(*m_session.config, **track));
+      else
+        applied.append(command->copy);
+    }
 
     result[Q("applied")] = applied.size() == 1 ? applied.first() : QJsonValue{applied};
     return committedEdit(m_session, result);

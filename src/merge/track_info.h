@@ -316,6 +316,7 @@ public:
   std::map<int64_t, std::pair<int64_t, bool>> m_default_durations; // As given on the command line
 
   item_selector_c<attach_mode_e> m_attach_mode_list; // As given on the command line
+  std::map<int64_t, std::string> m_attachment_names;
 
   std::map<int64_t, bool> m_reduce_to_core, m_remove_dialog_normalization_gain;
 

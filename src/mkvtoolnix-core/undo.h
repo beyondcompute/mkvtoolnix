@@ -55,6 +55,7 @@ struct Arrangement {
   /// Everything merge.setTrack writes, per track, in one lump.
   struct Properties {
     QString name, tags, delay, stretchBy, defaultDuration, characterSet;
+    QString attachmentOutputName, smallCoverData;
     mtx::bcp47::language_c language;
     Merge::TrackCompression compression{};
     bool defaultTrack{}, hearingImpaired{}, visualImpaired{}, textDescriptions{}, original{}, commentary{};
@@ -143,6 +144,7 @@ struct Snapshot {
   Arrangement arrangement;
   Layout layout;
   Globals globals;
+  QList<Merge::AttachmentPtr> attachments;
 
   static Snapshot of(Merge::MuxConfig const &config);
   void restore(Merge::MuxConfig &config) const;

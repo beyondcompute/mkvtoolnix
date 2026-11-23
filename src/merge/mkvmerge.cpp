@@ -14,6 +14,7 @@
 */
 
 #include "common/common_pch.h"
+#include "common/base64.h"
 
 #if defined(SYS_UNIX) || defined(SYS_APPLE)
 #include <signal.h>
@@ -205,6 +206,8 @@ set_usage() {
   usage_text += Y("  --attach-file-once <file>\n"
                   "                           Creates a file attachment inside the\n"
                   "                           first Matroska file written.\n");
+  usage_text += Y("  --attach-file-base64 <data>, --attach-file-base64-once <data>\n"
+                  "                           Attach Base64 data with the supplied name and MIME type.\n");
   usage_text += Y("  --enable-legacy-font-mime-types\n"
                   "                           Use legacy font MIME types when adding new\n"
                   "                           attachments as well as for existing ones.\n");
@@ -231,6 +234,8 @@ set_usage() {
                   "                           all or only the first destination file. Default:\n"
                   "                           copy all attachments to all destination files.\n");
   usage_text += Y("  -M, --no-attachments     Don't copy attachments from a source file.\n");
+  usage_text += Y("  --attachment-name-override <ID:name>\n"
+                  "                           Rename a copied attachment in the output.\n");
   usage_text += Y("  -t, --tags <TID:file>    Read tags for the track from an XML file.\n");
   usage_text += Y("  --track-tags <n,m,...>   Copy the tags for tracks n,m etc. Default: copy\n"
                   "                           tags for all tracks.\n");
@@ -2444,6 +2449,32 @@ parse_args(std::vector<std::string> args) {
         mxwarn(fmt::format(FY("More than one name was given for a single attachment. '{0}' will be discarded and '{1}' used instead.\n"),
                            attachment->stored_name, *next_arg));
       attachment->stored_name = *next_arg;
+      sit++;
+
+    } else if (this_arg == "--attachment-name-override") {
+      int64_t id{};
+      auto colon = next_arg ? next_arg->find(':') : std::string::npos;
+      if ((colon == std::string::npos) || (colon + 1 == next_arg->size())
+          || !mtx::string::parse_number(next_arg->substr(0, colon), id) || (id < 0))
+        mxerror(Y("'--attachment-name-override' needs an attachment ID and name separated by a colon.\n"));
+      ti->m_attachment_names[id] = next_arg->substr(colon + 1);
+      sit++;
+
+    } else if ((this_arg == "--attach-file-base64") || (this_arg == "--attach-file-base64-once")) {
+      if (!next_arg || attachment->stored_name.empty() || attachment->mime_type.empty())
+        mxerror(Y("Attaching Base64 data requires a name, a MIME type and the data.\n"));
+      try {
+        attachment->data = mtx::base64::decode(*next_arg);
+      } catch (mtx::base64::exception const &) {
+        mxerror(Y("The attachment data is not valid Base64.\n"));
+      }
+      if (!attachment->data || !attachment->data->get_size())
+        mxerror(Y("The attachment data is empty.\n"));
+      attachment->name = attachment->stored_name;
+      attachment->to_all_files = this_arg == "--attach-file-base64";
+      add_attachment(attachment);
+      attachment = std::make_shared<attachment_t>();
+      inputs_found = true;
       sit++;
 
     } else if ((this_arg == "--attach-file") || (this_arg == "--attach-file-once")) {

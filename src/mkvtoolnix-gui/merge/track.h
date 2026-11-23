@@ -52,6 +52,9 @@ public:
   /// while an MP4's or an Ogg's are metadata only a reader knows how to find.
   QList<std::pair<QString, QString>> m_simpleTags;
   QString m_attachmentDescription;
+  QString m_attachmentOutputName, m_smallCoverData;
+
+  QString attachmentOutputName() const { return m_attachmentOutputName.isEmpty() ? m_name : m_attachmentOutputName; }
 
   int m_colorIndex{};
 

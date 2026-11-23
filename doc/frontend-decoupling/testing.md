@@ -17,7 +17,9 @@ for model checking.
   proved end to end: CBMC does not finish on `read_line`, `str` parsing or
   `format!`, even for one concrete frame (minutes), so those stay covered by
   the unit tests. `encode-protocol` is serde-only and has no proofs. Kani
-  found no bugs here.
+  found no bugs here. The same task proves the cover selector transition
+  preserves unique image assignment, allows generation only with a parent,
+  and retains explicit small choices across a full-size replacement.
 - `rake tests:interop` exercises the real Qt job handoff. Run it when changing
   queue persistence, ownership, or output publication.
 - `rake tests:asan` builds and runs `tests:fork` with ASan + UBSan (with

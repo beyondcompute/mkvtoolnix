@@ -1138,7 +1138,7 @@ qtmp4_reader_c::handle_covr_atom(qt_atom_t parent,
       attachment->source_file  = m_ti.m_fname;
 
       if (ATTACH_MODE_SKIP != attach_mode)
-        add_attachment(attachment);
+        add_input_attachment(attachment);
 
     } catch (mtx::exception const &ex) {
       mxdebug_if(m_debug_headers, fmt::format(fmt::runtime("{0}exception while reading cover art: {1}\n"), space((level + 1) * 2 + 1), ex.what()));

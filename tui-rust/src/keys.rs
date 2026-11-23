@@ -108,6 +108,12 @@ pub fn default_keymap() -> Vec<Binding> {
         plain(KeyCode::Char(' '), Action::ToggleCopy, Some("space")),
         plain(KeyCode::Enter, Action::Edit, Some("enter")),
         plain(KeyCode::Char('o'), Action::Open, Some("o")),
+        with(
+            KeyModifiers::CONTROL,
+            KeyCode::Char('o'),
+            Action::OpenAttachments,
+            Some("ctrl+o"),
+        ),
         plain(KeyCode::Char('s'), Action::Save, Some("s")),
         plain(KeyCode::Char('a'), Action::Append, Some("a")),
         with(
@@ -124,6 +130,7 @@ pub fn default_keymap() -> Vec<Binding> {
             Some("ctrl+x"),
         ),
         plain(KeyCode::Char('v'), Action::View, Some("v")),
+        plain(KeyCode::Char('c'), Action::CoverArt, Some("c")),
         plain(KeyCode::Char('m'), Action::Mux, Some("m")),
         plain(KeyCode::Char('e'), Action::Encode, Some("e")),
         with(

@@ -6,7 +6,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
-use super::{fit, View};
+use crate::layout::Layout;
+use crate::theme::Theme;
+
+use super::fit;
 
 const LIST_ROWS: usize = 14;
 const MAX_LIST_ROWS: usize = 18;
@@ -162,28 +165,28 @@ pub fn hit(area: Rect, surface: &Surface, x: u16, y: u16) -> Option<Option<usize
     )
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View, surface: Surface) {
+pub fn render(frame: &mut Frame, area: Rect, layout: &Layout, theme: &Theme, surface: Surface) {
     let placement = Placement::of(area, &surface);
-    let lines = body(&surface, view, &placement);
+    let lines = body(&surface, theme, &placement);
 
     frame.render_widget(Clear, placement.area);
     frame.render_widget(
         Paragraph::new(lines).block(super::titled_block(
-            view.layout,
-            view.theme,
-            Line::from(Span::styled(surface.title, view.theme.heading())),
+            layout,
+            theme,
+            Line::from(Span::styled(surface.title, theme.heading())),
             true,
         )),
         placement.area,
     );
 }
 
-fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'static>> {
+fn body(surface: &Surface, theme: &Theme, placement: &Placement) -> Vec<Line<'static>> {
     if placement.inner.height == 0 {
         return Vec::new();
     }
     let width = placement.inner.width;
-    let path = Style::default().fg(view.theme.destination);
+    let path = Style::default().fg(theme.destination);
 
     // Align all field values to the widest visible label.
     let fields = &surface.fields_before[surface.fields_before.len() - placement.fields..];
@@ -196,7 +199,7 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
 
     let mut lines = Vec::with_capacity(placement.inner.height as usize);
     for field in fields {
-        lines.push(field_line(field, view, width, path, labels));
+        lines.push(field_line(field, theme, width, path, labels));
     }
     if placement.gap {
         lines.push(Line::default());
@@ -208,7 +211,7 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
     if surface.rows.is_empty() && placement.capacity > 0 {
         lines.push(Line::from(Span::styled(
             surface.empty.clone(),
-            view.theme.read_only(),
+            theme.read_only(),
         )));
     } else {
         for row in surface
@@ -218,13 +221,13 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
             .take(placement.shown)
         {
             let style = if row.chosen {
-                view.theme.text_entry()
+                theme.text_entry()
             } else if row.dim {
-                view.theme.dim()
+                theme.dim()
             } else if row.apart {
-                Style::default().fg(view.theme.glyph_blue)
+                Style::default().fg(theme.glyph_blue)
             } else {
-                Style::default().fg(view.theme.text)
+                theme.normal()
             };
             let tick = if row.marked { "\u{2713}" } else { " " };
             let marks = match row.order {
@@ -247,35 +250,38 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
         let status = surface.error.as_ref().map_or_else(Line::default, |error| {
             Line::from(Span::styled(
                 fit(&format!(" {error}"), width as usize),
-                view.theme.dim(),
+                theme.dim(),
             ))
         });
         lines.push(status);
     }
     if placement.actions_y.is_some() {
-        let positions = button_positions(width as usize, &surface.actions);
-        let mut spans = Vec::new();
-        let mut used = 0;
-        for ((from, to, _), action) in positions.into_iter().zip(&surface.actions) {
-            spans.push(Span::raw(" ".repeat(from.saturating_sub(used))));
-            let style = if action.chosen {
-                view.theme.text_entry()
-            } else if !action.available {
-                view.theme.dim()
-            } else {
-                Style::default().fg(view.theme.text)
-            };
-            spans.push(Span::styled(button(action.shown, to - from), style));
-            used = to;
-        }
-        lines.push(Line::from(spans));
+        lines.push(action_line(width as usize, &surface.actions, theme));
     }
     let footer = match (&surface.error, placement.status) {
         (Some(error), false) => fit(&format!(" {error} ·{}", surface.footer), width as usize),
         _ => fit(&surface.footer, width as usize),
     };
-    lines.push(Line::from(Span::styled(footer, view.theme.footer())));
+    lines.push(Line::from(Span::styled(footer, theme.footer())));
     lines
+}
+
+pub(super) fn action_line(width: usize, actions: &[Action], theme: &Theme) -> Line<'static> {
+    let mut spans = Vec::new();
+    let mut used = 0;
+    for ((from, to, _), action) in button_positions(width, actions).into_iter().zip(actions) {
+        spans.push(Span::raw(" ".repeat(from.saturating_sub(used))));
+        let style = if action.chosen {
+            theme.text_entry()
+        } else if !action.available {
+            theme.dim()
+        } else {
+            theme.normal()
+        };
+        spans.push(Span::styled(button(action.shown, to - from), style));
+        used = to;
+    }
+    Line::from(spans)
 }
 
 /// Horizontal `(start, end, action_index)` spans for centred action buttons within `width`.
@@ -320,16 +326,16 @@ pub(super) fn button(shown: &str, width: usize) -> String {
     }
 }
 
-fn field_line(field: &Field, view: &View, width: u16, path: Style, labels: usize) -> Line<'static> {
+fn field_line(field: &Field, theme: &Theme, width: u16, path: Style, labels: usize) -> Line<'static> {
     let room = (width as usize).saturating_sub(2 + labels);
-    let value = if field.dim { view.theme.dim() } else { path };
+    let value = if field.dim { theme.dim() } else { path };
     let mut spans = vec![Span::raw(" ")];
     if labels > 0 {
         let label = field.label.unwrap_or("");
         let padding = labels.saturating_sub(super::display_width(label));
         spans.push(Span::styled(
             format!("{label}{}", " ".repeat(padding)),
-            view.theme.dim(),
+            theme.dim(),
         ));
     }
     if let Some(caret) = field.caret {

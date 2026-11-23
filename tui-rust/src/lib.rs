@@ -9,6 +9,8 @@
 pub mod app;
 pub mod command;
 pub mod core;
+pub mod cover_art;
+pub mod cover_session;
 pub mod document;
 pub mod editor;
 pub mod encoder;

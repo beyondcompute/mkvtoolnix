@@ -1015,7 +1015,7 @@ kax_reader_c::handle_attachments(mm_io_c *io,
     matt->to_all_files   = ATTACH_MODE_TO_ALL_FILES == attach_mode;
     matt->source_file    = m_ti.m_fname;
 
-    add_attachment(matt);
+    add_input_attachment(matt);
   }
 }
 
@@ -3152,7 +3152,7 @@ kax_reader_c::handle_vorbis_comments_cover_art(mtx::tags::converted_vorbis_comme
     picture->to_all_files = ATTACH_MODE_TO_ALL_FILES == attach_mode;
 
     if (ATTACH_MODE_SKIP != attach_mode)
-      add_attachment(picture);
+      add_input_attachment(picture);
   }
 }
 

@@ -50,6 +50,7 @@
 #include "common/common_pch.h"
 
 #include <QString>
+#include <QByteArray>
 
 namespace mtx::gui::Core {
 
@@ -107,5 +108,8 @@ std::optional<Viewable> extractAttachment(QString const &fileName,
                                           uint64_t ordinal,
                                           QString const &into,
                                           QString &error);
+
+std::optional<Viewable> viewAttachmentFile(QString const &fileName, QString const &into, QString &error);
+std::optional<Viewable> viewAttachmentData(QByteArray const &bytes, QString const &into, QString &error);
 
 }

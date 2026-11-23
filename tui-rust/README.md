@@ -11,8 +11,14 @@ frontend actually begins.
 rake tests:tui                     # clippy, then the tests
 cd tui-rust && cargo test          # tests alone
 cargo run -- --preview --size 120x30   # look at a layout without running the app
+cargo run -p mtx-tui -- --preview-cover   # try the cover art dialog in a terminal
 cargo run -- --keys                # see what key combinations this terminal delivers
 ```
+
+In the interactive cover art preview, press `c` on an image to open the four
+selectors. **Open image…** chooses a JPEG or PNG for the current slot.
+**Apply** updates the preview attachments and keeps the selected images for
+that session.
 
 The Rust workspace uses edition 2024 and leaves the minimum supported version
 unset. During the migration, Rust 1.100.0 built the workspace and ran Clippy
@@ -410,7 +416,14 @@ the editable tags list. A track whose only tag was `DURATION` can therefore
 lose its tag row on remux, when mkvmerge regenerates it as a statistic.
 [Metadata contract](../doc/frontend-decoupling/protocol.md#files-and-tracks)
 
-## Viewing an attachment
+## Attachments and cover art
+
+Press `Ctrl+O` to add files as attachments. In a Matroska project, select an
+included JPEG or PNG attachment and press `c` to edit the four cover slots.
+**Open image…** stages a JPEG or PNG in the current slot until **Apply**.
+The small slots can generate a thumbnail from the corresponding full-size
+image. Review the names under **Will rename** before applying the edit.
+One Undo reverses the cover edit.
 
 Press `v` on an attachment row to open a read-only preview on the local
 desktop. The action needs a graphical session. The preview outlives the TUI
@@ -474,7 +487,7 @@ writing fails.
 
 ## Future work
 
-- **Add external attachments.** Track the interaction design in
-  [todo.txt](todo.txt).
+- **Discover attachments in Open and change file roles.** Let users move a
+  whole file between source and attachment roles.
 - **Multi-select tracks.** The core already accepts batches. A selection
   gesture should make the set of affected tracks clear before an edit.

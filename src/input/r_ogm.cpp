@@ -728,11 +728,11 @@ ogm_reader_c::handle_cover_art(mtx::tags::converted_vorbis_comments_t const &con
   for (auto const &picture : converted.m_pictures) {
     picture->ui_id        = m_attachment_id++;
     picture->source_file  = m_ti.m_fname;
-    auto attach_mode      = attachment_requested(picture->id);
+    auto attach_mode      = attachment_requested(picture->ui_id);
     picture->to_all_files = ATTACH_MODE_TO_ALL_FILES == attach_mode;
 
     if (ATTACH_MODE_SKIP != attach_mode)
-      add_attachment(picture);
+      add_input_attachment(picture);
   }
 }
 

@@ -8,6 +8,7 @@
 
 #include <QtContainerFwd>
 #include <QString>
+#include <QUuid>
 
 namespace mtx::gui {
 
@@ -30,6 +31,9 @@ public:
   };
 
   QString m_fileName, m_name, m_description, m_MIMEType;
+  QString m_coverName, m_smallCoverData;
+  QUuid m_sessionId{QUuid::createUuid()};
+  bool m_copy{true};
   Style m_style;
 
 public:
@@ -41,6 +45,9 @@ public:
   virtual void guessMIMEType();
 
   void buildMkvmergeOptions(Util::CommandLineOptions &options) const;
+  QString outputName() const { return m_coverName.isEmpty() ? m_name : m_coverName; }
+  static void buildSmallCoverOptions(Util::CommandLineOptions &options, QString const &name,
+                                    QString const &mime, QString const &data, bool once = false);
 };
 
 }}

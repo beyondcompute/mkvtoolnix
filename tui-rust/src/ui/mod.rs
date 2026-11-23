@@ -15,6 +15,7 @@ pub use crate::app::Focus;
 pub(crate) use crate::layout::display_width;
 
 pub mod confirm;
+pub mod cover_art;
 pub mod editor;
 pub mod encode;
 pub mod files;
@@ -197,6 +198,37 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
     open::render(frame, frame.area(), view);
     save::render(frame, frame.area(), view);
     confirm::render(frame, frame.area(), view);
+    if let crate::app::Mode::CoverArt(editor) = view.mode {
+        if let Some(picker) = &editor.picker {
+            open::render_image_picker(
+                frame,
+                view.layout,
+                view.theme,
+                picker,
+                editor.error.as_deref(),
+            );
+        } else {
+            let plan = editor.plan.clone().unwrap_or_default();
+            let renames: Vec<_> = plan
+                .renames
+                .into_iter()
+                .map(|rename| (rename.from, rename.to))
+                .collect();
+            cover_art::render(
+                frame,
+                cover_art::View {
+                    dialog: &editor.dialog,
+                    images: &editor.images(),
+                    output_names: &plan.names,
+                    renames: &renames,
+                    theme: view.theme,
+                    layout: view.layout,
+                    error: editor.error.as_deref(),
+                    ready: editor.plan.is_some(),
+                },
+            );
+        }
+    }
 
     match view.mode.covers_the_panes() {
         true => Drawn::default(),

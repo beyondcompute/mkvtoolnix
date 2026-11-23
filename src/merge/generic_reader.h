@@ -17,6 +17,7 @@
 
 #include <unordered_set>
 
+#include "common/attachment.h"
 #include "common/file_types.h"
 #include "common/chapters/chapters.h"
 #include "common/math_fwd.h"
@@ -117,6 +118,7 @@ public:
   virtual file_status_e flush_packetizers();
 
   virtual attach_mode_e attachment_requested(int64_t id);
+  void add_input_attachment(attachment_cptr const &attachment);
 
   virtual void display_identification_results();
 

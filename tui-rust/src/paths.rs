@@ -1,6 +1,33 @@
 //! Local filesystem path completion for file and destination dialogs.
 
 use std::path::{Path, PathBuf};
+use std::io::Read;
+
+#[derive(Clone, Copy)]
+pub enum CoverFormat {
+    Jpeg,
+    Png,
+}
+
+/// A cheap check for the picker. The core decodes the image when producing a cover.
+pub fn cover_image(path: &Path) -> Result<(PathBuf, CoverFormat), String> {
+    let source = path.canonicalize().map_err(|err| format!("Could not open image ({err})"))?;
+    if !source.is_file() {
+        return Err("Choose a JPEG or PNG file".to_owned());
+    }
+    let mut header = [0; 8];
+    let mut file = std::fs::File::open(&source).map_err(|err| format!("Could not open image ({err})"))?;
+    let format = match file.read_exact(&mut header) {
+        Ok(()) if header == *b"\x89PNG\r\n\x1a\n" => CoverFormat::Png,
+        Ok(()) if header.starts_with(&[0xff, 0xd8, 0xff]) => CoverFormat::Jpeg,
+        Ok(()) => return Err("Choose a JPEG or PNG file".to_owned()),
+        Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => {
+            return Err("Choose a JPEG or PNG file".to_owned());
+        }
+        Err(err) => return Err(format!("Could not read image ({err})")),
+    };
+    Ok((source, format))
+}
 
 /// Shared temporary directory for viewed attachments.
 ///
@@ -89,6 +116,15 @@ pub fn matching(
     limit: usize,
     media: &std::collections::HashSet<String>,
 ) -> Vec<Entry> {
+    matching_where(typed, limit, media, |_| true)
+}
+
+pub(crate) fn matching_where(
+    typed: &str,
+    limit: usize,
+    media: &std::collections::HashSet<String>,
+    include: impl Fn(&Entry) -> bool,
+) -> Vec<Entry> {
     let (directory, prefix) = split(typed);
     let wanted = prefix.to_lowercase();
 
@@ -126,6 +162,7 @@ pub fn matching(
                 media: known,
             })
         })
+        .filter(include)
         .collect();
 
     found.sort_by(|left, right| {

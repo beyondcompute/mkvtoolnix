@@ -197,6 +197,7 @@ track_info_c::operator =(const track_info_c &src) {
   m_field_order                      = src.m_field_order;
 
   m_attach_mode_list                 = src.m_attach_mode_list;
+  m_attachment_names                 = src.m_attachment_names;
 
   m_no_chapters                      = src.m_no_chapters;
   m_no_global_tags                   = src.m_no_global_tags;

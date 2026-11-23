@@ -58,7 +58,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         return;
     };
 
-    path_box::render(frame, area, view, surface(field));
+    path_box::render(frame, area, view.layout, view.theme, surface(field));
 }
 
 fn surface(field: &Saving) -> path_box::Surface {

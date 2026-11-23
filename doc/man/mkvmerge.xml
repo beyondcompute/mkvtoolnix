@@ -1191,6 +1191,20 @@ $ mkvmerge -o out.mkv '(' file.mkv ')'</screen>
      </listitem>
     </varlistentry>
 
+    <varlistentry id="mkvmerge.description.attach_file_base64">
+     <term>
+      <option>--attach-file-base64</option> <parameter>data</parameter>,
+      <option>--attach-file-base64-once</option> <parameter>data</parameter>
+     </term>
+     <listitem>
+      <para>
+       Attach Base64-encoded bytes. Supply <option>--attachment-name</option> and
+       <option>--attachment-mime-type</option> before this option. The <option>--attach-file-base64-once</option>
+       form includes the attachment only in the first output when splitting.
+      </para>
+     </listitem>
+    </varlistentry>
+
     <varlistentry id="mkvmerge.description.enable_legacy_font_mime_types">
      <term><option>--enable-legacy-font-mime-types</option></term>
      <listitem>
@@ -1394,6 +1408,16 @@ $ mkvmerge -o out.mkv '(' file.mkv ')'</screen>
      <listitem>
       <para>
        Don't copy chapters from this file.
+      </para>
+     </listitem>
+    </varlistentry>
+
+    <varlistentry id="mkvmerge.description.attachment_name_override">
+     <term><option>--attachment-name-override</option> <parameter>ID:name</parameter></term>
+     <listitem>
+      <para>
+       Sets the output name of an attachment copied from the following source file.
+       Use the attachment ID reported by <option>--identify</option>.
       </para>
      </listitem>
     </varlistentry>

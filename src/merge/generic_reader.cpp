@@ -114,6 +114,14 @@ generic_reader_c::attachment_requested(int64_t id) {
   return ATTACH_MODE_SKIP;
 }
 
+void
+generic_reader_c::add_input_attachment(attachment_cptr const &attachment) {
+  if (auto it = m_ti.m_attachment_names.find(attachment->ui_id); it != m_ti.m_attachment_names.end())
+    attachment->stored_name = it->second;
+
+  add_attachment(attachment);
+}
+
 int
 generic_reader_c::add_packetizer(generic_packetizer_c *packetizer) {
   if (outputting_webm() && !packetizer->is_compatible_with(OC_WEBM))

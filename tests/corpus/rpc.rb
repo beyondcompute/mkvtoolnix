@@ -21,6 +21,7 @@ require "timeout"
 require "open3"
 require "tmpdir"
 require "fileutils"
+require "zlib"
 
 ROOT_DIR   = File.expand_path("../..", __dir__)
 CORPUS_DIR = File.expand_path(__dir__)
@@ -1052,6 +1053,91 @@ scenario "an attachment is a row, with the bytes it will add" do |c, tmp_dir|
   expect(without < with_attachment - 2_900_000,
          "excluding the attachment saved #{with_attachment - without} of 3,000,000")
   expect(without > streams, "the streams are still there: #{without} against #{streams}")
+end
+
+scenario "cover art commits the reviewed names and thumbnail as one edit" do |c, tmp_dir|
+  png = ->(name, width, height, colour) do
+    chunk = ->(type, data) do
+      [data.bytesize].pack("N") + type.b + data + [Zlib.crc32(type.b + data)].pack("N")
+    end
+    path = File.join(tmp_dir, name)
+    scanlines = ("\0".b + colour.pack("C*") * width) * height
+    File.binwrite(path, "\x89PNG\r\n\x1a\n".b +
+      chunk.call("IHDR", [width, height, 8, 2, 0, 0, 0].pack("NNCCCCC")) +
+      chunk.call("IDAT", Zlib.deflate(scanlines)) + chunk.call("IEND", "".b))
+    path
+  end
+  source = File.join(tmp_dir, "source.mkv")
+  wav = File.join(tmp_dir, "audio.wav")
+  File.binwrite(wav, ["RIFF", 4836, "WAVEfmt ", 16, 1, 1, 48000, 96000, 2, 16, "data", 4800]
+    .pack("a4Va8VvvVVvva4V") + ("\0" * 4800))
+  old = png.call("cover.png", 360, 480, [250, 35, 60])
+  old_small = png.call("small_cover.png", 120, 160, [150, 10, 20])
+  collision = png.call("cover_prev_1.png", 120, 160, [100, 80, 30])
+  poster = png.call("New Poster.png", 600, 900, [25, 160, 110])
+  expect(system(MKVMERGE, "-q", "-o", source, "--attach-file", old, "--attach-file", old_small,
+                "--attach-file", collision, wav), "could not build the cover fixture")
+
+  identify = ->(file) do
+    json, status = Open3.capture2(MKVMERGE, "-J", file)
+    expect(status.success?, "could not identify #{file}")
+    JSON.parse(json).fetch("attachments").to_h { |row| [row.fetch("file_name"), row] }
+  end
+  before = identify.call(source)
+  c.result("merge.new", "paths" => [source])
+  context = c.result("merge.coverArt")
+  same = context.fetch("slots").first
+  rejected = c.call("merge.previewCoverArt", "choices" => [same, same, nil, nil])
+  expect(rejected["error"], "the core accepted one attachment in two cover slots")
+  rejected = c.call("merge.addAttachments", "paths" => [poster, File.join(tmp_dir, "missing.png")])
+  expect(rejected["error"], "an invalid path was accepted in an attachment batch")
+  choices = [{"path" => poster}, {"generate" => true}, nil, nil]
+  plan = c.result("merge.previewCoverArt", "choices" => choices)
+  expect(plan == {
+    "names" => ["cover.png", "small_cover.png", nil, nil],
+    "renames" => [{"from" => "cover.png", "to" => "cover_prev_2.png"},
+                  {"from" => "small_cover.png", "to" => "small_cover_prev_1.png"}],
+  }, "wrong rename plan: #{plan.inspect}")
+  rejected = c.call("merge.applyCoverArt", "choices" => choices, "preview" => plan.merge("renames" => []))
+  expect(rejected["error"], "the core accepted a stale preview")
+  expect(c.result("merge.coverArt") == context, "planning or a refused Apply changed the project")
+
+  applied = c.result("merge.applyCoverArt", "choices" => choices, "preview" => plan)
+  expect(applied["undo"]["label"] == "editing cover art", "cover edit is missing from undo")
+  previewed = c.result("merge.coverArt")
+  expect(previewed["slots"][1] == {"generate" => true}, "the small slot lost its recipe")
+  c.result("merge.undo")
+  expect(c.result("merge.coverArt") == context, "Undo did not restore the original attachments")
+  c.result("merge.redo")
+  expect(c.result("merge.coverArt") == previewed, "Redo did not restore the selected attachments")
+  generated = applied["tracks"].find { |row| row.dig("properties", "generatedCover") }
+  expect(generated && generated["bytes"].positive?, "the generated attachment is missing from state")
+  view = c.result("merge.viewAttachment", "track" => generated.fetch("id"), "into" => tmp_dir)
+  expect(File.binread(view.fetch("path")).byteslice(16, 8).unpack("NN") == [120, 180], "wrong thumbnail dimensions")
+
+  config = File.join(tmp_dir, "cover.mtxcfg")
+  c.result("merge.save", "path" => config)
+  c.result("merge.open", "path" => config)
+  expect(c.result("merge.coverArt")["slots"][1] == {"generate" => true}, "reload lost the generation choice")
+  output = File.join(tmp_dir, "result.mkv")
+  c.result("merge.set", "key" => "destination", "value" => output)
+  c.result("merge.run")
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "ok", "mux failed: #{outcome.inspect}")
+  muxed = identify.call(output)
+  expect(muxed.keys.sort == %w[cover.png cover_prev_1.png cover_prev_2.png small_cover.png small_cover_prev_1.png],
+         "wrong attachments in the mux: #{muxed.keys.inspect}")
+  expect(before["cover.png"]["properties"]["uid"] == muxed["cover_prev_2.png"]["properties"]["uid"],
+         "the renamed source cover got a new UID")
+  extract = ->(name) do
+    path = File.join(tmp_dir, "muxed-#{name}")
+    expect(system(File.join(ROOT_DIR, "src", "mkvextract"), output, "attachments",
+                  "#{muxed.fetch(name).fetch('id')}:#{path}", out: File::NULL), "could not extract #{name}")
+    File.binread(path)
+  end
+  expect(extract.call("cover_prev_2.png") == File.binread(old), "the displaced cover's bytes changed")
+  expect(extract.call("cover.png") == File.binread(poster), "the full-size cover's bytes changed")
+  expect(extract.call("small_cover.png") == File.binread(view.fetch("path")), "the mux changed the generated thumbnail")
 end
 
 scenario "a scan belongs to its file, not to its position" do |c, tmp_dir|

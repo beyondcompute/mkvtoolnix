@@ -1,4 +1,5 @@
 #include "common/common_pch.h"
+#include "mkvtoolnix-gui/merge/attachment.h"
 
 #include <QRegularExpression>
 #include <QVariant>
@@ -391,6 +392,8 @@ Track::saveSettings(Util::ConfigFile &settings)
   settings.setValue("nameWasPresent",                m_nameWasPresent);
   settings.setValue("fixBitstreamTimingInfo",        m_fixBitstreamTimingInfo);
   settings.setValue("name",                          m_name);
+  if (!m_attachmentOutputName.isEmpty()) settings.setValue("attachmentOutputName", m_attachmentOutputName);
+  if (!m_smallCoverData.isEmpty())        settings.setValue("smallCover", m_smallCoverData);
   settings.setValue("codec",                         m_codec);
   settings.setValue("language",                      Q(m_language.format()));
   settings.setValue("tags",                          m_tags);
@@ -479,6 +482,8 @@ Track::loadSettings(MuxConfig::Loader &l) {
   m_trackEnabledFlagWasSet        = l.settings.value("trackEnabledFlagWasSet").toBool();
   m_aacSbrWasDetected             = l.settings.value("aacSbrWasDetected").toBool();
   m_name                          = l.settings.value("name").toString();
+  m_attachmentOutputName          = l.settings.value("attachmentOutputName").toString();
+  m_smallCoverData                = l.settings.value("smallCover").toString();
   m_nameWasPresent                = l.settings.value("nameWasPresent").toBool();
   m_fixBitstreamTimingInfo        = l.settings.value("fixBitstreamTimingInfo").toBool();
   m_codec                         = l.settings.value("codec").toString();
@@ -584,7 +589,14 @@ Track::buildMkvmergeOptions(MkvmergeOptionBuilder &opt)
   auto sid = QString::number(mkvmergeTrackId());
   opt.enabledTrackIds[m_type] << sid;
 
-  if (isTags() || isGlobalTags() || isAttachment())
+  if (isAttachment()) {
+    if (!m_attachmentOutputName.isEmpty())
+      opt.options << u"--attachment-name-override"_s << (sid + u":"_s + m_attachmentOutputName);
+    Attachment::buildSmallCoverOptions(opt.options, attachmentOutputName(), m_codec, m_smallCoverData);
+    return;
+  }
+
+  if (isTags() || isGlobalTags())
     return;
 
   if (!m_delay.isEmpty() || !m_stretchBy.isEmpty())

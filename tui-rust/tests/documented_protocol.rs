@@ -74,6 +74,14 @@ fn sent() -> Vec<(&'static str, Value)> {
 
     let mut props = serde_json::Map::new();
     props.insert("language".to_owned(), Value::String("de".to_owned()));
+    let cover_choices = [
+        Some(wire::CoverSource::Path {
+            path: "Poster.png".to_owned(),
+        }),
+        Some(wire::CoverSource::Generate { generate: true }),
+        None,
+        None,
+    ];
 
     vec![
         (wire::Hello::NAME, as_json(&wire::Hello { check_mkvmerge: true })),
@@ -83,6 +91,29 @@ fn sent() -> Vec<(&'static str, Value)> {
             wire::AddFiles::NAME,
             as_json(&wire::AddFiles {
                 paths: vec!["a.mkv".to_owned()],
+            }),
+        ),
+        (
+            wire::AddAttachments::NAME,
+            as_json(&wire::AddAttachments {
+                paths: vec!["Poster.png".to_owned()],
+            }),
+        ),
+        (wire::CoverArtContext::NAME, as_json(&wire::CoverArtContext {})),
+        (
+            wire::PreviewCoverArt::NAME,
+            as_json(&wire::PreviewCoverArt {
+                choices: cover_choices.clone(),
+            }),
+        ),
+        (
+            wire::ApplyCoverArt::NAME,
+            as_json(&wire::ApplyCoverArt {
+                choices: cover_choices,
+                preview: wire::CoverPlan {
+                    names: [Some("cover.png".to_owned()), Some("small_cover.png".to_owned()), None, None],
+                    renames: Vec::new(),
+                },
             }),
         ),
         (

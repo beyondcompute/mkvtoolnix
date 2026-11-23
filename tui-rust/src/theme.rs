@@ -246,6 +246,17 @@ impl Theme {
             .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
     }
 
+    /// An empty value on an editable or focused control still needs readable contrast.
+    pub fn empty_control_value(&self, focused: bool) -> Style {
+        let (style, gray) = match (self.mode, focused) {
+            (Mode::Dark, false) => (self.editable_cell(CursorState::None), 249),
+            (Mode::Light, false) => (self.editable_cell(CursorState::None), 239),
+            (Mode::Dark, true) => (self.text_entry(), 236),
+            (Mode::Light, true) => (self.text_entry(), 252),
+        };
+        style.fg(Color::Indexed(gray)).add_modifier(Modifier::ITALIC)
+    }
+
     /// Background for the unfilled portion of a progress bar.
     pub fn editable_background(&self) -> Style {
         Style::default().bg(self.editable_ground)
@@ -620,6 +631,12 @@ mod contrast {
 
             for (name, style) in [
                 ("editable cell", theme.editable_cell(CursorState::None)),
+                ("empty editable control", theme.empty_control_value(false)),
+                ("empty focused control", theme.empty_control_value(true)),
+                (
+                    "accent on editable cell",
+                    theme.editable_cell(CursorState::None).fg(theme.accent),
+                ),
                 ("idle cursor row", theme.row(CursorState::Idle)),
                 ("focused cursor row", theme.row(CursorState::Focused)),
                 ("idle cursor lane", theme.editable_cell(CursorState::Idle)),

@@ -127,6 +127,7 @@ pub enum Action {
     Encode,
     /// Open a source file or `.mtxcfg` configuration.
     Open,
+    OpenAttachments,
     /// Save the current configuration to a `.mtxcfg` file.
     Save,
     /// Open a file to append onto the file under the cursor.
@@ -144,6 +145,7 @@ pub enum Action {
     CycleLog,
     /// Extract and open the current attachment in the desktop viewer.
     View,
+    CoverArt,
     Quit,
 }
 
@@ -173,7 +175,12 @@ impl Action {
     pub fn opens_a_surface(self) -> bool {
         matches!(
             self,
-            Self::EditRow | Self::EditColumn | Self::View | Self::Encode | Self::Append
+            Self::EditRow
+                | Self::EditColumn
+                | Self::View
+                | Self::CoverArt
+                | Self::Encode
+                | Self::Append
         )
     }
 
@@ -207,6 +214,8 @@ impl Action {
             | Self::EditRow
             | Self::EditColumn
             | Self::View
+            | Self::CoverArt
+            | Self::OpenAttachments
             | Self::CloseFile
             | Self::Append => Scope::Contextual,
 
@@ -220,8 +229,10 @@ impl Action {
 
             Self::EditDestination
             | Self::Open
+            | Self::OpenAttachments
             | Self::Save
             | Self::Append
+            | Self::CoverArt
             | Self::Undo
             | Self::Redo => Rank::Standing,
 
@@ -271,6 +282,7 @@ impl Action {
             Self::Mux => "mux",
             Self::Encode => "encode",
             Self::Open => "open",
+            Self::OpenAttachments => "open attachments",
             Self::Save => "save cfg",
             Self::Append => "append",
             Self::CloseFile => "close",
@@ -280,6 +292,7 @@ impl Action {
             Self::EditColumn => "edit column",
             Self::CycleLog => "show log",
             Self::View => "view",
+            Self::CoverArt => "cover art",
             Self::Quit => "quit",
         }
     }
@@ -312,9 +325,11 @@ impl Action {
             | Self::EditColumn
             | Self::CycleLog
             | Self::View
+            | Self::CoverArt
             | Self::Mux
             | Self::Encode
             | Self::Open
+            | Self::OpenAttachments
             | Self::Save
             | Self::Append
             | Self::CloseFile
@@ -327,6 +342,7 @@ impl Action {
         match self {
             Self::ToggleAppended => Some(Self::Append),
             Self::EditColumn => Some(Self::EditRow),
+            Self::OpenAttachments => Some(Self::Open),
 
             Self::CycleLog
             | Self::ClearCell
@@ -350,6 +366,7 @@ impl Action {
             | Self::EditDestination
             | Self::EditRow
             | Self::View
+            | Self::CoverArt
             | Self::Mux
             | Self::Encode
             | Self::Open
@@ -387,6 +404,7 @@ impl Action {
             | Self::Mux
             | Self::Encode
             | Self::Open
+            | Self::OpenAttachments
             | Self::Save
             | Self::Append
             | Self::CloseFile
@@ -394,6 +412,7 @@ impl Action {
             | Self::EditRow
             | Self::EditColumn
             | Self::View
+            | Self::CoverArt
             | Self::Point(..)
             | Self::PointCell(..)
             | Self::ActivateCell(..)
@@ -419,6 +438,7 @@ pub enum Mode {
     Confirming(Confirm),
     /// Re-encode settings dialog.
     Encoding(Encode),
+    CoverArt(Box<crate::cover_session::Editing>),
     /// File/configuration open or append browser.
     Opening(Opening),
     /// Configuration save or output destination browser.
@@ -438,7 +458,7 @@ impl Mode {
     /// Whether a modal box is drawn over the main panes.
     pub fn covers_the_panes(&self) -> bool {
         match self {
-            Self::Encoding(_) | Self::Opening(_) | Self::Saving(_) => true,
+            Self::Encoding(_) | Self::CoverArt(_) | Self::Opening(_) | Self::Saving(_) => true,
             Self::Browsing | Self::Choosing(_) | Self::Entering(_) | Self::Confirming(_) => false,
         }
     }
@@ -450,6 +470,7 @@ impl Mode {
             | Self::Opening(_)
             | Self::Saving(_)
             | Self::Encoding(_)
+            | Self::CoverArt(_)
             | Self::Entering(_) => true,
             Self::Browsing | Self::Choosing(_) => false,
         }
@@ -463,6 +484,7 @@ impl Mode {
             Self::Choosing(field) => Anchor::Rows(field.tracks().to_vec()),
             Self::Entering(prompt) => Anchor::Rows(prompt.tracks.clone()),
             Self::Encoding(setup) => Anchor::Rows(vec![setup.track().to_owned()]),
+            Self::CoverArt(edit) => Anchor::Rows(vec![edit.anchor.clone()]),
         }
     }
 }
@@ -612,6 +634,7 @@ fn graphemes_before(value: &str, byte: usize) -> usize {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Opens {
     Beside,
+    Attachments,
     After(String),
 }
 
@@ -624,9 +647,15 @@ pub struct Opening {
     /// Whether `at` names an active list row rather than a typed path with no completion.
     row_chosen: bool,
     what: Opens,
-    media: std::collections::HashSet<String>,
+    files: OpeningFiles,
     /// Marked absolute file paths in selection order.
     marked: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum OpeningFiles {
+    Media(std::collections::HashSet<String>),
+    CoverImages,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -637,7 +666,35 @@ enum OpeningTarget {
     File,
 }
 
+pub enum ImagePickerOutcome {
+    Continue,
+    Selected(std::path::PathBuf),
+    Cancel,
+}
+
 impl Opening {
+    fn new(query: String, what: Opens, files: OpeningFiles) -> Self {
+        let mut field = Self {
+            query: TextField::with_value(query),
+            matches: Vec::new(),
+            at: 0,
+            row_chosen: false,
+            what,
+            files,
+            marked: Vec::new(),
+        };
+        field.relist();
+        field
+    }
+
+    pub fn cover_images() -> Self {
+        Self::new(
+            crate::paths::current_directory(),
+            Opens::Beside,
+            OpeningFiles::CoverImages,
+        )
+    }
+
     pub fn query(&self) -> &str {
         self.query.as_str()
     }
@@ -679,6 +736,7 @@ impl Opening {
     pub fn label(&self) -> &'static str {
         match self.what {
             Opens::Beside => "open",
+            Opens::Attachments => "add attachments",
             Opens::After(_) => "append to",
         }
     }
@@ -727,7 +785,22 @@ impl Opening {
 
     fn relist(&mut self) {
         let query = self.query.as_str();
-        self.matches = crate::paths::matching(query, 200, &self.media);
+        self.matches = match &self.files {
+            OpeningFiles::Media(media) => crate::paths::matching(query, 200, media),
+            OpeningFiles::CoverImages => {
+                crate::paths::matching_where(query, 200, &std::collections::HashSet::new(), |entry| {
+                    entry.directory
+                        || std::path::Path::new(&entry.name)
+                            .extension()
+                            .and_then(std::ffi::OsStr::to_str)
+                            .is_some_and(|suffix| {
+                                ["jpg", "jpeg", "png"]
+                                    .iter()
+                                    .any(|image| suffix.eq_ignore_ascii_case(image))
+                            })
+                })
+            }
+        };
         let has_parent = crate::paths::parent_directory(query).is_some();
         if has_parent {
             self.matches.insert(
@@ -791,6 +864,102 @@ impl Opening {
         self.at = at;
         self.row_chosen = true;
         true
+    }
+
+    fn navigate(&mut self, action: OpeningAction) {
+        match action {
+            OpeningAction::Step(down) => self.step(down),
+            OpeningAction::Backspace => self.backspace(),
+            OpeningAction::Complete => self.complete(),
+            OpeningAction::Upwards => self.upwards(),
+            OpeningAction::Commit | OpeningAction::Mark | OpeningAction::Leave => {}
+        }
+    }
+
+    fn upwards(&mut self) {
+        let current = self.query.as_str();
+        let trimmed = current.trim_end_matches('/');
+        let left = std::path::Path::new(trimmed)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        let Some(cut) = trimmed.rfind('/') else {
+            return;
+        };
+        let above = &current[..=cut];
+        if above == current {
+            return;
+        }
+        self.query.set(above.to_owned());
+        self.relist();
+        if let Some(left) = left {
+            self.select_directory(&left);
+        }
+    }
+
+    fn parent(&mut self) {
+        if let Some((parent, left)) = crate::paths::parent_directory(self.query.as_str()) {
+            self.query.set(parent);
+            self.relist();
+            self.select_directory(&left);
+        }
+    }
+
+    fn complete(&mut self) {
+        if self.target() == OpeningTarget::Parent {
+            self.parent();
+        } else if let Some(entry) = self.chosen() {
+            let taken = crate::paths::taken(self.query.as_str(), entry);
+            self.query.set(taken);
+            self.relist();
+        }
+    }
+
+    fn walk_if_directory(&mut self) -> bool {
+        match self.target() {
+            OpeningTarget::Parent | OpeningTarget::Directory => {
+                self.complete();
+                true
+            }
+            OpeningTarget::File | OpeningTarget::TypedPath => false,
+        }
+    }
+
+    fn chosen_path(&self) -> String {
+        match self.chosen() {
+            Some(entry) => crate::paths::taken(self.query.as_str(), entry),
+            None => crate::paths::expand(self.query.as_str()),
+        }
+    }
+
+    pub fn key_in_image_picker(
+        &mut self,
+        key: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) -> ImagePickerOutcome {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let action = find_surface_action(OPENING_KEYS, key, modifiers, |action| {
+            action != OpeningAction::Mark
+        });
+        match action {
+            Some(OpeningAction::Leave) => return ImagePickerOutcome::Cancel,
+            Some(OpeningAction::Commit) => {
+                if !self.walk_if_directory() {
+                    let path = self.chosen_path();
+                    if !path.is_empty() {
+                        return ImagePickerOutcome::Selected(path.into());
+                    }
+                }
+            }
+            Some(action) => self.navigate(action),
+            None => {
+                if let KeyCode::Char(character) = key
+                    && !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                {
+                    self.accept(character);
+                }
+            }
+        }
+        ImagePickerOutcome::Continue
     }
 }
 
@@ -1722,7 +1891,9 @@ const OPENING_KEYS: &[SurfaceBinding<OpeningAction>] = &[
 
 fn opening_label(action: OpeningAction, field: &Opening) -> Option<&'static str> {
     let marked = field.marked();
+    let cover_images = matches!(field.files, OpeningFiles::CoverImages);
     Some(match action {
+        OpeningAction::Commit if cover_images => "choose image",
         OpeningAction::Commit if marked == 1 => "open it",
         OpeningAction::Commit if marked > 1 => "open them",
         OpeningAction::Commit if field.chosen().is_none() => "open what is typed",
@@ -1731,6 +1902,7 @@ fn opening_label(action: OpeningAction, field: &Opening) -> Option<&'static str>
         OpeningAction::Leave if marked > 0 => "clear",
         OpeningAction::Leave => "cancel",
 
+        OpeningAction::Mark if cover_images => return None,
         OpeningAction::Mark if marked == 1 => "unmark",
         OpeningAction::Mark if marked > 0 => "mark",
         OpeningAction::Mark if field.chosen().is_none() => return None,
@@ -2352,6 +2524,7 @@ pub struct App {
     media: std::collections::HashSet<String>,
     schema: Vec<crate::wire::Property>,
     desktop: bool,
+    supports_cover_art: bool,
     opened_in: Option<String>,
     encoders: Encoders,
     pending_encode: Option<Pending>,
@@ -2403,6 +2576,7 @@ impl App {
             media: std::collections::HashSet::new(),
             schema: Vec::new(),
             desktop: false,
+            supports_cover_art: false,
             opened_in: None,
             showing: (0, 0),
         }
@@ -3208,9 +3382,11 @@ impl App {
             | Action::EditColumn
             | Action::CycleLog
             | Action::View
+            | Action::CoverArt
             | Action::Mux
             | Action::Encode
             | Action::Open
+            | Action::OpenAttachments
             | Action::Save
             | Action::Append
             | Action::ToggleAppended
@@ -3328,6 +3504,8 @@ impl App {
                 .then_some(Transition::ScrollTo(pane, offset)),
 
             Action::Open => Some(Transition::BeginOpening(Opens::Beside)),
+            Action::OpenAttachments => (self.supports_cover_art && !self.state.global.webm)
+                .then_some(Transition::BeginOpening(Opens::Attachments)),
             Action::Save => self.facts.open().then_some(Transition::BeginSaving),
             Action::Append => self
                 .file_under_cursor()
@@ -3389,6 +3567,19 @@ impl App {
                 .column_property()
                 .filter(|property| !self.rows_for(property).is_empty())
                 .map(|property| Transition::Ask(Request::Externalise(Target::Column(property)))),
+
+            Action::CoverArt => self
+                .current_track()
+                .filter(|track| {
+                    self.supports_cover_art
+                        && self.focus() == Focus::Tracks
+                        && !self.state.global.webm
+                        && track.copy
+                        && track.is_cover_image()
+                })
+                .map(|track| {
+                    Transition::Ask(Request::OpenCoverArt { track: track.id.clone() })
+                }),
 
             Action::View => self
                 .desktop
@@ -3524,10 +3715,12 @@ impl App {
             Action::Redo => self.state.redo.can.then_some(Transition::Ask(Request::Redo)),
 
             Action::ToggleCopy => match (self.focus, self.current_track()) {
-                (Focus::Tracks, Some(track)) => Some(Transition::Ask(Request::SetCopy {
-                    track: track.id.clone(),
-                    copy: !track.copy,
-                })),
+                (Focus::Tracks, Some(track)) if !track.generated_cover() => {
+                    Some(Transition::Ask(Request::SetCopy {
+                        track: track.id.clone(),
+                        copy: !track.copy,
+                    }))
+                }
                 _ => None,
             },
 
@@ -3954,9 +4147,42 @@ impl App {
             Mode::Opening(_) => self.key_in_opening(key, modifiers),
             Mode::Saving(_) => self.key_in_saving(key, modifiers),
             Mode::Encoding(_) => self.key_in_encode(key, modifiers),
+            Mode::CoverArt(_) => {
+                let Mode::CoverArt(editor) = &mut self.mode else {
+                    return None;
+                };
+                let (cancelled, request) = editor.key(key, modifiers);
+                if cancelled {
+                    self.mode = Mode::Browsing;
+                }
+                request
+            }
             Mode::Entering(_) => self.key_in_prompt(key, modifiers),
             Mode::Browsing | Mode::Choosing(_) => None,
         }
+    }
+
+    pub fn start_cover_art(&mut self, catalog: crate::wire::CoverCatalog, track: &str) -> bool {
+        if let Some(editor) = crate::cover_session::Editing::open(catalog, track) {
+            self.mode = Mode::CoverArt(Box::new(editor));
+            return true;
+        }
+        false
+    }
+
+    pub fn learn_cover_art(&mut self, supported: bool) {
+        self.supports_cover_art = supported;
+    }
+
+    pub fn cover_editor(&mut self) -> Option<&mut crate::cover_session::Editing> {
+        match &mut self.mode {
+            Mode::CoverArt(editor) => Some(editor),
+            _ => None,
+        }
+    }
+
+    pub fn finish_cover_art(&mut self) {
+        self.mode = Mode::Browsing;
     }
 
     pub fn key_in_confirm(
@@ -4190,6 +4416,7 @@ impl App {
             Mode::Choosing(_) => self.commit_typing(),
             Mode::Entering(_) => self.commit_prompt(),
             Mode::Encoding(_)
+            | Mode::CoverArt(_)
             | Mode::Opening(_)
             | Mode::Saving(_)
             | Mode::Browsing
@@ -4211,18 +4438,12 @@ impl App {
             .clone()
             .unwrap_or_else(crate::paths::current_directory);
 
-        let mut field = Opening {
-            query: TextField::with_value(query),
-            matches: Vec::new(),
-            at: 0,
-            row_chosen: false,
-            what,
-            media: self.media.clone(),
-            marked: Vec::new(),
+        let media = if matches!(what, Opens::Attachments) {
+            std::collections::HashSet::new()
+        } else {
+            self.media.clone()
         };
-        field.relist();
-
-        self.mode = Mode::Opening(field);
+        self.mode = Mode::Opening(Opening::new(query, what, OpeningFiles::Media(media)));
     }
 
     pub fn opening(&self) -> Option<&Opening> {
@@ -4542,17 +4763,8 @@ impl App {
 
         match action {
             OpeningAction::Commit => return self.commit_opening(),
-            OpeningAction::Step(down) => {
-                self.step_opening(down);
-            }
             OpeningAction::Mark => {
                 self.mark_in_opening();
-            }
-            OpeningAction::Complete => {
-                self.take_completion();
-            }
-            OpeningAction::Upwards => {
-                self.upwards_in_opening();
             }
             OpeningAction::Leave => {
                 if self.unmark_all_in_opening() {
@@ -4562,11 +4774,10 @@ impl App {
                 self.remember_opening();
                 self.mode = Mode::Browsing;
             }
-            OpeningAction::Backspace => {
-                let Mode::Opening(field) = &mut self.mode else {
-                    return None;
-                };
-                field.backspace();
+            action => {
+                if let Mode::Opening(field) = &mut self.mode {
+                    field.navigate(action);
+                }
             }
         }
 
@@ -4614,48 +4825,6 @@ impl App {
             .map(|cut| field.query()[..=cut].to_owned());
     }
 
-    fn upwards_in_opening(&mut self) -> bool {
-        let Mode::Opening(field) = &mut self.mode else {
-            return false;
-        };
-
-        let current = field.query.as_str();
-        let trimmed = current.trim_end_matches('/');
-        let left = std::path::Path::new(trimmed)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        let Some(cut) = trimmed.rfind('/') else {
-            return false;
-        };
-
-        let above = current[..=cut].to_owned();
-        if above == current {
-            return false;
-        }
-
-        field.query.set(above);
-        field.relist();
-        if let Some(left) = left {
-            field.select_directory(&left);
-        }
-
-        true
-    }
-
-    fn parent_in_opening(&mut self) -> bool {
-        let Mode::Opening(field) = &mut self.mode else {
-            return false;
-        };
-        let Some((parent, left)) = crate::paths::parent_directory(field.query.as_str()) else {
-            return false;
-        };
-
-        field.query.set(parent);
-        field.relist();
-        field.select_directory(&left);
-        true
-    }
-
     pub fn point_in_opening(&mut self, entry: usize) -> bool {
         let Mode::Opening(field) = &mut self.mode else {
             return false;
@@ -4674,37 +4843,11 @@ impl App {
         }
     }
 
-    fn take_completion(&mut self) -> bool {
-        let upwards = self
-            .mode
-            .opening()
-            .is_some_and(|field| field.target() == OpeningTarget::Parent);
-        if upwards {
-            return self.parent_in_opening();
-        }
-
-        let Mode::Opening(field) = &mut self.mode else {
-            return false;
-        };
-        let Some(entry) = field.chosen().cloned() else {
-            return false;
-        };
-
-        let taken = crate::paths::taken(field.query.as_str(), &entry);
-        field.query.set(taken);
-        field.relist();
-        true
-    }
-
     fn commit_opening(&mut self) -> Option<Request> {
-        let target = self.mode.opening()?.target();
-        if target == OpeningTarget::Parent {
-            self.parent_in_opening();
+        let Mode::Opening(field) = &mut self.mode else {
             return None;
-        }
-
-        if target == OpeningTarget::Directory {
-            self.take_completion();
+        };
+        if field.walk_if_directory() {
             return None;
         }
 
@@ -4714,10 +4857,7 @@ impl App {
             return None;
         };
 
-        let path = match field.chosen() {
-            Some(entry) => crate::paths::taken(field.query.as_str(), entry),
-            None => crate::paths::expand(field.query.as_str()),
-        };
+        let path = field.chosen_path();
 
         if path.is_empty() {
             return None;
@@ -4745,6 +4885,7 @@ impl App {
 
         Some(match field.what {
             Opens::Beside => Request::AddFiles { paths },
+            Opens::Attachments => Request::AddAttachments { paths },
             Opens::After(target) => Request::AppendFiles { paths, target },
         })
     }
@@ -5026,7 +5167,7 @@ mod opening {
             at: 0,
             row_chosen: false,
             what: Opens::Beside,
-            media: std::collections::HashSet::new(),
+            files: OpeningFiles::Media(std::collections::HashSet::new()),
             marked: Vec::new(),
         }
     }

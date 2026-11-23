@@ -190,6 +190,14 @@ decodeRequest(QString const &method,
     return ChaptersOf{p.text(Q("file"))};
   if (method == Q("merge.viewAttachment"))
     return ViewAttachment{p.text(Q("track")), p.text(Q("into"))};
+  if (method == Q("merge.coverArt"))
+    return CoverArtContext{};
+  if (method == Q("merge.addAttachments"))
+    return AddAttachments{p.list(Q("paths"))};
+  if (method == Q("merge.previewCoverArt"))
+    return PreviewCoverArt{p.array(Q("choices"))};
+  if (method == Q("merge.applyCoverArt"))
+    return ApplyCoverArt{p.array(Q("choices")), p.object(Q("preview"))};
   if (method == Q("merge.editTags"))
     return EditTags{p.text(Q("track")), p.text(Q("into"))};
   if (method == Q("merge.replaceMetadata"))

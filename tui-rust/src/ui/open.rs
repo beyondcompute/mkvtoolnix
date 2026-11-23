@@ -5,6 +5,8 @@ use ratatui::Frame;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::{Opening, Opens};
+use crate::layout::Layout;
+use crate::theme::Theme;
 
 use super::{path_box, View};
 
@@ -23,7 +25,29 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         return;
     };
 
-    path_box::render(frame, area, view, surface(field, view.state));
+    path_box::render(
+        frame,
+        area,
+        view.layout,
+        view.theme,
+        surface(field, view.state),
+    );
+}
+
+pub fn render_image_picker(
+    frame: &mut Frame,
+    layout: &Layout,
+    theme: &Theme,
+    field: &Opening,
+    error: Option<&str>,
+) {
+    path_box::render(
+        frame,
+        frame.area(),
+        layout,
+        theme,
+        listing(field, " open image ".to_owned(), error),
+    );
 }
 
 /// Superscript mark position when more than one file is marked.
@@ -36,6 +60,7 @@ fn order_of(field: &Opening, entry: &crate::paths::Entry) -> Option<&'static str
 fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
     let title = match field.what() {
         Opens::Beside => " open ".to_owned(),
+        Opens::Attachments => " add attachments ".to_owned(),
         Opens::After(id) => {
             let onto = state
                 .files
@@ -52,7 +77,10 @@ fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
             format!(" append to {onto} ")
         }
     };
+    listing(field, title, None)
+}
 
+fn listing(field: &Opening, title: String, error: Option<&str>) -> path_box::Surface {
     let footer = format!(" {}", crate::app::opening_keys_row(field));
 
     path_box::Surface {
@@ -76,7 +104,7 @@ fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
             })
             .collect(),
         at: field.at(),
-        error: None,
+        error: error.map(str::to_owned),
         actions: Vec::new(),
         title,
         empty: " nothing here by that name".to_owned(),

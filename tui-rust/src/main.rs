@@ -1,5 +1,7 @@
 //! mtx-tui — a terminal front-end for MKVToolNix.
 
+mod cover_preview;
+
 use mtx_tui::{app, core, keys, layout, model, mouse, preview, session, theme, ui, wire};
 use session::{apply, describe, drain_encoder, drain_notifications, languages};
 
@@ -21,6 +23,10 @@ struct Options {
     /// Render a sample layout and exit, without touching the core.
     #[arg(long)]
     preview: bool,
+
+    /// Try the cover art dialog interactively with sample attachments.
+    #[arg(long, conflicts_with_all = ["preview", "keys", "once", "inspect", "theme_probe", "files"])]
+    preview_cover: bool,
 
     /// Size to render for, as WIDTHxHEIGHT.
     #[arg(long, default_value = "100x24")]
@@ -87,7 +93,12 @@ fn main() -> std::process::ExitCode {
         };
     }
 
-    match run(&options, width, height) {
+    let result = if options.preview_cover {
+        cover_preview::run(theme::Theme::of(selected_theme(options.theme).1)).map(|()| None)
+    } else {
+        run(&options, width, height)
+    };
+    match result {
         Ok(Some(frame)) => {
             println!("{frame}");
             std::process::ExitCode::SUCCESS
@@ -151,15 +162,16 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     let mut client = Client::spawn(&binary, &env, scratch).map_err(|e| e.to_string())?;
 
     // Verify protocol version and mkvmerge availability upfront.
-    client
+    let greeting = client
         .ask_with_timeout(
             wire::Hello {
                 check_mkvmerge: true,
             },
             std::time::Duration::from_secs(5),
         )
-        .map_err(|e| describe(&client, e))?
-        .check_core()?;
+        .map_err(|e| describe(&client, e))?;
+    greeting.check_core()?;
+    let supports_cover_art = greeting.capabilities.iter().any(|name| name == "coverArt");
 
     // Best-effort sidecar start; machines without an encoder keep `e` dimmed/informative.
     let (encoder, encoders) = mtx_tui::encoder::start(scratch);
@@ -214,6 +226,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         mode,
         !options.no_measure,
         scratch,
+        supports_cover_art,
     );
     outcome.map(|()| None)
 }
@@ -720,6 +733,7 @@ fn interactive(
     mode: theme::Mode,
     measure: bool,
     scratch: &Path,
+    supports_cover_art: bool,
 ) -> Result<(), String> {
     use crossterm::event::{self, Event};
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
@@ -763,6 +777,7 @@ fn interactive(
     let keymap = keys::default_keymap();
     let mut application = App::starting_from(state, opening_directory);
 
+    application.learn_cover_art(supports_cover_art);
     application.learn_encoders(encoders);
     application.knows_media(session::media_extensions(&mut client));
     application.learn_schema(

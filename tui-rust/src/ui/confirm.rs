@@ -1,7 +1,6 @@
 //! Confirmation modal dialog surface.
 
 use ratatui::layout::Rect;
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
@@ -96,25 +95,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         .collect();
     lines.push(Line::from(""));
 
-    let actions = answers(confirm.chosen());
-    let mut spans = Vec::new();
-    let mut used = 0;
-    for ((from, to, _), action) in path_box::button_positions(width, &actions)
-        .into_iter()
-        .zip(&actions)
-    {
-        spans.push(Span::raw(" ".repeat(from.saturating_sub(used))));
-        let style = match action.chosen {
-            true => view.theme.text_entry(),
-            false => Style::default().fg(view.theme.text),
-        };
-        spans.push(Span::styled(
-            path_box::button(action.shown, to - from),
-            style,
-        ));
-        used = to;
-    }
-    lines.push(Line::from(spans));
+    lines.push(path_box::action_line(width, &answers(confirm.chosen()), view.theme));
 
     let footer = match confirm.chosen().is_some() {
         true => " arrows choose  enter answers  esc cancel",

@@ -35,7 +35,7 @@ Capabilities are strings, and additive features are announced rather than implie
 by the protocol number, so a partial implementation can say what it supports:
 `merge`, `identify`, `structure`, `options`, `jobs`, `notifications`,
 `trackEditing`, `undo`, `languages`, `encodedTrack`, `trackEditBatch`,
-`moveOutcome`, `moveCheckpoint`.
+`moveOutcome`, `moveCheckpoint`, `coverArt`.
 
 ## Identification
 
@@ -145,11 +145,28 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
 | `merge.chaptersOf {file}` | the chapters inside a source file, flattened |
 | `merge.viewAttachment {track, into}` | writes one attachment out; `{path, kind, bytes}` |
+| `merge.addAttachments {paths}` | attaches the paths as files in one undoable edit and returns the state |
+| `merge.coverArt` | `{images, slots}` for the current Matroska project |
+| `merge.previewCoverArt {choices}` | `{names, renames}` for the draft, without changing the project |
+| `merge.applyCoverArt {choices, preview}` | applies the reviewed draft as one undoable edit and returns the state |
 | `merge.editTags {track, into}` | writes one tags row out as XML, to be edited and handed back; `{path}` |
 | `merge.removeFiles {files, continues?}` | |
 | `merge.moveFiles {files, direction, continues?, afterMove?}` | one position per call, with `moved` and an optional `moveCheckpoint` beside the state fields |
 | `merge.moveTracks {tracks, direction, continues?, afterMove?}` | one position per call, with `moved` and an optional `moveCheckpoint` beside the state fields |
 | `merge.canDrop {tracks, target?}` | a query, so a front-end can refuse before trying |
+
+Cover slots are ordered poster, small poster, landscape, small landscape.
+The catalog includes `{id, name, path?}` for each selectable image. `path`
+is present for attachments backed by a file on disk.
+Each choice is `null`, `{image: id}`, `{path: path}`, or `{generate: true}`
+for a small slot with a full-size image. A preview includes the output name for
+each slot and the `{from, to}` pairs for displaced covers. Apply recomputes the
+preview before making any changes. The embedded attachment is renamed in the
+mux so its bytes and UID are preserved. Generated thumbnails follow their
+parent's copy state and are saved with the project so reopening it does not
+depend on temporary files. State reports the thumbnail as an attachment with
+`properties.generatedCover`. Change its inclusion through the cover selector
+or the parent's copy flag.
 
 `continues` folds an edit into the one before it for undo, and every method that
 can form a multi-call gesture takes it. **The first call's label wins**, and the

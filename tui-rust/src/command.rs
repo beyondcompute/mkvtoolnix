@@ -39,6 +39,9 @@ pub enum Request {
     AddFiles {
         paths: Vec<String>,
     },
+    AddAttachments {
+        paths: Vec<String>,
+    },
     /// Start a fresh configuration from command-line paths via `merge.new` (clears undo history).
     StartFrom {
         paths: Vec<String>,
@@ -63,6 +66,11 @@ pub enum Request {
     View {
         track: String,
     },
+    OpenCoverArt {
+        track: String,
+    },
+    PreviewCoverArt,
+    ApplyCoverArt,
     /// Batch of track edits from an `$EDITOR` session, applied as one undoable operation.
     SetMany {
         edits: Vec<crate::document::Edit>,
@@ -133,6 +141,10 @@ impl Request {
 
             Self::Externalise(_)
             | Self::View { .. }
+            | Self::AddAttachments { .. }
+            | Self::OpenCoverArt { .. }
+            | Self::PreviewCoverArt
+            | Self::ApplyCoverArt
             | Self::SetMany { .. }
             | Self::ReplaceMetadata { .. }
             | Self::SaveConfig { .. }

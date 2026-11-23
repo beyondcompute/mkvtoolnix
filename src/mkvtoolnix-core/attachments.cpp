@@ -5,8 +5,10 @@
 #include <matroska/KaxSemantic.h>
 
 #include <QDir>
+#include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
+#include <QTemporaryFile>
 
 #include "common/ebml.h"
 #include "common/kax_analyzer.h"
@@ -209,6 +211,65 @@ safeStem(QString const &name) {
   }
 
   return stem;
+}
+
+static std::optional<Viewable>
+copyForViewing(QIODevice &source, QString const &into, QString &error) {
+  auto sample = source.peek(65536);
+  auto kind = kindOf(reinterpret_cast<unsigned char const *>(sample.constData()), sample.size());
+  auto extension = extensionFor(kind);
+  if (extension.isEmpty()) {
+    error = Q("not a kind of file this offers to open");
+    return {};
+  }
+
+  QDir dir{into};
+  QTemporaryFile destination{dir.filePath(Q("attachment-XXXXXX") + extension)};
+  if (!dir.mkpath(Q(".")) || !destination.open()) {
+    error = Q("could not create an attachment preview in %1").arg(into);
+    return {};
+  }
+
+  QByteArray buffer(65536, '\0');
+  uint64_t size = 0;
+  for (;;) {
+    auto bytes = source.read(buffer.data(), buffer.size());
+    if ((bytes < 0) || (destination.write(buffer.constData(), bytes) != bytes)) {
+      error = Q("could not copy the attachment for viewing");
+      return {};
+    }
+    if (!bytes)
+      break;
+    size += bytes;
+  }
+
+  auto path = destination.fileName();
+  if (!destination.flush()) {
+    error = Q("could not finish writing the attachment preview");
+    return {};
+  }
+  destination.close();
+  QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+  destination.setAutoRemove(false);
+  return Viewable{path, kind, size};
+}
+
+std::optional<Viewable>
+viewAttachmentFile(QString const &fileName, QString const &into, QString &error) {
+  QFile source{fileName};
+  if (!QFileInfo{fileName}.isFile() || !source.open(QIODevice::ReadOnly)) {
+    error = Q("could not read %1").arg(fileName);
+    return {};
+  }
+  return copyForViewing(source, into, error);
+}
+
+std::optional<Viewable>
+viewAttachmentData(QByteArray const &bytes, QString const &into, QString &error) {
+  QBuffer source;
+  source.setData(bytes);
+  source.open(QIODevice::ReadOnly);
+  return copyForViewing(source, into, error);
 }
 
 std::optional<Viewable>

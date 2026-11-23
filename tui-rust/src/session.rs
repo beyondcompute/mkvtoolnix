@@ -146,6 +146,7 @@ pub fn apply(
         }
 
         Request::AddFiles { paths } => client.ask(wire::AddFiles { paths }).map(Some),
+        Request::AddAttachments { paths } => client.ask(wire::AddAttachments { paths }).map(Some),
         Request::StartFrom { paths } => client.ask(wire::NewConfig { paths }).map(Some),
         Request::AppendFiles { paths, target } => {
             client.ask(wire::AppendFiles { paths, target }).map(Some)
@@ -198,6 +199,43 @@ pub fn apply(
         Request::View { .. } => {
             note = Some("viewing needs a desktop".to_owned());
             Ok(None)
+        }
+
+        Request::OpenCoverArt { track } => client.ask(wire::CoverArtContext {}).map(|catalog| {
+            if application.start_cover_art(catalog, &track) {
+                preview_cover_art(client, application);
+            } else {
+                note = Some("That image is no longer available for cover art".to_owned());
+            }
+            None
+        }),
+
+        Request::PreviewCoverArt => {
+            preview_cover_art(client, application);
+            Ok(None)
+        }
+
+        Request::ApplyCoverArt => {
+            if let Some(editor) = application.cover_editor()
+                && let Some(preview) = editor.plan.clone()
+            {
+                let request = wire::ApplyCoverArt { choices: editor.choices(), preview };
+                match client.ask_with_timeout(request, std::time::Duration::from_secs(45)) {
+                    Ok(state) => {
+                        application.finish_cover_art();
+                        Ok(Some(state))
+                    }
+                    Err(error) => {
+                        preview_cover_art(client, application);
+                        if let Some(editor) = application.cover_editor() {
+                            editor.error = Some(error.to_string());
+                        }
+                        Ok(None)
+                    }
+                }
+            } else {
+                Ok(None)
+            }
         }
 
         Request::SetMany { edits } => {
@@ -304,6 +342,14 @@ pub fn apply(
 
     if note.is_some() {
         application.message = note;
+    }
+}
+
+fn preview_cover_art(client: &mut Client, application: &mut app::App) {
+    if let Some(editor) = application.cover_editor() {
+        let reply = client.ask(wire::PreviewCoverArt { choices: editor.choices() });
+        editor.error = reply.as_ref().err().map(ToString::to_string);
+        editor.plan = reply.ok();
     }
 }
 

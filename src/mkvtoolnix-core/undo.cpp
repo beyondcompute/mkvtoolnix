@@ -18,6 +18,8 @@ collect(Merge::SourceFile const &file,
         QList<Merge::Track *> &tracks) {
   for (auto const &track : file.m_tracks)
     tracks << track.get();
+  for (auto const &attachment : file.m_attachedFiles)
+    tracks << attachment.get();
 
   for (auto const &appended : file.m_appendedFiles)
     collect(*appended, tracks);
@@ -49,6 +51,7 @@ Arrangement::of(Merge::MuxConfig const &config) {
     arrangement.muxThis[track]        = track->m_muxThis;
     arrangement.properties[track]     = Properties{
       track->m_name, track->m_tags, track->m_delay, track->m_stretchBy, track->m_defaultDuration, track->m_characterSet,
+      track->m_attachmentOutputName, track->m_smallCoverData,
       track->m_language, track->m_compression,
       track->m_defaultTrackFlag, track->m_hearingImpairedFlag, track->m_visualImpairedFlag,
       track->m_textDescriptionsFlag, track->m_originalFlag, track->m_commentaryFlag,
@@ -78,6 +81,8 @@ Arrangement::restore(Merge::MuxConfig &config)
     auto const &was = it.value();
 
     track.m_name                 = was.name;
+    track.m_attachmentOutputName = was.attachmentOutputName;
+    track.m_smallCoverData        = was.smallCoverData;
     track.m_tags                 = was.tags;
     track.m_delay                = was.delay;
     track.m_stretchBy            = was.stretchBy;
@@ -110,6 +115,8 @@ bool
 Arrangement::Properties::operator==(Properties const &other)
   const {
   return (name == other.name)
+      && (attachmentOutputName == other.attachmentOutputName)
+      && (smallCoverData == other.smallCoverData)
       && (tags == other.tags)
       && (delay == other.delay)
       && (stretchBy == other.stretchBy)
@@ -273,7 +280,7 @@ Globals::operator==(Globals const &other)
 
 Snapshot
 Snapshot::of(Merge::MuxConfig const &config) {
-  return Snapshot{Arrangement::of(config), Layout::of(config), Globals::of(config)};
+  return Snapshot{Arrangement::of(config), Layout::of(config), Globals::of(config), config.m_attachments};
 }
 
 void
@@ -285,12 +292,14 @@ Snapshot::restore(Merge::MuxConfig &config)
   layout.restore(config);
   arrangement.restore(config);
   globals.restore(config);
+  config.m_attachments = attachments;
 }
 
 bool
 Snapshot::operator==(Snapshot const &other)
   const {
-  return (arrangement == other.arrangement) && (layout == other.layout) && (globals == other.globals);
+  return (arrangement == other.arrangement) && (layout == other.layout) && (globals == other.globals)
+      && (attachments == other.attachments);
 }
 
 bool

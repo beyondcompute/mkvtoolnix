@@ -187,6 +187,11 @@ pub struct SaveConfig {
 }
 
 #[derive(Serialize)]
+pub struct AddAttachments {
+    pub paths: Vec<String>,
+}
+
+#[derive(Serialize)]
 pub struct MoveFiles {
     pub files: Vec<String>,
     pub direction: Direction,
@@ -330,6 +335,54 @@ pub struct ChaptersOf {
 pub struct ViewAttachment<'a> {
     pub track: String,
     pub into: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct CoverArtContext {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CoverSource {
+    Image { image: String },
+    Path { path: String },
+    Generate { generate: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CoverImage {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CoverCatalog {
+    pub images: Vec<CoverImage>,
+    pub slots: [Option<CoverSource>; 4],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoverRename {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoverPlan {
+    pub names: [Option<String>; 4],
+    pub renames: Vec<CoverRename>,
+}
+
+#[derive(Serialize)]
+pub struct PreviewCoverArt {
+    pub choices: [Option<CoverSource>; 4],
+}
+
+#[derive(Serialize)]
+pub struct ApplyCoverArt {
+    pub choices: [Option<CoverSource>; 4],
+    pub preview: CoverPlan,
 }
 
 /// Writes a tags row's XML into directory `into` for `$EDITOR` (`merge.editTags`).
@@ -551,6 +604,7 @@ methods! {
     Shutdown        => "core.shutdown",      Acknowledged;
     WholeState      => "merge.state",        State, decode_state;
     AddFiles        => "merge.addFiles",     State, decode_state;
+    AddAttachments  => "merge.addAttachments", State, decode_state;
     InstallEncodedTrack<'_> => "merge.installEncodedTrack", StateReply<Replacement>;
     NewConfig       => "merge.new",           State, decode_state;
     AppendFiles     => "merge.appendFiles",  State, decode_state;
@@ -570,6 +624,9 @@ methods! {
     TrackSchema     => "merge.trackSchema",  Schema;
     ChaptersOf      => "merge.chaptersOf",   Chapters;
     ViewAttachment<'_> => "merge.viewAttachment", Viewable;
+    CoverArtContext => "merge.coverArt", CoverCatalog;
+    PreviewCoverArt => "merge.previewCoverArt", CoverPlan;
+    ApplyCoverArt => "merge.applyCoverArt", State, decode_state;
     EditTags<'_>    => "merge.editTags",     Tagged;
     ReplaceMetadata => "merge.replaceMetadata", State, decode_state;
 

@@ -30,6 +30,9 @@ Attachment::saveSettings(Util::ConfigFile &settings)
   settings.setValue("description", m_description);
   settings.setValue("MIMEType",    m_MIMEType);
   settings.setValue("style",       static_cast<int>(m_style));
+  if (!m_coverName.isEmpty())      settings.setValue("coverName",     m_coverName);
+  if (!m_smallCoverData.isEmpty()) settings.setValue("smallCover",     m_smallCoverData);
+  if (!m_copy)                    settings.setValue("copy",          false);
 }
 
 void
@@ -39,6 +42,9 @@ Attachment::loadSettings(MuxConfig::Loader &l) {
   m_description = l.settings.value("description").toString();
   m_MIMEType    = l.settings.value("MIMEType").toString();
   m_style       = static_cast<Style>(l.settings.value("style").toInt());
+  m_coverName   = l.settings.value("coverName").toString();
+  m_smallCoverData = l.settings.value("smallCover").toString();
+  m_copy        = l.settings.value("copy", true).toBool();
 
   if ((StyleMin > m_style) || (StyleMax < m_style))
     throw InvalidSettingsX{};
@@ -52,11 +58,27 @@ Attachment::guessMIMEType() {
 void
 Attachment::buildMkvmergeOptions(Util::CommandLineOptions &opt)
   const {
+  if (!m_copy)
+    return;
+
   if (!m_description.isEmpty()) opt << u"--attachment-description"_s << m_description;
-  if (!m_name.isEmpty())        opt << u"--attachment-name"_s        << m_name;
+  if (!outputName().isEmpty())  opt << u"--attachment-name"_s        << outputName();
   if (!m_MIMEType.isEmpty())    opt << u"--attachment-mime-type"_s   << m_MIMEType;
 
   opt << (ToAllFiles == m_style ? u"--attach-file"_s : u"--attach-file-once"_s) << Util::CommandLineOption::fileName(m_fileName);
+  buildSmallCoverOptions(opt, outputName(), m_MIMEType, m_smallCoverData, m_style == ToFirstFile);
+}
+
+void
+Attachment::buildSmallCoverOptions(Util::CommandLineOptions &opt,
+                                   QString const &name,
+                                   QString const &mime,
+                                   QString const &data,
+                                   bool once) {
+  if (!data.isEmpty())
+    opt << u"--attachment-name"_s << (u"small_"_s + name)
+        << u"--attachment-mime-type"_s << mime
+        << (once ? u"--attach-file-base64-once"_s : u"--attach-file-base64"_s) << data;
 }
 
 }

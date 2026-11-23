@@ -609,6 +609,14 @@ impl File {
 }
 
 impl Track {
+    pub fn is_cover_image(&self) -> bool {
+        !self.generated_cover() && matches!(&self.what, What::Attached { content_type, .. }
+            if matches!(content_type.as_str(), "image/jpeg" | "image/png"))
+    }
+
+    pub fn generated_cover(&self) -> bool {
+        self.properties.get("generatedCover").and_then(serde_json::Value::as_bool) == Some(true)
+    }
     /// Fixed 3-column flag summary (`D` default, `F` forced, `!` disabled).
     pub fn flag_glyphs(&self) -> String {
         format!(

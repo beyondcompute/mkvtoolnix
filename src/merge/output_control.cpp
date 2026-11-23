@@ -388,18 +388,29 @@ add_attachment(attachment_cptr const &attachment) {
   // check if we already have another attachment stored. This can happen
   // if we're concatenating files.
   if (0 != attachment->id) {
-    for (auto &ex_attachment : g_attachments)
-      if ((   (ex_attachment->id == attachment->id)
-           && !mtx::hacks::is_engaged(mtx::hacks::NO_VARIABLE_DATA))
+    auto const &name = attachment->stored_name.empty() ? attachment->name : attachment->stored_name;
+    bool needsNewUid = false;
+    for (auto &ex_attachment : g_attachments) {
+      bool sameUid = ex_attachment->id == attachment->id;
+      bool renamed = !ex_attachment->stored_name.empty() || !attachment->stored_name.empty();
+      auto const &existingName = ex_attachment->stored_name.empty() ? ex_attachment->name : ex_attachment->stored_name;
+      if ((sameUid && (!renamed || (name == existingName)) && !mtx::hacks::is_engaged(mtx::hacks::NO_VARIABLE_DATA))
           ||
-          (   (ex_attachment->name             == attachment->name)
+          (   (name                            == existingName)
            && (ex_attachment->description      == attachment->description)
            && (ex_attachment->data->get_size() == attachment->data->get_size())
            && (ex_attachment->source_file      != attachment->source_file)
            && !attachment->source_file.empty()))
         return attachment->id;
 
-    add_unique_number(attachment->id, UNIQUE_ATTACHMENT_IDS);
+      if (sameUid && renamed && (name != existingName))
+        needsNewUid = true;
+    }
+
+    if (needsNewUid)
+      attachment->id = create_unique_number(UNIQUE_ATTACHMENT_IDS);
+    else
+      add_unique_number(attachment->id, UNIQUE_ATTACHMENT_IDS);
 
   } else
     // No ID yet. Let's assign one.
