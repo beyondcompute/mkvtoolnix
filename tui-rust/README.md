@@ -481,7 +481,7 @@ directory and filename are separate state and sit above a browser containing
 browser and is selected initially. Arrows select a browser row or the button and
 Enter activates it: moving through a directory, replacing the named
 configuration, or saving the filename in the shown directory. Saving supplies
-`.mtxcfg` when omitted and asks for an explicit `y` before replacement. The core
+`.mtxcfg` when omitted and asks for confirmation before replacement. The core
 commits atomically and answers an error without removing the old file when
 writing fails.
 
@@ -489,5 +489,27 @@ writing fails.
 
 - **Discover attachments in Open and change file roles.** Let users move a
   whole file between source and attachment roles.
-- **Multi-select tracks.** The core already accepts batches. A selection
-  gesture should make the set of affected tracks clear before an edit.
+- **Choose a character set.** Use a searchable selector backed by the core's
+  supported character sets for text subtitles and chapters.
+- **Cancel a size scan while keeping the file open.** Show that the scan was
+  cancelled and let the user request it again.
+- **Reload a changed input.** Preserve edits where the core can match the
+  old and new tracks reliably. Report any edits that cannot be carried over.
+- **Support pointer input for property edits and re-encoding.** Let users
+  select an editable property or encoder option directly and give each
+  click the same effect as the corresponding keyboard action.
+- **Make action feedback clear.** Name successful Undo and Redo operations
+  even when the changed row is offscreen. Distinguish command failures from
+  routine notices, as the mux log already does.
+- **Show the full key list.** Derive it from the active bindings so keys
+  hidden by a narrow status bar are still discoverable.
+- **Preview the mux command.** Show the arguments returned by the core before
+  starting the mux.
+
+Revisit **multi-select** when a concrete batch edit is awkward with the
+row and column editors. Revisit a **queue UI** when there is a workflow
+that needs managing several jobs from the terminal.
+
+The original working notes and review are in Git at
+`git show f6ce02462:tui-rust/todo.txt` and
+`git show 55c8bb325:tui-rust/review.txt`.

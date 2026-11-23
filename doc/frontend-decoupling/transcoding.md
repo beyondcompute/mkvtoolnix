@@ -36,6 +36,9 @@ Keep timestamp alignment in integration tests. In a multi-track fixture, an
 audio stream starting at 1.000 seconds came out at 1.001 seconds with libopus.
 ffmpeg normalized the starting timestamp in a single-track fixture. Check
 alignment against the actual source rather than inferring it from the codec.
+Preserving all timestamps would also keep large absolute clock offsets in
+some transport streams. Decide which time origin the output should use
+before changing the default.
 
 ## Discover capabilities and test both ends
 

@@ -110,6 +110,17 @@ problem.
 
 ---
 
+## Identification changes to prepare for submission
+
+- **Video bit depth.** The fork reads precision from the video stream when
+  available. The parser tests are in [bit_depth.cpp](tests/unit/common/bit_depth.cpp).
+  Review and update the affected upstream identification fixtures before
+  sending the change.
+- **Tag values from other containers.** The fork exposes the values alongside
+  the count when the reader synthesizes tags from the source metadata.
+  Coordinate the published schema with upstream and validate generated
+  examples. [Identification contract](doc/frontend-decoupling/protocol.md#identification)
+
 ## Not for upstream
 
 Fork-only, listed so the boundary is clear:
