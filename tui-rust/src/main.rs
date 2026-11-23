@@ -1554,8 +1554,14 @@ fn interactive(
                 }
 
                 if let Some(field) = application.mode().opening() {
-                    let landed =
-                        ui::open::hit(area, field, &application.state, mouse.column, mouse.row);
+                    let landed = ui::open::hit(
+                        area,
+                        settings.borders,
+                        field,
+                        &application.state,
+                        mouse.column,
+                        mouse.row,
+                    );
 
                     use crossterm::event::{MouseButton, MouseEventKind};
 
@@ -1581,7 +1587,8 @@ fn interactive(
                 }
 
                 if let Some(field) = application.mode().saving() {
-                    let landed = ui::save::hit(area, field, mouse.column, mouse.row);
+                    let landed =
+                        ui::save::hit(area, settings.borders, field, mouse.column, mouse.row);
 
                     use crossterm::event::{MouseButton, MouseEventKind};
                     match (mouse.kind, landed) {

@@ -294,6 +294,11 @@ would be one stray press from discarding the session. There is no double click t
 tell them apart — terminal mouse reporting has no such event, only two presses and
 a clock. A click beside the box does nothing.
 
+The file dialogs keep their controls in place while browsing or filtering,
+including in empty directories. Reserving space for short lists or inline
+errors leaves some blank rows and keeps the controls steady. Rendering and
+hit testing share the same geometry so an empty row has no click target.
+
 **A file being read spins after its name**, in the lane `≠` and `▲` use, because
 what those say is about the file's bytes and so is this. They win it while they
 have something to say: both are red, bold and permanent, and a warning that blinks

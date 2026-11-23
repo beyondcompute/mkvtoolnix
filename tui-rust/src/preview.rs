@@ -3513,11 +3513,6 @@ mod tests {
         // last line, which is the footer, so the box ended on the blank above it:
         // an empty row at the bottom, and no keys named anywhere in a box whose
         // whole job is to say what enter will do.
-        //
-        // Both shapes are checked, because they are different lengths: a list is
-        // its entries plus four lines, and an empty one is five whatever the count
-        // says. One formula could satisfy either and not both, which is how the
-        // empty case would have stayed broken after a fix aimed at the other.
         let directory = std::env::temp_dir().join(format!("mtx-open-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("a scratch directory");
@@ -3542,8 +3537,16 @@ mod tests {
             application.mode().opening().expect("still open").clone()
         };
 
-        for (what, field) in [("a list", &listing), ("nothing to list", &empty)] {
-            let text = characters(&render_opening(&state, &Layout::default(), 80, 24, field));
+        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let layout = Layout::default();
+        let footers = [("a list", &listing), ("nothing to list", &empty)].map(|(what, field)| {
+            let text = characters(&render_opening(
+                &state,
+                &layout,
+                area.width,
+                area.height,
+                field,
+            ));
 
             let footer = text
                 .iter()
@@ -3559,9 +3562,109 @@ mod tests {
                 below.contains('\u{2570}') || below.contains('\u{2518}'),
                 "{what}: something sits between the keys and the frame:\n{below}"
             );
-        }
+            if field.matches().is_empty() {
+                let message = text
+                    .iter()
+                    .position(|line| line.contains("nothing here by that name"))
+                    .expect("an empty list message");
+                assert_eq!(
+                    crate::ui::open::hit(area, layout.borders, field, &state, 40, message as u16),
+                    Some(None)
+                );
+            }
+            footer
+        });
+        assert_eq!(footers[0], footers[1]);
 
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_open_box_stays_in_place_during_navigation_and_filtering() {
+        use crate::app::{Action, App, Opening};
+        use crossterm::event::{KeyCode, KeyModifiers};
+        use ratatui::layout::Rect;
+
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let busy = root.path().join("busy");
+        std::fs::create_dir(&busy).expect("a busy directory");
+        std::fs::create_dir(root.path().join("empty")).expect("an empty directory");
+        for index in 0..30 {
+            std::fs::write(busy.join(format!("take-{index:02}.mkv")), []).expect("a fixture file");
+        }
+        let state = sample_state();
+        let mut app =
+            App::starting_from(state.clone(), Some(format!("{}/", root.path().display())));
+        app.act(Action::Open);
+
+        let area = Rect::new(0, 0, 80, 24);
+        let layout = Layout::default();
+        let directory_name = format!("{}/", root.path().file_name().unwrap().to_string_lossy());
+        let positions = |field: &Opening| {
+            let text = characters(&render_opening(
+                &state,
+                &layout,
+                area.width,
+                area.height,
+                field,
+            ));
+            let row = |text_on_row: &str| {
+                text.iter()
+                    .position(|line| line.contains(text_on_row))
+                    .unwrap_or_else(|| panic!("no {text_on_row:?} in:\n{}", text.join("\n")))
+            };
+            [
+                row(" open "),
+                row(&directory_name),
+                row("../"),
+                row("esc cancel"),
+            ]
+        };
+        let initial = positions(app.opening().expect("the open box"));
+
+        for (directory, matches) in [
+            ("busy", 31),
+            ("..", 3),
+            ("empty", 1),
+            ("..", 3),
+            ("busy", 31),
+        ] {
+            let field = app.opening().expect("the open box");
+            let index = field
+                .matches()
+                .iter()
+                .position(|entry| entry.directory && entry.name == directory)
+                .expect("a directory to enter");
+            assert!(app.point_in_opening(index));
+            assert!(
+                app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE)
+                    .is_none()
+            );
+            let field = app.opening().expect("the open box");
+            assert_eq!(field.matches().len(), matches);
+            assert_eq!(positions(field), initial, "after entering {directory}");
+        }
+
+        app.key_in_opening(KeyCode::Char('z'), KeyModifiers::NONE);
+        let filtered = app.opening().expect("the filtered list");
+        assert_eq!(filtered.matches().len(), 1, "only the parent entry");
+        assert_eq!(positions(filtered), initial);
+        assert_eq!(
+            crate::ui::open::hit(
+                area,
+                layout.borders,
+                filtered,
+                &state,
+                40,
+                initial[2] as u16 + 1
+            ),
+            Some(None),
+            "a click below the entries lands inside the box"
+        );
+        app.key_in_opening(KeyCode::Backspace, KeyModifiers::NONE);
+        let restored = app.opening().expect("the restored list");
+        assert_eq!(restored.matches().len(), 31);
+        assert_eq!(positions(restored), initial);
     }
 
     /// A question is a box, where the thing it is about was.
@@ -3683,6 +3786,91 @@ mod tests {
             footer.contains("arrows, tab move"),
             "tab is offered without saying it only moves:\n{footer}"
         );
+    }
+
+    #[test]
+    fn saving_buttons_stay_in_place_as_directory_errors_appear_and_clear() {
+        use crate::app::{Action, App, Saving};
+        use crossterm::event::{KeyCode, KeyModifiers};
+        use ratatui::layout::Rect;
+
+        let layout = Layout::default();
+        for (action, title, button) in [
+            (Action::Save, "save configuration", "[ Save ]"),
+            (
+                Action::EditDestination,
+                " destination ",
+                "[ Use destination ]",
+            ),
+        ] {
+            let root = tempfile::tempdir().expect("a temporary directory");
+            let empty = root.path().join("empty");
+            std::fs::create_dir(&empty).expect("an empty directory");
+            for name in ["a.mtxcfg", "b.mtxcfg", "a.mkv", "b.mkv"] {
+                std::fs::write(root.path().join(name), []).expect("a fixture file");
+            }
+            let mut state = sample_state();
+            state.global.destination = root.path().join("out.mkv").to_string_lossy().into_owned();
+            let mut app =
+                App::starting_from(state.clone(), Some(format!("{}/", root.path().display())));
+            app.act(action);
+
+            let positions = |field: &Saving| {
+                let area = Rect::new(0, 0, 80, 24);
+                let text = characters(&render_saving(
+                    &state,
+                    &layout,
+                    area.width,
+                    area.height,
+                    field,
+                ));
+                let row = |wanted: &str| {
+                    text.iter()
+                        .position(|line| line.contains(wanted))
+                        .unwrap_or_else(|| panic!("no {wanted:?} in:\n{}", text.join("\n")))
+                };
+                let button_y = row(button);
+                let button_x = column_of(&text[button_y], button).expect("the button column");
+                assert_eq!(
+                    crate::ui::save::hit(
+                        area,
+                        layout.borders,
+                        field,
+                        button_x as u16,
+                        button_y as u16
+                    ),
+                    Some(Some(field.save_at()))
+                );
+                assert_eq!(
+                    text[button_y - 1].contains("directory does not exist"),
+                    field.directory_error().is_some()
+                );
+                [row(title), button_y, row("esc cancel")]
+            };
+            let initial = positions(app.saving().expect("a save box"));
+
+            assert!(app.point_in_saving(1));
+            assert!(
+                app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE)
+                    .is_none()
+            );
+            assert_eq!(
+                positions(app.saving().expect("the empty directory")),
+                initial
+            );
+
+            std::fs::remove_dir(&empty).expect("remove the directory being listed");
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+            let field = app.saving().expect("the missing directory");
+            assert_eq!(field.directory_error(), Some("directory does not exist"));
+            assert_eq!(positions(field), initial);
+
+            std::fs::create_dir(&empty).expect("restore the directory");
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+            let field = app.saving().expect("the restored directory");
+            assert_eq!(field.directory_error(), None);
+            assert_eq!(positions(field), initial);
+        }
     }
 
     /// Labelled values share one column, taken from the widest label.
@@ -4315,9 +4503,10 @@ mod tests {
 
         let (state, field) = opened_over(&directory);
         let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let layout = Layout::default();
         let text = characters(&render_opening(
             &state,
-            &Layout::default(),
+            &layout,
             area.width,
             area.height,
             &field,
@@ -4332,7 +4521,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no row for {wanted}"));
             let x = column_of(&text[y], wanted).expect("the name's column") as u16;
 
-            let landed = crate::ui::open::hit(area, &field, &state, x, y as u16)
+            let landed = crate::ui::open::hit(area, layout.borders, &field, &state, x, y as u16)
                 .unwrap_or_else(|| panic!("{wanted} is on a row the box says is outside it"));
             let entry = landed
                 .unwrap_or_else(|| panic!("{wanted} is on a row the box says is not an entry"));
@@ -4362,7 +4551,7 @@ mod tests {
         let entries: Vec<u16> = (0..area.height)
             .filter(|y| {
                 matches!(
-                    crate::ui::open::hit(area, &field, &state, 40, *y),
+                    crate::ui::open::hit(area, layout.borders, &field, &state, 40, *y),
                     Some(Some(_))
                 )
             })
@@ -4376,7 +4565,7 @@ mod tests {
         // And outside is outside: a click beside the box is not a click on its
         // first entry, and it is not one on the table behind it either.
         assert_eq!(
-            crate::ui::open::hit(area, &field, &state, 0, 0),
+            crate::ui::open::hit(area, layout.borders, &field, &state, 0, 0),
             None,
             "the corner of the screen was inside the box"
         );
@@ -4386,70 +4575,79 @@ mod tests {
 
     #[test]
     fn a_click_in_a_scrolled_open_box_counts_from_the_window() {
-        // The case the arithmetic can get wrong in a way the short list cannot
-        // show: more entries than the box lists, so the first row on screen is not
-        // the first entry. The box's window follows its cursor, so the offset a
-        // click has to add is not a scroll position anyone stored -- it is worked
-        // out from where the cursor is, in two places that must agree.
-        let directory =
-            std::env::temp_dir().join(format!("mtx-open-scrolled-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("a scratch directory");
-
+        let directory = tempfile::tempdir().expect("a temporary directory");
         for index in 0..30 {
-            std::fs::write(directory.join(format!("take-{index:02}.mkv")), [])
+            std::fs::write(directory.path().join(format!("take-{index:02}.mkv")), [])
                 .expect("a fixture file");
         }
 
-        let state: State = serde_json::from_str(&format!(
-            r#"{{"global":{{}},"files":[{{"id":"f0","fileName":"{}/take-00.mkv"}}],"tracks":[]}}"#,
-            directory.display()
-        ))
-        .expect("the fixture should parse");
-
-        let mut application = crate::app::App::new(state.clone());
+        let state = sample_state();
+        let mut application = crate::app::App::starting_from(
+            state.clone(),
+            Some(format!("{}/", directory.path().display())),
+        );
         application.act(crate::app::Action::Open);
 
-        // All the way down, which is what pushes the window past the top.
-        for _ in 0..29 {
+        for _ in 0..30 {
             application.step_opening(true);
         }
 
-        let field = application.mode().opening().expect("still open").clone();
-        assert!(field.at() > 0, "the fixture did not move the cursor");
-
-        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
-        let text = characters(&render_opening(
-            &state,
-            &Layout::default(),
-            area.width,
-            area.height,
-            &field,
-        ));
+        let field = application.opening().expect("still open");
+        assert_eq!(
+            field.chosen().map(|entry| entry.name.as_str()),
+            Some("take-29.mkv")
+        );
 
         // The last row of the list is the entry the cursor is on, and a click
         // there has to name *that* entry rather than the one at the same distance
         // from the top of the list.
+        let layout = Layout::default();
         let chosen = field.matches()[field.at()].shown();
-        let y = text
-            .iter()
-            .rposition(|line| line.contains(&chosen))
-            .expect("the chosen row") as u16;
+        for (height, borders, visible) in [
+            (30, layout.borders, 18),
+            (24, layout.borders, 17),
+            (8, layout.borders, 4),
+            (8, crate::layout::BorderStyle::None, 5),
+        ] {
+            let area = ratatui::layout::Rect::new(0, 0, 80, height);
+            let layout = Layout {
+                borders,
+                ..layout.clone()
+            };
+            let text = characters(&render_opening(
+                &state,
+                &layout,
+                area.width,
+                area.height,
+                field,
+            ));
+            assert_eq!(
+                text.iter().filter(|line| line.contains("take-")).count(),
+                visible,
+                "{height} rows, {borders:?}"
+            );
+            let y = text
+                .iter()
+                .rposition(|line| line.contains(&chosen))
+                .expect("the chosen row") as u16;
 
-        assert_eq!(
-            crate::ui::open::hit(area, &field, &state, 40, y),
-            Some(Some(field.at())),
-            "a click on the chosen row named a different entry:\n{}",
-            text.join("\n")
-        );
+            assert_eq!(
+                crate::ui::open::hit(area, borders, field, &state, 40, y),
+                Some(Some(field.at())),
+                "a click on the chosen row named a different entry:\n{}",
+                text.join("\n")
+            );
 
-        // And the row above it is the one above it in the list, not entry zero.
-        assert_eq!(
-            crate::ui::open::hit(area, &field, &state, 40, y - 1),
-            Some(Some(field.at() - 1))
-        );
-
-        let _ = std::fs::remove_dir_all(&directory);
+            assert_eq!(
+                crate::ui::open::hit(area, borders, field, &state, 40, y - 1),
+                Some(Some(field.at() - 1))
+            );
+            assert!(
+                text[y as usize + 1].contains("esc cancel"),
+                "{height} rows, {borders:?}:\n{}",
+                text.join("\n")
+            );
+        }
     }
 
     #[test]

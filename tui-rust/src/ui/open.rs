@@ -8,17 +8,19 @@ use ratatui::Frame;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::{Opening, Opens};
+use crate::layout::BorderStyle;
 
 use super::{path_box, View};
 
 pub fn hit(
     area: Rect,
+    borders: BorderStyle,
     field: &Opening,
     state: &crate::model::State,
     x: u16,
     y: u16,
 ) -> Option<Option<usize>> {
-    path_box::hit(area, &surface(field, state), x, y)
+    path_box::hit(area, borders, &surface(field, state), x, y)
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) {
@@ -99,7 +101,7 @@ fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
             })
             .collect(),
         at: field.at(),
-        fields_after: Vec::new(),
+        error: None,
         actions: Vec::new(),
         title,
         empty: " nothing here by that name".to_owned(),

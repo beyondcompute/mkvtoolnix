@@ -8,11 +8,18 @@ use ratatui::layout::Rect;
 use ratatui::Frame;
 
 use crate::app::Saving;
+use crate::layout::BorderStyle;
 
 use super::{path_box, View};
 
-pub fn hit(area: Rect, field: &Saving, x: u16, y: u16) -> Option<Option<usize>> {
-    path_box::hit(area, &surface(field), x, y)
+pub fn hit(
+    area: Rect,
+    borders: BorderStyle,
+    field: &Saving,
+    x: u16,
+    y: u16,
+) -> Option<Option<usize>> {
+    path_box::hit(area, borders, &surface(field), x, y)
 }
 
 fn actions(field: &Saving) -> Vec<path_box::Action> {
@@ -158,15 +165,7 @@ fn surface(field: &Saving) -> path_box::Surface {
         )
         .collect(),
         at: field.list_at(),
-        fields_after: error
-            .map(|error| path_box::Field {
-                label: None,
-                value: error.to_owned(),
-                caret: None,
-                dim: true,
-            })
-            .into_iter()
-            .collect(),
+        error: error.map(str::to_owned),
         actions: actions(field),
         title: title.to_owned(),
         empty: empty.to_owned(),
