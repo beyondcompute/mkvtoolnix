@@ -538,9 +538,17 @@ only what our mirror does.
 
 ## The RPC seam
 
+`rake tests:fork` builds the tools and runs the fork's source, identification,
+RPC, corpus, Qt differential, and front-end smoke tests together.
+
 ```sh
 rake tests:rpc
 ```
+
+The RPC task checks its driver with local subprocesses before running the core
+scenarios. Missing optional fixture tools are reported as skips. The mux cases
+in `d-jobs` record the expected core process exit in `case.json` alongside the
+expected mux log.
 
 `mkvtoolnix-core serve` speaks JSON-RPC 2.0 over stdin and stdout. Everything
 else in this directory drives the CLI, one process per operation; this suite

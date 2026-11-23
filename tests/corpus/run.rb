@@ -227,8 +227,12 @@ def run_case(kase, bin, opts)
       return record_or_compare(kase, actual, opts)
     end
 
-    # A failing mux is a legitimate outcome for seam D, not a broken case.
-    unless status.success? || (kase.seam == "d-jobs")
+    if kase.seam == "d-jobs"
+      expected_exit = kase.meta.fetch("exit_status")
+      unless status.exitstatus == expected_exit
+        return [ :fail, "expected mux command exit #{expected_exit}, got #{status}\n#{stderr}" ]
+      end
+    elsif !status.success?
       return [ :error, "exit status #{status.exitstatus}\n#{stderr.lines.reject { |l| l =~ NOISE }.join}" ]
     end
 
@@ -284,7 +288,7 @@ opts = {
 }
 only = ARGV.each_cons(2).find { |a, _| a == "--only" }&.last
 
-bin = ENV["MTXCORE_BIN"] || File.join(ROOT_DIR, "src", "mkvtoolnix-core", "mkvtoolnix-core")
+bin = File.expand_path(ENV["MTXCORE_BIN"] || File.join(ROOT_DIR, "src", "mkvtoolnix-core", "mkvtoolnix-core"))
 
 unless File.executable?(bin)
   abort "corpus: #{bin} is not executable.\n" \

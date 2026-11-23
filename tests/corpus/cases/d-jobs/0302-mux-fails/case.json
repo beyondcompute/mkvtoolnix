@@ -2,5 +2,6 @@
   "seam": "d-jobs",
   "profile": "default.ini",
   "script": "mux.script",
+  "exit_status": 1,
   "description": "Any exit code other than 0 or 1 is a failure. The #GUI#error line is counted separately from warnings."
 }

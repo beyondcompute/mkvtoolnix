@@ -1236,8 +1236,12 @@ namespace :tests do
 
   desc "Drive the JSON-RPC seam: framing, session state and stable ids (needs 'rake apps:core')"
   task :rpc do
+    run "ruby ./tests/corpus/rpc_client_test.rb"
     run "./tests/corpus/rpc.rb"
   end
+
+  desc "Build and run the fork's native core and front-end integration tests"
+  task :fork => %w[apps:mkvmerge apps:mkvextract apps:core apps:harness tests:source tests:identification tests:rpc tests:corpus tests:differential tests:frontend]
 
   desc "Run the Rust front-end's tests and lints (needs a cargo on PATH)"
   task :tui do

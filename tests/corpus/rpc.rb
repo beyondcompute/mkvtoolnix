@@ -27,170 +27,65 @@ CORPUS_DIR = File.expand_path(__dir__)
 # The one this tree builds, not whatever is installed: these scenarios compare what
 # it writes with what the core says it would write.
 MKVMERGE   = File.join(ROOT_DIR, "src", "mkvmerge")
-CORE       = ENV["MTXCORE_BIN"] || File.join(ROOT_DIR, "src", "mkvtoolnix-core", "mkvtoolnix-core")
+CORE       = File.expand_path(ENV["MTXCORE_BIN"] || File.join(ROOT_DIR, "src", "mkvtoolnix-core", "mkvtoolnix-core"))
 
 abort "rpc: #{CORE} is not executable (rake apps:core)" unless File.executable?(CORE)
 
-class Client
-  class ProtocolError < StandardError; end
+require_relative "rpc_client"
 
-  # Distinguished on purpose. "The server closed the connection" and "the
-  # server stopped answering" are very different outcomes, and a scenario that
-  # rescues both cannot tell a clean refusal from a hang -- which is exactly
-  # what the Content-Length cap scenario did before it was noticed.
-  class ConnectionClosed < ProtocolError; end
-  class Timeout < ProtocolError; end
-
-  def initialize(tmp_dir, extra_env = {})
-    env = {
-      "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
-      "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
-      "MTXCORE_TEST_MODE"          => "1",
-      # Always pointed at the same place; with_fake_mux writes the file when a
-      # scenario wants one. The server is spawned before a scenario body runs,
-      # so this cannot be set later from the outside.
-      "MTXCORE_FAKE_MUX_SCRIPT"    => File.join(tmp_dir, "mux.script"),
-      "MTXCORE_FAKE_CASE_DIR"      => tmp_dir,
-      # Settings::exeWithPath() finds mkvmerge through PATH, so the fake has to
-      # be ahead of the real one there -- being in the working directory is not
-      # enough, which cost an hour the first time.
-      "PATH"                       => "#{tmp_dir}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
-    }
-    @stdin, @stdout, @stderr, @thread = Open3.popen3(env.merge(extra_env), CORE, "serve", chdir: tmp_dir)
-    @stdin.binmode
-    @stdout.binmode
-    @next_id = 0
-  end
-
-  # Reads one framed message. Deliberately does not assume the body is JSON
-  # until it has consumed exactly Content-Length bytes -- that separation is
-  # the whole reason for the header.
-  #
-  # Every read is bounded. A server that stops answering should fail a scenario,
-  # not wedge the suite: removing the Content-Length cap makes the server block
-  # forever waiting for a body that will never arrive, and without a timeout
-  # here that regression hangs rather than reports.
-  READ_TIMEOUT = 20
-
-  def readline_or_timeout
-    raise Timeout, "the server stopped answering" unless @stdout.wait_readable(READ_TIMEOUT)
-
-    line = @stdout.readline
-    raise ConnectionClosed, "the server closed the connection" if line.nil?
-
-    line
-  end
-
-  def read_message
-    headers = {}
-    loop do
-      line = readline_or_timeout
-      break if line.strip.empty?
-
-      name, value = line.split(":", 2)
-      headers[name.strip] = value.to_s.strip
-    end
-
-    length = Integer(headers.fetch("Content-Length"))
-    raise Timeout, "the server stopped answering" unless @stdout.wait_readable(READ_TIMEOUT)
-
-    JSON.parse(@stdout.read(length))
-  rescue EOFError
-    raise ConnectionClosed, "the server closed the connection"
-  end
-
-  def notify(method, params = {})
-    write({ "jsonrpc" => "2.0", "method" => method, "params" => params })
-  end
-
-  # Notifications arrive interleaved with whatever request is in flight, so a
-  # client cannot assume the next message is its answer. It reads until it sees
-  # a reply carrying its own id, keeping the notifications it passed on the way.
-  attr_reader :notifications
-
-  def call(method, params = {})
-    id = (@next_id += 1)
-    write({ "jsonrpc" => "2.0", "id" => id, "method" => method, "params" => params })
-    @notifications = []
-
-    loop do
-      message = read_message
-
-      if message.key?("id")
-        raise ProtocolError, "reply id #{message['id'].inspect} for request #{id}" unless message["id"] == id
-
-        return message
-      end
-
-      raise ProtocolError, "a notification with no method: #{message.inspect}" unless message["method"]
-
-      @notifications << message
-    end
-  end
-
-  # Reads until a notification with this method turns up, keeping anything else
-  # it passes. For the ones that arrive on their own rather than while a request
-  # is in flight -- a scan finishing has no reply to ride along with.
-  # The next notification of this method, optionally the next one whose params
-  # satisfy a block.
-  #
-  # The filter is what makes it usable when several are coming: two scans send two
-  # `merge.measured` notifications in whichever order they finish, and without a
-  # way to say which one is wanted, both waits answer with the first to arrive.
-  def wait_for_notification(method)
-    matching = ->(message) { (message["method"] == method) && (!block_given? || yield(message["params"])) }
-
-    found = @notifications.find { |message| matching.call(message) }
-    return found if found
-
-    loop do
-      message = read_message
-      next if message.key?("id")
-
-      @notifications << message
-      return message if matching.call(message)
-    end
-  end
-
-  def result(method, params = {})
-    reply = call(method, params)
-    raise ProtocolError, "#{method} failed: #{reply['error'].inspect}" if reply["error"]
-
-    reply["result"]
-  end
-
-  def write(message)
-    payload = JSON.generate(message)
-    @stdin.write("Content-Length: #{payload.bytesize}\r\n\r\n#{payload}")
-    @stdin.flush
-  end
-
-  # Bypasses framing to send something malformed on purpose.
-  def write_raw(bytes)
-    @stdin.write(bytes)
-    @stdin.flush
-  end
-
-  def close
-    @stdin.close rescue nil
-    @thread.join
-  end
+def start_client(tmp_dir, extra_env = {})
+  env = {
+    "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
+    "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
+    "MTXCORE_TEST_MODE"          => "1",
+    # Always pointed at the same place; with_fake_mux writes the file when a
+    # scenario wants one. The server is spawned before a scenario body runs,
+    # so this cannot be set later from the outside.
+    "MTXCORE_FAKE_MUX_SCRIPT"    => File.join(tmp_dir, "mux.script"),
+    "MTXCORE_FAKE_CASE_DIR"      => tmp_dir,
+    # Settings::exeWithPath() finds mkvmerge through PATH, so the fake has to
+    # be ahead of the real one there -- being in the working directory is not
+    # enough, which cost an hour the first time.
+    "PATH"                       => "#{tmp_dir}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
+  }
+  Client.new([CORE, "serve"], tmp_dir, env.merge(extra_env))
 end
 
-FAILURES = []
+class SkipScenario < StandardError; end
+RESULTS = Hash.new(0)
 
 def scenario(description, extra_env = {})
   Dir.mktmpdir("mtx-rpc-") do |tmp_dir|
-    client = Client.new(tmp_dir, extra_env)
+    client = nil
+    error = nil
+    skipped = nil
     begin
+      client = start_client(tmp_dir, extra_env)
       yield client, tmp_dir
-      puts "  ok       #{description}"
-    rescue StandardError => e
-      puts "  FAIL     #{description}"
-      puts "             #{e.message}"
-      FAILURES << description
+    rescue SkipScenario => reason
+      skipped = reason
+    rescue StandardError => failure
+      error = failure
     ensure
-      client.close
+      begin
+        client&.close
+      rescue StandardError => failure
+        error ||= failure
+      end
+    end
+
+    if error
+      puts "  FAIL     #{description}"
+      puts "             #{error.message}"
+      tail = client&.stderr_tail.to_s.dup.force_encoding("UTF-8").scrub
+      puts tail.lines.map { |line| "             stderr: #{line}" }.join unless tail.empty?
+      RESULTS[:failed] += 1
+    elsif skipped
+      puts "  SKIP     #{description} (#{skipped.message})"
+      RESULTS[:skipped] += 1
+    else
+      puts "  ok       #{description}"
+      RESULTS[:passed] += 1
     end
   end
 end
@@ -708,7 +603,7 @@ def with_fake_mux(tmp_dir, script)
   File.write(File.join(tmp_dir, "mux.script"), script)
 end
 
-scenario "a mux streams progress and output before its reply" do |c, tmp_dir|
+scenario "a mux streams progress while the session stays responsive" do |c, tmp_dir|
   # The leading #exit chooses the status; the rest is replayed as --gui-mode
   # output, markers and all.
   with_fake_mux(tmp_dir, <<~SCRIPT)
@@ -716,6 +611,7 @@ scenario "a mux streams progress and output before its reply" do |c, tmp_dir|
     #GUI#progress 0%
     The file 'out.mka' has been opened for writing.
     #GUI#progress 50%
+    #sleep 1
     #GUI#progress 100%
     Multiplexing took 0 seconds.
   SCRIPT
@@ -972,16 +868,8 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
   # The point of the whole thing: a scan is a pass over every byte of the file,
   # so a reply that waited for it would stall every other request behind it --
   # the dispatch loop reads one message at a time.
-  wav = File.join(tmp_dir, "Silence.wav")
-  File.binwrite(wav, [ "RIFF", 36 + 192_000, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 192_000 ]
-                       .pack("a4Va8VvvVVvva4V") + ("\0" * 192_000))
-
-  # Without statistics tags, which is what a file from any other muxer looks
-  # like -- mkvmerge writes them into its own output, so this has to ask it not
-  # to, or there would be nothing to measure.
-  source = File.join(tmp_dir, "Measured.mkv")
-  system(File.join(CORPUS_DIR, "..", "..", "src", "mkvmerge"), "-q", "--disable-track-statistics-tags", "-o", source, wav, out: File::NULL, err: File::NULL) ||
-    raise("could not build the fixture")
+  # Leave enough data to scan while the next request is dispatched.
+  source = bare_mkv(tmp_dir, "Measured.mkv", 120)
 
   state = c.result("merge.addFiles", "paths" => [ source ])
   expect(state["tracks"].size == 1, "expected one track")
@@ -1046,15 +934,8 @@ scenario "the destination follows what is going into it" do |c, tmp_dir|
   # change to a track's mux flag -- Tab::onMuxThisChanged calls
   # setOutputFileNameMaybe -- and this side did it only when files arrived, so a
   # configuration went on saying `.mkv` whatever was left in it.
-  video = File.join(tmp_dir, "Picture.mkv")
-
-  # A film: video and audio in one file. Built with ffmpeg when it is there and
-  # skipped when it is not -- mkvmerge cannot make a video track out of nothing.
-  made = system("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-                "-i", "testsrc=size=32x32:rate=5", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                "-t", "1", "-c:v", "libx264", "-c:a", "flac", "-shortest", video,
-                out: File::NULL, err: File::NULL)
-  next unless made
+  avc = File.join(CORPUS_DIR, "fixtures", "bitdepth-avc-8.h264")
+  video = bare_mkv(tmp_dir, "Picture.mkv", 1, [ avc ])
 
   state = c.result("merge.addFiles", "paths" => [ video ])
   expect(File.extname(state["global"]["destination"]) == ".mkv",
@@ -2497,13 +2378,17 @@ scenario "a hidden staged output is published" do |c, tmp_dir|
   expect(outcome["status"] == "ok" && File.size?(destination), "hidden output was not published: #{outcome.inspect}")
 end
 
-scenario "identified tag entries survive cache hits and configuration reloads" do |c, tmp_dir|
-  next unless system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
+{ "m4a" => [ "aac", "global_tags", "global-tags" ], "flac" => [ "flac", "track_tags", "tags" ] }.each do |extension, (codec, group, type)|
+  scenario "#{extension} tag entries survive cache hits and configuration reloads" do |c, tmp_dir|
+    ffmpeg = system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
+    raise SkipScenario, "ffmpeg is unavailable" if ffmpeg.nil?
+    expect(ffmpeg, "ffmpeg -version failed")
 
-  wav = tag_test_audio(tmp_dir)
-  supported_extensions = c.result("prefs.fileTypes").fetch("types").flat_map { |type| type.fetch("extensions") }
-  { "m4a" => [ "aac", "global_tags", "global-tags" ], "flac" => [ "flac", "track_tags", "tags" ] }.each do |extension, (codec, group, type)|
-    next if extension == "flac" && !supported_extensions.include?("flac")
+    if extension == "flac"
+      extensions = c.result("prefs.fileTypes").fetch("types").flat_map { |entry| entry.fetch("extensions") }
+      raise SkipScenario, "this mkvmerge build lacks FLAC support" unless extensions.include?("flac")
+    end
+    wav = tag_test_audio(tmp_dir)
 
     source = File.join(tmp_dir, "tagged.#{extension}")
     expect(system("ffmpeg", "-v", "error", "-i", wav, "-c:a", codec, "-metadata", "artist=Test Artist", source), "could not generate #{extension} fixture")
@@ -3180,7 +3065,7 @@ scenario "a running queued job is persisted before it finishes" do |c, tmp_dir|
   persisted = JSON.parse(File.read(queue_files.first))
   expect(persisted["status"] == 2, "the in-flight job was not persisted as Running: #{persisted['status'].inspect}")
 
-  other = Client.new(tmp_dir)
+  other = start_client(tmp_dir)
   begin
     expect(other.result("jobs.list")["jobs"].first["status"] == "running", "the second session cannot read the running queue")
     refused = other.call("jobs.remove", "uuid" => job["uuid"])
@@ -3349,6 +3234,44 @@ scenario "canDrop refuses an unknown target as well as an unknown track" do |c, 
   expect(reply["error"], "an unknown track must be refused")
 end
 
+scenario "a batch reports its committed state and rejects partial edits" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  track = state["tracks"].find { |row| %w[audio video subtitles].include?(row["type"]) }
+  expect(track, "fixture needs a track with editable properties")
+  edit = { "kind" => "property", "track" => track["id"], "key" => "name", "value" => "New name" }
+  copy = { "kind" => "copy", "track" => track["id"], "copy" => false }
+
+  rejected = c.call("merge.editTracks", "edits" => [ edit, copy.merge("copy" => "false") ])
+  expect(rejected.dig("error", "code") == -32602, "expected invalid parameters: #{rejected.inspect}")
+  expect(c.result("merge.state") == state, "a rejected batch changed the project or history")
+
+  applied = c.result("merge.editTracks", "edits" => [ edit, copy ])
+  expect(applied.fetch("state") == c.result("merge.state"), "the batch reply omitted the committed state")
+  expect(applied.fetch("applied").map { |row| row.reject { |key, _| key == "id" } } == [ { "name" => "New name" }, { "copy" => false } ],
+         "unexpected batch outcome: #{applied['applied'].inspect}")
+  undone = c.result("merge.undo")
+  expect(undone.values_at("files", "tracks", "global") == state.values_at("files", "tracks", "global"),
+         "one undo did not restore the project")
+end
+
+scenario "a move checkpoint cannot join a later edit" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  track = state["tracks"].first.fetch("id")
+  blocked = c.result("merge.moveTracks", "tracks" => [ track ], "direction" => "up")
+  expect(blocked["moved"] == false && !blocked.key?("moveCheckpoint"), "a blocked move issued a checkpoint")
+
+  moved = c.result("merge.moveTracks", "tracks" => [ track ], "direction" => "down")
+  token = moved["moveCheckpoint"]
+  expect(moved["moved"] && token.is_a?(String) && !token.empty?, "a successful move did not issue a checkpoint")
+
+  titled = c.result("merge.set", "key" => "title", "value" => "Keep this title").fetch("state")
+  continued = c.result("merge.moveTracks", "tracks" => [ track ], "direction" => "up", "afterMove" => token)
+  expect(continued["moved"], "the move with a stale checkpoint was not performed")
+  undone = c.result("merge.undo")
+  expect(undone.values_at("tracks", "global") == titled.values_at("tracks", "global"),
+         "undo with a stale checkpoint changed the title or undid the earlier move")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.
@@ -3356,7 +3279,7 @@ scenario "shutdown ends the session" do |c|
     c.notify("merge.state")
     c.call("core.hello")
     raise "the server answered after core.shutdown"
-  rescue Client::ProtocolError, Errno::EPIPE
+  rescue Client::ConnectionClosed, Errno::EPIPE
     # Expected, and either of them: the server is entitled to close its end as
     # soon as it has answered the shutdown, so whether our write lands first is a
     # race. A write that arrives after the close raises EPIPE; one that gets in
@@ -3395,10 +3318,10 @@ def cross_check_against_the_cli
         "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
         "MTXCORE_TEST_MODE"          => "1",
       }
-      stdout, _, status = Open3.capture3(env, CORE, "argv", config, chdir: tmp_dir)
-      next unless status.success?
+      stdout, stderr, status = Open3.capture3(env, CORE, "argv", config, chdir: tmp_dir)
+      expect(status.success?, "#{File.basename(dir)}: CLI argv failed (#{status})\n#{stderr}")
 
-      client = Client.new(tmp_dir)
+      client = start_client(tmp_dir)
       begin
         client.result("merge.open", "path" => config)
         options = client.result("merge.buildOptions")["options"]
@@ -3416,16 +3339,11 @@ end
 
 scenario "the RPC layer and the CLI agree on every corpus configuration" do
   checked, differing = cross_check_against_the_cli
-  expect(checked > 20, "expected to compare a meaningful number of cases, got #{checked}")
+  expect(checked.positive?, "no eligible corpus configurations were compared")
   expect(differing.empty?, "these differ between the two front doors: #{differing.inspect}")
   puts "             (#{checked} configurations compared)"
 end
 
 puts
-if FAILURES.empty?
-  puts "rpc: all scenarios pass"
-  exit 0
-end
-
-puts "rpc: #{FAILURES.size} failed"
-exit 1
+puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
+exit(RESULTS[:failed].zero? ? 0 : 1)

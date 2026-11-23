@@ -314,15 +314,16 @@ Dir.mktmpdir("mtx-job-") do |tmp_dir|
       "MKVTOOLNIX_GUI_CONFIG_FILE" => profile_copy("default.ini", tmp_dir),
       "MKVTOOLNIX_GUI_STATE_DIR"   => File.join(tmp_dir, "state"),
       "MTXCORE_TEST_MODE"          => "1",
-      }
-    stdout, _, _ = Open3.capture3(env, HARNESS, "loadjob", job_file)
-    verdict      = stdout.lines.grep(/^(loaded|rejected)/).first.to_s.strip
+    }
+    stdout, stderr, status = Open3.capture3(env, HARNESS, "loadjob", job_file)
+    verdict = stdout.lines.grep(/^(loaded|rejected)\b/).first.to_s.strip
 
-    if verdict.start_with?("loaded") && verdict.include?("status=1")
+    if status.success? && verdict.match?(/\Aloaded\b.*\bstatus=1\b/)
       puts "  ok       #{File.basename(job_file)[0, 10]}… accepted by Job::loadJob (#{verdict[/status=\d+/]})"
     else
       failed += 1
       puts "  DIFFERS  #{File.basename(job_file)} -> #{verdict.empty? ? 'no verdict' : verdict}"
+      puts "             loader #{status}\n#{stderr}" unless status.success?
     end
   end
 end
