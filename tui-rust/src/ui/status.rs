@@ -554,7 +554,7 @@ mod tests {
                 false,
                 &[(true, None), (false, Some(500_000_000))],
             ),
-            100,
+            160,
         );
 
         assert!(

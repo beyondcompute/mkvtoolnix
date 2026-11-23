@@ -419,8 +419,8 @@ lose its tag row on remux, when mkvmerge regenerates it as a statistic.
 
 ## Attachments and cover art
 
-Press `Ctrl+O` to add files as attachments. In a Matroska project, select an
-included JPEG or PNG attachment and press `c` to edit the four cover slots.
+Press `Ctrl+O` (**attach**) to add files as attachments. In a Matroska project,
+select an included JPEG or PNG attachment and press `c` to edit the four cover slots.
 **Open image…** stages a JPEG or PNG in the current slot until **Apply**.
 The small slots can generate a thumbnail from the corresponding full-size
 image. Review the names under **Will rename** before applying the edit.

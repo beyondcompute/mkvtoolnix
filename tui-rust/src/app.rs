@@ -282,7 +282,7 @@ impl Action {
             Self::Mux => "mux",
             Self::Encode => "encode",
             Self::Open => "open",
-            Self::OpenAttachments => "open attachments",
+            Self::OpenAttachments => "attach",
             Self::Save => "save cfg",
             Self::Append => "append",
             Self::CloseFile => "close",
