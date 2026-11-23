@@ -106,16 +106,10 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     See `installing an encoded replacement is one undo step` in
     tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
-[ ] Validate value types strictly in `setGlobalProperty` (`merge.set`).
-    Files: src/mkvtoolnix-core/global_props.cpp:123-167,
-           doc/frontend-decoupling/protocol.md:21-25
-    Problem: Contrary to the `-32602` validation contract, invalid Bool strings
-    silently become `false`, unparseable Unsigned values (`"abc"`, `null`,
-    non-integers) silently become `0` (`text.toInt()` ignores `ok`), and
-    non-string values for `destination`/`title`/`chapters`/etc. silently coerce
-    to `""` and clear the field.
-    Fix: Validate JSON types (and `toInt(&ok)` for CLI strings) before mutating
-    `config`, returning an error on malformed values.
+[x] Validate value types in `setGlobalProperty` (`merge.set`).
+    Malformed values could replace existing settings with defaults.
+    See `invalid global values preserve the project and its history` in
+    tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
 [ ] Harden C++ `readMessage` framing parser and align with `rpc-framing`.
     Files: src/mkvtoolnix-core/rpc.cpp:660-713,

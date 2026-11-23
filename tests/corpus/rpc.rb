@@ -3196,6 +3196,55 @@ scenario "every settable key is applied" do |c, tmp_dir|
   expect(reply["error"]["code"] == -32602, "expected InvalidParams, got #{reply['error']['code']}")
 end
 
+scenario "invalid global values preserve the project and its history" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+
+  c.result("merge.set", "key" => "title", "value" => "Keep this title")
+  c.result("merge.set", "key" => "chapters", "value" => File.join(tmp_dir, "chapters.xml"))
+  %w[no false true yes].zip([ false, false, true, true ]).each do |value, expected|
+    reply = c.result("merge.set", "key" => "link-files", "value" => value)
+    expect(reply["value"] == expected, "#{value.inspect} was not accepted as #{expected}")
+  end
+  [ [ 0, 0 ], [ 2_147_483_647, 2_147_483_647 ], [ "4", 4 ] ].each do |value, expected|
+    reply = c.result("merge.set", "key" => "split-max-files", "value" => value)
+    expect(reply["value"] == expected, "#{value.inspect} was not accepted as #{expected}")
+  end
+
+  c.result("merge.set", "key" => "title", "value" => "")
+  c.result("merge.undo")
+  before = c.result("merge.state")
+  expect(before.dig("redo", "can"), "the setup should have a redo to preserve")
+
+  invalid = {
+    "title" => [ 17, nil ],
+    "chapters" => [ false, [] ],
+    "link-files" => [ "maybe", 0, nil ],
+    "split-max-files" => [ "abc", "", "2147483648", 1.5, -1, 2_147_483_648, nil ],
+  }
+  invalid.each do |key, values|
+    values.each do |value|
+      reply = c.call("merge.set", "key" => key, "value" => value)
+      expect(reply.dig("error", "code") == -32602, "accepted #{value.inspect} for #{key}")
+      expect(c.result("merge.state") == before, "rejected #{key} changed the project or its history")
+    end
+  end
+end
+
+scenario "the CLI rejects malformed global numbers before writing the output" do |c, tmp_dir|
+  input = fixture(tmp_dir, "input.mtxcfg")
+  output = File.join(tmp_dir, "output.mtxcfg")
+  env = { "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"), "MKVTOOLNIX_GUI_STATE_DIR" => tmp_dir }
+
+  _, stderr, status = Open3.capture3(env, CORE, "set", input, output, "split-max-files", "7")
+  expect(status.success?, "valid CLI number was refused: #{stderr}")
+  expect(c.result("merge.open", "path" => output).dig("global", "split-max-files") == 7, "CLI number was not saved")
+  before = File.binread(output)
+
+  _, _, status = Open3.capture3(env, CORE, "set", input, output, "split-max-files", "unlimited")
+  expect(status.exitstatus == 2, "invalid CLI number returned #{status.exitstatus.inspect}")
+  expect(File.binread(output) == before, "invalid CLI number changed the output file")
+end
+
 scenario "the global schema covers the output tab, not five hand-picked keys" do |c, tmp_dir|
   c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
 

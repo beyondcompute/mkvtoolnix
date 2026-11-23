@@ -1,5 +1,6 @@
 #include "common/common_pch.h"
 
+#include <limits>
 #include <QJsonValue>
 
 #include "common/bcp47.h"
@@ -120,7 +121,7 @@ setGlobalProperty(Merge::MuxConfig &config,
     return {};
   }
 
-  auto text = value.isString() ? value.toString() : QString{};
+  auto text = value.toString();
 
   if (property->kind == GlobalKind::Enum) {
     auto index = property->choices.indexOf(text);
@@ -139,9 +140,13 @@ setGlobalProperty(Merge::MuxConfig &config,
   }
 
   if (property->kind == GlobalKind::Bool) {
-    // Accept both a JSON boolean and the "yes" the CLI passes, since the same
-    // table serves both front doors.
-    auto on = value.isBool() ? value.toBool() : (text == Q("yes") || text == Q("true"));
+    auto yes = (text == Q("yes")) || (text == Q("true"));
+    if (!value.isBool() && !yes && (text != Q("no")) && (text != Q("false"))) {
+      error = Q("%1 must be a boolean or one of yes, no, true, false").arg(key);
+      return {};
+    }
+
+    auto on = value.toBool(yes);
 
     if      (key == Q("webm"))                  config.m_webmMode          = on;
     else if (key == Q("link-files"))            config.m_linkFiles         = on;
@@ -151,10 +156,11 @@ setGlobalProperty(Merge::MuxConfig &config,
   }
 
   if (property->kind == GlobalKind::Unsigned) {
-    auto number = value.isDouble() ? value.toInt() : text.toInt();
+    bool parsed = true;
+    auto number = value.isDouble() ? value.toInt(-1) : text.toInt(&parsed);
 
-    if (number < 0) {
-      error = Q("%1 cannot be negative").arg(key);
+    if (!parsed || (number < 0)) {
+      error = Q("%1 must be a whole number from 0 to %2").arg(key).arg(std::numeric_limits<int>::max());
       return {};
     }
 
@@ -176,6 +182,11 @@ setGlobalProperty(Merge::MuxConfig &config,
 
     config.m_chapterLanguage = parsed;
     return QJsonValue{Q(config.m_chapterLanguage.format())};
+  }
+
+  if (!value.isString()) {
+    error = Q("%1 must be a string").arg(key);
+    return {};
   }
 
   if      (key == Q("destination")) {

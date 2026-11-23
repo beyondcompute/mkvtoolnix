@@ -254,6 +254,12 @@ from each selected contributing track use the joined output track's UID.
 | `merge.trackSchema` | the 16 track properties, their kinds and what they apply to |
 | `merge.globalSchema` | the globals, their kinds, and their current values |
 
+`merge.set` accepts JSON strings for `string`, `path`, `enum`, and `language`
+properties. Boolean properties accept JSON booleans and the strings `yes`, `no`,
+`true`, and `false`. Unsigned properties accept whole numbers from 0 through
+2,147,483,647 as JSON numbers or decimal strings. An invalid value returns
+`-32602` and preserves the project and its Undo history.
+
 **A property's `kind` is `string`, `bool`, `enum`, `language`, `unsigned` or
 `path`**, and `path` is the one worth reading twice: it means a reference to a file
 that has to exist, not a value. A front-end can put a value in a cell or in a text
