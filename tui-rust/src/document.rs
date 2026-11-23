@@ -1,40 +1,20 @@
-//! A slice of the configuration as a text file, and back.
+//! Serialising track rows, columns, and chapter lists to `$EDITOR` text buffers and parsing them back.
 //!
-//! What `$EDITOR` is handed and what comes back from it. Pure: state and schema
-//! in, text out; text in, edits out. Nothing here knows about a terminal or a
-//! client, which is what makes the whole round trip testable without either --
-//! the part that cannot be tested is spawning the editor, and that is kept to
-//! three lines somewhere else.
-//!
-//! Two shapes, and they are the two the keys offer: a **row**, which is every
-//! property of one track, and a **column**, which is one property of every track
-//! that has it. A table is good at neither -- one is too many fields for a line,
-//! the other is twenty cells you have to walk to.
-//!
-//! Which properties exist, which apply to which kind of row, and what an enum's
-//! values are all come from `merge.trackSchema`. Not a table kept here: that
-//! would be a second copy of rules the core owns, and the guidance printed in
-//! the file's own comments would drift away from what the core accepts.
+//! Pure transformation between [`State`]/[`Property`] and plain text; property applicability
+//! and enum choices come from `merge.trackSchema`.
 
 use crate::model::{State, Track};
 use crate::wire::Property;
 
-/// One value a person changed.
+/// One track property modification parsed from an edited buffer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
     pub track: String,
     pub property: String,
-    /// As typed, already checked against the property's kind. A JSON value
-    /// rather than a string because that is what `merge.setTrack` takes, and
-    /// converting here is where the kind is known.
     pub value: serde_json::Value,
 }
 
-/// Why a file could not be read back, in a sentence for the status line.
-///
-/// One error, not a list. The first mistake usually causes the rest, and a
-/// status line is one line -- reporting "line 4: ..., line 9: ..., line 12: ..."
-/// in eighty columns means reporting none of them.
+/// First validation error encountered when parsing an edited buffer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Problem {
     pub line: usize,
@@ -47,24 +27,10 @@ impl std::fmt::Display for Problem {
     }
 }
 
-/// The comment marker, and the separator between an id and its value.
-///
-/// A full-line marker rather than a trailing one, and this is not a style
-/// choice: a track name may contain `#` and `:` freely, so anything that reads a
-/// comment out of the middle of a line eats names. Everything after the first
-/// `:` is the value, verbatim.
+/// Full-line comment prefix (trailing `#` inside values such as track names is preserved verbatim).
 const COMMENT: char = '#';
 
-/// A heading nobody can miss. For a column, and only for a column.
-///
-/// A column needs it: every line is `t3: yes`, five of the sixteen properties
-/// render exactly alike, and there is nothing else on screen saying which one you
-/// are looking at. A row does not -- its lines are named, `language:` and
-/// `commentary:` -- and neither do chapters, whose lines say `CHAPTER01=`. A box
-/// round those is shouting something already obvious.
-///
-/// Sized to what it holds rather than fixed, so a long label is not framed by a
-/// box narrower than itself.
+/// Uppercase banner header used at the top of single-column buffers.
 fn banner(title: &str) -> String {
     let title = title.to_uppercase();
     let rule: String = std::iter::repeat_n(COMMENT, (title.chars().count() + 4).max(34)).collect();
@@ -72,21 +38,8 @@ fn banner(title: &str) -> String {
     format!("{rule}\n{COMMENT} {title}\n{rule}\n\n")
 }
 
-/// The one column that is not a `merge.setTrack` property.
-///
-/// Whether a row goes into the output at all is `merge.setCopy`: a different call,
-/// with rules of its own -- excluding a parent excludes what is appended to it,
-/// and the answer comes back as the *effective* value rather than the one asked
-/// for. So it is not in `merge.trackSchema` and cannot be.
-///
-/// It is still the most useful column to edit in bulk, which is why it is here
-/// rather than left out: dropping every tags row, or keeping four subtitle tracks
-/// out of nine, is one pass down a file and a dozen keystrokes otherwise. And it
-/// is the one property *every* kind of row has -- a chapters row, a tags row and
-/// an attachment have nothing else.
-///
-/// Synthesised rather than faked into the schema: the schema is the core's answer
-/// about what setTrack writes, and adding a row to it here would make it a lie.
+/// Synthetic [`Property`] descriptor for the `copy` column (which is mutated via
+/// `merge.setCopy` rather than `merge.setTrack` and applies to all row kinds).
 pub fn the_copy_column() -> Property {
     Property {
         key: "copy".to_owned(),
@@ -107,16 +60,11 @@ pub fn the_copy_column() -> Property {
         .collect(),
         choices: Vec::new(),
         skip_when_appended: false,
-        // A tick needs no description of its values.
         hint: String::new(),
     }
 }
 
-/// One property of every row that has it.
-///
-/// The rows come from the caller in the order the table shows them, so the file
-/// reads down the screen -- someone editing the language column is looking at
-/// the same sequence they were looking at a moment ago.
+/// Formats one property across all `tracks` for bulk editing in `$EDITOR`.
 pub fn write_column(state: &State, property: &Property, tracks: &[&Track]) -> String {
     let mut out = String::new();
 
@@ -145,7 +93,7 @@ pub fn write_column(state: &State, property: &Property, tracks: &[&Track]) -> St
     out
 }
 
-/// Every property one row has, one per line.
+/// Formats all non-path schema properties applicable to `track` for editing in `$EDITOR`.
 pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
     let mut out = String::new();
 
@@ -157,26 +105,6 @@ pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
         "{COMMENT} Delete a line to leave that property as it is.\n"
     ));
 
-    // A path is not offered. Every other line here is a *value*, which a text
-    // editor is good at; a path is a reference to a file that has to exist, with
-    // nothing to complete against in a buffer and no complaint until mux time --
-    // the core stores free text as typed, so a mistyped tags file reaches mkvmerge
-    // and fails there.
-    //
-    // Left out silently, and that was a decision taken twice. The file did say
-    // "Not here: Tags file", on the reasoning that a document claiming to hold
-    // every property should name the gap -- but these files are already dense with
-    // comments, three headers and one per property, and a line about something
-    // absent is the least useful of them. Reading back still refuses a path line
-    // with the reason, which is where somebody who wants one finds out.
-    //
-    // Which properties those are comes from the core's own table (`kind: "path"`),
-    // not from a list of keys here. Today it is a track's tags file; the global
-    // schema has two more.
-    //
-    // Only what applies to this kind of row. A file offering `defaultDuration`
-    // on an audio track is a file whose lines the core would decline one by one,
-    // and reading the refusals afterwards is a poor substitute for not asking.
     for property in schema
         .iter()
         .filter(|property| property.applies_to(&track.kind) && !property.is_a_path())
@@ -197,8 +125,7 @@ pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
     out
 }
 
-/// Reads a column back. `tracks` is what was written, so an id that was never
-/// offered is refused rather than sent to the core to be refused there.
+/// Parses an edited column buffer back into [`Edit`]s for modified tracks.
 pub fn read_column(
     text: &str,
     property: &Property,
@@ -223,10 +150,6 @@ pub fn read_column(
         }
         seen.push(&track.id);
 
-        // Unchanged is not an edit. Without this, opening a file and saving it
-        // untouched would send a call per line and report a change that was not
-        // one -- and the core would drop the step, leaving a key that did
-        // nothing visible.
         if value == current(track, &property.key) {
             continue;
         }
@@ -241,8 +164,7 @@ pub fn read_column(
     Ok(edits)
 }
 
-/// Reads a row back. The keys are property names this time, and only the ones
-/// that apply to this row are accepted.
+/// Parses an edited row buffer back into [`Edit`]s for modified properties on `track`.
 pub fn read_row(text: &str, schema: &[Property], track: &Track) -> Result<Vec<Edit>, Problem> {
     let mut edits = Vec::new();
     let mut seen: Vec<String> = Vec::new();
@@ -262,11 +184,6 @@ pub fn read_row(text: &str, schema: &[Property], track: &Track) -> Result<Vec<Ed
             });
         }
 
-        // Refused, because it was not offered. Accepting a line the document does
-        // not write would be the worse half of both answers: a path typed here gets
-        // no completion and no check, and the first complaint would come from
-        // mkvmerge at mux time. Said as a refusal with the reason rather than
-        // ignored, so a line someone deliberately added does not vanish in silence.
         if property.is_a_path() {
             return Err(Problem {
                 line: number,
@@ -296,17 +213,8 @@ pub fn read_row(text: &str, schema: &[Property], track: &Track) -> Result<Vec<Ed
     Ok(edits)
 }
 
-/// A file's chapters as the simple format, with what flattening cost in comments.
-///
-/// The core answers every chapter -- nested, hidden and disabled ones included,
-/// which `mkvextract` drops -- and each becomes an ordinary line here. So nothing
-/// disappears; what is lost is the *structure*, and the comments say which
-/// structure, beside the chapter it belonged to.
-///
-/// The comments are ours and never leave this side. mkvmerge's simple parser
-/// accepts nothing but `CHAPTERxx=` and `CHAPTERxxNAME=` lines, and does not even
-/// recognise a file that starts with anything else -- so [`read_chapters`] writes
-/// a clean one and that is what `--chapters` is given.
+/// Formats `chapters` in `mkvmerge` simple chapter format, annotating any nested,
+/// hidden, disabled, or multi-language attributes lost by flattening as `#` comments.
 pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> String {
     let mut out = String::new();
 
@@ -322,9 +230,6 @@ pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> Strin
         "{COMMENT} A flat list: one time, one name, in order.\n"
     ));
 
-    // Said once at the top when it applies, because an edition is a property of
-    // the file rather than of any one chapter -- there is no line to put it
-    // beside.
     if editions > 1 {
         out.push_str(&format!(
             "{COMMENT}\n{COMMENT} The file has {editions} editions, and this list is all of them\n\
@@ -342,10 +247,6 @@ pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> Strin
     for (index, chapter) in chapters.iter().enumerate() {
         out.push('\n');
 
-        // What this chapter was, above it. Each of these is something the flat
-        // format cannot express, so each is something saving gives up -- and the
-        // chapter itself is here either way, which is the difference from what
-        // mkvextract would have handed over.
         if let Some(parent) = chapter
             .nested_under
             .as_deref()
@@ -366,9 +267,6 @@ pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> Strin
             ));
         }
 
-        // Numbered from one and renumbered on the way out, so inserting a chapter
-        // in the middle does not mean renumbering by hand. mkvmerge ignores the
-        // number -- it reads the pairs in order -- but a person does not.
         out.push_str(&format!("CHAPTER{:02}={}\n", index + 1, chapter.at));
         out.push_str(&format!("CHAPTER{:02}NAME={}\n", index + 1, chapter.name));
     }
@@ -376,16 +274,8 @@ pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> Strin
     out
 }
 
-/// Reads them back as a clean simple file, or says which line will not do.
-///
-/// The answer is the text to hand to `--chapters`: comments gone, renumbered from
-/// one. Empty when every line was deleted, which means "leave them alone" -- the
-/// same rule a deleted line has everywhere else here.
-///
-/// The pairing rule is mkvmerge's: a timestamp line, then a name line, repeating.
-/// Its own parser is stricter about the timestamp than this is, so a value that
-/// looks right here and not to mkvmerge is refused at mux time rather than now --
-/// worth knowing, and not worth a second copy of its regular expression.
+/// Parses an edited chapter buffer into a comment-free, sequentially numbered
+/// `mkvmerge` simple chapter file (empty string when all chapter lines were deleted).
 pub fn read_chapters(text: &str) -> Result<String, Problem> {
     let mut pairs: Vec<(String, String)> = Vec::new();
     let mut pending: Option<(usize, String)> = None;
@@ -408,7 +298,6 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
         let key = key.trim().to_uppercase();
 
         match (&pending, key.ends_with("NAME")) {
-            // A name with no time before it.
             (None, true) => {
                 return Err(Problem {
                     line: number,
@@ -416,7 +305,6 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
                 });
             }
 
-            // Two times in a row: the first has no name.
             (Some((was, _)), false) => {
                 return Err(Problem {
                     line: *was,
@@ -436,10 +324,6 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
             }
 
             (Some((_, at)), true) => {
-                // Not trimmed at the end for a reason the others are: a chapter
-                // name is the last thing on its line and leading spaces in it
-                // would be invisible, so only the leading ones go with the line's
-                // own indentation.
                 pairs.push((at.clone(), value.trim_start().to_owned()));
                 pending = None;
             }
@@ -462,20 +346,8 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
     Ok(out)
 }
 
-/// The chapters to hand over, or `None` when nothing about them changed.
-///
-/// Takes what was handed to the editor as well as what came back, and compares
-/// the *clean* forms of the two: the notes are not part of what is saved, so
-/// reflowing or deleting one is not a change. Only the chapters are.
-///
-/// This decision lives here rather than at the call site because the call site is
-/// the one place a test cannot reach -- and it is the decision that was missing.
-/// Opening the editor and quitting with `:wq` replaced a file's chapters with a
-/// copy of themselves: the row unticked, the status line announcing it, and
-/// nothing in the output different. `read_column` had the rule from the start;
-/// this did not.
-///
-/// `None` also for a file with every line deleted, which means leave them alone.
+/// Returns the normalised chapter file when `saved` differs from `handed_over`
+/// (ignoring comment edits and returning `None` when all lines were deleted).
 pub fn chapters_changed(handed_over: &str, saved: &str) -> Result<Option<String>, Problem> {
     let clean = read_chapters(saved)?;
 
@@ -483,16 +355,11 @@ pub fn chapters_changed(handed_over: &str, saved: &str) -> Result<Option<String>
         return Ok(None);
     }
 
-    // The original read through the same parser rather than trusted: what was
-    // handed over is text this module wrote, and comparing a rendering with a
-    // parse is how two things that mean the same come to look different.
     let was = read_chapters(handed_over).unwrap_or_default();
 
     Ok((clean != was).then_some(clean))
 }
 
-/// `HH:MM:SS.mmm`, loosely: hours and fractions may be any length, which is what
-/// mkvmerge's own expression allows.
 fn looks_like_a_time(value: &str) -> bool {
     let (rest, fraction) = value.split_once('.').unwrap_or((value, "0"));
     let parts: Vec<&str> = rest.split(':').collect();
@@ -505,10 +372,7 @@ fn looks_like_a_time(value: &str) -> bool {
             .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// The lines that are not comments, split once at the first colon.
-///
-/// Numbered from one, and the number is the file's -- comments included -- so
-/// the message names the line an editor would jump to.
+/// Splits non-empty, non-comment lines at the first `:` with 1-based line numbers.
 fn lines(text: &str) -> Result<Vec<(usize, String, String)>, Problem> {
     let mut out = Vec::new();
 
@@ -526,27 +390,19 @@ fn lines(text: &str) -> Result<Vec<(usize, String, String)>, Problem> {
             });
         };
 
-        // Trailing whitespace goes, which costs the ability to set a name ending
-        // in a space and buys not being surprised by one you cannot see.
         out.push((number, key.trim().to_owned(), value.trim().to_owned()));
     }
 
     Ok(out)
 }
 
-/// What a property currently holds, spelled the way the file spells it.
-///
-/// One function for reading and one for writing would be one too many: the value
-/// written into the file has to compare equal to the value read back out of an
-/// untouched line, or every save would report edits nobody made.
+/// Formats the current value of `key` on `track` as written in the editor buffer.
 pub fn current(track: &Track, key: &str) -> String {
     let stream = track.stream();
     let yes_no = |flag: bool| if flag { "yes" } else { "no" }.to_owned();
     let settings = &track.settings;
 
     match key {
-        // Not a setTrack property; see `the_copy_column`. Read from the row rather
-        // than from `settings`, which holds what setTrack writes.
         "copy" => yes_no(track.copy),
         "name" => stream
             .map(|stream| stream.name().to_owned())
@@ -568,13 +424,10 @@ pub fn current(track: &Track, key: &str) -> String {
         "stretchBy" => settings.stretch_by.clone(),
         "characterSet" => settings.character_set.clone(),
         "defaultDuration" => settings.default_duration.clone(),
-        // A property this front-end has not heard of. Written blank rather than
-        // omitted, so a newer core's field is at least visible and editable.
         _ => String::new(),
     }
 }
 
-/// A typed value from what was typed, or why it will not do.
 fn typed(value: &str, property: &Property) -> Result<serde_json::Value, String> {
     match property.kind.as_str() {
         "bool" => match value.to_lowercase().as_str() {
@@ -593,22 +446,11 @@ fn typed(value: &str, property: &Property) -> Result<serde_json::Value, String> 
             .map(|number| serde_json::Value::Number(number.into()))
             .map_err(|_| format!("{value:?} is not a whole number")),
 
-        // Strings, languages and the enums that passed. A language is checked by
-        // the core, which round-trips every tag through `language_c` -- guessing
-        // here would be a second, worse copy of that.
         _ => Ok(serde_json::Value::String(value.to_owned())),
     }
 }
 
-/// The one-line note above a value, saying what it may be.
 fn allowed(property: &Property) -> String {
-    // The core's own words first, where it has any. `delay`, `stretchBy` and
-    // `defaultDuration` are all `kind: "string"`, and each has a syntax mkvmerge
-    // defines -- so the generic phrasing below described none of them: "text; leave
-    // it empty for none" over a field that wants `-200`, or `25/24`, or `25p`.
-    //
-    // Not written here, because the syntax is mkvmerge's and a copy of it on this
-    // side would drift from the option that has to accept it.
     if !property.hint.is_empty() {
         return property.hint.clone();
     }
@@ -622,7 +464,6 @@ fn allowed(property: &Property) -> String {
     }
 }
 
-/// Which row this is, for someone who cannot see the table any more.
 fn context(state: &State, track: &Track) -> String {
     let mut said = format!("{} · {}", track.id, state.describe_track(track));
 
@@ -679,14 +520,6 @@ mod tests {
 
     #[test]
     fn a_property_with_a_syntax_says_what_it_is_rather_than_that_it_is_text() {
-        // `delay`, `stretchBy` and `defaultDuration` are all `kind: "string"`, and
-        // each has a syntax mkvmerge defines. The generic phrasing described none of
-        // them: "text; leave it empty for none" over a field that wants `-200`, or
-        // `25/24`, or `25p` -- which is a hint that costs a line and teaches nothing.
-        //
-        // The words are the core's, from `doc/man/mkvmerge.xml`, because the syntax
-        // is mkvmerge's: a copy on this side would drift from the option that has to
-        // accept it.
         let state = state();
         let track = state.tracks.first().expect("a track");
         let written = write_row(&state, &schema(), track);
@@ -701,8 +534,6 @@ mod tests {
             "delay is still described as text:\n{written}"
         );
 
-        // And a property with nothing to add still gets the generic phrasing, or the
-        // hint would have to be filled in for all sixteen to say the obvious.
         assert!(
             written.contains("# Track name — text; leave it empty for none"),
             "a plain string lost its wording"
@@ -715,15 +546,6 @@ mod tests {
 
     #[test]
     fn a_path_is_not_offered_in_a_document_and_not_taken_from_one() {
-        // Every other line here is a value, which a text editor is good at. A path
-        // is a reference to a file that must exist: there is nothing to complete
-        // against in a buffer, the core stores free text as typed, and the first
-        // complaint about a mistyped one comes from mkvmerge at mux time.
-        //
-        // Which properties are paths comes from the core's table -- `kind: "path"`,
-        // which is `tags` on a track and two more among the globals -- so this side
-        // does not keep a list of keys that would be wrong the first time one is
-        // added.
         let state = state();
         let track = state.tracks.first().expect("a track");
         let written = write_row(&state, &schema(), track);
@@ -737,9 +559,6 @@ mod tests {
             "the fixture writes nothing at all, so this proves nothing"
         );
 
-        // And refused on the way back, because it was not offered. Ignoring it
-        // would be the worse half of both answers -- the line looks accepted and
-        // nothing happens.
         let refused = read_row("tags: /tmp/whatever.xml\n", &schema(), track)
             .expect_err("a path should be refused");
 
@@ -752,9 +571,6 @@ mod tests {
 
     #[test]
     fn a_column_untouched_is_no_edits_at_all() {
-        // The round trip that matters most: open it, save it, change nothing.
-        // If write and read disagree by so much as a space, every save reports
-        // edits nobody made -- and each of those is a call and an undo step.
         let state = state();
         let tracks: Vec<&Track> = state.tracks.iter().collect();
         let language = property("language");
@@ -769,10 +585,6 @@ mod tests {
 
     #[test]
     fn a_name_may_contain_the_comment_marker_and_a_colon() {
-        // The reason context lives on its own lines rather than trailing the
-        // value. "Forced: signs #2" is a name somebody would really write, and a
-        // parser that read a trailing comment or split on the last colon would
-        // quietly truncate it.
         let state = state();
         let tracks: Vec<&Track> = state.tracks.iter().collect();
         let name = property("name");
@@ -798,9 +610,6 @@ mod tests {
 
     #[test]
     fn a_deleted_line_leaves_that_track_alone() {
-        // Which is the only way to narrow an edit to a few rows. Read as "clear
-        // it" instead, deleting the rows you did not care about would blank
-        // every name in the file.
         let state = state();
         let tracks: Vec<&Track> = state.tracks.iter().collect();
         let language = property("language");
@@ -846,9 +655,6 @@ mod tests {
 
     #[test]
     fn a_row_is_offered_only_the_properties_it_can_have() {
-        // characterSet is for subtitles and chapters. Offered on the audio track
-        // it would be a line the core declines, and a file full of lines that do
-        // nothing teaches people to ignore the file.
         let state = state();
         let schema = schema();
 
@@ -864,7 +670,6 @@ mod tests {
             "subtitles were not offered theirs:\n{subs}"
         );
 
-        // And refused on the way back in, rather than sent to be refused.
         let problem =
             read_row("characterSet: UTF-8\n", &schema, &state.tracks[0]).expect_err("accepted");
         assert!(
@@ -876,9 +681,6 @@ mod tests {
 
     #[test]
     fn a_document_says_what_it_is_at_the_top() {
-        // Because it did not, and that was the complaint: in an editor full of
-        // `t3: yes` lines there was nothing saying *which* property you were
-        // looking at, and five of the sixteen render exactly alike.
         let state = state();
         let tracks: Vec<&Track> = state.tracks.iter().collect();
 
@@ -892,9 +694,6 @@ mod tests {
             "the heading is not the first thing:\n{text}"
         );
 
-        // A column only. A row's lines are named -- `language:`, `commentary:` --
-        // and chapters say `CHAPTER01=`, so a box round either is shouting
-        // something already obvious.
         assert!(
             !write_row(&state, &schema(), &state.tracks[0]).contains("####"),
             "a row was given a banner"
@@ -908,8 +707,6 @@ mod tests {
             "the chapters do not say what they are"
         );
 
-        // Wide enough for what it holds, rather than a fixed box a long label
-        // hangs out of.
         let long = write_column(&state, &the_copy_column(), &tracks);
         let rule = long.lines().next().unwrap_or_default();
         assert!(
@@ -920,9 +717,6 @@ mod tests {
 
     #[test]
     fn the_copy_column_is_offered_even_though_it_is_not_a_schema_property() {
-        // Keeping a row is merge.setCopy, not merge.setTrack, so it is not in the
-        // schema and cannot be. It is still the most useful column to edit in
-        // bulk, and the only property every kind of row has.
         let copy = the_copy_column();
 
         for kind in [
@@ -966,9 +760,6 @@ mod tests {
 
     #[test]
     fn the_file_says_what_a_value_may_be() {
-        // The guidance comes from the schema, so it cannot drift from what the
-        // core accepts -- which is the whole reason the schema is fetched rather
-        // than written down on this side.
         let state = state();
         let text = write_row(&state, &schema(), &state.tracks[0]);
 
@@ -998,10 +789,6 @@ mod tests {
 
     #[test]
     fn every_chapter_survives_flattening_and_the_notes_say_what_did_not() {
-        // The whole reason the core answers all of them: mkvextract's writer would
-        // have handed over one of these three, with the nested one and the hidden
-        // one simply gone. Here all three are ordinary lines somebody can edit,
-        // and what they *were* is a note above each.
         let text = write_chapters(&a_rich_set(), 1);
 
         assert!(
@@ -1025,7 +812,6 @@ mod tests {
             "the second name is not mentioned:\n{text}"
         );
 
-        // And every one of them comes back out, because the notes are ours.
         let clean = read_chapters(&text).expect("what was written should read back");
         assert_eq!(clean.lines().count(), 6, "expected three pairs:\n{clean}");
         assert!(
@@ -1040,13 +826,6 @@ mod tests {
 
     #[test]
     fn saving_without_changing_anything_changes_nothing() {
-        // The comparison the caller makes to decide nothing happened, and the
-        // reason it compares the *clean* forms rather than the text: the notes
-        // are not part of what is saved, so reflowing one is not a change.
-        //
-        // Without this, opening the editor and quitting with :wq replaced a
-        // file's chapters with a copy of themselves -- the row unticked, the
-        // status line announcing it, and nothing in the output different.
         let text = write_chapters(&a_rich_set(), 1);
 
         assert_eq!(
@@ -1055,8 +834,6 @@ mod tests {
             "saving it untouched read as a change"
         );
 
-        // A note edited, or one deleted: still not a change. The notes are not
-        // part of what is saved.
         let fiddled = text
             .replace("# was hidden\n", "")
             .replace("was inside", "WAS INSIDE");
@@ -1066,14 +843,12 @@ mod tests {
             "editing a note read as a change"
         );
 
-        // Every line deleted means leave them alone.
         assert_eq!(
             chapters_changed(&text, "# nothing left"),
             Ok(None),
             "an emptied file read as a change"
         );
 
-        // A chapter renamed: a change, and what comes back is the clean file.
         let renamed = chapters_changed(&text, &text.replace("Part one", "Part 1"))
             .expect("should read")
             .expect("renaming a chapter should be a change");
@@ -1089,9 +864,6 @@ mod tests {
 
     #[test]
     fn a_chapter_added_in_the_middle_is_renumbered() {
-        // mkvmerge ignores the numbers -- it reads the pairs in order -- but a
-        // person does not, and renumbering by hand after inserting one is exactly
-        // the tedium this feature exists to remove.
         let typed = "CHAPTER01=00:00:00.000\nCHAPTER01NAME=First\n\
                      CHAPTER01=00:00:05.000\nCHAPTER01NAME=Inserted\n\
                      CHAPTER02=00:00:10.000\nCHAPTER02NAME=Second\n";
@@ -1109,9 +881,6 @@ mod tests {
 
     #[test]
     fn every_line_deleted_means_leave_them_alone() {
-        // The same rule as everywhere else here. Read as "no chapters at all" it
-        // would be a way to wipe them by pressing a key and quitting the editor
-        // with a stray :%d.
         assert_eq!(read_chapters("# only notes left\n"), Ok(String::new()));
     }
 
@@ -1146,9 +915,6 @@ mod tests {
 
     #[test]
     fn more_than_one_edition_is_said_once_at_the_top() {
-        // An edition belongs to the file rather than to any chapter, so there is
-        // no line to put it beside -- and it is the one loss a note cannot
-        // describe per chapter.
         let text = write_chapters(&a_rich_set(), 2);
         assert!(
             text.contains("2 editions"),
@@ -1164,10 +930,6 @@ mod tests {
 
     #[test]
     fn every_property_the_schema_names_can_be_read() {
-        // `current` is a match, and a match with a fallback arm cannot tell a
-        // property it has not heard of from one somebody forgot to add. The five
-        // that used to be reported and the eleven that were not are all here, so
-        // a spelling mistake in one of the keys shows up as a blank value.
         let state: State = serde_json::from_str(
             r#"{"global":{},"files":[],"tracks":[{"id":"t0","type":"subtitles","copy":true,
                  "name":"n","language":"de","default":true,"forced":true,"enabled":true,

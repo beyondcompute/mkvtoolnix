@@ -1,36 +1,16 @@
-//! The messages, as the protocol spells them.
+//! Typed RPC requests, replies, and notifications matching
+//! [`../../doc/frontend-decoupling/protocol.md`](../../doc/frontend-decoupling/protocol.md).
 //!
-//! One declaration per method, carrying its dispatch name, the parameters it
-//! takes and the shape of what it answers. That is the whole point: every name
-//! that crosses the process boundary is written once, in a table a reader can
-//! check against
-//! [`../../doc/frontend-decoupling/protocol.md`](../../doc/frontend-decoupling/protocol.md),
-//! and a call site names a field instead of a string.
-//!
-//! This exists because of two defects that lesson 10 of `learnings.md` predicted
-//! and the inventory beside it did not count. `merge.appendFiles` takes `target`
-//! and this front-end sent `to`; `merge.removeFiles` took `files` and it sent
-//! `ids`. Both were `json!({ ... })` literals -- a `Value` assembled by hand, in
-//! which a field name is a string nothing checks. Appending answered "no such
-//! file: " and named none; removing answered ok and removed nothing.
-//!
-//! **Not [`crate::command::Request`].** A request is what the application wants;
-//! these are how it is said. They are deliberately different types, because they
-//! are not the same shape: `Request::Encode` becomes an `encode.run` plus
-//! bookkeeping, `Request::MoveTracks` gains a checkpoint that lives in the
-//! event loop rather than in the intention, and `Request::SetCopyMany` is the
-//! same method as `Request::SetCopy` in its plural form. Folding the two together
-//! would put the protocol's spelling into the vocabulary the front-end thinks in.
+//! Distinct from [`crate::command::Request`]: `Request` represents application
+//! intentions, while these types define the exact wire payloads for `mkvtoolnix-core`
+//! and `mtx-encode`.
 
 use serde::{Deserialize, Serialize};
 
 use crate::core::client::{CallError, Notification};
 use crate::model::{Language, State};
 
-/// A request: its name, its parameters, and what comes back.
-///
-/// Implemented through the table at the bottom of this module, so the name and
-/// the reply type sit on one line beside each other.
+/// A typed JSON-RPC request method and its expected reply type.
 pub trait Method: Serialize {
     const NAME: &'static str;
     type Reply: serde::de::DeserializeOwned;
@@ -40,36 +20,21 @@ pub trait Method: Serialize {
     }
 }
 
-/// A notification, and the name it arrives under.
+/// A typed JSON-RPC notification payload and its method name.
 pub trait Note: serde::de::DeserializeOwned {
     const NAME: &'static str;
 }
 
-/// A reply whose contents nothing reads.
-///
-/// Accepts any object and requires nothing of it, deliberately. Declaring the
-/// fields of an answer we throw away would invent a failure mode: a core that
-/// stopped sending one would start failing a call that never looked. What each of
-/// these really answers is in protocol.md, and the moment something here wants to
-/// read one, it gets a struct of its own.
+/// Empty reply matcher for methods whose return payload is unused by the caller.
 #[derive(Debug, Deserialize)]
 pub struct Acknowledged {}
 
-/// A notification's payload, or nothing when it is not shaped like one.
-///
-/// Nothing rather than a default. A payload that will not parse is a message we
-/// did not understand, and the zero value of one is how a renamed field becomes a
-/// confident wrong answer -- which is the whole of lesson 10.
+/// Parses a notification's payload, returning `None` if it does not match `N`.
 pub fn payload<N: Note>(note: &Notification) -> Option<N> {
     serde_json::from_value(note.params.clone()).ok()
 }
 
-/// Which way a move goes.
-///
-/// An enum rather than the strings "up" and "down" at the call site, which is
-/// where it was: two spellings of a direction that the core matches literally,
-/// and `params[Q("direction")].toString() == Q("up")` means anything that is not
-/// exactly "up" is a move downwards.
+/// Direction for file and track move requests.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
@@ -87,20 +52,11 @@ pub struct Hello {
     pub check_mkvmerge: bool,
 }
 
-/// Asks either server to stop.
-///
-/// The one method that was still travelling as a string with a hand-built params
-/// object, in `Client::shutdown`, because it is sent by the transport rather than
-/// by the application -- which is exactly the sort of place a survey of call sites
-/// walks past. It answers `{stopping}` and nothing reads it.
 #[derive(Serialize)]
 pub struct Shutdown {}
 
 #[derive(Debug, Deserialize)]
 pub struct Greeting {
-    /// Required, unlike everything else here that is not read: the event loop
-    /// refuses to start against a protocol it does not know, so a handshake
-    /// without one is not a handshake.
     pub protocol: i64,
     pub version: String,
     pub capabilities: Vec<String>,
@@ -160,7 +116,7 @@ fn deserialize_state<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Resul
     state_from_wire(serde_json::Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
-/// The whole configuration, which every mutating call also answers with.
+/// Fetches the full merge configuration (`merge.state`).
 #[derive(Serialize)]
 pub struct WholeState {}
 
@@ -188,13 +144,7 @@ pub struct StateReply<Details = Acknowledged> {
     pub details: Details,
 }
 
-/// The configuration a session starts from.
-///
-/// `merge.new` discards what is open and clears the undo stack; giving it paths
-/// says "start over from these". That is what the files named on the command line
-/// are -- a starting point rather than an edit -- and sending them through
-/// `AddFiles` instead put them on the stack, so the first `u` of a session closed
-/// the file you had asked for.
+/// Resets the configuration and undo stack, optionally starting from `paths` (`merge.new`).
 #[derive(Serialize)]
 pub struct NewConfig {
     pub paths: Vec<String>,
@@ -203,30 +153,17 @@ pub struct NewConfig {
 #[derive(Serialize)]
 pub struct AppendFiles {
     pub paths: Vec<String>,
-    /// The file they are concatenated onto. `target`, as the core reads it and as
-    /// `merge.canDrop` names the same idea -- this is the field the bug was in.
     pub target: String,
 }
 
-/// Files already open, moved onto another one.
-///
-/// The same method as [`AppendFiles`], taking `files` instead of `paths` -- one of
-/// the two, not both, the shape `merge.setCopy` uses for `track` and `tracks`. Two
-/// structs rather than one with optional fields, for the same reason `SetCopy` and
-/// `SetCopyMany` are two: a struct that could carry both would be a request the
-/// core refuses.
+/// Appends already-open `files` onto `target` (`merge.appendFiles` with `files` instead of `paths`).
 #[derive(Serialize)]
 pub struct AppendOpenFiles {
     pub files: Vec<String>,
     pub target: String,
 }
 
-/// An appended file, back out on its own.
-///
-/// The file moves rather than being closed and opened again, so it is the same
-/// file afterwards: same id, same selections, and what a scan measured is still
-/// known. It used to be `removeFiles` then `addFiles`, which cost all three and
-/// took two presses of `u` to take back.
+/// Detaches appended `files` to top-level in place (`merge.unappendFiles`).
 #[derive(Serialize)]
 pub struct UnappendFiles {
     pub files: Vec<String>,
@@ -234,8 +171,6 @@ pub struct UnappendFiles {
 
 #[derive(Serialize)]
 pub struct RemoveFiles {
-    /// `files`, as protocol.md promises. The core read `ids` and nothing
-    /// compared the two, so this asked to remove nothing and was told it worked.
     pub files: Vec<String>,
 }
 
@@ -251,12 +186,6 @@ pub struct SaveConfig {
     pub persist_metadata: bool,
 }
 
-/// One position, within the list the file is in.
-///
-/// The core's mover carries an appended file off the end of its parent's band and
-/// re-parents it onto the neighbour. That is a change of relationship rather than a
-/// reorder, so the front-end does not send the step that would -- see
-/// `App::file_step`.
 #[derive(Serialize)]
 pub struct MoveFiles {
     pub files: Vec<String>,
@@ -273,7 +202,7 @@ pub struct MoveTracks {
     pub after_move: Option<MoveCheckpoint>,
 }
 
-/// Identifies the undo history immediately after a successful move.
+/// Identifies the undo history immediately after a successful move for drag coalescing.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct MoveCheckpoint(String);
@@ -292,21 +221,14 @@ pub struct Undo {}
 #[derive(Serialize)]
 pub struct Redo {}
 
-/// One track's copy flag.
-///
-/// Two structs for one method rather than one with two optional fields: the core
-/// takes `track` or `tracks` and not both, and a struct that could carry both --
-/// or neither -- would be a shape the protocol refuses.
+/// Sets one track's `copy` flag (`merge.setCopy` singular form).
 #[derive(Serialize)]
 pub struct SetCopy {
     pub track: String,
     pub copy: bool,
 }
 
-/// Several tracks' copy flags, in one call.
-///
-/// One call rather than one per track, because keeping or dropping every tags row
-/// is one decision and arriving as one call is what makes it one thing to undo.
+/// Sets multiple tracks' `copy` flags in one undoable call (`merge.setCopy` plural form).
 #[derive(Serialize)]
 pub struct SetCopyMany {
     pub tracks: Vec<String>,
@@ -335,25 +257,17 @@ pub struct EditTracks {
 #[derive(Serialize)]
 pub struct SetTrack {
     pub tracks: Vec<String>,
-    /// Which property is being set is chosen by the cell under the
-    /// cursor, and their values are variously flags, strings and numbers.
-    ///
-    /// It could be checked against `merge.trackSchema`, and deliberately is not:
-    /// that would keep a second copy of the rules the core owns. The core answers
-    /// `skipped` with a reason instead, which [`TrackEditDetails`] carries and the status
-    /// line reports -- an unknown property is refused rather than guessed at.
     pub props: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Installs an edited chapters/tags file for the row it supersedes. An empty
-/// path restores the embedded content.
+/// Installs an edited chapters/tags file for `track`, or restores embedded content when `path` is empty.
 #[derive(Serialize)]
 pub struct ReplaceMetadata {
     pub track: String,
     pub path: String,
 }
 
-/// What a track edit wrote and what it declined, beside the committed state.
+/// Applied and skipped track edits returned alongside the updated state.
 #[derive(Debug, Deserialize)]
 pub struct TrackEditDetails {
     pub applied: Vec<AppliedTrackEdit>,
@@ -367,14 +281,11 @@ pub struct AppliedTrackEdit {
     pub values: serde_json::Map<String, serde_json::Value>,
 }
 
-/// One track an edit did not reach, and why.
+/// One track declined by a track edit and the core's reason (`appended`, `type-mismatch`, `nothing-applicable`).
 #[derive(Debug, Deserialize)]
 pub struct Skipped {
     #[allow(dead_code)]
     pub id: String,
-    /// `appended`, `type-mismatch`, `nothing-applicable`. Kept as the core's word
-    /// and turned into a sentence at the presentation edge, so a reason this
-    /// front-end has not heard of is still reported rather than swallowed.
     pub reason: String,
 }
 
@@ -400,7 +311,6 @@ pub struct Measure {}
 #[derive(Serialize)]
 pub struct Languages<'a> {
     pub query: &'a str,
-    /// A page, not the vocabulary: there are 8,783 of them.
     pub limit: u32,
 }
 
@@ -409,47 +319,32 @@ pub struct Vocabulary {
     pub languages: Vec<Language>,
 }
 
-/// The chapters inside a source file.
-///
-/// The one read that opens a file: a chapters row reports a count, because a
-/// count is all muxing needs. Asked when somebody wants to edit them.
+/// Reads the chapters inside a source file for `$EDITOR` (`merge.chaptersOf`).
 #[derive(Serialize)]
 pub struct ChaptersOf {
     pub file: String,
 }
 
-/// The other read that opens a file. An attachment's bytes are only in there.
+/// Extracts an attachment into directory `into` for viewing (`merge.viewAttachment`).
 #[derive(Serialize)]
 pub struct ViewAttachment<'a> {
     pub track: String,
-    /// Where to put it. Ours to choose, and deliberately not the run's scratch
-    /// directory -- see `paths::viewing`.
     pub into: &'a str,
 }
 
-/// One tags row's XML, written to be edited and handed back.
-///
-/// A tags row reports a count, because a count is all muxing needs; what the tags
-/// say is only in the file. What comes back from the editor is given to mkvmerge as
-/// `--global-tags` or as a track's `tags`, both of which are paths.
+/// Writes a tags row's XML into directory `into` for `$EDITOR` (`merge.editTags`).
 #[derive(Serialize)]
 pub struct EditTags<'a> {
     pub track: String,
     pub into: &'a str,
 }
 
-/// Where a tags document was written. The path and nothing else -- the row already
-/// carries a count, and a second one counted differently is two numbers for one row.
 #[derive(Debug, Deserialize)]
 pub struct Tagged {
     pub path: String,
 }
 
-/// What the core wrote, and what it turned out to be.
-///
-/// `kind` is sniffed from the bytes, never the type the file declared, and the
-/// extension of `path` is derived from it. Neither the name nor the type in the
-/// container is used for anything. See `doc/frontend-decoupling/protocol.md`.
+/// Extracted attachment path and byte-sniffed kind returned by `merge.viewAttachment`.
 #[derive(Debug, Deserialize)]
 pub struct Viewable {
     pub path: String,
@@ -460,32 +355,24 @@ pub struct Viewable {
 #[derive(Debug, Deserialize)]
 pub struct Chapters {
     pub chapters: Vec<Chapter>,
-    /// More than one means the flattening lost which was which, and no comment
-    /// can put that back.
     pub editions: u32,
 }
 
-/// One chapter, as a flat list can hold it.
-///
-/// The core answers all of them -- nested, hidden and disabled included, which
-/// `mkvextract` drops -- with what each one is beside it. What to *say* about that
-/// is this side's business.
+/// One chapter entry in the flattened list returned by `merge.chaptersOf`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Chapter {
-    /// Spelled as the simple format spells it: `00:00:00.000`.
+    /// Timestamp formatted as `00:00:00.000`.
     pub at: String,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub edition: u32,
-    /// The name of the chapter this one sits inside, when it does.
     #[serde(rename = "nestedUnder", default)]
     pub nested_under: Option<String>,
     #[serde(default)]
     pub hidden: bool,
     #[serde(default)]
     pub disabled: bool,
-    /// The names a flat list cannot hold: one per further language.
     #[serde(rename = "alsoCalled", default)]
     pub also_called: Vec<Named>,
 }
@@ -496,16 +383,7 @@ pub struct Named {
     pub name: String,
 }
 
-/// The track properties, their kinds and what they apply to. Asked once.
-///
-/// The core's answer rather than a table kept here, for the reason `session.rs`
-/// already gives about `skipped`: deciding for ourselves which properties apply
-/// to which kind of track means keeping a second copy of rules the core owns,
-/// and the copy is wrong the first time one of them changes.
-///
-/// What reads it is the file handed to `$EDITOR`: which lines a track gets, what
-/// a value may be, and the guidance in the comments all come from here, so the
-/// help inside the file cannot drift from the rules it describes.
+/// Queries the core's schema of editable track properties (`merge.trackSchema`).
 #[derive(Serialize)]
 pub struct TrackSchema {}
 
@@ -514,56 +392,35 @@ pub struct Schema {
     pub properties: Vec<Property>,
 }
 
-/// One property a track can carry.
+/// Schema definition for one editable track property.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Property {
     pub key: String,
-    /// What the Qt GUI calls it, for a heading a person reads.
     pub label: String,
-    /// `string`, `bool`, `enum`, `language`, `unsigned`, `path`.
+    /// `string`, `bool`, `enum`, `language`, `unsigned`, or `path`.
     pub kind: String,
-    /// The kinds of track it applies to: `audio`, `video`, `subtitles`,
-    /// `chapters`. A property offered on a row it does not apply to is a line
-    /// the core would decline.
+    /// Track types this property applies to (`audio`, `video`, `subtitles`, `chapters`).
     #[serde(rename = "appliesTo", default)]
     pub applies_to: Vec<String>,
-    /// The permitted values, when `kind` is `enum`.
     #[serde(default)]
     pub choices: Vec<String>,
-    /// What a valid value looks like, where the kind cannot say.
-    ///
-    /// Absent for most: a bool is yes or no and an enum publishes its choices. Sent
-    /// for the `string` properties that have a syntax of mkvmerge's own -- a delay,
-    /// a stretch factor, a default duration -- where "text" describes none of them.
     #[serde(default)]
     pub hint: String,
-    /// Whether an appended track refuses it: an appended track takes its
-    /// identity from the one it follows.
     #[serde(rename = "skipWhenAppended", default)]
     pub skip_when_appended: bool,
 }
 
 impl Property {
-    /// Whether this property applies to a row of that kind.
     pub fn applies_to(&self, kind: &str) -> bool {
         self.applies_to.iter().any(|named| named == kind)
     }
 
-    /// Whether this is a path to a file that has to exist.
-    ///
-    /// Its own kind in the core's table rather than a list of keys here, which
-    /// would be a second copy of that table and wrong the first time a property is
-    /// added to it.
     pub fn is_a_path(&self) -> bool {
         self.kind == "path"
     }
 }
 
-/// What this build of mkvmerge can read, asked once.
-///
-/// The core's answer rather than a list kept here: which extensions are media is
-/// a fact about mkvmerge, it changes with the build -- one without libFLAC reads no
-/// FLAC -- and a copy on this side would be right for one binary at best.
+/// Queries the file extensions supported by this build of `mkvmerge` (`prefs.fileTypes`).
 #[derive(Serialize)]
 pub struct FileTypes {}
 
@@ -572,14 +429,11 @@ pub struct SupportedTypes {
     pub types: Vec<FileType>,
 }
 
-/// One kind of file, named and with the extensions that mean it.
 #[derive(Debug, Deserialize)]
 pub struct FileType {
-    /// mkvmerge's own name for it, for a picker that ever groups by type. Unread
-    /// today, and declared because the protocol has it.
     #[allow(dead_code)]
     pub title: String,
-    /// Bare and lower case -- `mkv`, not `*.mkv`.
+    /// Bare lowercase extensions (`mkv`, not `*.mkv`).
     pub extensions: Vec<String>,
 }
 
@@ -587,11 +441,6 @@ pub struct FileType {
 // The encoder sidecar
 // ---------------------------------------------------------------------------
 
-// Declared in `encode-protocol` and used from there rather than mirrored here,
-// which is the difference between this seam and the core's. Both of its ends are
-// Rust in one workspace, so a renamed field is a compile error on both sides
-// instead of something three checks compare after the fact. The core is C++ and
-// can only ever have the checks.
 pub use encode_protocol::{
     About, Encoder, Finished as EncodeFinished, Listing, Probe as Ffmpeg,
     Progress as EncodeProgress,
@@ -599,11 +448,6 @@ pub use encode_protocol::{
 
 pub use encode_protocol::{Outcome as EncodeOutcome, Run as Encode, SourceOf as Source};
 
-/// The sidecar's requests that carry nothing.
-///
-/// Markers rather than the shared `Nothing`, because [`Method`] hangs a name off
-/// the type: three methods that take no parameters need three types to hang three
-/// names on. They serialise to the same `{}` it would.
 #[derive(Serialize)]
 pub struct Probe {}
 
@@ -617,50 +461,35 @@ pub struct AbortEncode {}
 // Notifications
 // ---------------------------------------------------------------------------
 
-/// How far a mux or an encode has got.
+/// Mux or encode progress update.
 #[derive(Debug, Deserialize)]
 pub struct Progress {
-    /// Absent when the sender does not know the length of what it is working on.
-    /// Running and how-far are different facts, and a front-end told only the
-    /// second cannot tell a silent encoder from a stopped one.
-    ///
-    /// Defaulted as well as optional, so a message with no `percent` key at all
-    /// still parses: the fact that one arrived is the half that matters, and
-    /// dropping the message would throw that away to be strict about the other.
     #[serde(default)]
     pub percent: Option<i64>,
 }
 
-/// A line of the muxer's output.
+/// A line of muxer diagnostic output.
 #[derive(Debug, Deserialize)]
 pub struct Line {
     pub text: String,
-    /// `info`, `warning` or `error`.
+    /// `info`, `warning`, or `error`.
     pub kind: String,
 }
 
-/// How a mux or an encode ended.
+/// Mux completion payload (`merge.finished`).
 #[derive(Debug, Deserialize)]
 pub struct Finished {
     #[serde(default)]
     pub status: Outcome,
-    /// Only on the path that ran to completion, so optional here.
     #[serde(default)]
     pub warnings: u64,
     #[serde(default, rename = "recoveredIncompleteInput")]
     pub recovered_incomplete_input: bool,
-    /// Only on the path that threw, so optional here.
     #[serde(default)]
     pub error: Option<String>,
 }
 
-/// The four endings the two servers report.
-///
-/// An enum rather than a string, because the front-end says something different
-/// for each and a fifth spelling has to land somewhere. It lands on `Failed`,
-/// which is where the string comparison it replaces put it: an ending we cannot
-/// read is not one to report as success. Same for an ending that arrives with no
-/// status at all, which is why `Default` is `Failed` rather than `Ok`.
+/// Completion outcome reported by `merge.finished` (unknown values default to `Failed`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Outcome {
     Ok,
@@ -672,9 +501,6 @@ pub enum Outcome {
 
 impl<'de> Deserialize<'de> for Outcome {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Through the string rather than through serde's enum handling, so an
-        // unknown word is `Failed` instead of an error that would discard the
-        // whole message -- and with it the fact that something ended at all.
         Ok(match String::deserialize(deserializer)?.as_str() {
             "ok" => Self::Ok,
             "warnings" => Self::Warnings,
@@ -684,7 +510,7 @@ impl<'de> Deserialize<'de> for Outcome {
     }
 }
 
-/// A scan finished on one file.
+/// Per-file measurement completion notification (`merge.measured`).
 #[derive(Debug, Deserialize)]
 pub struct Measured {
     #[allow(dead_code)]
@@ -707,14 +533,7 @@ macro_rules! methods {
             )?
         })*
 
-        /// Every method this front-end sends, from the table that declares them.
-        ///
-        /// Emitted by the macro rather than written out, so it cannot fall behind
-        /// the declarations it lists -- which is also the reason to declare
-        /// through the table and never by writing `impl Method` by hand: a method
-        /// declared that way works, and is invisible to every check below. `tests/documented_protocol.rs` checks each
-        /// against the protocol documents and insists every one of them is
-        /// exercised there.
+        /// Every RPC method name sent by this frontend, verified by `tests/documented_protocol.rs`.
         pub const SENT: &[&str] = &[$($name),*];
     };
 }
@@ -775,20 +594,11 @@ notes! {
     Measured => "merge.measured";
 }
 
-// The encoder's notification payloads are the shared declarations too. They are
-// distinct types from the core's rather than aliases of them, which is what stops
-// a match arm reaching for the wrong protocol's status: the sidecar reports three
-// endings and the core four.
 notes! {
     EncodeProgress => "encode.progress";
     EncodeFinished => "encode.finished";
 }
 
-/// Turns a reply that will not parse into the error for exactly that.
-///
-/// `CallError::Protocol` already means "a reply that does not match the request",
-/// which is what this is. It was `Io` at the three places that did this by hand,
-/// which reads as a broken pipe.
 pub(crate) fn misshapen(error: serde_json::Error) -> CallError {
     CallError::Protocol(error.to_string())
 }
@@ -820,9 +630,6 @@ mod tests {
 
     #[test]
     fn a_request_with_no_parameters_is_an_object_and_not_null() {
-        // The core reads `params[Q("x")]`, which wants an object. A unit struct
-        // would serialise to `null` here and every no-argument method would be
-        // sending something the far side has to be lenient about.
         assert_eq!(
             serde_json::to_value(Undo {}).unwrap(),
             serde_json::json!({})
@@ -835,9 +642,6 @@ mod tests {
 
     #[test]
     fn the_keys_on_the_wire_are_the_ones_the_core_reads() {
-        // The two that were wrong, pinned by name. protocol.md is checked against
-        // the core by tests/corpus/rpc.rb; this is the third side of that
-        // triangle -- what the application actually sends.
         let append = serde_json::to_value(AppendFiles {
             paths: vec!["a.mkv".into()],
             target: "f0".into(),
@@ -888,8 +692,6 @@ mod tests {
             "an unknown ending must not discard the message"
         );
 
-        // And one with no status at all still parses, because the alternative is
-        // a mux that finished and a screen that never says so.
         let bare: Finished = serde_json::from_value(serde_json::json!({})).expect("should parse");
         assert_eq!(bare.status, Outcome::Failed);
         assert_eq!(bare.warnings, 0);
@@ -898,7 +700,6 @@ mod tests {
 
     #[test]
     fn a_finished_mux_carries_its_warnings_and_a_failed_one_its_reason() {
-        // The two paths the core actually takes: one that ran, one that threw.
         let ran: Finished = serde_json::from_value(
             serde_json::json!({ "status": "warnings", "exitCode": 1, "warnings": 3, "errors": 0 }),
         )
@@ -914,7 +715,6 @@ mod tests {
 
     #[test]
     fn a_reply_nothing_reads_requires_nothing() {
-        // Whatever `merge.run` answers, and whatever it answers next year.
         assert!(
             serde_json::from_value::<Acknowledged>(serde_json::json!({ "started": true })).is_ok()
         );
@@ -932,8 +732,6 @@ mod tests {
             payload(&note(serde_json::json!({ "text": "x", "kind": "warning" })));
         assert_eq!(read.map(|line| line.kind), Some("warning".to_owned()));
 
-        // A line with no text is not a line. Nothing, rather than an empty
-        // string that would show as a blank status message.
         let missing: Option<Line> = payload(&note(serde_json::json!({ "kind": "warning" })));
         assert!(missing.is_none());
     }

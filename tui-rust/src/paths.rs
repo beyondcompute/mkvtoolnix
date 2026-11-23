@@ -1,53 +1,26 @@
-//! Completing a path as it is typed.
-//!
-//! The filesystem, and nothing else. This is not domain knowledge -- there is no
-//! merge rule in "which files are in this directory" -- so it stays on this side
-//! rather than becoming a call, and a keystroke costs a `read_dir` rather than a
-//! round trip.
-//!
-//! As-you-type rather than on tab: the language cell settled that argument
-//! already. A field that shows what it would accept needs no second key to ask.
+//! Local filesystem path completion for file and destination dialogs.
 
 use std::path::{Path, PathBuf};
 
-/// Where an attachment is written to be looked at.
+/// Shared temporary directory for viewed attachments.
 ///
-/// Deliberately *not* the run's scratch directory, which is removed on exit. The
-/// desktop launcher returns as soon as the request is accepted, so quitting can
-/// delete the file before the application has opened it -- and worse, some
-/// handlers keep the path and read it again later: Font Book when the font is
-/// actually installed, Preview on save. Those do not race our exit, they lose the
-/// file whenever it happens, which in a normal session is long afterwards.
-///
-/// So these outlive the run and the operating system reaps them, which is what
-/// every mail client does with "open attachment" and for this reason. Not per
-/// process, either: a name with a pid in it would leave a fresh directory behind
-/// every run, where one shared directory accumulates files and nothing else.
-///
-/// Named so a person who finds it knows what it is and that binning it is safe.
+/// Separate from the per-run scratch directory so viewed files outlive the TUI
+/// session while a desktop viewer is still opening or reading them.
 pub fn viewing() -> PathBuf {
     std::env::temp_dir().join("mkvtoolnix-tui-viewed-attachments")
 }
 
-/// One candidate under the cursor's directory.
+/// One candidate entry in the directory being completed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub name: String,
-    /// Directories are descended into rather than opened, so the difference has
-    /// to survive as far as the key that acts on it.
     pub directory: bool,
-    /// Whether this is something the core would read: a source file by its
-    /// extension, or a configuration.
-    ///
-    /// Decided when the listing is built rather than when it is drawn, because it
-    /// is a fact about the entry and the renderer should not be looking things up
-    /// in a set. A hint and never a filter -- everything is listed, and the field
-    /// still opens whatever is typed. The core is what refuses.
+    /// Whether this entry matches a known media extension or `.mtxcfg` (visual hint only).
     pub media: bool,
 }
 
 impl Entry {
-    /// How it is written in the list: a trailing slash, as every shell does it.
+    /// Display name with a trailing slash for directories.
     pub fn shown(&self) -> String {
         match self.directory {
             true => format!("{}/", self.name),
@@ -56,11 +29,7 @@ impl Entry {
     }
 }
 
-/// Splits what has been typed into the directory to list and the prefix to
-/// match within it.
-///
-/// A trailing slash means the directory itself with nothing typed yet, which is
-/// what makes descending into one show its whole contents rather than nothing.
+/// Splits `typed` into the directory to list and the filename prefix to match.
 fn split(typed: &str) -> (PathBuf, String) {
     let expanded = expand(typed);
 
@@ -69,25 +38,18 @@ fn split(typed: &str) -> (PathBuf, String) {
             PathBuf::from(&expanded[..=at]),
             expanded[at + 1..].to_owned(),
         ),
-        // No slash at all: relative to where the program was started, which is
-        // the directory a shell would have completed against.
         None => (PathBuf::from("."), expanded),
     }
 }
 
-/// The working directory written as a directory path for an initially empty
-/// browser. Keeping that context in the field makes `../` an ordinary parent
-/// operation instead of a special case for an empty string.
+/// Current working directory with a trailing slash for initializing path browsers.
 pub fn current_directory() -> String {
     let directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     with_separator(&directory)
 }
 
-/// The parent of the directory currently being listed, and the name of the
-/// directory being left. The listing directory is made absolute because a
-/// relative query still has a perfectly real parent even though
-/// `Path::parent()` on `.` does not express it. This deliberately does not
-/// canonicalize: following a symlink must not rewrite the path on screen.
+/// Parent of the directory currently being listed and the name of the directory being left.
+/// Uses `std::path::absolute` without canonicalizing so symlinks are not rewritten.
 pub fn parent_directory(typed: &str) -> Option<(String, String)> {
     let (directory, _) = split(typed);
     let directory = std::path::absolute(directory).ok()?;
@@ -104,17 +66,13 @@ fn with_separator(path: &Path) -> String {
     }
 }
 
-/// `~` for the home directory, because a path field that does not take it is one
-/// people type into and then correct.
+/// Expands a leading `~` or `~/...` using `$HOME` (leaves `~user` untouched).
 pub fn expand(typed: &str) -> String {
     let Some(rest) = typed.strip_prefix('~') else {
         return typed.to_owned();
     };
 
     if !rest.is_empty() && !rest.starts_with('/') {
-        // `~someone` is another user's home, which this does not resolve. Left
-        // alone rather than mangled into something that would silently be the
-        // wrong directory.
         return typed.to_owned();
     }
 
@@ -124,14 +82,8 @@ pub fn expand(typed: &str) -> String {
     }
 }
 
-/// What could come next, given what has been typed.
-///
-/// Case-insensitive on the prefix, because a file called `Show.S01E01.mkv` should
-/// be reachable by typing `show`. Directories first, then files, each
-/// alphabetically -- the order a listing is read in.
-///
-/// Hidden entries are shown only once a dot has been typed, which is the rule
-/// every shell uses and the one that keeps a home directory legible.
+/// Lists directory entries matching `typed` (case-insensitive prefix, directories first,
+/// dotfiles hidden unless the prefix starts with `.`).
 pub fn matching(
     typed: &str,
     limit: usize,
@@ -157,13 +109,9 @@ pub fn matching(
                 return None;
             }
 
-            // `file_type` rather than `metadata`: a broken symlink still has a
-            // type and would otherwise vanish from a listing that shows it.
             let directory = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
 
-            // With nothing to compare against -- an older core, or one that could
-            // not be asked -- everything reads as media. Saying "not media" out of
-            // ignorance would mislabel every file in the directory.
+            // Empty `media` set means core extensions are unknown, so treat all as media.
             let known = media.is_empty()
                 || is_configuration(&name)
                 || std::path::Path::new(&name)
@@ -191,10 +139,7 @@ pub fn matching(
     found
 }
 
-/// What the field should hold once an entry is taken.
-///
-/// A directory gains its slash, so the next keystroke lists its contents; a file
-/// does not, so `enter` on it means open rather than descend.
+/// Joins a chosen `entry` onto `typed`'s directory, appending `/` for directories.
 pub fn taken(typed: &str, entry: &Entry) -> String {
     let (directory, _) = split(typed);
     let joined = directory.join(&entry.name);
@@ -205,24 +150,14 @@ pub fn taken(typed: &str, entry: &Entry) -> String {
     }
 }
 
-/// Whether this names a saved configuration rather than something to mux.
-///
-/// The extension the Qt GUI writes. Opening one is a different act from adding a
-/// file -- it replaces the configuration rather than joining it -- and the only
-/// thing distinguishing them is the name.
+/// Whether `path` has the `.mtxcfg` extension.
 pub fn is_configuration(path: &str) -> bool {
     Path::new(path)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("mtxcfg"))
 }
 
-/// Whether this names something mkvmerge could have written.
-///
-/// The destination list exists to be navigated and to offer names worth
-/// replacing, so it shows the containers the muxer produces rather than every
-/// file in the directory. A hint about the *listing* only: an output the muxer
-/// would refuse is the core's answer to give, and a path typed in full is still
-/// sent as typed.
+/// Whether `path` has a Matroska/WebM output extension (`mkv`, `mka`, `mks`, `mk3d`, `webm`).
 pub fn is_output_container(path: &str) -> bool {
     Path::new(path).extension().is_some_and(|extension| {
         ["mkv", "mka", "mks", "mk3d", "webm"]
@@ -231,19 +166,12 @@ pub fn is_output_container(path: &str) -> bool {
     })
 }
 
-/// Whether an entry's name begins with what has been typed, case-insensitively.
-///
-/// The same rule `matching` applies to a query, applied a second time because
-/// the save surfaces list a directory whole and filter the files within it: the
-/// prefix there is the output's name, which must never hide a directory that
-/// only exists to be walked through.
+/// Case-insensitive prefix check for save-dialog filtering.
 pub fn starts_with_prefix(name: &str, prefix: &str) -> bool {
     name.to_lowercase().starts_with(&prefix.to_lowercase())
 }
 
-/// The name the configuration writer uses. A save field should not make the
-/// extension another thing the user has to remember, while preserving the case
-/// of an extension that was supplied explicitly.
+/// Appends `.mtxcfg` unless `path` already ends with it (case-insensitively).
 pub fn configuration_name(path: &str) -> String {
     match is_configuration(path) {
         true => path.to_owned(),
@@ -255,9 +183,6 @@ pub fn configuration_name(path: &str) -> String {
 mod tests {
     use super::*;
 
-    /// An empty set, which `matching` reads as "nothing is known about media, so
-    /// call it all media". These tests are about listing and ordering rather than
-    /// about what the core reads.
     fn everything() -> std::collections::HashSet<String> {
         std::collections::HashSet::new()
     }
@@ -310,8 +235,6 @@ mod tests {
             marked("audio.FLAC"),
             "and the comparison is not case sensitive"
         );
-        // Ours rather than mkvmerge's: this dialog opens configurations too, and
-        // `mtxcfg` is in no list of media types.
         assert!(
             marked("job.mtxcfg"),
             "a configuration is something this box opens"
@@ -319,14 +242,8 @@ mod tests {
         assert!(!marked("notes.txt"), "an extension it does not read");
         assert!(!marked("plain"), "and a name with no extension at all");
 
-        // Every one of them is still listed. The mark is a hint, and the field
-        // opens whatever is typed -- a file wrongly unmarked must still be
-        // reachable.
         assert_eq!(listed.len(), 5, "something was filtered out: {listed:#?}");
 
-        // And with nothing known -- an older core, or one that could not be asked
-        // -- everything reads as media, because saying otherwise out of ignorance
-        // would mislabel the whole directory.
         let blind = matching(&format!("{}/", at.display()), 20, &everything());
         assert!(
             blind.iter().all(|entry| entry.media),
@@ -360,8 +277,6 @@ mod tests {
             vec!["Show.S01E01.mkv".to_owned(), "Show.S01E02.mkv".to_owned()]
         );
 
-        // Case-insensitively: a file is not unreachable because of how its name
-        // was capitalised by whoever made it.
         let lower = format!("{}/show", at.display());
         assert_eq!(
             matching(&lower, 20, &everything()).len(),
@@ -394,9 +309,6 @@ mod tests {
 
     #[test]
     fn hidden_entries_wait_to_be_asked_for() {
-        // The rule every shell uses, and the one that keeps a home directory
-        // legible: forty dotfiles ahead of the one thing you wanted is a list
-        // that has stopped helping.
         let at = scratch("hidden");
         make(&at, &[".hidden.mkv", "shown.mkv"]);
 
@@ -448,8 +360,6 @@ mod tests {
             "a taken directory has no trailing slash: {next}"
         );
 
-        // And the slash is what makes the next listing its contents rather than
-        // the entries starting with its name.
         assert_eq!(
             matching(&next, 20, &everything()),
             Vec::new(),
@@ -468,8 +378,6 @@ mod tests {
 
     #[test]
     fn a_configuration_is_told_apart_by_its_name() {
-        // The only thing distinguishing them, and the difference decides whether
-        // the current configuration survives.
         assert!(is_configuration("/media/archive/job.mtxcfg"));
         assert!(is_configuration("/media/archive/JOB.MTXCFG"));
         assert!(!is_configuration("/media/archive/Show.S01E01.mkv"));
@@ -486,8 +394,6 @@ mod tests {
         assert_eq!(expand("~/media"), format!("{home}/media"));
         assert_eq!(expand("~"), home);
 
-        // Another user's home is not resolved here, so it is left alone rather
-        // than turned into a path that would quietly be the wrong one.
         assert_eq!(expand("~someone/media"), "~someone/media");
         assert_eq!(expand("/media/~backup"), "/media/~backup");
     }

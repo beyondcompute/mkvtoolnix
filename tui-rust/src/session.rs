@@ -1,14 +1,4 @@
-//! Driving the core and the encoder: every request, every notification.
-//!
-//! In the library rather than beside `main`, and that is the point. This code
-//! lived in the binary, where no test could reach it -- so a stale message that
-//! hid the progress bar, an enter key that started a job instead of asking the
-//! second question, and a finished encode that was never placed were all
-//! unreachable by construction. They were found by running the program, which
-//! is the most expensive way to find anything.
-//!
-//! `tests/against_encoder.rs` drives these functions against the real core, the
-//! real sidecar and real ffmpeg.
+//! Driving the core and the encoder sidecar: request dispatch and notification handling.
 
 use std::path::{Path, PathBuf};
 
@@ -18,17 +8,7 @@ use crate::core::client::{CallError, Client};
 use crate::model::{self, State};
 use crate::wire::{self, Note};
 
-/// Applies whatever the core has said since the last look.
-///
-/// Only one notification changes what is on screen today: a finished
-/// measurement. It is answered by refetching rather than by patching, the same
-/// as every other change -- the numbers reach the table through `merge.state`,
-/// so there is one path from the core to the screen and not two.
-/// What an edit did not do, worded for the status line.
-///
-/// The core answers per track with a reason -- `appended`, `type-mismatch`,
-/// `nothing-applicable` -- and saying nothing when it declines is how a
-/// front-end teaches people that a key sometimes silently does not work.
+/// Formats skipped track edits for the status line.
 pub fn refused(skipped: &[wire::Skipped], property: &str) -> Option<String> {
     let first = skipped.first()?;
 
@@ -44,28 +24,9 @@ pub fn refused(skipped: &[wire::Skipped], property: &str) -> Option<String> {
     })
 }
 
-/// Asks for per-track sizes, and refetches so the spinners appear.
+/// Requests per-track size measurement and refetches `merge.state` so `measuring` spinners appear.
 ///
-/// One function because there are three callers and they were each doing it
-/// slightly differently: startup asked and refetched, the encode path asked and
-/// did not, and files arriving never asked at all -- so a file opened after
-/// startup showed no size for the rest of the session, which is the bug this
-/// exists to make unrepeatable.
-///
-/// The refetch is not optional. The reply says which files the core *began* on,
-/// but the screen is drawn from the state's `measuring`, so without it the
-/// spinner does not appear until something else happens to refetch -- and for a
-/// scan that finishes quietly, that is never.
-///
-/// Cheap to ask more often than necessary, and the reason is one specific guard
-/// in the core: `merge.measure` skips a file it has already measured. Named
-/// exactly, because this comment used to reason from the two guards beside it --
-/// "states its sizes" and "already being scanned" -- and neither of them covers a
-/// scan that finished, so the conclusion did not follow from its own premises. It
-/// re-read every file on every call, which made undo of anything a full rescan.
-///
-/// Held by *"a measured file was read again"* in `tests/corpus/rpc.rb`, which is
-/// the difference between this claim and the last one.
+/// `merge.measure` skips files already measured or currently being scanned.
 pub fn measure(client: &mut Client, application: &mut app::App) {
     if !application.measures() {
         return;
@@ -78,29 +39,15 @@ pub fn measure(client: &mut Client, application: &mut app::App) {
     }
 }
 
-/// Sends one request and adopts what comes back.
-///
-/// Hoisted out of the key loop because the language field sends its own: a
-/// commit happens on the way out of the cell, which is a keystroke the keymap
-/// never sees.
+/// Sends one `Request` to the core or encoder sidecar and adopts the resulting state.
 pub fn apply(
     client: &mut Client,
-    // The encoder sidecar, when there is one. A separate process because
-    // mkvmerge cannot transcode by design and `mkvtoolnix-core` is worth
-    // something only for being nothing but mkvtoolnix -- see
-    // doc/frontend-decoupling/transcoding.md.
     encoder: &mut Option<Client>,
     application: &mut app::App,
     request: Request,
     reordering: &mut Option<wire::MoveCheckpoint>,
 ) {
-    // Set by an arm that has something to say about what the core
-    // declined to do, and applied after the state is adopted so that
-    // adopting cannot clear it.
     let mut note: Option<String> = None;
-    // Asked of the request before it is sent, because the reply is a whole state
-    // and a whole state does not say what arrived in it. See
-    // `Request::brings_files`.
     let brings_files = request.brings_files();
 
     let reply = match request {
@@ -143,10 +90,6 @@ pub fn apply(
         },
         Request::Abort => client.ask(wire::Abort {}).map(|reply| Some(reply.state)),
 
-        // Not to the core: this is the one request in the program that goes to
-        // the other sidecar. The result becomes a file, and a file is something
-        // the core already understands -- so the substitution afterwards is
-        // ordinary `merge.addFiles`, and nothing here is a new merge concept.
         Request::Encode {
             track,
             codec,
@@ -158,8 +101,6 @@ pub fn apply(
                     Ok(None)
                 }
                 Some((encoder, (source, id, output))) => {
-                    // Remembered before the call, so a reply that arrives with
-                    // the notification already behind it still finds it.
                     application.expect_encode(track.clone(), output.clone());
                     encoder
                         .ask(wire::Encode {
@@ -168,8 +109,6 @@ pub fn apply(
                             output: output.clone(),
                             codec,
                             bitrate,
-                            // Asked of ffmpeg by the sidecar, which is the only
-                            // side that can see the file.
                             duration_ms: None,
                         })
                         .map(|_| None)
@@ -187,9 +126,6 @@ pub fn apply(
             None => Ok(None),
         },
 
-        // Asked before the box opens, because what the box offers depends on
-        // the answer: a sensible bitrate is a multiple of the channel count,
-        // and nothing on this side knows how many there are.
         Request::ProbeSource { track } => {
             let about = encoder
                 .as_mut()
@@ -198,9 +134,6 @@ pub fn apply(
                     encoder.ask(wire::Source { source, track: id }).ok()
                 });
 
-            // A probe that fails still opens the box. Defaults for a stereo
-            // track are wrong for six channels, but a box that will not open is
-            // wrong for everyone, and the ladder is only ever a starting point.
             let source = about
                 .map(|about| app::Source {
                     channels: about.channels,
@@ -212,34 +145,11 @@ pub fn apply(
             Ok(None)
         }
 
-        // Beside what is already open: more tracks to choose from, muxed in
-        // parallel. The reply is the whole state, so nothing here works out
-        // where the new tracks went.
         Request::AddFiles { paths } => client.ask(wire::AddFiles { paths }).map(Some),
-
-        // The configuration the session starts from, rather than an edit to one.
-        // `merge.new` clears the undo stack, which is the whole point: the files
-        // named on the command line are where history begins, so `u` on a fresh
-        // session has nothing to take back.
         Request::StartFrom { paths } => client.ask(wire::NewConfig { paths }).map(Some),
-
-        // Concatenated onto another file, which is a different thing entirely:
-        // one track continuing into another rather than a second beside it.
-        // mkvmerge distinguishes them, so this does too, and the two have
-        // separate keys rather than one key that guesses.
-        //
-        // `target`, and the same word in the enum above and in the core. It was
-        // `to` on this side and `target` on that one, and nothing compared them:
-        // a JSON object is an untyped bag, an absent key reads as an empty
-        // string, and an empty file id looks exactly like a file id that names
-        // nothing -- so every append answered "no such file: " and named none.
         Request::AppendFiles { paths, target } => {
             client.ask(wire::AppendFiles { paths, target }).map(Some)
         }
-
-        // Replaces everything, and takes the undo stack with it: those records
-        // name objects that stop existing when the configuration is rebuilt.
-        // Which is why the front-end asks first.
         Request::OpenConfig { path } => client.ask(wire::OpenConfig { path }).map(Some),
 
         Request::SaveConfig { path } => {
@@ -257,10 +167,6 @@ pub fn apply(
 
         Request::RemoveFiles { files } => client.ask(wire::RemoveFiles { files }).map(Some),
 
-        // One call, and the file moves rather than being closed and read again.
-        // Nothing is lost, so the message says what happened and stops -- the
-        // shape every message here takes is what happened and then what it cost,
-        // and this one costs nothing.
         Request::Detach { file } => {
             client
                 .ask(wire::UnappendFiles { files: vec![file] })
@@ -270,13 +176,6 @@ pub fn apply(
                 })
         }
 
-        // The other direction, and the same method the other way round. See
-        // `Request::Reappend` for why the target is the file above and not one you
-        // pick.
-        //
-        // This one does cost something, and it is not the file being re-read: an
-        // appended track takes the selection of the track it joins, because
-        // mkvmerge concatenates the two.
         Request::Reappend { file, target } => client
             .ask(wire::AppendOpenFiles {
                 files: vec![file],
@@ -289,18 +188,13 @@ pub fn apply(
                 Some(state)
             }),
 
-        // Carried out by the event loop, which owns the terminal. It never
-        // reaches here in the running program; a surface without a terminal --
-        // `--once`, `--inspect` -- has no editor to hand it to and says so.
+        // Handled directly by the terminal event loop in interactive runs.
         Request::Externalise(_) => {
             note = Some("the editor needs a terminal".to_owned());
             Ok(None)
         }
 
-        // Also carried out by the event loop, though for a different reason: this
-        // one wants no terminal at all, it wants to start a process, and a test of
-        // the session must not open an application on whoever is running it. See
-        // `session::view`, which is the half that can be called from anywhere.
+        // Handled directly by the terminal event loop so session tests never launch desktop apps.
         Request::View { .. } => {
             note = Some("viewing needs a desktop".to_owned());
             Ok(None)
@@ -347,10 +241,6 @@ pub fn apply(
                 })
         }
 
-        // One core operation owns the invariant: the edited file is active if
-        // and only if the embedded row is not copied. The row itself tells the
-        // core whether the path belongs to chapters, global tags or track tags;
-        // keeping that mapping here was merge logic in the front-end.
         Request::ReplaceMetadata { track, path } => {
             client.ask(wire::ReplaceMetadata { track, path }).map(Some)
         }
@@ -358,8 +248,6 @@ pub fn apply(
         Request::Undo => client.ask(wire::Undo {}).map(Some),
         Request::Redo => client.ask(wire::Redo {}).map(Some),
 
-        // Each step uses the last checkpoint from this drag. The core can
-        // group it only while that checkpoint is still current.
         Request::MoveFiles { files, up } => client
             .ask(wire::MoveFiles {
                 files,
@@ -410,32 +298,16 @@ pub fn apply(
         }
     }
 
-    // A file that has just arrived has no per-track sizes, and nothing else is
-    // going to ask: startup asked once, so every file opened afterwards showed an
-    // empty size column for the rest of the session.
-    //
-    // After adopting rather than before sending: what to scan is decided from the
-    // configuration, and the file is not in it until the reply says so. It also
-    // means a failed request scans nothing, which is right -- nothing arrived.
     if brings_files {
         measure(client, application);
     }
 
-    // After the state, so adopting cannot lose it.
     if note.is_some() {
         application.message = note;
     }
 }
 
-/// Writes an attachment out to be looked at, and says where it went.
-///
-/// The reply carries what the bytes turned out to be, which is not what the file
-/// declared and is the only thing worth telling anybody: `path`'s extension comes
-/// from `kind`, and the core chose both.
-///
-/// Here rather than in `apply` because the spawn that follows must not happen in
-/// a test -- the request is intercepted in the event loop, which is the one place
-/// no test reaches. This half is the round trip, and it is ordinary.
+/// Extracts an attachment into `into` for viewing via `merge.viewAttachment`.
 pub fn view(
     client: &mut Client,
     track: String,
@@ -450,11 +322,7 @@ pub fn view(
         .map_err(|error| error.to_string())
 }
 
-/// The same XML, writable, to be edited and handed back.
-///
-/// `view_tags`'s twin, and the difference is only what the file is for: that one is
-/// read-only because nothing reads it back, and this one is about to be changed and
-/// given to mkvmerge as `--global-tags` or a track's `tags`.
+/// Writes a tags row's XML into `into` for editing via `merge.editTags`.
 pub fn edit_tags(
     client: &mut Client,
     track: String,
@@ -469,8 +337,7 @@ pub fn edit_tags(
         .map_err(|error| error.to_string())
 }
 
-/// What the core says still matches. `None` when it could not be asked, which
-/// is treated as "do not accept the keystroke" rather than as "no matches".
+/// Queries matching languages from the core (`None` if the RPC call fails).
 pub fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {
     Some(
         client
@@ -480,15 +347,7 @@ pub fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language
     )
 }
 
-/// Which extensions this core calls media, flattened and lower case.
-///
-/// Asked once and cached by the caller, like the language vocabulary and the
-/// encoder list: it is a fact about the build, and a round trip per keystroke to
-/// dim a file name is not worth the freshness.
-///
-/// Empty when the core cannot be asked -- an older one without the method. The
-/// dialog reads an empty set as "say nothing about any of them", because dimming
-/// on ignorance would mislabel every file in the directory.
+/// Queries the set of lowercase media file extensions supported by the core.
 pub fn media_extensions(client: &mut Client) -> std::collections::HashSet<String> {
     let Ok(supported) = client.ask(wire::FileTypes {}) else {
         return std::collections::HashSet::new();
@@ -528,13 +387,7 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
     }
 }
 
-/// The encoder's own notifications.
-///
-/// Its own function because it is its own process: there is no ordering between
-/// the two streams and no shared vocabulary, and a single drain reading both
-/// would have to know which client a method name belongs to. Returns whether
-/// the configuration needs refetching -- a finished encode does not change it
-/// yet, but the file it produced is about to.
+/// Drains notifications from the encoder sidecar and installs finished output tracks.
 pub fn drain_encoder(
     client: &mut Client,
     encoder: &mut Option<Client>,
@@ -546,10 +399,6 @@ pub fn drain_encoder(
 
     for note in &encoder.take_notifications() {
         match note.method.as_str() {
-            // Running, whether or not there is a percentage in the message.
-            // The two are different facts and used to share a field, so an
-            // encode ffmpeg could not measure showed as one that was not
-            // happening.
             wire::EncodeProgress::NAME => {
                 if let Some(progress) = wire::payload::<wire::EncodeProgress>(note) {
                     application.encoding = application
@@ -566,17 +415,11 @@ pub fn drain_encoder(
                 application.encoding = app::Encoding::Idle;
                 let job = application.took_encode();
 
-                // Three cases, not four: the sidecar has no partial success
-                // to report, so there is no unreachable arm here. The core's mux
-                // does have one, which is why its own status is a different type.
                 application.message = Some(match finished.status {
                     wire::EncodeOutcome::Ok => match job {
                         Some(job) => substitute(client, application, &job),
                         None => "re-encoding finished".to_owned(),
                     },
-                    // Nothing is left behind, which is the sidecar's contract
-                    // and why this can say so plainly -- see
-                    // doc/frontend-decoupling/encode-protocol.md.
                     wire::EncodeOutcome::Aborted => "re-encoding stopped".to_owned(),
                     wire::EncodeOutcome::Failed => format!(
                         "re-encoding failed: {}",
@@ -602,9 +445,6 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
         return false;
     }
 
-    // Nothing is cleared here. The notification says a state worth refetching
-    // exists; the state it fetches is what says which scans are still running,
-    // and a notification lost on the way no longer strands a spinner.
     match client.ask(wire::WholeState {}) {
         Ok(state) => application.adopt(state),
         Err(error) => application.message = Some(error.to_string()),
@@ -612,9 +452,7 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
     true
 }
 
-/// Applies the deterministic half of notification handling and says whether
-/// the core has state worth refetching. Kept apart from the transport so output
-/// selection and progress cleanup can be exercised without a child process.
+/// Applies queued core notifications to `application` and returns whether `merge.state` should be refetched.
 fn apply_notifications(
     notes: &[crate::core::client::Notification],
     application: &mut app::App,
@@ -624,10 +462,6 @@ fn apply_notifications(
 
     for note in notes {
         match note.method.as_str() {
-            // A scan or a mux ended: something worth refetching exists. The
-            // payload names the file and its tracks and nothing here reads
-            // either -- the numbers arrive through `merge.state`, so there is one
-            // path from the core to the screen rather than two.
             wire::Measured::NAME => refresh = true,
 
             wire::Finished::NAME => {
@@ -666,17 +500,12 @@ fn apply_notifications(
                 application.message = Some(summary);
             }
 
-            // Drawn from, not remembered: the state says whether a mux is
-            // running, and this only says how far it has got.
             wire::Progress::NAME => {
                 let Some(progress) = wire::payload::<wire::Progress>(note) else {
                     continue;
                 };
 
                 application.progress = progress.percent.map(|percent| percent as u8);
-                // Started when the first report arrives rather than when the
-                // run was asked for: the gap between the two is mkvmerge
-                // opening files, which is not part of what is being estimated.
                 application
                     .mux_pace
                     .get_or_insert_with(crate::pace::Pace::started)
@@ -704,9 +533,7 @@ fn apply_notifications(
     refresh
 }
 
-/// Adds the core's own explanation to an error. It writes the useful detail --
-/// which file failed to identify, and why -- to stderr, and a front-end that
-/// dropped that would be hiding the answer.
+/// Appends the newest non-noise lines from the core's stderr to an RPC `CallError`.
 pub fn describe(client: &Client, error: CallError) -> String {
     describe_with_tail(error, client.stderr_tail())
 }
@@ -726,8 +553,6 @@ fn describe_with_tail(error: CallError, stderr: Vec<String>) -> String {
     }
 }
 
-/// The core narrates identification and caching on stderr. Useful when
-/// debugging, noise in an error message.
 fn is_noise(line: &str) -> bool {
     const PREFIXES: [&str; 6] = [
         "Cache::",
@@ -740,20 +565,9 @@ fn is_noise(line: &str) -> bool {
     PREFIXES.iter().any(|prefix| line.starts_with(prefix))
 }
 
-/// What the sidecar needs to encode one track: the file to read, the track
-/// number as mkvmerge counts them, and where the result goes.
-///
-/// Beside the source, named after it. `.mka` because the result is one audio
-/// track in a Matroska container, which is what the substitution then adds as
-/// an ordinary file. Repeated encodes get a numbered name instead of replacing
-/// an earlier result that may already be part of the configuration.
+/// Resolves the source file path, `mkvmerge` track ID, and next available `.mka` output path for encoding `id`.
 pub fn encode_job(state: &State, id: &str) -> Option<(String, u64, String)> {
     let track = state.tracks.iter().find(|track| track.id == id)?;
-    // mkvmerge's own number for the track within its file, which the sidecar
-    // spends as an ffmpeg stream index. The two agree for Matroska; where they
-    // would not, the sidecar refuses an index that names a video stream, and a
-    // mismatch landing on another audio track is a risk neither side can see --
-    // it is written down on `encode_protocol::Run::track`.
     let number = track.track_id()?;
     let file = state
         .files

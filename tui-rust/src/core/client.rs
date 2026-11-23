@@ -1,22 +1,12 @@
-//! A client for `mkvtoolnix-core serve`.
+//! Client for `mkvtoolnix-core serve` and `mtx-encode serve`.
 //!
-//! One child process, one conversation. The design choice worth explaining is
-//! that this uses **threads, not async**: there is exactly one pipe to talk to
-//! and one request outstanding at a time. A writer thread keeps a full input
-//! pipe from blocking the caller past its reply deadline.
-//!
-//! A reader thread owns the child's stdout and sorts every frame into one of
-//! two channels by whether it carries an `id`. That sorting is the whole trick:
-//! **notifications arrive interleaved with a reply in flight**, so a client that
-//! read one frame and assumed it was the answer would mistake the first
-//! `merge.progress` for the result of `merge.run`. Waiting for a reply means
-//! waiting for one bearing *your own* id, and the notifications that pass on the
-//! way are kept rather than dropped.
-//!
-//! The child's stderr is piped and drained on its own thread. Both halves of
-//! that matter: inherited, the identification chatter the core writes would
-//! scribble over the display; undrained, the child eventually blocks on a full
-//! pipe.
+//! Uses dedicated reader, writer, and stderr threads per child process:
+//! - The writer thread prevents a full stdin pipe from blocking the caller past its deadline.
+//! - The reader thread splits incoming frames into separate reply (`id` present) and
+//!   notification (`id` absent) channels so notifications interleaved with in-flight
+//!   requests are queued without starving or being swallowed.
+//! - The stderr thread drains and bounds child stderr so chatter neither scribbles
+//!   over the TUI nor blocks the child on a full pipe.
 
 use std::io::{BufReader, BufWriter};
 use std::process::{Child, Command, Stdio};
@@ -32,19 +22,13 @@ use super::framing::{read_frame, write_frame, FramingError};
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The error object of a reply, whose two fields both carry meaning.
 #[derive(Debug, serde::Deserialize)]
 struct Failure {
     code: i64,
     message: String,
 }
 
-/// The JSON-RPC envelope, which is the *specification's* shape rather than this
-/// protocol's -- which is why it is here and not in [`crate::wire`], the one
-/// object in the crate assembled from anything other than a typed request.
-///
-/// An absent id makes it a notification, and that is the specification's own
-/// distinction rather than a convenience of ours.
+/// JSON-RPC 2.0 request/notification envelope (`id` is omitted for notifications).
 #[derive(serde::Serialize)]
 struct Envelope<'a> {
     jsonrpc: &'static str,
@@ -54,11 +38,7 @@ struct Envelope<'a> {
     params: Value,
 }
 
-/// A message with a method and no id: progress, output lines, anything the
-/// server volunteers.
-//
-// Read by the integration tests today and by the event loop from M3; the fields
-// are the protocol's shape rather than this binary's current needs.
+/// Server notification (frame with `method` and no `id`).
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Notification {
@@ -66,10 +46,7 @@ pub struct Notification {
     pub params: Value,
 }
 
-/// An error the server reported, as opposed to one the transport did. The code
-/// is kept because behaviour depends on it — `UnknownObject` means our cached
-/// ids are stale and a refresh will fix it, whereas `InvalidParams` means this
-/// client has a bug.
+/// JSON-RPC error returned by the server.
 #[derive(Debug, Clone)]
 pub struct RpcError {
     pub code: i64,
@@ -82,22 +59,16 @@ impl std::fmt::Display for RpcError {
     }
 }
 
-// notify(), take_notifications(), is_unknown_object() and the Protocol variant
-// are used by the integration tests and by the event loop from M3. They are the
-// client's interface rather than this binary's current needs.
 #[allow(dead_code)]
 #[derive(Debug)]
 pub enum CallError {
-    /// The server answered, and said no.
+    /// The server returned a JSON-RPC error object.
     Rpc(RpcError),
-    /// The conversation is over: the child exited or the pipe broke. Kept
-    /// separate from `Rpc` because it is not recoverable by trying something
-    /// else, and separate from a timeout because a closed connection and a
-    /// server gone quiet call for different responses.
+    /// The child exited or the pipe closed.
     Disconnected(String),
     Timeout(String),
     Io(String),
-    /// A reply that does not match the request, or is not shaped like a reply.
+    /// A reply that does not match the request id or expected schema.
     Protocol(String),
 }
 
@@ -119,8 +90,7 @@ impl std::error::Error for CallError {}
 
 #[allow(dead_code)]
 impl CallError {
-    /// True when the server rejected an object id, which is the recoverable
-    /// case: our mirror is stale and re-reading the state fixes it.
+    /// True when the server rejected a stale object id (`-32001`), recoverable by refetching state.
     pub fn is_unknown_object(&self) -> bool {
         matches!(self, Self::Rpc(e) if e.code == -32001)
     }
@@ -130,18 +100,7 @@ impl CallError {
     }
 }
 
-/// What the reader thread produces.
-///
-/// Two kinds, and they travel on two channels, which is the point. They used to
-/// share one, and then whichever function happened to be reading it consumed
-/// both -- so `call`, waiting for a reply, was the only thing that ever moved a
-/// notification out of the channel, and a notification arriving while nothing
-/// was outstanding sat there unread. A scan finishing while the user was not
-/// typing changed nothing on screen.
-///
-/// Separate channels make that unrepresentable rather than merely fixed: `call`
-/// cannot see a notification and `take_notifications` cannot see a reply,
-/// because neither has a receiver that carries the other.
+/// Classified frame emitted by the reader loop before routing to reply or notification channels.
 #[derive(Debug)]
 enum Incoming {
     Reply {
@@ -149,21 +108,17 @@ enum Incoming {
         outcome: Result<Value, RpcError>,
     },
     Note(Notification),
-    /// The stream ended, cleanly or otherwise.
     Gone(String),
 }
 
-/// What can arrive on the reply channel. Deliberately *not* `Incoming`: a
-/// channel typed to carry notifications lets a caller write an arm for one, and
-/// then the question of who consumes it is back.
+/// Item sent over the reply channel (separate from `Notification` so callers waiting
+/// on a reply never consume notifications).
 #[derive(Debug)]
 enum Reply {
     Answer {
         id: u64,
         outcome: Result<Value, RpcError>,
     },
-    /// The stream ended. On this channel because it is what a caller blocked on
-    /// a reply has to be told; a notification receiver can simply run dry.
     Gone(String),
 }
 
@@ -190,7 +145,6 @@ impl Client {
             .current_dir(working_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            // Piped, not inherited: see the module comment.
             .stderr(Stdio::piped());
 
         for (key, value) in env {
@@ -218,8 +172,6 @@ impl Client {
             }
         });
 
-        // The one place that owns both channels, and so the one place that
-        // decides which carries what.
         thread::spawn(move || {
             read_loop(BufReader::new(stdout), |incoming| match incoming {
                 Incoming::Note(note) => note_sender.send(note).is_ok(),
@@ -238,8 +190,6 @@ impl Client {
                 let Ok(mut sink) = stderr_sink.lock() else {
                     continue;
                 };
-                // Bounded: the core is chatty during identification and this
-                // would otherwise grow for the life of the session.
                 if sink.len() >= 500 {
                     sink.remove(0);
                 }
@@ -257,16 +207,7 @@ impl Client {
         })
     }
 
-    /// Sends one typed request and reads its typed answer.
-    ///
-    /// The way the application talks to either server. `call` below is the same
-    /// conversation with the types taken off, which the protocol tests want and
-    /// nothing else should: a `Value` built by hand is a message whose field
-    /// names nothing checks, and two of those shipped as silent defects -- see
-    /// [`crate::wire`].
-    ///
-    /// A reply that will not parse is `Protocol`, not `Io`: the pipe worked and
-    /// the answer was not the one this method promises.
+    /// Sends a typed request and decodes its typed reply.
     pub fn ask<M: crate::wire::Method>(&mut self, request: M) -> Result<M::Reply, CallError> {
         self.ask_with_timeout(request, REQUEST_TIMEOUT)
     }
@@ -290,7 +231,7 @@ impl Client {
         M::decode_reply(reply)
     }
 
-    /// Issues a request and waits for the reply bearing its id.
+    /// Issues an untyped JSON-RPC request and waits for the reply bearing its id.
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
         self.call_before(method, params, Instant::now() + REQUEST_TIMEOUT)
     }
@@ -328,13 +269,12 @@ impl Client {
                 CallError::Disconnected("the reader thread stopped".into())
             }
         };
-        // An unanswered edit might have reached the server. Close this
-        // conversation instead of sending another request against stale state.
+        // Close the session after a timeout/protocol error so subsequent calls cannot race an in-flight edit.
         self.outgoing.take();
         Err(error)
     }
 
-    /// Sends a request with no id, which the server answers with silence.
+    /// Sends a JSON-RPC notification (no `id`, no reply).
     #[allow(dead_code)]
     pub fn notify(&mut self, method: &str, params: Value) -> Result<(), CallError> {
         self.send(Envelope {
@@ -356,22 +296,18 @@ impl Client {
             .map_err(|_| CallError::Disconnected("the server input is closed".into()))
     }
 
-    /// Whatever the server has volunteered since this was last called.
-    ///
-    /// Reads its own channel, so it cannot be starved by a call in progress and
-    /// cannot swallow a reply.
+    /// Drains all queued notifications received since the last call.
     pub fn take_notifications(&mut self) -> Vec<Notification> {
         self.notifications.try_iter().collect()
     }
 
-    /// Whatever the child last wrote to stderr. Worth showing when something
-    /// fails: the core explains itself there.
+    /// Returns the buffered tail of the child's stderr.
     #[allow(dead_code)]
     pub fn stderr_tail(&self) -> Vec<String> {
         self.stderr.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
-    /// Asks the server to stop, then makes sure it did.
+    /// Requests graceful shutdown, killing the child if it does not exit before `SHUTDOWN_TIMEOUT`.
     pub fn shutdown(&mut self) {
         self.shutdown_before(Instant::now() + SHUTDOWN_TIMEOUT);
     }
@@ -398,21 +334,13 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        // A dropped client must not leave a child behind, however it was
-        // dropped -- including by a panic unwinding past it.
         drop(self.outgoing.take());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
-/// Reads frames, classifies each, and hands it to `emit`. Returns when the
-/// stream ends or `emit` says the other side is gone.
-///
-/// A sink rather than two senders, so that the split between replies and
-/// notifications happens at the one call site that owns both channels -- and so
-/// that a test can watch the classification in the order it happened, which two
-/// channels cannot show.
+/// Reads framed JSON-RPC messages and emits classified `Incoming` items until EOF or receiver drop.
 fn read_loop<R: std::io::BufRead>(mut input: R, mut emit: impl FnMut(Incoming) -> bool) {
     loop {
         let frame = match read_frame(&mut input) {
@@ -435,37 +363,19 @@ fn read_loop<R: std::io::BufRead>(mut input: R, mut emit: impl FnMut(Incoming) -
             }
         };
 
-        // The one classification that matters: an id means it answers something
-        // we asked, no id means the server volunteered it.
         let outgoing = match message.get("id").and_then(Value::as_u64) {
             Some(id) => {
                 let outcome = match message.get("error") {
-                    // Parsed, not indexed. The two fields carry meaning --
-                    // behaviour depends on the code, and `is_unknown_object`
-                    // decides whether a refresh would fix things -- and reading
-                    // them by hand meant an error object we could not understand
-                    // became code 0 with "(no message)": a reply that says
-                    // nothing, indistinguishable from a server that sent a code
-                    // of zero. Unknown fields are still ignored, because
-                    // JSON-RPC allows an error to carry `data` and neither of our
-                    // servers does yet.
                     Some(error) => Err(match serde_json::from_value::<Failure>(error.clone()) {
                         Ok(failure) => RpcError {
                             code: failure.code,
                             message: failure.message,
                         },
-                        // Still an error reply -- that much the envelope did say
-                        // -- and now it says why it cannot say more, instead of
-                        // inventing a code that other code reads for meaning.
                         Err(error) => RpcError {
                             code: 0,
                             message: format!("an error reply that could not be read: {error}"),
                         },
                     }),
-                    // A reply with neither result nor error is a null result
-                    // here, and every typed reply refuses it at `ask`. The
-                    // transport does not know what shape was expected, so it is
-                    // not the layer to complain in.
                     None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
                 };
                 Incoming::Reply { id, outcome }
@@ -476,9 +386,6 @@ fn read_loop<R: std::io::BufRead>(mut input: R, mut emit: impl FnMut(Incoming) -
                     method: method.to_owned(),
                     params: message.get("params").cloned().unwrap_or(Value::Null),
                 }),
-                // Neither an id nor a method. Reporting rather than ignoring:
-                // silently dropping frames is how a session desynchronises for
-                // good.
                 None => Incoming::Gone(format!("a frame with neither id nor method: {message}")),
             },
         };
@@ -527,9 +434,6 @@ mod tests {
         assert!(client.child.try_wait().unwrap().is_some());
     }
 
-    /// Runs the reader over a crafted stream and returns how it classified each
-    /// frame. Testing the reader directly is the only way to reach the cases a
-    /// well-behaved server never produces.
     fn classify(stream: &str) -> Vec<Incoming> {
         let mut seen = Vec::new();
         read_loop(Cursor::new(stream.as_bytes().to_vec()), |incoming| {
@@ -571,9 +475,6 @@ mod tests {
 
     #[test]
     fn an_error_reply_keeps_its_code() {
-        // The code drives behaviour -- UnknownObject means refresh, InvalidParams
-        // means this client is wrong -- so losing it would flatten two very
-        // different situations into one.
         let messages = classify(&frame(
             r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"no such track: t9"}}"#,
         ));
@@ -592,26 +493,12 @@ mod tests {
 
     #[test]
     fn a_reply_bearing_an_unexpected_id_is_still_delivered_as_that_id() {
-        // A well-behaved server cannot produce this while only one request is
-        // outstanding, which is why `call`'s id check cannot be falsified by any
-        // test that talks to the real core -- removing the check passes the whole
-        // suite. It is defence against a future that pipelines requests, and
-        // against a server bug. What *is* testable is that the reader reports the
-        // id it actually saw rather than the one we hoped for, so the mismatch is
-        // detectable at all.
         let messages = classify(&frame(r#"{"jsonrpc":"2.0","id":999,"result":null}"#));
         assert!(matches!(&messages[0], Incoming::Reply { id: 999, .. }));
     }
 
     #[test]
     fn a_frame_with_neither_id_nor_method_ends_the_session() {
-        // Ignoring it would leave the client waiting for a reply that will never
-        // come, with no explanation.
-        //
-        // Asserting on the *reason* rather than just on Gone: skipping the frame
-        // also ends in Gone, because the stream then runs out. Only the message
-        // distinguishes "the server sent something malformed" from "the server
-        // finished", and those call for different responses.
         let messages = classify(&frame(r#"{"jsonrpc":"2.0","params":{}}"#));
 
         match &messages[0] {
