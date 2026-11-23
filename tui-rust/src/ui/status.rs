@@ -22,7 +22,12 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     let leads = |hint: &&crate::ui::Hint| {
         matches!(
             hint.action,
-            Some(crate::app::Action::Mux | crate::app::Action::Quit | crate::app::Action::CycleLog)
+            Some(
+                crate::app::Action::Mux
+                    | crate::app::Action::Quit
+                    | crate::app::Action::Help
+                    | crate::app::Action::CycleLog
+            )
         )
     };
 

@@ -146,6 +146,8 @@ pub enum Action {
     /// Extract and open the current attachment in the desktop viewer.
     View,
     CoverArt,
+    /// Open the keyboard reference overlay (`?`).
+    Help,
     Quit,
 }
 
@@ -200,6 +202,7 @@ impl Action {
             | Self::EditDestination
             | Self::Mux
             | Self::Open
+            | Self::Help
             | Self::Quit => Scope::Global,
 
             Self::ScrollTo(..)
@@ -225,7 +228,7 @@ impl Action {
 
     pub fn rank(self) -> Rank {
         match self {
-            Self::Quit | Self::Mux => Rank::Vital,
+            Self::Quit | Self::Mux | Self::Help => Rank::Vital,
 
             Self::EditDestination
             | Self::Open
@@ -293,6 +296,7 @@ impl Action {
             Self::CycleLog => "show log",
             Self::View => "view",
             Self::CoverArt => "cover art",
+            Self::Help => "help",
             Self::Quit => "quit",
         }
     }
@@ -333,6 +337,7 @@ impl Action {
             | Self::Save
             | Self::Append
             | Self::CloseFile
+            | Self::Help
             | Self::Quit => None,
         }
     }
@@ -373,6 +378,7 @@ impl Action {
             | Self::Save
             | Self::Append
             | Self::CloseFile
+            | Self::Help
             | Self::Quit => None,
         }
     }
@@ -420,6 +426,7 @@ impl Action {
             | Self::ToggleCopy
             | Self::ToggleAllTags
             | Self::Edit
+            | Self::Help
             | Self::Quit => None,
         }
     }
@@ -443,6 +450,8 @@ pub enum Mode {
     Opening(Opening),
     /// Configuration save or output destination browser.
     Saving(Saving),
+    /// Scrollable `?` keyboard reference overlay.
+    Help(Help),
 }
 
 /// Target object captured when a surface opened (R1).
@@ -458,7 +467,11 @@ impl Mode {
     /// Whether a modal box is drawn over the main panes.
     pub fn covers_the_panes(&self) -> bool {
         match self {
-            Self::Encoding(_) | Self::CoverArt(_) | Self::Opening(_) | Self::Saving(_) => true,
+            Self::Encoding(_)
+            | Self::CoverArt(_)
+            | Self::Opening(_)
+            | Self::Saving(_)
+            | Self::Help(_) => true,
             Self::Browsing | Self::Choosing(_) | Self::Entering(_) | Self::Confirming(_) => false,
         }
     }
@@ -471,16 +484,19 @@ impl Mode {
             | Self::Saving(_)
             | Self::Encoding(_)
             | Self::CoverArt(_)
-            | Self::Entering(_) => true,
+            | Self::Entering(_)
+            | Self::Help(_) => true,
             Self::Browsing | Self::Choosing(_) => false,
         }
     }
 
     pub fn anchor(&self) -> Anchor {
         match self {
-            Self::Browsing | Self::Opening(_) | Self::Saving(_) | Self::Confirming(_) => {
-                Anchor::Configuration
-            }
+            Self::Browsing
+            | Self::Opening(_)
+            | Self::Saving(_)
+            | Self::Confirming(_)
+            | Self::Help(_) => Anchor::Configuration,
             Self::Choosing(field) => Anchor::Rows(field.tracks().to_vec()),
             Self::Entering(prompt) => Anchor::Rows(prompt.tracks.clone()),
             Self::Encoding(setup) => Anchor::Rows(vec![setup.track().to_owned()]),
@@ -2057,6 +2073,87 @@ pub fn confirm_keys_row() -> String {
         .join(" / ")
 }
 
+/// Actions inside the `?` keyboard reference overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HelpAction {
+    Close,
+    Scroll(Direction),
+    Page(Direction),
+    Jump(bool),
+}
+
+const HELP_KEYS: &[SurfaceBinding<HelpAction>] = &[
+    surface_plain(
+        crossterm::event::KeyCode::Up,
+        HelpAction::Scroll(Direction::Up),
+        Some("arrows"),
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::Down,
+        HelpAction::Scroll(Direction::Down),
+        None,
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::PageUp,
+        HelpAction::Page(Direction::Up),
+        Some("pgup/dn"),
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::PageDown,
+        HelpAction::Page(Direction::Down),
+        None,
+    ),
+    surface_plain(crossterm::event::KeyCode::Home, HelpAction::Jump(false), None),
+    surface_plain(crossterm::event::KeyCode::End, HelpAction::Jump(true), None),
+    surface_plain(
+        crossterm::event::KeyCode::Esc,
+        HelpAction::Close,
+        Some("esc / ?"),
+    ),
+    surface_plain(crossterm::event::KeyCode::Char('?'), HelpAction::Close, None),
+    surface_plain(crossterm::event::KeyCode::Char('q'), HelpAction::Close, None),
+];
+
+pub fn help_keys_row(scrollable: bool) -> String {
+    surface_keys_row(HELP_KEYS, |action| match action {
+        HelpAction::Scroll(Direction::Up) if scrollable => Some("scroll"),
+        HelpAction::Page(Direction::Up) if scrollable => Some("page"),
+        HelpAction::Close => Some("close"),
+        _ => None,
+    })
+}
+
+/// Scroll state for the `?` keyboard reference overlay.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Help {
+    scroll: usize,
+    page: usize,
+    max_scroll: usize,
+}
+
+impl Help {
+    pub fn scroll(&self) -> usize {
+        self.scroll
+    }
+
+    fn set_viewport(&mut self, rows: usize, max_scroll: usize) {
+        self.page = rows.max(1);
+        self.max_scroll = max_scroll;
+        self.scroll = self.scroll.min(max_scroll);
+    }
+
+    fn step(&mut self, direction: Direction, lines: usize) {
+        self.scroll = match direction {
+            Direction::Up => self.scroll.saturating_sub(lines),
+            Direction::Down => self.scroll.saturating_add(lines).min(self.max_scroll),
+        };
+    }
+
+    fn jump(&mut self, end: bool) {
+        self.scroll = if end { self.max_scroll } else { 0 };
+    }
+}
+
 /// Binary confirmation dialog carrying the `Request` to run on `"yes"`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Confirm {
@@ -2095,6 +2192,13 @@ impl Mode {
     pub fn confirming(&self) -> Option<&Confirm> {
         match self {
             Self::Confirming(confirm) => Some(confirm),
+            _ => None,
+        }
+    }
+
+    pub fn helping(&self) -> Option<&Help> {
+        match self {
+            Self::Help(help) => Some(help),
             _ => None,
         }
     }
@@ -2932,6 +3036,7 @@ enum Transition {
     BeginNamePrompt,
     BeginPropertyPrompt,
     ConfirmOverwrite,
+    BeginHelp,
     CycleLog,
 }
 
@@ -2953,6 +3058,7 @@ impl Transition {
             | Self::BeginNamePrompt
             | Self::BeginPropertyPrompt
             | Self::ConfirmOverwrite
+            | Self::BeginHelp
             | Self::CycleLog => Effect::Local,
         }
     }
@@ -3378,6 +3484,7 @@ impl App {
             | Action::Append
             | Action::ToggleAppended
             | Action::CloseFile
+            | Action::Help
             | Action::Quit => None,
         }
     }
@@ -3442,6 +3549,7 @@ impl App {
 
         match action {
             Action::Quit => Some(Transition::Quit),
+            Action::Help => Some(Transition::BeginHelp),
 
             Action::CyclePane(direction) => self.next_focus(direction).map(Transition::Focus),
 
@@ -3885,6 +3993,10 @@ impl App {
                 });
                 None
             }
+            Transition::BeginHelp => {
+                self.mode = Mode::Help(Help::default());
+                None
+            }
             Transition::CycleLog => {
                 self.cycle_log();
                 None
@@ -4145,7 +4257,51 @@ impl App {
                 request
             }
             Mode::Entering(_) => self.key_in_prompt(key, modifiers),
+            Mode::Help(_) => {
+                self.key_in_help(key, modifiers);
+                None
+            }
             Mode::Browsing | Mode::Choosing(_) => None,
+        }
+    }
+
+    pub fn key_in_help(
+        &mut self,
+        key: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) {
+        let Mode::Help(help) = &mut self.mode else {
+            return;
+        };
+        let Some(action) = find_surface_action(HELP_KEYS, key, modifiers, |_| true) else {
+            return;
+        };
+        match action {
+            HelpAction::Close => self.mode = Mode::Browsing,
+            HelpAction::Scroll(direction) => help.step(direction, 1),
+            HelpAction::Page(direction) => {
+                let page = help.page.max(1);
+                help.step(direction, page);
+            }
+            HelpAction::Jump(end) => help.jump(end),
+        }
+    }
+
+    pub fn set_help_viewport(&mut self, rows: usize, max_scroll: usize) {
+        if let Mode::Help(help) = &mut self.mode {
+            help.set_viewport(rows, max_scroll);
+        }
+    }
+
+    pub fn scroll_help(&mut self, direction: Direction, lines: usize) {
+        if let Mode::Help(help) = &mut self.mode {
+            help.step(direction, lines);
+        }
+    }
+
+    pub fn close_help(&mut self) {
+        if matches!(self.mode, Mode::Help(_)) {
+            self.mode = Mode::Browsing;
         }
     }
 
@@ -4407,7 +4563,8 @@ impl App {
             | Mode::Opening(_)
             | Mode::Saving(_)
             | Mode::Browsing
-            | Mode::Confirming(_) => None,
+            | Mode::Confirming(_)
+            | Mode::Help(_) => None,
         }
     }
 

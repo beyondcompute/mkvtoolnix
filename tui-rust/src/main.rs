@@ -934,6 +934,10 @@ fn interactive(
             break Err(error.to_string());
         }
 
+        if let Some(page) = drawn.help {
+            application.set_help_viewport(page.rows, page.max_scroll);
+        }
+
         match event::poll(std::time::Duration::from_millis(120)) {
             Ok(false) => {
                 drain_encoder(&mut client, &mut encoder, &mut application);
@@ -1029,6 +1033,31 @@ fn interactive(
 
             Event::Mouse(mouse) => {
                 let area = terminal.get_frame().area();
+
+                if application.mode().helping().is_some() {
+                    use crossterm::event::{MouseButton, MouseEventKind};
+                    match mouse.kind {
+                        MouseEventKind::ScrollDown => {
+                            application.scroll_help(app::Direction::Down, 3);
+                        }
+                        MouseEventKind::ScrollUp => {
+                            application.scroll_help(app::Direction::Up, 3);
+                        }
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            let inside = drawn.help.is_some_and(|page| {
+                                mouse.column >= page.area.x
+                                    && mouse.column < page.area.x + page.area.width
+                                    && mouse.row >= page.area.y
+                                    && mouse.row < page.area.y + page.area.height
+                            });
+                            if !inside {
+                                application.close_help();
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
 
                 if let Some(question) = application
                     .mode()
@@ -1674,7 +1703,7 @@ mod tests {
 
         type Opener = fn(&mut app::App);
 
-        let openers: [(&str, Opener); 5] = [
+        let openers: [(&str, Opener); 6] = [
             ("the destination box", |application| {
                 application.act(Action::EditDestination);
             }),
@@ -1692,6 +1721,9 @@ mod tests {
             }),
             ("the overwrite question", |application| {
                 application.act(Action::Mux);
+            }),
+            ("the help overlay", |application| {
+                application.act(Action::Help);
             }),
         ];
 

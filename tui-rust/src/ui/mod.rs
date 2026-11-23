@@ -19,6 +19,7 @@ pub mod cover_art;
 pub mod editor;
 pub mod encode;
 pub mod files;
+pub mod help;
 pub mod log;
 pub mod open;
 mod path_box;
@@ -166,6 +167,7 @@ pub struct Drawn {
     pub hints: Vec<Spot>,
     pub bars: Vec<Bar>,
     pub log: Option<log::Page>,
+    pub help: Option<help::Page>,
 }
 
 /// Draws a frame and returns its clickable and draggable regions.
@@ -198,6 +200,7 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
     open::render(frame, frame.area(), view);
     save::render(frame, frame.area(), view);
     confirm::render(frame, frame.area(), view);
+    drawn.help = help::render(frame, frame.area(), view);
     if let crate::app::Mode::CoverArt(editor) = view.mode {
         if let Some(picker) = &editor.picker {
             open::render_image_picker(
@@ -231,7 +234,10 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
     }
 
     match view.mode.covers_the_panes() {
-        true => Drawn::default(),
+        true => Drawn {
+            help: drawn.help,
+            ..Drawn::default()
+        },
         false => drawn,
     }
 }

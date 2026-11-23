@@ -140,6 +140,7 @@ pub fn default_keymap() -> Vec<Binding> {
             Some("ctrl+u"),
         ),
         plain(KeyCode::Char('q'), Action::Quit, Some("q")),
+        plain(KeyCode::Char('?'), Action::Help, Some("?")),
         plain(KeyCode::Char('l'), Action::CycleLog, Some("l")),
     ]
 }
