@@ -56,8 +56,8 @@ by the protocol number, so a partial implementation can say what it supports:
 | method | answers |
 |---|---|
 | `merge.new {paths?}` | discards it and starts over, optionally from these files |
-| `merge.open {path}` | loads a `.mtxcfg` |
-| `merge.save {path, persistMetadata?}` | atomically writes one, or answers an error without replacing the previous file |
+| `merge.open {path}` | loads a `.mtxcfg` after checking its structure |
+| `merge.save {path, persistMetadata?}` | atomically writes one, or answers an error without replacing the previous file. Refuses paths that point to an open source file |
 | `merge.state` | the whole state, display-shaped |
 | `merge.buildOptions` | the mkvmerge command line it would run |
 | `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |
@@ -494,7 +494,8 @@ from load through save. `jobs.list` can read the persisted queue during a run.
 A running checkpoint found with no active writer is reported as aborted. A
 later mutation records that status when the checkpoint is writable. When
 duplicate job files lack a canonical copy, both runners prefer a copy that
-will stay off the automatic queue.
+will stay off the automatic queue. When the core finds a damaged canonical
+job file, it leaves the file on disk and skips the job and its aliases.
 
 Queue writes preserve unrelated job files and the GUI's ordering for jobs it
 alone handles. `jobs.runPending` is synchronous and refuses to start while a
@@ -504,6 +505,8 @@ records each approved output file's identity and checks it again at publication.
 Older queue records with path-only approval require fresh approval. New jobs
 from `jobs.add` have no overwrite approval. Job files are replaced atomically.
 A failed checkpoint leaves the last written job state on disk.
+If a job's temporary options file cannot be created, the core records the
+job as failed with the filesystem error and continues with the remaining jobs.
 
 ## Notifications
 

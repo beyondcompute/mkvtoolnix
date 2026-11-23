@@ -14,6 +14,7 @@
 #include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/util/command_line_options.h"
 #include "mkvtoolnix-gui/util/option_file.h"
+#include "mkvtoolnix-gui/util/process_x.h"
 #include "mkvtoolnix-gui/util/settings.h"
 #include "mkvtoolnix-gui/util/string.h"
 
@@ -120,7 +121,13 @@ runMux(Merge::MuxConfig const &config,
 
   // MuxJob::start() passes the options through a temporary JSON file rather
   // than argv, which is what keeps very long command lines working.
-  auto optionsFile = Util::OptionFile::createTemporary(Q("mkvtoolnix-core-mux"), options);
+  std::unique_ptr<QTemporaryFile> optionsFile;
+  try {
+    optionsFile = Util::OptionFile::createTemporary(Q("mkvtoolnix-core-mux"), options);
+  } catch (Util::ProcessX const &error) {
+    report(Q(error.what()), false);
+    return outcome;
+  }
 
   QProcess process;
   process.start(Util::Settings::get().actualMkvmergeExe(),
@@ -128,15 +135,7 @@ runMux(Merge::MuxConfig const &config,
                 QIODevice::ReadOnly);
 
   if (!process.waitForStarted(-1)) {
-    ++outcome.errors;
-    auto message = QY("The mkvmerge executable was not found.");
-    outcome.output << message;
-    outcome.errorLines << message;
-
-    if (callbacks.line)
-      callbacks.line(outcome.output.last(), 'e');
-
-    outcome.status = MuxOutcome::Status::Failed;
+    report(QY("The mkvmerge executable was not found."), false);
     return outcome;
   }
 

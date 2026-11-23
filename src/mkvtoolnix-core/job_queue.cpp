@@ -174,7 +174,8 @@ JobQueue::load() {
 
   QHash<QUuid, QueuedJobPtr> loaded;
   auto directory = QDir{m_directory};
-  for (auto const &name : directory.entryList(QStringList{} << Q("*.mtxcfg"), QDir::Files, QDir::Name)) {
+  auto fileNames = directory.entryList(QStringList{} << Q("*.mtxcfg"), QDir::Files, QDir::Name);
+  for (auto const &name : fileNames) {
     auto job = loadJob(directory.filePath(name));
 
     if (!job)
@@ -194,6 +195,12 @@ JobQueue::load() {
 
   QList<QueuedJobPtr> known, unknown;
   for (auto const &job : loaded) {
+    auto canonical = QFileInfo{queueFileName(m_directory, job->uuid)}.fileName();
+    // A failed read of the canonical file must not hand control to an alias.
+    if (((QFileInfo{job->queueFiles.first()}.fileName() != canonical) && fileNames.contains(canonical))
+        || !job->config->findErrorInStructure().isEmpty())
+      continue;
+
     if ((m_writerLock || listingLock) && (job->status == QueuedJob::Status::Running)) {
       job->status = QueuedJob::Status::Aborted;
       job->dateFinished = QDateTime::currentDateTime();

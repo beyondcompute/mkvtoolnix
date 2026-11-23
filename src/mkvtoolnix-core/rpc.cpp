@@ -868,6 +868,9 @@ Server::dispatch(Rpc::Request const &request) {
       return DispatchResult::error(RpcError::InvalidConfig, Q("invalid settings in %1").arg(path));
     }
 
+    if (auto error = loaded->findErrorInStructure(); !error.isEmpty())
+      return DispatchResult::error(RpcError::InvalidConfig, Q("invalid settings in %1: %2").arg(path, error));
+
     // After the load succeeded, not before it. This is the one thing no record
     // can survive -- every object it names goes -- and clearing it first meant a
     // mistyped path cost the history of the configuration that is still open.
@@ -882,6 +885,9 @@ Server::dispatch(Rpc::Request const &request) {
 
   if (auto const *command = std::get_if<Rpc::Save>(&request)) {
     auto const &path = command->path;
+
+    if (containsSource(m_session.config->m_files, mtx::fs::to_path(path)))
+      return DispatchResult::error(RpcError::InvalidParams, Q("saving %1 would overwrite a source file").arg(path));
 
     try {
       if (command->persistMetadata) {

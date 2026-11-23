@@ -341,6 +341,21 @@ scenario "a refused open leaves the previous configuration untouched" do |c, tmp
          "a refused open must not disturb what was already open")
 end
 
+scenario "opening a project with an incomplete track order preserves the current project and undo" do |c, tmp_dir|
+  path = fixture(tmp_dir, "input.mtxcfg")
+  c.result("merge.open", "path" => path)
+  c.result("merge.set", "key" => "title", "value" => "An unsaved edit")
+  before = c.result("merge.state")
+
+  broken = JSON.parse(File.read(path))
+  broken.dig("input", "trackOrder").pop
+  File.write(path, JSON.generate(broken))
+
+  reply = c.call("merge.open", "path" => path)
+  expect(reply.dig("error", "code") == -32003, "the incomplete project was accepted")
+  expect(c.result("merge.state") == before, "the refused open changed the project or its undo history")
+end
+
 scenario "setCopy reports the value applied, not the value asked for" do |c, tmp_dir|
   state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
   parent = state["tracks"].find { |t| !t["appended"] }
@@ -2900,6 +2915,22 @@ scenario "a failed save is an error and leaves the session alive" do |c, tmp_dir
   expect(!state["files"].empty?, "the session did not survive the failed save")
 end
 
+scenario "saving over a source file or its alias preserves the input" do |c, tmp_dir|
+  source = File.join(tmp_dir, "Clip.srt")
+  FileUtils.cp(File.join(CORPUS_DIR, "fixtures", "Some.Movie.2019.ger.srt"), source)
+  aliased = File.join(tmp_dir, "alias.mtxcfg")
+  File.link(source, aliased)
+  bytes = File.binread(source)
+  before = c.result("merge.addFiles", "paths" => [source])
+
+  [source, aliased].each do |path|
+    reply = c.call("merge.save", "path" => path)
+    expect(reply.dig("error", "code") == -32602, "saving over #{path} was accepted")
+    expect(File.identical?(source, aliased) && File.binread(source) == bytes, "saving changed the input or its alias")
+  end
+  expect(c.result("merge.state") == before, "the refused saves changed the project")
+end
+
 scenario "validate answers both questions the GUI asks before muxing" do |c, tmp_dir|
   # Nothing is open. The object graph is perfectly consistent -- an empty
   # configuration has nothing to be inconsistent about -- but it still cannot
@@ -3000,6 +3031,44 @@ scenario "runPending runs a queued job and streams its output" do |c, tmp_dir|
   listed = c.result("jobs.list")["jobs"].first
   expect(listed["status"] == "warnings", "expected a warning job, got #{listed['status'].inspect}")
   expect(listed["warnings"] == 1, "the warning was not retained: #{listed.inspect}")
+end
+
+scenario "a damaged canonical job and its stale alias stay off the automatic queue" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  job = c.result("jobs.add", "startNow" => true)
+  path = File.join(tmp_dir, "jobQueue", "{#{job['uuid']}}.mtxcfg")
+  aliased = File.join(tmp_dir, "jobQueue", "stale.mtxcfg")
+  FileUtils.cp(path, aliased)
+  pending = File.binread(aliased)
+  broken = JSON.parse(File.read(path))
+  broken.dig("muxConfig", "input", "trackOrder").pop
+
+  [JSON.generate(broken), "invalid JSON"].each do |bytes|
+    File.write(path, bytes)
+    expect(c.result("jobs.list")["jobs"].empty?, "the invalid job or stale alias was listed")
+    expect(c.result("jobs.runPending")["ran"] == 0, "the invalid job or stale alias ran")
+    expect(File.binread(path) == bytes && File.binread(aliased) == pending, "the invalid job or stale alias was changed")
+  end
+end
+
+scenario "queued option file failures are recorded and leave the rest of the queue runnable" do |c, tmp_dir|
+  c.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+  2.times { c.result("jobs.add", "startNow" => true) }
+
+  missing = File.join(tmp_dir, "missing-temp-directory")
+  worker = start_client(tmp_dir, "TMPDIR" => missing, "TEMP" => missing, "TMP" => missing)
+  begin
+    expect(worker.result("jobs.runPending")["ran"] == 2, "the first failure stopped the queue")
+    errors = worker.notifications.select { |n| n["method"] == "jobs.line" && n.dig("params", "kind") == "error" }
+    expect(errors.size == 2 && errors.all? { |n| n.dig("params", "text").include?(missing) },
+           "the option file errors did not reach the client: #{errors.inspect}")
+  ensure
+    worker.close
+  end
+
+  jobs = c.result("jobs.list")["jobs"]
+  expect(jobs.size == 2 && jobs.all? { |job| job["status"] == "failed" && job["errors"] == 1 },
+         "the queue did not retain the failures: #{jobs.inspect}")
 end
 
 scenario "a renamed queue file is updated in place and stale copies cannot rerun" do |c, tmp_dir|
