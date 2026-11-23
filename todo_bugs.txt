@@ -128,17 +128,11 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     for `Content-Length`, and reject conflicting duplicate `Content-Length`
     headers on both sides.
 
-[ ] Avoid filename collisions across open files in `merge.editTags` and
+[x] Avoid filename collisions across open files in `merge.editTags` and
     `merge.viewAttachment`.
-    Files: src/mkvtoolnix-core/rpc.cpp:1465-1470,
-           src/mkvtoolnix-core/attachments.cpp:277-286
-    Problem: Both name output files using per-file ordinals (`tags-global`,
-    `tags-<trackId>`, `attachment-<ordinal>-<stem>`). If two open files have
-    global tags or track 0 tags (or attachment 1 with the same stem) and a
-    client reuses the same `into` directory, the second call overwrites the
-    first file on disk.
-    Fix: Include the stable session ID (`track`/`file` ID) or generate a unique
-    collision-free leaf name.
+    A second file could overwrite the first file's tags or attachment preview.
+    See `exports from different source rows stay separate in one directory`
+    in tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
 [ ] Handle statistics-only tag rows cleanly in `readTagsRow`.
     Files: src/mkvtoolnix-core/tags.cpp:168-176

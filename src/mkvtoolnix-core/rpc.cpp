@@ -1525,16 +1525,13 @@ Server::dispatch(Rpc::Request const &request) {
     auto ordinal = static_cast<uint64_t>(std::max<int64_t>(track->m_id, 0));
 
     QString error;
-    auto viewable = extractAttachment(file->m_fileName, uid, ordinal, into, error);
+    auto viewable = extractAttachment(file->m_fileName, uid, ordinal, into, Q("attachment-row-%1").arg(id), error);
 
     return respond(viewable, error);
   }
 
   if (auto const *command = std::get_if<Rpc::EditTags>(&request)) {
-    // A tags row reports a count, so seeing what is in it means reading the file --
-    // the same shape as merge.chaptersOf and merge.viewAttachment. What comes back
-    // is a path a front-end can hand to a viewer, written read-only because nothing
-    // reads it back.
+    // Read the selected tags from the source and write a document the frontend can edit.
     auto const &id = command->track;
 
     auto const &into = command->into;
@@ -1570,9 +1567,7 @@ Server::dispatch(Rpc::Request const &request) {
                                      Q("%1 names tags for a track that is not in the file").arg(id));
     }
 
-    // Named after the row rather than after the file, because one file has several
-    // and they would otherwise overwrite each other in the same directory.
-    auto leaf = global ? Q("tags-global") : Q("tags-%1").arg(row->m_id);
+    auto leaf = global ? Q("tags-global-%1").arg(id) : Q("tags-%1").arg(id);
 
     QString error;
     auto written = writeTagsXml(file->m_fileName, uid, into, leaf, error);

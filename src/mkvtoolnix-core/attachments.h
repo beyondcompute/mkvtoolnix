@@ -99,6 +99,9 @@ QString safeStem(QString const &name);
 /// so `ordinal` is the 1-based position identification counted, used when `uid`
 /// is zero.
 ///
+/// `namePrefix` is a safe filename prefix supplied by the caller. A sanitized
+/// display name and the detected extension are appended to it.
+///
 /// Answers nothing and sets `error` when the file cannot be read, the attachment
 /// is not there, or its bytes are not a kind we hand over. The last of those is
 /// a refusal rather than a failure, and the message says so, because a front-end
@@ -107,6 +110,7 @@ std::optional<Viewable> extractAttachment(QString const &fileName,
                                           uint64_t uid,
                                           uint64_t ordinal,
                                           QString const &into,
+                                          QString const &namePrefix,
                                           QString &error);
 
 std::optional<Viewable> viewAttachmentFile(QString const &fileName, QString const &into, QString &error);

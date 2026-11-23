@@ -228,6 +228,9 @@ carries tags applicable to that track. The export removes track UID targets
 and generated statistics because muxing supplies them again. Other targets
 and authored tags are preserved.
 
+Within one session, tag exports and embedded attachment previews for
+different rows get distinct paths when they share an `into` directory.
+
 Pass the edited document to `merge.replaceMetadata` for the same row. The
 core installs the replacement and suppresses the corresponding embedded
 metadata in one undoable edit. The row remains selected while the edited

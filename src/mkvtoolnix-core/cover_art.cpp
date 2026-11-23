@@ -138,7 +138,7 @@ embeddedImage(Merge::Track const &track, QTemporaryDir const &scratch, QString &
     ordinal = 1;
   }
 
-  auto data = extractAttachment(source, uid, ordinal, scratch.path(), error);
+  auto data = extractAttachment(source, uid, ordinal, scratch.path(), Q("cover-attachment"), error);
   return data ? data->path : QString{};
 }
 

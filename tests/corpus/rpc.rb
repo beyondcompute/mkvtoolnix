@@ -2370,7 +2370,7 @@ scenario "an attachment is written out under a name of our own making" do |c, tm
 
   expect(viewed["kind"] == "text/plain", "the declared font/ttf was believed: #{viewed['kind']}")
   expect(File.dirname(viewed["path"]) == into, "it was written outside the directory asked for: #{viewed['path']}")
-  expect(File.basename(viewed["path"]) == "attachment-1-escaped.txt",
+  expect(File.basename(viewed["path"]) == "attachment-row-#{by_name.fetch('escaped')}-escaped.txt",
          "unexpected name: #{File.basename(viewed['path'])}")
   expect(File.exist?(viewed["path"]), "nothing was written")
 
@@ -2712,6 +2712,41 @@ scenario "selected tags from appended files target the merged output track" do |
   expect(targets_for_tag_value(xml, "Main") == [ uid ], "the starting file's tag is missing:\n#{xml}")
   expect(targets_for_tag_value(xml, "Appended") == [ uid ], "the appended tag did not target the joined track:\n#{xml}")
   expect(!xml.include?("<String>Excluded</String>"), "the deselected tag was carried over:\n#{xml}")
+end
+
+scenario "exports from different source rows stay separate in one directory" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir)
+  tags = File.join(tmp_dir, "tags.xml")
+  attachment = File.join(tmp_dir, "notes.txt")
+  names = %w[First Second]
+  sources = names.map do |name|
+    File.write(tags, "<Tags><Tag><Simple><Name>TITLE</Name><String>#{name} tags</String></Simple></Tag></Tags>")
+    File.write(attachment, "#{name} notes\n")
+    path = File.join(tmp_dir, "#{name}.mkv")
+    expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", path,
+                  "--global-tags", tags, "--tags", "0:#{tags}", "--attach-file", attachment, wav),
+           "could not create #{name} source")
+    path
+  end
+
+  state = c.result("merge.addFiles", "paths" => sources)
+  into = File.join(tmp_dir, "exports")
+  files = state.fetch("files").to_h { |file| [ File.basename(file.fetch("fileName"), ".mkv"), file.fetch("id") ] }
+  failures = []
+  %w[global-tags tags attachment].each do |type|
+    method = type == "attachment" ? "merge.viewAttachment" : "merge.editTags"
+    paths = names.map do |name|
+      row = state.fetch("tracks").find { |track| track["type"] == type && track["file"] == files.fetch(name) }
+      expect(row, "#{name} is missing a #{type} row")
+      c.result(method, "track" => row.fetch("id"), "into" => into).fetch("path")
+    end
+    intact = paths.zip(names).all? do |path, name|
+      content = File.binread(path)
+      type == "attachment" ? content == "#{name} notes\n" : content.include?("<String>#{name} tags</String>")
+    end
+    failures << "#{type}: #{paths.map { |path| File.basename(path) }.join(', ')}" unless paths.uniq.size == 2 && intact
+  end
+  expect(failures.empty?, "exports shared a path or lost their contents: #{failures.join('; ')}")
 end
 
 scenario "a tags row is written out as its own XML, not the whole file's" do |c, tmp_dir|

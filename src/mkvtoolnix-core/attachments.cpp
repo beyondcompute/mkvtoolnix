@@ -277,6 +277,7 @@ extractAttachment(QString const &fileName,
                   uint64_t uid,
                   uint64_t ordinal,
                   QString const &into,
+                  QString const &namePrefix,
                   QString &error) {
   try {
     auto analyzer = std::make_shared<kax_analyzer_c>(to_utf8(fileName));
@@ -335,10 +336,7 @@ extractAttachment(QString const &fileName,
     auto declared = find_child_value<libmatroska::KaxFileName>(attached);
     auto stem     = safeStem(QFileInfo{Q(declared)}.completeBaseName());
 
-    // The ordinal is in the name whether or not the stem survived, so two
-    // attachments with the same name cannot land on one path -- and neither can
-    // two whose names both filter away to nothing.
-    auto leaf = stem.isEmpty() ? Q("attachment-%1").arg(ordinal) : Q("attachment-%1-%2").arg(ordinal).arg(stem);
+    auto leaf = stem.isEmpty() ? namePrefix : namePrefix + Q("-") + stem;
     auto path = QDir{into}.filePath(leaf + suffix);
 
     // Removed first, because what is written is read-only: viewing the same
