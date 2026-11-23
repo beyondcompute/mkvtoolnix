@@ -105,10 +105,6 @@ impl Editing {
             return (false, None);
         }
 
-        if !modifiers.is_empty() {
-            return (false, None);
-        }
-
         let before = self.dialog.draft();
         let images: Vec<_> = self
             .candidates
@@ -119,7 +115,7 @@ impl Editing {
                 name: &image.name,
             })
             .collect();
-        match self.dialog.key(key, &images) {
+        match self.dialog.key(key, modifiers, &images) {
             Outcome::Cancel => return (true, None),
             Outcome::OpenImage => {
                 self.error = None;

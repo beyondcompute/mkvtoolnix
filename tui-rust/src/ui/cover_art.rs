@@ -1,17 +1,47 @@
 //! The cover art dialog and its keyboard interaction.
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
+use crate::app::{SurfaceBinding, find_surface_action, surface_keys_row, surface_plain};
 use crate::cover_art::{Choice, CoverArt, ImageId, Slot};
 use crate::layout::Layout;
 use crate::theme::{CursorState, Theme};
 
 use super::{display_width, elide_end, elide_middle, fit, path_box};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CoverAction {
+    Move(bool),
+    JumpEnd,
+    Activate,
+    Back,
+}
+
+const COVER_KEYS: &[SurfaceBinding<CoverAction>] = &[
+    surface_plain(KeyCode::Up, CoverAction::Move(false), Some("arrows")),
+    surface_plain(KeyCode::Down, CoverAction::Move(true), None),
+    surface_plain(KeyCode::End, CoverAction::JumpEnd, None),
+    surface_plain(KeyCode::Enter, CoverAction::Activate, Some("enter")),
+    surface_plain(KeyCode::Esc, CoverAction::Back, Some("esc")),
+];
+
+fn cover_keys_row(focus: &Focus, ready: bool) -> String {
+    surface_keys_row(COVER_KEYS, |action| match (focus, action) {
+        (_, CoverAction::Move(false)) => Some("move"),
+        (_, CoverAction::Move(true) | CoverAction::JumpEnd) => None,
+        (Focus::Form(Control::Apply), CoverAction::Activate) if ready => Some("apply"),
+        (Focus::Form(Control::Apply), CoverAction::Activate) => None,
+        (Focus::Form(Control::Selector(_)), CoverAction::Activate) => Some("select"),
+        (Focus::Choosing { .. }, CoverAction::Activate) => Some("choose"),
+        (Focus::Form(_), CoverAction::Back) => Some("cancel"),
+        (Focus::Choosing { .. }, CoverAction::Back) => Some("back"),
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Control {
@@ -103,56 +133,59 @@ impl Dialog {
         true
     }
 
-    pub fn key(&mut self, key: KeyCode, images: &[Image<'_>]) -> Outcome {
+    pub fn key(&mut self, key: KeyCode, modifiers: KeyModifiers, images: &[Image<'_>]) -> Outcome {
+        let Some(action) = find_surface_action(COVER_KEYS, key, modifiers, |action| {
+            !matches!(action, CoverAction::JumpEnd) || matches!(self.focus, Focus::Choosing { .. })
+        }) else {
+            return Outcome::Continue;
+        };
+
         match self.focus {
-            Focus::Form(control) => match (key, control) {
-                (KeyCode::Esc, _) => return Outcome::Cancel,
-                (KeyCode::Enter, Control::Apply) => return Outcome::Apply(self.draft),
-                (KeyCode::Enter, Control::Selector(slot)) => {
-                    let cursor = self
-                        .choices(slot, images)
-                        .iter()
-                        .position(|&entry| entry == Entry::Choice(self.draft.choice(slot)))
-                        .unwrap_or(0);
-                    self.focus = Focus::Choosing { slot, cursor };
-                }
-                (KeyCode::Up | KeyCode::Down, _) => {
+            Focus::Form(control) => match action {
+                CoverAction::Back => return Outcome::Cancel,
+                CoverAction::Activate => match control {
+                    Control::Apply => return Outcome::Apply(self.draft),
+                    Control::Selector(slot) => {
+                        let cursor = self
+                            .choices(slot, images)
+                            .iter()
+                            .position(|&entry| entry == Entry::Choice(self.draft.choice(slot)))
+                            .unwrap_or(0);
+                        self.focus = Focus::Choosing { slot, cursor };
+                    }
+                },
+                CoverAction::Move(down) => {
                     let at = CONTROLS.iter().position(|&item| item == control).unwrap();
-                    let step = if key == KeyCode::Down {
-                        1
-                    } else {
-                        CONTROLS.len() - 1
-                    };
+                    let step = if down { 1 } else { CONTROLS.len() - 1 };
                     self.focus = Focus::Form(CONTROLS[(at + step) % CONTROLS.len()]);
                 }
-                _ => {}
+                CoverAction::JumpEnd => {}
             },
             Focus::Choosing { slot, cursor } => {
                 let choices = self.choices(slot, images);
-                match key {
-                    KeyCode::Esc => self.focus = Focus::Form(Control::Selector(slot)),
-                    KeyCode::Enter => match choices.get(cursor) {
+                match action {
+                    CoverAction::Back => self.focus = Focus::Form(Control::Selector(slot)),
+                    CoverAction::Activate => match choices.get(cursor) {
                         Some(Entry::Choice(choice)) => {
                             self.choose(slot, *choice);
                         }
                         Some(Entry::OpenImage) => return Outcome::OpenImage,
                         None => {}
                     },
-                    KeyCode::End => {
+                    CoverAction::JumpEnd => {
                         self.focus = Focus::Choosing {
                             slot,
-                            cursor: choices.len() - 1,
-                        }
+                            cursor: choices.len().saturating_sub(1),
+                        };
                     }
-                    KeyCode::Up | KeyCode::Down => {
-                        let cursor = if key == KeyCode::Down {
-                            cursor.saturating_add(1).min(choices.len() - 1)
+                    CoverAction::Move(down) => {
+                        let cursor = if down {
+                            cursor.saturating_add(1).min(choices.len().saturating_sub(1))
                         } else {
                             cursor.saturating_sub(1)
                         };
                         self.focus = Focus::Choosing { slot, cursor };
                     }
-                    _ => {}
                 }
             }
         }
@@ -369,11 +402,7 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
                 }],
                 theme,
             ));
-            let hint = match control {
-                Control::Apply if ready => "↑/↓ move  Enter apply  Esc cancel",
-                Control::Apply => "↑/↓ move  Esc cancel",
-                Control::Selector(_) => "↑/↓ move  Enter select  Esc cancel",
-            };
+            let hint = cover_keys_row(&dialog.focus, ready);
             (
                 "Cover art",
                 has_inline_output.then_some(label_width + field_width),
@@ -430,7 +459,7 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
             (
                 slot.label(),
                 None,
-                "↑/↓ move  Enter choose  Esc back",
+                cover_keys_row(&dialog.focus, ready),
                 lines,
             )
         }
@@ -461,5 +490,42 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
             &title,
             title.width() as u16,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cover_dialog_ignores_modified_keys_and_derives_footer_from_table() {
+        let mut dialog = Dialog::open(CoverArt::default(), ImageId(0));
+
+        assert!(matches!(
+            dialog.key(KeyCode::Esc, KeyModifiers::CONTROL, &[]),
+            Outcome::Continue
+        ));
+        assert!(matches!(
+            dialog.key(KeyCode::Down, KeyModifiers::ALT, &[]),
+            Outcome::Continue
+        ));
+        assert_eq!(dialog.focus, Focus::Form(Control::Apply));
+
+        let apply_footer = cover_keys_row(&dialog.focus, true);
+        assert!(apply_footer.contains("arrows move"), "{apply_footer}");
+        assert!(apply_footer.contains("enter apply"), "{apply_footer}");
+        assert!(apply_footer.contains("esc cancel"), "{apply_footer}");
+
+        assert!(matches!(
+            dialog.key(KeyCode::Down, KeyModifiers::NONE, &[]),
+            Outcome::Continue
+        ));
+        assert_eq!(dialog.focus, Focus::Form(Control::Selector(Slot::Poster)));
+        assert!(cover_keys_row(&dialog.focus, true).contains("enter select"));
+
+        assert!(matches!(
+            dialog.key(KeyCode::Esc, KeyModifiers::NONE, &[]),
+            Outcome::Cancel
+        ));
     }
 }

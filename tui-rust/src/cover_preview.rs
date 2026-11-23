@@ -229,14 +229,14 @@ impl Preview {
                     }
                 }
             }
-        } else if key.modifiers.is_empty() {
+        } else {
             let images: Vec<_> = self
                 .attachments
                 .iter()
                 .chain(&editing.staged)
                 .map(Attachment::image)
                 .collect();
-            match editing.dialog.key(key.code, &images) {
+            match editing.dialog.key(key.code, key.modifiers, &images) {
                 cover_art::Outcome::Continue => {}
                 cover_art::Outcome::Cancel => self.editing = None,
                 cover_art::Outcome::OpenImage => {

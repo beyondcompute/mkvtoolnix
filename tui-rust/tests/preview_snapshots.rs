@@ -2902,7 +2902,7 @@ fn the_save_box_has_an_explicit_save_action_and_parent_directory() {
     // to activate, which is the thing this has always been guarding.
     let footer = text
         .iter()
-        .find(|line| line.contains("enter activate"))
+        .find(|line| line.contains("enter choose"))
         .unwrap_or_else(|| panic!("the box names no activation key:\n{}", text.join("\n")));
     assert!(
         footer.contains("arrows, tab move"),
@@ -3007,7 +3007,7 @@ fn the_new_directory_box_lines_its_two_values_up() {
     let mut app = mtx_tui::app::App::new(state.clone());
     app.set_viewport(20, 20, 20, 20);
     app.act(mtx_tui::app::Action::EditDestination);
-    app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+    app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
     for character in "finished".chars() {
         app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
     }

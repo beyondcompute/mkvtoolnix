@@ -1663,7 +1663,7 @@ const fn surface_key<Action>(
     }
 }
 
-const fn surface_plain<Action>(
+pub(crate) const fn surface_plain<Action>(
     code: crossterm::event::KeyCode,
     action: Action,
     hint: Option<&'static str>,
@@ -1689,7 +1689,7 @@ const fn surface_ctrl<Action>(
     }
 }
 
-fn find_surface_action<Action: Copy>(
+pub(crate) fn find_surface_action<Action: Copy>(
     table: &[SurfaceBinding<Action>],
     code: crossterm::event::KeyCode,
     modifiers: crossterm::event::KeyModifiers,
@@ -1704,7 +1704,7 @@ fn find_surface_action<Action: Copy>(
         .map(|binding| binding.action)
 }
 
-fn surface_keys_row<Action: Copy>(
+pub(crate) fn surface_keys_row<Action: Copy>(
     table: &[SurfaceBinding<Action>],
     mut label_for: impl FnMut(Action) -> Option<&'static str>,
 ) -> String {
@@ -1980,11 +1980,7 @@ const SAVING_KEYS: &[SurfaceBinding<SavingAction>] = &[
     ),
     surface_plain(crossterm::event::KeyCode::Home, SavingAction::Jump(false), None),
     surface_plain(crossterm::event::KeyCode::End, SavingAction::Jump(true), None),
-    surface_plain(
-        crossterm::event::KeyCode::F(7),
-        SavingAction::NewDirectory,
-        Some("F7"),
-    ),
+    surface_ctrl('n', SavingAction::NewDirectory, Some("ctrl+n")),
     surface_plain(
         crossterm::event::KeyCode::Backspace,
         SavingAction::Backspace,
@@ -2007,7 +2003,7 @@ fn saving_label(action: SavingAction, field: &Saving) -> Option<&'static str> {
         SavingAction::Leave if creating => "back",
         SavingAction::Leave => "cancel",
         SavingAction::Activate if creating => "create",
-        SavingAction::Activate => "activate",
+        SavingAction::Activate => "choose",
         SavingAction::Step(_) => "move",
         SavingAction::NewDirectory => "new dir",
         SavingAction::Clear => "clear",
@@ -7252,13 +7248,13 @@ mod tests {
             "escape closed the whole destination box"
         );
         assert!(app.saving().and_then(Saving::creating_directory).is_none());
-        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
 
         // A second F7 must not throw away a half-typed name.
         for character in "fin".chars() {
             app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
         }
-        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
         assert_eq!(
             app.saving()
                 .and_then(Saving::creating_directory)
@@ -7325,7 +7321,7 @@ mod tests {
             .expect("a state"),
         );
         app.act(Action::EditDestination);
-        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
 
         // Neither the arrows nor a click can put the selection on the listing, so Enter cannot mean "create" while something else looks selected.
         for _ in 0..6 {
@@ -7403,17 +7399,17 @@ mod tests {
         app.act(Action::EditDestination);
         let row = agrees(app.saving().expect("a destination box"));
         assert!(row.contains("ctrl+u up"), "{row}");
-        assert!(row.contains("F7 new dir"), "{row}");
+        assert!(row.contains("ctrl+n new dir"), "{row}");
         assert!(row.contains("arrows, tab move"), "{row}");
         assert!(!row.contains("clear"), "{row}");
 
-        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
         let row = agrees(app.saving().expect("the sub-box"));
         assert!(row.contains("ctrl+u clear"), "{row}");
         assert!(row.contains("enter create"), "{row}");
         assert!(row.contains("esc back"), "{row}");
         assert!(
-            !row.contains("F7"),
+            !row.contains("ctrl+n"),
             "the sub-box offers a key it has taken over:\n{row}"
         );
 
@@ -7423,8 +7419,8 @@ mod tests {
         app.act(Action::Save);
         let row = agrees(app.saving().expect("a save box"));
         assert!(
-            !row.contains("F7"),
-            "saving a configuration offered F7:\n{row}"
+            !row.contains("ctrl+n"),
+            "saving a configuration offered ctrl+n:\n{row}"
         );
     }
 
@@ -7460,7 +7456,7 @@ mod tests {
         app.act(Action::EditDestination);
         measure(app.saving().expect("a destination box"), "destination");
 
-        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
         measure(app.saving().expect("the sub-box"), "new-directory");
 
         app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
@@ -7660,7 +7656,7 @@ mod tests {
         );
 
         // Inside the sub-box the same chord clears, because there is nothing there to walk up from.
-        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
         for character in "half-typed".chars() {
             app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
         }
@@ -8000,7 +7996,7 @@ mod tests {
             .expect("a state"),
         );
         app.act(Action::EditDestination);
-        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
 
         // Onto Cancel, then type. Every edit brings the selection back.
         app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
@@ -8023,7 +8019,7 @@ mod tests {
         );
 
         // Backspace brings it back too.
-        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
         for character in "abc".chars() {
             app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
         }
@@ -8151,7 +8147,7 @@ mod tests {
         assert!(field.directory_error().is_some());
         assert!(!field.can_save());
 
-        app.key_in_saving(KeyCode::F(7), KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
         assert!(
             app.saving().and_then(Saving::creating_directory).is_none(),
             "a new directory was offered inside a directory that does not exist"
