@@ -21,6 +21,7 @@
 #include "common/chapters/chapters.h"
 #include "common/file_types.h"
 #include "common/kax_info.h"
+#include "common/path.h"
 #include "common/qt.h"
 #include "common/tags/tags.h"
 #include "common/version.h"
@@ -543,6 +544,37 @@ refreshDestination(Merge::MuxConfig &config) {
   applyDestination(config, computeDestination(config, config.m_destination, false, DestinationEnv::defaults()));
 }
 
+bool
+containsSource(QList<Merge::SourceFilePtr> const &files,
+               boost::filesystem::path const &path) {
+  return std::any_of(files.begin(), files.end(), [&path](auto const &file) {
+    boost::system::error_code error;
+    return boost::filesystem::equivalent(path, mtx::fs::to_path(file->m_fileName), error)
+        || containsSource(file->m_appendedFiles, path)
+        || containsSource(file->m_additionalParts, path);
+  });
+}
+
+template<typename Work, typename Cancel>
+void
+launchWorker(Session &session,
+             Work work,
+             Cancel cancelReservation) {
+  session.scanThreadStarted();
+  std::thread worker;
+  try {
+    worker = std::thread{[&session, work = std::move(work)]() {
+      at_scope_exit_c finished([&session]() { session.scanThreadFinished(); });
+      work();
+    }};
+  } catch (...) {
+    cancelReservation();
+    session.scanThreadFinished();
+    throw;
+  }
+  worker.detach();
+}
+
 DispatchResult
 committedEdit(Session const &session,
               QJsonObject details) {
@@ -923,46 +955,12 @@ Server::dispatch(Rpc::Request const &request) {
       auto id   = m_session.idFor(file.get());
       auto path = file->m_fileName;
 
-      // Already measured: the numbers are kept against an id that is never
-      // reused, so this is the same file and the same answer. Nothing here
-      // checked, and the check above cannot stand in for it -- it reads the
-      // track properties, and a finished scan is recorded beside them rather
-      // than in them. So every call re-read every file that carries no
-      // statistics tags, from the top.
-      //
-      // The front-end asks after anything that could bring a file in, undo
-      // included, and an undo step is usually nothing of the kind: taking back a
-      // language re-read every source file in the configuration. Half a minute
-      // per eight gigabytes, for a number already in hand.
-      //
-      // It follows that a file rewritten on disk keeps the numbers taken before
-      // the rewrite, where every call used to correct them by accident. That is
-      // right, and not merely tolerable: nothing here acts on staleness -- it is
-      // reported and left alone, because reloading shifts track ids and takes the
-      // copy flags with it, which is a decision rather than a consequence. So the
-      // track list, the codecs and the properties are all from before the rewrite
-      // too, and re-measuring alone would put the new file's sizes against the old
-      // file's tracks. Stale together beats half corrected.
-      if (m_session.measured(id))
-        continue;
-
-      // Already being scanned: say nothing and start nothing. Two calls in a
-      // row used to walk every file twice.
+      // Check for both pending and completed scans while reserving the file.
+      // A completed measurement belongs to this identification and its IDs.
       if (!m_session.beginMeasuring(id))
         continue;
 
-      started.push_back(id);
-
-      // Detached, and holding nothing but two strings. It never touches the
-      // session's configuration -- only recordMeasurements, which takes a lock
-      // -- so there is nothing here for the dispatch thread to race with.
-      m_session.scanThreadStarted();
-
-      std::thread{[this, id, path]() {
-        // Last of all, and after everything else this thread touches: it is
-        // what shutdown waits for.
-        at_scope_exit_c finished([this]() { m_session.scanThreadFinished(); });
-
+      launchWorker(m_session, [this, id, path]() {
         // In this process, quietly. It used to run mkvinfo --track-info and
         // regex its output: a third of a gigabyte of prose rendered for a large
         // file in order to state a few hundred integers at the end of it, and
@@ -990,7 +988,7 @@ Server::dispatch(Rpc::Request const &request) {
         // file's walk. Do not turn a request to stop into the start of the next
         // scan in line.
         if (m_session.stoppingScans()) {
-          m_session.endMeasuring(id);
+          m_session.finishMeasuring(id);
           return;
         }
 
@@ -999,9 +997,8 @@ Server::dispatch(Rpc::Request const &request) {
         // while the thread waited its turn -- there is nothing to learn about a
         // file that is no longer in the configuration.
         if (!m_session.scanningWith(&info, id)) {
-          auto closed = m_session.abandoned(id);
           m_session.scanningWith(nullptr);
-          m_session.endMeasuring(id);
+          auto closed = m_session.finishMeasuring(id);
 
           // Said, because a front-end may have fetched the state between the
           // removal and this moment and be showing a scan that is not running.
@@ -1028,6 +1025,7 @@ Server::dispatch(Rpc::Request const &request) {
 
         QHash<uint64_t, Session::Measurement> measured;
         QString failure;
+        auto completed = false;
 
         // Nothing escapes a detached thread. An exception leaving one calls
         // std::terminate, which takes the whole core with it -- and a damaged
@@ -1035,29 +1033,25 @@ Server::dispatch(Rpc::Request const &request) {
         // absorbed that too.
         try {
           if (info.open_and_process_file(path.toStdString()) != mtx::kax_info_c::result_e::succeeded)
-            // Aborted counts as not succeeded, and from in here an abort looks
-            // exactly like a damaged file. So the reason comes from the session:
-            // the walk was stopped because the file was closed, and saying "could
-            // not be read" about a file the caller closed on purpose is a lie
-            // that would be read as a warning about the file.
-            failure = m_session.abandoned(id) ? Q("the file was closed") : Q("the file could not be read");
+            failure = Q("the file could not be read");
           else {
             for (auto const &[number, statistics] : info.track_statistics())
               measured[number] = Session::Measurement{ statistics.size, statistics.bitrate(), statistics.num_blocks };
-
-            // Unless the file went while this was finishing -- a walk that beats
-            // the abort by a moment must not put the entry back that closing the
-            // file just took out. Nothing would ever read it: ids come from a
-            // counter that never goes back, so no later file can be told this
-            // one's sizes. It would simply sit there for the rest of the session.
-            if (!m_session.abandoned(id))
-              m_session.recordMeasurements(id, measured);
+            completed = true;
           }
         } catch (std::exception const &ex) {
           failure = Q("the file could not be read: %1").arg(Q(ex.what()));
         } catch (...) {
           failure = Q("the file could not be read");
         }
+
+        // Closing the file and publishing the completed scan compete for the
+        // same lock. A cancelled scan must not leave cached or partial results.
+        auto closed = m_session.finishMeasuring(id, completed ? &measured : nullptr);
+        if (closed)
+          failure = Q("the file was closed");
+        if (closed || !completed)
+          measured.clear();
 
         QJsonObject tracks;
         for (auto it = measured.constBegin(); it != measured.constEnd(); ++it)
@@ -1066,13 +1060,6 @@ Server::dispatch(Rpc::Request const &request) {
             { Q("bitrate"), static_cast<qint64>(it->bitrate) },
             { Q("blocks"),  static_cast<qint64>(it->blocks) },
           };
-
-        // Out of the set before the notification goes out, so a front-end that
-        // asks for the state on hearing it is told the scan has finished. It is
-        // also what makes the notification a convenience rather than the only
-        // record: a dropped one no longer leaves a spinner turning, because the
-        // next state says the file is not being scanned.
-        m_session.endMeasuring(id);
 
         // Sent whether it worked or not. A front-end showing that a scan is
         // running has to be told it stopped, and silence on failure leaves it
@@ -1083,7 +1070,8 @@ Server::dispatch(Rpc::Request const &request) {
         if (!failure.isEmpty())
           params[Q("error")] = failure;
         notify(Q("merge.measured"), params);
-      }}.detach();
+      }, [this, &id]() { m_session.finishMeasuring(id); });
+      started.push_back(id);
     }
 
     QJsonObject measurementResult;
@@ -1177,6 +1165,9 @@ Server::dispatch(Rpc::Request const &request) {
 
     if (!original->isAudio() || original->isAppended() || !original->m_appendedTracks.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("the source must be a standalone audio track"));
+
+    if (containsSource(config.m_files, mtx::fs::to_path(command->path)))
+      return DispatchResult::error(RpcError::InvalidParams, Q("the encoded file is already open in the project"));
 
     QString error;
     auto identified = identifyAll({command->path}, error);
@@ -1926,11 +1917,7 @@ Server::dispatch(Rpc::Request const &request) {
     if (!m_session.beginMuxing())
       return DispatchResult::error(RpcError::InvalidParams, Q("a mux is already running"));
 
-    m_session.scanThreadStarted();
-
-    std::thread{[this, config, overwrite]() {
-      at_scope_exit_c finished([this]() { m_session.scanThreadFinished(); });
-
+    launchWorker(m_session, [this, config, overwrite]() {
       MuxCallbacks callbacks;
 
       // Progress and output stream out as notifications while the mux runs.
@@ -1971,7 +1958,7 @@ Server::dispatch(Rpc::Request const &request) {
       // Publish idle state before the client can see completion. Keep the
       // output lock across both so the next mux's progress cannot overtake it.
       notify(Q("merge.finished"), params, [this]() { m_session.endMuxing(); });
-    }}.detach();
+    }, [this]() { m_session.endMuxing(); });
 
     result[Q("started")] = true;
     return committedEdit(m_session, result);

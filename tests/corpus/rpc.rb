@@ -887,6 +887,8 @@ scenario "measuring runs off the dispatch thread" do |c, tmp_dir|
   expect(during["measuring"] == started["started"],
          "the state should name the files being scanned, got #{during['measuring'].inspect}")
 
+  expect(c.result("merge.measure").fetch("started").empty?, "a second request started a duplicate scan")
+
   measured = nil
   Timeout.timeout(60) { measured = c.wait_for_notification("merge.measured") }
 
@@ -3270,6 +3272,40 @@ scenario "a move checkpoint cannot join a later edit" do |c, tmp_dir|
   undone = c.result("merge.undo")
   expect(undone.values_at("tracks", "global") == titled.values_at("tracks", "global"),
          "undo with a stale checkpoint changed the title or undid the earlier move")
+end
+
+scenario "invalid values on skipped tracks still reject the entire batch" do |c, tmp_dir|
+  state = c.result("merge.open", "path" => fixture(tmp_dir, "appended.mtxcfg"))
+  child = state.fetch("tracks").find { |row| row["appended"] }
+  parent = state.fetch("tracks").find { |row| row["id"] == child.fetch("appendedTo") }
+  valid = { "kind" => "property", "track" => parent.fetch("id"), "key" => "name", "value" => "Commentary" }
+  language = { "kind" => "property", "track" => child.fetch("id"), "key" => "language", "value" => "%%%" }
+
+  reply = c.call("merge.editTracks", "edits" => [ valid, language ])
+  expect(reply.dig("error", "code") == -32602, "an invalid language on an appended track did not reject the batch")
+  expect(c.result("merge.state") == state, "a rejected batch changed the state or history")
+
+  valid_reply = c.result("merge.editTracks", "edits" => [ valid, language.merge("value" => "de") ])
+  expect(valid_reply.fetch("skipped") == [ { "id" => child.fetch("id"), "reason" => "appended" } ],
+         "a valid inherited property should be reported as skipped")
+  expect(valid_reply.fetch("applied").first.fetch("name") == "Commentary", "the valid edit was not applied")
+end
+
+scenario "an encoded replacement must be a file that is not already open" do |c, tmp_dir|
+  source = tag_test_audio(tmp_dir)
+  state = c.result("merge.new", "paths" => [ source ])
+  track = state.fetch("tracks").first.fetch("id")
+  same_file = File.join(tmp_dir, ".", File.basename(source))
+  refusal = c.call("merge.installEncodedTrack", "track" => track, "path" => same_file)
+  expect(refusal.dig("error", "code") == -32602, "an alias of the original was accepted as its replacement")
+  expect(c.result("merge.state") == state, "the rejected replacement changed the project or history")
+
+  encoded = File.join(tmp_dir, "Encoded.wav")
+  FileUtils.cp(source, encoded)
+  installed = c.result("merge.installEncodedTrack", "track" => track, "path" => encoded).fetch("state")
+  retry_reply = c.call("merge.installEncodedTrack", "track" => track, "path" => encoded)
+  expect(retry_reply.dig("error", "code") == -32602, "a repeated install duplicated an open file")
+  expect(c.result("merge.state") == installed, "the repeated install changed the project or history")
 end
 
 scenario "shutdown ends the session" do |c|

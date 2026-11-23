@@ -191,19 +191,13 @@ setTrackProperties(QList<TrackPropertyEdit> const &edits) {
         result.error = Q("%1 must be %2").arg(it.key(), isBool ? Q("a boolean") : Q("a string"));
         return result;
       }
+      if (!applyOne(*track, *property, it.value(), result.error, false))
+        return result;
     }
   }
 
-  // Twice over the same pairs: once asking, once doing. A value that cannot be
-  // stored -- a language tag that does not parse -- must cost nothing, and
-  // failing partway through the second loop would leave the earlier keys, and
-  // the earlier tracks, already written.
-  //
-  // The check that used to be here was the *key* check above, which is not the
-  // same thing: an unknown key was rejected outright while a known key with an
-  // unusable value was not. QJsonObject::keys() is sorted, so whether that
-  // showed depended on the alphabet.
-  for (auto write : { false, true })
+  // Applicability decides where valid edits go. Validation above must visit
+  // even skipped properties so a malformed value cannot partially commit a batch.
   for (auto const &[track, props] : edits) {
     TrackOutcome outcome;
     outcome.track = track;
@@ -225,7 +219,7 @@ setTrackProperties(QList<TrackPropertyEdit> const &edits) {
       }
 
       QString error;
-      auto applied = applyOne(*track, *property, props[key], error, write);
+      auto applied = applyOne(*track, *property, props[key], error, true);
 
       if (!applied) {
         result.error = error;
@@ -243,8 +237,7 @@ setTrackProperties(QList<TrackPropertyEdit> const &edits) {
                             : typeMismatched ? Q("type-mismatch")
                             :                  Q("nothing-applicable");
 
-    if (write)
-      result.outcomes << outcome;
+    result.outcomes << outcome;
   }
 
   return result;

@@ -303,25 +303,11 @@ Session::globalTagError(QString const &fileId) const {
   return m_globalTagErrors.value(fileId);
 }
 
-void
-Session::recordMeasurements(QString const &fileId,
-                            QHash<uint64_t, Measurement> const &measured) {
-  std::lock_guard<std::mutex> lock{m_measurementsMutex};
-  m_measurements[fileId] = measured;
-}
-
-bool
-Session::measured(QString const &fileId)
-  const {
-  std::lock_guard<std::mutex> lock{m_measurementsMutex};
-  return m_measurements.contains(fileId);
-}
-
 bool
 Session::beginMeasuring(QString const &fileId) {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
 
-  if (m_measuring.contains(fileId))
+  if (m_measuring.contains(fileId) || m_measurements.contains(fileId))
     return false;
 
   m_measuring.insert(fileId);
@@ -356,13 +342,6 @@ Session::scanningWith(mtx::kax_info_c *scanner,
   return !scanner || (!m_stoppingScans && !m_abandoned.contains(fileId));
 }
 
-bool
-Session::abandoned(QString const &fileId)
-  const {
-  std::lock_guard<std::mutex> lock{m_measurementsMutex};
-  return m_abandoned.contains(fileId);
-}
-
 void
 Session::stopMeasuringGone() {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
@@ -371,11 +350,6 @@ Session::stopMeasuringGone() {
     if (m_filesById.contains(id))
       continue;
 
-    // Whatever it has learned so far describes a file that is no longer here,
-    // and ids are minted from a counter that never goes back, so nothing will
-    // ever ask for it again. Dropped rather than kept, because a table that only
-    // grows is a table that eventually matters.
-    m_measurements.remove(id);
     m_abandoned.insert(id);
 
     // The walk in progress, if it is this file's. A queued one has not reached
@@ -424,19 +398,15 @@ Session::stopScanning() {
   m_scansFinished.wait(lock, [this]() { return m_scanThreads == 0; });
 }
 
-void
-Session::endMeasuring(QString const &fileId) {
-  {
-    std::lock_guard<std::mutex> lock{m_measurementsMutex};
-    m_measuring.remove(fileId);
-    // The one place a file leaves the set, so the one place to forget that it
-    // was abandoned. Ids are never reused, so this is housekeeping rather than
-    // correctness -- but the set would otherwise hold every file ever closed
-    // mid-scan for the life of the session.
-    m_abandoned.remove(fileId);
-  }
-
-  m_scansFinished.notify_all();
+bool
+Session::finishMeasuring(QString const &fileId,
+                         QHash<uint64_t, Measurement> const *measured) {
+  std::lock_guard<std::mutex> lock{m_measurementsMutex};
+  auto closed = m_abandoned.remove(fileId);
+  if (measured && !closed)
+    m_measurements[fileId] = *measured;
+  m_measuring.remove(fileId);
+  return closed;
 }
 
 QStringList

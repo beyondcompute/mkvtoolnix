@@ -131,7 +131,7 @@ the title and the destination — and those rules are the reason this seam exist
 | method | answers |
 |---|---|
 | `merge.addFiles {paths}` | identifies and adds; returns the state |
-| `merge.installEncodedTrack {track, path}` | validates a replacement for a standalone audio track, installs it in one request, and returns `{track, state}` with the replacement's ID |
+| `merge.installEncodedTrack {track, path}` | validates a replacement file that is new to the project, installs it for a standalone audio track, and returns `{track, state}` with the replacement's ID |
 | `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
 | `merge.chaptersOf {file}` | the chapters inside a source file, flattened |

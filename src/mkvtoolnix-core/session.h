@@ -159,41 +159,14 @@ public:
 
   // Keyed by file id and then by Matroska track number, which is what mkvinfo
   // reports and what identification hands back in `properties.number`.
-  void recordMeasurements(QString const &fileId, QHash<uint64_t, Measurement> const &measured);
   std::optional<Measurement> measurementFor(QString const &fileId, uint64_t trackNumber) const;
 
-  // Whether this file's numbers are already known, so a second `merge.measure`
-  // does not read it again.
-  //
-  // Safe to key on the id alone because ids come from a counter that never goes
-  // back: `refreshIds` mints `f%1` from `m_nextFile++`, and `reset` deliberately
-  // leaves the counters alone so an id cannot come to mean a second object even
-  // across `merge.new`. Cited rather than asserted, so the next reader checks it
-  // in one hop instead of trusting this sentence -- which is how the claim this
-  // replaces survived being false.
-  //
-  // Without it every call re-read every file from the top: the answer is kept
-  // here rather than written into the track properties, which is what
-  // `merge.measure` looks at to decide, so a finished scan left no trace where
-  // the decision was made.
-  bool measured(QString const &fileId) const;
-
-  // Which files a scan is running on, right now.
-  //
-  // Kept here rather than by the front-end, which is where it used to live:
-  // the front-end learned it from merge.measure's reply and forgot it on a
-  // merge.measured notification, so a dropped notification left a spinner
-  // turning forever and the core had to promise to send one even when the scan
-  // failed -- a rule kept by hand. Reported in the state instead, so the next
-  // state anyone asks for is the correction.
-  // Test and set in one step, under the lock: true if this call began the scan,
-  // false if one was already running. Asking first and inserting afterwards
-  // would leave room between the two for a second `merge.measure` -- and two
-  // calls did exactly that, walking every file twice and taking it out of the
-  // set when the first of the two finished, so the state said nothing was being
-  // scanned while something was.
+  // Reserve a scan only when the file has neither a scan nor cached results.
   [[nodiscard]] bool beginMeasuring(QString const &fileId);
-  void endMeasuring(QString const &fileId);
+
+  // Publish results and clear the running flag under one lock. Returns true
+  // when closing the file cancelled the scan before it could publish.
+  bool finishMeasuring(QString const &fileId, QHash<uint64_t, Measurement> const *measured = nullptr);
   QStringList measuring() const;
 
   // Held for the duration of one file's walk.
@@ -220,14 +193,7 @@ public:
   // Passing nullptr unregisters the scanner; its return value is not meaningful.
   bool scanningWith(mtx::kax_info_c *scanner, QString const &fileId = {});
 
-  // Whether this file's scan was stopped because the file is no longer in the
-  // configuration. Read by the scan thread when its walk ends, so it reports
-  // "closed" rather than "could not be read": an aborted walk and a damaged file
-  // look identical from the inside.
-  bool abandoned(QString const &fileId) const;
-
-  // Stops the scans of files that are no longer in the configuration, and
-  // forgets what those scans had already found.
+  // Stops scans of files that have left the live configuration.
   //
   // Called by refreshIds() rather than by the methods that remove files, because
   // that is the one place every way of losing a file goes through -- and there
