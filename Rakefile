@@ -1241,7 +1241,13 @@ namespace :tests do
   end
 
   desc "Build and run the fork's native core and front-end integration tests"
-  task :fork => %w[apps:mkvmerge apps:mkvextract apps:core apps:harness tests:source tests:identification tests:rpc tests:corpus tests:differential tests:frontend]
+  task :fork => %w[apps:mkvmerge apps:mkvextract apps:core apps:harness] do
+    # Rake runs prerequisites in parallel. Start the suites after the tools
+    # have finished building.
+    %w[source identification rpc corpus differential frontend].each do |suite|
+      Rake::Task["tests:#{suite}"].invoke
+    end
+  end
 
   desc "Run the Rust front-end's tests and lints (needs a cargo on PATH)"
   task :tui do
