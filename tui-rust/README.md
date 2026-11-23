@@ -91,8 +91,8 @@ columns, and the **destination**. The last lower column is remembered while the
 cursor is on a full-width row: Files ↔ Tracks ↔ destination on the left, and
 Files ↔ Properties ↔ destination on the right. Properties consumes Up/Down for
 its fields and scrolling first, and crosses out only at its true top or bottom.
-`Tab` cycles every focus stop; `f`, `t`, `p` and `d` focus one directly. `Enter`
-changes the focused value, including the destination.
+`Tab` cycles every focus stop and `Shift+Tab` cycles back. `f`, `t`, `p` and `d`
+focus one directly. `Enter` changes the focused value, including the destination.
 
 Captions are laid out over the columns rather than by them, so a cell three
 columns wide can carry the word "def". A caption leans into slack, shortens when

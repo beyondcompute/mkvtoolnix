@@ -144,11 +144,22 @@ pub fn default_keymap() -> Vec<Binding> {
     ]
 }
 
+// Crossterm decodes CSI Z as BackTab with SHIFT. BackTab already encodes Shift+Tab,
+// so bindings omit SHIFT for that code and still match any other modifiers exactly.
+pub(crate) fn without_backtab_shift(code: KeyCode, modifiers: KeyModifiers) -> KeyModifiers {
+    if code == KeyCode::BackTab {
+        modifiers.difference(KeyModifiers::SHIFT)
+    } else {
+        modifiers
+    }
+}
+
 /// Resolves a `KeyEvent` against `keymap`.
 ///
 /// Ignores `SHIFT` on `KeyCode::Char(_)` because the character itself already encodes
 /// shifted state, while terminals differ on whether they also set the `SHIFT` flag.
 pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
+    let modifiers = without_backtab_shift(event.code, event.modifiers);
     let ignore_shift = matches!(event.code, KeyCode::Char(_));
     let without_shift = |modifiers: KeyModifiers| {
         if ignore_shift {
@@ -162,7 +173,7 @@ pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
         .iter()
         .find(|binding| {
             binding.code == event.code
-                && without_shift(binding.modifiers) == without_shift(event.modifiers)
+                && without_shift(binding.modifiers) == without_shift(modifiers)
         })
         .map(|binding| binding.action)
 }
@@ -407,6 +418,25 @@ mod tests {
                 KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)
             ),
             Some(Action::ClearCell)
+        );
+    }
+
+    #[test]
+    fn shift_tab_cycles_panes_backwards() {
+        let keymap = default_keymap();
+
+        for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
+            assert_eq!(
+                action_for(&keymap, KeyEvent::new(KeyCode::BackTab, modifiers)),
+                Some(Action::CyclePane(Direction::Up))
+            );
+        }
+        assert_eq!(
+            action_for(
+                &keymap,
+                KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT | KeyModifiers::ALT),
+            ),
+            None
         );
     }
 

@@ -466,17 +466,10 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     `area.width == 0` in `tee_headings`, and replace `.clamp(3, self.columns.kind)`
     with `.max(3).min(self.columns.kind)` (or clamp lower bound by upper bound).
 
-[ ] Fix dead `Shift+Tab` (`BackTab`) bindings across main loop and dialogs.
-    Files: tui-rust/src/keys.rs:232,432-439,
-           tui-rust/src/app.rs:2232,2495,5761,6211
-    Problem: `crossterm 0.28` always emits `KeyCode::BackTab` with
-    `KeyModifiers::SHIFT`, while `default_keymap`, `CONFIRM_KEYS`, and
-    `SAVING_KEYS` bind `BackTab` with `KeyModifiers::NONE` and `action_for` only
-    ignores `SHIFT` for `KeyCode::Char(_)`. Shift+Tab does nothing in real
-    terminals.
-    Fix: Normalize/ignore `KeyModifiers::SHIFT` for `KeyCode::BackTab` (or match
-    both `NONE` and `SHIFT`) across all key tables, and test with
-    `KeyModifiers::SHIFT`.
+[x] Restore `Shift+Tab` bindings for pane navigation and dialogs.
+    See `without_backtab_shift` in tui-rust/src/keys.rs. All three regression
+    tests failed before the fix and passed after it.
+    Reproduce with `cargo test -p mtx-tui --lib shift_tab`.
 
 [ ] Preserve `KeyEventKind::Repeat` on Kitty-protocol terminals.
     Files: tui-rust/src/main.rs:449-452,1394

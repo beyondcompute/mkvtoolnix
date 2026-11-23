@@ -1695,6 +1695,7 @@ fn find_surface_action<Action: Copy>(
     modifiers: crossterm::event::KeyModifiers,
     mut available: impl FnMut(Action) -> bool,
 ) -> Option<Action> {
+    let modifiers = crate::keys::without_backtab_shift(code, modifiers);
     table
         .iter()
         .find(|binding| {
@@ -7079,6 +7080,41 @@ mod tests {
             })
         );
         assert_eq!(app.mode(), &Mode::Browsing);
+    }
+
+    #[test]
+    fn shift_tab_moves_left_in_the_confirmation_dialog() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut app = App::new(State::default());
+        app.confirm_incomplete_mux(false);
+        assert_eq!(
+            app.key_in_modal(KeyCode::BackTab, KeyModifiers::SHIFT),
+            None
+        );
+        assert_eq!(
+            app.mode().confirming().expect("a question").chosen(),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn shift_tab_cycles_backwards_in_the_save_dialog() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let directory = tempfile::tempdir().expect("a temporary parent");
+        let mut app = App::starting_from(
+            crate::preview::sample_state(),
+            Some(format!("{}/", directory.path().display())),
+        );
+        assert_eq!(app.act(Action::Save), None);
+        assert_eq!(app.saving().expect("a save dialog").spot, Spot::Field);
+
+        assert_eq!(
+            app.key_in_modal(KeyCode::BackTab, KeyModifiers::SHIFT),
+            None
+        );
+        assert_eq!(app.saving().expect("a save dialog").spot, Spot::Button(0));
     }
 
     #[test]
