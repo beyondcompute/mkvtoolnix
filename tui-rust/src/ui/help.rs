@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
-use crate::app::{Action, Focus, Scope};
+use crate::app::{Action, Direction, Focus};
 
 use super::{View, display_width, fit};
 
@@ -22,52 +22,75 @@ pub struct Page {
 struct Entry {
     key: String,
     label: String,
-    available: bool,
 }
 
 struct Section {
-    title: String,
+    title: &'static str,
     entries: Vec<Entry>,
 }
 
-fn focus_name(focus: Focus) -> &'static str {
-    match focus {
-        Focus::Files => "Files",
-        Focus::Tracks => "Tracks",
-        Focus::Properties => "Properties",
-        Focus::Destination => "Destination",
-    }
-}
-
-fn sections_for(view: &View) -> (Section, Section, Section) {
+fn sections_for() -> (Section, Section, Section, Section) {
     let keymap = crate::keys::default_keymap();
+    let hints = crate::keys::hints(&keymap);
 
-    let mut here = Vec::new();
-    let mut session = Vec::new();
-
-    for (key, actions) in crate::keys::hints(&keymap) {
-        let primary = actions[0];
-        if primary == Action::Help || primary.rank() == crate::app::Rank::Spellable {
-            continue;
-        }
-        let (label, available) = view
-            .hints
+    let key_for = |target: Action| -> Option<&'static str> {
+        hints
             .iter()
-            .find(|hint| hint.action == Some(primary))
-            .map_or((primary.label(), true), |hint| (hint.label, hint.available));
-        let entry = Entry {
-            key: key.to_owned(),
-            label: label.to_owned(),
-            available,
-        };
-        match primary.scope() {
-            Scope::Contextual => here.push(entry),
-            Scope::Global | Scope::Session => session.push(entry),
+            .find(|(_, actions)| actions.contains(&target))
+            .map(|(key, _)| *key)
+    };
+
+    let push = |entries: &mut Vec<Entry>, action: Action, label: Option<&str>| {
+        if let Some(key) = key_for(action) {
+            entries.push(Entry {
+                key: key.to_owned(),
+                label: label.unwrap_or(action.label()).to_owned(),
+            });
         }
+    };
+
+    let mut tracks = Vec::new();
+    for (action, label) in [
+        (Action::ToggleCopy, None),
+        (Action::Edit, None),
+        (Action::Reorder(Direction::Up), None),
+        (Action::EditRow, None),
+        (Action::EditColumn, None),
+        (Action::View, None),
+        (Action::CoverArt, None),
+        (Action::Encode, None),
+        (Action::ClearCell, Some("clear / remove")),
+    ] {
+        push(&mut tracks, action, label);
     }
 
-    // Surface currently available contextual actions first so small screens show them immediately.
-    here.sort_by_key(|entry| !entry.available);
+    let mut files = Vec::new();
+    for (action, label) in [
+        (Action::Append, None),
+        (Action::ToggleAppended, None),
+        (Action::ClearCell, Some(Action::CloseFile.label())),
+        (Action::Reorder(Direction::Up), None),
+    ] {
+        push(&mut files, action, label);
+    }
+
+    let mut session = Vec::new();
+    push(&mut session, Action::Open, None);
+    push(&mut session, Action::OpenAttachments, None);
+    push(&mut session, Action::Save, None);
+    match (key_for(Action::Undo), key_for(Action::Redo)) {
+        (Some(undo), Some(redo)) => session.push(Entry {
+            key: format!("{undo} / {redo}"),
+            label: "undo / redo".to_owned(),
+        }),
+        _ => {
+            push(&mut session, Action::Undo, None);
+            push(&mut session, Action::Redo, None);
+        }
+    }
+    push(&mut session, Action::Mux, None);
+    push(&mut session, Action::CycleLog, None);
+    push(&mut session, Action::Quit, None);
 
     let has_binding = |code: KeyCode, modifiers: KeyModifiers| {
         keymap
@@ -90,21 +113,24 @@ fn sections_for(view: &View) -> (Section, Section, Section) {
         .map(|&(_, key, label)| Entry {
             key: key.to_owned(),
             label: label.to_owned(),
-            available: true,
         })
         .collect();
 
     (
         Section {
-            title: format!("Here ({})", focus_name(view.focus)),
-            entries: here,
+            title: "Tracks",
+            entries: tracks,
         },
         Section {
-            title: "Session".to_owned(),
+            title: "Files",
+            entries: files,
+        },
+        Section {
+            title: "Session",
             entries: session,
         },
         Section {
-            title: "Navigation".to_owned(),
+            title: "Navigation",
             entries: navigation,
         },
     )
@@ -112,21 +138,21 @@ fn sections_for(view: &View) -> (Section, Section, Section) {
 
 #[derive(Clone)]
 enum Row {
-    Heading(String),
+    Heading(&'static str),
     Item(Entry),
     Blank,
 }
 
 fn column_rows(sections: &[&Section]) -> Vec<Row> {
     let mut rows = Vec::new();
-    for (index, section) in sections.iter().enumerate() {
+    for section in sections {
         if section.entries.is_empty() {
             continue;
         }
-        if index > 0 && !rows.is_empty() {
+        if !rows.is_empty() {
             rows.push(Row::Blank);
         }
-        rows.push(Row::Heading(section.title.clone()));
+        rows.push(Row::Heading(section.title));
         for entry in &section.entries {
             rows.push(Row::Item(entry.clone()));
         }
@@ -139,14 +165,11 @@ fn format_row(row: &Row, key_width: usize, width: usize, view: &View) -> Vec<Spa
         Row::Blank => vec![Span::raw(" ".repeat(width))],
         Row::Heading(title) => vec![Span::styled(
             fit(&format!(" {title}"), width),
-            view.theme.accent().add_modifier(ratatui::style::Modifier::BOLD),
+            view.theme
+                .accent()
+                .add_modifier(ratatui::style::Modifier::BOLD),
         )],
         Row::Item(entry) => {
-            let (key_style, label_style) = if entry.available {
-                (view.theme.heading(), view.theme.normal())
-            } else {
-                (view.theme.dim(), view.theme.dim())
-            };
             let prefix = 2usize.min(width);
             let key_room = key_width.min(width.saturating_sub(prefix));
             let key_text = fit(&entry.key, key_room);
@@ -156,13 +179,13 @@ fn format_row(row: &Row, key_width: usize, width: usize, view: &View) -> Vec<Spa
             let label_text = fit(&entry.label, label_room);
             let mut spans = vec![
                 Span::raw(" ".repeat(prefix)),
-                Span::styled(key_text, key_style),
+                Span::styled(key_text, view.theme.heading()),
             ];
             if gap > 0 {
                 spans.push(Span::raw(" "));
             }
             if label_room > 0 {
-                spans.push(Span::styled(label_text, label_style));
+                spans.push(Span::styled(label_text, view.theme.normal()));
             }
             spans
         }
@@ -195,7 +218,7 @@ fn panel_rect(area: Rect, total_rows: usize) -> Rect {
     }
 
     let width = box_width(area);
-    let needed = (total_rows as u16).saturating_add(4); // 2 border + 1 blank/sep + 1 footer
+    let needed = (total_rows as u16).saturating_add(4); // 2 border + 1 spacer + 1 footer
     let height = if area.height < 14 {
         area.height
     } else {
@@ -213,18 +236,18 @@ fn panel_rect(area: Rect, total_rows: usize) -> Rect {
 pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
     let help = view.mode.helping()?;
 
-    let (here, session, navigation) = sections_for(view);
+    let (tracks, files, session, navigation) = sections_for();
 
     // Pick 2 columns only when the inner box has room for both side by side.
     let inner_width = box_width(area).saturating_sub(2) as usize;
     let two_columns = inner_width >= 72;
+    let left_width = inner_width.saturating_sub(3) / 2;
+    let right_width = inner_width.saturating_sub(left_width + 3);
 
     let lines: Vec<Line<'static>> = if two_columns {
-        let left_rows = column_rows(&[&here]);
+        let left_rows = column_rows(&[&tracks, &files]);
         let right_rows = column_rows(&[&session, &navigation]);
         let total = left_rows.len().max(right_rows.len());
-        let left_width = inner_width.saturating_sub(3) / 2;
-        let right_width = inner_width.saturating_sub(left_width + 3);
         let left_key = max_key_width(&left_rows);
         let right_key = max_key_width(&right_rows);
 
@@ -243,7 +266,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
             })
             .collect()
     } else {
-        let all_rows = column_rows(&[&here, &session, &navigation]);
+        let ordered = if view.focus == Focus::Files {
+            [&files, &tracks, &session, &navigation]
+        } else {
+            [&tracks, &files, &session, &navigation]
+        };
+        let all_rows = column_rows(&ordered);
         let key_width = max_key_width(&all_rows);
         all_rows
             .iter()
@@ -262,7 +290,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
 
     let inner_height = panel.height.saturating_sub(2) as usize;
     let footer_rows = usize::from(inner_height > 0);
-    let body_rows = inner_height.saturating_sub(footer_rows);
+    let spacer_rows = usize::from(inner_height >= 3);
+    let body_rows = inner_height.saturating_sub(footer_rows + spacer_rows);
     let max_scroll = lines.len().saturating_sub(body_rows);
     let offset = help.scroll().min(max_scroll);
     let scrollable = max_scroll > 0;
@@ -276,8 +305,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
     while shown.len() < body_rows {
         shown.push(Line::default());
     }
+    if spacer_rows > 0 {
+        shown.push(if two_columns {
+            Line::from(vec![
+                Span::raw(" ".repeat(left_width)),
+                Span::styled(" │ ", view.theme.border(false)),
+                Span::raw(" ".repeat(right_width)),
+            ])
+        } else {
+            Line::default()
+        });
+    }
     if footer_rows > 0 {
-        let footer = crate::app::help_keys_row(scrollable);
+        let footer = format!(" {}", crate::app::help_keys_row(scrollable));
         shown.push(Line::from(Span::styled(
             fit(&footer, panel.width.saturating_sub(2) as usize),
             view.theme.footer(),
@@ -329,7 +369,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::{Action, App};
+    use crate::app::{Action, App, Rank};
     use crate::layout::Layout;
 
     fn render_help(width: u16, height: u16) -> (Vec<String>, super::Page) {
@@ -353,16 +393,54 @@ mod tests {
     }
 
     #[test]
-    fn wide_help_uses_two_columns_and_fits_without_scrolling() {
+    fn wide_help_shows_all_four_sections_balanced_without_scrolling() {
         let (text, page) = render_help(100, 24);
         let joined = text.join("\n");
         assert_eq!(page.max_scroll, 0, "should fit on 100x24 without scrolling");
-        assert!(joined.contains("Here (Tracks)"), "{joined}");
+        assert!(joined.contains("Tracks"), "{joined}");
+        assert!(joined.contains("Files"), "{joined}");
         assert!(joined.contains("Session"), "{joined}");
         assert!(joined.contains("Navigation"), "{joined}");
         assert!(joined.contains("tab"), "{joined}");
         assert!(joined.contains("shift+tab"), "{joined}");
-        assert!(joined.contains(" │ "), "wide layout should be two columns:\n{joined}");
+        assert!(
+            joined.contains(" │ "),
+            "wide layout should be two columns:\n{joined}"
+        );
+
+        let (tracks, files, session, navigation) = super::sections_for();
+        let left = super::column_rows(&[&tracks, &files]).len();
+        let right = super::column_rows(&[&session, &navigation]).len();
+        assert_eq!(
+            left, right,
+            "left ({left}) and right ({right}) columns should stay balanced"
+        );
+        assert_eq!(
+            page.area.height,
+            left as u16 + 4,
+            "modal should hug content with a single blank row above the footer"
+        );
+    }
+
+    #[test]
+    fn help_covers_every_non_spellable_keymap_hint() {
+        let keymap = crate::keys::default_keymap();
+        let (tracks, files, session, navigation) = super::sections_for();
+        let listed: Vec<String> = [&tracks, &files, &session, &navigation]
+            .into_iter()
+            .flat_map(|section| section.entries.iter().map(|entry| entry.key.clone()))
+            .collect();
+
+        for (key, actions) in crate::keys::hints(&keymap) {
+            let primary = actions[0];
+            if primary == Action::Help || primary.rank() == Rank::Spellable {
+                continue;
+            }
+            assert!(
+                listed.iter().any(|shown| shown == key || shown.split(" / ").any(|part| part == key)),
+                "keymap hint {key:?} ({primary:?}) is missing from the ? help overlay"
+            );
+        }
     }
 
     #[test]
@@ -381,7 +459,7 @@ mod tests {
             .collect();
         let joined = inside.join("\n");
         assert!(page.max_scroll > 0, "60x12 should scroll");
-        assert!(joined.contains("Here (Tracks)"), "{joined}");
+        assert!(joined.contains("Tracks"), "{joined}");
         assert!(
             !joined.contains(" │ "),
             "narrow layout should be one column:\n{joined}"
