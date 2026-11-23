@@ -62,6 +62,7 @@ require_relative "rake.d/pch"
 require_relative "rake.d/online_file"
 require_relative "rake.d/po"
 require_relative "rake.d/source_tests"
+require_relative "rake.d/sanitizers"
 require_relative "rake.d/tarball"
 require_relative 'rake.d/gtest' if $have_gtest
 
@@ -159,8 +160,11 @@ def setup_globals
   cflags_common           += determine_optimization_cflags
   cflags_common           += " -g3 -DDEBUG"                                              if c?(:USE_DEBUG)
   cflags_common           += " -pg"                                                      if c?(:USE_PROFILING)
+  fail "USE_TSAN cannot be combined with USE_ADDRSAN" if c?(:USE_TSAN) && c?(:USE_ADDRSAN)
+
   cflags_common           += " -fsanitize=undefined"                                     if c?(:USE_UBSAN)
   cflags_common           += " -fsanitize=address -fno-omit-frame-pointer"               if c?(:USE_ADDRSAN)
+  cflags_common           += " -fsanitize=thread -fno-omit-frame-pointer"                if c?(:USE_TSAN)
   cflags_common           += " -Ilib/libebml -Ilib/libmatroska"                          if c?(:EBML_MATROSKA_INTERNAL)
   cflags_common           += " -Ilib/nlohmann-json/include"                              if c?(:NLOHMANN_JSON_INTERNAL)
   cflags_common           += " -Ilib/fmt/include"                                        if c?(:FMT_INTERNAL)
@@ -185,6 +189,10 @@ def setup_globals
   cxxflags                += " -Wno-deprecated-copy -Wno-stringop-overflow"                              if check_compiler_version("gcc", "9.0.0")
   cxxflags                += " -Wno-c++23-attribute-extensions"                                          if check_compiler_version("clang", "20.0.0")
   cxxflags                += " -Wno-c++26-extensions"                                                    if check_compiler_version("clang", "21.0.0")
+  # Headless targets (mkvtoolnix-core, model-harness) stub App::programRunner()
+  # without linking program_runner.o, so UBSan's RTTI vptr check cannot resolve
+  # typeinfo for ProgramRunner.
+  cxxflags                += " -fno-sanitize=vptr"                                                       if c?(:USE_UBSAN)
   cxxflags                += " #{c(:QT_CFLAGS)} #{c(:BOOST_CPPFLAGS)} #{c(:USER_CXXFLAGS)} #{c(:GTEST_CFLAGS)}"
 
   ldflags                  = ""
@@ -198,6 +206,7 @@ def setup_globals
   ldflags                 += " -L#{c(:DRMINGW_PATH)}/lib"                  if c?(:USE_DRMINGW) &&  $building_for[:windows]
   ldflags                 += " -fsanitize=undefined"                       if c?(:USE_UBSAN)
   ldflags                 += " -fsanitize=address -fno-omit-frame-pointer" if c?(:USE_ADDRSAN)
+  ldflags                 += " -fsanitize=thread -fno-omit-frame-pointer"  if c?(:USE_TSAN)
   ldflags                 += " -headerpad_max_install_names"               if $building_for[:macos]
 
   windres                  = ""
@@ -1273,6 +1282,27 @@ namespace :tests do
   desc "Report how much of the logic under test the corpus exercises"
   task :coverage do
     run "./tests/corpus/coverage.sh"
+  end
+
+  desc "Build and run tests:fork with ASan + UBSan in a cached git worktree"
+  task :asan do
+    Mtx::Sanitizers.run_mode("asan")
+  end
+
+  desc "Build and run tests:fork with TSan in a cached git worktree"
+  task :tsan do
+    Mtx::Sanitizers.run_mode("tsan")
+  end
+
+  desc "Run both ASan+UBSan and TSan worktree test suites sequentially"
+  task :sanitizers do
+    Rake::Task["tests:asan"].invoke
+    Rake::Task["tests:tsan"].invoke
+  end
+
+  desc "Remove cached sanitizer git worktrees under .cache/sanitizers"
+  task :"sanitizers:clean" do
+    Mtx::Sanitizers.clean
   end
 end
 

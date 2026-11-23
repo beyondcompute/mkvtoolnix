@@ -12,6 +12,15 @@ for model checking.
 - `rake tests:tui` runs the Rust tests and Clippy.
 - `rake tests:interop` exercises the real Qt job handoff. Run it when changing
   queue persistence, ownership, or output publication.
+- `rake tests:asan` builds and runs `tests:fork` with ASan + UBSan (with
+  `-fno-sanitize=vptr` so headless targets do not need `ProgramRunner` RTTI) in
+  a cached detached git worktree at `.cache/sanitizers/asan`.
+- `rake tests:tsan` does the same with TSan in `.cache/sanitizers/tsan`.
+- `rake tests:sanitizers` runs `tests:asan` followed by `tests:tsan`;
+  `rake tests:sanitizers:clean` removes both worktrees. Both tasks copy
+  `build-config` and `config.h` from the main checkout, sync uncommitted
+  working-tree edits without disturbing the main build's `.o` files, and accept
+  `SANITIZER_TASKS` (default `tests:fork`) and `SANITIZER_JOBS`.
 
 On macOS, the RPC suite needs a writable Qt identification cache. In a
 restricted workspace, use a disposable Foundation test home. The
@@ -69,6 +78,10 @@ distinction.
 When frame snapshots already differ, compare the failing output before and
 after the change. The Rust edition migration produced identical diffs for
 the seven existing mismatches across the tested toolchains.
+
+Rendering isolated frames at different sizes checks geometry. For a live
+resize regression, drive the resize event with a dialog or edit already open
+and check that focus and the pending edit survive the transition.
 
 ## Tests on one side of a boundary
 
