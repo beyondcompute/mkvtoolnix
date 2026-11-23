@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <string>
 
@@ -740,6 +741,7 @@ DispatchResult::error(RpcError code,
 
 Server::Server(Session &session)
   : m_session{session}
+  , m_testScanPause{qgetenv("MTXCORE_TEST_MODE").isEmpty() ? QByteArray{} : qgetenv("MTXCORE_TEST_SCAN_PAUSE")}
 {
 }
 
@@ -752,6 +754,25 @@ Server::notify(QString const &method,
   message[Q("method")]  = method;
   message[Q("params")]  = params;
   writeMessage(message, beforeWrite);
+}
+
+void
+Server::pauseScanForTest(QByteArray const &point,
+                         QString const &id) {
+  if (m_testScanPause != point)
+    return;
+
+  // The test releases the worker through a file in its scratch directory.
+  // This still works after core.shutdown has stopped reading RPC requests.
+  auto release = Q("resume-scan");
+  if (QFileInfo::exists(release))
+    return;
+
+  notify(Q("test.scanPaused"), {{Q("point"), QString::fromLatin1(point)}, {Q("file"), id}});
+  using namespace std::chrono_literals;
+  auto deadline = std::chrono::steady_clock::now() + 30s;
+  while (!QFileInfo::exists(release) && (std::chrono::steady_clock::now() < deadline))
+    std::this_thread::sleep_for(5ms);
 }
 
 namespace {
@@ -1053,6 +1074,8 @@ Server::dispatch(Rpc::Request const &request) {
 
         // Closing the file and publishing the completed scan compete for the
         // same lock. A cancelled scan must not leave cached or partial results.
+        if (completed)
+          pauseScanForTest("before-commit", id);
         auto closed = m_session.finishMeasuring(id, completed ? &measured : nullptr);
         if (closed)
           failure = Q("the file was closed");
@@ -1075,6 +1098,7 @@ Server::dispatch(Rpc::Request const &request) {
         params[Q("tracks")] = tracks;
         if (!failure.isEmpty())
           params[Q("error")] = failure;
+        pauseScanForTest("before-notify", id);
         notify(Q("merge.measured"), params);
       }, [this, &id]() { m_session.finishMeasuring(id); });
       started.push_back(id);
@@ -2133,7 +2157,10 @@ Server::serve() {
   // returning while one was walking took the whole core down -- reliably, and
   // only since the walk moved into this process. A subprocess died with its
   // parent; a thread carries on into the destructors.
-  m_session.stopScanning();
+  std::function<void()> onWait;
+  if (m_testScanPause == "before-notify")
+    onWait = [this]() { notify(Q("test.waitingForScanWorkers"), {}); };
+  m_session.stopScanning(std::move(onWait));
 
   return 0;
 }

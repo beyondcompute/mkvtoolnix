@@ -24,6 +24,7 @@
 #include "common/common_pch.h"
 
 #include <functional>
+#include <QByteArray>
 #include <QJsonObject>
 #include <QString>
 
@@ -87,8 +88,10 @@ public:
 private:
   Session &m_session;
   bool     m_shutdown{};
+  QByteArray const m_testScanPause;
 
   DispatchResult dispatch(Rpc::Request const &request);
+  void pauseScanForTest(QByteArray const &point, QString const &id);
 };
 
 }

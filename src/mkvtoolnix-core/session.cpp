@@ -376,7 +376,7 @@ Session::scanThreadFinished() {
 }
 
 void
-Session::stopScanning() {
+Session::stopScanning(std::function<void()> onWait) {
   // A mux is registered as one of these threads too, and waiting for one to
   // finish on its own is waiting for the whole mux. Asked first, and through
   // its own lock -- taken and released before the wait below, so the two never
@@ -395,7 +395,15 @@ Session::stopScanning() {
   // while a thread still had work to do against a session that was about to
   // stop existing. The threads are detached, so there is nothing to join --
   // this is the join.
-  m_scansFinished.wait(lock, [this]() { return m_scanThreads == 0; });
+  m_scansFinished.wait(lock, [this, &onWait]() {
+    if (m_scanThreads == 0)
+      return true;
+    if (onWait) {
+      onWait();
+      onWait = {};
+    }
+    return false;
+  });
 }
 
 bool

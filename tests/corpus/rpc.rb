@@ -1151,6 +1151,60 @@ scenario "closing a file stops the scan of it" do |c, tmp_dir|
   end
 end
 
+scenario "a scan that read successfully cannot commit after its file closes",
+         "MTXCORE_TEST_SCAN_PAUSE" => "before-commit" do |c, tmp_dir|
+  release = File.join(tmp_dir, "resume-scan")
+  input = bare_mkv(tmp_dir, "CloseBeforeCommit.mkv", 1)
+  state = c.result("merge.addFiles", "paths" => [input])
+  id = state["files"].first.fetch("id")
+
+  expect(c.result("merge.measure")["started"] == [id], "the scan did not start")
+  c.wait_for_notification("test.scanPaused") { |p| p["file"] == id && p["point"] == "before-commit" }
+  c.result("merge.removeFiles", "files" => [id])
+  FileUtils.touch(release)
+
+  result = c.wait_for_notification("merge.measured") { |p| p["file"] == id }.fetch("params")
+  expect(result["error"] == "the file was closed" && result["tracks"].empty?,
+         "the abandoned scan published its result: #{result.inspect}")
+
+  restored = c.result("merge.undo")
+  expect(restored["files"].map { |file| file["id"] } == [id], "Undo did not restore the original file ID")
+  expect(restored["tracks"].none? { |track| track.key?("measuredBytes") },
+         "the abandoned result was cached and came back with Undo")
+
+  expect(c.result("merge.measure")["started"] == [id], "the restored file could not be scanned again")
+  fresh = c.wait_for_notification("merge.measured") { |p| p["file"] == id }.fetch("params")
+  expect(!fresh.key?("error") && fresh["tracks"].values.first.fetch("bytes").positive?,
+         "the restored file did not get a fresh measurement: #{fresh.inspect}")
+ensure
+  FileUtils.touch(release)
+end
+
+scenario "shutdown waits for the scan worker after its measuring flag clears",
+         "MTXCORE_TEST_SCAN_PAUSE" => "before-notify" do |c, tmp_dir|
+  release = File.join(tmp_dir, "resume-scan")
+  input = bare_mkv(tmp_dir, "ShutdownBeforeRetirement.mkv", 1)
+  state = c.result("merge.addFiles", "paths" => [input])
+  id = state["files"].first.fetch("id")
+
+  expect(c.result("merge.measure")["started"] == [id], "the scan did not start")
+  c.wait_for_notification("test.scanPaused") { |p| p["file"] == id && p["point"] == "before-notify" }
+  expect(c.result("merge.state")["measuring"].empty?, "the scan was still marked as measuring")
+
+  c.result("core.shutdown")
+  # The RPC reply precedes the wait. This notification comes from the actual
+  # wait predicate and confirms it rejected an early return.
+  c.wait_for_notification("test.waitingForScanWorkers")
+  FileUtils.touch(release)
+
+  result = c.wait_for_notification("merge.measured") { |p| p["file"] == id }.fetch("params")
+  expect(!result.key?("error") && !result["tracks"].empty?,
+         "the worker did not deliver its result before shutdown: #{result.inspect}")
+  # The scenario harness also checks that the process exits successfully.
+ensure
+  FileUtils.touch(release)
+end
+
 scenario "the state says how much of each file is actually there" do |c, tmp_dir|
   # A source can be shorter than it claims, or claim the right length with most
   # of it a hole. Both mean the same everyday thing -- it is still downloading --

@@ -24,6 +24,7 @@
 #pragma once
 
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <optional>
 
@@ -217,7 +218,8 @@ public:
   // state, and returning from serve() while one was running took the whole core
   // down with a segfault -- every time, and only since the walk moved into this
   // process. A subprocess died with its parent; a thread does not.
-  void stopScanning();
+  // The optional test observer runs once under the lock when there are live workers.
+  void stopScanning(std::function<void()> onWait = {});
 
 private:
   // One mutex for both: they are written by the same thread at the same two

@@ -16,6 +16,11 @@ The model abstracts the file read as a success or failure and assumes the
 modeled transitions match the locking in the C++ implementation. The mux
 worker and filesystem behavior are outside this check.
 
+The [real-core RPC suite](../corpus/rpc.rb) replays both failing schedules
+with a test-only gate. One test closes a file after a successful read and
+checks the result cache after Undo. The other requests shutdown after the
+measuring flag clears and releases the worker only once shutdown is waiting.
+
 ## Run TLC
 
 Use Java 11 or newer and point the shell variable `TLA2TOOLS_JAR` to the absolute
