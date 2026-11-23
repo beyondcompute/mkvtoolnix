@@ -74,4 +74,48 @@ module Mtx::SourceTests
 
     exit 1 if !ok
   end
+
+  UPSTREAM_TEST_TASKS = %w[tests:products tests:unit tests:run_unit].freeze
+
+  # Enforce two-way sync between fork `tests:*` Rake tasks and `justfile`
+  # so new Rake suites cannot silently miss the repertoire and renamed tasks
+  # cannot leave dead `just` recipes behind.
+  def self.test_justfile_repertoire
+    justfile_path = File.join($source_dir, "justfile")
+    if !File.exist?(justfile_path)
+      puts "#{justfile_path}: error: justfile is missing"
+      exit 1
+    end
+
+    justfile = File.read(justfile_path)
+    ok       = true
+
+    fork_test_tasks = Rake::Task.tasks
+      .map(&:name)
+      .select { |name| name.start_with?("tests:") }
+      .reject { |name| UPSTREAM_TEST_TASKS.include?(name) }
+      .sort
+
+    fork_test_tasks.each do |task_name|
+      next if justfile.match?(%r{\brake\s+[^\n#]*\b#{Regexp.escape(task_name)}\b})
+
+      puts "justfile: error: fork Rake task '#{task_name}' is not exposed in justfile"
+      ok = false
+    end
+
+    justfile.each_line.with_index(1) do |line, lineno|
+      stripped = line.sub(%r{#.*$}, "")
+      stripped.scan(%r{\brake\s+([^&\n;|]+)}) do |(args)|
+        args.split.each do |token|
+          next if token.start_with?("-", "{")
+          next if Rake::Task.task_defined?(token)
+
+          puts "justfile:#{lineno}: error: references unknown Rake task '#{token}'"
+          ok = false
+        end
+      end
+    end
+
+    exit 1 if !ok
+  end
 end

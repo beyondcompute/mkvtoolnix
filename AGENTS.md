@@ -8,7 +8,10 @@ Give each fact one home and link to it elsewhere. Use the
 [frontend notes](doc/frontend-decoupling/README.md) for architecture,
 [learnings](doc/frontend-decoupling/learnings.md) for patterns worth reusing,
 and the [TUI guide](tui-rust/README.md) for user workflows. The
-[RPC reference](doc/frontend-decoupling/protocol.md) owns the wire contract.
+[RPC reference](doc/frontend-decoupling/protocol.md) owns the wire contract,
+and the [justfile](justfile) owns the fork command repertoire (put new runnable
+workflows there; keep `Rakefile` for C++ build targets and existing `tests:*`
+suites, checked for two-way drift by `rake tests:source`).
 
 Link to code and tests for implementation details. Document observable
 behavior, invariants, and reproducible commands where readers need them.

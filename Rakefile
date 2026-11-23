@@ -1211,6 +1211,7 @@ namespace :tests do
   desc "Run built-in tests on source code files"
   task :source do
     Mtx::SourceTests.test_include_guards
+    Mtx::SourceTests.test_justfile_repertoire
   end
 
   desc "Run the cross-front-end behavioural corpus (needs 'rake apps:core')"
