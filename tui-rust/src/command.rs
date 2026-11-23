@@ -91,6 +91,10 @@ pub enum Request {
     RemoveFiles {
         files: Vec<String>,
     },
+    /// Remove external attachments added from disk.
+    RemoveAttachments {
+        attachments: Vec<String>,
+    },
     /// Re-encode an audio track via the encoder sidecar.
     Encode {
         track: String,
@@ -154,6 +158,7 @@ impl Request {
             | Self::SetCopyMany { .. }
             | Self::ProbeSource { .. }
             | Self::RemoveFiles { .. }
+            | Self::RemoveAttachments { .. }
             | Self::MoveFiles { .. }
             | Self::MoveTracks { .. }
             | Self::SetGlobal { .. }

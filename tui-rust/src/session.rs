@@ -167,6 +167,9 @@ pub fn apply(
         }
 
         Request::RemoveFiles { files } => client.ask(wire::RemoveFiles { files }).map(Some),
+        Request::RemoveAttachments { attachments } => client
+            .ask(wire::RemoveAttachments { attachments })
+            .map(Some),
 
         Request::Detach { file } => {
             client

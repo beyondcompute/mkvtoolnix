@@ -153,6 +153,7 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.chaptersOf {file}` | the chapters inside a source file, flattened |
 | `merge.viewAttachment {track, into}` | writes one attachment out; `{path, kind, bytes}` |
 | `merge.addAttachments {paths}` | attaches the paths as files in one undoable edit and returns the state |
+| `merge.removeAttachments {attachments, continues?}` | removes added file attachments in one undoable edit and returns the state |
 | `merge.coverArt` | `{images, slots}` for the current Matroska project |
 | `merge.previewCoverArt {choices}` | `{names, renames}` for the draft, without changing the project |
 | `merge.applyCoverArt {choices, preview}` | applies the reviewed draft as one undoable edit and returns the state |
@@ -164,7 +165,8 @@ the title and the destination — and those rules are the reason this seam exist
 
 Cover slots are ordered poster, small poster, landscape, small landscape.
 The catalog includes `{id, name, path?}` for each selectable image. `path`
-is present for attachments backed by a file on disk.
+is present for attachments backed by a file on disk (both here and on their
+rows in `state.tracks`).
 Each choice is `null`, `{image: id}`, `{path: path}`, or `{generate: true}`
 for a small slot with a full-size image. A preview includes the output name for
 each slot and the `{from, to}` pairs for displaced covers. Apply recomputes the

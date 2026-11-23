@@ -2556,6 +2556,44 @@ scenario "ISO BMFF still-image attachments are sniffed for viewing without accep
   end
 end
 
+scenario "added attachments report their disk path and can be removed and undone" do |c, tmp_dir|
+  first  = File.join(tmp_dir, "first.txt")
+  second = File.join(tmp_dir, "second.txt")
+  File.write(first, "one")
+  File.write(second, "two")
+
+  added = c.result("merge.addAttachments", "paths" => [ first, second ])
+  rows = added["tracks"].select { |t| t["type"] == "attachment" }
+  expect(rows.size == 2, "expected two added attachments, got #{rows.size}")
+  by_name = rows.each_with_object({}) { |t, h| h[t["name"]] = t }
+  expect(by_name.fetch("first.txt")["path"] == first, "missing disk path on added attachment: #{by_name['first.txt'].inspect}")
+  expect(by_name.fetch("second.txt")["path"] == second, "missing disk path on second attachment")
+
+  # Removing an unknown id is refused without changing the project.
+  missing = c.call("merge.removeAttachments", "attachments" => [ "no-such-attachment" ])["error"]
+  expect(missing && missing["code"] == -32001, "expected UnknownObject, got #{missing.inspect}")
+
+  # Removing one added attachment is undoable and restores the same id and path.
+  removed = c.result("merge.removeAttachments", "attachments" => [ by_name.fetch("first.txt")["id"] ])
+  remaining = removed["tracks"].select { |t| t["type"] == "attachment" }
+  expect(remaining.map { |t| t["name"] } == [ "second.txt" ], "unexpected remaining attachments: #{remaining.inspect}")
+  expect(removed["undo"]["label"] == "removing an attachment", "wrong undo label: #{removed['undo'].inspect}")
+
+  undone = c.result("merge.undo")
+  restored = undone["tracks"].select { |t| t["type"] == "attachment" }
+  expect(restored.map { |t| t["id"] } == rows.map { |t| t["id"] }, "undo did not restore the original attachment ids")
+  expect(restored.first["path"] == first, "undo lost the attachment disk path")
+
+  # Removing two attachments with continues folds into the preceding edit.
+  c.result("merge.removeAttachments", "attachments" => [ by_name.fetch("first.txt")["id"] ])
+  folded = c.result("merge.removeAttachments",
+                    "attachments" => [ by_name.fetch("second.txt")["id"] ],
+                    "continues" => true)
+  expect(folded["tracks"].none? { |t| t["type"] == "attachment" }, "second removal did not clear attachments")
+  back = c.result("merge.undo")
+  expect(back["tracks"].count { |t| t["type"] == "attachment" } == 2, "continues did not fold both removals")
+end
+
 def tag_test_audio(tmp_dir, bytes: 4_800)
   wav = File.join(tmp_dir, "Silence.wav")
   File.binwrite(wav, [ "RIFF", 36 + bytes, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", bytes ]

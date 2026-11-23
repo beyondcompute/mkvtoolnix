@@ -99,6 +99,12 @@ fn sent() -> Vec<(&'static str, Value)> {
                 paths: vec!["Poster.png".to_owned()],
             }),
         ),
+        (
+            wire::RemoveAttachments::NAME,
+            as_json(&wire::RemoveAttachments {
+                attachments: vec!["a0".to_owned()],
+            }),
+        ),
         (wire::CoverArtContext::NAME, as_json(&wire::CoverArtContext {})),
         (
             wire::PreviewCoverArt::NAME,

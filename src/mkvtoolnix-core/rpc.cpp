@@ -525,7 +525,8 @@ stateObject(Session const &session) {
                           {Q("type"), Q("attachment")}, {Q("codec"), attachment->m_MIMEType},
                           {Q("name"), attachment->outputName()}, {Q("originalName"), attachment->m_name},
                           {Q("copy"), attachment->m_copy},
-                          {Q("bytes"), QFileInfo{attachment->m_fileName}.size()}};
+                          {Q("bytes"), QFileInfo{attachment->m_fileName}.size()},
+                          {Q("path"), attachment->m_fileName}};
     if (!attachment->m_smallCoverData.isEmpty())
       tracks << smallAttachment(id, attachment->outputName(), attachment->m_MIMEType,
                                 attachment->m_smallCoverData, attachment->m_copy);
@@ -1478,6 +1479,27 @@ Server::dispatch(Rpc::Request const &request) {
     auto before = Snapshot::of(*m_session.config);
     m_session.config->m_attachments << additions;
     m_session.undo.record(Q("adding attachments"), before, *m_session.config);
+    return DispatchResult::ok(stateObject(m_session));
+  }
+
+  if (auto const *command = std::get_if<Rpc::RemoveAttachments>(&request)) {
+    QSet<QString> wanted;
+    for (auto const &id : command->attachments) {
+      auto found = std::any_of(m_session.config->m_attachments.cbegin(), m_session.config->m_attachments.cend(),
+                               [&](auto const &attachment) { return attachmentId(*attachment) == id; });
+      if (!found)
+        return DispatchResult::error(RpcError::UnknownObject, Q("no such attachment: %1").arg(id));
+      wanted.insert(id);
+    }
+
+    auto before = Snapshot::of(*m_session.config);
+    auto &attachments = m_session.config->m_attachments;
+    attachments.erase(std::remove_if(attachments.begin(), attachments.end(),
+                                     [&](auto const &attachment) { return wanted.contains(attachmentId(*attachment)); }),
+                      attachments.end());
+
+    m_session.undo.record(wanted.size() > 1 ? Q("removing attachments") : Q("removing an attachment"),
+                          before, *m_session.config, command->continues);
     return DispatchResult::ok(stateObject(m_session));
   }
 

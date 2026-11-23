@@ -194,6 +194,8 @@ decodeRequest(QString const &method,
     return CoverArtContext{};
   if (method == Q("merge.addAttachments"))
     return AddAttachments{p.list(Q("paths"))};
+  if (method == Q("merge.removeAttachments"))
+    return RemoveAttachments{p.list(Q("attachments")), p.flag(Q("continues"))};
   if (method == Q("merge.previewCoverArt"))
     return PreviewCoverArt{p.array(Q("choices"))};
   if (method == Q("merge.applyCoverArt"))

@@ -353,6 +353,7 @@ enum What {
         original_name: Option<String>,
         content_type: String,
         bytes: Option<u64>,
+        path: Option<String>,
     },
     #[default]
     Other,
@@ -413,6 +414,8 @@ struct Wire {
     metadata_unread: Option<String>,
     #[serde(default)]
     bytes: Option<u64>,
+    #[serde(default)]
+    path: Option<String>,
     #[serde(rename = "trackId", default)]
     track_id: Option<u64>,
     #[serde(rename = "measuredBytes", default)]
@@ -498,6 +501,7 @@ impl<'de> Deserialize<'de> for Track {
                 original_name: wire.original_name,
                 content_type: wire.codec,
                 bytes: wire.bytes,
+                path: wire.path,
             },
             _ => What::Other,
         };
@@ -884,6 +888,19 @@ impl Track {
 
     pub fn is_attachment(&self) -> bool {
         self.kind == "attachment"
+    }
+
+    /// Disk path for an external attachment added from a file (`None` for embedded or generated attachments).
+    pub fn attachment_path(&self) -> Option<&str> {
+        match &self.what {
+            What::Attached { path, .. } => path.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Whether this row is an external attachment backed by a file on disk (removable with `merge.removeAttachments`).
+    pub fn is_external_attachment(&self) -> bool {
+        self.attachment_path().is_some()
     }
 
     pub fn is_chapters(&self) -> bool {

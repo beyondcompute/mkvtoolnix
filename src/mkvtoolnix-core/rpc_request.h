@@ -93,6 +93,11 @@ struct AddAttachments {
   static constexpr bool changesConfiguration = true;
   QStringList paths;
 };
+struct RemoveAttachments {
+  static constexpr bool changesConfiguration = true;
+  QStringList attachments;
+  bool continues;
+};
 struct PreviewCoverArt { QJsonArray choices; };
 struct ApplyCoverArt {
   static constexpr bool changesConfiguration = true;
@@ -151,7 +156,7 @@ using Request = std::variant<Hello, Shutdown, State, Measure, BuildOptions, Vali
                              GlobalSchema, TrackSchema, FileTypes, ListJobs, RunPending,
                              New, Open, Save, Run, Identify, AddFiles, InstallEncodedTrack, AppendFiles, UnappendFiles,
                              RemoveFiles, MoveFiles, MoveTracks, CanDrop, ChaptersOf, ViewAttachment,
-                             AddAttachments, CoverArtContext, PreviewCoverArt, ApplyCoverArt,
+                             AddAttachments, RemoveAttachments, CoverArtContext, PreviewCoverArt, ApplyCoverArt,
                              EditTags, ReplaceMetadata, SetCopy, SetTrack, EditTracks, SetGlobal, Undo, Redo,
                              Languages, AddJob, RemoveJob>;
 

@@ -192,6 +192,11 @@ pub struct AddAttachments {
 }
 
 #[derive(Serialize)]
+pub struct RemoveAttachments {
+    pub attachments: Vec<String>,
+}
+
+#[derive(Serialize)]
 pub struct MoveFiles {
     pub files: Vec<String>,
     pub direction: Direction,
@@ -604,7 +609,8 @@ methods! {
     Shutdown        => "core.shutdown",      Acknowledged;
     WholeState      => "merge.state",        State, decode_state;
     AddFiles        => "merge.addFiles",     State, decode_state;
-    AddAttachments  => "merge.addAttachments", State, decode_state;
+    AddAttachments    => "merge.addAttachments",    State, decode_state;
+    RemoveAttachments => "merge.removeAttachments", State, decode_state;
     InstallEncodedTrack<'_> => "merge.installEncodedTrack", StateReply<Replacement>;
     NewConfig       => "merge.new",           State, decode_state;
     AppendFiles     => "merge.appendFiles",  State, decode_state;

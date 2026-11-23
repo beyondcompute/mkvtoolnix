@@ -136,6 +136,8 @@ pub enum Action {
     ToggleAppended,
     /// Remove the file under the cursor and its tracks.
     CloseFile,
+    /// Remove the external attachment under the cursor.
+    RemoveAttachment,
     Edit,
     /// Hand the current track, chapters, or tags row to `$EDITOR`.
     EditRow,
@@ -220,6 +222,7 @@ impl Action {
             | Self::CoverArt
             | Self::OpenAttachments
             | Self::CloseFile
+            | Self::RemoveAttachment
             | Self::Append => Scope::Contextual,
 
             Self::Save | Self::CycleLog => Scope::Session,
@@ -246,6 +249,7 @@ impl Action {
             | Self::Reorder(_)
             | Self::ToggleAppended
             | Self::CloseFile
+            | Self::RemoveAttachment
             | Self::Encode
             | Self::EditRow
             | Self::EditColumn
@@ -289,6 +293,7 @@ impl Action {
             Self::Save => "save cfg",
             Self::Append => "append",
             Self::CloseFile => "close",
+            Self::RemoveAttachment => "remove",
             Self::ToggleAppended => "un-append",
             Self::Edit => "change",
             Self::EditRow => "edit track",
@@ -337,6 +342,7 @@ impl Action {
             | Self::Save
             | Self::Append
             | Self::CloseFile
+            | Self::RemoveAttachment
             | Self::Help
             | Self::Quit => None,
         }
@@ -378,6 +384,7 @@ impl Action {
             | Self::Save
             | Self::Append
             | Self::CloseFile
+            | Self::RemoveAttachment
             | Self::Help
             | Self::Quit => None,
         }
@@ -414,6 +421,7 @@ impl Action {
             | Self::Save
             | Self::Append
             | Self::CloseFile
+            | Self::RemoveAttachment
             | Self::ToggleAppended
             | Self::EditRow
             | Self::EditColumn
@@ -3444,6 +3452,8 @@ impl App {
         match action {
             Action::ClearCell if self.focus == Focus::Files => Some(Action::CloseFile),
 
+            Action::ClearCell if self.on_removable_attachment() => Some(Action::RemoveAttachment),
+
             Action::ToggleCopy | Action::Edit if self.on_the_tags_captions() => {
                 Some(Action::ToggleAllTags)
             }
@@ -3484,9 +3494,18 @@ impl App {
             | Action::Append
             | Action::ToggleAppended
             | Action::CloseFile
+            | Action::RemoveAttachment
             | Action::Help
             | Action::Quit => None,
         }
+    }
+
+    fn on_removable_attachment(&self) -> bool {
+        self.focus == Focus::Tracks
+            && self.cell.map(Cell::column) != Some(crate::layout::Column::Name)
+            && self
+                .current_track()
+                .is_some_and(crate::model::Track::is_external_attachment)
     }
 
     fn on_the_tags_captions(&self) -> bool {
@@ -3610,6 +3629,15 @@ impl App {
             Action::CloseFile => self.file_under_cursor().map(|file| {
                 Transition::Ask(Request::RemoveFiles {
                     files: vec![file.id.clone()],
+                })
+            }),
+
+            Action::RemoveAttachment => self.on_removable_attachment().then(|| {
+                let track = self
+                    .current_track()
+                    .expect("on_removable_attachment checks current_track");
+                Transition::Ask(Request::RemoveAttachments {
+                    attachments: vec![track.id.clone()],
                 })
             }),
 
@@ -9797,6 +9825,63 @@ mod tests {
         );
         assert!(!app.is_available(Action::Edit));
         assert!(!app.is_available(Action::EditRow));
+    }
+
+    #[test]
+    fn ctrl_u_removes_external_attachments_without_clobbering_name_reset_or_embedded_rows() {
+        use crate::layout::Column::{Copy, Name};
+
+        let state = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[
+                {"id":"t0","type":"attachment","file":"f0","name":"embedded.png","originalName":"embedded.png","copy":true},
+                {"id":"a0","type":"attachment","name":"renamed.heic","originalName":"photo.heic","copy":true,"path":"/photos/photo.heic"}
+            ]}"#,
+        )
+        .expect("attachment state");
+        let mut app = App::new(state);
+        app.learn_schema(a_schema());
+        app.set_viewport(6, 6, 6, 6);
+        app.set_editable_columns(vec![Copy, Name]);
+
+        // Embedded attachment: ctrl+u on Copy unticks copy rather than removing.
+        assert_eq!(app.delegation_of(Action::ClearCell), None);
+        assert_eq!(app.reads_as(Action::ClearCell), ("clear", true));
+        assert_eq!(
+            app.act(Action::ClearCell),
+            Some(Request::SetCopy {
+                track: "t0".to_owned(),
+                copy: false,
+            })
+        );
+
+        // External attachment on Copy: ctrl+u delegates to RemoveAttachment and reads "remove".
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.cell().map(Cell::column), Some(Copy));
+        assert_eq!(
+            app.delegation_of(Action::ClearCell),
+            Some(Action::RemoveAttachment)
+        );
+        assert_eq!(app.reads_as(Action::ClearCell), ("remove", true));
+        assert_eq!(
+            app.act(Action::ClearCell),
+            Some(Request::RemoveAttachments {
+                attachments: vec!["a0".to_owned()],
+            })
+        );
+
+        // External attachment on Name: ctrl+u still restores the original filename rather than removing.
+        app.act(Action::CrossPane(Side::Right));
+        assert_eq!(app.cell().map(Cell::column), Some(Name));
+        assert_eq!(app.delegation_of(Action::ClearCell), None);
+        assert_eq!(app.reads_as(Action::ClearCell), ("clear", true));
+        assert_eq!(
+            app.act(Action::ClearCell),
+            Some(Request::SetTrack {
+                tracks: vec!["a0".to_owned()],
+                property: "name".to_owned(),
+                value: "".into(),
+            })
+        );
     }
 
     #[test]

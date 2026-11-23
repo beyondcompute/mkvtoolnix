@@ -324,7 +324,9 @@ pub fn lines_for(
                 None => fact(&mut lines, "Codec", &track.codec_display()),
             }
 
-            if state.files.len() > 1
+            if let Some(path) = track.attachment_path() {
+                fact(&mut lines, "File", path);
+            } else if state.files.len() > 1
                 && let Some(file) = state.source_of(track)
             {
                 let room = (body.width as usize).saturating_sub(label_width);
@@ -654,5 +656,39 @@ mod tests {
         let lines = wrap("日本語音声トラック", 4);
         assert!(lines.iter().all(|line| display_width(line) <= 4));
         assert_eq!(lines.concat(), "日本語音声トラック");
+    }
+
+    #[test]
+    fn external_attachments_show_their_disk_path_in_properties() {
+        let state: crate::model::State = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/movie.mkv"}],"tracks":[
+                {"id":"t0","type":"attachment","file":"f0","codec":"image/png","name":"embedded.png","copy":true,"bytes":128},
+                {"id":"a0","type":"attachment","codec":"image/heic","name":"photo.heic","copy":true,"bytes":256,"path":"/photos/trip/photo.heic"}
+            ]}"#,
+        )
+        .expect("attachment state");
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::dark();
+
+        let render_text = |track| {
+            super::lines_for(&state, &[], &layout, &theme, Some(track), 1, 60, false)
+                .lines
+                .into_iter()
+                .map(|line| line.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        let embedded = render_text(&state.tracks[0]);
+        assert!(
+            !embedded.contains("File "),
+            "embedded attachment should not claim a standalone disk File: {embedded}"
+        );
+
+        let external = render_text(&state.tracks[1]);
+        assert!(
+            external.contains("File") && external.contains("/photos/trip/photo.heic"),
+            "external attachment did not display its disk path: {external}"
+        );
     }
 }
