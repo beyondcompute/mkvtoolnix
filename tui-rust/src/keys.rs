@@ -154,13 +154,19 @@ pub(crate) fn without_backtab_shift(code: KeyCode, modifiers: KeyModifiers) -> K
     }
 }
 
-/// Resolves a `KeyEvent` against `keymap`.
+/// Returns whether `(code, modifiers)` matches `(binding_code, binding_modifiers)`.
 ///
-/// Ignores `SHIFT` on `KeyCode::Char(_)` because the character itself already encodes
-/// shifted state, while terminals differ on whether they also set the `SHIFT` flag.
-pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
-    let modifiers = without_backtab_shift(event.code, event.modifiers);
-    let ignore_shift = matches!(event.code, KeyCode::Char(_));
+/// Ignores `SHIFT` on `KeyCode::Char(_)` (the character itself already encodes
+/// shifted state, while terminals differ on whether they also set `SHIFT`) and
+/// on `KeyCode::BackTab` (crossterm decodes CSI Z with `SHIFT`).
+pub(crate) fn matches_binding(
+    binding_code: KeyCode,
+    binding_modifiers: KeyModifiers,
+    code: KeyCode,
+    modifiers: KeyModifiers,
+) -> bool {
+    let modifiers = without_backtab_shift(code, modifiers);
+    let ignore_shift = matches!(code, KeyCode::Char(_));
     let without_shift = |modifiers: KeyModifiers| {
         if ignore_shift {
             modifiers.difference(KeyModifiers::SHIFT)
@@ -169,11 +175,15 @@ pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
         }
     };
 
+    binding_code == code && without_shift(binding_modifiers) == without_shift(modifiers)
+}
+
+/// Resolves a `KeyEvent` against `keymap`.
+pub fn action_for(keymap: &[Binding], event: KeyEvent) -> Option<Action> {
     keymap
         .iter()
         .find(|binding| {
-            binding.code == event.code
-                && without_shift(binding.modifiers) == without_shift(modifiers)
+            matches_binding(binding.code, binding.modifiers, event.code, event.modifiers)
         })
         .map(|binding| binding.action)
 }

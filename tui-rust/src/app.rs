@@ -1695,11 +1695,11 @@ fn find_surface_action<Action: Copy>(
     modifiers: crossterm::event::KeyModifiers,
     mut available: impl FnMut(Action) -> bool,
 ) -> Option<Action> {
-    let modifiers = crate::keys::without_backtab_shift(code, modifiers);
     table
         .iter()
         .find(|binding| {
-            binding.code == code && binding.modifiers == modifiers && available(binding.action)
+            crate::keys::matches_binding(binding.code, binding.modifiers, code, modifiers)
+                && available(binding.action)
         })
         .map(|binding| binding.action)
 }
@@ -1813,22 +1813,12 @@ const CONFIRM_KEYS: &[SurfaceBinding<ConfirmAction>] = &[
         Some("y"),
     ),
     surface_plain(crossterm::event::KeyCode::Char('Y'), ConfirmAction::Yes, None),
-    surface_key(
-        crossterm::event::KeyCode::Char('Y'),
-        crossterm::event::KeyModifiers::SHIFT,
-        ConfirmAction::Yes,
-    ),
     surface_plain(
         crossterm::event::KeyCode::Char('n'),
         ConfirmAction::No,
         Some("n"),
     ),
     surface_plain(crossterm::event::KeyCode::Char('N'), ConfirmAction::No, None),
-    surface_key(
-        crossterm::event::KeyCode::Char('N'),
-        crossterm::event::KeyModifiers::SHIFT,
-        ConfirmAction::No,
-    ),
     surface_plain(crossterm::event::KeyCode::Esc, ConfirmAction::No, None),
     surface_plain(crossterm::event::KeyCode::Left, ConfirmAction::Step(false), None),
     surface_plain(crossterm::event::KeyCode::Right, ConfirmAction::Step(true), None),

@@ -13,8 +13,9 @@ pub(crate) fn cost_of(hint: &crate::ui::Hint) -> usize {
     display_width(hint.key) + display_width(hint.label) + 3
 }
 
-/// Orders visible hints: leading global/session actions (`Mux`, `Quit`, `CycleLog`) first,
-/// followed by other global/available-session hints, then available contextual hints.
+/// Orders visible hints by survival priority (R7): leading lifecycle hints first,
+/// then by [`crate::app::Rank`] (`Vital` → `Standing` → `Working` → `Spellable`),
+/// keeping global/session hints ahead of contextual ones within the same rank.
 pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
     use crate::app::Scope;
 
@@ -25,22 +26,14 @@ pub(crate) fn arranged(hints: &[crate::ui::Hint]) -> Vec<&crate::ui::Hint> {
         )
     };
 
-    let standing = |hint: &&crate::ui::Hint| match hint.scope {
+    let visible = |hint: &&crate::ui::Hint| match hint.scope {
         Scope::Global => true,
-        Scope::Session => hint.available,
-        Scope::Contextual => false,
+        Scope::Session | Scope::Contextual => hint.available,
     };
 
-    hints
-        .iter()
-        .filter(|hint| standing(hint) && leads(hint))
-        .chain(hints.iter().filter(|hint| standing(hint) && !leads(hint)))
-        .chain(
-            hints
-                .iter()
-                .filter(|hint| (hint.scope == Scope::Contextual) && hint.available),
-        )
-        .collect()
+    let mut shown: Vec<&crate::ui::Hint> = hints.iter().filter(visible).collect();
+    shown.sort_by_key(|hint| (!leads(hint), hint.rank, hint.scope == Scope::Contextual));
+    shown
 }
 
 fn posted(view: &View, message: &crate::app::Message, width: u16) -> Line<'static> {
@@ -786,5 +779,28 @@ mod tests {
         ];
 
         assert_eq!(arranged(&hints).len(), 1, "the dead keys are still there");
+    }
+
+    #[test]
+    fn narrow_bars_evict_spellable_hints_before_working_ones() {
+        use crate::app::Rank;
+
+        let mut spellable = hint("arrows", Scope::Global, true);
+        spellable.rank = Rank::Spellable;
+        let mut standing = hint("o", Scope::Global, true);
+        standing.rank = Rank::Standing;
+        let mut working = hint("space", Scope::Contextual, true);
+        working.rank = Rank::Working;
+        let mut vital = hint("q", Scope::Global, true);
+        vital.rank = Rank::Vital;
+
+        let hints = vec![spellable, working, standing, vital];
+        let shown: Vec<&str> = arranged(&hints).iter().map(|hint| hint.key).collect();
+
+        assert_eq!(
+            shown,
+            vec!["q", "o", "space", "arrows"],
+            "R7: survival order must follow Action::rank, not declaration order"
+        );
     }
 }
