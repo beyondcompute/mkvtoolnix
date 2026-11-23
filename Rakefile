@@ -1279,6 +1279,14 @@ namespace :tests do
     run "cd encode-rust && cargo test"
   end
 
+  desc "Model-check the Rust wire framing with Kani (optional; needs cargo-kani)"
+  task :kani do
+    # Optional like :tui: cargo-kani is not required to build or test anything.
+    # Only rpc-framing has proofs; encode-protocol is serde declarations, which
+    # CBMC cannot usefully check.
+    run "cd rpc-framing && cargo kani"
+  end
+
   desc "Report how much of the logic under test the corpus exercises"
   task :coverage do
     run "./tests/corpus/coverage.sh"

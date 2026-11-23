@@ -19,7 +19,7 @@
 //! front-end through these frames and contains arbitrary bytes, newlines
 //! included, which a line-delimited protocol would mangle.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 
 /// Matches the server's cap (`rpc.cpp`). Nothing legitimate approaches it.
 pub const MAXIMUM_MESSAGE: usize = 64 * 1024 * 1024;
@@ -69,6 +69,67 @@ impl From<std::io::Error> for FramingError {
     }
 }
 
+/// The cap check, on its own so that it can be proved for every `usize`
+/// without making a solver format and re-parse a symbolic number.
+fn checked_length(length: usize) -> Result<usize, FramingError> {
+    if length > MAXIMUM_MESSAGE {
+        Err(FramingError::TooLarge(length))
+    } else {
+        Ok(length)
+    }
+}
+
+/// One non-blank header line (line ending already removed). Records the length
+/// if this is the `Content-Length` header and ignores everything else.
+fn parse_header_line(line: &str, length: &mut Option<usize>) -> Result<(), FramingError> {
+    let Some((name, value)) = line.split_once(':') else {
+        return Err(FramingError::BadHeader(line.to_owned()));
+    };
+
+    if name.trim().eq_ignore_ascii_case("content-length") {
+        let value = value.trim();
+        *length = Some(
+            value
+                .parse()
+                .map_err(|_| FramingError::BadHeader(format!("Content-Length: {value}")))?,
+        );
+    }
+    // Anything else is ignored on purpose: a future header must not break
+    // an older client.
+    Ok(())
+}
+
+/// Reads exactly `length` bytes (already checked against the cap).
+fn read_body<R: Read>(input: &mut R, length: usize) -> Result<Vec<u8>, FramingError> {
+    let mut body = vec![0u8; length];
+    fill(input, &mut body)?;
+    Ok(body)
+}
+
+/// Fills `buf` completely or says how much arrived. Split from `read_body` so
+/// that it can be proved on a plain array, without an allocation in the way.
+fn fill<R: Read>(input: &mut R, buf: &mut [u8]) -> Result<(), FramingError> {
+    let length = buf.len();
+    let mut filled = 0;
+
+    // read_exact would be shorter but would lose how much arrived, and that
+    // number is the difference between "the server died mid-reply" and "the
+    // framing is out of step" when reading a bug report.
+    while filled < length {
+        match input.read(&mut buf[filled..])? {
+            0 => {
+                return Err(FramingError::Truncated {
+                    expected: length,
+                    got: filled,
+                })
+            }
+            n => filled += n,
+        }
+    }
+
+    Ok(())
+}
+
 /// Reads one frame and returns its body. `Err(Closed)` at end of stream.
 pub fn read_frame<R: BufRead>(input: &mut R) -> Result<Vec<u8>, FramingError> {
     let mut length: Option<usize> = None;
@@ -99,47 +160,14 @@ pub fn read_frame<R: BufRead>(input: &mut R) -> Result<Vec<u8>, FramingError> {
 
         saw_any_header = true;
 
-        let Some((name, value)) = line.split_once(':') else {
-            return Err(FramingError::BadHeader(line.to_owned()));
-        };
-
-        if name.trim().eq_ignore_ascii_case("content-length") {
-            let value = value.trim();
-            length = Some(
-                value
-                    .parse()
-                    .map_err(|_| FramingError::BadHeader(format!("Content-Length: {value}")))?,
-            );
-        }
-        // Anything else is ignored on purpose: a future header must not break
-        // an older client.
+        parse_header_line(line, &mut length)?;
     }
 
     let length = length.ok_or_else(|| FramingError::BadHeader("no Content-Length".to_owned()))?;
 
-    if length > MAXIMUM_MESSAGE {
-        return Err(FramingError::TooLarge(length));
-    }
+    let length = checked_length(length)?;
 
-    let mut body = vec![0u8; length];
-    let mut filled = 0;
-
-    // read_exact would be shorter but would lose how much arrived, and that
-    // number is the difference between "the server died mid-reply" and "the
-    // framing is out of step" when reading a bug report.
-    while filled < length {
-        match input.read(&mut body[filled..])? {
-            0 => {
-                return Err(FramingError::Truncated {
-                    expected: length,
-                    got: filled,
-                })
-            }
-            n => filled += n,
-        }
-    }
-
-    Ok(body)
+    read_body(input, length)
 }
 
 /// Writes one frame. The length is `body.len()`, which is bytes.
@@ -251,5 +279,107 @@ mod tests {
         // body is 5, so a reader that trusted the delimiter rather than the
         // count would not notice.
         assert_eq!(read_frame(&mut stream).unwrap(), b"[1,2");
+    }
+}
+
+/// Kani proofs (`rake tests:kani`, or `cargo kani` in this directory).
+///
+/// `read_frame` itself is not proved end to end: its `String::read_line`
+/// (memchr + UTF-8 validation) makes CBMC run for minutes even on a fully
+/// concrete 21-byte frame. The proofs instead cover the pure pieces it is
+/// built from (`checked_length`, `fill`). Bytes are fully
+/// symbolic, so `\r`, `\n`, NUL and invalid UTF-8 are covered; payload length
+/// is bounded because CBMC unrolls every loop.
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    const BOUND: usize = 4;
+
+    #[kani::proof]
+    fn cap_is_exact_for_every_length() {
+        let n: usize = kani::any();
+        match checked_length(n) {
+            Ok(m) => {
+                assert!(n <= MAXIMUM_MESSAGE && m == n);
+            }
+            Err(FramingError::TooLarge(m)) => {
+                assert!(n > MAXIMUM_MESSAGE && m == n);
+            }
+            Err(_) => panic!("unexpected error"),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn fill_round_trip_then_closed() {
+        let a: [u8; BOUND] = kani::any();
+        let b: [u8; BOUND] = kani::any();
+        let mut stream = &[a, b].concat()[..];
+        let mut got = [0u8; BOUND];
+        assert!(fill(&mut stream, &mut got).is_ok());
+        assert_eq!(got, a);
+        assert!(fill(&mut stream, &mut got).is_ok());
+        assert_eq!(got, b);
+        assert!(fill(&mut stream, &mut got[..1]).is_err());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn short_body_reports_what_arrived() {
+        let src: [u8; BOUND] = kani::any();
+        let avail: usize = kani::any();
+        kani::assume(avail < BOUND);
+        let mut stream = &src[..avail];
+        let mut got = [0u8; BOUND];
+        match fill(&mut stream, &mut got) {
+            Err(FramingError::Truncated { expected, got }) => {
+                assert!(expected == BOUND && got == avail);
+            }
+            _ => panic!("expected Truncated"),
+        }
+    }
+
+    /// A reader that returns symbolic short reads, as a pipe does. `fill`
+    /// must still deliver every byte in order, or report exactly how many it
+    /// got.
+    struct Chunky {
+        data: [u8; BOUND],
+        len: usize,
+        pos: usize,
+    }
+
+    impl Read for Chunky {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let n: usize = kani::any();
+            kani::assume(n <= out.len() && n <= self.len - self.pos);
+            // Zero means end of stream, so it is only legal once drained.
+            kani::assume(n > 0 || out.is_empty() || self.pos == self.len);
+            out[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn fill_survives_short_reads() {
+        let len: usize = kani::any();
+        kani::assume(len <= BOUND);
+        let mut src = Chunky { data: kani::any(), len, pos: 0 };
+        let data = src.data;
+        let mut buf = [0u8; BOUND];
+        let want: usize = kani::any();
+        kani::assume(want <= BOUND);
+        match fill(&mut src, &mut buf[..want]) {
+            Ok(()) => {
+                assert!(want <= len);
+                assert_eq!(&buf[..want], &data[..want]);
+            }
+            Err(FramingError::Truncated { expected, got }) => {
+                assert!(expected == want && got == len && len < want);
+            }
+            Err(_) => panic!("unexpected error"),
+        }
     }
 }

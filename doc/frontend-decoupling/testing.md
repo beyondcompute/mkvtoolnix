@@ -10,6 +10,14 @@ for model checking.
   source, identification, RPC, corpus, Qt comparison, and frontend checks.
   Building first matters because Rake can run prerequisites concurrently.
 - `rake tests:tui` runs the Rust tests and Clippy.
+- `rake tests:kani` (optional, needs `cargo install --locked kani-verifier &&
+  cargo kani setup`) model-checks `rpc-framing`: the length cap for every
+  `usize`, and the body reader for every byte value and every short-read
+  pattern up to 4 bytes (~10 s). `read_frame` and `write_frame` are not
+  proved end to end: CBMC does not finish on `read_line`, `str` parsing or
+  `format!`, even for one concrete frame (minutes), so those stay covered by
+  the unit tests. `encode-protocol` is serde-only and has no proofs. Kani
+  found no bugs here.
 - `rake tests:interop` exercises the real Qt job handoff. Run it when changing
   queue persistence, ownership, or output publication.
 - `rake tests:asan` builds and runs `tests:fork` with ASan + UBSan (with
