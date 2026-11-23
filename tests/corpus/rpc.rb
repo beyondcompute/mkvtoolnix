@@ -3570,6 +3570,32 @@ scenario "an encoded replacement must be a file that is not already open" do |c,
   expect(c.result("merge.state") == installed, "the repeated install changed the project or history")
 end
 
+scenario "installing an encoded replacement is one undo step" do |c, tmp_dir|
+  source = tag_test_audio(tmp_dir)
+  subtitle = File.join(CORPUS_DIR, "fixtures", "Some.Movie.2019.ger.srt")
+  before = c.result("merge.addFiles", "paths" => [ source, subtitle ])
+  original = before.fetch("tracks").find { |row| row["type"] == "audio" }.fetch("id")
+  encoded = File.join(tmp_dir, "Encoded.wav")
+  FileUtils.cp(source, encoded)
+
+  reply = c.result("merge.installEncodedTrack", "track" => original, "path" => encoded)
+  replacement = reply.fetch("track")
+  installed = reply.fetch("state")
+  selections = installed.fetch("tracks").map { |row| row.values_at("id", "copy") }
+  original_index = selections.index { |id, _| id == original }
+  expect(original_index && selections[original_index, 2] == [ [ original, false ], [ replacement, true ] ],
+         "the selected replacement should follow the excluded original")
+
+  undone = c.result("merge.undo")
+  expect(undone["moved"] && undone.values_at("files", "tracks", "global", "undo") == before.values_at("files", "tracks", "global", "undo"),
+         "one undo did not restore the project and its prior history")
+  expect(File.file?(encoded), "undo removed the encoded file from disk")
+
+  redone = c.result("merge.redo")
+  expect(redone["moved"] && redone.values_at("files", "tracks", "global", "undo", "redo") == installed.values_at("files", "tracks", "global", "undo", "redo"),
+         "one redo did not restore the replacement, its IDs, and the installed project")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.

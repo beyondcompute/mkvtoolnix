@@ -101,14 +101,10 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     `--redirect-output=*`, `-r*`, or `@*` option in `additionalOptions` / after
     the primary `--output`.
 
-[ ] Record `merge.installEncodedTrack` as one Undo step (matching docs).
-    Files: src/mkvtoolnix-core/rpc.cpp:1218-1238,
-           doc/frontend-decoupling/transcoding.md:11-13
-    Problem: `transcoding.md` promises one project edit and one Undo step, but
-    `rpc.cpp` calls `m_session.undo.record(...)` three separate times without
-    folding (`continues = true`). Undoing an encode requires three Undo presses.
-    Fix: Record a single Undo step covering file insertion, move, and both copy
-    flag changes (or fold the follow-up records with `continues = true`).
+[x] Record `merge.installEncodedTrack` as one Undo step.
+    The first of the previous three Undo steps left both tracks excluded.
+    See `installing an encoded replacement is one undo step` in
+    tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
 [ ] Validate value types strictly in `setGlobalProperty` (`merge.set`).
     Files: src/mkvtoolnix-core/global_props.cpp:123-167,

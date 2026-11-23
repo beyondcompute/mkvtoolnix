@@ -1284,21 +1284,10 @@ Server::dispatch(Rpc::Request const &request) {
     auto const sourceIndex = config.m_tracks.indexOf(replacement);
     auto const originalIndex = config.m_tracks.indexOf(original);
     config.m_tracks.move(sourceIndex, originalIndex + (sourceIndex > originalIndex ? 1 : 0));
-    setMuxThis(*replacement, false);
-    refreshDestination(config);
-    m_session.undo.record(Q("adding an encoded track"), before, config);
-
-    // Preserve the two selection undo steps without exposing either
-    // intermediate configuration to another request.
-    before = Snapshot::of(config);
     setMuxThis(*original, false);
-    refreshDestination(config);
-    m_session.undo.record(Q("copy"), before, config);
-
-    before = Snapshot::of(config);
     setMuxThis(*replacement, true);
     refreshDestination(config);
-    m_session.undo.record(Q("copy"), before, config);
+    m_session.undo.record(Q("adding an encoded track"), before, config);
 
     m_session.refreshIds();
     result[Q("track")] = m_session.idFor(replacement);
