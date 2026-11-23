@@ -303,16 +303,17 @@ Session::globalTagError(QString const &fileId) const {
   return m_globalTagErrors.value(fileId);
 }
 
-bool
+std::optional<uint64_t>
 Session::beginMeasuring(QString const &fileId) {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
 
-  if (m_measuring.contains(fileId) || m_measurements.contains(fileId))
-    return false;
+  auto scan = m_measuring.constFind(fileId);
+  if (m_measurements.contains(fileId) || ((scan != m_measuring.cend()) && !scan->cancelled))
+    return {};
 
-  m_measuring.insert(fileId);
-
-  return true;
+  auto generation = ++m_nextScanGeneration;
+  m_measuring.insert(fileId, ScanReservation{generation});
+  return generation;
 }
 
 std::unique_lock<std::mutex>
@@ -329,33 +330,35 @@ Session::stoppingScans()
 
 bool
 Session::scanningWith(mtx::kax_info_c *scanner,
-                      QString const &fileId) {
+                      QString const &fileId,
+                      uint64_t generation) {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
-  m_scanner      = scanner;
-  m_scanningFile = scanner ? fileId : QString{};
 
   // One locked step for "is this still wanted" and "here is the scanner to stop
-  // if it stops being wanted". Two steps would leave room between them for the
-  // file to be closed: the abandoning side would find no scanner to abort and
-  // this side would have already passed its check, and the walk would run to the
-  // end of a file nobody has open.
-  return !scanner || (!m_stoppingScans && !m_abandoned.contains(fileId));
+  // if it stops being wanted". Closing the file between those two steps could
+  // miss the scanner and let it finish the entire walk.
+  auto scan = m_measuring.constFind(fileId);
+  if (scanner && (m_stoppingScans || (scan == m_measuring.cend()) || (scan->generation != generation) || scan->cancelled))
+    return false;
+
+  m_scanner = scanner;
+  m_scannerGeneration = generation;
+  return true;
 }
 
 void
 Session::stopMeasuringGone() {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
 
-  for (auto const &id : m_measuring) {
-    if (m_filesById.contains(id))
+  for (auto scan = m_measuring.begin(); scan != m_measuring.end(); ++scan) {
+    if (m_filesById.contains(scan.key()))
       continue;
 
-    m_abandoned.insert(id);
+    scan->cancelled = true;
 
-    // The walk in progress, if it is this file's. A queued one has not reached
-    // its check yet and will see the set above instead; there is no third case,
-    // because a thread is either before that check or is the registered scanner.
-    if (m_scanner && (m_scanningFile == id))
+    // An active scanner can stop the walk. A queued worker checks cancellation
+    // when it registers.
+    if (m_scanner && (m_scannerGeneration == scan->generation))
       m_scanner->abort();
   }
 }
@@ -406,15 +409,20 @@ Session::stopScanning(std::function<void()> onWait) {
   });
 }
 
-bool
+Session::ScanFinish
 Session::finishMeasuring(QString const &fileId,
+                         uint64_t generation,
                          QHash<uint64_t, Measurement> const *measured) {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
-  auto closed = m_abandoned.remove(fileId);
+  auto scan = m_measuring.find(fileId);
+  if ((scan == m_measuring.end()) || (scan->generation != generation))
+    return ScanFinish::Superseded;
+
+  auto closed = scan->cancelled;
   if (measured && !closed)
     m_measurements[fileId] = *measured;
-  m_measuring.remove(fileId);
-  return closed;
+  m_measuring.erase(scan);
+  return closed ? ScanFinish::Closed : ScanFinish::Finished;
 }
 
 QStringList
@@ -422,8 +430,8 @@ Session::measuring()
   const {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
 
-  QStringList files{m_measuring.begin(), m_measuring.end()};
-  // Sorted, because a set has no order and a front-end diffing two states
+  auto files = m_measuring.keys();
+  // Sorted, because a hash has no order and a front-end diffing two states
   // should not see a change where there is none.
   files.sort();
 

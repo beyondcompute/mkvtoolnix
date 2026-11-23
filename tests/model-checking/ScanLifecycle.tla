@@ -5,7 +5,8 @@ CONSTANTS FileCount, WorkerCount, AtomicFinish, WaitForWorkers, AtomicRetire
 
 Files == 1..FileCount
 Slots == 1..WorkerCount
-Idle == [phase |-> "idle", file |-> 0, abandoned |-> FALSE, canPublish |-> FALSE]
+Idle == [phase |-> "idle", file |-> 0, abandoned |-> FALSE,
+         superseded |-> FALSE, canPublish |-> FALSE]
 Pending == {"launching", "queued", "claimed", "walking", "read-ok", "read-failed"}
 HoldingScanLock == {"claimed", "walking", "read-ok", "read-failed", "finishing"}
 
@@ -22,16 +23,20 @@ Init ==
     /\ sleeping = FALSE
 
 DispatchIdle == \A w \in Slots : workers[w].phase # "launching"
-Measuring(f) == {w \in Slots : workers[w].phase \in Pending /\ workers[w].file = f}
+Measuring(f) == {w \in Slots : workers[w].phase \in Pending /\ workers[w].file = f
+                              /\ ~workers[w].superseded}
 LockHolders == {w \in Slots : workers[w].phase \in HoldingScanLock}
 
 Reserve(f, w) ==
     /\ stage = "running"
     /\ DispatchIdle
     /\ f \in files \ cached
-    /\ Measuring(f) = {}
+    /\ \A old \in Measuring(f) : workers[old].abandoned
     /\ workers[w] = Idle
-    /\ workers' = [workers EXCEPT ![w] = [Idle EXCEPT !.phase = "launching", !.file = f]]
+    /\ workers' = [slot \in Slots |->
+         IF slot = w THEN [Idle EXCEPT !.phase = "launching", !.file = f]
+         ELSE IF slot \in Measuring(f) THEN [workers[slot] EXCEPT !.superseded = TRUE]
+         ELSE workers[slot]]
     /\ threadCount' = threadCount + 1
     /\ UNCHANGED <<files, cached, stage, lateResult, sleeping>>
 
@@ -85,11 +90,11 @@ ReadEnds(w, ok) ==
 Finish(w) ==
     LET scan == workers[w]
         publish == IF AtomicFinish
-                   THEN scan.phase = "read-ok" /\ ~scan.abandoned
+                   THEN scan.phase = "read-ok" /\ ~scan.abandoned /\ ~scan.superseded
                    ELSE scan.canPublish
     IN /\ scan.phase \in {"read-ok", "read-failed"}
        /\ cached' = IF publish THEN cached \cup {scan.file} ELSE cached
-       /\ lateResult' = (lateResult \/ (publish /\ (scan.abandoned \/ scan.file \notin files)))
+       /\ lateResult' = (lateResult \/ (publish /\ (scan.abandoned \/ scan.superseded \/ scan.file \notin files)))
        /\ workers' = [workers EXCEPT ![w].phase = "finishing"]
        /\ UNCHANGED <<files, stage, threadCount, sleeping>>
 
@@ -179,7 +184,7 @@ TypeOK ==
     /\ sleeping \in BOOLEAN
     /\ workers \in [Slots -> [phase : Pending \cup {"idle", "finishing", "retiring", "signal-pending"},
                               file : Files \cup {0},
-                              abandoned : BOOLEAN, canPublish : BOOLEAN]]
+                              abandoned : BOOLEAN, superseded : BOOLEAN, canPublish : BOOLEAN]]
 
 SingleWalk == Cardinality(LockHolders) <= 1
 OneReservationPerFile == \A f \in Files : Cardinality(Measuring(f)) <= 1

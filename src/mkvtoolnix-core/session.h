@@ -34,7 +34,6 @@
 
 #include <QHash>
 #include <QJsonArray>
-#include <QSet>
 #include <QString>
 
 #include "mkvtoolnix-gui/merge/mux_config.h"
@@ -162,12 +161,14 @@ public:
   // reports and what identification hands back in `properties.number`.
   std::optional<Measurement> measurementFor(QString const &fileId, uint64_t trackNumber) const;
 
-  // Reserve a scan only when the file has neither a scan nor cached results.
-  [[nodiscard]] bool beginMeasuring(QString const &fileId);
+  // Reserve a scan when the file has no cached result or uncancelled scan.
+  // A fresh generation lets Undo replace an abandoned reservation before its worker retires.
+  [[nodiscard]] std::optional<uint64_t> beginMeasuring(QString const &fileId);
 
-  // Publish results and clear the running flag under one lock. Returns true
-  // when closing the file cancelled the scan before it could publish.
-  bool finishMeasuring(QString const &fileId, QHash<uint64_t, Measurement> const *measured = nullptr);
+  enum class ScanFinish { Finished, Closed, Superseded };
+
+  // Only the generation that owns the reservation can publish or remove it.
+  ScanFinish finishMeasuring(QString const &fileId, uint64_t generation, QHash<uint64_t, Measurement> const *measured = nullptr);
   QStringList measuring() const;
 
   // Held for the duration of one file's walk.
@@ -189,10 +190,9 @@ public:
   // stop the scan of *that* file without touching another's. Registered by the
   // scan thread for the duration of its walk, with the file it is walking.
   //
-  // Returns false when shutdown won the race just before registration, or when
-  // the file was closed while this thread was queued behind another's walk.
-  // Passing nullptr unregisters the scanner; its return value is not meaningful.
-  bool scanningWith(mtx::kax_info_c *scanner, QString const &fileId = {});
+  // Returns false if shutdown began, the file closed, or a newer scan took its
+  // reservation while this thread was queued. Passing nullptr unregisters the scanner.
+  bool scanningWith(mtx::kax_info_c *scanner, QString const &fileId = {}, uint64_t generation = 0);
 
   // Stops scans of files that have left the live configuration.
   //
@@ -206,7 +206,7 @@ public:
   // its file's time in the measuring set.
   //
   // Two different questions, and using one answer for both crashed the core:
-  // the set says what a *client* should be told, so a file leaves it before its
+  // the reservations are what a *client* sees, so a file leaves before its
   // notification goes out; this counter says whether a *thread* is still
   // touching the session, and it drops only when the thread has nothing left to
   // do. Shutdown waits on this one.
@@ -231,13 +231,14 @@ private:
   mtx::kax_info_c *m_scanner{};
   unsigned int m_scanThreads{};
   bool m_stoppingScans{};
-  QString m_scanningFile;
+  struct ScanReservation {
+    uint64_t generation;
+    bool cancelled{};
+  };
+  uint64_t m_nextScanGeneration{};
+  uint64_t m_scannerGeneration{};
   QHash<QString, QHash<uint64_t, Measurement>> m_measurements;
-  QSet<QString> m_measuring;
-  // Files whose scan is no longer wanted because the file is gone. A set rather
-  // than one id: several can be closed at once, and one of them can be the walk
-  // in progress while the others are still queued behind it.
-  QSet<QString> m_abandoned;
+  QHash<QString, ScanReservation> m_measuring;
 
   // Recorded by refreshIds() the moment a file is first given an id, which is
   // the one place that knows a file is new.

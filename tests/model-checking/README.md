@@ -4,15 +4,15 @@ The model follows scan reservation, worker launch and cleanup, file removal
 and Undo, and shutdown in [Session](../../src/mkvtoolnix-core/session.cpp)
 and [the RPC worker](../../src/mkvtoolnix-core/rpc.cpp). The default bound is
 two file IDs and three worker slots, enough to explore a retry while a
-previous worker is still retiring. The November 2026 check also passed with
-three file IDs and three worker slots, exploring 2,051,544 distinct states.
+cancelled worker still holds the scan lock.
 
-TLC checks that each file has at most one pending scan, only one worker holds
-the scan lock, and an abandoned scan cannot commit a result. A result committed
-before closing a file can remain cached for Undo. Shutdown uses a separate
-worker count and waits on a condition variable. The model checks that no worker
-can still touch the session at exit, and that the wait eventually ends if reads,
-notification writes, and worker cleanup can make progress.
+TLC checks that each file has at most one current reservation, only one worker
+holds the scan lock, and an abandoned or superseded scan cannot commit a result.
+A result committed before closing a file can remain cached for Undo. Shutdown
+uses a separate worker count and waits on a condition variable. The model
+checks that no worker can still touch the session at exit and that the wait
+eventually ends if reads, notification writes, and worker cleanup can make
+progress.
 
 The model abstracts the file read as a success or failure and assumes the
 modeled transitions match the locking in the C++ implementation. The mux
@@ -22,6 +22,8 @@ The [real-core RPC suite](../corpus/rpc.rb) replays two model counterexamples
 with a test-only gate. One test closes a file after a successful read and
 checks the result cache after Undo. The other requests shutdown after the
 measuring flag clears and releases the worker only once shutdown is waiting.
+Another test verifies that Undo can schedule a replacement before the cancelled
+worker reaches its commit check.
 The later retirement and wake-up review exercised its additional schedules
 in TLC.
 

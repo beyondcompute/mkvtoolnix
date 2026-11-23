@@ -1266,6 +1266,37 @@ ensure
   FileUtils.touch(release)
 end
 
+scenario "Undo can request a fresh scan while the cancelled scan retires",
+         "MTXCORE_TEST_SCAN_PAUSE" => "before-commit" do |c, tmp_dir|
+  release = File.join(tmp_dir, "resume-scan")
+  input = bare_mkv(tmp_dir, "RestoreBeforeCommit.mkv", 1)
+  replacement = bare_mkv(tmp_dir, "Longer.mkv", 2)
+  state = c.result("merge.addFiles", "paths" => [input])
+  id = state["files"].first.fetch("id")
+
+  expect(c.result("merge.measure")["started"] == [id], "the initial scan did not start")
+  c.wait_for_notification("test.scanPaused") { |p| p["file"] == id && p["point"] == "before-commit" }
+  c.result("merge.removeFiles", "files" => [id])
+  restored = c.result("merge.undo")
+  expect(restored["files"].map { |file| file["id"] } == [id], "Undo lost the file's ID")
+
+  # The two reads must produce different sizes so the completion identifies the fresh scan.
+  FileUtils.mv(replacement, input, force: true)
+  expect(c.result("merge.measure")["started"] == [id], "the cancelled scan blocked a fresh request")
+  expect(c.result("merge.measure")["started"].empty?, "a duplicate replacement scan was scheduled")
+  expect(c.result("merge.state")["measuring"] == [id], "the replacement scan is missing from state")
+
+  FileUtils.touch(release)
+  result = c.wait_for_notification("merge.measured") { |p| p["file"] == id }.fetch("params")
+  expect(!result.key?("error") && result["tracks"].values.first&.fetch("bytes") == 384_000,
+         "expected the fresh scan's result: #{result.inspect}")
+  measured = c.result("merge.state")
+  expect(measured["measuring"].empty? && measured["tracks"].first["measuredBytes"] == 384_000,
+         "state did not retain the fresh result")
+ensure
+  FileUtils.touch(release)
+end
+
 scenario "shutdown waits for the scan worker after its measuring flag clears",
          "MTXCORE_TEST_SCAN_PAUSE" => "before-notify" do |c, tmp_dir|
   release = File.join(tmp_dir, "resume-scan")

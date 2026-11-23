@@ -62,18 +62,10 @@ C++ CORE: CONCURRENCY, SAFETY AND LIFECYCLE
     Fix: Read and drain stderr (or merge/forward it explicitly without breaking
     `#GUI#` stdout parsing).
 
-[ ] Fix Undo-during-cancelled-scan race that strands a file unmeasured.
-    Files: src/mkvtoolnix-core/session.cpp:307-316,346-360,410-418,
-           src/mkvtoolnix-core/rpc.cpp:985-988,1079-1102
-    Problem: Closing a file marks its ID in `m_abandoned` while it remains in
-    `m_measuring`. If the user hits Undo before the aborted scan thread reaches
-    `finishMeasuring`, the TUI sends `merge.measure`, `beginMeasuring` returns
-    false (still in `m_measuring`), and moments later the old thread finishes,
-    discards results, and clears `m_measuring`. The restored file never gets
-    scanned again for the rest of the session.
-    Fix: Either track per-scan generation/re-queue restored files when an
-    abandoned scan retires, or clear abandonment if the file is live again
-    before abort took effect.
+[x] Fix Undo-during-cancelled-scan race that strands a file unmeasured.
+    The pending cancellation could swallow a measurement request after Undo.
+    See `Undo can request a fresh scan while the cancelled scan retires` in
+    tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
 
 C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL

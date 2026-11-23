@@ -1046,12 +1046,11 @@ Server::dispatch(Rpc::Request const &request) {
       auto id   = m_session.idFor(file.get());
       auto path = file->m_fileName;
 
-      // Check for both pending and completed scans while reserving the file.
-      // A completed measurement belongs to this identification and its IDs.
-      if (!m_session.beginMeasuring(id))
+      auto generation = m_session.beginMeasuring(id);
+      if (!generation)
         continue;
 
-      launchWorker(m_session, [this, id, path]() {
+      launchWorker(m_session, [this, id, path, scan = *generation]() {
         // In this process, quietly. It used to run mkvinfo --track-info and
         // regex its output: a third of a gigabyte of prose rendered for a large
         // file in order to state a few hundred integers at the end of it, and
@@ -1079,22 +1078,13 @@ Server::dispatch(Rpc::Request const &request) {
         // file's walk. Do not turn a request to stop into the start of the next
         // scan in line.
         if (m_session.stoppingScans()) {
-          m_session.finishMeasuring(id);
+          m_session.finishMeasuring(id, scan);
           return;
         }
 
         mtx::kax_info_c info;
-        // Refused when shutdown is starting, and also when this file was closed
-        // while the thread waited its turn -- there is nothing to learn about a
-        // file that is no longer in the configuration.
-        if (!m_session.scanningWith(&info, id)) {
-          m_session.scanningWith(nullptr);
-          auto closed = m_session.finishMeasuring(id);
-
-          // Said, because a front-end may have fetched the state between the
-          // removal and this moment and be showing a scan that is not running.
-          // Not said during shutdown, where there is nobody left to tell.
-          if (closed)
+        if (!m_session.scanningWith(&info, id, scan)) {
+          if (m_session.finishMeasuring(id, scan) == Session::ScanFinish::Closed)
             notify(Q("merge.measured"), QJsonObject{
               { Q("file"),   id },
               { Q("tracks"), QJsonObject{} },
@@ -1140,7 +1130,10 @@ Server::dispatch(Rpc::Request const &request) {
         // same lock. A cancelled scan must not leave cached or partial results.
         if (completed)
           pauseScanForTest("before-commit", id);
-        auto closed = m_session.finishMeasuring(id, completed ? &measured : nullptr);
+        auto finish = m_session.finishMeasuring(id, scan, completed ? &measured : nullptr);
+        if (finish == Session::ScanFinish::Superseded)
+          return;
+        auto closed = finish == Session::ScanFinish::Closed;
         if (closed)
           failure = Q("the file was closed");
         if (closed || !completed)
@@ -1164,7 +1157,7 @@ Server::dispatch(Rpc::Request const &request) {
           params[Q("error")] = failure;
         pauseScanForTest("before-notify", id);
         notify(Q("merge.measured"), params);
-      }, [this, &id]() { m_session.finishMeasuring(id); });
+      }, [this, &id, scan = *generation]() { m_session.finishMeasuring(id, scan); });
       started.push_back(id);
     }
 

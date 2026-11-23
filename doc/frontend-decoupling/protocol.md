@@ -363,14 +363,17 @@ stack and the first undo of a session closes the file that was asked for.
 | `merge.measure` | `started` — which files a scan began on |
 
 Measurement runs off the dispatch thread. The core skips files with an
-active or cached measurement, files that provide their own sizes, and inputs
+uncancelled or cached measurement, files that provide their own sizes, and inputs
 reported as `short` or `sparse`. `started` lists newly scheduled file IDs.
 State's `measuring` includes both queued and running scans.
 
 Closing a file abandons its pending measurement. A completion notification
 for that scan can report `error: "the file was closed"` with no statistics.
-An ID may briefly appear in `measuring` after its row has closed. Match
-measurements by file ID, since reordering does not change their owner.
+An ID may briefly appear in `measuring` after its row has closed. After Undo
+restores the file, `merge.measure` can schedule a replacement while its old
+worker retires. A superseded worker leaves the replacement's state and
+completion notification to the new worker. Match measurements by file ID,
+since reordering does not change their owner.
 [Measurement trade-offs](measuring-track-sizes.md)
 
 ## Preferences
