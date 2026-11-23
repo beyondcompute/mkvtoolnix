@@ -75,49 +75,24 @@ fn sections_for(view: &View) -> (Section, Section, Section) {
             .any(|b| crate::keys::matches_binding(b.code, b.modifiers, code, modifiers))
     };
 
-    let mut navigation = Vec::new();
-    if has_binding(KeyCode::Up, KeyModifiers::NONE) {
-        navigation.push(Entry {
-            key: "arrows".to_owned(),
-            label: "move".to_owned(),
+    const NAV_ROWS: &[(KeyCode, &str, &str)] = &[
+        (KeyCode::Up, "arrows", "move"),
+        (KeyCode::Left, "left/right", "cells / details"),
+        (KeyCode::Tab, "tab", "next pane"),
+        (KeyCode::BackTab, "shift+tab", "previous pane"),
+        (KeyCode::Char('f'), "f/t/p/d", "focus pane"),
+        (KeyCode::PageUp, "pgup/dn", "scroll details"),
+    ];
+
+    let navigation: Vec<Entry> = NAV_ROWS
+        .iter()
+        .filter(|&&(code, _, _)| has_binding(code, KeyModifiers::NONE))
+        .map(|&(_, key, label)| Entry {
+            key: key.to_owned(),
+            label: label.to_owned(),
             available: true,
-        });
-    }
-    if has_binding(KeyCode::Left, KeyModifiers::NONE) {
-        navigation.push(Entry {
-            key: "left/right".to_owned(),
-            label: "cells / details".to_owned(),
-            available: true,
-        });
-    }
-    if has_binding(KeyCode::Tab, KeyModifiers::NONE) {
-        navigation.push(Entry {
-            key: "tab".to_owned(),
-            label: "next pane".to_owned(),
-            available: true,
-        });
-    }
-    if has_binding(KeyCode::BackTab, KeyModifiers::NONE) {
-        navigation.push(Entry {
-            key: "shift+tab".to_owned(),
-            label: "previous pane".to_owned(),
-            available: true,
-        });
-    }
-    if has_binding(KeyCode::Char('f'), KeyModifiers::NONE) {
-        navigation.push(Entry {
-            key: "f/t/p/d".to_owned(),
-            label: "focus pane".to_owned(),
-            available: true,
-        });
-    }
-    if has_binding(KeyCode::PageUp, KeyModifiers::NONE) {
-        navigation.push(Entry {
-            key: "pgup/dn".to_owned(),
-            label: "scroll details".to_owned(),
-            available: true,
-        });
-    }
+        })
+        .collect();
 
     (
         Section {
@@ -205,17 +180,21 @@ fn max_key_width(rows: &[Row]) -> usize {
         .min(12)
 }
 
+// Use the full frame when cramped so tiny terminals lose zero rows to outer margins.
+fn box_width(area: Rect) -> u16 {
+    if area.width < 52 {
+        area.width
+    } else {
+        area.width.saturating_sub(4).min(96)
+    }
+}
+
 fn panel_rect(area: Rect, total_rows: usize) -> Rect {
     if area.width == 0 || area.height == 0 {
         return Rect::new(area.x, area.y, 0, 0);
     }
 
-    // Use the full frame when cramped so tiny terminals lose zero rows to outer margins.
-    let width = if area.width < 52 {
-        area.width
-    } else {
-        area.width.saturating_sub(4).min(96)
-    };
+    let width = box_width(area);
     let needed = (total_rows as u16).saturating_add(4); // 2 border + 1 blank/sep + 1 footer
     let height = if area.height < 14 {
         area.height
@@ -237,12 +216,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
     let (here, session, navigation) = sections_for(view);
 
     // Pick 2 columns only when the inner box has room for both side by side.
-    let tentative_width = if area.width < 52 {
-        area.width
-    } else {
-        area.width.saturating_sub(4).min(96)
-    };
-    let inner_width = tentative_width.saturating_sub(2) as usize;
+    let inner_width = box_width(area).saturating_sub(2) as usize;
     let two_columns = inner_width >= 72;
 
     let lines: Vec<Line<'static>> = if two_columns {
@@ -355,56 +329,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Page> {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
     use crate::app::{Action, App};
     use crate::layout::Layout;
-    use crate::theme::Theme;
 
     fn render_help(width: u16, height: u16) -> (Vec<String>, super::Page) {
         let mut app = App::new(crate::preview::sample_state());
         app.act(Action::Help);
-        let layout = Layout::default();
-        let theme = Theme::dark();
-        let view = crate::ui::View {
-            messages: app.messages(),
-            now_ms: 0,
-            state: &app.state,
-            facts: app.facts(),
-            schema: app.schema(),
-            layout: &layout,
-            theme: &theme,
-            focus: app.focus(),
-            row_cursor: app.tracks.cursor(),
-            file_cursor: app.files.cursor(),
-            track_offset: app.tracks.offset(),
-            file_offset: app.files.offset(),
-            properties_offset: app.properties.scroll(),
-            properties_cursor: app.property_cursor(),
-            measuring: Vec::new(),
-            mode: app.mode(),
-            progress: None,
-            encoding: app.encoding,
-            mux_pace: None,
-            cell_takes_text: false,
-            dragging: None,
-            elapsed_ms: 0,
-            cell: None,
-            selected: Vec::new(),
-            source_file: app.source_file(),
-            message: None,
-            log: app.log(),
-            hints: Vec::new(),
-        };
-
-        let mut terminal =
-            Terminal::new(TestBackend::new(width, height)).expect("test backend");
-        let mut drawn = crate::ui::Drawn::default();
-        terminal
-            .draw(|frame| drawn = crate::ui::render(frame, &view))
-            .expect("render");
-        let buffer = terminal.backend().buffer();
+        let (buffer, drawn) = crate::preview::render_in_mode(
+            &app.state,
+            &Layout::default(),
+            width,
+            height,
+            app.mode(),
+        );
         let text = (0..height)
             .map(|y| {
                 (0..width)
