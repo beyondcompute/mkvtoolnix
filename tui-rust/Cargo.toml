@@ -2,48 +2,29 @@
 name    = "mtx-tui"
 version = "0.1.0"
 edition = "2024"
-# A front-end for mkvtoolnix-core. It speaks the JSON-RPC protocol and holds no
-# merge logic of its own -- see README.md for why that line matters.
+# JSON-RPC front-end for mkvtoolnix-core; holds no merge logic of its own.
 
 [dependencies]
 rpc-framing = { path = "../rpc-framing" }
 encode-protocol = { path = "../encode-protocol" }
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Drawing and input. TestBackend is why this rather than an alternative: frames
-# render to an in-memory buffer, so a layout change is a reviewable diff.
 ratatui    = "0.29"
 crossterm  = "0.28"
-# Terminal columns, unlike Rust characters, are not all one cell wide. Keep the
-# measurement and truncation rules shared with ratatui's own Unicode model.
 unicode-segmentation = "1"
 unicode-width = "0.2"
-# The lab-mode config. toml_edit rather than toml for writing, so a knob edit
-# preserves the comments and key order of a hand-written file.
-toml       = "0.8"
-toml_edit  = "0.22"
 clap       = { version = "4", features = ["derive"] }
-# For poll(2) alone: asking the terminal for its background colour means reading
-# a reply that may never come, and std has no read-with-a-deadline.
+# For poll(2) when probing terminal background color with a deadline.
 [target.'cfg(unix)'.dependencies]
 libc       = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
-# Property tests for the text algorithms -- wrapping, eliding, fitting. Those
-# take arbitrary strings from arbitrary files at arbitrary terminal widths, which
-# is exactly the shape hand-picked examples under-cover. Shrinking is the reason
-# for a library rather than a hand-rolled generator: a failure arrives as the
-# smallest string that reproduces it.
 proptest = "1"
 
-# Lints are failures, not suggestions. A warning nobody reads is a warning that
-# accumulates -- and the whole reason clippy went unused for the first four
-# commits of this crate is that nothing made it run.
 [lints.rust]
 unused_must_use = "deny"
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }
-# Allowed with reasons, rather than left to argue with on every run:
-too_many_arguments = "allow"   # a renderer legitimately takes a lot of context
+too_many_arguments = "allow"
