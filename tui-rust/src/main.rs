@@ -285,8 +285,21 @@ fn language_key(
 }
 
 fn default_core_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
+    let exe = std::env::current_exe().ok();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
+    core_path_for(exe.as_deref(), root)
+}
+
+fn core_path_for(exe: Option<&Path>, manifest_root: Option<&Path>) -> PathBuf {
+    if let Some(sibling) = exe
+        .and_then(|path| path.canonicalize().ok().or_else(|| Some(path.to_path_buf())))
+        .and_then(|path| path.parent().map(|dir| dir.join("mkvtoolnix-core")))
+        .filter(|path| path.is_file())
+    {
+        return sibling;
+    }
+
+    manifest_root
         .map(|root| root.join("src/mkvtoolnix-core/mkvtoolnix-core"))
         .unwrap_or_default()
 }
@@ -1709,6 +1722,37 @@ mod tests {
                 .iter()
                 .any(|(hint, actions)| hint_state(&application, &keymap, hint, actions).1),
             "nothing is lit while merely browsing"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_core_path_prefers_bundled_sibling_through_symlink() {
+        let root = tempfile::tempdir().expect("a temporary root");
+        let bundle = root.path().join("libexec/mtx-tui");
+        let bin = root.path().join("bin");
+        std::fs::create_dir_all(&bundle).expect("bundle dir");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+
+        let real_tui = bundle.join("mtx-tui");
+        let bundled_core = bundle.join("mkvtoolnix-core");
+        let link = bin.join("mtx-tui");
+        std::fs::write(&real_tui, []).expect("stand-in mtx-tui");
+        std::fs::write(&bundled_core, []).expect("stand-in core");
+        std::os::unix::fs::symlink(&real_tui, &link).expect("symlink in bin");
+
+        let repo = root.path().join("repo");
+        assert_eq!(
+            core_path_for(Some(&link), Some(&repo)),
+            bundled_core.canonicalize().expect("canonical core"),
+            "installed symlink should find its bundled mkvtoolnix-core"
+        );
+
+        std::fs::remove_file(&bundled_core).expect("remove bundled core");
+        assert_eq!(
+            core_path_for(Some(&link), Some(&repo)),
+            repo.join("src/mkvtoolnix-core/mkvtoolnix-core"),
+            "missing sibling should fall back to the build tree"
         );
     }
 }

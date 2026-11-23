@@ -31,6 +31,41 @@ build-all: build-core build-rust
 mac-build *args:
     ./mac-build.sh {{args}}
 
+# Build release bundle and install mtx-tui + sidecars into <prefix>/libexec/mtx-tui (symlink in <prefix>/bin)
+[group('build')]
+install prefix="$HOME/.local": build-core
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --release
+    prefix="{{prefix}}"
+    libexec="${prefix}/libexec/mtx-tui"
+    bindir="${prefix}/bin"
+    mkdir -p "$libexec" "$bindir"
+    install_atomic() {
+        local src="$1" name="$2" tmp
+        tmp="${libexec}/.${name}.tmp.$$"
+        install -m 755 "$src" "$tmp"
+        mv -f "$tmp" "${libexec}/${name}"
+    }
+    install_atomic target/release/mtx-tui mtx-tui
+    install_atomic target/release/mtx-encode mtx-encode
+    install_atomic src/mkvtoolnix-core/mkvtoolnix-core mkvtoolnix-core
+    install_atomic src/mkvmerge mkvmerge
+    install_atomic src/mkvextract mkvextract
+    ln -sfn "${libexec}/mtx-tui" "${bindir}/mtx-tui"
+    echo "Installed mtx-tui bundle to ${libexec}"
+    echo "Symlinked ${bindir}/mtx-tui -> ${libexec}/mtx-tui"
+
+# Remove installed mtx-tui symlink and <prefix>/libexec/mtx-tui bundle
+[group('build')]
+uninstall prefix="$HOME/.local":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    prefix="{{prefix}}"
+    rm -f "${prefix}/bin/mtx-tui"
+    rm -rf "${prefix}/libexec/mtx-tui"
+    echo "Removed ${prefix}/bin/mtx-tui and ${prefix}/libexec/mtx-tui"
+
 # ---- tui -------------------------------------------------------------------
 
 # Launch mtx-tui (pass files or flags after -- or directly)
