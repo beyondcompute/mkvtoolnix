@@ -10,16 +10,16 @@ severity within each area.
 C++ CORE: CONCURRENCY, SAFETY AND LIFECYCLE
 -------------------------------------------
 
-[ ] Fix data race (C++ UB) on `kax_info::private_c::m_abort`.
-    Files: src/common/kax_info_p.h:65, src/common/kax_info.cpp:1172,1402-1404,
+[x] Fix data race (C++ UB) on `kax_info::private_c::m_abort`.
+    Files: src/common/kax_info_p.h:68, src/common/kax_info.cpp:1172,1401-1404,
            src/mkvtoolnix-core/session.cpp:359,391
     Problem: `m_abort` is a plain non-atomic `bool`. The RPC dispatch thread
     writes it via `m_scanner->abort()` under `m_measurementsMutex`, while the
     detached scan worker reads `p->m_abort` without synchronization. On
     weakly-ordered CPUs or with optimization, the loop can miss cancellation or
     hoist the read.
-    Fix: Make `m_abort` a `std::atomic<bool>` (relaxed load/store is enough, or
-    release/acquire).
+    Fix: Make `m_abort` a `std::atomic<bool>` (acquire/release load/store).
+    Verified with `rake tests:tsan` (109/109 RPC scenarios pass).
 
 [ ] Guard `::kill()` against `processId() == 0` in `runMux`.
     Files: src/mkvtoolnix-core/mux_runner.cpp:229-254

@@ -1169,7 +1169,7 @@ kax_info_c::handle_segment(libmatroska::KaxSegment &l0) {
     if (!in_parent)
       break;
 
-    if (p->m_abort)
+    if (p->m_abort.load(std::memory_order_acquire))
       return result_e::aborted;
 
   } // while (l1)
@@ -1400,7 +1400,7 @@ kax_info_c::open_and_process_file() {
 
 void
 kax_info_c::abort() {
-  p_func()->m_abort = true;
+  p_func()->m_abort.store(true, std::memory_order_release);
 }
 
 void

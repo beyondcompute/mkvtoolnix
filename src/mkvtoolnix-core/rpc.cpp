@@ -14,9 +14,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <string>
+
+#if !defined(SYS_WINDOWS)
+# include <unistd.h>
+#endif
 
 #include "common/at_scope_exit.h"
 #include "common/chapters/chapters.h"
@@ -655,6 +660,31 @@ openFiles(Merge::MuxConfig &config,
   applyDestination(config, computeDestination(config, config.m_destination, false, DestinationEnv::defaults()));
 }
 
+// Reads exactly `count` bytes from stdin. On POSIX this uses ::read rather than
+// stdio fgetc/fread: ThreadSanitizer intercepts ::read as a blocking syscall,
+// whereas macOS stdio enters unintercepted __read_nocancel and defers SIGCHLD
+// delivery to Qt's QProcess/forkfd until another request arrives on stdin.
+bool
+readExactStdin(char *dst,
+               std::size_t count) {
+#if defined(SYS_WINDOWS)
+  return count == 0 ? true : (std::fread(dst, 1, count, stdin) == count);
+#else
+  std::size_t got = 0;
+  while (got < count) {
+    auto n = ::read(STDIN_FILENO, dst + got, count - got);
+    if (n > 0) {
+      got += static_cast<std::size_t>(n);
+      continue;
+    }
+    if ((n < 0) && (errno == EINTR))
+      continue;
+    return false;
+  }
+  return true;
+#endif
+}
+
 // Reads one framed message. Returns false at end of stream.
 bool
 readMessage(std::string &body) {
@@ -664,13 +694,13 @@ readMessage(std::string &body) {
   for (;;) {
     std::string line;
     for (;;) {
-      auto ch = std::fgetc(stdin);
-      if (ch == EOF)
+      char ch = '\0';
+      if (!readExactStdin(&ch, 1))
         return false;
       if (ch == '\n')
         break;
       if (ch != '\r')
-        line += static_cast<char>(ch);
+        line += ch;
     }
 
     if (line.empty())
@@ -709,7 +739,7 @@ readMessage(std::string &body) {
     return false;
 
   body.assign(length, '\0');
-  return length == 0 ? true : (std::fread(body.data(), 1, length, stdin) == length);
+  return readExactStdin(body.data(), length);
 }
 
 // Guards stdout. Notifications are written from scan threads while the dispatch

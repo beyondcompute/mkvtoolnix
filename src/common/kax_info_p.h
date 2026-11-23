@@ -14,6 +14,9 @@
 #pragma once
 
 #include "common/common_pch.h"
+
+#include <atomic>
+
 #include "common/kax_info.h"
 
 namespace mtx::kax_info {
@@ -62,7 +65,7 @@ public:
   bool m_quiet{}, m_use_gui{}, m_calc_checksums{}, m_show_summary{}, m_show_hexdump{}, m_show_size{}, m_show_positions{}, m_show_track_info{}, m_hex_positions{}, m_retain_elements{}, m_continue_at_cluster{}, m_show_all_elements{};
   int m_hexdump_max_size{};
 
-  bool m_abort{};
+  std::atomic<bool> m_abort{false};
 
   std::unordered_map<uint32_t, std::function<std::string(libebml::EbmlElement &)>> m_custom_element_value_formatters;
   std::unordered_map<uint32_t, std::function<bool(libebml::EbmlElement &)>> m_custom_element_pre_processors;
