@@ -1,4 +1,4 @@
-//! A scrollable view of the session diagnostics.
+//! Scrollable session diagnostics log pane.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -43,9 +43,6 @@ impl Age {
     }
 }
 
-/// A caption with a rule trailing off it, which is what makes the pane legible
-/// at a glance: a bare word floating on a row reads as another message, a word
-/// with a line drawn out of it reads as a divider between two groups.
 fn rule(view: &View, label: &str, width: usize) -> Line<'static> {
     let caption = format!(" {label} ");
     let trailing = width.saturating_sub(caption.chars().count() + 1);
@@ -80,7 +77,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View, position: Option<LogPo
     let offset = position.map_or(0, |position| position.offset);
     let messages = &view.messages[..through];
 
-    // Work backwards so following a busy mux wraps only the messages near the viewport.
+    // Walk backwards so following a busy mux wraps only messages near the viewport.
     let mut lines = messages
         .iter()
         .enumerate()

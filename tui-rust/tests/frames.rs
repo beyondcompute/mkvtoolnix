@@ -16,7 +16,7 @@
 use std::path::PathBuf;
 
 use mtx_tui::app::{self, Action, App, Encoder, Encoders, Source};
-use mtx_tui::layout::{BorderStyle, EditorPosition, Layout};
+use mtx_tui::layout::Layout;
 use mtx_tui::preview;
 
 fn golden_path(name: &str) -> PathBuf {
@@ -173,24 +173,4 @@ fn eighty_columns_is_the_smallest_size_worth_supporting() {
 #[test]
 fn a_narrow_terminal_puts_the_editor_underneath() {
     check("narrow-60x20", &Layout::default(), 60, 20);
-}
-
-#[test]
-fn hiding_the_editor_widens_the_table() {
-    let layout = Layout {
-        editor_position: EditorPosition::Hidden,
-        ..Layout::default()
-    };
-    check("no-editor-100x18", &layout, 100, 18);
-}
-
-#[test]
-fn a_borderless_preset_trades_frames_for_rows() {
-    // Two rows per pane back, which at 24 lines is most of a screen.
-    let layout = Layout {
-        borders: BorderStyle::None,
-        files_height: 4,
-        ..Layout::default()
-    };
-    check("borderless-100x18", &layout, 100, 18);
 }

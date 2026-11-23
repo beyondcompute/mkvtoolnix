@@ -3410,10 +3410,6 @@ pub struct App {
     /// because a spinner should not flash: a small file is measured in
     /// milliseconds, and something that appears and vanishes reads as a glitch
     /// rather than as work.
-    /// How the tags rows are arranged. Application state rather than layout:
-    /// it decides what the list *contains*, which the cursor has to agree with,
-    /// where the layout only decides how wide things are drawn.
-    pub tags: crate::layout::TagsTreatment,
     /// When each scan was first *seen*, for the spinner's grace period. Not
     /// which scans are running -- that is `state.measuring`, which the core
     /// answers -- only how long we have known about each, which is a fact about
@@ -3530,7 +3526,6 @@ impl App {
             encoding: Encoding::Idle,
             preferred: None,
             editable: Vec::new(),
-            tags: crate::layout::TagsTreatment::Stacked,
             seen_measuring: std::collections::HashMap::new(),
             // On unless told otherwise, which is what every test and preview
             // wants: the flag is the exception.
@@ -3886,7 +3881,7 @@ impl App {
     /// The one place that order is decided. The renderer draws this list and the
     /// pointer maps clicks onto it, so "what is the third row" has one answer.
     pub fn rows(&self) -> Vec<Row> {
-        rows_of(&self.state, self.tags)
+        rows_of(&self.state)
     }
 
     /// Which track a row of the pane is, if it is one.
@@ -4022,78 +4017,30 @@ impl Facts {
 /// Free-standing because the renderer needs the same answer as the cursor, and
 /// two implementations of "what is the third row" is exactly the disagreement
 /// this exists to end.
-pub fn rows_of(state: &State, tags: crate::layout::TagsTreatment) -> Vec<Row> {
-    use crate::layout::TagsTreatment;
-
+pub fn rows_of(state: &State) -> Vec<Row> {
     let is_tags = crate::model::Track::is_tags_row;
 
-    match tags {
-        // As mkvmerge reports them: every track in its own order.
-        TagsTreatment::Rows => state
-            .tracks
-            .iter()
-            .enumerate()
-            .map(|(index, track)| {
-                let at = crate::model::TrackIndex(index);
-                if track.is_tags_row() {
-                    Row::Tags(at)
-                } else {
-                    Row::Stream(at)
-                }
-            })
-            .collect(),
+    let mut rows: Vec<Row> = state
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| !is_tags(track))
+        .map(|(index, _)| Row::Stream(crate::model::TrackIndex(index)))
+        .collect();
 
-        // Each tags row under the track it belongs to.
-        TagsTreatment::Sub => {
-            let mut rows = Vec::new();
-            for (index, track) in state.tracks.iter().enumerate() {
-                // Only the rows that get re-attached below are skipped here.
-                // Global tags belong to no track, so skipping them dropped them
-                // from the list entirely.
-                if track.kind == "tags" && state.tagged_track(track).is_some() {
-                    continue;
-                }
-                let at = crate::model::TrackIndex(index);
-                rows.push(if track.is_tags_row() {
-                    Row::Tags(at)
-                } else {
-                    Row::Stream(at)
-                });
+    let tags_rows: Vec<Row> = state
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| is_tags(track))
+        .map(|(index, _)| Row::Tags(crate::model::TrackIndex(index)))
+        .collect();
 
-                if let Some(tags) = state.tags_row_for(track)
-                    && let Some(at) = state.position_of(&tags.id)
-                {
-                    rows.push(Row::Tags(at));
-                }
-            }
-            rows
-        }
-
-        // All of them in a section of their own, behind their captions.
-        TagsTreatment::Stacked => {
-            let mut rows: Vec<Row> = state
-                .tracks
-                .iter()
-                .enumerate()
-                .filter(|(_, track)| !is_tags(track))
-                .map(|(index, _)| Row::Stream(crate::model::TrackIndex(index)))
-                .collect();
-
-            let tags_rows: Vec<Row> = state
-                .tracks
-                .iter()
-                .enumerate()
-                .filter(|(_, track)| is_tags(track))
-                .map(|(index, _)| Row::Tags(crate::model::TrackIndex(index)))
-                .collect();
-
-            if !tags_rows.is_empty() {
-                rows.push(Row::TagsCaptions);
-                rows.extend(tags_rows);
-            }
-            rows
-        }
+    if !tags_rows.is_empty() {
+        rows.push(Row::TagsCaptions);
+        rows.extend(tags_rows);
     }
+    rows
 }
 
 impl App {
@@ -8634,7 +8581,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::model::TrackIndex;
 
     fn app_with(files: usize, tracks: &[&str]) -> App {
         let files: Vec<String> = (0..files)
@@ -8654,12 +8600,7 @@ mod tests {
             tracks.join(",")
         );
 
-        let mut app = App::new(serde_json::from_str(&json).expect("the fixture should parse"));
-        // The plain arrangement, because these are tests about moving around a
-        // list rather than about how tags are arranged. The properties cover all
-        // three treatments explicitly.
-        app.tags = crate::layout::TagsTreatment::Rows;
-        app
+        App::new(serde_json::from_str(&json).expect("the fixture should parse"))
     }
 
     #[test]
@@ -8909,7 +8850,6 @@ mod tests {
         // the same invariant -- the cursor is on screen -- or the next keystroke
         // teleports the list back to wherever the cursor was left.
         let mut app = app_with(1, &["video", "audio", "subtitles", "buttons", "chapters"]);
-        app.tags = crate::layout::TagsTreatment::Rows;
         app.set_viewport(2, 2, 2, 0);
 
         assert_eq!(app.tracks.cursor(), 0);
@@ -8977,7 +8917,7 @@ mod tests {
         // tags row from it must not move the cursor to the row it stands for --
         // that row is off the top, so the list would scroll up to show a control
         // already on screen, and the tick would leave from under the pointer.
-        let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
+        let mut app = tagged_app();
 
         // Scrolled past them, with the cursor down among the tags rows.
         let last = app.rows().len() - 1;
@@ -10940,8 +10880,6 @@ mod tests {
         // thing there. `space` did and `enter` did nothing -- a control on screen
         // that the obvious key does not work on.
         let mut app = app_with(1, &["audio", "tags"]);
-        // The captions row exists only where the tags rows are a table of their own.
-        app.tags = crate::layout::TagsTreatment::Stacked;
         app.set_editable_columns(vec![crate::layout::Column::Copy]);
 
         let at = app
@@ -12494,10 +12432,8 @@ mod tests {
         assert_eq!(app.properties.scroll(), app.properties_limit());
     }
 
-    fn tagged_app(treatment: crate::layout::TagsTreatment) -> App {
-        // Two tracks with tags, one without, and a global-tags row: enough shape
-        // for every treatment to arrange differently.
-        let mut app = App::new(
+    fn tagged_app() -> App {
+        App::new(
             serde_json::from_str(
                 r#"{"global":{},"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[
                      {"id":"t0","type":"video","file":"f0","trackId":0,"copy":true,"properties":{"tag_encoder":"x264"}},
@@ -12508,59 +12444,31 @@ mod tests {
                      {"id":"x2","type":"tags","file":"f0","trackId":2,"entries":1,"copy":true,"properties":{}}]}"#,
             )
             .expect("the fixture should parse"),
-        );
-        app.tags = treatment;
-        app
+        )
     }
 
     #[test]
-    fn every_treatment_lists_every_track_exactly_once() {
-        // The invariant behind all of them: rearranging the list must not lose a
-        // track or show one twice. Both were live bugs -- the first version of
-        // the sub treatment dropped tags rows that had no owner, and the first
-        // stacked one left global tags among the streams.
-        use crate::layout::TagsTreatment::*;
+    fn stacked_arrangement_lists_every_track_exactly_once() {
+        let app = tagged_app();
+        let rows = app.rows();
 
-        for treatment in [Rows, Sub, Stacked] {
-            let app = tagged_app(treatment);
-            let rows = app.rows();
+        let mut seen: Vec<usize> = rows
+            .iter()
+            .filter_map(|row| row.track())
+            .map(|at| at.0)
+            .collect();
+        seen.sort_unstable();
 
-            let mut seen: Vec<usize> = rows
-                .iter()
-                .filter_map(|row| row.track())
-                .map(|at| at.0)
-                .collect();
-            seen.sort_unstable();
-
-            assert_eq!(
-                seen,
-                (0..app.state.tracks.len()).collect::<Vec<_>>(),
-                "{treatment:?} lost or repeated a track"
-            );
-        }
-    }
-
-    #[test]
-    fn the_arrangements_differ_where_they_should() {
-        use crate::layout::TagsTreatment::*;
-
-        // As reported: state order, nothing added.
-        assert_eq!(tagged_app(Rows).rows().len(), 6);
-        assert!(!tagged_app(Rows).rows().contains(&Row::TagsCaptions));
-
-        // Each tags row follows the track it is about, so the row after the
-        // video is the video's tags.
-        let sub = tagged_app(Sub);
-        assert_eq!(sub.rows()[0], Row::Stream(TrackIndex(0)), "the video");
-        assert_eq!(sub.rows()[1], Row::Tags(TrackIndex(4)), "then its tags");
         assert_eq!(
-            sub.rows()[2],
-            Row::Stream(TrackIndex(1)),
-            "then the audio, which has none"
+            seen,
+            (0..app.state.tracks.len()).collect::<Vec<_>>(),
+            "lost or repeated a track"
         );
+    }
 
-        // A section, behind captions that exist only because tags do.
-        let stacked = tagged_app(Stacked);
+    #[test]
+    fn stacked_arrangement_places_captions_before_tags() {
+        let stacked = tagged_app();
         assert_eq!(
             stacked
                 .rows()
@@ -12575,7 +12483,7 @@ mod tests {
         // It is a stop because the tick it carries has to be reachable the way
         // every other tick is: move onto it, press space. Skipping it was tried
         // and left no way to do that but a key you have to know.
-        let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
+        let mut app = tagged_app();
         app.set_viewport(20, 4, 4, 0);
 
         let captions = app
@@ -12614,7 +12522,7 @@ mod tests {
 
     #[test]
     fn the_tags_caption_has_a_control_but_no_details() {
-        let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
+        let mut app = tagged_app();
         let captions = app
             .rows()
             .iter()
@@ -12653,7 +12561,7 @@ mod tests {
 
     #[test]
     fn wheeling_the_table_cannot_leave_focus_in_details_for_no_track() {
-        let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
+        let mut app = tagged_app();
         app.act(Action::CrossPane(Side::Right));
         assert_eq!(app.focus(), Focus::Properties);
 
@@ -12670,7 +12578,7 @@ mod tests {
 
     #[test]
     fn keeping_or_dropping_all_tags_covers_every_tags_row() {
-        let mut app = tagged_app(crate::layout::TagsTreatment::Stacked);
+        let mut app = tagged_app();
 
         // Everything is copied, so the first press drops the lot -- global tags
         // included, since they carry the same one bit.
@@ -12767,7 +12675,7 @@ mod tests {
         app.act(Action::Wheel(Pane::Tracks, Direction::Down));
         assert_eq!(
             app.tracks.cursor(),
-            4,
+            app.rows().len() - 1,
             "and it stops at the last row rather than overshooting"
         );
 
@@ -12888,28 +12796,23 @@ mod tests {
 
     #[test]
     fn a_tags_section_is_a_hard_edge_of_the_track_order() {
-        use crate::layout::TagsTreatment::{Rows, Stacked, Sub};
+        let mut app = app_with(0, &["video", "audio", "tags"]);
+        let audio = app
+            .rows()
+            .iter()
+            .position(|row| {
+                row.track()
+                    .and_then(|at| app.state.track(at))
+                    .is_some_and(|track| track.id == "t1")
+            })
+            .expect("the audio row");
+        app.tracks.place(audio, app.rows().len());
 
-        for treatment in [Rows, Sub, Stacked] {
-            let mut app = app_with(0, &["video", "audio", "tags"]);
-            app.tags = treatment;
-            let audio = app
-                .rows()
-                .iter()
-                .position(|row| {
-                    row.track()
-                        .and_then(|at| app.state.track(at))
-                        .is_some_and(|track| track.id == "t1")
-                })
-                .expect("the audio row");
-            app.tracks.place(audio, app.rows().len());
-
-            assert!(
-                !app.is_available(Action::Reorder(Direction::Down)),
-                "{treatment:?} offered a move from the last stream into tags"
-            );
-            assert_eq!(app.act(Action::Reorder(Direction::Down)), None);
-        }
+        assert!(
+            !app.is_available(Action::Reorder(Direction::Down)),
+            "offered a move from the last stream into tags"
+        );
+        assert_eq!(app.act(Action::Reorder(Direction::Down)), None);
     }
 
     #[test]
@@ -13099,11 +13002,6 @@ mod tests {
             .prop_map(|(files, kinds)| app_with(files, &kinds))
     }
 
-    fn any_treatment() -> impl Strategy<Value = crate::layout::TagsTreatment> {
-        use crate::layout::TagsTreatment::*;
-        prop_oneof![Just(Rows), Just(Sub), Just(Stacked)]
-    }
-
     proptest! {
         /// Prompt editing is a small state machine fed arbitrary Unicode. Every
         /// operation must leave its caret on a grapheme boundary and within the
@@ -13136,8 +13034,7 @@ mod tests {
         /// a permutation with at most one row added, and anything else means a
         /// track you cannot reach or one that answers twice.
         #[test]
-        fn arranging_the_rows_keeps_every_track(mut app in any_app(), treatment in any_treatment()) {
-            app.tags = treatment;
+        fn arranging_the_rows_keeps_every_track(app in any_app()) {
             let rows = app.rows();
 
             let mut seen: Vec<usize> = rows.iter().filter_map(|row| row.track()).map(|at| at.0).collect();
@@ -13149,18 +13046,12 @@ mod tests {
             prop_assert_eq!(seen.len(), app.state.tracks.len(), "a track is not listed at all");
         }
 
-        /// The cursor always points at a row that exists, whatever the
-        /// arrangement and whatever was pressed. The arrangement can be shorter
-        /// than `state.tracks` -- `sub` folds tags rows under their owners --
-        /// so a cursor kept against the wrong length is one that indexes past
-        /// the end of the screen.
+        /// The cursor always points at a row that exists, whatever was pressed.
         #[test]
         fn the_cursor_stays_inside_the_arrangement(
             mut app in any_app(),
-            treatment in any_treatment(),
             actions in proptest::collection::vec(any_action(), 0..20),
         ) {
-            app.tags = treatment;
             app.set_viewport(6, 4, 4, 0);
 
             for action in actions {
@@ -13182,10 +13073,8 @@ mod tests {
         #[test]
         fn focused_details_always_describe_a_track(
             mut app in any_app(),
-            treatment in any_treatment(),
             actions in proptest::collection::vec(any_action(), 0..30),
         ) {
-            app.tags = treatment;
             app.set_viewport(6, 4, 4, 12);
 
             for action in actions {
@@ -13205,9 +13094,10 @@ mod tests {
             for action in actions {
                 app.act(action);
 
+                let rows = app.rows().len();
                 prop_assert!(
-                    app.tracks.cursor() < app.state.tracks.len() || app.state.tracks.is_empty(),
-                    "track cursor {} against {} tracks", app.tracks.cursor(), app.state.tracks.len()
+                    app.tracks.cursor() < rows || rows == 0,
+                    "track cursor {} against {} rows", app.tracks.cursor(), rows
                 );
                 prop_assert!(
                     app.files.cursor() < app.state.files.len() || app.state.files.is_empty(),
@@ -13257,12 +13147,10 @@ mod tests {
         #[test]
         fn a_move_is_undone_by_the_opposite_move(
             mut app in any_app(),
-            treatment in any_treatment(),
             actions in proptest::collection::vec(any_action(), 0..20),
             direction in any_direction(),
             pane_lines in 0usize..20,
         ) {
-            app.tags = treatment;
             // A real extent, or the properties pane could never scroll and this
             // would pass without ever entering it.
             app.set_viewport(4, 4, 4, pane_lines);
@@ -13291,12 +13179,10 @@ mod tests {
         #[test]
         fn the_cursor_is_never_scrolled_off_screen(
             mut app in any_app(),
-            treatment in any_treatment(),
             actions in proptest::collection::vec(any_action(), 0..30),
             rows in 1usize..6,
             pane_lines in 0usize..20,
         ) {
-            app.tags = treatment;
             for action in actions {
                 app.act(action);
                 app.set_viewport(rows, rows, rows, pane_lines);
@@ -13336,8 +13222,7 @@ mod tests {
         /// nothing is skipped, and no row is unreachable -- including the ones
         /// in the pane you did not start in.
         #[test]
-        fn pressing_down_from_the_top_visits_every_row_once(mut app in any_app(), treatment in any_treatment()) {
-            app.tags = treatment;
+        fn pressing_down_from_the_top_visits_every_row_once(mut app in any_app()) {
             let rows = app.state.files.len()
                 + app.rows().len()
                 + usize::from(!app.state.files.is_empty());

@@ -1,25 +1,14 @@
-//! Saving a merge configuration.
-//!
-//! This shares path-box drawing with Open, not its object model. The list
-//! contains directories to enter and existing `.mtxcfg` files to replace;
-//! media files are not save targets and therefore never appear here.
+//! Save configuration and output destination dialog surface.
 
 use ratatui::layout::Rect;
 use ratatui::Frame;
 
 use crate::app::Saving;
-use crate::layout::BorderStyle;
 
 use super::{path_box, View};
 
-pub fn hit(
-    area: Rect,
-    borders: BorderStyle,
-    field: &Saving,
-    x: u16,
-    y: u16,
-) -> Option<Option<usize>> {
-    path_box::hit(area, borders, &surface(field), x, y)
+pub fn hit(area: Rect, field: &Saving, x: u16, y: u16) -> Option<Option<usize>> {
+    path_box::hit(area, &surface(field), x, y)
 }
 
 fn actions(field: &Saving) -> Vec<path_box::Action> {
@@ -72,13 +61,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
     path_box::render(frame, area, view, surface(field));
 }
 
-/// What the box holds. One description, drawn by `render` and measured by
-/// `hit`, so the two cannot disagree about where anything is.
-///
-/// `hit` used to be told the shape separately -- how many fields sat above the
-/// listing and how many below -- which meant restating, in its own `if`s, what
-/// the code below works out from the state. Two of those answers had to agree
-/// for a click to land where it looked.
 fn surface(field: &Saving) -> path_box::Surface {
     let (title, empty) = if field.creating_directory().is_some() {
         (" new directory ", " no files or directories here")
@@ -91,9 +73,6 @@ fn surface(field: &Saving) -> path_box::Surface {
         )
     };
 
-    // A caret only where the selection is. Drawn unconditionally, it claimed the
-    // field was where Enter would land while a highlighted button said otherwise
-    // -- two cursors on one surface, of which at most one can be right.
     let caret = field.on_field().then(|| field.caret());
 
     let fields_before = if let Some(creating) = field.creating_directory() {
@@ -169,8 +148,6 @@ fn surface(field: &Saving) -> path_box::Surface {
         actions: actions(field),
         title: title.to_owned(),
         empty: empty.to_owned(),
-        // Built from the key table, so the row cannot name a key the box
-        // does not answer to or stay silent about one it does.
         footer: format!(" {}", crate::app::saving_keys_row(field)),
     }
 }

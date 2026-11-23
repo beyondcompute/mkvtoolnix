@@ -1,16 +1,10 @@
-//! The visual mechanics shared by path surfaces.
-//!
-//! This knows how a typed path, candidate rows, caret, frame and footer look.
-//! It deliberately does not know which filesystem objects belong in a list or
-//! what Enter does; Open and Save provide those semantics separately.
+//! Shared layout, rendering, and hit-testing for path modal dialogs (Open and Save).
 
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
-
-use crate::layout::BorderStyle;
 
 use super::{fit, View};
 
@@ -21,14 +15,9 @@ pub struct Row {
     pub shown: String,
     pub chosen: bool,
     pub marked: bool,
-    /// Drawn in a hue of its own, because it is a different kind of thing from
-    /// the rows around it. What kind is the caller's business -- this only says
-    /// that it is not one of its neighbours, the way `dim` only says that it is
-    /// not what the list is for.
+    /// Highlighted in a distinct hue (e.g. `.mtxcfg` configuration files in Open).
     pub apart: bool,
-    /// Which position this row has in an ordered set, drawn in the blank the
-    /// mark column already leaves between the tick and the name. `None` leaves
-    /// that blank alone, which is every row of a box with no order to show.
+    /// Superscript position in an ordered multi-file selection.
     pub order: Option<&'static str>,
     pub dim: bool,
 }
@@ -84,11 +73,10 @@ struct Placement {
 }
 
 impl Placement {
-    fn of(area: Rect, borders: BorderStyle, surface: &Surface) -> Self {
-        // The title takes the top row even in the borderless layout.
-        let border = u16::from(borders != BorderStyle::None);
-        let frame = 1 + border;
-        let available = usize::from(area.height.saturating_sub(frame));
+    fn of(area: Rect, surface: &Surface) -> Self {
+        const BORDER: u16 = 1;
+        const FRAME: u16 = 2;
+        let available = usize::from(area.height.saturating_sub(FRAME));
         let footer = usize::from(available > 0);
         let fields = surface.fields_before.len().min(available - footer);
         let mut remaining = available - footer - fields;
@@ -115,7 +103,7 @@ impl Placement {
             + footer;
 
         let width = box_width(area).min(area.width);
-        let height = (lines as u16 + frame).min(area.height);
+        let height = (lines as u16 + FRAME).min(area.height);
         let area = Rect {
             x: area.x + area.width.saturating_sub(width) / 2,
             y: area.y + area.height.saturating_sub(height) / 2,
@@ -124,10 +112,10 @@ impl Placement {
         };
 
         let inner = Rect {
-            x: area.x + border.min(width),
+            x: area.x + BORDER.min(width),
             y: area.y + 1.min(height),
-            width: width.saturating_sub(2 * border),
-            height: height.saturating_sub(frame),
+            width: width.saturating_sub(2 * BORDER),
+            height: height.saturating_sub(FRAME),
         };
         let rows_y = inner.y + fields as u16 + u16::from(gap);
 
@@ -146,14 +134,8 @@ impl Placement {
     }
 }
 
-pub fn hit(
-    area: Rect,
-    borders: BorderStyle,
-    surface: &Surface,
-    x: u16,
-    y: u16,
-) -> Option<Option<usize>> {
-    let placement = Placement::of(area, borders, surface);
+pub fn hit(area: Rect, surface: &Surface, x: u16, y: u16) -> Option<Option<usize>> {
+    let placement = Placement::of(area, surface);
     let point = (x, y).into();
     if !placement.area.contains(point) {
         return None;
@@ -171,11 +153,6 @@ pub fn hit(
     }
     let width = usize::from(placement.inner.width);
     let relative = usize::from(x - placement.inner.x);
-    // Dimmed buttons included. The arrows can land on one and Enter then says
-    // why it will not act, so a pointer that ignored the same button would be
-    // the quieter of two answers to the same question -- and silence is what
-    // reads as a broken program. Availability styles the button; activating it
-    // is what explains it.
     Some(
         button_positions(width, &surface.actions)
             .into_iter()
@@ -186,7 +163,7 @@ pub fn hit(
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View, surface: Surface) {
-    let placement = Placement::of(area, view.layout.borders, &surface);
+    let placement = Placement::of(area, &surface);
     let lines = body(&surface, view, &placement);
 
     frame.render_widget(Clear, placement.area);
@@ -208,11 +185,7 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
     let width = placement.inner.width;
     let path = Style::default().fg(view.theme.destination);
 
-    // One column for every value in the box, taken from the widest label rather
-    // than from each label's own width. Indenting each value by its own label
-    // put `in` and `directory name` -- the new-directory sub-box's pair -- eleven
-    // cells apart, so the two things being typed did not line up with each other.
-    // Keep the editable field when there is only room for one.
+    // Align all field values to the widest visible label.
     let fields = &surface.fields_before[surface.fields_before.len() - placement.fields..];
     let labels = fields
         .iter()
@@ -249,21 +222,10 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
             } else if row.dim {
                 view.theme.dim()
             } else if row.apart {
-                // The theme's blue, which is the one hue the sixteen ANSI
-                // colours do not give in a form that survives both grounds --
-                // see `Theme::glyph_blue`. It carries chapters and tags in the
-                // table, which is the same kind of statement: this row is
-                // metadata, not material.
                 Style::default().fg(view.theme.glyph_blue)
             } else {
                 Style::default().fg(view.theme.text)
             };
-            // Three cells, however much is in them, so the names line up in
-            // every state -- and the tick keeps its own column in all of them.
-            // The order goes in the leading blank, to the tick's left: the tick
-            // is the thing you scan the column for, so it is the thing that
-            // should not move, and a superscript pushed against the name reads
-            // as part of it.
             let tick = if row.marked { "\u{2713}" } else { " " };
             let marks = match row.order {
                 Some(order) => format!("{order}{tick} "),
@@ -271,11 +233,6 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
             };
 
             let shown = super::elide_middle(&row.shown, room.saturating_sub(2));
-
-            // Padded to the box's width, so the chosen row is a band of one
-            // length rather than one that measures whatever name it landed on.
-            // A highlight that changes width as the cursor moves reads as the
-            // rows changing rather than the cursor.
             let used = super::display_width(&marks) + super::display_width(&shown);
             lines.push(Line::from(vec![
                 Span::styled(marks, style),
@@ -321,17 +278,7 @@ fn body(surface: &Surface, view: &View, placement: &Placement) -> Vec<Line<'stat
     lines
 }
 
-/// Where each button sits on its row: start, end, and the row index it stands
-/// for.
-///
-/// Rendering and hit-testing both come from here, so a button drawn somewhere is
-/// a button pressable there by construction.
-///
-/// Buttons that do not fit share what room there is instead of running off the
-/// end. Two full-width labels wanted 38 cells; below that the row was laid out
-/// anyway, the terminal clipped whatever crossed the border, and the second
-/// button became invisible *and* unclickable -- `hit` rejected the click for
-/// being outside the box it had itself pushed the button out of.
+/// Horizontal `(start, end, action_index)` spans for centred action buttons within `width`.
 pub(super) fn button_positions(width: usize, actions: &[Action]) -> Vec<(usize, usize, usize)> {
     let gaps = actions.len().saturating_sub(1);
     let wanted: Vec<usize> = actions
@@ -342,7 +289,6 @@ pub(super) fn button_positions(width: usize, actions: &[Action]) -> Vec<(usize, 
     let widths: Vec<usize> = if wanted.iter().sum::<usize>() + gaps <= width {
         wanted
     } else {
-        // An equal share of what there is.
         let each = width.saturating_sub(gaps) / actions.len().max(1);
         wanted.iter().map(|wanted| each.min(*wanted)).collect()
     };
@@ -353,10 +299,6 @@ pub(super) fn button_positions(width: usize, actions: &[Action]) -> Vec<(usize, 
         .iter()
         .zip(widths)
         .map(|(action, wanted)| {
-            // Clamped, so that a row too narrow for what is on it ends at the
-            // border rather than past it. Anything squeezed to nothing sits at
-            // the edge with no width, which draws as nothing and catches no
-            // click -- both true of a button there is no room for.
             let start = from.min(width);
             let end = (start + wanted).min(width);
             from = end + 1;
@@ -365,7 +307,7 @@ pub(super) fn button_positions(width: usize, actions: &[Action]) -> Vec<(usize, 
         .collect()
 }
 
-/// One button, drawn to exactly the room it was given.
+/// Formats a bracketed button label fitted to `width` cells.
 pub(super) fn button(shown: &str, width: usize) -> String {
     if width < 2 {
         return String::new();
@@ -374,8 +316,6 @@ pub(super) fn button(shown: &str, width: usize) -> String {
     let label = super::elide_middle(shown, width.saturating_sub(4));
     match super::display_width(&label) + 4 <= width {
         true => format!("[ {label} ]"),
-        // Too narrow for the padding before it is too narrow for the brackets:
-        // the brackets are what says "button", so they are what survives.
         false => format!("[{}]", super::elide_middle(shown, width - 2)),
     }
 }
@@ -429,12 +369,6 @@ mod tests {
             .collect()
     }
 
-    /// A button is drawn inside the box at every width the box can be.
-    ///
-    /// Two full labels want 38 cells. Narrower than that, the row used to be laid
-    /// out at its natural width anyway: the terminal clipped what crossed the
-    /// border, so the second button was invisible -- and unclickable, because
-    /// `hit` rejects a click outside the box it had pushed the button out of.
     #[test]
     fn buttons_stay_inside_the_box_at_every_width() {
         for width in 1..80usize {
@@ -460,7 +394,6 @@ mod tests {
                     );
                 }
 
-                // And they never sit on top of one another.
                 for pair in positions.windows(2) {
                     assert!(pair[0].1 <= pair[1].0, "buttons overlap at width {width}");
                 }

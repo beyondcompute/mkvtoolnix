@@ -23,10 +23,6 @@ struct Options {
     /// Media files to add.
     files: Vec<PathBuf>,
 
-    /// Render several layout variants side by side, for comparing designs.
-    #[arg(long)]
-    variants: bool,
-
     /// Render a sample layout and exit, without touching the core. For working
     /// on the design: a layout should be reviewable without running anything.
     #[arg(long)]
@@ -57,12 +53,6 @@ struct Options {
     #[arg(long, value_enum)]
     theme: Option<theme::Mode>,
 
-    /// Seed the message log with fictional entries: three in history and a
-    /// fourth posted, so the pane has something to show while its design is
-    /// being looked at. Changes nothing else.
-    #[arg(long)]
-    demo_log: bool,
-
     /// Print which theme was chosen and what decided it, then exit.
     #[arg(long)]
     theme_probe: bool,
@@ -85,66 +75,11 @@ struct Options {
     /// rather than one frame's worth.
     #[arg(long)]
     inspect: bool,
-
-    /// How tags are shown: "stacked" in their own table, "rows" as mkvmerge
-    /// reports them, or "sub" under the track they belong to.
-    #[arg(long, value_enum, default_value = "stacked")]
-    tags: layout::TagsTreatment,
-
-    /// Render a real file under every tags treatment, one after another, for
-    /// choosing between them. The designs only misbehave at scale, and the
-    /// built-in sample has three tracks.
-    #[arg(long)]
-    gallery: bool,
 }
 
 fn main() -> std::process::ExitCode {
     let options = Options::parse();
     let (width, height) = parse_size(&options.size);
-
-    if options.variants {
-        use mtx_tui::layout::{BorderStyle, EditorPosition};
-
-        use mtx_tui::layout::HeaderStyle;
-
-        for (name, layout) in [
-            ("underlined header — one row", Layout::default()),
-            (
-                "rule under header — one row more per pane",
-                Layout {
-                    header: HeaderStyle::Rule,
-                    ..Layout::default()
-                },
-            ),
-            (
-                "bare header — least furniture",
-                Layout {
-                    header: HeaderStyle::Bare,
-                    ..Layout::default()
-                },
-            ),
-            (
-                "no borders",
-                Layout {
-                    borders: BorderStyle::None,
-                    gutter: 1,
-                    files_height: 4,
-                    ..Layout::default()
-                },
-            ),
-            (
-                "no side pane",
-                Layout {
-                    editor_position: EditorPosition::Hidden,
-                    ..Layout::default()
-                },
-            ),
-        ] {
-            println!("\n════ {name} ════\n");
-            println!("{}", preview::render_with(&layout, width, height));
-        }
-        return std::process::ExitCode::SUCCESS;
-    }
 
     if options.preview {
         println!(
@@ -298,11 +233,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         (state, opening_directory)
     };
 
-    let treatment = options.tags;
-    let diagnostic_layout = Layout {
-        tags: treatment,
-        ..Layout::default()
-    };
+    let diagnostic_layout = Layout::default();
     let track = options.cursor.min(state.tracks.len().saturating_sub(1));
 
     if options.inspect {
@@ -311,14 +242,8 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         return Ok(Some(text));
     }
 
-    if options.gallery {
-        let text = preview::gallery(&state, width, height, track);
-        client.shutdown();
-        return Ok(Some(text));
-    }
-
     if options.once {
-        let row = preview::row_for_track(&state, track, &diagnostic_layout).unwrap_or(0);
+        let row = preview::row_for_track(&state, track).unwrap_or(0);
         let frame = preview::render_state(&state, &diagnostic_layout, width, height, row);
         client.shutdown();
         return Ok(Some(frame));
@@ -332,9 +257,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         opening_directory,
         mode,
         !options.no_measure,
-        treatment,
         scratch,
-        options.demo_log,
     );
     outcome.map(|()| None)
 }
@@ -1018,13 +941,9 @@ fn interactive(
     opening_directory: Option<String>,
     mode: theme::Mode,
     measure: bool,
-    tags: layout::TagsTreatment,
     // Where a file handed to $EDITOR is written. The run's own directory, so it
     // goes when the run does.
     scratch: &Path,
-    // Fictional messages, for looking at the log pane's design against a real
-    // file. Off by default and touches nothing else.
-    demo_log: bool,
 ) -> Result<(), String> {
     use crossterm::event::{self, Event};
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
@@ -1080,45 +999,8 @@ fn interactive(
     };
     let keymap = keys::default_keymap();
     let mut application = App::starting_from(state, opening_directory);
-    // The one place the arrangement is chosen. The layout below is built from
-    // the same value, so the list the cursor counts and the list on screen are
-    // the same list -- which is the whole point of App::rows.
-    application.tags = tags;
 
     application.learn_encoders(encoders);
-
-    if demo_log {
-        // Three behind and one posted, so the pane opens on a line and the
-        // history has something in it when `l` opens the viewer. The ages are
-        // spread across the boundaries the pane groups on.
-        let hour = 60 * 60 * 1_000u128;
-        let now = app::Message::now();
-        for (ago, severity, text) in [
-            (
-                29 * hour,
-                app::Severity::Refused,
-                "cannot append to Show.S01E01.part2.mkv: it is already appended to another file",
-            ),
-            (
-                2 * hour,
-                app::Severity::Failed,
-                "mux failed: no space left on device",
-            ),
-            (
-                90 * 60 * 1_000,
-                app::Severity::Refused,
-                "give the output a file name",
-            ),
-        ] {
-            application.post(severity, text, now.saturating_sub(ago));
-        }
-
-        application.post(
-            app::Severity::Refused,
-            "could not read tags: not a Matroska file",
-            now,
-        );
-    }
 
     // Asked once, here rather than per keystroke: it is a fact about the build, and
     // the open box would otherwise spend a round trip to dim a file name.
@@ -1165,10 +1047,7 @@ fn interactive(
     if !application.state.files.is_empty() {
         session::measure(&mut client, &mut application);
     }
-    let base = Layout {
-        tags,
-        ..Layout::default()
-    };
+    let base = Layout::default();
     // Detected once at startup. A terminal's background does not change while it
     // is running, and re-checking every frame would mean a query per redraw.
     let theme = mtx_tui::theme::Theme::of(mode);
@@ -1556,7 +1435,6 @@ fn interactive(
                 if let Some(field) = application.mode().opening() {
                     let landed = ui::open::hit(
                         area,
-                        settings.borders,
                         field,
                         &application.state,
                         mouse.column,
@@ -1587,8 +1465,7 @@ fn interactive(
                 }
 
                 if let Some(field) = application.mode().saving() {
-                    let landed =
-                        ui::save::hit(area, settings.borders, field, mouse.column, mouse.row);
+                    let landed = ui::save::hit(area, field, mouse.column, mouse.row);
 
                     use crossterm::event::{MouseButton, MouseEventKind};
                     match (mouse.kind, landed) {
@@ -1934,11 +1811,6 @@ mod tests {
     #[test]
     fn an_unknown_cli_theme_is_an_error() {
         assert!(Options::try_parse_from(["mtx-tui", "--theme", "sepia"]).is_err());
-    }
-
-    #[test]
-    fn an_unknown_tags_arrangement_is_an_error() {
-        assert!(Options::try_parse_from(["mtx-tui", "--tags", "row"]).is_err());
     }
 
     #[test]
