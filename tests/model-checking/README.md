@@ -7,9 +7,10 @@ allows two file IDs and three worker slots so it can explore a retry while a
 previous worker is still retiring.
 
 TLC checks that each file has at most one pending scan, only one worker holds
-the scan lock, an abandoned scan cannot commit a result, and shutdown returns
-only after every scan worker retires. A result committed before closing a file
-can remain cached for Undo. Shutdown eventually returns if file reads,
+the scan lock, and an abandoned scan cannot commit a result. A result committed
+before closing a file can remain cached for Undo. Shutdown uses a separate
+worker count and waits on a condition variable. The model checks that no worker
+can still touch the session at exit, and that the wait eventually ends if reads,
 notification writes, and worker cleanup can make progress.
 
 The model abstracts the file read as a success or failure and assumes the
@@ -33,11 +34,12 @@ cp tests/model-checking/ScanLifecycle.tla tests/model-checking/ScanLifecycle.cfg
 (cd "$model_dir" && java -jar "$TLA2TOOLS_JAR" -workers 2 ScanLifecycle)
 ```
 
-To exercise the invariants, generate two variants in that directory. The
-first uses the eligibility decision from before the scan commits. TLC finds
-that closing the file between those steps violates `NoLateResult`.
-The second waits only for pending scans. TLC finds that a worker can still
-be cleaning up when shutdown returns, violating
+To exercise the invariants, generate three variants in that directory.
+`SplitFinish` uses a stale eligibility decision and violates `NoLateResult`.
+`PrematureShutdown` waits only for pending scans, allowing shutdown with a
+worker still cleaning up. `SplitRetirement` drops the lock after decrementing
+the worker count, so shutdown can see zero while the last worker still needs to
+signal the condition variable. Both shutdown variants violate
 `WorkersRetiredAtExit`.
 
 ```sh
@@ -45,7 +47,9 @@ be cleaning up when shutdown returns, violating
   cd "$model_dir" || exit
   sed 's/AtomicFinish = TRUE/AtomicFinish = FALSE/' ScanLifecycle.cfg > SplitFinish.cfg
   sed 's/WaitForWorkers = TRUE/WaitForWorkers = FALSE/' ScanLifecycle.cfg > PrematureShutdown.cfg
+  sed 's/AtomicRetire = TRUE/AtomicRetire = FALSE/' ScanLifecycle.cfg > SplitRetirement.cfg
   java -jar "$TLA2TOOLS_JAR" -config SplitFinish.cfg ScanLifecycle
   java -jar "$TLA2TOOLS_JAR" -config PrematureShutdown.cfg ScanLifecycle
+  java -jar "$TLA2TOOLS_JAR" -config SplitRetirement.cfg ScanLifecycle
 )
 ```
