@@ -51,6 +51,7 @@ enum class RpcError {
   IdentifyFailed = -32002,
   InvalidConfig  = -32003,   // the .mtxcfg was refused
   QueueUnavailable = -32004,
+  IncompleteInput  = -32005,
 };
 
 // What a method produced. Errors are tagged rather than inferred: the first

@@ -380,7 +380,7 @@ describeFile(Session const &session,
   // done when it was added, and a file that has been rewritten since makes all
   // of it a description of something else.
   //
-  // Length as well as mtime: two writes inside one second share an mtime.
+  // Length as well as mtime, which may have coarse filesystem resolution.
   //
   // Reported, not acted on. Reloading shifts track ids and takes the copy
   // flags, the order and any renames with them, which is a decision rather than
@@ -976,7 +976,7 @@ Server::dispatch(Rpc::Request const &request) {
              return !track->isRegular() || track->m_properties.contains(Q("tag_number_of_bytes"));
            });
 
-      if (states_its_sizes)
+      if (states_its_sizes || measureExtent(file->m_fileName).isIncomplete())
         continue;
 
       auto id   = m_session.idFor(file.get());
@@ -1932,6 +1932,11 @@ Server::dispatch(Rpc::Request const &request) {
 
   if (auto const *command = std::get_if<Rpc::Run>(&request)) {
     auto overwrite = command->overwrite;
+    auto allowIncomplete = command->allowIncomplete;
+    if (!allowIncomplete)
+      if (auto message = incompleteMuxInputMessage(*m_session.config); !message.isEmpty())
+        return DispatchResult::error(RpcError::IncompleteInput, message);
+
     // Started rather than performed. A mux is minutes; a reply that took
     // minutes would stall every other request behind it, since the dispatch
     // loop reads one message at a time -- and a front-end that could not ask
@@ -1947,7 +1952,7 @@ Server::dispatch(Rpc::Request const &request) {
     if (!m_session.beginMuxing())
       return DispatchResult::error(RpcError::InvalidParams, Q("a mux is already running"));
 
-    launchWorker(m_session, [this, config, overwrite]() {
+    launchWorker(m_session, [this, config, overwrite, allowIncomplete]() {
       MuxCallbacks callbacks;
 
       // Progress and output stream out as notifications while the mux runs.
@@ -1971,12 +1976,14 @@ Server::dispatch(Rpc::Request const &request) {
       QJsonObject params;
 
       try {
-        auto outcome = runMux(*config, callbacks, overwrite);
+        auto outcome = runMux(*config, callbacks, overwrite, {}, allowIncomplete);
 
         params[Q("status")]   = describeMuxStatus(outcome.status);
         params[Q("exitCode")] = outcome.exitCode;
         params[Q("warnings")] = static_cast<int>(outcome.warnings);
         params[Q("errors")]   = static_cast<int>(outcome.errors);
+        if (outcome.recoveredIncompleteInput)
+          params[Q("recoveredIncompleteInput")] = true;
 
       } catch (std::exception const &error) {
         // An exception here would otherwise cross a thread boundary and take

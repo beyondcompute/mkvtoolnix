@@ -46,6 +46,7 @@ struct MuxOutcome {
   int         exitCode{-1};
   unsigned    warnings{};
   unsigned    errors{};
+  bool        recoveredIncompleteInput{};
   QStringList output;      // every line, in order, with #GUI# markers stripped
   QStringList warningLines;
   QStringList errorLines;
@@ -66,9 +67,12 @@ struct MuxCallbacks {
   std::function<bool()>                        stopping;
 };
 
+QString incompleteMuxInputMessage(Merge::MuxConfig const &config);
+
 // Writes the configuration to a temporary options file and runs
 // "mkvmerge --gui-mode @file", exactly as MuxJob::start() does, reporting
 // progress and output through the callbacks as it goes.
-MuxOutcome runMux(Merge::MuxConfig const &config, MuxCallbacks const &callbacks = {}, bool overwrite = false, QVariantList const &approvedFiles = {});
+MuxOutcome runMux(Merge::MuxConfig const &config, MuxCallbacks const &callbacks = {}, bool overwrite = false,
+                  QVariantList const &approvedFiles = {}, bool allowIncomplete = false);
 
 }

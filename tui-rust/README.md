@@ -116,6 +116,11 @@ a slab. A terminal-defined or remappable colour cannot silently skip the test.
 | `~` beside the destination | how big the output will be, with every track counted |
 | `≥` beside the destination | the same sum, but a track that goes in reports no size, so it is only a floor |
 
+An input marked `▲` can still be opened. Starting a mux asks whether to recover
+the available data. Recovery may leave gaps in the output, and the completion
+message identifies it as partial. The automatic size scan skips these inputs.
+Wait for an active download to finish or use a stable copy before recovering it.
+
 The columns are **fitted to the file in hand**, not to a worst case: the language
 column is as wide as the widest tag present (four at its narrowest, five at its
 widest, since `zh-Hans-CN` elides to `zh-H…`), the type column is as wide as the

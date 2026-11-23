@@ -387,6 +387,8 @@ pub struct SetGlobal {
 #[derive(Serialize)]
 pub struct Run {
     pub overwrite: bool,
+    #[serde(rename = "allowIncomplete")]
+    pub allow_incomplete: bool,
 }
 
 #[derive(Serialize)]
@@ -645,6 +647,8 @@ pub struct Finished {
     /// Only on the path that ran to completion, so optional here.
     #[serde(default)]
     pub warnings: u64,
+    #[serde(default, rename = "recoveredIncompleteInput")]
+    pub recovered_incomplete_input: bool,
     /// Only on the path that threw, so optional here.
     #[serde(default)]
     pub error: Option<String>,

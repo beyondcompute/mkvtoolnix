@@ -70,6 +70,13 @@ FileExtent::completeness()
   return Completeness::Complete;
 }
 
+bool
+FileExtent::isIncomplete()
+  const {
+  auto state = completeness();
+  return (state == Completeness::Short) || (state == Completeness::Sparse);
+}
+
 QString
 FileExtent::completenessName()
   const {
@@ -96,7 +103,7 @@ measureExtent(QString const &fileName) {
     return extent;
 
   extent.onDisk   = static_cast<uint64_t>(details.size());
-  extent.modified = details.lastModified().toSecsSinceEpoch();
+  extent.modified = details.lastModified().toMSecsSinceEpoch();
 
   // The compressed size is the number of bytes allocated for ordinary,
   // compressed and sparse files alike. INVALID_FILE_SIZE can also be a valid
@@ -111,12 +118,17 @@ measureExtent(QString const &fileName) {
   // The filesystem's two numbers. st_blocks is in 512-byte units by
   // definition, whatever the filesystem's own block size is.
   struct stat details {};
-  if (::stat(path.c_str(), &details) != 0)
+  if ((::stat(path.c_str(), &details) != 0) || !S_ISREG(details.st_mode))
     return extent;
 
   extent.onDisk    = static_cast<uint64_t>(details.st_size);
   extent.allocated = static_cast<uint64_t>(details.st_blocks) * 512;
-  extent.modified  = static_cast<int64_t>(details.st_mtime);
+# if defined(SYS_APPLE)
+  auto modified = details.st_mtimespec;
+# else
+  auto modified = details.st_mtim;
+# endif
+  extent.modified = static_cast<int64_t>(modified.tv_sec) * 1000 + modified.tv_nsec / 1000000;
 #endif
 
   // And what the container claims. Anything unreadable, unrecognisable or

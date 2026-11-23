@@ -5039,7 +5039,10 @@ impl App {
                 if self.facts.overwrites() {
                     Effect::Local
                 } else {
-                    Effect::Ask(Request::Mux { overwrite: false })
+                    Effect::Ask(Request::Mux {
+                        overwrite: false,
+                        allow_incomplete: false,
+                    })
                 }
             }
 
@@ -5415,7 +5418,10 @@ impl App {
                         };
                         self.mode = Mode::Confirming(Confirm {
                             question,
-                            then: Request::Mux { overwrite: true },
+                            then: Request::Mux {
+                                overwrite: true,
+                                allow_incomplete: false,
+                            },
                             chosen: None,
                         });
                     }
@@ -5716,6 +5722,17 @@ impl App {
             value,
             caret,
             tracks,
+        });
+    }
+
+    pub fn confirm_incomplete_mux(&mut self, overwrite: bool) {
+        self.mode = Mode::Confirming(Confirm {
+            question: "An input may be incomplete. Recover the available data?".to_owned(),
+            then: Request::Mux {
+                overwrite,
+                allow_incomplete: true,
+            },
+            chosen: None,
         });
     }
 
@@ -9127,7 +9144,10 @@ mod tests {
         );
         assert_eq!(
             with("/x/out.mkv", true, false).effect_of(Action::Mux),
-            Effect::Ask(Request::Mux { overwrite: false })
+            Effect::Ask(Request::Mux {
+                overwrite: false,
+                allow_incomplete: false,
+            })
         );
 
         // While one runs, the same key stops it: it is the only thing that key
@@ -9162,7 +9182,10 @@ mod tests {
         // Nothing there: straight to it.
         assert_eq!(
             with(false).effect_of(Action::Mux),
-            Effect::Ask(Request::Mux { overwrite: false })
+            Effect::Ask(Request::Mux {
+                overwrite: false,
+                allow_incomplete: false,
+            })
         );
 
         // Something there: a question, and no request until it is answered.
@@ -9192,8 +9215,34 @@ mod tests {
         // Yes is the request that was being confirmed -- carried by the
         // question rather than worked out again afterwards.
         app.act(Action::Mux);
-        assert_eq!(app.answer(true), Some(Request::Mux { overwrite: true }));
+        assert_eq!(
+            app.answer(true),
+            Some(Request::Mux {
+                overwrite: true,
+                allow_incomplete: false,
+            })
+        );
         assert_eq!(app.mode(), &Mode::Browsing);
+    }
+
+    #[test]
+    fn recovery_confirmation_preserves_overwrite_consent() {
+        let mut app = App::new(State::default());
+
+        app.confirm_incomplete_mux(false);
+        assert!(app.answer(false).is_none());
+        assert_eq!(app.mode(), &Mode::Browsing);
+
+        for overwrite in [false, true] {
+            app.confirm_incomplete_mux(overwrite);
+            assert_eq!(
+                app.answer(true),
+                Some(Request::Mux {
+                    overwrite,
+                    allow_incomplete: true,
+                })
+            );
+        }
     }
 
     #[test]

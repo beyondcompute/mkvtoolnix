@@ -10,8 +10,10 @@
 #include <QRegularExpression>
 
 #include "common/qt.h"
+#include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/mux_runner.h"
 #include "mkvtoolnix-gui/merge/mux_output.h"
+#include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/util/command_line_options.h"
 #include "mkvtoolnix-gui/util/option_file.h"
 #include "mkvtoolnix-gui/util/process_x.h"
@@ -34,6 +36,37 @@ MuxOutcome::describe()
 }
 
 namespace {
+
+struct IncompleteInput {
+  QString path;
+  FileExtent extent;
+};
+
+QList<IncompleteInput>
+incompleteInputs(Merge::MuxConfig const &config) {
+  QList<IncompleteInput> inputs;
+  std::function<void(Merge::SourceFile const &)> inspect = [&](auto const &file) {
+    auto extent = measureExtent(file.m_fileName);
+    if (extent.isIncomplete())
+      inputs.push_back({file.m_fileName, extent});
+
+    for (auto const &part : file.m_additionalParts)
+      inspect(*part);
+    for (auto const &appended : file.m_appendedFiles)
+      inspect(*appended);
+  };
+  for (auto const &file : config.m_files)
+    inspect(*file);
+
+  return inputs;
+}
+
+QString
+describeIncompleteInput(IncompleteInput const &input) {
+  return input.extent.completeness() == FileExtent::Completeness::Short
+       ? QY("Input file '%1' is shorter than its Matroska header declares.").arg(input.path)
+       : QY("Input file '%1' appears to have missing data.").arg(input.path);
+}
 
 // Mirrors MuxJob::processLine(). The #GUI# markers are mkvmerge's contract with
 // its front-ends, emitted only under --gui-mode.
@@ -90,11 +123,25 @@ processLine(QString const &rawLine,
 
 }
 
+QString
+incompleteMuxInputMessage(Merge::MuxConfig const &config) {
+  auto inputs = incompleteInputs(config);
+  if (inputs.isEmpty())
+    return {};
+
+  QStringList messages;
+  for (auto const &input : inputs)
+    messages << describeIncompleteInput(input);
+  messages << QY("Confirm recovery of incomplete inputs before starting the mux.");
+  return messages.join(u' ');
+}
+
 MuxOutcome
 runMux(Merge::MuxConfig const &config,
        MuxCallbacks const &callbacks,
        bool overwrite,
-       QVariantList const &approvedFiles) {
+       QVariantList const &approvedFiles,
+       bool allowIncomplete) {
   MuxOutcome outcome;
 
   auto options = config.buildMkvmergeOptions().effectiveOptions(Util::EscapeJSON);
@@ -113,6 +160,15 @@ runMux(Merge::MuxConfig const &config,
     if (callbacks.line)
       callbacks.line(message, warning ? 'w' : 'e');
   };
+
+  auto inputs = incompleteInputs(config);
+  if (!allowIncomplete && !inputs.isEmpty()) {
+    report(describeIncompleteInput(inputs.first()) + Q(" ") + QY("Confirm recovery of incomplete inputs before starting the mux."), false);
+    return outcome;
+  }
+
+  for (auto const &input : inputs)
+    report(describeIncompleteInput(input) + Q(" ") + QY("Recovering available data."), true);
 
   if (auto error = output.prepare(config, options); !error.isEmpty()) {
     report(error, false);
@@ -224,13 +280,27 @@ runMux(Merge::MuxConfig const &config,
                  : 0 == outcome.exitCode                        ? MuxOutcome::Status::DoneOk
                  : 1 == outcome.exitCode                        ? MuxOutcome::Status::DoneWarnings
                  :                                                MuxOutcome::Status::Failed;
+  if ((MuxOutcome::Status::DoneOk == outcome.status) && !inputs.isEmpty())
+    outcome.status = MuxOutcome::Status::DoneWarnings;
 
   // Into place, and only now. Everything mkvmerge produced is here: one file,
   // or the several that splitting names for itself. They move together, keeping
   // the names it chose, which are already the names the destination would have
   // given them.
-  if ((MuxOutcome::Status::DoneOk == outcome.status) || (MuxOutcome::Status::DoneWarnings == outcome.status))
-    output.publish(overwrite, approvedFiles, report);
+  if ((MuxOutcome::Status::DoneOk == outcome.status) || (MuxOutcome::Status::DoneWarnings == outcome.status)) {
+    for (auto const &input : inputs) {
+      auto current = measureExtent(input.path);
+      auto const &original = input.extent;
+      if ((current.onDisk != original.onDisk) || (current.allocated != original.allocated)
+          || (current.modified != original.modified) || (current.declared != original.declared)) {
+        report(QY("Input file '%1' changed during recovery. Wait for it to finish or use a stable copy.").arg(input.path), false);
+        return outcome;
+      }
+    }
+
+    auto published = output.publish(overwrite, approvedFiles, report);
+    outcome.recoveredIncompleteInput = published && !inputs.isEmpty();
+  }
 
   // Deliberately no progress(100) here. MuxJob does not synthesise one --
   // only InfoJob does (info_job.cpp:110) -- so the final progress a front-end

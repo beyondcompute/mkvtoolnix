@@ -191,7 +191,10 @@ pub enum Request {
         key: String,
         value: String,
     },
-    Mux { overwrite: bool },
+    Mux {
+        overwrite: bool,
+        allow_incomplete: bool,
+    },
     Abort,
     /// One property, many tracks. The core takes a map and applies it across a
     /// list; one key is all any surface here sets at a time, and naming it
@@ -333,6 +336,12 @@ mod tests {
             up: true
         }
         .brings_files());
-        assert!(!Request::Mux { overwrite: false }.brings_files());
+        assert!(
+            !Request::Mux {
+                overwrite: false,
+                allow_incomplete: false,
+            }
+            .brings_files()
+        );
     }
 }

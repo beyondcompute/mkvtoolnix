@@ -1251,9 +1251,62 @@ scenario "the state says how much of each file is actually there" do |c, tmp_dir
   expect(hole["allocatedSize"] < hole["size"] / 2,
          "only #{hole['allocatedSize']} of #{hole['size']} has blocks behind it")
 
-  # And nothing is refused. Salvaging a partial download is a thing people do,
-  # and mkvmerge is good at it; this only says what is there.
+  # Opening both kinds of incomplete file still exposes their tracks.
   expect(state["tracks"].size >= 3, "every file still contributes its tracks")
+end
+
+scenario "incomplete input requires explicit recovery and cannot report clean success" do |c, tmp_dir|
+  whole = bare_mkv(tmp_dir, "Whole.mka", 30, ["--cluster-length", "1000ms"])
+  bytes = File.binread(whole)
+  clusters = bytes.enum_for(:scan, /\x1f\x43\xb6\x75/n).map { Regexp.last_match.begin(0) }
+  source = File.join(tmp_dir, "Short.mka.part")
+  File.binwrite(source, bytes.byteslice(0, (clusters[-6] + clusters[-5]) / 2))
+
+  # Load the configuration directly to exercise mux preflight independently
+  # of the file identifier and its cache.
+  template = File.join(CORPUS_DIR, "cases", "d-jobs", "0300-mux-succeeds", "input.mtxcfg")
+  project = JSON.parse(File.read(template))
+  input = project.fetch("input")
+  input.fetch("files").fetch("0").merge!("fileName" => source, "type" => 17)
+  input["firstInputFileName"] = source
+  destination = File.join(tmp_dir, "Recovered.mka")
+  project.fetch("global").merge!("destination" => destination, "destinationAuto" => destination)
+  config = File.join(tmp_dir, "recovery.mtxcfg")
+  File.write(config, JSON.generate(project))
+  state = c.result("merge.open", "path" => config)
+  expect(state["files"].first["completeness"] == "short", "the source must be shorter than it declares")
+  expect(c.result("merge.measure")["started"].empty?, "incomplete inputs should skip automatic measurement")
+
+  reply = c.call("merge.run")
+  expect(reply.dig("error", "code") == -32005, "recovery started without consent: #{reply.inspect}")
+  expect(!c.result("merge.state")["muxing"] && !File.exist?(destination), "refusal started a mux")
+
+  job = c.result("jobs.add", "description" => "Incomplete source", "startNow" => true)
+  c.result("jobs.runPending")
+  outcome = c.result("jobs.list")["jobs"].find { |entry| entry["uuid"] == job["uuid"] }
+  expect(outcome["status"] == "failed" && !File.exist?(destination), "queued recovery should require a foreground run")
+
+  expect(c.result("merge.run", "allowIncomplete" => true)["started"], "approved mux did not start")
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["exitCode"] == 0 && outcome["status"] == "warnings" && outcome["warnings"] == 1 &&
+         outcome["recoveredIncompleteInput"] == true, "clean child exit masked the recovery: #{outcome.inspect}")
+  length = ->(path) { JSON.parse(Open3.capture2(MKVMERGE, "-J", path).first).dig("container", "properties", "duration") }
+  expect(length.call(destination) < length.call(whole), "the recovery fixture did not lose duration")
+
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #exit 0
+    #GUI#progress 50%
+    #sleep 1
+    #GUI#progress 100%
+  SCRIPT
+  previous_output = File.binread(destination)
+  c.result("merge.run", "allowIncomplete" => true, "overwrite" => true)
+  c.wait_for_notification("merge.progress") { |params| params["percent"] == 50 }
+  File.open(source, "ab") { |file| file.write("more input") }
+  problem = c.wait_for_notification("merge.line") { |params| params["kind"] == "error" }["params"]["text"]
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "failed" && problem.include?("changed during recovery"), "changed source was published")
+  expect(File.binread(destination) == previous_output, "changed source replaced the previous output")
 end
 
 scenario "a file we cannot ask says nothing rather than crying wolf" do |c, tmp_dir|

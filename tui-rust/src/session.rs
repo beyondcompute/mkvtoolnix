@@ -127,9 +127,20 @@ pub fn apply(
         Request::SetGlobal { key, value } => client
             .ask(wire::SetGlobal { key, value })
             .map(|reply| Some(reply.state)),
-        Request::Mux { overwrite } => client
-            .ask(wire::Run { overwrite })
-            .map(|reply| Some(reply.state)),
+        Request::Mux {
+            overwrite,
+            allow_incomplete,
+        } => match client.ask(wire::Run {
+            overwrite,
+            allow_incomplete,
+        }) {
+            Ok(reply) => Ok(Some(reply.state)),
+            Err(error) if !allow_incomplete && error.is_incomplete_input() => {
+                application.confirm_incomplete_mux(overwrite);
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        },
         Request::Abort => client.ask(wire::Abort {}).map(|reply| Some(reply.state)),
 
         // Not to the core: this is the one request in the program that goes to
@@ -636,15 +647,17 @@ fn apply_notifications(
                         } else {
                             "warnings"
                         };
-                        format!("muxing finished with {} {unit}", finished.warnings)
+                        let operation = if finished.recovered_incomplete_input {
+                            "partial recovery"
+                        } else {
+                            "muxing"
+                        };
+                        format!("{operation} finished with {} {unit}", finished.warnings)
                     }
                     wire::Outcome::Aborted => "muxing stopped".to_owned(),
                     wire::Outcome::Failed => format!(
                         "muxing failed: {}",
-                        finished
-                            .error
-                            .as_deref()
-                            .unwrap_or("mkvmerge reported an error"),
+                        finished.error.as_deref().unwrap_or("see the mux log"),
                     ),
                 };
                 if finished.status == wire::Outcome::Failed && finished.error.is_some() {

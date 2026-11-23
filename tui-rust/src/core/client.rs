@@ -124,6 +124,10 @@ impl CallError {
     pub fn is_unknown_object(&self) -> bool {
         matches!(self, Self::Rpc(e) if e.code == -32001)
     }
+
+    pub fn is_incomplete_input(&self) -> bool {
+        matches!(self, Self::Rpc(e) if e.code == -32005)
+    }
 }
 
 /// What the reader thread produces.

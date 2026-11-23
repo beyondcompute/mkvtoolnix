@@ -155,7 +155,7 @@ decodeRequest(QString const &method,
   if (method == Q("merge.save"))
     return Save{p.text(Q("path")), p.flag(Q("persistMetadata"))};
   if (method == Q("merge.run"))
-    return Run{p.flag(Q("overwrite"))};
+    return Run{p.flag(Q("overwrite")), p.flag(Q("allowIncomplete"))};
   if (method == Q("identify.file"))
     return Identify{p.text(Q("path"))};
   if (method == Q("merge.addFiles"))

@@ -35,7 +35,7 @@ struct Open {
 };
 
 struct Save { QString path; bool persistMetadata; };
-struct Run { bool overwrite; };
+struct Run { bool overwrite; bool allowIncomplete; };
 struct Identify { QString path; };
 
 struct AddFiles {

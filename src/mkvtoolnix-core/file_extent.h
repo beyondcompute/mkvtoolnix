@@ -3,13 +3,8 @@
 
    A source file can be smaller than it claims, or claim the right size while
    most of it is a hole. Both happen for the same everyday reason: it is still
-   downloading. mkvmerge handles either gracefully -- it muxes what exists into
-   a valid file, which is often exactly what someone salvaging a partial
-   download wants -- but nothing says the source was short, and the numbers a
-   front-end shows about it are numbers about a fragment.
-
-   So this reports what is known and lets the front-end say it. It does not
-   refuse anything: an incomplete file is a legitimate thing to open.
+   downloading. mkvmerge can recover available media from either case. The
+   core reports the extent when opening and checks it again before a mux.
 
    What it cannot see, stated so nobody trusts it further than it goes:
 
@@ -38,11 +33,11 @@ struct FileExtent {
   /// What the filesystem says the file's length is.
   uint64_t onDisk{};
 
-  /// When it last changed, in seconds since the epoch. Read here rather than
+  /// When it last changed, in milliseconds since the epoch. Read here rather than
   /// separately because this already stats the file, and it is half of what
   /// tells a file that has been rewritten from the one we identified.
   ///
-  /// Only half: two writes within one second share an mtime, so the length goes
+  /// Some filesystems have coarse timestamps, so the length goes
   /// in the comparison as well.
   int64_t modified{};
 
@@ -76,6 +71,7 @@ struct FileExtent {
   };
 
   Completeness completeness() const;
+  bool isIncomplete() const;
 
   /// The slug the protocol sends. A word rather than a number, so a front-end
   /// says what it means rather than remembering what 2 meant.

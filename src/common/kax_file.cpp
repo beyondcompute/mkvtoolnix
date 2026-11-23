@@ -14,12 +14,14 @@
 #include "common/common_pch.h"
 
 #include <typeinfo>
+#include <vector>
 
 #include <ebml/EbmlCrc32.h>
 #include <ebml/EbmlStream.h>
 #include <ebml/EbmlVoid.h>
 
 #include "common/ebml.h"
+#include "common/endian.h"
 #include "common/fs_sys_helpers.h"
 #include "common/kax_file.h"
 #include "common/mm_io_x.h"
@@ -227,20 +229,44 @@ kax_file_c::resync_to_level1_element_internal(uint32_t wanted_id) {
 
   mxdebug_if(m_debug_resync, fmt::format("kax_file::resync_to_level1_element(): starting at {0} potential ID {1:08x}\n", m_resync_start_pos, actual_id));
 
-  while (m_in.getFilePointer() < m_file_size) {
-    auto now = mtx::sys::get_current_time_millis();
-    if ((now - start_time) >= 10000) {
-      report(fmt::format("Still resyncing at position {0}.\n", m_in.getFilePointer()));
-      start_time = now;
+  // Search in blocks so a large hole does not pay for an I/O call and a
+  // clock check for every zero. Keep the last three bytes in the next search
+  // window so a four-byte ID can start at the end of a block.
+  std::vector<uint8_t> buffer(64 * 1024);
+  auto position      = m_resync_start_pos + 1;
+  auto buffer_start  = position;
+  auto buffer_end    = position;
+  auto wanted_prefix = wanted_id >> 24;
+
+  while (position < m_file_size) {
+    if ((position + 4) > buffer_end) {
+      auto now = mtx::sys::get_current_time_millis();
+      if ((now - start_time) >= 10000) {
+        report(fmt::format("Still resyncing at position {0}.\n", position));
+        start_time = now;
+      }
+
+      buffer_start = position;
+      m_in.setFilePointer(buffer_start);
+      auto count = m_in.read(buffer.data(), std::min<uint64_t>(buffer.size(), m_file_size - buffer_start));
+      if (count < 4)
+        break;
+
+      buffer_end = buffer_start + count;
     }
 
-    actual_id = (actual_id << 8) | m_in.read_uint8();
+    auto candidate         = buffer.data() + (position - buffer_start);
+    auto current_start_pos = position++;
+    // EBML IDs of length four all start with the bit pattern 0001.
+    if (wanted_id ? (candidate[0] != wanted_prefix) : ((candidate[0] & 0xf0) != 0x10))
+      continue;
 
+    actual_id = get_uint32_be(candidate);
     if (   ((0 != wanted_id) && (wanted_id != actual_id))
         || ((0 == wanted_id) && !is_level1_element_id(vint_c(actual_id, 4))))
       continue;
 
-    auto current_start_pos  = m_in.getFilePointer() - 4;
+    m_in.setFilePointer(current_start_pos + 4);
     auto element_pos        = current_start_pos;
     auto num_headers        = 1u;
     auto valid_unknown_size = false;
@@ -282,8 +308,6 @@ kax_file_c::resync_to_level1_element_internal(uint32_t wanted_id) {
       m_in.setFilePointer(current_start_pos);
       return read_next_level1_element(wanted_id, is_cluster_id);
     }
-
-    m_in.setFilePointer(current_start_pos + 4);
   }
 
   report(Y("Resync failed: no valid Matroska level 1 element found.\n"));

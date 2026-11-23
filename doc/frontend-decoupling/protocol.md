@@ -61,7 +61,7 @@ by the protocol number, so a partial implementation can say what it supports:
 | `merge.state` | the whole state, display-shaped |
 | `merge.buildOptions` | the mkvmerge command line it would run |
 | `merge.validate` | wraps `findErrorInStructure`, never `verifyStructure` |
-| `merge.run {overwrite?}` | starts a mux and returns `{started, state}` |
+| `merge.run {overwrite?, allowIncomplete?}` | starts a mux and returns `{started, state}` |
 | `merge.abort` | asks the running mux to stop and returns `{stopping, state}` |
 
 With `persistMetadata: true`, saving copies edited chapter and tag files used
@@ -84,6 +84,15 @@ protected even after overwrite is confirmed. State includes `destinationExists`
 and, when present, `existingDestination`, which can name an existing split file.
 Mux diagnostics arrive through the protocol. Core runs reject `--redirect-output`
 and `-r` in additional options.
+
+The core checks input extents when starting a mux. If a source is `short` or
+`sparse`, `merge.run` returns `IncompleteInput` unless `allowIncomplete` is true.
+An approved recovery reports the incomplete inputs as warnings. If it publishes
+output, `merge.finished` reports `status: "warnings"` and
+`recoveredIncompleteInput: true`, even when mkvmerge's `exitCode` is zero.
+The core discards staged output when it detects that an incomplete input changed
+during the run. The same opt-in is available as `run --allow-incomplete` on the
+core command line.
 
 A file reports `appended`, and `appendedTo` when it is -- the same pair a track
 carries. Both are needed rather than one: the flag says how to draw it, and the
@@ -433,10 +442,9 @@ Per-track byte counts for files carrying no statistics tags. Runs off the
 dispatch thread; the state reports `measuring` while it does, so a front-end
 draws its spinner from the state rather than remembering what `started` said.
 
-Safe to ask whenever files arrive, and that is what it is for: a file already
-being scanned is not started twice, and a file that states its own sizes is not
-read at all, so the call costs a round trip when there is nothing to do. `started`
-is how a front-end learns which of those applied.
+The core skips files with active or cached measurements, files that provide
+their own sizes, and inputs reported as `short` or `sparse`. `started` lists
+the files newly scheduled.
 
 One walk at a time, whatever a front-end asks for -- reading four files at once
 thrashes the disk more than it gains, and the code doing the walk was written for a
@@ -507,6 +515,8 @@ from `jobs.add` have no overwrite approval. Job files are replaced atomically.
 A failed checkpoint leaves the last written job state on disk.
 If a job's temporary options file cannot be created, the core records the
 job as failed with the filesystem error and continues with the remaining jobs.
+At execution time, the core also fails any queued job whose input is known to
+be incomplete. Recovery requires an explicit foreground run.
 
 ## Notifications
 
@@ -515,7 +525,7 @@ No id, no reply expected.
 | notification | when |
 |---|---|
 | `merge.progress` | during a mux |
-| `merge.line` | a line of mkvmerge's output, with `text` and `kind` (`info`, `warning`, or `error`) |
+| `merge.line` | a mux diagnostic, with `text` and `kind` (`info`, `warning`, or `error`) |
 | `merge.measured` | a scan finished |
 | `merge.finished` | a mux finished, with `status` and either `exitCode`, `warnings`, and `errors`, or an `error` string if running the mux threw an exception |
 | `jobs.progress` | |
@@ -535,6 +545,7 @@ Standard JSON-RPC codes, plus:
 | `-32001` | `UnknownObject` — an id naming nothing live |
 | `-32002` | `IdentifyFailed` |
 | `-32004` | `QueueUnavailable` — the queue could not be locked for writing |
+| `-32005` | `IncompleteInput` — starting the mux requires approval to recover incomplete input |
 
 An id that no longer names a live object is *not found*, rather than found and
 stale: nothing here dereferences a remembered pointer.

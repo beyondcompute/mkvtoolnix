@@ -21,7 +21,7 @@ that is not the output, wearing the output's name, waiting to be mistaken for it
 ## What it does now
 
 **Muxes into a working directory beside the destination, and moves on success.**
-The destination is then never a lie: it either does not exist or is complete.
+The runner can also publish an explicitly approved recovery of incomplete input.
 
 ```
 /media/archive/.mkvtoolnix-tui-a3f2/Show.S01E01.mkv   ← mkvmerge writes here
@@ -69,6 +69,22 @@ Asked about first. mkvmerge overwrites without comment, and a destination is
 usually derived from an input file's name, so the file about to be replaced is
 often one that was meant to be kept. The state reports `destinationExists`, and
 the front-end asks before starting.
+
+## Incomplete inputs
+
+Keep incomplete inputs openable so people can inspect or recover the media
+they have. Recovery requires a foreground choice. A 30-second source cut
+inside a cluster produced 26.24 seconds with mkvmerge exit code 0. The core
+surfaces partial recovery even in that case and discards staged output when
+it detects a source change during recovery.
+[Core recovery contract](protocol.md#the-configuration)
+
+Judge recovery by packet coverage as well as duration. One sparse input
+produced audio spanning 1:47:42 with 47:37 of gaps. Preserving timestamps
+kept the surviving packets aligned. An automatic size scan took 26 seconds
+on the same input, so it is skipped for known-incomplete sources. Buffered
+resync reduced the mux from 24 seconds to about 2.3 seconds in local runs,
+with matching packet payloads, timestamps, and resync diagnostics.
 
 ## On pause
 

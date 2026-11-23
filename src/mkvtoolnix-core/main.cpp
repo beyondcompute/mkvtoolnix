@@ -195,7 +195,7 @@ main(int argc,
                  "       %s muxthis   <in.mtxcfg> <out.mtxcfg> <track> yes|no\n"
                  "       %s preflight <in.mtxcfg> [<out.mtxcfg>]\n"
                  "       %s attach    <in.mtxcfg> <out.mtxcfg> <file> [force]\n"
-                 "       %s run       <in.mtxcfg> [--overwrite]\n"
+                 "       %s run       <in.mtxcfg> [--overwrite] [--allow-incomplete]\n"
                  "       %s queue-add  <in.mtxcfg> [start]\n"
                  "       %s queue-list <any.mtxcfg>\n"
                  "       %s queue-run  <any.mtxcfg>\n"
@@ -398,7 +398,8 @@ main(int argc,
         std::printf("%s %s\n", 'w' == kind ? "warning" : 'e' == kind ? "error" : "info", to_utf8(text).c_str());
       };
 
-      auto outcome = Core::runMux(*config, callbacks, args.value(3) == Q("--overwrite"));
+      auto flags = args.mid(3);
+      auto outcome = Core::runMux(*config, callbacks, flags.contains(Q("--overwrite")), {}, flags.contains(Q("--allow-incomplete")));
 
       std::printf("status %s\nexit %d\nwarnings %u\nerrors %u\n",
                   to_utf8(outcome.describe()).c_str(), outcome.exitCode, outcome.warnings, outcome.errors);
