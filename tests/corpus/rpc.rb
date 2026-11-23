@@ -2438,6 +2438,54 @@ scenario "an attachment is written out under a name of our own making" do |c, tm
   expect(wrong["message"].include?("not an attachment"), "unexpected error: #{wrong['message']}")
 end
 
+scenario "ISO BMFF still-image attachments are sniffed for viewing without accepting MP4 containers" do |c, tmp_dir|
+  ftyp = lambda do |major, *compat, box_size: nil|
+    payload = "ftyp".b + major.b + "\x00\x00\x00\x00".b + compat.map(&:b).join
+    [ box_size || (4 + payload.bytesize) ].pack("N") + payload
+  end
+
+  samples = {
+    "direct.heic"    => ftyp.call("heic", "mif1", "heic"),
+    "hdr.heic"       => ftyp.call("heix", "mif1", "heix"),
+    "mif1-heic.bin"  => ftyp.call("mif1", "miaf", "heic"),
+    "mif1-avif.bin"  => ftyp.call("mif1", "miaf", "avif"),
+    "generic.heif"   => ftyp.call("mif1", "mif1"),
+    "direct.avif"    => ftyp.call("avif", "avif", "mif1"),
+    "video.mp4"      => ftyp.call("isom", "mif1", "heic"),
+    "truncated.heic" => ftyp.call("heic", "mif1", box_size: 40),
+  }
+
+  paths = samples.map do |name, bytes|
+    path = File.join(tmp_dir, name)
+    File.binwrite(path, bytes)
+    path
+  end
+
+  state = c.result("merge.addAttachments", "paths" => paths)
+  by_name = state["tracks"].select { |t| t["type"] == "attachment" }
+                           .each_with_object({}) { |t, h| h[t["name"]] = t["id"] }
+  into = File.join(tmp_dir, "viewed")
+
+  {
+    "direct.heic"   => [ "image/heic", ".heic" ],
+    "hdr.heic"      => [ "image/heic", ".heic" ],
+    "mif1-heic.bin" => [ "image/heic", ".heic" ],
+    "mif1-avif.bin" => [ "image/avif", ".avif" ],
+    "generic.heif"  => [ "image/heif", ".heif" ],
+    "direct.avif"   => [ "image/avif", ".avif" ],
+  }.each do |name, (expected_kind, expected_ext)|
+    viewed = c.result("merge.viewAttachment", "track" => by_name.fetch(name), "into" => into)
+    expect(viewed["kind"] == expected_kind, "#{name}: expected #{expected_kind}, got #{viewed['kind']}")
+    expect(File.extname(viewed["path"]) == expected_ext, "#{name}: unexpected extension #{viewed['path']}")
+  end
+
+  %w[video.mp4 truncated.heic].each do |name|
+    refused = c.call("merge.viewAttachment", "track" => by_name.fetch(name), "into" => into)["error"]
+    expect(refused && refused["message"].include?("offers to open"),
+           "#{name}: expected refusal, got #{refused.inspect}")
+  end
+end
+
 def tag_test_audio(tmp_dir, bytes: 4_800)
   wav = File.join(tmp_dir, "Silence.wav")
   File.binwrite(wav, [ "RIFF", 36 + bytes, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", bytes ]

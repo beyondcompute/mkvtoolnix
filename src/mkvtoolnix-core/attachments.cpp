@@ -131,6 +131,61 @@ attachmentIn(libmatroska::KaxAttachments &attachments,
   return nullptr;
 }
 
+bool
+brandAt(unsigned char const *data,
+        std::size_t offset,
+        char const (&brand)[5]) {
+  return std::equal(data + offset, data + offset + 4, brand);
+}
+
+// ISO BMFF still-image brands (ISO/IEC 23008-12 HEIF/HEIC and AVIF).
+//
+// Only still-image major brands are accepted so container-generic MP4/MOV video
+// files (isom, mp42, qt  , ...) are never misclassified even if a compatible
+// brand lists mif1 or heic. For structural brands (mif1, miaf), compatible
+// brands disambiguate HEIC vs AVIF vs generic HEIF.
+QString
+isoBmffImageKind(unsigned char const *data,
+                 std::size_t size) {
+  if ((size < 16) || !brandAt(data, 4, "ftyp"))
+    return {};
+
+  auto boxSize = (static_cast<uint32_t>(data[0]) << 24)
+               | (static_cast<uint32_t>(data[1]) << 16)
+               | (static_cast<uint32_t>(data[2]) << 8)
+               |  static_cast<uint32_t>(data[3]);
+  if ((boxSize < 16) || (boxSize > size) || ((boxSize % 4) != 0))
+    return {};
+
+  if (brandAt(data, 8, "heic") || brandAt(data, 8, "heix"))
+    return Q("image/heic");
+  if (brandAt(data, 8, "avif") || brandAt(data, 8, "avis"))
+    return Q("image/avif");
+  if (brandAt(data, 8, "heim") || brandAt(data, 8, "heis") || brandAt(data, 8, "avic"))
+    return Q("image/heif");
+
+  if (brandAt(data, 8, "mif1") || brandAt(data, 8, "miaf")) {
+    auto sawHeic = false;
+    auto sawMif1 = brandAt(data, 8, "mif1");
+
+    for (std::size_t offset = 16; offset < boxSize; offset += 4) {
+      if (brandAt(data, offset, "avif") || brandAt(data, offset, "avis"))
+        return Q("image/avif");
+      if (brandAt(data, offset, "heic") || brandAt(data, offset, "heix"))
+        sawHeic = true;
+      else if (brandAt(data, offset, "mif1"))
+        sawMif1 = true;
+    }
+
+    if (sawHeic)
+      return Q("image/heic");
+    if (sawMif1)
+      return Q("image/heif");
+  }
+
+  return {};
+}
+
 }
 
 QString
@@ -162,6 +217,8 @@ kindOf(unsigned char const *data,
     return Q("image/gif");
   if ((size >= 12) && starts(data, size, {'R', 'I', 'F', 'F'}) && std::equal(data + 8, data + 12, "WEBP"))
     return Q("image/webp");
+  if (auto isoImage = isoBmffImageKind(data, size); !isoImage.isEmpty())
+    return isoImage;
 
   if (starts(data, size, {'%', 'P', 'D', 'F', '-'}))
     return Q("application/pdf");
@@ -186,6 +243,9 @@ extensionFor(QString const &kind) {
     { Q("image/jpeg"),      Q(".jpg")   },
     { Q("image/gif"),       Q(".gif")   },
     { Q("image/webp"),      Q(".webp")  },
+    { Q("image/heic"),      Q(".heic")  },
+    { Q("image/heif"),      Q(".heif")  },
+    { Q("image/avif"),      Q(".avif")  },
     { Q("application/pdf"), Q(".pdf")   },
     { Q("text/plain"),      Q(".txt")   },
   };
