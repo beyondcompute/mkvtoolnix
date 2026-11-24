@@ -19,6 +19,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <unordered_set>
 #include <QFile>
 #include <QFileInfo>
 #if defined(SYS_UNIX) || defined(SYS_APPLE)
@@ -182,6 +183,17 @@ static std::unique_ptr<libebml::EbmlVoid> s_void_after_track_headers;
 static std::vector<std::tuple<timestamp_c, std::string, mtx::bcp47::language_c>> s_additional_chapter_atoms;
 
 static mm_io_cptr s_out;
+
+static std::unordered_set<std::string> s_created_output_files;
+
+static std::string
+normalize_output_path(boost::filesystem::path const &p) {
+  auto normal_path = boost::filesystem::absolute(p).lexically_normal().string();
+#if defined(SYS_WINDOWS) || defined(SYS_APPLE)
+  normal_path = to_utf8(Q(normal_path).toLower());
+#endif
+  return normal_path;
+}
 
 static mtx::bits::value_c s_seguid_prev(128), s_seguid_current(128), s_seguid_next(128);
 
@@ -1478,6 +1490,9 @@ prepare_tags_for_rendering() {
 */
 void
 create_next_output_file(std::optional<int64_t> chapter_split_timestamp) {
+  if (1 == g_file_num)
+    s_created_output_files.clear();
+
   g_doc_type_version_handler.reset(new mtx::doc_type_version_handler_c);
   s_chapter_split_timestamp = chapter_split_timestamp;
 
@@ -1491,7 +1506,7 @@ create_next_output_file(std::optional<int64_t> chapter_split_timestamp) {
   // at this template path. Refuse to truncate it when opening the next part.
   if (g_cluster_helper->split_mode_produces_many_files() && !g_cluster_helper->discarding()) {
     QFileInfo info{Q(this_outfile)};
-    if (info.fileName().contains(Q("%c")) && (info.exists() || info.isSymLink()))
+    if (g_file_num > 1 && info.fileName().contains(Q("%c")) && (info.exists() || info.isSymLink() || s_created_output_files.count(normalize_output_path(this_outfile))))
       mxerror(fmt::format(FY("The split output file '{0}' already exists.\n"), this_outfile));
   }
 
@@ -1716,14 +1731,36 @@ insert_chapter_name_in_output_file_name(boost::filesystem::path const &original_
 
   mxdebug_if(s_debug_splitting_chapters, fmt::format("insert_chapter_name_in_output_file_name: cleaned name {0} old {1} new {2}\n", to_utf8(cleaned_chapter_name), original_file_name.string(), new_file_name.string()));
 
-  if (original_file_name == new_file_name)
+  auto resolved_basename = new_file_name.filename().string();
+  boost::system::error_code ec;
+  if (resolved_basename.empty() || (resolved_basename == ".") || (resolved_basename == "..") || boost::filesystem::is_directory(new_file_name, ec))
+    mxerror(fmt::format(FY("The file '{0}' could not be renamed to '{1}': The destination name is invalid.\n"), original_file_name.string(), new_file_name.string()));
+
+  if (original_file_name == new_file_name) {
+    auto normalized_orig = normalize_output_path(original_file_name);
+    if (s_created_output_files.count(normalized_orig))
+      mxerror(fmt::format(FY("The file '{0}' could not be renamed to '{1}': Destination file already exists.\n"), original_file_name.string(), new_file_name.string()));
+    s_created_output_files.insert(normalized_orig);
     return;
+  }
+
+  auto normalized_new = normalize_output_path(new_file_name);
+  if (s_created_output_files.count(normalized_new))
+    mxerror(fmt::format(FY("The file '{0}' could not be renamed to '{1}': Destination file already exists.\n"), original_file_name.string(), new_file_name.string()));
+
+  if (boost::filesystem::exists(new_file_name, ec)) {
+    boost::filesystem::remove(new_file_name, ec);
+    if (ec)
+      mxerror(fmt::format(FY("The file '{0}' could not be renamed to '{1}': {2}.\n"), original_file_name.string(), new_file_name.string(), ec.message()));
+  }
 
   // The next split part can resolve to the same chapter name. Keep the first
   // file and fail instead of letting a platform rename overwrite it.
   QFile output{Q(original_file_name)};
   if (!output.rename(Q(new_file_name)))
     mxerror(fmt::format(FY("The file '{0}' could not be renamed to '{1}': {2}.\n"), original_file_name.string(), new_file_name.string(), to_utf8(output.errorString())));
+
+  s_created_output_files.insert(normalized_new);
 
   mxinfo(fmt::format(FY("The file '{0}' was renamed to '{1}'.\n"), original_file_name.string(), new_file_name.string()));
 }
@@ -2414,6 +2451,7 @@ cleanup() {
   s_kax_sh_void.reset();
   s_kax_chapters_void.reset();
   s_void_after_track_headers.reset();
+  s_created_output_files.clear();
 
   g_packetizers.clear();
   g_files.clear();
