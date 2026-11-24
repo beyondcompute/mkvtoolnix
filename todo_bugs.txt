@@ -598,7 +598,7 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
     Fix: Gate `measure()` on `reply.is_ok()`.
     Verification: Gated measure() on reply.is_ok() when brings_files is true.
 
-[ ] Fix UI rendering, contrast, and layout edge cases.
+[x] Fix UI rendering, contrast, and layout edge cases.
     Files: tui-rust/src/layout.rs:384-389,648-658,727-746,967-979,
            tui-rust/src/ui/editor.rs:569,
            tui-rust/src/ui/status.rs:118,206-293,470-485,
@@ -633,8 +633,12 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
     - `Layout::scroll_off` (layout.rs:104) is dead/unused; `pace.rs:19-25`
       comments disagree with `remaining()`/`stepped()` (shows `"0:00 left"` at
       99% of short slow runs).
+    Fix: Fixed every live edge case across `layout.rs`, `mouse.rs`, `pace.rs`,
+    `ui/editor.rs`, `ui/path_box.rs`, `ui/status.rs`, and `ui/tracks.rs`
+    (`Layout::scroll_off` was already removed, and `path_box.rs` already used
+    `theme.alert_notice()`), with unit tests for each case.
 
-[ ] Fix path dialog, symlink, and filesystem edge cases in `paths.rs`.
+[x] Fix path dialog, symlink, and filesystem edge cases in `paths.rs`.
     Files: tui-rust/src/paths.rs:28-30,64-125,150-163,
            tui-rust/src/app.rs:1340-1355,
            tui-rust/src/main.rs:202-206
@@ -654,6 +658,11 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
       `/tmp/mkvtoolnix-tui-viewed-attachments`) risk collisions/symlink issues on
       multi-user hosts.
     - `to_string_lossy()` corrupts non-UTF-8 Unix filenames to U+FFFD.
+    Fix: Followed symlinks via `fs::metadata`, normalized `..` in
+    `parent_directory`, fixed `expand("~")` and `with_separator`, filtered
+    before truncation in `Saving::relist` via `matching_where`, and replaced
+    predictable `/tmp` dirs with `0o700` `create_private_temp_dir` (non-UTF-8
+    `OsString` wire/UI plumbing deferred).
 
 [x] Fix `document.rs` round-trip bugs on whitespace, newlines, and chapter keys.
     Files: tui-rust/src/document.rs:137-142,190-194,230,285,349-374,395,408-410,
@@ -683,7 +692,7 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
     Verification: Reaping spawned child on detached waiter thread; Windows uses
     cmd /C start; verified by launcher_command_construction unit test.
 
-[ ] Fix OSC 11 terminal probe escape-byte leak, `EINTR`, non-interactive runs,
+[x] Fix OSC 11 terminal probe escape-byte leak, `EINTR`, non-interactive runs,
     and `parse_background` overflow.
     Files: tui-rust/src/theme.rs:622-709, tui-rust/src/main.rs:221
     Problems:
@@ -696,6 +705,10 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
     - `16u64.pow(digits.len() as u32)` overflows/panics on >= 16 leading-zero
       hex digits, and `parse_background` does not verify the `\x1b]11;` prefix.
     - No `Drop` guard restores raw mode if `query_background` panics.
+    Fix: Skipped `/dev/tty` probing via `selected_theme_offline` for `--once`
+    and `--inspect`, added `RawModeGuard`, `EINTR` retry, DA1 (`\x1b[c`)
+    sentinel draining, strict `\x1b]11;rgb:` prefix check, and 4-digit hex
+    capping in `parse_background`, with unit tests.
 
 
 ARCHITECTURAL DEBT AND DESIGN GAPS
