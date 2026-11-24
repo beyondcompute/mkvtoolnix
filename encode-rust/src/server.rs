@@ -182,7 +182,17 @@ impl WorkerGuard {
         }
     }
 
-    fn cleanup_staging(&mut self) {
+    fn cleanup_and_reset(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        // Kill/reap any child still registered in state and reset encoding/phase before
+        // joining complaints (so stderr reaches EOF) and before emitting FINISHED.
+        self.state.finish_worker();
+        if let Some(complaints) = self.complaints.take() {
+            let _ = complaints.join();
+        }
         if let Some(dir) = self.staging_dir.take() {
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -191,9 +201,7 @@ impl WorkerGuard {
     fn send_outcome(&mut self, outcome: wire::Finished) {
         if !self.outcome_sent {
             self.outcome_sent = true;
-            if outcome.status != wire::Outcome::Ok {
-                self.cleanup_staging();
-            }
+            self.cleanup_and_reset();
             self.output.notify(
                 wire::note::FINISHED,
                 serde_json::to_value(outcome).unwrap_or_default(),
@@ -204,16 +212,7 @@ impl WorkerGuard {
 
 impl Drop for WorkerGuard {
     fn drop(&mut self) {
-        if let Some(complaints) = self.complaints.take() {
-            let _ = complaints.join();
-        }
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        if let Some(dir) = self.staging_dir.take() {
-            let _ = std::fs::remove_dir_all(&dir);
-        }
+        self.cleanup_and_reset();
         if !self.outcome_sent {
             self.outcome_sent = true;
             let failure = failed("the encode worker terminated unexpectedly".to_owned());
@@ -222,7 +221,6 @@ impl Drop for WorkerGuard {
                 serde_json::to_value(failure).unwrap_or_default(),
             );
         }
-        self.state.finish_worker();
     }
 }
 

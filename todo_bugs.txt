@@ -388,7 +388,7 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     Verified by unit tests in `ffmpeg.rs` and `server.rs` plus
     `an_index_that_names_a_video_stream_is_refused` in `against_ffmpeg.rs`.
 
-[ ] Stop dropping child stdout/stderr drain threads on non-UTF-8 bytes and cap
+[x] Stop dropping child stdout/stderr drain threads on non-UTF-8 bytes and cap
     stderr memory.
     Files: encode-rust/src/ffmpeg.rs:583-589, encode-rust/src/server.rs:432,
            tui-rust/src/core/client.rs:237
@@ -396,10 +396,12 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     non-UTF-8 byte, closing the pipe and sending `SIGPIPE` to `ffmpeg` or
     `mkvtoolnix-core`. `ffmpeg::drain` also collects stderr with no size cap,
     risking OOM or frames exceeding `MAXIMUM_MESSAGE` (64 MiB).
-    Fix: Read raw byte lines (`read_until(b'\n')` + `String::from_utf8_lossy`)
-    and keep a bounded tail buffer for stderr.
+    Fix: Replaced `.lines()` with bounded raw byte-line reading
+    (`read_until(b'\n')` + `from_utf8_lossy`) in `ffmpeg.rs`, `server.rs`, and
+    `client.rs`, and capped `ffmpeg::drain` to a 256 KiB tail buffer, with unit
+    tests.
 
-[ ] Fix worker panic wedge, early-return cleanup leak, and abort-vs-finish race
+[x] Fix worker panic wedge, early-return cleanup leak, and abort-vs-finish race
     in `encode-rust`.
     Files: encode-rust/src/server.rs:263,334-342,374-386,457-486
     Problem: (1) If the worker thread panics, `state.encoding` stays `true`
@@ -410,10 +412,11 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     right before `encode.finished {status: "ok"}`. (4) `create_new(true)` closes
     the fd before `ffmpeg -y` reopens by path (TOCTOU symlink window in shared
     directories).
-    Fix: Use a RAII guard in the worker to always reset `encoding` and clean up
-    uncommitted output, join `complaints` on all exits, synchronize stop/finish
-    state, and stage output inside a private temp directory beside the target
-    before atomic rename.
+    Fix: Added `WorkerGuard` RAII cleanup (reaping child, resetting state,
+    joining `complaints`, removing uncommitted staging before notifying
+    `FINISHED`), `Running -> Finishing` phase synchronization for abort, and
+    `0o700` private temp-dir staging with non-clobbering publish, with unit and
+    integration tests.
 
 [x] Avoid remixing lossless codecs via fallback `aformat` and fix minor
     `ffmpeg.rs` helpers.
@@ -430,7 +433,7 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     `which`, required exit success in `Ffmpeg::find()`, added extended layouts,
     and added unit tests.
 
-[ ] Fix sidecar startup, handshake, and path discovery in `tui-rust`.
+[x] Fix sidecar startup, handshake, and path discovery in `tui-rust`.
     Files: tui-rust/src/encoder.rs:42-90,101-129,
            tui-rust/src/main.rs:270,308-325,
            tui-rust/src/session.rs:783-798
@@ -444,10 +447,11 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     (5) `encoder::candidates()` only checks compile-time `CARGO_MANIFEST_DIR`
     and never checks `current_exe().parent()` or `$PATH`; `MTX_ENCODE=""` yields
     `Missing([""])`.
-    Fix: Perform `core.hello`, shut down `mtx-encode` on `NoFfmpeg`, only start
-    `mtx-encode` in `interactive()`, check `symlink_metadata().is_err()` in
-    `available_encoded_path`, and include `current_exe().parent()` / `$PATH` in
-    candidate lookup.
+    Fix: Added `core.hello` protocol check, shut down `mtx-encode` on
+    `NoFfmpeg`/errors, deferred startup to interactive runs in `main.rs`,
+    checked `symlink_metadata().is_err()` + writable fallback in
+    `available_encoded_path`, and ignored empty `MTX_ENCODE` while searching
+    `current_exe().parent()` and `$PATH`, with unit tests.
 
 [ ] Resolve mkvmerge track ID vs ffmpeg stream index mismatch on non-MKV files.
     Files: tui-rust/src/session.rs:750-758, encode-rust/src/server.rs:292-318,
