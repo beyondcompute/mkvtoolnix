@@ -5,9 +5,9 @@
 //! inherited. That is the same rule `mkvtoolnix-core`'s main.cpp keeps by
 //! redirecting `g_mm_stdio` to stderr, and for the same reason.
 
-use std::fs::OpenOptions;
 use std::io::{BufReader, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 use encode_protocol as wire;
 
 use crate::ffmpeg::{self, Ffmpeg, Job, Running};
+
+static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Bumped only on a breaking change. Additive features are announced as
 /// capabilities, so a front-end can find one missing rather than fail on it.
@@ -43,40 +45,76 @@ impl Output {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum RunPhase {
+    #[default]
+    Idle,
+    Running,
+    Stopping,
+    Finishing,
+}
+
+#[derive(Default)]
+struct StateInner {
+    phase: RunPhase,
+    child: Option<std::process::Child>,
+}
+
 /// What is running, if anything. One at a time: encoding is bound by the disk
 /// and the CPU alike, and two at once finish later than two in a row.
 #[derive(Default)]
 struct State {
     encoding: AtomicBool,
     stopping: AtomicBool,
-    /// The process itself, so that stopping can reach it.
-    ///
-    /// Setting a flag and waiting for the reader to notice is not enough: the
-    /// reader is blocked on ffmpeg's next line, and ffmpeg says nothing while it
-    /// is working hard. A scripted encode that paused for thirty seconds took
-    /// thirty seconds to stop, which is the same as not stopping.
-    ///
-    /// Killed here instead. That closes its stdout, which ends the reader
-    /// immediately, and the thread goes on to tidy up.
-    child: Mutex<Option<std::process::Child>>,
+    inner: Mutex<StateInner>,
     /// Kept so shutdown can wait until the child has been reaped and its
     /// reserved output has either become complete or been removed.
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl State {
-    fn request_stop(&self) {
-        self.stopping.store(true, Ordering::SeqCst);
+    fn request_abort(&self) -> Result<wire::Stopping, (i64, String)> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match inner.phase {
+            RunPhase::Running => {
+                inner.phase = RunPhase::Stopping;
+                self.stopping.store(true, Ordering::SeqCst);
+                if let Some(child) = inner.child.as_mut() {
+                    let _ = child.kill();
+                }
+                Ok(wire::Stopping { stopping: true })
+            }
+            RunPhase::Stopping => Ok(wire::Stopping { stopping: true }),
+            RunPhase::Idle | RunPhase::Finishing => Err((-32011, "nothing is running".to_owned())),
+        }
+    }
 
-        if let Ok(mut held) = self.child.lock()
-            && let Some(child) = held.as_mut()
-        {
+    fn request_stop(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.phase = RunPhase::Stopping;
+        self.stopping.store(true, Ordering::SeqCst);
+        if let Some(child) = inner.child.as_mut() {
             let _ = child.kill();
         }
     }
 
+    fn finish_worker(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut child) = inner.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        inner.phase = RunPhase::Idle;
+        self.encoding.store(false, Ordering::SeqCst);
+        self.stopping.store(false, Ordering::SeqCst);
+    }
+
     fn join_worker(&self) {
-        let worker = self.worker.lock().ok().and_then(|mut held| held.take());
+        let worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if let Some(worker) = worker {
             let _ = worker.join();
         }
@@ -86,6 +124,105 @@ impl State {
         if !self.encoding.load(Ordering::SeqCst) {
             self.join_worker();
         }
+    }
+}
+
+/// Publishes a staged file to destination without clobbering an existing file.
+fn publish(staged: &Path, destination: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(staged, destination) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(staged);
+            Ok(())
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Err(err),
+        Err(_) => {
+            if std::fs::symlink_metadata(destination).is_ok() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("the output already exists: {}", destination.display()),
+                ));
+            }
+            std::fs::rename(staged, destination)
+        }
+    }
+}
+
+/// RAII cleanup guard for the encode worker thread.
+///
+/// Ensures that even on panic, early return, or abort:
+/// - Stderr drain thread is joined
+/// - Child process is reaped
+/// - Uncommitted staged output directory is removed
+/// - An encode.finished failure notification is sent if no outcome was emitted yet
+/// - State (encoding, stopping, phase) is cleanly reset
+struct WorkerGuard {
+    state: Arc<State>,
+    output: Arc<Output>,
+    staging_dir: Option<PathBuf>,
+    child: Option<std::process::Child>,
+    complaints: Option<std::thread::JoinHandle<String>>,
+    outcome_sent: bool,
+}
+
+impl WorkerGuard {
+    fn new(state: Arc<State>, output: Arc<Output>, staging_dir: PathBuf) -> Self {
+        Self {
+            state,
+            output,
+            staging_dir: Some(staging_dir),
+            child: None,
+            complaints: None,
+            outcome_sent: false,
+        }
+    }
+
+    fn commit_staging(&mut self) {
+        if let Some(dir) = self.staging_dir.take() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    fn cleanup_staging(&mut self) {
+        if let Some(dir) = self.staging_dir.take() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    fn send_outcome(&mut self, outcome: wire::Finished) {
+        if !self.outcome_sent {
+            self.outcome_sent = true;
+            if outcome.status != wire::Outcome::Ok {
+                self.cleanup_staging();
+            }
+            self.output.notify(
+                wire::note::FINISHED,
+                serde_json::to_value(outcome).unwrap_or_default(),
+            );
+        }
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        if let Some(complaints) = self.complaints.take() {
+            let _ = complaints.join();
+        }
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(dir) = self.staging_dir.take() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        if !self.outcome_sent {
+            self.outcome_sent = true;
+            let failure = failed("the encode worker terminated unexpectedly".to_owned());
+            self.output.notify(
+                wire::note::FINISHED,
+                serde_json::to_value(failure).unwrap_or_default(),
+            );
+        }
+        self.state.finish_worker();
     }
 }
 
@@ -260,13 +397,8 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
         wire::method::RUN => start(params, output, state),
 
         wire::method::ABORT => {
-            if !state.encoding.load(Ordering::SeqCst) {
-                return Err((-32011, "nothing is running".to_owned()));
-            }
-
-            state.request_stop();
-
-            answered(wire::Stopping { stopping: true })
+            let stopping = state.request_abort()?;
+            answered(stopping)
         }
 
         wire::method::STATE => answered(wire::Encoding {
@@ -291,42 +423,68 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
 
     // What that index actually names, asked before anything is reserved or
     // started.
-    //
-    // The number arrives from a caller that counted differently: the front-end
-    // sends mkvmerge's track id and this side spends it as an ffmpeg stream
-    // index. For Matroska the two agree, which is why this has always worked;
-    // for a container where they do not, the index lands on another stream and
-    // the encode is of the wrong thing. Refused here when that other stream is
-    // not audio, which is the half that can be seen from this side.
-    //
-    // Only when ffmpeg named a kind. No kind means it could not describe the
-    // file, or there is no such stream -- and ffmpeg says both of those better
-    // than a guess from here would ("Stream map '0:9' matches no streams").
     let about = audio_source(&found, std::path::Path::new(source), asked.track)?;
 
     // Reap the previous completed worker before its slot is reused.
     state.reap_finished_worker();
 
-    // Test and set, so that two calls in a row cannot both start one. Asking
-    // first and setting afterwards leaves room between the two.
-    if state.encoding.swap(true, Ordering::SeqCst) {
-        return Err((-32012, "an encode is already running".to_owned()));
+    {
+        let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.phase != RunPhase::Idle || state.encoding.swap(true, Ordering::SeqCst) {
+            return Err((-32012, "an encode is already running".to_owned()));
+        }
+        inner.phase = RunPhase::Running;
+        inner.child = None;
     }
     state.stopping.store(false, Ordering::SeqCst);
 
-    // `create_new` is the ownership boundary. ffmpeg may overwrite this empty
-    // reservation with `-y`, and failure/abort may delete it, because it cannot
-    // have existed before this request. A caller-selected or raced-in file is
-    // never silently replaced and never mistaken for ours during cleanup.
-    if let Err(error) = OpenOptions::new().write(true).create_new(true).open(target) {
-        state.encoding.store(false, Ordering::SeqCst);
-        let message = if error.kind() == std::io::ErrorKind::AlreadyExists {
-            format!("the output already exists: {target}")
-        } else {
-            format!("the output could not be reserved: {error}")
-        };
-        return Err((-32013, message));
+    if std::fs::symlink_metadata(target).is_ok() {
+        state.finish_worker();
+        return Err((-32013, format!("the output already exists: {target}")));
     }
+
+    let target_path = std::path::Path::new(target);
+    let parent = target_path.parent().unwrap_or_else(|| std::path::Path::new(""));
+    let parent = if parent.as_os_str().is_empty() {
+        std::path::Path::new(".")
+    } else {
+        parent
+    };
+
+    let mut dir_builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        dir_builder.mode(0o700);
+    }
+
+    let file_name = target_path
+        .file_name()
+        .unwrap_or_else(|| std::ffi::OsStr::new("output"));
+
+    let mut staging_dir = None;
+    for _ in 0..100 {
+        let counter = STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".mtx-encode-stage-{}-{counter}", std::process::id()));
+        match dir_builder.create(&candidate) {
+            Ok(()) => {
+                staging_dir = Some(candidate);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                state.finish_worker();
+                return Err((-32013, format!("the output could not be reserved: {e}")));
+            }
+        }
+    }
+
+    let Some(staging_dir) = staging_dir else {
+        state.finish_worker();
+        return Err((-32013, "the output could not be reserved: failed to create unique temporary directory".to_owned()));
+    };
+
+    let staged_file = staging_dir.join(file_name);
 
     let codec = asked.codec.clone();
 
@@ -336,21 +494,10 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
             .as_deref()
             .map(|codec| found.channel_layouts(codec))
             .unwrap_or_default(),
-        // From the request, and required there: this was `unwrap_or(0)`, so a
-        // caller whose field name did not match encoded the first track instead
-        // and was told it worked.
         track: asked.track,
         output: target.into(),
-        // Absent means copy. That is the pass-through: it proves the whole path
-        // -- start a process, report progress, produce a file -- without an
-        // encoder being involved at all.
         codec,
         bitrate: asked.bitrate.clone(),
-        // Asked of ffmpeg when the caller does not know, which is the usual
-        // case. Without it there is no fraction to report, and reporting
-        // nothing was indistinguishable from not running.
-        // The caller's, when it has one; otherwise the probe above already asked
-        // -- so this costs no extra run of ffmpeg for having checked the kind.
         duration_ms: asked.duration_ms.or(about.duration_ms),
     };
 
@@ -359,21 +506,33 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         .iter()
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
+
+    let staged_job = Job {
+        output: staged_file.clone(),
+        ..job.clone()
+    };
+
     let output = Arc::clone(output);
     let worker_state = Arc::clone(state);
 
     let worker = std::thread::spawn(move || {
-        let outcome = run(&found, &job, &output, &worker_state);
-
-        worker_state.encoding.store(false, Ordering::SeqCst);
-
-        // Last, and always. A front-end that never hears this shows a bar for
-        // ever -- which is why `encode.state` exists as well, so a lost
-        // notification is a missed refresh rather than a stuck screen.
-        output.notify(
-            wire::note::FINISHED,
-            serde_json::to_value(outcome).unwrap_or_default(),
+        let mut guard = WorkerGuard::new(
+            Arc::clone(&worker_state),
+            Arc::clone(&output),
+            staging_dir,
         );
+
+        let outcome = run(
+            &found,
+            &job,
+            &staged_job,
+            &staged_file,
+            &output,
+            &worker_state,
+            &mut guard,
+        );
+
+        guard.send_outcome(outcome);
     });
 
     *state
@@ -387,13 +546,18 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
     })
 }
 
-fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> wire::Finished {
-    use std::io::BufRead;
-
-    let mut running = match Running::start(found, job) {
+fn run(
+    found: &Ffmpeg,
+    job: &Job,
+    staged_job: &Job,
+    staged_file: &std::path::Path,
+    output: &Arc<Output>,
+    state: &Arc<State>,
+    guard: &mut WorkerGuard,
+) -> wire::Finished {
+    let mut running = match Running::start(found, staged_job) {
         Ok(running) => running,
         Err(error) => {
-            let _ = std::fs::remove_file(&job.output);
             return failed(error.to_string());
         }
     };
@@ -401,34 +565,26 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> w
     let stdout = running.child.stdout.take();
     let stderr = running.child.stderr.take();
 
-    // Handed over so that `encode.abort` can reach it. Taken back below to be
-    // waited on -- a child nobody waits for is a zombie.
-    if let Ok(mut held) = state.child.lock() {
-        *held = Some(running.child);
-
-        // Abort or shutdown may have won the race between marking the job as
-        // active and registering its child. Honour it before reading a byte.
-        if state.stopping.load(Ordering::SeqCst)
-            && let Some(child) = held.as_mut()
-        {
-            let _ = child.kill();
+    {
+        let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.phase == RunPhase::Stopping {
+            let _ = running.child.kill();
         }
+        inner.child = Some(running.child);
     }
 
-    // stderr on a thread of its own: ffmpeg writes its diagnostics there, and a
-    // pipe nobody reads fills and stops the process it belongs to.
     let complaints = std::thread::spawn(move || stderr.map(ffmpeg::drain).unwrap_or_default());
+    guard.complaints = Some(complaints);
 
     if let Some(stdout) = stdout {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+
+        while let Ok(Some(line)) = ffmpeg::read_line_lossy(&mut reader, &mut buf, ffmpeg::MAX_LINE_LEN) {
             if state.stopping.load(Ordering::SeqCst) {
                 break;
             }
 
-            // Sent whether or not there is a percentage in it. "How far" and
-            // "still going" are different facts, and a front-end that hears
-            // only the first cannot tell a silent encoder from a stopped one --
-            // which is exactly what an unknown duration used to look like.
             if let Some(microseconds) = ffmpeg::out_time_of(&line) {
                 let progress = wire::Progress {
                     percent: job
@@ -445,22 +601,25 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> w
         }
     }
 
-    let mut child = state.child.lock().ok().and_then(|mut held| held.take());
+    let (mut child, should_abort) = {
+        let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let child = inner.child.take();
+        let should_abort = if inner.phase == RunPhase::Stopping {
+            true
+        } else {
+            inner.phase = RunPhase::Finishing;
+            false
+        };
+        (child, should_abort)
+    };
+    guard.child = child.take();
 
-    if state.stopping.load(Ordering::SeqCst) {
-        if let Some(child) = child.as_mut() {
-            // Already killed by the abort in most cases; harmless to repeat, and
-            // the one that matters is the wait.
+    if should_abort {
+        if let Some(child) = guard.child.as_mut() {
             let _ = child.kill();
             let _ = child.wait();
         }
-
-        // Whatever it had written is removed. An encode is abandoned rather
-        // than paused -- nothing resumes it -- and a partial file with a
-        // finished file's name is litter that looks like a result. The same
-        // answer the core reached for an interrupted mux.
-        let _ = std::fs::remove_file(&job.output);
-        let _ = complaints.join();
+        let _ = guard.complaints.take().and_then(|h| h.join().ok());
 
         return wire::Finished {
             status: wire::Outcome::Aborted,
@@ -471,49 +630,57 @@ fn run(found: &Ffmpeg, job: &Job, output: &Arc<Output>, state: &Arc<State>) -> w
         };
     }
 
-    let status = match child.as_mut() {
+    let status = match guard.child.as_mut() {
         Some(child) => child.wait(),
         None => return failed("the encoder went missing".to_owned()),
     };
 
-    let complaints = complaints.join().unwrap_or_default();
+    let complaints = guard
+        .complaints
+        .take()
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
 
     match status {
-        Ok(status) if status.success() => wire::Finished {
-            status: wire::Outcome::Ok,
-            output: Some(job.output.to_string_lossy().into_owned()),
-            bytes: Some(
-                std::fs::metadata(&job.output)
-                    .map(|meta| meta.len())
-                    .unwrap_or(0),
-            ),
-            exit_code: None,
-            error: None,
-        },
-
-        Ok(status) => {
-            // Nothing usable was produced, so nothing usable is left. The
-            // original track is what the front-end will mux, which is what
-            // makes "if it failed, it failed" a complete answer.
-            let _ = std::fs::remove_file(&job.output);
-
-            wire::Finished {
-                status: wire::Outcome::Failed,
-                output: None,
-                bytes: None,
-                exit_code: status.code(),
-                error: Some(if complaints.is_empty() {
-                    "ffmpeg failed".to_owned()
-                } else {
-                    complaints
-                }),
+        Ok(status) if status.success() => {
+            match publish(staged_file, &job.output) {
+                Ok(()) => {
+                    guard.commit_staging();
+                    let bytes = std::fs::metadata(&job.output)
+                        .map(|meta| meta.len())
+                        .unwrap_or(0);
+                    wire::Finished {
+                        status: wire::Outcome::Ok,
+                        output: Some(job.output.to_string_lossy().into_owned()),
+                        bytes: Some(bytes),
+                        exit_code: None,
+                        error: None,
+                    }
+                }
+                Err(err) => {
+                    let message = if err.kind() == std::io::ErrorKind::AlreadyExists {
+                        format!("the output already exists: {}", job.output.display())
+                    } else {
+                        format!("failed to publish output: {err}")
+                    };
+                    failed(message)
+                }
             }
         }
 
-        Err(error) => {
-            let _ = std::fs::remove_file(&job.output);
-            failed(error.to_string())
-        }
+        Ok(status) => wire::Finished {
+            status: wire::Outcome::Failed,
+            output: None,
+            bytes: None,
+            exit_code: status.code(),
+            error: Some(if complaints.is_empty() {
+                "ffmpeg failed".to_owned()
+            } else {
+                complaints
+            }),
+        },
+
+        Err(error) => failed(error.to_string()),
     }
 }
 
@@ -618,5 +785,115 @@ mod tests {
             &state,
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn abort_vs_finish_synchronization() {
+        use super::RunPhase;
+
+        let state = Arc::new(State::default());
+
+        // Idle: abort rejected
+        assert_eq!(state.request_abort().unwrap_err().0, -32011);
+
+        // Running: abort accepted
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.phase = RunPhase::Running;
+            state.encoding.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let stopping = state.request_abort().expect("should accept abort when running");
+        assert!(stopping.stopping);
+
+        // When finishing: abort rejected so stopping: true is never sent right before finish ok
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.phase = RunPhase::Finishing;
+        }
+        assert_eq!(state.request_abort().unwrap_err().0, -32011);
+    }
+
+    #[test]
+    fn publish_refuses_to_clobber_existing_file() {
+        use super::publish;
+
+        let temp = std::env::temp_dir().join(format!("mtx-test-pub-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&temp);
+
+        let staged = temp.join("staged.mka");
+        let dest = temp.join("dest.mka");
+
+        std::fs::write(&staged, b"staged content").unwrap();
+        std::fs::write(&dest, b"preexisting content").unwrap();
+
+        let res = publish(&staged, &dest);
+        assert!(res.is_err());
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            b"preexisting content",
+            "destination must be preserved"
+        );
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn worker_guard_panic_cleans_up_and_resets_state() {
+        use super::{RunPhase, WorkerGuard};
+        use std::sync::atomic::Ordering;
+
+        let output = Arc::new(Output {
+            lock: Mutex::new(()),
+        });
+        let state = Arc::new(State::default());
+
+        let temp = std::env::temp_dir().join(format!("mtx-test-guard-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&temp);
+        let dummy_file = temp.join("staged.tmp");
+        std::fs::write(&dummy_file, b"test").unwrap();
+
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.phase = RunPhase::Running;
+            state.encoding.store(true, Ordering::SeqCst);
+        }
+
+        let worker_state = Arc::clone(&state);
+        let worker_output = Arc::clone(&output);
+        let staging_path = temp.clone();
+
+        let handle = std::thread::spawn(move || {
+            let mut _guard = WorkerGuard::new(worker_state, worker_output, staging_path);
+            panic!("simulated worker panic");
+        });
+
+        let _ = handle.join();
+
+        assert!(!state.encoding.load(Ordering::SeqCst));
+        assert_eq!(state.inner.lock().unwrap().phase, RunPhase::Idle);
+        assert!(!temp.exists(), "staging dir should be removed on worker panic");
+    }
+
+    #[test]
+    fn stdout_reading_handles_non_utf8_progress() {
+        use crate::ffmpeg::{self, out_time_of, read_line_lossy};
+        use std::io::BufReader;
+
+        let mut input = Vec::new();
+        input.extend_from_slice(b"out_time_us=1000000\n");
+        input.extend_from_slice(b"invalid utf8 byte: \xff\xfe\n");
+        input.extend_from_slice(b"out_time_us=2000000\n");
+
+        let mut reader = BufReader::new(&input[..]);
+        let mut buf = Vec::new();
+        let mut times = Vec::new();
+
+        while let Ok(Some(line)) = read_line_lossy(&mut reader, &mut buf, ffmpeg::MAX_LINE_LEN) {
+            if let Some(t) = out_time_of(&line) {
+                times.push(t);
+            }
+        }
+
+        assert_eq!(times, vec![1_000_000, 2_000_000]);
     }
 }

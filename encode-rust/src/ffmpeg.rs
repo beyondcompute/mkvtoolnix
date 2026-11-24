@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -275,6 +275,7 @@ impl Ffmpeg {
 }
 
 /// What to make, from what.
+#[derive(Clone, Debug)]
 pub struct Job {
     pub source: PathBuf,
     /// What the chosen encoder will accept, so a layout it will not can be
@@ -742,13 +743,91 @@ pub fn which_in(program: &str, path_var: Option<std::ffi::OsString>) -> Option<P
     })
 }
 
-/// Reads a child's stderr to the end, for the message when it fails.
+pub const MAX_STDERR_BYTES: usize = 256 * 1024;
+pub const MAX_LINE_LEN: usize = 64 * 1024;
+
+/// Reads raw byte lines lossily up to `max_line_len`, discarding line overflow.
+///
+/// Returns `Ok(Some(line))` for each line read, or `Ok(None)` on EOF.
+/// Non-UTF-8 bytes are converted using replacement characters so streams never
+/// bail prematurely with an error.
+pub fn read_line_lossy<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_line_len: usize,
+) -> std::io::Result<Option<String>> {
+    buf.clear();
+    loop {
+        match reader.by_ref().take(max_line_len as u64).read_until(b'\n', buf) {
+            Ok(0) => return Ok(None),
+            Ok(_) => {
+                if buf.len() >= max_line_len && !buf.ends_with(b"\n") {
+                    loop {
+                        let available = match reader.fill_buf() {
+                            Ok(bytes) => bytes,
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        };
+                        if available.is_empty() {
+                            break;
+                        }
+                        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+                            reader.consume(pos + 1);
+                            break;
+                        }
+                        let len = available.len();
+                        reader.consume(len);
+                    }
+                }
+
+                let mut slice = &buf[..];
+                while let Some(&last) = slice.last() {
+                    if last == b'\n' || last == b'\r' {
+                        slice = &slice[..slice.len() - 1];
+                    } else {
+                        break;
+                    }
+                }
+
+                return Ok(Some(String::from_utf8_lossy(slice).into_owned()));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Reads a child's stderr to the end, retaining a bounded tail for the message when it fails.
+///
+/// Non-UTF-8 bytes are converted lossily so reading never drops early and sends SIGPIPE
+/// to the child. Memory is bounded to `MAX_STDERR_BYTES` so runaway stderr output can
+/// neither OOM nor exceed `MAXIMUM_MESSAGE`.
 pub fn drain(reader: impl std::io::Read) -> String {
-    BufReader::new(reader)
-        .lines()
-        .map_while(Result::ok)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut reader = BufReader::new(reader);
+    let mut buf = Vec::new();
+    let mut queue: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    let mut total_line_bytes = 0;
+
+    while let Ok(Some(line)) = read_line_lossy(&mut reader, &mut buf, MAX_LINE_LEN) {
+        let line_len = line.len();
+        let line = if line_len > MAX_STDERR_BYTES {
+            line[line.len() - MAX_STDERR_BYTES..].to_string()
+        } else {
+            line
+        };
+        let line_len = line.len();
+
+        while !queue.is_empty() && (total_line_bytes + line_len + queue.len()) > MAX_STDERR_BYTES {
+            if let Some(front) = queue.pop_front() {
+                total_line_bytes -= front.len();
+            }
+        }
+
+        total_line_bytes += line_len;
+        queue.push_back(line);
+    }
+
+    queue.into_iter().collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]
@@ -1242,5 +1321,36 @@ Input #0, mpegts, from 'transport.ts':
         }
 
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn drain_handles_non_utf8_bytes_without_dropping() {
+        use super::drain;
+        let input = b"line 1\nline with invalid utf8: \xff\xfe\xfd\nline 3\n";
+        let drained = drain(&input[..]);
+        assert!(drained.contains("line 1"));
+        assert!(drained.contains("line with invalid utf8: "));
+        assert!(drained.contains("line 3"));
+    }
+
+    #[test]
+    fn drain_retains_tail_on_large_output() {
+        use super::{drain, MAX_STDERR_BYTES};
+        let mut large_input = Vec::new();
+        for i in 0..20_000 {
+            large_input.extend_from_slice(format!("stderr line {i:05}\n").as_bytes());
+        }
+        let drained = drain(&large_input[..]);
+        assert!(drained.len() <= MAX_STDERR_BYTES);
+        assert!(drained.contains("stderr line 19999"));
+        assert!(!drained.contains("stderr line 00000"));
+    }
+
+    #[test]
+    fn drain_caps_line_without_newline() {
+        use super::{drain, MAX_STDERR_BYTES};
+        let input = vec![b'x'; MAX_STDERR_BYTES * 2];
+        let drained = drain(&input[..]);
+        assert!(drained.len() <= MAX_STDERR_BYTES);
     }
 }

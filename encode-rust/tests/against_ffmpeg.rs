@@ -513,8 +513,17 @@ fn a_stopped_encode_leaves_nothing_behind() {
     // Waited until it is really working, so there is a partial file to be left
     // behind if nothing removes it.
     sidecar.wait_for("encode.progress");
+    let has_staged = std::fs::read_dir(&directory)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".mtx-encode-stage-")
+        });
     assert!(
-        output.exists(),
+        has_staged || output.exists(),
         "the fixture should have written something to stop"
     );
 
@@ -532,6 +541,16 @@ fn a_stopped_encode_leaves_nothing_behind() {
         "a stopped encode must leave nothing at {}",
         output.display()
     );
+    let remaining_staged = std::fs::read_dir(&directory)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".mtx-encode-stage-")
+        });
+    assert!(!remaining_staged, "a stopped encode left staging behind");
 
     assert_eq!(
         sidecar.call("encode.state", json!({}))["result"]["encoding"],
@@ -620,8 +639,17 @@ fn shutdown_stops_the_child_and_cleans_its_output() {
         }),
     );
     sidecar.wait_for("encode.progress");
+    let has_staged = std::fs::read_dir(&directory)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".mtx-encode-stage-")
+        });
     assert!(
-        output.exists(),
+        has_staged || output.exists(),
         "the fixture should have written a partial output"
     );
 
@@ -642,6 +670,16 @@ fn shutdown_stops_the_child_and_cleans_its_output() {
         "the sidecar did not stop promptly"
     );
     assert!(!output.exists(), "shutdown left the partial output behind");
+    let remaining_staged = std::fs::read_dir(&directory)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".mtx-encode-stage-")
+        });
+    assert!(!remaining_staged, "shutdown left staging directory behind");
 
     let _ = std::fs::remove_dir_all(&directory);
 }
