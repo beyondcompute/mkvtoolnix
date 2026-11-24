@@ -27,5 +27,7 @@ private:
 
 QStringList existingMuxOutputs(MuxConfig const &config);
 QVariantList identifyMuxOutputs(QStringList const &paths);
+QStringList collectInputPaths(MuxConfig const &config, QStringList const &options = {});
+bool isSourcePath(QString const &destination, QStringList const &sources);
 
 }

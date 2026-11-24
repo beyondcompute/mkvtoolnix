@@ -102,16 +102,6 @@ collectSourcePaths(QList<Merge::SourceFilePtr> const &files,
   }
 }
 
-bool
-isSourcePath(QString const &destination,
-             QStringList const &sources) {
-  auto target = mtx::fs::to_path(destination);
-  return std::any_of(sources.begin(), sources.end(), [&target](auto const &source) {
-    boost::system::error_code error;
-    return boost::filesystem::equivalent(target, mtx::fs::to_path(source), error);
-  });
-}
-
 void
 collectOptionInputs(QStringList const &options,
                     QStringList &paths) {
@@ -144,6 +134,34 @@ collectOptionInputs(QStringList const &options,
   }
 }
 
+}
+
+bool
+isSourcePath(QString const &destination,
+             QStringList const &sources) {
+  auto target = mtx::fs::to_path(destination);
+  return std::any_of(sources.begin(), sources.end(), [&target](auto const &source) {
+    boost::system::error_code error;
+    return boost::filesystem::equivalent(target, mtx::fs::to_path(source), error);
+  });
+}
+
+QStringList
+collectInputPaths(MuxConfig const &config,
+                  QStringList const &options) {
+  QStringList inputs = { config.m_chapters, config.m_globalTags, config.m_segmentInfo };
+  auto segmentReferences = config.m_segmentUIDs.split(QLatin1Char{','});
+  segmentReferences << config.m_previousSegmentUID << config.m_nextSegmentUID;
+  for (auto const &reference : segmentReferences)
+    if (reference.startsWith(QLatin1Char{'='}))
+      inputs << reference.mid(1);
+  for (auto const &attachment : config.m_attachments)
+    inputs << attachment->m_fileName;
+  collectSourcePaths(config.m_files, inputs);
+  collectOptionInputs(options, inputs);
+  inputs.removeAll(QString{});
+  inputs.removeDuplicates();
+  return inputs;
 }
 
 QVariantList
@@ -276,30 +294,31 @@ MuxOutput::prepare(MuxConfig const &config,
   if (config.m_destination.isEmpty() || wanted.fileName().isEmpty() || !m_parent.exists())
     return QY("The destination must name a file in an existing directory: %1").arg(config.m_destination);
 
-  m_inputs = { config.m_chapters, config.m_globalTags, config.m_segmentInfo };
-  auto segmentReferences = config.m_segmentUIDs.split(QLatin1Char{','});
-  segmentReferences << config.m_previousSegmentUID << config.m_nextSegmentUID;
-  for (auto const &reference : segmentReferences)
-    if (reference.startsWith(QLatin1Char{'='}))
-      m_inputs << reference.mid(1);
-  for (auto const &attachment : config.m_attachments)
-    m_inputs << attachment->m_fileName;
-  collectSourcePaths(config.m_files, m_inputs);
-  collectOptionInputs(options, m_inputs);
-  m_inputs.removeAll(QString{});
-  m_inputs.removeDuplicates();
+  m_inputs = collectInputPaths(config, options);
 
   if (isSourcePath(wanted.absoluteFilePath(), m_inputs))
     return QY("The destination would overwrite a source file: %1").arg(config.m_destination);
 
-  // Both front ends consume diagnostics from stdout. mkvmerge handles log
-  // redirection before opening its mux output, outside these checks.
-  if (options.contains(Q("--redirect-output")) || options.contains(Q("-r")))
-    return QY("The front end captures multiplexing diagnostics. Remove --redirect-output or -r from the additional options.");
-
   auto at = options.indexOf(Q("--output"));
   if ((at < 0) || ((at + 1) >= options.size()))
     return QY("The multiplexing command has no destination file.");
+
+  // Both front ends consume diagnostics from stdout. mkvmerge handles log
+  // redirection before opening its mux output, outside these checks.
+  // Reject diagnostics redirection anywhere, and extra destination or option-file overrides.
+  for (qsizetype idx = 0; idx < options.size(); ++idx) {
+    auto const &opt = options[idx];
+    if (opt == Q("--redirect-output") || opt.startsWith(Q("--redirect-output=")) ||
+        (opt.startsWith(Q("-r")) && !opt.startsWith(Q("--"))))
+      return QY("The front end captures multiplexing diagnostics. Remove --redirect-output or -r from the additional options.");
+
+    if (idx > at + 1) {
+      if (opt == Q("-o") || (opt.startsWith(Q("-o")) && !opt.startsWith(Q("--"))) ||
+          opt == Q("--output") || opt.startsWith(Q("--output=")) ||
+          opt.startsWith(QLatin1Char{'@'}))
+        return QY("The multiplexing destination cannot be overridden in additional options.");
+    }
+  }
 
   m_stage = std::make_unique<QTemporaryDir>(m_parent.filePath(Q(".mkvtoolnix-core-XXXXXX")));
   if (!m_stage->isValid())

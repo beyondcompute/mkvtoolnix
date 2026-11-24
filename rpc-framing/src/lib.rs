@@ -148,16 +148,12 @@ fn parse_header_line(line: &[u8], length: &mut Option<usize>) -> Result<(), Fram
                 String::from_utf8_lossy(value).trim()
             ))
         })?;
-        match *length {
-            // Two framers disagreeing about where the body ends is how a
-            // request-smuggling bug starts; refuse rather than pick one.
-            Some(previous) if previous != parsed => {
-                return Err(FramingError::BadHeader(format!(
-                    "conflicting Content-Length: {previous} and {parsed}"
-                )));
-            }
-            _ => *length = Some(parsed),
+        if length.is_some() {
+            return Err(FramingError::BadHeader(
+                "duplicate Content-Length header".to_owned(),
+            ));
         }
+        *length = Some(parsed);
     }
     // Anything else is ignored on purpose, bytes and all: a future header must
     // not break an older client.
@@ -572,6 +568,7 @@ mod tests {
     fn content_length_is_strict_ascii_digits() {
         for value in [
             "+2", "-2", "0x2", "2 2", "", " ", "2.0", "²",
+            "abc", "10foo",
             "\u{a0}2",  // no-break space: str::trim strips it
             "2\u{2003}", // em space
             "99999999999999999999999999", // overflows usize
@@ -591,13 +588,16 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_content_length_must_agree() {
-        assert_eq!(
-            read("Content-Length: 2\r\ncontent-length: 02\r\n\r\n{}").unwrap(),
-            b"{}"
-        );
+    fn duplicate_content_length_is_refused() {
+        assert!(bad_header(read("Content-Length: 2\r\ncontent-length: 02\r\n\r\n{}"))
+            .contains("duplicate"));
         assert!(bad_header(read("Content-Length: 2\r\nContent-Length: 3\r\n\r\n{}x"))
-            .contains("conflicting"));
+            .contains("duplicate"));
+    }
+
+    #[test]
+    fn colonless_header_is_refused() {
+        assert!(bad_header(read("Content-Length 2\r\n\r\n{}")).contains("Content-Length 2"));
     }
 
     #[test]

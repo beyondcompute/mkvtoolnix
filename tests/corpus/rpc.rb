@@ -213,6 +213,54 @@ scenario "an implausible Content-Length is refused rather than waited on" do |c|
   end
 end
 
+scenario "a colon-less header line is refused rather than skipped" do |c|
+  c.write_raw("BadHeaderWithoutColon\r\nContent-Length: 2\r\n\r\n{}")
+  begin
+    c.read_message
+    raise "expected the connection to end rather than an answer"
+  rescue Client::Timeout
+    raise "the server hung instead of refusing the colon-less header"
+  rescue Client::ConnectionClosed
+    # Expected
+  end
+end
+
+scenario "non-digit Content-Length is refused" do |c|
+  c.write_raw("Content-Length: abc\r\n\r\n{}")
+  begin
+    c.read_message
+    raise "expected the connection to end rather than an answer"
+  rescue Client::Timeout
+    raise "the server hung instead of refusing non-digit Content-Length"
+  rescue Client::ConnectionClosed
+    # Expected
+  end
+end
+
+scenario "Content-Length with trailing characters is refused" do |c|
+  c.write_raw("Content-Length: 10foo\r\n\r\n{}")
+  begin
+    c.read_message
+    raise "expected the connection to end rather than an answer"
+  rescue Client::Timeout
+    raise "the server hung instead of refusing Content-Length with trailing characters"
+  rescue Client::ConnectionClosed
+    # Expected
+  end
+end
+
+scenario "duplicate Content-Length is refused" do |c|
+  c.write_raw("Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}")
+  begin
+    c.read_message
+    raise "expected the connection to end rather than an answer"
+  rescue Client::Timeout
+    raise "the server hung instead of refusing duplicate Content-Length"
+  rescue Client::ConnectionClosed
+    # Expected
+  end
+end
+
 scenario "a notification gets no reply" do |c|
   c.notify("merge.state")
   # If the server wrongly answered, this reply would carry the wrong id and
@@ -2725,6 +2773,30 @@ scenario "mux diagnostic redirection cannot replace the destination" do |c, tmp_
   expect(File.binread(destination) == "previous output", "diagnostics replaced the destination")
 end
 
+scenario "mux additional options cannot bypass staging or overwrite protection" do |c, tmp_dir|
+  c.result("merge.addFiles", "paths" => [ tag_test_audio(tmp_dir) ])
+  destination = File.join(tmp_dir, "output.mka")
+  target = File.join(tmp_dir, "bypassed.mka")
+  File.binwrite(target, "original target content")
+  c.result("merge.set", "key" => "destination", "value" => destination)
+
+  [
+    "-o '#{target}'",
+    "--output '#{target}'",
+    "--output='#{target}'",
+    "-o#{target}",
+    "--redirect-output='#{target}'",
+    "-r#{target}",
+    "@#{target}"
+  ].each do |opts|
+    c.result("merge.set", "key" => "additional-options", "value" => opts)
+    c.result("merge.run")
+    outcome = c.wait_for_notification("merge.finished")["params"]
+    expect(outcome["status"] == "failed" && outcome["exitCode"] == -1, "additional options #{opts.inspect} reached mkvmerge: #{outcome.inspect}")
+    expect(File.binread(target) == "original target content", "additional options #{opts.inspect} replaced the target")
+  end
+end
+
 scenario "overwrite approval never allows a mux to replace external chapters" do |c, tmp_dir|
   chapters = File.join(tmp_dir, "chapters.txt")
   original = "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Existing chapter\n"
@@ -3486,6 +3558,30 @@ scenario "saving over a source file or its alias preserves the input" do |c, tmp
     expect(File.identical?(source, aliased) && File.binread(source) == bytes, "saving changed the input or its alias")
   end
   expect(c.result("merge.state") == before, "the refused saves changed the project")
+end
+
+scenario "saving over external chapters tags or attachments is refused and preserves the files" do |c, tmp_dir|
+  chapters = File.join(tmp_dir, "chapters.txt")
+  File.binwrite(chapters, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Chapter 1\n")
+  tags = File.join(tmp_dir, "tags.xml")
+  File.binwrite(tags, "<Tags></Tags>\n")
+  attachment = File.join(tmp_dir, "cover.jpg")
+  File.binwrite(attachment, "fake cover image bytes")
+
+  c.result("merge.addFiles", "paths" => [ tag_test_audio(tmp_dir) ])
+  c.result("merge.set", "key" => "chapters", "value" => chapters)
+  c.result("merge.set", "key" => "global-tags", "value" => tags)
+  c.result("merge.addAttachments", "paths" => [ attachment ])
+
+  [
+    [chapters, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Chapter 1\n"],
+    [tags, "<Tags></Tags>\n"],
+    [attachment, "fake cover image bytes"]
+  ].each do |path, original_bytes|
+    reply = c.call("merge.save", "path" => path)
+    expect(reply.dig("error", "code") == -32602, "saving over #{path} was accepted: #{reply.inspect}")
+    expect(File.binread(path) == original_bytes, "saving changed #{path}")
+  end
 end
 
 scenario "validate answers both questions the GUI asks before muxing" do |c, tmp_dir|

@@ -398,14 +398,15 @@ Session::stopScanning(std::function<void()> onWait) {
   // while a thread still had work to do against a session that was about to
   // stop existing. The threads are detached, so there is nothing to join --
   // this is the join.
-  m_scansFinished.wait(lock, [this, &onWait]() {
-    if (m_scanThreads == 0)
-      return true;
-    if (onWait) {
-      onWait();
-      onWait = {};
-    }
-    return false;
+  if ((m_scanThreads > 0) && onWait) {
+    auto waitCb = std::move(onWait);
+    lock.unlock();
+    waitCb();
+    lock.lock();
+  }
+
+  m_scansFinished.wait(lock, [this]() {
+    return m_scanThreads == 0;
   });
 }
 

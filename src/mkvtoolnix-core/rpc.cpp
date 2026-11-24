@@ -53,6 +53,7 @@
 #include "mkvtoolnix-core/track_props.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
+#include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/track.h"
 #include "mkvtoolnix-gui/util/command_line_options.h"
 #include "mkvtoolnix-gui/util/settings.h"
@@ -756,8 +757,13 @@ readExactStdin(char *dst,
 // Reads one framed message. Returns false at end of stream.
 bool
 readMessage(std::string &body) {
+  constexpr std::size_t maximumMessage = 64 * 1024 * 1024;
+  constexpr std::size_t maximumHeaderLine = 8192;
+  constexpr std::size_t maximumHeaders = 64;
+
   std::size_t length = 0;
   auto haveLength    = false;
+  std::size_t headerCount = 0;
 
   for (;;) {
     std::string line;
@@ -767,21 +773,26 @@ readMessage(std::string &body) {
         return false;
       if (ch == '\n')
         break;
-      if (ch != '\r')
+      if (ch != '\r') {
         line += ch;
+        if (line.size() > maximumHeaderLine)
+          return false;
+      }
     }
 
     if (line.empty())
       break;
 
+    ++headerCount;
+    if (headerCount > maximumHeaders)
+      return false;
+
     auto colon = line.find(':');
     if (colon == std::string::npos)
-      continue;
+      return false;
 
     auto name = line.substr(0, colon);
     auto value = line.substr(colon + 1);
-    while (!value.empty() && (value.front() == ' '))
-      value.erase(value.begin());
 
     // Header names are case-insensitive, as in HTTP and therefore in LSP. A
     // client built on an HTTP library in another language may well send
@@ -791,7 +802,28 @@ readMessage(std::string &body) {
                    [](unsigned char c) { return std::tolower(c); });
 
     if (name == "content-length") {
-      length     = std::strtoul(value.c_str(), nullptr, 10);
+      if (haveLength)
+        return false;
+
+      auto start = value.find_first_not_of(" \t\r\n");
+      if (start == std::string::npos)
+        return false;
+      auto end = value.find_last_not_of(" \t\r\n");
+      auto digits = value.substr(start, end - start + 1);
+      if (digits.empty())
+        return false;
+
+      std::size_t parsed = 0;
+      for (char c : digits) {
+        if ((c < '0') || (c > '9'))
+          return false;
+        std::size_t digit = static_cast<std::size_t>(c - '0');
+        if (parsed > (maximumMessage - digit) / 10)
+          return false;
+        parsed = parsed * 10 + digit;
+      }
+
+      length     = parsed;
       haveLength = true;
     }
   }
@@ -799,10 +831,6 @@ readMessage(std::string &body) {
   if (!haveLength)
     return false;
 
-  // A sanity cap. Nothing legitimate approaches this, and without it a
-  // mistyped header makes the server allocate whatever number was sent before
-  // discovering the body is not there.
-  constexpr std::size_t maximumMessage = 64 * 1024 * 1024;
   if (length > maximumMessage)
     return false;
 
@@ -1005,7 +1033,8 @@ Server::dispatch(Rpc::Request const &request) {
   if (auto const *command = std::get_if<Rpc::Save>(&request)) {
     auto const &path = command->path;
 
-    if (containsSource(m_session.config->m_files, mtx::fs::to_path(path)))
+    auto inputs = Merge::collectInputPaths(*m_session.config);
+    if (Merge::isSourcePath(path, inputs))
       return DispatchResult::error(RpcError::InvalidParams, Q("saving %1 would overwrite a source file").arg(path));
 
     try {
