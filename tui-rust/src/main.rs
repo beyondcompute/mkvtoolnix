@@ -116,8 +116,8 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn made() -> Result<Self, String> {
-        let path = std::env::temp_dir().join(format!("mtx-tui-{}", std::process::id()));
-        std::fs::create_dir_all(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let path = mtx_tui::paths::create_private_temp_dir("mtx-tui")
+            .map_err(|error| format!("{error}"))?;
 
         Ok(Self(path))
     }
@@ -134,7 +134,12 @@ impl Drop for Scratch {
 }
 
 fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, String> {
-    let mode = selected_theme(options.theme).1;
+    let is_interactive = !options.inspect && !options.once;
+    let mode = if is_interactive {
+        selected_theme(options.theme).1
+    } else {
+        selected_theme_offline(options.theme).1
+    };
 
     let binary = options.core.clone().unwrap_or_else(default_core_path);
 
@@ -247,6 +252,11 @@ fn initial_opening_directory(paths: &[String]) -> Option<String> {
 /// Resolves `--theme` or probes the terminal background.
 fn selected_theme(chosen: Option<theme::Mode>) -> (&'static str, theme::Mode) {
     chosen.map_or_else(theme::detected, |mode| ("--theme", mode))
+}
+
+/// Resolves `--theme` or uses the offline environment fallback without probing `/dev/tty`.
+fn selected_theme_offline(chosen: Option<theme::Mode>) -> (&'static str, theme::Mode) {
+    chosen.map_or_else(theme::detected_offline, |mode| ("--theme", mode))
 }
 
 /// Handles a keystroke on the language cell, querying the core when the search narrows or widens.

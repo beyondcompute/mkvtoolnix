@@ -1296,22 +1296,26 @@ impl Saving {
             return;
         }
 
-        self.matches = crate::paths::matching(&directory, 200, &std::collections::HashSet::new());
         let prefix = match self.typed {
             true => self.name.clone(),
             false => String::new(),
         };
         let purpose = self.purpose;
-        self.matches.retain(|entry| {
-            if entry.directory {
-                return true;
-            }
-            let worth_replacing = match purpose {
-                SavingPurpose::Configuration => crate::paths::is_configuration(&entry.name),
-                SavingPurpose::Destination => crate::paths::is_output_container(&entry.name),
-            };
-            worth_replacing && crate::paths::starts_with_prefix(&entry.name, &prefix)
-        });
+        self.matches = crate::paths::matching_where(
+            &directory,
+            200,
+            &std::collections::HashSet::new(),
+            |entry| {
+                if entry.directory {
+                    return true;
+                }
+                let worth_replacing = match purpose {
+                    SavingPurpose::Configuration => crate::paths::is_configuration(&entry.name),
+                    SavingPurpose::Destination => crate::paths::is_output_container(&entry.name),
+                };
+                worth_replacing && crate::paths::starts_with_prefix(&entry.name, &prefix)
+            },
+        );
         self.spot = Spot::Field;
     }
 
@@ -7890,6 +7894,36 @@ mod tests {
             !row.contains("ctrl+n"),
             "saving a configuration offered ctrl+n:\n{row}"
         );
+    }
+
+    #[test]
+    fn saving_relist_filters_before_truncating() {
+        let dir = crate::paths::create_private_temp_dir("saving-relist-test").expect("temp dir");
+        for i in 0..250 {
+            std::fs::write(dir.join(format!("ignore_{i:03}.txt")), b"").expect("file");
+        }
+        std::fs::write(dir.join("final_movie.mkv"), b"").expect("movie");
+
+        let mut field = Saving {
+            purpose: SavingPurpose::Destination,
+            directory: crate::paths::with_separator(&dir),
+            name: String::new(),
+            field: TextField::with_value(""),
+            matches: Vec::new(),
+            directory_error: None,
+            creating: None,
+            typed: false,
+            spot: Spot::Field,
+        };
+        field.relist();
+
+        let found = field.matches.iter().any(|e| e.name == "final_movie.mkv");
+        assert!(
+            found,
+            "final_movie.mkv should be found even with >200 ignored files in directory"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

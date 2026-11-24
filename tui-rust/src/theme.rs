@@ -600,7 +600,45 @@ impl Theme {
     }
 }
 
+/// Guard that ensures raw mode is disabled when dropped, even on panic or early return.
+#[cfg(unix)]
+struct RawModeGuard;
+
+#[cfg(unix)]
+impl Drop for RawModeGuard {
+    fn drop(&mut self) {
+        let _ = crossterm::terminal::disable_raw_mode();
+    }
+}
+
+/// Returns true if `reply` contains a primary Device Attributes (DA1) response.
+///
+/// DA1 responses start with `\x1b[` (or `\x1b[?`) followed by parameters and end with `c`.
+pub fn has_da1_reply(reply: &[u8]) -> bool {
+    let mut i = 0;
+    while i < reply.len() {
+        if reply[i..].starts_with(b"\x1b[") {
+            let mut j = i + 2;
+            if j < reply.len() && reply[j] == b'?' {
+                j += 1;
+            }
+            while j < reply.len() && (reply[j].is_ascii_digit() || reply[j] == b';') {
+                j += 1;
+            }
+            if j < reply.len() && reply[j] == b'c' {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Queries the terminal's background colour via OSC 11 (`\x1b]11;?\x07`) with a 120ms deadline.
+///
+/// A trailing DA1 (`\x1b[c`) sentinel is sent immediately after the OSC 11 query so reading
+/// can stop as soon as the terminal answers (avoiding the full 120ms timeout on terminals
+/// that do not support OSC 11, and ensuring escape replies are cleanly drained).
 #[cfg(unix)]
 pub fn query_background() -> Option<Mode> {
     use std::io::{Read, Write};
@@ -613,45 +651,55 @@ pub fn query_background() -> Option<Mode> {
         .ok()?;
 
     crossterm::terminal::enable_raw_mode().ok()?;
-    let outcome = (|| {
-        terminal.write_all(b"\x1b]11;?\x07").ok()?;
-        terminal.flush().ok()?;
+    let _guard = RawModeGuard;
 
-        let fd = terminal.as_raw_fd();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
-        let mut reply = Vec::new();
+    // Send OSC 11 background query followed immediately by DA1 sentinel.
+    terminal.write_all(b"\x1b]11;?\x07\x1b[c").ok()?;
+    terminal.flush().ok()?;
 
-        loop {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                return None;
-            }
+    let fd = terminal.as_raw_fd();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
+    let mut reply = Vec::new();
 
-            let mut poller = libc::pollfd {
-                fd,
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            // SAFETY: one initialised pollfd, and a count that matches it.
-            let ready = unsafe { libc::poll(&mut poller, 1, left.as_millis() as libc::c_int) };
-            if ready <= 0 {
-                return None;
-            }
-
-            let mut chunk = [0u8; 64];
-            match terminal.read(&mut chunk) {
-                Ok(0) | Err(_) => return None,
-                Ok(read) => reply.extend_from_slice(&chunk[..read]),
-            }
-
-            if reply.contains(&0x07) || reply.windows(2).any(|pair| pair == [0x1b, b'\\']) {
-                return parse_background(&String::from_utf8_lossy(&reply));
-            }
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return parse_background(&String::from_utf8_lossy(&reply));
         }
-    })();
-    let _ = crossterm::terminal::disable_raw_mode();
 
-    outcome
+        let mut poller = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one initialised pollfd, and a count that matches it.
+        let ready = unsafe { libc::poll(&mut poller, 1, left.as_millis() as libc::c_int) };
+        if ready < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return None;
+        }
+        if ready == 0 {
+            return parse_background(&String::from_utf8_lossy(&reply));
+        }
+
+        let mut chunk = [0u8; 64];
+        match terminal.read(&mut chunk) {
+            Ok(0) => return None,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+            Ok(read) => reply.extend_from_slice(&chunk[..read]),
+        }
+
+        if has_da1_reply(&reply) {
+            return parse_background(&String::from_utf8_lossy(&reply));
+        }
+
+        if reply.len() > 4096 {
+            return None;
+        }
+    }
 }
 
 #[cfg(not(unix))]
@@ -661,7 +709,9 @@ pub fn query_background() -> Option<Mode> {
 
 /// Parses an OSC 11 reply (`\x1b]11;rgb:RRRR/GGGG/BBBB`) into `Mode::Light` or `Mode::Dark`.
 pub fn parse_background(reply: &str) -> Option<Mode> {
-    let body = reply.split("rgb:").nth(1)?;
+    let osc11_idx = reply.find("\x1b]11;")?;
+    let after_osc11 = &reply[osc11_idx + "\x1b]11;".len()..];
+    let body = after_osc11.split("rgb:").nth(1)?;
     let mut components = body.split('/').map(str::trim);
 
     let mut channel = || -> Option<f64> {
@@ -674,8 +724,15 @@ pub fn parse_background(reply: &str) -> Option<Mode> {
             return None;
         }
 
-        let value = u32::from_str_radix(&digits, 16).ok()? as f64;
-        let full = (16u64.pow(digits.len() as u32) - 1) as f64;
+        // Parse up to 4 significant hex digits to prevent 16u64.pow overflow on >= 16 digits.
+        let s = if digits.len() > 4 {
+            &digits[..4]
+        } else {
+            &digits[..]
+        };
+
+        let value = u32::from_str_radix(s, 16).ok()? as f64;
+        let full = (16u64.pow(s.len() as u32) - 1) as f64;
         Some(value / full)
     };
 
@@ -742,6 +799,35 @@ pub fn detected() -> (&'static str, Mode) {
         },
         query_background,
     )
+}
+
+/// Same as [`detected`], but without probing the terminal via OSC 11 (`/dev/tty`).
+///
+/// Suitable for non-interactive commands (`--once`, `--inspect`) where querying
+/// the terminal in raw mode is undesirable.
+pub fn detected_offline() -> (&'static str, Mode) {
+    let read = |name: &str| std::env::var(name).ok();
+    let (theme, no_color, term, colorfgbg) = (
+        read("MTXTUI_THEME"),
+        read("NO_COLOR"),
+        read("TERM"),
+        read("COLORFGBG"),
+    );
+
+    choose(
+        Environment {
+            mtxtui_theme: theme.as_deref(),
+            no_color: no_color.as_deref(),
+            term: term.as_deref(),
+            colorfgbg: colorfgbg.as_deref(),
+        },
+        || None,
+    )
+}
+
+/// Same as [`detect`], but without probing the terminal via OSC 11.
+pub fn detect_offline() -> Mode {
+    detected_offline().1
 }
 
 /// [`detected`] with the environment and the (slow, terminal-touching) OSC 11 query passed in.
@@ -1208,6 +1294,59 @@ mod tests {
             None,
             "two components is not a colour"
         );
+    }
+
+    #[test]
+    fn parse_background_validates_osc11_prefix() {
+        assert_eq!(parse_background("rgb:ffff/ffff/ffff"), None);
+        assert_eq!(parse_background("rgb:ffff/ffff/ffff\x07"), None);
+        assert_eq!(parse_background("\x1b]10;rgb:ffff/ffff/ffff\x07"), None);
+        assert_eq!(parse_background("\x1b]12;rgb:ffff/ffff/ffff\x07"), None);
+        assert_eq!(
+            parse_background("\x1b]11;rgb:ffff/ffff/ffff\x07"),
+            Some(Mode::Light)
+        );
+    }
+
+    #[test]
+    fn parse_background_handles_long_and_leading_zero_hex_without_overflow() {
+        // 16 or more leading-zero hex digits would overflow 16u64.pow without protection
+        let sixteen_zeros = "\x1b]11;rgb:0000000000000000/0000000000000000/0000000000000000\x07";
+        assert_eq!(parse_background(sixteen_zeros), Some(Mode::Dark));
+
+        let thirty_two_zeros = "\x1b]11;rgb:00000000000000000000000000000000/00000000000000000000000000000000/00000000000000000000000000000000\x07";
+        assert_eq!(parse_background(thirty_two_zeros), Some(Mode::Dark));
+
+        let sixteen_fs = "\x1b]11;rgb:ffffffffffffffff/ffffffffffffffff/ffffffffffffffff\x07";
+        assert_eq!(parse_background(sixteen_fs), Some(Mode::Light));
+
+        // Mixed with leading zeros
+        let leading_zero_dark = "\x1b]11;rgb:0000ffff/0000ffff/0000ffff\x07";
+        assert_eq!(parse_background(leading_zero_dark), Some(Mode::Dark));
+    }
+
+    #[test]
+    fn da1_bounded_reply_and_parsing() {
+        assert!(has_da1_reply(b"\x1b[?62;1;2c"));
+        assert!(has_da1_reply(b"\x1b[?1;0c"));
+        assert!(has_da1_reply(b"\x1b[0c"));
+        assert!(has_da1_reply(b"\x1b[c"));
+        assert!(!has_da1_reply(b"\x1b]11;rgb:ffff/ffff/ffff\x07"));
+        assert!(!has_da1_reply(b"\x1b[?62;1;"));
+
+        // OSC 11 response followed by DA1 response
+        let combined = "\x1b]11;rgb:0000/0000/0000\x07\x1b[?62;1;2c";
+        assert!(has_da1_reply(combined.as_bytes()));
+        assert_eq!(parse_background(combined), Some(Mode::Dark));
+
+        let combined_light = "\x1b]11;rgb:ffff/ffff/ffff\x1b\\\x1b[?1;2c";
+        assert!(has_da1_reply(combined_light.as_bytes()));
+        assert_eq!(parse_background(combined_light), Some(Mode::Light));
+
+        // Terminal that ignores OSC 11 and only answers DA1
+        let da1_alone = "\x1b[?62;1;2c";
+        assert!(has_da1_reply(da1_alone.as_bytes()));
+        assert_eq!(parse_background(da1_alone), None);
     }
 
     #[test]

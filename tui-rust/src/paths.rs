@@ -29,12 +29,74 @@ pub fn cover_image(path: &Path) -> Result<(PathBuf, CoverFormat), String> {
     Ok((source, format))
 }
 
+/// Creates a user-private directory (mode 0o700 on Unix) with a unique name in `std::env::temp_dir()`.
+pub fn create_private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+
+    for _ in 0..100 {
+        let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let candidate = base.join(format!("{prefix}-{pid}-{nanos}-{count}"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            use std::os::unix::fs::PermissionsExt;
+
+            let mut builder = std::fs::DirBuilder::new();
+            builder.mode(0o700);
+            match builder.create(&candidate) {
+                Ok(()) => {
+                    let _ = std::fs::set_permissions(
+                        &candidate,
+                        std::fs::Permissions::from_mode(0o700),
+                    );
+                    return Ok(candidate);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        }
+
+        #[cfg(not(unix))]
+        {
+            match std::fs::create_dir(&candidate) {
+                Ok(()) => return Ok(candidate),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "failed to create unique temporary directory after 100 attempts",
+    ))
+}
+
 /// Shared temporary directory for viewed attachments.
 ///
 /// Separate from the per-run scratch directory so viewed files outlive the TUI
 /// session while a desktop viewer is still opening or reading them.
 pub fn viewing() -> PathBuf {
-    std::env::temp_dir().join("mkvtoolnix-tui-viewed-attachments")
+    static VIEWING_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    VIEWING_DIR
+        .get_or_init(|| {
+            create_private_temp_dir("mkvtoolnix-tui-viewed-attachments").unwrap_or_else(|_| {
+                std::env::temp_dir().join(format!(
+                    "mkvtoolnix-tui-viewed-attachments-{}",
+                    std::process::id()
+                ))
+            })
+        })
+        .clone()
 }
 
 /// One candidate entry in the directory being completed.
@@ -75,21 +137,40 @@ pub fn current_directory() -> String {
     with_separator(&directory)
 }
 
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                let _ = normalized.pop();
+            }
+            c => normalized.push(c.as_os_str()),
+        }
+    }
+    normalized
+}
+
 /// Parent of the directory currently being listed and the name of the directory being left.
 /// Uses `std::path::absolute` without canonicalizing so symlinks are not rewritten.
 pub fn parent_directory(typed: &str) -> Option<(String, String)> {
-    let (directory, _) = split(typed);
-    let directory = std::path::absolute(directory).ok()?;
+    let path = if typed == ".." || typed.ends_with("/..") {
+        PathBuf::from(expand(typed))
+    } else {
+        split(typed).0
+    };
+    let directory = normalize_path(&std::path::absolute(path).ok()?);
     let left = directory.file_name()?.to_string_lossy().into_owned();
     let parent = directory.parent()?;
     Some((with_separator(parent), left))
 }
 
-fn with_separator(path: &Path) -> String {
+pub fn with_separator(path: &Path) -> String {
     let shown = path.to_string_lossy();
-    match shown.as_ref() {
-        "/" => "/".to_owned(),
-        _ => format!("{shown}/"),
+    if shown.ends_with('/') {
+        shown.into_owned()
+    } else {
+        format!("{shown}/")
     }
 }
 
@@ -103,9 +184,22 @@ pub fn expand(typed: &str) -> String {
         return typed.to_owned();
     }
 
-    match std::env::var_os("HOME") {
-        Some(home) => format!("{}{rest}", home.to_string_lossy()),
-        None => typed.to_owned(),
+    let Some(home) = std::env::var_os("HOME") else {
+        return typed.to_owned();
+    };
+    if home.is_empty() {
+        return typed.to_owned();
+    }
+
+    let home_str = home.to_string_lossy();
+    if home_str == "/" {
+        match rest.is_empty() {
+            true => "/".to_owned(),
+            false => rest.to_owned(),
+        }
+    } else {
+        let home_trimmed = home_str.trim_end_matches('/');
+        format!("{home_trimmed}{rest}")
     }
 }
 
@@ -145,7 +239,9 @@ pub(crate) fn matching_where(
                 return None;
             }
 
-            let directory = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+            let directory = std::fs::metadata(entry.path())
+                .map(|kind| kind.is_dir())
+                .unwrap_or(false);
 
             // Empty `media` set means core extensions are unknown, so treat all as media.
             let known = media.is_empty()
@@ -433,5 +529,129 @@ mod tests {
 
         assert_eq!(expand("~someone/media"), "~someone/media");
         assert_eq!(expand("/media/~backup"), "/media/~backup");
+    }
+
+    #[test]
+    fn expand_home_edge_cases() {
+        unsafe {
+            let orig = std::env::var_os("HOME");
+
+            // When HOME is empty: do not turn ~/media into /media
+            std::env::set_var("HOME", "");
+            assert_eq!(expand("~/media"), "~/media");
+            assert_eq!(expand("~"), "~");
+
+            // When HOME is "/": do not produce //media
+            std::env::set_var("HOME", "/");
+            assert_eq!(expand("~/media"), "/media");
+            assert_eq!(expand("~"), "/");
+
+            // When HOME has trailing slash:
+            std::env::set_var("HOME", "/home/user/");
+            assert_eq!(expand("~/media"), "/home/user/media");
+            assert_eq!(expand("~"), "/home/user");
+
+            match orig {
+                Some(val) => std::env::set_var("HOME", val),
+                None => std::env::remove_var("HOME"),
+            }
+        }
+    }
+
+    #[test]
+    fn with_separator_avoids_double_slash() {
+        assert_eq!(with_separator(Path::new("foo/")), "foo/");
+        assert_eq!(with_separator(Path::new("foo//")), "foo//");
+        assert_eq!(with_separator(Path::new("/")), "/");
+        assert_eq!(with_separator(Path::new("foo")), "foo/");
+        assert_eq!(with_separator(Path::new("/var/log")), "/var/log/");
+        assert_eq!(with_separator(Path::new("/var/log/")), "/var/log/");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn symlinks_to_directories_are_followed() {
+        let at = scratch("symlinks");
+        let real_dir = at.join("real-folder");
+        std::fs::create_dir_all(&real_dir).expect("real dir");
+        let link_dir = at.join("symlink-folder");
+        std::os::unix::fs::symlink(&real_dir, &link_dir).expect("symlink");
+
+        let entries = matching(&format!("{}/", at.display()), 20, &everything());
+        let sym_entry = entries
+            .iter()
+            .find(|e| e.name == "symlink-folder")
+            .expect("symlink listed");
+        assert!(
+            sym_entry.directory,
+            "symlink to a directory is marked as directory"
+        );
+        assert_eq!(sym_entry.shown(), "symlink-folder/");
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn parent_directory_resolves_dot_dot_paths() {
+        let (parent, left) = parent_directory("..").expect("parent of ..");
+        assert!(!left.is_empty());
+        assert!(parent.ends_with('/'));
+
+        let (parent_slash, left_slash) = parent_directory("../").expect("parent of ../");
+        assert_eq!(left, left_slash);
+        assert_eq!(parent, parent_slash);
+
+        let at = scratch("parent-dots");
+        let sub = at.join("sub");
+        std::fs::create_dir_all(&sub).expect("create sub");
+        let with_dots = format!("{}/sub/..", at.display());
+        let res = parent_directory(&with_dots).expect("resolve sub/..");
+        assert_eq!(res.1, at.file_name().unwrap().to_string_lossy());
+
+        let with_dots_slash = format!("{}/sub/../", at.display());
+        let res_slash = parent_directory(&with_dots_slash).expect("resolve sub/../");
+        assert_eq!(res_slash.1, at.file_name().unwrap().to_string_lossy());
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn private_temp_dir_is_unique_and_restricted() {
+        let dir1 = create_private_temp_dir("test-priv").expect("dir1 made");
+        let dir2 = create_private_temp_dir("test-priv").expect("dir2 made");
+        assert_ne!(dir1, dir2);
+        assert!(dir1.is_dir());
+        assert!(dir2.is_dir());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let meta1 = std::fs::metadata(&dir1).expect("dir1 metadata");
+            let mode = meta1.permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "directory should be 0700: {mode:o}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir1);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn matching_where_filters_before_truncating() {
+        let at = scratch("filter-trunc");
+        for i in 0..250 {
+            std::fs::write(at.join(format!("junk_{i:03}.txt")), b"").expect("write junk");
+        }
+        std::fs::write(at.join("target.mkv"), b"").expect("write target");
+
+        let results = matching_where(
+            &format!("{}/", at.display()),
+            20,
+            &everything(),
+            |entry| entry.name.ends_with(".mkv"),
+        );
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].name, "target.mkv");
+
+        let _ = std::fs::remove_dir_all(&at);
     }
 }
