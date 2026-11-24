@@ -26,6 +26,7 @@ DispatchIdle == \A w \in Slots : workers[w].phase # "launching"
 Measuring(f) == {w \in Slots : workers[w].phase \in Pending /\ workers[w].file = f
                               /\ ~workers[w].superseded}
 LockHolders == {w \in Slots : workers[w].phase \in HoldingScanLock}
+MuxingWorkers == {w \in Slots : workers[w].phase \in {"mux-running", "mux-notifying"}}
 
 Reserve(f, w) ==
     /\ stage = "running"
@@ -50,6 +51,25 @@ LaunchFailure(w) ==
     /\ workers' = [workers EXCEPT ![w] = Idle]
     /\ threadCount' = threadCount - 1
     /\ UNCHANGED <<files, cached, stage, lateResult, sleeping>>
+
+StartMux(w) ==
+    /\ stage = "running"
+    /\ DispatchIdle
+    /\ MuxingWorkers = {}
+    /\ workers[w] = Idle
+    /\ workers' = [workers EXCEPT ![w] = [Idle EXCEPT !.phase = "mux-running"]]
+    /\ threadCount' = threadCount + 1
+    /\ UNCHANGED <<files, cached, stage, lateResult, sleeping>>
+
+MuxFinishes(w) ==
+    /\ workers[w].phase = "mux-running"
+    /\ workers' = [workers EXCEPT ![w].phase = "mux-notifying"]
+    /\ UNCHANGED <<files, cached, stage, lateResult, threadCount, sleeping>>
+
+MuxNotify(w) ==
+    /\ workers[w].phase = "mux-notifying"
+    /\ workers' = [workers EXCEPT ![w].phase = "retiring"]
+    /\ UNCHANGED <<files, cached, stage, lateResult, threadCount, sleeping>>
 
 \* Closing a file cancels its reservation. Undo reopens the same ID without
 \* clearing that worker's cancellation.
@@ -98,9 +118,14 @@ Finish(w) ==
        /\ workers' = [workers EXCEPT ![w].phase = "finishing"]
        /\ UNCHANGED <<files, stage, threadCount, sleeping>>
 
-\* The worker can still touch the session after releasing its file reservation.
+\* The worker releases m_scanMutex before notify, leaving the lock for other workers.
 ReleaseScanLock(w) ==
     /\ workers[w].phase = "finishing"
+    /\ workers' = [workers EXCEPT ![w].phase = "notifying"]
+    /\ UNCHANGED <<files, cached, stage, lateResult, threadCount, sleeping>>
+
+Notify(w) ==
+    /\ workers[w].phase = "notifying"
     /\ workers' = [workers EXCEPT ![w].phase = "retiring"]
     /\ UNCHANGED <<files, cached, stage, lateResult, threadCount, sleeping>>
 
@@ -158,12 +183,15 @@ WorkerProgress ==
         \/ \E ok \in BOOLEAN : ReadEnds(w, ok)
         \/ Finish(w)
         \/ ReleaseScanLock(w)
+        \/ Notify(w)
         \/ Retire(w)
         \/ SignalAfterRetirement(w)
+        \/ MuxFinishes(w)
+        \/ MuxNotify(w)
 
 Next ==
     \/ \E f \in Files : Close(f) \/ Restore(f) \/ (\E w \in Slots : Reserve(f, w))
-    \/ \E w \in Slots : Launch(w) \/ LaunchFailure(w)
+    \/ \E w \in Slots : Launch(w) \/ LaunchFailure(w) \/ StartMux(w)
     \/ StartShutdown
     \/ WaitForRetirement
     \/ SpuriousWake
@@ -182,7 +210,7 @@ TypeOK ==
     /\ lateResult \in BOOLEAN
     /\ threadCount \in 0..WorkerCount
     /\ sleeping \in BOOLEAN
-    /\ workers \in [Slots -> [phase : Pending \cup {"idle", "finishing", "retiring", "signal-pending"},
+    /\ workers \in [Slots -> [phase : Pending \cup {"idle", "finishing", "notifying", "retiring", "signal-pending", "mux-running", "mux-notifying"},
                               file : Files \cup {0},
                               abandoned : BOOLEAN, superseded : BOOLEAN, canPublish : BOOLEAN]]
 
@@ -192,5 +220,6 @@ WorkerCountMatches ==
     threadCount = Cardinality({w \in Slots : workers[w].phase \notin {"idle", "signal-pending"}})
 NoLateResult == ~lateResult
 WorkersRetiredAtExit == (stage = "stopped") => (\A w \in Slots : workers[w] = Idle)
+NoOrphanedWorker == WorkersRetiredAtExit
 ShutdownCompletes == (stage = "stopping") ~> (stage = "stopped")
 =============================================================================

@@ -15,8 +15,10 @@ eventually ends if reads, notification writes, and worker cleanup can make
 progress.
 
 The model abstracts the file read as a success or failure and assumes the
-modeled transitions match the locking in the C++ implementation. The mux
-worker and filesystem behavior are outside this check.
+modeled transitions match the locking in the C++ implementation. Mux workers
+sharing `m_scanThreads` are included (releasing workers and notifying outside
+the scan lock), while detailed mux progress and filesystem behavior are
+outside this check.
 
 The [real-core RPC suite](../corpus/rpc.rb) replays two model counterexamples
 with a test-only gate. One test closes a file after a successful read and

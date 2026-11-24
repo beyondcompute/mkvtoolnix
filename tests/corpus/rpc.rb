@@ -1625,7 +1625,8 @@ scenario "each method reads the parameters it is documented to take" do |_c, _tm
   # this: read both sides and refuse to let them drift, the same as the scenario
   # above and for the same reason.
   doc    = File.read(File.join(CORPUS_DIR, "..", "..", "doc", "frontend-decoupling", "protocol.md"))
-  source = File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc_request.cpp"))
+  source = File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc_request.cpp")) + "\n" +
+           File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc.cpp"))
 
   # Each method's decoder declares its parameter reads in a single block.
   starts = source.enum_for(:scan, /if \(method == Q\("([a-zA-Z.]+)"\)\)/).map { [Regexp.last_match(1), Regexp.last_match.begin(0)] }
@@ -1634,37 +1635,76 @@ scenario "each method reads the parameters it is documented to take" do |_c, _tm
     [method, source[from...to]]
   end
 
-  # What the documentation promises, from the tables: `merge.appendFiles {paths,
-  # target}`. A trailing `?` marks one that is optional, which says nothing about
-  # whether it is read.
-  # Merged across rows rather than taken from one: a method can appear in the
-  # table that lists it and again in a table about what it answers, and the
-  # second row says nothing about what it takes. Overwriting with that row is
-  # what made setCopy look like it took nothing at all.
-  promised = {}
+  # What the documentation promises, from the tables: `merge.appendFiles {paths?, files?, target, continues?}`.
+  # A trailing `?` marks one that is optional.
+  doc_params = {}
   doc.lines.grep(/^\| `/).each do |row|
     method = row[/`([a-z]+\.[a-zA-Z]+)/, 1]
     next unless method
 
-    names = row[/`[a-z]+\.[a-zA-Z]+ \{([^}]*)\}/, 1].to_s.split(",").map { |name| name.strip.delete("?") }
-    (promised[method] ||= []).concat(names.reject(&:empty?))
-  end
-  promised.each_value { |names| names.uniq!.nil? && names.sort! }
-  promised.each_value(&:sort!)
+    raw = row[/`[a-z]+\.[a-zA-Z]+ \{([^}]*)\}/, 1]
+    next unless raw
 
-  promised.each do |method, names|
+    raw.split(",").map(&:strip).reject(&:empty?).each do |param|
+      name = param.delete("?")
+      opt  = param.end_with?("?")
+      doc_params[method] ||= {}
+      doc_params[method][name] = opt
+    end
+  end
+
+  doc_params.each do |method, params|
     block = blocks[method]
     next unless block   # the notifications table, and anything not dispatched
 
-    read = block.scan(/\bp\.\w+\(Q\("([a-zA-Z]+)"\)/).flatten.uniq
+    names = params.keys.sort
 
-    undocumented = read.sort - names
+    top_level_calls = Hash.new { |h, k| h[k] = [] }
+    nested_calls    = Hash.new { |h, k| h[k] = [] }
+
+    # Match parameter access calls: receiver.func(Q("param_name"), ...)
+    block.scan(/\b(\w+)\.(\w+)\(Q\("([a-zA-Z]+)"\)(?:,\s*([^)]+))?/).each do |recv, fn, name, args|
+      next if fn == "invalid"
+      if recv == "p"
+        top_level_calls[name] << [recv, fn, args&.strip]
+      else
+        nested_calls[name] << [recv, fn, args&.strip]
+      end
+    end
+
+    top_level_read = top_level_calls.keys.sort
+    undocumented = top_level_read - names
     expect(undocumented.empty?,
            "#{method} reads #{undocumented.inspect}, which protocol.md does not promise")
 
-    unread = names - read
+    unread = names - top_level_read
     expect(unread.empty?,
            "protocol.md promises #{method} takes #{unread.inspect}, which nothing reads")
+
+    # Check required-vs-optional consistency
+    params.each do |pname, doc_opt|
+      calls = top_level_calls[pname]
+      code_opt = calls.any? do |_recv, fn, args|
+        fn == "optionalText" ||
+        (fn == "integer" && !args.nil?) ||
+        (fn == "flag" && (args.nil? || args == "false")) ||
+        fn == "has"
+      end
+      expect(doc_opt == code_opt,
+             "#{method} parameter #{pname} optional mismatch: protocol.md says #{doc_opt ? 'optional' : 'required'}, code is #{code_opt ? 'optional' : 'required'}")
+    end
+
+    # Check nested parameter decoders (e.g. edit.* in merge.editTracks)
+    if method == "merge.editTracks"
+      nested_read = nested_calls.keys.sort
+      expected_nested = %w[copy key kind track value]
+      unexpected_nested = nested_read - expected_nested
+      expect(unexpected_nested.empty?,
+             "#{method} nested decoder reads #{unexpected_nested.inspect}, which protocol.md does not promise")
+      missing_nested = expected_nested - nested_read
+      expect(missing_nested.empty?,
+             "protocol.md promises track edits take #{missing_nested.inspect}, which nothing reads")
+    end
   end
 end
 

@@ -113,8 +113,9 @@ def produce(bin, tmp_dir, tag, inputs, ops)
   normalise(current, tmp_dir)
 end
 
-# Media is generated rather than checked in: a WAV of silence and a couple of
-# SRT files are enough, and both binaries only ever see them through
+# Media is generated rather than checked in: a WAV of silence, SRT files, and
+# deterministic multi-track Matroska files with video, audio, chapters, tags, and
+# embedded attachments are enough, and both binaries only ever see them through
 # "mkvmerge --identify".
 def make_inputs(dir, names)
   names.map do |name|
@@ -126,6 +127,36 @@ def make_inputs(dir, names)
       File.binwrite(path, "RIFF" + [36 + data.size].pack("V") + "WAVEfmt " +
                           [16, 1, 2, 48000, 192000, 4, 16].pack("VvvVVvv") +
                           "data" + [data.size].pack("V") + data)
+    elsif name.end_with?(".mkv")
+      video = File.join(CORPUS_DIR, "fixtures", "bitdepth-avc-8.h264")
+      base = File.basename(name, ".mkv")
+      wav_path = File.join(dir, "#{base}-audio.wav")
+      data = "\x00\x00\x00\x00" * 4800
+      File.binwrite(wav_path, "RIFF" + [36 + data.size].pack("V") + "WAVEfmt " +
+                              [16, 1, 2, 48000, 192000, 4, 16].pack("VvvVVvv") +
+                              "data" + [data.size].pack("V") + data)
+
+      chap_path = File.join(dir, "#{base}-chapters.txt")
+      File.write(chap_path, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Intro\nCHAPTER02=00:00:01.000\nCHAPTER02NAME=Part 1\n")
+
+      tags_path = File.join(dir, "#{base}-tags.xml")
+      File.write(tags_path, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE Tags SYSTEM \"matroskatags.dtd\">\n<Tags><Tag><Simple><Name>TITLE</Name><String>Fixture</String></Simple></Tag></Tags>\n")
+
+      att_path = File.join(dir, "#{base}-attachment.txt")
+      File.write(att_path, "deterministic embedded attachment\n")
+
+      mkvmerge = ENV["MKVMERGE_BIN"] || File.join(ROOT_DIR, "src", "mkvmerge")
+      cmd = [
+        mkvmerge, "-q",
+        "-o", path,
+        video, wav_path,
+        "--chapters", chap_path,
+        "--global-tags", tags_path,
+        "--attach-file", att_path,
+        "--attachment-name", "attachment.txt",
+        "--attachment-mime-type", "text/plain"
+      ]
+      system(*cmd) || abort("failed to build #{path}")
     else
       File.write(path, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n")
     end
@@ -135,6 +166,12 @@ def make_inputs(dir, names)
 end
 
 SCENARIOS = [
+  # Multi-track Matroska fixtures with video, audio, chapters, tags, and attachments
+  [ "add multi-track Matroska file alongside audio and subtitles", %w{Multi.mkv Show.eng.wav Show.ger.srt} ],
+  [ "multi-track Matroska file with remove",                       %w{Multi.mkv Show.eng.wav Show.ger.srt}, [ %w{remove 1} ] ],
+  [ "multi-track Matroska file with track move",                   %w{Multi.mkv Show.eng.wav},              [ %w{movetracks down 0} ] ],
+  [ "append multi-track Matroska files",                           %w{Multi.mkv Other.mkv},                 [ %w{append 0 ${INPUT1}} ] ],
+
   [ "add two files of different types", %w{Show.eng.wav Show.ger.srt} ],
   [ "same two, reversed",               %w{Show.ger.srt Show.eng.wav} ],
   [ "numeric sequence",                 %w{Clip.001.wav Clip.002.wav Clip.003.wav} ],

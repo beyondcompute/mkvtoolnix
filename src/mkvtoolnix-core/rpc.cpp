@@ -1118,7 +1118,9 @@ Server::dispatch(Rpc::Request const &request) {
 
         mtx::kax_info_c info;
         if (!m_session.scanningWith(&info, id, scan)) {
-          if (m_session.finishMeasuring(id, scan) == Session::ScanFinish::Closed)
+          auto finish = m_session.finishMeasuring(id, scan);
+          scanning.unlock();
+          if (finish == Session::ScanFinish::Closed)
             notify(Q("merge.measured"), QJsonObject{
               { Q("file"),   id },
               { Q("tracks"), QJsonObject{} },
@@ -1189,6 +1191,7 @@ Server::dispatch(Rpc::Request const &request) {
         params[Q("tracks")] = tracks;
         if (!failure.isEmpty())
           params[Q("error")] = failure;
+        scanning.unlock();
         pauseScanForTest("before-notify", id);
         notify(Q("merge.measured"), params);
       }, [this, &id, scan = *generation]() { m_session.finishMeasuring(id, scan); });
