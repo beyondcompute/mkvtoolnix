@@ -2952,7 +2952,7 @@ scenario "editing tags on a row with only statistics tags is refused cleanly" do
   File.write(stats_tags, <<~XML)
     <Tags>
       <Tag>
-        <Targets><TrackUID>12345</TrackUID><TargetTypeValue>50</TargetTypeValue></Targets>
+        <Targets><TargetTypeValue>50</TargetTypeValue></Targets>
         <Simple><Name>_STATISTICS_TAGS</Name><String>BPS DURATION</String></Simple>
         <Simple><Name>BPS</Name><String>1000</String></Simple>
         <Simple><Name>DURATION</Name><String>00:00:01.000000000</String></Simple>
@@ -2961,12 +2961,12 @@ scenario "editing tags on a row with only statistics tags is refused cleanly" do
   XML
   wav = tag_test_audio(tmp_dir)
   source = File.join(tmp_dir, "stats_only.mka")
-  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", source, "--tags", "0:#{stats_tags}", wav),
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", source, "--global-tags", stats_tags, wav),
          "could not create stats_only.mka")
 
   state = c.result("merge.new", "paths" => [source])
-  tag_row = state["tracks"].find { |track| track["type"] == "tags" }
-  expect(tag_row, "expected tags row in identified tracks")
+  tag_row = state["tracks"].find { |track| track["type"] == "global-tags" }
+  expect(tag_row, "expected global-tags row in identified tracks")
 
   into = File.join(tmp_dir, "exported")
   response = c.call("merge.editTags", "track" => tag_row["id"], "into" => into)
