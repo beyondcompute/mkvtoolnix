@@ -176,6 +176,10 @@ pub fn with_separator(path: &Path) -> String {
 
 /// Expands a leading `~` or `~/...` using `$HOME` (leaves `~user` untouched).
 pub fn expand(typed: &str) -> String {
+    expand_with_home(typed, std::env::var_os("HOME").as_deref())
+}
+
+fn expand_with_home(typed: &str, home: Option<&std::ffi::OsStr>) -> String {
     let Some(rest) = typed.strip_prefix('~') else {
         return typed.to_owned();
     };
@@ -184,7 +188,7 @@ pub fn expand(typed: &str) -> String {
         return typed.to_owned();
     }
 
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(home) = home else {
         return typed.to_owned();
     };
     if home.is_empty() {
@@ -533,29 +537,26 @@ mod tests {
 
     #[test]
     fn expand_home_edge_cases() {
-        unsafe {
-            let orig = std::env::var_os("HOME");
+        use std::ffi::OsStr;
 
-            // When HOME is empty: do not turn ~/media into /media
-            std::env::set_var("HOME", "");
-            assert_eq!(expand("~/media"), "~/media");
-            assert_eq!(expand("~"), "~");
+        // When HOME is unset or empty: do not turn ~/media into /media
+        assert_eq!(expand_with_home("~/media", None), "~/media");
+        assert_eq!(expand_with_home("~/media", Some(OsStr::new(""))), "~/media");
+        assert_eq!(expand_with_home("~", Some(OsStr::new(""))), "~");
 
-            // When HOME is "/": do not produce //media
-            std::env::set_var("HOME", "/");
-            assert_eq!(expand("~/media"), "/media");
-            assert_eq!(expand("~"), "/");
+        // When HOME is "/": do not produce //media
+        assert_eq!(expand_with_home("~/media", Some(OsStr::new("/"))), "/media");
+        assert_eq!(expand_with_home("~", Some(OsStr::new("/"))), "/");
 
-            // When HOME has trailing slash:
-            std::env::set_var("HOME", "/home/user/");
-            assert_eq!(expand("~/media"), "/home/user/media");
-            assert_eq!(expand("~"), "/home/user");
-
-            match orig {
-                Some(val) => std::env::set_var("HOME", val),
-                None => std::env::remove_var("HOME"),
-            }
-        }
+        // When HOME has trailing slash:
+        assert_eq!(
+            expand_with_home("~/media", Some(OsStr::new("/home/user/"))),
+            "/home/user/media"
+        );
+        assert_eq!(
+            expand_with_home("~", Some(OsStr::new("/home/user/"))),
+            "/home/user"
+        );
     }
 
     #[test]

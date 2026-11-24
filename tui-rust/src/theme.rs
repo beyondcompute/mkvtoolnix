@@ -711,7 +711,7 @@ pub fn query_background() -> Option<Mode> {
 pub fn parse_background(reply: &str) -> Option<Mode> {
     let osc11_idx = reply.find("\x1b]11;")?;
     let after_osc11 = &reply[osc11_idx + "\x1b]11;".len()..];
-    let body = after_osc11.split("rgb:").nth(1)?;
+    let body = after_osc11.strip_prefix("rgb:")?;
     let mut components = body.split('/').map(str::trim);
 
     let mut channel = || -> Option<f64> {
