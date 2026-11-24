@@ -20,7 +20,9 @@ use serde_json::Value;
 use super::framing::{read_frame, write_frame, FramingError};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+// Must exceed mux_runner.cpp's 10s SIGINT escalation window so quitting the
+// TUI does not SIGKILL the core while mkvmerge is still finalizing cues.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Debug, serde::Deserialize)]
 struct Failure {

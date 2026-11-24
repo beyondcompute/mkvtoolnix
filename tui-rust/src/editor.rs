@@ -4,31 +4,106 @@
 //! then restores them afterwards. Document formatting and parsing live in `document.rs`.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Leaves mouse capture, the alternate screen, and raw mode before spawning a child.
+/// If `LeaveAlternateScreen` succeeds but `disable_raw_mode` fails, it restores
+/// the alternate screen to avoid leaving the terminal in a broken state.
 pub fn release() -> Result<(), String> {
-    use crossterm::event::DisableMouseCapture;
+    use crossterm::event::{DisableMouseCapture, PopKeyboardEnhancementFlags};
     use crossterm::terminal::{disable_raw_mode, LeaveAlternateScreen};
 
-    crossterm::execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen)
-        .map_err(|e| e.to_string())?;
-    disable_raw_mode().map_err(|e| e.to_string())
+    let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+    let screen_left = crossterm::execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
+    if let Err(e) = screen_left {
+        return Err(e.to_string());
+    }
+
+    if let Err(e) = disable_raw_mode() {
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture);
+        if crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) {
+            let flags = crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                | crossterm::event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
+            let _ = crossterm::execute!(
+                std::io::stdout(),
+                crossterm::event::PushKeyboardEnhancementFlags(flags)
+            );
+        }
+        return Err(e.to_string());
+    }
+
+    Ok(())
 }
 
 pub fn reclaim() -> Result<(), String> {
-    use crossterm::event::EnableMouseCapture;
+    use crossterm::event::{
+        EnableMouseCapture, KeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    };
     use crossterm::terminal::{enable_raw_mode, EnterAlternateScreen};
 
     enable_raw_mode().map_err(|e| e.to_string())?;
     crossterm::execute!(std::io::stdout(), EnterAlternateScreen).map_err(|e| e.to_string())?;
 
     let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
+    if crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) {
+        let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+            | KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
+        let _ = crossterm::execute!(std::io::stdout(), PushKeyboardEnhancementFlags(flags));
+    }
     Ok(())
 }
 
-/// Resolves `$VISUAL`, then `$EDITOR`, falling back to `vi`.
-fn command() -> String {
+/// RAII guard to guarantee terminal reclamation on panic or early Err exit.
+pub struct TerminalGuard {
+    active: bool,
+}
+
+impl TerminalGuard {
+    pub fn new() -> Self {
+        Self { active: true }
+    }
+
+    pub fn defuse(mut self) {
+        self.active = false;
+    }
+}
+
+impl Default for TerminalGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = reclaim();
+        }
+    }
+}
+
+/// RAII guard to guarantee temporary file cleanup on any exit path.
+pub struct TempFileGuard<'a> {
+    pub path: &'a Path,
+}
+
+impl Drop for TempFileGuard<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.path);
+    }
+}
+
+pub fn default_editor() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "notepad"
+    } else {
+        "vi"
+    }
+}
+
+/// Resolves `$VISUAL`, then `$EDITOR`, falling back to `notepad` on Windows and `vi` on Unix.
+pub fn command() -> String {
     std::env::var("VISUAL")
         .ok()
         .filter(|named| !named.trim().is_empty())
@@ -37,49 +112,121 @@ fn command() -> String {
                 .ok()
                 .filter(|named| !named.trim().is_empty())
         })
-        .unwrap_or_else(|| "vi".to_owned())
+        .unwrap_or_else(|| default_editor().to_owned())
+}
+
+/// Splits a command string into words, preserving quoted tokens and backslash escapes.
+pub fn split_command(cmd: &str) -> Vec<String> {
+    let trimmed = cmd.trim();
+    if Path::new(trimmed).is_file() {
+        return vec![trimmed.to_owned()];
+    }
+
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = trimmed.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' if !in_double => {
+                in_single = !in_single;
+            }
+            '"' if !in_single => {
+                in_double = !in_double;
+            }
+            '\\' if in_double => {
+                if let Some(&next) = chars.peek() {
+                    if next == '"' || next == '\\' {
+                        chars.next();
+                        current.push(next);
+                    } else {
+                        current.push('\\');
+                    }
+                } else {
+                    current.push('\\');
+                }
+            }
+            '\\' if !in_single => {
+                if let Some(&next) = chars.peek() {
+                    if next.is_whitespace() || next == '"' || next == '\'' {
+                        chars.next();
+                        current.push(next);
+                    } else {
+                        current.push('\\');
+                    }
+                } else {
+                    current.push('\\');
+                }
+            }
+            _ if ch.is_whitespace() && !in_single && !in_double => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            _ => {
+                current.push(ch);
+            }
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+/// Builds an executable Command for launching `$EDITOR` with `path`, avoiding shell injection
+/// and handling quoted paths, spaces, `#`, and Windows cleanly.
+pub fn build_command(cmd_str: &str, path: &Path) -> std::process::Command {
+    let mut tokens = split_command(cmd_str);
+    if tokens.is_empty() {
+        tokens.push(default_editor().to_owned());
+    }
+    let mut cmd = std::process::Command::new(&tokens[0]);
+    if tokens.len() > 1 {
+        cmd.args(&tokens[1..]);
+    }
+    cmd.arg(path);
+    cmd
 }
 
 /// Opens `text` in `$EDITOR` and returns the saved contents, or `None` if the editor
 /// exited non-zero.
-pub fn open(scratch: &std::path::Path, name: &str, text: &str) -> Result<Option<String>, String> {
+pub fn open(scratch: &Path, name: &str, text: &str) -> Result<Option<String>, String> {
     let path = write_out(scratch, name, text)?;
+    let _guard = TempFileGuard { path: &path };
 
     if !edit(&path)? {
-        let _ = std::fs::remove_file(&path);
         return Ok(None);
     }
 
-    let saved = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()));
-    let _ = std::fs::remove_file(&path);
-
-    saved.map(Some)
+    let saved = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Some(saved))
 }
 
 /// Opens `$EDITOR` on an existing file (such as core-extracted tag XML) and returns
 /// whether it exited cleanly.
-pub fn edit_in_place(path: &std::path::Path) -> Result<bool, String> {
+pub fn edit_in_place(path: &Path) -> Result<bool, String> {
     edit(path)
 }
 
-fn edit(path: &std::path::Path) -> Result<bool, String> {
+fn edit(path: &Path) -> Result<bool, String> {
     release()?;
+    let guard = TerminalGuard::new();
 
-    let status = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("{} \"$1\"", command()))
-        .arg("sh")
-        .arg(path)
-        .status();
+    let mut command = build_command(&command(), path);
+    let status = command.status();
 
+    guard.defuse();
     reclaim()?;
 
-    let status = status.map_err(|e| format!("{}: {e}", command()))?;
+    let status = status.map_err(|e| format!("{}: {e}", command.get_program().to_string_lossy()))?;
 
     Ok(status.success())
 }
 
-fn write_out(scratch: &std::path::Path, name: &str, text: &str) -> Result<PathBuf, String> {
+fn write_out(scratch: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
     let path = scratch.join(format!("{name}.conf"));
 
     let mut file = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -92,6 +239,7 @@ fn write_out(scratch: &std::path::Path, name: &str, text: &str) -> Result<PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
 
     #[test]
     fn the_editor_is_whatever_the_environment_says_it_is() {
@@ -104,8 +252,8 @@ mod tests {
             std::env::remove_var("EDITOR");
             assert_eq!(
                 command(),
-                "vi",
-                "with neither set, the fallback every tool agrees on"
+                default_editor(),
+                "with neither set, the fallback default"
             );
 
             std::env::set_var("EDITOR", "nano");
@@ -148,6 +296,54 @@ mod tests {
             path.display()
         );
 
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    #[test]
+    fn command_construction_with_spaces_and_hash() {
+        let file_path = Path::new("/tmp/dir with spaces/track #1.conf");
+
+        // Simple editor with arguments
+        let cmd = build_command("code --wait", file_path);
+        assert_eq!(cmd.get_program(), "code");
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, vec![OsStr::new("--wait"), file_path.as_os_str()]);
+
+        // Editor with quoted path containing spaces
+        let cmd2 = build_command("\"/Applications/Sublime Text.app/subl\" -w", file_path);
+        assert_eq!(cmd2.get_program(), "/Applications/Sublime Text.app/subl");
+        let args2: Vec<_> = cmd2.get_args().collect();
+        assert_eq!(args2, vec![OsStr::new("-w"), file_path.as_os_str()]);
+
+        // Editor with hash in binary path
+        let cmd3 = build_command("/opt/bin/my#editor", file_path);
+        assert_eq!(cmd3.get_program(), "/opt/bin/my#editor");
+        let args3: Vec<_> = cmd3.get_args().collect();
+        assert_eq!(args3, vec![file_path.as_os_str()]);
+
+        // Windows editor path
+        let win_path = Path::new(r#"C:\temp dir\track #2.conf"#);
+        let cmd4 = build_command(r#""C:\Program Files\Notepad++\notepad++.exe" -multiInst"#, win_path);
+        assert_eq!(cmd4.get_program(), r#"C:\Program Files\Notepad++\notepad++.exe"#);
+        let args4: Vec<_> = cmd4.get_args().collect();
+        assert_eq!(args4, vec![OsStr::new("-multiInst"), win_path.as_os_str()]);
+    }
+
+    #[test]
+    fn temp_file_guard_cleans_up_on_drop() {
+        let scratch = std::env::temp_dir().join(format!("mtx-editor-guard-test-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).expect("scratch");
+
+        let path = scratch.join("test.conf");
+        std::fs::write(&path, "sample content").expect("write sample");
+        assert!(path.exists());
+
+        {
+            let _guard = TempFileGuard { path: &path };
+            assert!(path.exists());
+        }
+
+        assert!(!path.exists(), "temp file should be removed on guard drop");
         std::fs::remove_dir_all(&scratch).ok();
     }
 }

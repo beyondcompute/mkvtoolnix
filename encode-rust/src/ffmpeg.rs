@@ -63,6 +63,9 @@ impl Ffmpeg {
             .stderr(Stdio::null())
             .output()
             .ok()?;
+        if !output.status.success() {
+            return None;
+        }
         let first = String::from_utf8_lossy(&output.stdout)
             .lines()
             .next()
@@ -291,6 +294,16 @@ pub struct Job {
     pub duration_ms: Option<u64>,
 }
 
+/// Whether a codec is inherently lossless, so fallback channel layout
+/// normalization is skipped to avoid silently remixing non-canonical layouts
+/// (e.g. 2.1, 3.1, 4.1, 6.0, 6.1, 7.0).
+pub fn is_lossless_codec(codec: &str) -> bool {
+    matches!(
+        codec,
+        "flac" | "alac" | "alac_at" | "wavpack" | "truehd" | "mlp" | "ape" | "shorten" | "tak"
+    ) || codec.starts_with("pcm_")
+}
+
 impl Job {
     /// The command line, after the program name.
     ///
@@ -381,19 +394,21 @@ impl Job {
                 // among them, which is the one that started this. These are the
                 // layouts always spelled the canonical way, so asking for them
                 // is asking ffmpeg to normalise, and 5.1(side) becomes the 5.1
-                // that libopus does accept.
-                const CANONICAL: &str = "7.1|5.1|5.0|quad|4.0|3.0|stereo|mono";
-
-                let accepted = if self.layouts.is_empty() {
-                    CANONICAL.to_owned()
-                } else {
-                    self.layouts.join("|")
-                };
-
-                arguments.extend([
-                    "-af".into(),
-                    format!("aformat=channel_layouts={accepted}").into(),
-                ]);
+                // that libopus does accept. Lossless codecs (such as flac) are
+                // skipped when no layouts are declared so non-standard lossless
+                // layouts (2.1, 3.1, 4.1, 6.0, 6.1, 7.0) are not remixed.
+                if !self.layouts.is_empty() {
+                    arguments.extend([
+                        "-af".into(),
+                        format!("aformat=channel_layouts={}", self.layouts.join("|")).into(),
+                    ]);
+                } else if !is_lossless_codec(codec) {
+                    const CANONICAL: &str = "7.1|5.1|5.0|quad|4.0|3.0|stereo|mono";
+                    arguments.extend([
+                        "-af".into(),
+                        format!("aformat=channel_layouts={CANONICAL}").into(),
+                    ]);
+                }
                 arguments.extend(["-c:a".into(), codec.into()]);
 
                 // The source's statistics tags describe the source. ffmpeg
@@ -562,7 +577,9 @@ fn channels_in(field: &str) -> Option<u16> {
         "5.0" | "4.1" => Some(5),
         "5.1" | "6.0" | "hexagonal" => Some(6),
         "6.1" | "7.0" => Some(7),
-        "7.1" | "octagonal" => Some(8),
+        "7.1" | "octagonal" | "cube" => Some(8),
+        "hexadecagonal" => Some(16),
+        "22.2" => Some(24),
         other => other
             .strip_suffix(" channels")
             .and_then(|count| count.parse().ok()),
@@ -675,18 +692,52 @@ pub fn percent_from(microseconds: u64, duration_ms: u64) -> u8 {
         return 0;
     }
 
-    ((microseconds / 1_000 * 100 / duration_ms).min(100)) as u8
+    let ms = (microseconds / 1_000) as u128;
+    let pct = ms.saturating_mul(100) / (duration_ms as u128);
+    pct.min(100) as u8
+}
+
+pub fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0))
+            .unwrap_or(false)
+    }
+    #[cfg(windows)]
+    {
+        path.is_file()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        path.is_file()
+    }
 }
 
 /// The first executable of that name on the PATH.
 ///
 /// Rather than a crate: this is the whole of what one would provide, and a
 /// dependency for eight lines is a dependency to keep updated.
-fn which(program: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|paths| {
+pub fn which(program: &str) -> Option<PathBuf> {
+    which_in(program, std::env::var_os("PATH"))
+}
+
+pub fn which_in(program: &str, path_var: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    path_var.and_then(|paths| {
         std::env::split_paths(&paths).find_map(|directory| {
             let candidate = directory.join(program);
-            candidate.is_file().then_some(candidate)
+            if is_executable(&candidate) {
+                return Some(candidate);
+            }
+            #[cfg(windows)]
+            {
+                let with_exe = directory.join(format!("{program}.exe"));
+                if is_executable(&with_exe) {
+                    return Some(with_exe);
+                }
+            }
+            None
         })
     })
 }
@@ -1091,5 +1142,105 @@ Input #0, mpegts, from 'transport.ts':
             arguments.last().map(|arg| arg.as_os_str().as_bytes()),
             Some(&b"./-\xfe.mka"[..])
         );
+    }
+
+    #[test]
+    fn lossless_codecs_skip_fallback_aformat_filter() {
+        // FLAC and ALAC declare no supported channel layouts in ffmpeg, so injecting
+        // the canonical fallback silently remixes 2.1/3.1/4.1/6.0/6.1/7.0 tracks.
+        let flac = job(Some("flac")).arguments();
+        assert!(
+            !flac.iter().any(|arg| arg == "-af"),
+            "flac with empty layouts injected an aformat filter: {flac:?}"
+        );
+
+        let alac = job(Some("alac")).arguments();
+        assert!(
+            !alac.iter().any(|arg| arg == "-af"),
+            "alac with empty layouts injected an aformat filter: {alac:?}"
+        );
+
+        // Lossy codecs like libopus with no declared layouts still get the canonical fallback.
+        let opus = job(Some("libopus")).arguments();
+        assert_eq!(
+            value_of(&opus, "-af"),
+            Some(OsStr::new("aformat=channel_layouts=7.1|5.1|5.0|quad|4.0|3.0|stereo|mono")),
+            "opus should use fallback canonical layout filter"
+        );
+
+        // If layouts are explicitly provided, even a lossless codec uses them.
+        let mut custom_flac = job(Some("flac"));
+        custom_flac.layouts = vec!["stereo".to_owned(), "5.1".to_owned()];
+        let custom_args = custom_flac.arguments();
+        assert_eq!(
+            value_of(&custom_args, "-af"),
+            Some(OsStr::new("aformat=channel_layouts=stereo|5.1")),
+        );
+    }
+
+    #[test]
+    fn percent_from_handles_large_microseconds_without_overflow() {
+        assert_eq!(super::percent_from(0, 10_000), 0);
+        assert_eq!(super::percent_from(10_000_000, 0), 0);
+        assert_eq!(super::percent_from(5_000_000, 10_000), 50);
+        assert_eq!(super::percent_from(10_000_000, 10_000), 100);
+
+        // Huge microseconds that would overflow u64 during * 100:
+        assert_eq!(super::percent_from(u64::MAX, 10_000), 100);
+        assert_eq!(super::percent_from(u64::MAX, u64::MAX / 1_000), 100);
+    }
+
+    #[test]
+    fn channels_in_handles_extended_layouts() {
+        assert_eq!(super::channels_in("cube"), Some(8));
+        assert_eq!(super::channels_in("cube (side)"), Some(8));
+        assert_eq!(super::channels_in("hexadecagonal"), Some(16));
+        assert_eq!(super::channels_in("22.2"), Some(24));
+        assert_eq!(super::channels_in("22.2 (point)"), Some(24));
+    }
+
+    #[test]
+    fn which_checks_executable_permissions() {
+        let temp = std::env::temp_dir().join(format!("which_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).expect("create temp dir");
+        let script = temp.join("fake_tool");
+        std::fs::write(&script, b"#!/bin/sh\necho ok\n").expect("write file");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(
+                !super::is_executable(&script),
+                "0o644 file should not be considered executable on Unix"
+            );
+            assert_eq!(
+                super::which_in("fake_tool", Some(temp.as_os_str().to_os_string())),
+                None
+            );
+
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(
+                super::is_executable(&script),
+                "0o755 file should be considered executable on Unix"
+            );
+            assert_eq!(
+                super::which_in("fake_tool", Some(temp.as_os_str().to_os_string())),
+                Some(script.clone())
+            );
+        }
+
+        #[cfg(windows)]
+        {
+            let script_exe = temp.join("fake_tool.exe");
+            std::fs::write(&script_exe, b"dummy").expect("write exe");
+            assert_eq!(
+                super::which_in("fake_tool", Some(temp.as_os_str().to_os_string())),
+                Some(script_exe)
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

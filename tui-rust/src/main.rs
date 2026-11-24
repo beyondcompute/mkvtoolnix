@@ -814,6 +814,7 @@ fn interactive(
 
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        release_unambiguous_keys();
         let _ = disable_raw_mode();
         let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
         previous_hook(info);

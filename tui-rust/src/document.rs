@@ -64,6 +64,12 @@ pub fn the_copy_column() -> Property {
     }
 }
 
+fn sanitize_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .collect()
+}
+
 /// Formats one property across all `tracks` for bulk editing in `$EDITOR`.
 pub fn write_column(state: &State, property: &Property, tracks: &[&Track]) -> String {
     let mut out = String::new();
@@ -82,11 +88,11 @@ pub fn write_column(state: &State, property: &Property, tracks: &[&Track]) -> St
 
     for track in tracks {
         out.push('\n');
-        out.push_str(&format!("{COMMENT} {}\n", context(state, track)));
+        out.push_str(&format!("{COMMENT} {}\n", sanitize_line(&context(state, track))));
         out.push_str(&format!(
             "{}: {}\n",
             track.id,
-            current(track, &property.key)
+            sanitize_line(&current(track, &property.key))
         ));
     }
 
@@ -97,7 +103,7 @@ pub fn write_column(state: &State, property: &Property, tracks: &[&Track]) -> St
 pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
     let mut out = String::new();
 
-    out.push_str(&format!("{COMMENT} {}\n", context(state, track)));
+    out.push_str(&format!("{COMMENT} {}\n", sanitize_line(&context(state, track))));
     out.push_str(&format!(
         "{COMMENT} Lines starting with {COMMENT} are ignored.\n"
     ));
@@ -118,7 +124,7 @@ pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
         out.push_str(&format!(
             "{}: {}\n",
             property.key,
-            current(track, &property.key)
+            sanitize_line(&current(track, &property.key))
         ));
     }
 
@@ -150,7 +156,8 @@ pub fn read_column(
         }
         seen.push(&track.id);
 
-        if value == current(track, &property.key) {
+        let current_val = current(track, &property.key);
+        if value == current_val.trim() {
             continue;
         }
 
@@ -199,7 +206,8 @@ pub fn read_row(text: &str, schema: &[Property], track: &Track) -> Result<Vec<Ed
         }
         seen.push(key.clone());
 
-        if value == current(track, &property.key) {
+        let current_val = current(track, &property.key);
+        if value == current_val.trim() {
             continue;
         }
 
@@ -252,7 +260,7 @@ pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> Strin
             .as_deref()
             .filter(|parent| !parent.is_empty())
         {
-            out.push_str(&format!("{COMMENT} was inside \"{parent}\"\n"));
+            out.push_str(&format!("{COMMENT} was inside \"{}\"\n", sanitize_line(parent)));
         }
         if chapter.hidden {
             out.push_str(&format!("{COMMENT} was hidden\n"));
@@ -263,12 +271,13 @@ pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> Strin
         for named in &chapter.also_called {
             out.push_str(&format!(
                 "{COMMENT} was also \"{}\" in {}\n",
-                named.name, named.language
+                sanitize_line(&named.name),
+                sanitize_line(&named.language)
             ));
         }
 
-        out.push_str(&format!("CHAPTER{:02}={}\n", index + 1, chapter.at));
-        out.push_str(&format!("CHAPTER{:02}NAME={}\n", index + 1, chapter.name));
+        out.push_str(&format!("CHAPTER{:02}={}\n", index + 1, sanitize_line(&chapter.at)));
+        out.push_str(&format!("CHAPTER{:02}NAME={}\n", index + 1, sanitize_line(&chapter.name)));
     }
 
     out
@@ -282,13 +291,13 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
 
     for (index, line) in text.lines().enumerate() {
         let number = index + 1;
-        let line = line.trim();
+        let trimmed_start = line.trim_start();
 
-        if line.is_empty() || line.starts_with(COMMENT) {
+        if trimmed_start.is_empty() || trimmed_start.starts_with(COMMENT) {
             continue;
         }
 
-        let Some((key, value)) = line.split_once('=') else {
+        let Some((key, value)) = trimmed_start.split_once('=') else {
             return Err(Problem {
                 line: number,
                 says: "expected CHAPTER01=00:00:00.000".to_owned(),
@@ -296,6 +305,12 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
         };
 
         let key = key.trim().to_uppercase();
+        if !key.starts_with("CHAPTER") {
+            return Err(Problem {
+                line: number,
+                says: "expected CHAPTER01=00:00:00.000".to_owned(),
+            });
+        }
 
         match (&pending, key.ends_with("NAME")) {
             (None, true) => {
@@ -404,9 +419,9 @@ pub fn current(track: &Track, key: &str) -> String {
 
     match key {
         "copy" => yes_no(track.copy),
-        "name" => track.name_display(),
+        "name" => sanitize_line(&track.name_display()),
         "language" => stream
-            .map(|stream| stream.language().to_owned())
+            .map(|stream| sanitize_line(stream.language()))
             .unwrap_or_default(),
         "default" => yes_no(stream.is_some_and(|stream| stream.default())),
         "forced" => yes_no(stream.is_some_and(|stream| stream.forced())),
@@ -416,12 +431,12 @@ pub fn current(track: &Track, key: &str) -> String {
         "textDescriptions" => yes_no(settings.text_descriptions),
         "original" => yes_no(settings.original),
         "commentary" => yes_no(settings.commentary),
-        "compression" => settings.compression.clone(),
-        "tags" => settings.tags.clone(),
-        "delay" => settings.delay.clone(),
-        "stretchBy" => settings.stretch_by.clone(),
-        "characterSet" => settings.character_set.clone(),
-        "defaultDuration" => settings.default_duration.clone(),
+        "compression" => sanitize_line(&settings.compression),
+        "tags" => sanitize_line(&settings.tags),
+        "delay" => sanitize_line(&settings.delay),
+        "stretchBy" => sanitize_line(&settings.stretch_by),
+        "characterSet" => sanitize_line(&settings.character_set),
+        "defaultDuration" => sanitize_line(&settings.default_duration),
         _ => String::new(),
     }
 }
@@ -960,5 +975,111 @@ mod tests {
                 "{key} reads as nothing"
             );
         }
+    }
+
+    #[test]
+    fn chapter_names_preserve_trailing_spaces() {
+        let typed = "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Opening Scene   \n";
+        let clean = read_chapters(typed).expect("valid chapter");
+        assert_eq!(
+            clean,
+            "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Opening Scene   \n"
+        );
+    }
+
+    #[test]
+    fn chapter_keys_must_start_with_chapter_prefix() {
+        let bad_time = "SCENE01=00:00:00.000\nCHAPTER01NAME=Opening\n";
+        let err = read_chapters(bad_time).expect_err("should reject invalid key");
+        assert!(err.says.contains("expected CHAPTER01"));
+
+        let bad_name = "CHAPTER01=00:00:00.000\nSCENE01NAME=Opening\n";
+        let err2 = read_chapters(bad_name).expect_err("should reject invalid name key");
+        assert!(err2.says.contains("expected CHAPTER01"));
+    }
+
+    #[test]
+    fn untouched_whitespace_in_current_properties_creates_no_spurious_edits() {
+        let st: State = serde_json::from_value(serde_json::json!({
+            "global": {},
+            "files": [{"id": "f0", "fileName": "/media/Show.S01E01.mkv"}],
+            "tracks": [
+                {"id": "t0", "type": "audio", "codec": "AC-3", "file": "f0", "language": "en", "name": "  surround sound  ", "copy": true},
+                {"id": "t1", "type": "subtitles", "codec": "SubRip/SRT", "file": "f0", "language": "de", "name": "signs", "copy": true}
+            ]
+        })).expect("parse state");
+
+        let name_prop = property("name");
+        let tracks: Vec<&Track> = st.tracks.iter().collect();
+
+        let col_text = write_column(&st, &name_prop, &tracks);
+        let col_edits = read_column(&col_text, &name_prop, &tracks).expect("read column");
+        assert_eq!(col_edits, vec![], "column should produce no spurious edits for whitespace");
+
+        let row_text = write_row(&st, &schema(), &st.tracks[0]);
+        let row_edits = read_row(&row_text, &schema(), &st.tracks[0]).expect("read row");
+        assert_eq!(row_edits, vec![], "row should produce no spurious edits for whitespace");
+    }
+
+    #[test]
+    fn raw_newlines_in_tracks_and_chapters_do_not_inject_uncommented_lines() {
+        let st: State = serde_json::from_value(serde_json::json!({
+            "global": {},
+            "files": [{"id": "f0", "fileName": "/media/show\nwith\rnewlines.mkv"}],
+            "tracks": [
+                {"id": "t0", "type": "audio", "codec": "AC-3", "file": "f0", "language": "en", "name": "Track\nName\rWith\r\nBreaks", "copy": true},
+                {"id": "t1", "type": "subtitles", "codec": "SubRip/SRT", "file": "f0", "language": "de", "name": "signs", "copy": true}
+            ]
+        })).expect("parse state");
+
+        let tracks: Vec<&Track> = st.tracks.iter().collect();
+        let name_prop = property("name");
+
+        let col_text = write_column(&st, &name_prop, &tracks);
+        for line in col_text.lines() {
+            let t = line.trim();
+            assert!(
+                t.is_empty() || t.starts_with(COMMENT) || t.starts_with("t0:") || t.starts_with("t1:"),
+                "injected uncommented line in column: {line}"
+            );
+        }
+        let col_edits = read_column(&col_text, &name_prop, &tracks).expect("column reload should succeed");
+        assert_eq!(col_edits, vec![]);
+
+        let row_text = write_row(&st, &schema(), &st.tracks[0]);
+        for line in row_text.lines() {
+            let t = line.trim();
+            assert!(
+                t.is_empty() || t.starts_with(COMMENT) || t.contains(':'),
+                "injected uncommented line in row: {line}"
+            );
+        }
+        let row_edits = read_row(&row_text, &schema(), &st.tracks[0]).expect("row reload should succeed");
+        assert_eq!(row_edits, vec![]);
+
+        let chapters = vec![
+            crate::wire::Chapter {
+                at: "00:00:00.000".to_owned(),
+                name: "Part\none\r\ntwo".to_owned(),
+                edition: 0,
+                nested_under: Some("Parent\nInside".to_owned()),
+                hidden: false,
+                disabled: false,
+                also_called: vec![crate::wire::Named {
+                    language: "de\n".to_owned(),
+                    name: "Teil\neins".to_owned(),
+                }],
+            }
+        ];
+        let ch_text = write_chapters(&chapters, 1);
+        for line in ch_text.lines() {
+            let t = line.trim();
+            assert!(
+                t.is_empty() || t.starts_with(COMMENT) || t.starts_with("CHAPTER"),
+                "injected uncommented line in chapters: {line}"
+            );
+        }
+        let reloaded = read_chapters(&ch_text).expect("chapters reload should succeed");
+        assert!(reloaded.contains("CHAPTER01NAME=Part one  two"));
     }
 }

@@ -215,7 +215,13 @@ pub struct MoveTracks {
 /// Identifies the undo history immediately after a successful move for drag coalescing.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(transparent)]
-pub struct MoveCheckpoint(String);
+pub struct MoveCheckpoint(pub String);
+
+impl MoveCheckpoint {
+    pub fn new(s: impl Into<String>) -> Self {
+        Self(s.into())
+    }
+}
 
 #[derive(Debug, Deserialize)]
 pub struct MoveReply {
@@ -593,6 +599,10 @@ macro_rules! methods {
 
         /// Every RPC method name sent by this frontend, verified by `tests/documented_protocol.rs`.
         pub const SENT: &[&str] = &[$($name),*];
+        /// Every RPC request struct name paired with its method name.
+        pub const SENT_REQUESTS: &[(&'static str, &'static str)] = &[
+            $((stringify!($request), $name)),*
+        ];
     };
 }
 
