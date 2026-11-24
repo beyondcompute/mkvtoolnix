@@ -164,7 +164,7 @@ kax_info_c::set_quiet(bool enable) {
   // cannot be forgotten.
   if (enable)
     p->m_out = std::static_pointer_cast<mm_io_c>(std::make_shared<mm_null_io_c>(std::string{"kax_info quiet"}));
-  else if (!p->m_out)
+  else
     p->m_out = g_mm_stdio;
 }
 
@@ -1261,8 +1261,11 @@ kax_info_c::display_track_info() {
   if (!p->m_show_track_info || p->m_quiet)
     return;
 
+  static track_statistics_t const empty_stats{};
+
   for (auto &track : p->m_tracks) {
-    auto const &tinfo = p->m_statistics[track->tnum];
+    auto it           = p->m_statistics.find(track->tnum);
+    auto const &tinfo = it != p->m_statistics.end() ? it->second : empty_stats;
 
     p->m_out->puts(fmt::format(FY("Statistics for track number {0}: number of blocks: {1}; size in bytes: {2}; duration in seconds: {3}; approximate bitrate in bits/second: {4}\n"),
                                track->tnum,

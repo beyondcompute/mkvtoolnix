@@ -88,7 +88,7 @@ public:
     int64_t duration_ns{};
 
     uint64_t bitrate() const {
-      return duration_ns ? static_cast<uint64_t>(size * 8000000000.0 / duration_ns) : 0;
+      return duration_ns > 0 ? static_cast<uint64_t>(size * 8000000000.0 / duration_ns) : 0;
     }
   };
 

@@ -640,6 +640,8 @@ parse_sps_internal(memory_cptr const &buffer,
 
   sps.bit_depth_luma_minus8                     = w.copy_unsigned_golomb(r);     // bit_depth_luma_minus8
   sps.bit_depth_chroma_minus8                   = w.copy_unsigned_golomb(r);     // bit_depth_chroma_minus8
+  if ((sps.bit_depth_luma_minus8 > 8) || (sps.bit_depth_chroma_minus8 > 8))
+    return {};
   sps.log2_max_pic_order_cnt_lsb                = w.copy_unsigned_golomb(r) + 4; // log2_max_pic_order_cnt_lsb_minus4
   auto sps_sub_layer_ordering_info_present_flag = w.copy_bits(1, r);             // sps_sub_layer_ordering_info_present_flag
 
@@ -889,8 +891,9 @@ handle_sei_payload(mm_mem_io_c &byte_reader,
    private data (the avcC/hvcC configuration record), so this needs no frame
    data and stays a header-only operation.
 
-   Returns nothing when the codec private data is absent or unparseable, which
-   is the honest answer: an assumed 8 is indistinguishable from a measured one.
+   Returns nothing when the codec private data is absent or unparseable.
+   Profiles that do not carry an explicit bit depth in the SPS default to 8
+   bit per spec.
  */
 std::optional<unsigned int>
 get_bit_depth(memory_cptr const &codec_private) {

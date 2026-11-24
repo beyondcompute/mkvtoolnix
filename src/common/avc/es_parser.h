@@ -69,9 +69,9 @@ public:
     return m_sps_info_list.begin()->height;
   }
 
-  /// The luma bit depth. Absent for the profiles that do not carry one in the
-  /// bitstream, which are 8 bit by definition -- reporting an assumed 8 would be
-  /// indistinguishable from a measured one.
+  /// The luma bit depth. Absent until the SPS headers have been parsed.
+  /// Profiles that do not carry an explicit bit depth in the SPS default to 8
+  /// bit per spec.
   std::optional<unsigned int> get_bit_depth() const {
     if (m_sps_info_list.empty())
       return {};

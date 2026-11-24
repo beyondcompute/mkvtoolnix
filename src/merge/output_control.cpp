@@ -18,6 +18,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <set>
 #include <QFile>
 #include <QFileInfo>
 #if defined(SYS_UNIX) || defined(SYS_APPLE)
@@ -589,20 +590,47 @@ sort_tracks_by_track_number() {
 static void
 add_appended_track_tags() {
   using SourceTrack = std::pair<size_t, size_t>;
-  std::map<SourceTrack, SourceTrack> appended;
+  std::multimap<SourceTrack, SourceTrack> appended;
   for (auto const &mapping : g_append_mapping)
     appended.emplace(SourceTrack{mapping.dst_file_id, mapping.dst_track_id},
                      SourceTrack{mapping.src_file_id, mapping.src_track_id});
 
-  for (auto first = appended.begin(); first != appended.end(); ++first) {
-    auto const &[root_file, root_track] = first->first;
-    if (g_files[root_file]->appending)
+  std::set<SourceTrack> processed_roots;
+
+  for (auto const &[dst, src] : appended) {
+    auto const &[root_file, root_track] = dst;
+    if (root_file >= g_files.size() || !g_files[root_file]->reader || g_files[root_file]->appending)
       continue;
 
-    auto uid = g_files[root_file]->reader->find_packetizer_by_id(root_track)->get_uid();
-    for (auto next = first; next != appended.end(); next = appended.find(next->second)) {
-      auto const &[file_id, track_id] = next->second;
-      g_files[file_id]->reader->find_packetizer_by_id(track_id)->add_track_tags(uid);
+    if (!processed_roots.insert(dst).second)
+      continue;
+
+    auto root_ptzr = g_files[root_file]->reader->find_packetizer_by_id(root_track);
+    if (!root_ptzr)
+      continue;
+
+    auto uid = root_ptzr->get_uid();
+    std::vector<SourceTrack> to_process{dst};
+    std::set<SourceTrack> visited;
+
+    while (!to_process.empty()) {
+      auto current = to_process.back();
+      to_process.pop_back();
+
+      auto [range_begin, range_end] = appended.equal_range(current);
+      for (auto it = range_begin; it != range_end; ++it) {
+        if (!visited.insert(it->second).second)
+          continue;
+
+        auto const &[file_id, track_id] = it->second;
+        if (file_id < g_files.size() && g_files[file_id]->reader) {
+          auto ptzr = g_files[file_id]->reader->find_packetizer_by_id(track_id);
+          if (ptzr)
+            ptzr->add_track_tags(uid);
+        }
+
+        to_process.push_back(it->second);
+      }
     }
   }
 }

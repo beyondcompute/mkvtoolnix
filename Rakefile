@@ -1267,6 +1267,7 @@ namespace :tests do
     # Clippy runs first and its lints are denied, so a lint fails the task
     # rather than printing something nobody reads. It went unused for the first
     # several commits of that crate purely because nothing made it run.
+    run "cargo build --bins"
     run "cd tui-rust && cargo clippy --all-targets"
     run "cd tui-rust && cargo test"
     run "cd rpc-framing && cargo clippy --all-targets"
@@ -1505,7 +1506,7 @@ if $build_mkvtoolnix_gui
     sources($mtxcore_gui_sources).
     sources($mtxcore_gui_mocs).
     libraries($common_libs - [ :qt_non_gui ], :qt, :vorbis, :ogg).
-    libraries("-mwindows", :ole32, :powrprof, :uuid, :if => $building_for[:windows]).
+    libraries(:ole32, :powrprof, :uuid, :if => $building_for[:windows]).
     libraries("-framework IOKit", "-framework AppKit", :if => $building_for[:macos]).
     libraries($custom_libs).
     create
@@ -1546,6 +1547,7 @@ if $build_mkvtoolnix_gui
     sources($mtxharness_gui_sources).
     sources($mtxharness_gui_mocs).
     libraries($common_libs - [ :qt_non_gui ], :qt, :vorbis, :ogg).
+    libraries(:ole32, :powrprof, :uuid, :if => $building_for[:windows]).
     libraries("-framework IOKit", "-framework AppKit", :if => $building_for[:macos]).
     libraries($custom_libs).
     create

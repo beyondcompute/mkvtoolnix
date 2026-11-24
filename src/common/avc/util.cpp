@@ -240,6 +240,8 @@ parse_sps_impl(memory_cptr const &buffer,
       w.copy_bits(1, r);                  // separate_color_plane_flag
     sps.bit_depth_luma_minus8   = w.copy_unsigned_golomb(r); // bit_depth_luma_minus8
     sps.bit_depth_chroma_minus8 = w.copy_unsigned_golomb(r); // bit_depth_chroma_minus8
+    if ((sps.bit_depth_luma_minus8 > 6) || (sps.bit_depth_chroma_minus8 > 6))
+      return {};
     w.copy_bits(1, r);                    // qpprime_y_zero_transform_bypass_flag
     if (w.copy_bits(1, r) == 1)           // seq_scaling_matrix_present_flag
       for (i = 0; i < 8; ++i)
@@ -523,8 +525,9 @@ parse_pps(memory_cptr const &buffer,
    private data (the avcC/hvcC configuration record), so this needs no frame
    data and stays a header-only operation.
 
-   Returns nothing when the codec private data is absent or unparseable, which
-   is the honest answer: an assumed 8 is indistinguishable from a measured one.
+   Returns nothing when the codec private data is absent or unparseable.
+   Profiles that do not carry an explicit bit depth in the SPS default to 8
+   bit per spec.
  */
 std::optional<unsigned int>
 get_bit_depth(memory_cptr const &codec_private) {
