@@ -45,7 +45,7 @@ C++ CORE: CONCURRENCY, SAFETY AND LIFECYCLE
     `merge.run` worker.
     Verified with `just build-core`.
 
-[ ] Align client shutdown timeout with `mux_runner`'s SIGINT wait.
+[x] Align client shutdown timeout with `mux_runner`'s SIGINT wait.
     Files: tui-rust/src/core/client.rs:33,379-396,
            src/mkvtoolnix-core/mux_runner.cpp:247-250
     Problem: `Client::SHUTDOWN_TIMEOUT` is 5 seconds, while `runMux` waits up to
@@ -53,8 +53,8 @@ C++ CORE: CONCURRENCY, SAFETY AND LIFECYCLE
     `SIGKILL`. Quitting the TUI during a mux can `SIGKILL` `mkvtoolnix-core` at
     5s, orphaning `mkvmerge` and leaving `.mkvtoolnix-core-XXXXXX` staging dirs
     behind.
-    Fix: Raise `SHUTDOWN_TIMEOUT` above the core's escalation window (e.g. 12s)
-    or make shutdown escalation shorter/configurable.
+    Fix: Raised `SHUTDOWN_TIMEOUT` to 12s (above `mux_runner`'s 10s SIGINT
+    escalation window) in `tui-rust/src/core/client.rs`.
 
 [x] Drain or merge `QProcess` stderr in `runMux`.
     Files: src/mkvtoolnix-core/mux_runner.cpp:188-206
@@ -172,15 +172,15 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     Fix: Move both includes below `#include "common/common_pch.h"`.
     Verified with `just build-core`.
 
-[ ] Add null checks and handle duplicate destinations in
+[x] Add null checks and handle duplicate destinations in
     `add_appended_track_tags()`.
     Files: src/merge/output_control.cpp:578-597
     Problem: `find_packetizer_by_id(root_track)->get_uid()` (line 591) and
     `find_packetizer_by_id(track_id)->add_track_tags(uid)` (line 594)
     dereference pointers without null checks. Also `std::map::emplace` silently
     drops a second mapping targeting the same destination track.
-    Fix: Check both pointers for null before dereferencing and verify multi-
-    append chain behavior.
+    Fix: Switched to `std::multimap` with worklist traversal, bounds/null checks,
+    and cycle protection in `src/merge/output_control.cpp`.
 
 [ ] Review standalone `mkvmerge --split chapters:all -o "ch-%c.mkv"` overwrite
     regression and `.`/`..` chapter-name edge cases.
@@ -222,7 +222,7 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     `merge.save`, and emit `test.waitingForScanWorkers` without holding
     `m_measurementsMutex` across I/O.
 
-[ ] Fix latent `kax_info_c` API bugs.
+[x] Fix latent `kax_info_c` API bugs.
     Files: src/common/kax_info.cpp:154-160,1265, src/common/kax_info.h:90-92
     Problem: (1) `set_quiet(false)` does not restore `g_mm_stdio` because
     `p->m_out` remains non-null (`mm_null_io_c`). (2) `bitrate()` checks
@@ -230,8 +230,8 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     casts a negative double to `uint64_t` (UB). (3) `display_track_info()` uses
     `p->m_statistics[track->tnum]`, inserting `{0,0,0}` entries for 0-block
     tracks in non-quiet mode whereas quiet mode omits them.
-    Fix: Reset `m_out` on `set_quiet(false)`, check `duration_ns > 0`, and use
-    `find()` in `display_track_info()`.
+    Fix: Restored `p->m_out = g_mm_stdio` on `set_quiet(false)`, checked
+    `duration_ns > 0` in `bitrate()`, and used `find()` in `display_track_info()`.
 
 [ ] Fix Qt GUI job-queue parity gaps (damaged canonical alias & overwrite pref).
     Files: src/mkvtoolnix-gui/jobs/model.cpp:746-795,
@@ -248,7 +248,7 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     `!m_warnBeforeOverwriting` on publish, and catch `Util::ProcessX` in
     `info/tab.cpp`.
 
-[ ] Fix Windows linker flags in `Rakefile` and stale-binary test order in
+[x] Fix Windows linker flags in `Rakefile` and stale-binary test order in
     `rake tests:tui`.
     Files: Rakefile:1255-1271,1470,1505-1515
     Problem: (1) `mkvtoolnix-core` links `"-mwindows"` on Windows, turning a
@@ -257,18 +257,18 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     (3) `rake tests:tui` runs `cd tui-rust && cargo test` *before* building
     `encode-rust`, so `tests/against_encoder.rs` tests a stale `mtx-encode`
     binary from an earlier build.
-    Fix: Remove `"-mwindows"` from `mkvtoolnix-core`, add the missing Windows
-    libs to `model-harness`, and run `cargo build --bins` at workspace root
-    before running `tests:tui`.
+    Fix: Removed `"-mwindows"` from `mkvtoolnix-core`, added `:ole32, :powrprof,
+    :uuid` to `model-harness`, and added `cargo build --bins` before `tests:tui`.
 
-[ ] Fix AVC/HEVC bit-depth docstring mismatch and add range checks.
+[x] Fix AVC/HEVC bit-depth docstring mismatch and add range checks.
     Files: src/common/avc/es_parser.h:72-79, src/common/hevc/es_parser.h:70-77,
            src/common/avc/util.cpp:241,530-541, src/common/hevc/util.cpp:641
     Problem: Docstrings claim bit depth is absent for profiles not carrying it
     in the SPS, while the code returns `Some(8)` (matching H.264 default).
     Corrupt Exp-Golomb `bit_depth_luma_minus8` values are not range-checked
     against spec bounds (`0..=6` AVC / `0..=8` HEVC).
-    Fix: Align docstrings with behavior and clamp/reject out-of-spec values.
+    Fix: Aligned docstrings with spec default of 8 and rejected out-of-spec
+    `bit_depth_luma_minus8`/`bit_depth_chroma_minus8` values (`> 6` AVC / `> 8` HEVC).
 
 [x] Reduce unrelated Qt GUI diff surface on the decoupling branch.
     The five local Qt layout and drag-and-drop commits live on
@@ -415,7 +415,7 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     state, and stage output inside a private temp directory beside the target
     before atomic rename.
 
-[ ] Avoid remixing lossless codecs via fallback `aformat` and fix minor
+[x] Avoid remixing lossless codecs via fallback `aformat` and fix minor
     `ffmpeg.rs` helpers.
     Files: encode-rust/src/ffmpeg.rs:26-41,195-210,416-427,561-567,573-580
     Problem: (1) `flac` declares no `Supported channel layouts:`, so `Job`
@@ -425,9 +425,10 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     `out_time_us`. (3) `which` only checks `is_file()` (misses Unix execute bits
     and Windows `.exe`). (4) `Ffmpeg::find()` ignores `output.status.success()`.
     (5) `Ffmpeg::source` omits `cube`, `hexadecagonal`, and `22.2` layouts.
-    Fix: Skip the fallback `aformat` filter for lossless codecs (or include all
-    valid layouts), use `u128`/saturating math in `percent_from`, check execute
-    permissions / `.exe` in `which`, and require exit success in `Ffmpeg::find()`.
+    Fix: Skipped fallback `aformat` for lossless codecs, switched `percent_from`
+    to `u128` saturating math, checked Unix execute bits / Windows `.exe` in
+    `which`, required exit success in `Ffmpeg::find()`, added extended layouts,
+    and added unit tests.
 
 [ ] Fix sidecar startup, handshake, and path discovery in `tui-rust`.
     Files: tui-rust/src/encoder.rs:42-90,101-129,
@@ -504,7 +505,7 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     Verification: Status-bar hint clicks route through shared dispatch_actions,
     matching keyboard action pipeline and settling open surfaces.
 
-[ ] Pop and re-push `KeyboardEnhancementFlags` around `$EDITOR` and in the
+[x] Pop and re-push `KeyboardEnhancementFlags` around `$EDITOR` and in the
     panic hook; fix `$EDITOR` shell/Windows issues.
     Files: tui-rust/src/editor.rs:30-50,57-67,79-91,112-129,
            tui-rust/src/main.rs:1042-1052
@@ -516,9 +517,9 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     reclaiming the screen; `open()` leaks the temp `.conf` file on `Err`.
     (3) `sh -c "{} \"$1\""` fails on Windows and breaks on unquoted paths with
     spaces or `#` in `$VISUAL`/`$EDITOR`.
-    Fix: Include `Pop`/`PushKeyboardEnhancementFlags` in `release`/`reclaim` and
-    panic hook, use a RAII guard for terminal restoration and temp-file cleanup,
-    and support Windows editor invocation.
+    Fix: Added `Pop`/`PushKeyboardEnhancementFlags` in `release`/`reclaim` and
+    panic hook, `TerminalGuard`/`TempFileGuard` RAII cleanup, and shell-free
+    quoted/Windows-safe `split_command`/`build_command` with unit tests.
 
 [ ] Fix off-by-one row geometry under `BorderStyle::None` across panes and
     dialogs.
@@ -563,14 +564,14 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     Verification: Rejected KeyModifiers::ALT | KeyModifiers::SUPER across TextField,
     ImagePicker, open, and save; verified by alt_and_super_do_not_insert unit tests.
 
-[ ] Deduplicate `Prompt` grapheme editing against `insert_at`/`backspace_at`.
+[x] Deduplicate `Prompt` grapheme editing against `insert_at`/`backspace_at`.
     Files: tui-rust/src/app.rs:1486-1538,2837-2853
     Problem: `Prompt::insert` and `Prompt::backspace` duplicate the free
     functions `insert_at`/`backspace_at`, omitting the defensive caret clamp in
     `backspace_at` (line 1515) and `graphemes_before` boundary handling in
     `insert_at` (line 1499).
-    Fix: Delegate `Prompt` editing directly to `insert_at`/`backspace_at`/
-    `delete_at`.
+    Fix: Resolved when `Prompt` moved onto `TextField` (`self.field`) in
+    `tui-rust/src/app.rs`.
 
 
 RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
@@ -654,7 +655,7 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
       multi-user hosts.
     - `to_string_lossy()` corrupts non-UTF-8 Unix filenames to U+FFFD.
 
-[ ] Fix `document.rs` round-trip bugs on whitespace, newlines, and chapter keys.
+[x] Fix `document.rs` round-trip bugs on whitespace, newlines, and chapter keys.
     Files: tui-rust/src/document.rs:137-142,190-194,230,285,349-374,395,408-410,
            439-444,531
     Problems:
@@ -667,6 +668,9 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
       uncommented lines that fail parsing even when saved untouched.
     - `read_chapters` only checks `key.ends_with("NAME")` without validating the
       `CHAPTER` prefix.
+    Fix: Preserved trailing spaces in `read_chapters`, validated `CHAPTER`
+    prefix, compared trimmed values in `read_column`/`read_row`, sanitized
+    newlines in written fields/comments, and added unit tests.
 
 [x] Fix `viewer::show` zombie processes on Unix and broken launcher on Windows.
     Files: tui-rust/src/viewer.rs:72-80,93-105
@@ -737,7 +741,7 @@ ARCHITECTURAL DEBT AND DESIGN GAPS
 TESTING, CONTRACT CHECKING AND MODEL-CHECKING GAPS
 --------------------------------------------------
 
-[ ] Close `documented_protocol.rs` blind spots for optional fields and duplicate
+[x] Close `documented_protocol.rs` blind spots for optional fields and duplicate
     method names.
     Files: tui-rust/tests/documented_protocol.rs:138-152,254-263,316-328
     Problem: `MoveFiles`/`MoveTracks` pass `after_move: None` and `Encode`
@@ -745,8 +749,8 @@ TESTING, CONTRACT CHECKING AND MODEL-CHECKING GAPS
     names are never validated against the docs. `BTreeSet<&str>` deduplication
     hides dropped request structs that share a method name (`AppendOpenFiles`,
     `SetCopyMany`).
-    Fix: Populate optional fields with `Some(...)` in `sent()` and verify each
-    request struct (not just deduplicated method names).
+    Fix: Populated optional fields with `Some(...)` in `sent()` and added
+    `wire::SENT_REQUESTS` so all 41 request structs are verified individually.
 
 [ ] Tighten `tests/corpus/rpc.rb` parameter-check regex and broaden
     `differential.rb` inputs.
