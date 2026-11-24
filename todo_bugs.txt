@@ -315,7 +315,7 @@ RUST FRAMING (`rpc-framing`)
 ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
 ---------------------------------------------------------
 
-[ ] Parse bitrate when ffmpeg appends disposition suffixes like `(default)`.
+[x] Parse bitrate when ffmpeg appends disposition suffixes like `(default)`.
     Files: encode-rust/src/ffmpeg.rs:188-191
     Problem: `ffmpeg -i` formats primary tracks as `384 kb/s (default)` (or
     `(forced)`, `(original)`, `(comment)`) with no comma before the parenthetical.
@@ -325,8 +325,13 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     overwrites a previously parsed bitrate with `None`.
     Fix: Strip trailing parentheticals before checking `" kb/s"`, use checked
     multiplication, and preserve an already-parsed bitrate on non-numeric fields.
+    Done: `bitrate_in` strips any trailing `(...)` disposition suffixes before
+    checking `" kb/s"`, validates ASCII digits via `digits`, uses
+    `checked_mul(1000)`, and `source_in` updates `bitrate_bps` with
+    `bitrate_in(field).or(found.bitrate_bps)`. Verified by
+    `a_bitrate_survives_the_dispositions_after_it`.
 
-[ ] Fix `lossless_encoders` misclassification of hybrid lossy/lossless codecs.
+[x] Fix `lossless_encoders` misclassification of hybrid lossy/lossless codecs.
     Files: encode-rust/src/ffmpeg.rs:120-126
     Problem: `ffmpeg -codecs` marks hybrid codecs like `DEAILS dts (encoders:
     dca)` and `DEAILS wavpack` with both `L` (`flags[4]`) and `S` (`flags[5]`).
@@ -334,8 +339,12 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     and hides its bitrate picker.
     Fix: Require `flags[4] != b'L'` (purely lossless) or handle known hybrid
     encoders explicitly.
+    Done: `lossless_in` requires `flags[4] != b'L'` except for encoders in
+    `LOSSLESS_ONLY_HYBRID_ENCODERS` (`wavpack`, whose ffmpeg encoder only writes
+    lossless and ignores `-b:a`), excluding lossy `dca`. Verified by
+    `a_hybrid_codec_does_not_hide_a_lossy_encoders_bitrate`.
 
-[ ] Escape source and output paths passed to `ffmpeg` and preserve OsString.
+[x] Escape source and output paths passed to `ffmpeg` and preserve OsString.
     Files: encode-rust/src/ffmpeg.rs:159-162,352-353,459
     Problem: Relative paths containing `:` before a slash (e.g. `Show: Ep 1.mkv`)
     are interpreted by ffmpeg as URL protocols (`http:`, `concat:`, `pipe:`,
@@ -343,8 +352,13 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     stdout. `to_string_lossy()` also corrupts non-UTF-8 Unix paths.
     Fix: Prefix local paths with `file:` (or resolve to safe paths) and pass
     `OsStr`/`OsString` to `Command` directly.
+    Done: `local_path` prefixes relative paths with `./` as an `OsString`
+    (leaving absolute/rooted paths untouched), used by both `Ffmpeg::source`
+    and `Job::arguments() -> Vec<OsString>`. Verified by
+    `relative_paths_with_colons_or_leading_dashes_are_shielded_for_ffmpeg` and
+    `non_utf8_paths_survive_into_the_command_line_byte_for_byte`.
 
-[ ] Anchor `duration_in` and `stream_line` against metadata/multi-program
+[x] Anchor `duration_in` and `stream_line` against metadata/multi-program
     collisions, and validate `encode.source` stream kind.
     Files: encode-rust/src/ffmpeg.rs:182-215,486-491,511-524,
            encode-rust/src/server.rs:241-258
@@ -359,6 +373,12 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     Fix: Match `  Duration: ` at line start after `Input #0`, use saturating/
     checked math with rounding, require a non-digit delimiter after `{track}`,
     and reject non-audio streams in `encode.source`.
+    Done: `duration_in` skips to `Input #0`, matches `  Duration: ` at line
+    start, rounds fractional milliseconds, and uses checked arithmetic;
+    `stream_line` requires a non-ASCII-digit character after `Stream #0:{track}`;
+    `encode.source` shares `audio_source`/`checked_audio` with `encode.run`.
+    Verified by unit tests in `ffmpeg.rs` and `server.rs` plus
+    `an_index_that_names_a_video_stream_is_refused` in `against_ffmpeg.rs`.
 
 [ ] Stop dropping child stdout/stderr drain threads on non-UTF-8 bytes and cap
     stderr memory.

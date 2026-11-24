@@ -890,6 +890,20 @@ fn an_index_that_names_a_video_stream_is_refused() {
     );
     assert!(!output.exists(), "a refused run reserved an output anyway");
 
+    // And `encode.source` refuses the same non-audio stream rather than
+    // reporting the video track's bitrate for the audio bitrate picker.
+    let probed_video = sidecar.call("encode.source", json!({ "source": source, "track": 0 }));
+    assert_eq!(
+        probed_video["error"]["code"], -32602,
+        "encode.source must refuse video stream 0: {probed_video}"
+    );
+    assert!(
+        probed_video["error"]["message"]
+            .as_str()
+            .is_some_and(|why| why.contains("not audio")),
+        "encode.source should explain why: {probed_video}"
+    );
+
     // And the audio stream of the same file is accepted, so the check refuses the
     // wrong index rather than the fixture.
     let started = sidecar.call(

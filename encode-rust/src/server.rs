@@ -248,7 +248,7 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
                 return Err((-32602, "encode.source needs a source".to_owned()));
             }
 
-            let about = found.source(std::path::Path::new(&asked.source), asked.track);
+            let about = audio_source(&found, std::path::Path::new(&asked.source), asked.track)?;
 
             answered(wire::About {
                 channels: about.channels,
@@ -302,20 +302,7 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
     // Only when ffmpeg named a kind. No kind means it could not describe the
     // file, or there is no such stream -- and ffmpeg says both of those better
     // than a guess from here would ("Stream map '0:9' matches no streams").
-    let about = found.source(std::path::Path::new(source), asked.track);
-    if let Some(kind) = about
-        .kind
-        .as_deref()
-        .filter(|kind| !kind.eq_ignore_ascii_case("audio"))
-    {
-        return Err((
-            -32602,
-            format!(
-                "track {} of that file is {kind}, not audio -- the numbering does not match",
-                asked.track
-            ),
-        ));
-    }
+    let about = audio_source(&found, std::path::Path::new(source), asked.track)?;
 
     // Reap the previous completed worker before its slot is reused.
     state.reap_finished_worker();
@@ -367,7 +354,11 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         duration_ms: asked.duration_ms.or(about.duration_ms),
     };
 
-    let arguments = job.arguments();
+    let arguments: Vec<String> = job
+        .arguments()
+        .iter()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
     let output = Arc::clone(output);
     let worker_state = Arc::clone(state);
 
@@ -534,5 +525,98 @@ fn failed(why: String) -> wire::Finished {
         bytes: None,
         exit_code: None,
         error: Some(why),
+    }
+}
+
+/// What ffmpeg says about one stream, refused if ffmpeg says it is not audio.
+///
+/// Shared by `encode.source` and `encode.run`: when mkvmerge and ffmpeg number
+/// a container's tracks differently, the probe that opens the bitrate box must
+/// refuse a video or subtitle stream for the same reason the encode itself
+/// does, rather than hand back the video stream's bitrate.
+fn audio_source(
+    found: &Ffmpeg,
+    path: &std::path::Path,
+    track: u64,
+) -> Result<ffmpeg::Source, (i64, String)> {
+    checked_audio(found.source(path, track), track)
+}
+
+fn checked_audio(about: ffmpeg::Source, track: u64) -> Result<ffmpeg::Source, (i64, String)> {
+    if let Some(kind) = about
+        .kind
+        .as_deref()
+        .filter(|kind| !kind.eq_ignore_ascii_case("audio"))
+    {
+        return Err((
+            -32602,
+            format!("track {track} of that file is {kind}, not audio -- the numbering does not match"),
+        ));
+    }
+
+    Ok(about)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{checked_audio, dispatch, Output, State};
+    use crate::ffmpeg::Source;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn non_audio_streams_are_refused_for_source_just_like_run() {
+        // When track numbers diverge on a non-Matroska container, `encode.source`
+        // is called before `encode.run` to populate the bitrate ladder. Returning
+        // a video stream's bitrate there would size an audio encode from a video
+        // track.
+        let video = Source {
+            channels: None,
+            bitrate_bps: Some(12_000_000),
+            duration_ms: Some(90_000),
+            kind: Some("Video".to_owned()),
+        };
+        let error = checked_audio(video, 0).expect_err("video stream must be refused");
+        assert_eq!(error.0, -32602);
+        assert!(
+            error.1.contains("track 0 of that file is Video, not audio"),
+            "{}",
+            error.1
+        );
+
+        let subtitle = Source {
+            kind: Some("Subtitle".to_owned()),
+            ..Source::default()
+        };
+        assert_eq!(checked_audio(subtitle, 4).unwrap_err().0, -32602);
+
+        // Audio (any case) and unknown kind (let ffmpeg report the missing
+        // stream or unreadable file on run) pass through.
+        let audio = Source {
+            channels: Some(2),
+            bitrate_bps: Some(192_000),
+            duration_ms: Some(10_000),
+            kind: Some("Audio".to_owned()),
+        };
+        assert_eq!(checked_audio(audio.clone(), 1).unwrap(), audio);
+
+        let unknown = Source::default();
+        assert_eq!(checked_audio(unknown.clone(), 9).unwrap(), unknown);
+    }
+
+    #[test]
+    fn source_rejects_an_empty_path() {
+        let output = Arc::new(Output {
+            lock: Mutex::new(()),
+        });
+        let state = Arc::new(State::default());
+
+        let result = dispatch(
+            "encode.source",
+            &json!({ "source": "", "track": 0 }),
+            &output,
+            &state,
+        );
+        assert!(result.is_err());
     }
 }

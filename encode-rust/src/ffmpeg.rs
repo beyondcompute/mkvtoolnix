@@ -6,9 +6,43 @@
 //! this side cannot see, and a hardcoded list is a list that is wrong on
 //! somebody's machine.
 
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+
+/// Encoders of a codec ffmpeg flags as both lossy and lossless (`L` and `S`)
+/// that, in ffmpeg's implementation, only ever write lossless output.
+///
+/// `ffmpeg -codecs` describes the *format*: WavPack has a hybrid lossy mode,
+/// so its codec line is `DEAILS wavpack`. ffmpeg's own `wavpack` encoder never
+/// uses that mode -- it has no bitrate option, and `-b:a` is ignored -- so it
+/// is lossless in every way a front-end cares about. `dca` (DTS) shares the
+/// `LS` flags and is the opposite case: ffmpeg encodes only the lossy core,
+/// so it must keep its bitrate picker. Hence an explicit list rather than a
+/// flag rule alone.
+const LOSSLESS_ONLY_HYBRID_ENCODERS: &[&str] = &["wavpack"];
+
+/// A local path as ffmpeg should be given it.
+///
+/// ffmpeg reads a leading `name:` as a protocol (`Show: Ep 1.mkv` fails with
+/// "Protocol not found"; `concat:` or `pipe:` would do something else), and an
+/// argument starting with `-` as an option -- or, as an output, stdout. An
+/// absolute path is already safe: its first character is a separator, which
+/// can never begin a protocol name. A relative one gets `./` in front, which
+/// ends any would-be protocol name before a colon and stops a leading dash.
+/// Checked against ffmpeg 9.1 for both `-i` and the output position.
+///
+/// `OsString` throughout, so a non-UTF-8 Unix name reaches ffmpeg byte for
+/// byte rather than with replacement characters in it.
+pub fn local_path(path: &Path) -> OsString {
+    if path.has_root() || path.is_absolute() {
+        path.as_os_str().to_owned()
+    } else {
+        Path::new(".").join(path).into_os_string()
+    }
+}
 
 /// Where ffmpeg is, and what it says it is.
 pub struct Ffmpeg {
@@ -101,50 +135,21 @@ impl Ffmpeg {
     /// question "does this encoder take a bitrate" has an authoritative answer
     /// on the machine, and a front-end offering a bitrate for FLAC is a
     /// front-end that never asked.
-    pub fn lossless_encoders(&self) -> std::collections::HashSet<String> {
+    ///
+    /// A codec flagged both `L` and `S` is a hybrid format (DTS, WavPack), and
+    /// the flags alone cannot say which side ffmpeg's encoder writes; see
+    /// [`LOSSLESS_ONLY_HYBRID_ENCODERS`].
+    pub fn lossless_encoders(&self) -> HashSet<String> {
         let Ok(output) = Command::new(&self.path)
             .args(["-hide_banner", "-codecs"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
         else {
-            return std::collections::HashSet::new();
+            return HashSet::new();
         };
 
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| {
-                let line = line.strip_prefix(' ')?;
-                let (flags, rest) = line.split_once(' ')?;
-
-                // Six flags: D E type I L S. Audio, and lossless.
-                if (flags.len() != 6)
-                    || (flags.as_bytes()[2] != b'A')
-                    || (flags.as_bytes()[5] != b'S')
-                {
-                    return None;
-                }
-
-                let rest = rest.trim_start();
-                let (codec, description) = rest.split_once(' ').unwrap_or((rest, ""));
-
-                // The encoders it names, or the codec itself when it names
-                // none -- FLAC has one encoder and does not bother listing it.
-                let named = description
-                    .split_once("(encoders:")
-                    .and_then(|(_, tail)| tail.split_once(')'))
-                    .map(|(names, _)| {
-                        names
-                            .split_whitespace()
-                            .map(str::to_owned)
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_else(|| vec![codec.to_owned()]);
-
-                Some(named)
-            })
-            .flatten()
-            .collect()
+        lossless_in(&String::from_utf8_lossy(&output.stdout))
     }
 
     /// What the source track actually is: how many channels, how many bits per
@@ -155,10 +160,10 @@ impl Ffmpeg {
     /// same number spread over three times the audio -- and a front-end with no
     /// idea how many channels there are cannot offer a default that is not
     /// occasionally terrible.
-    pub fn source(&self, path: &std::path::Path, track: u64) -> Source {
+    pub fn source(&self, path: &Path, track: u64) -> Source {
         let Ok(output) = Command::new(&self.path)
             .args(["-hide_banner", "-i"])
-            .arg(path)
+            .arg(local_path(path))
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .output()
@@ -166,52 +171,11 @@ impl Ffmpeg {
             return Source::default();
         };
 
-        let text = String::from_utf8_lossy(&output.stderr);
-
         // One run of ffmpeg, not two. The duration is in the very output already
         // in hand -- this used to call `duration_ms`, which ran `-i` again for
         // the same description, on a path the front-end waits on before it can
         // open a box.
-        let mut found = Source {
-            duration_ms: duration_in(&text),
-            ..Source::default()
-        };
-
-        // "  Stream #0:1[0x2](jpn): Audio: dts (DTS-HD MA) (...), 48000 Hz,
-        //   5.1(side), fltp, 4523 kb/s"
-        let Some(line) = stream_line(&text, track) else {
-            return found;
-        };
-
-        found.kind = kind_in(line);
-
-        for field in line.split(',').map(str::trim) {
-            if let Some(rate) = field.strip_suffix(" kb/s") {
-                found.bitrate_bps = rate.trim().parse::<u64>().ok().map(|kilo| kilo * 1000);
-            }
-
-            // Layouts, as ffmpeg names them. A count rather than the name,
-            // because the count is the whole of what a bitrate needs.
-            found.channels = match field.split('(').next().unwrap_or(field).trim() {
-                "mono" => Some(1),
-                "stereo" | "downmix" => Some(2),
-                "3.0" | "2.1" => Some(3),
-                "quad" | "4.0" | "3.1" => Some(4),
-                "5.0" | "4.1" => Some(5),
-                "5.1" | "6.0" | "hexagonal" => Some(6),
-                "6.1" | "7.0" => Some(7),
-                "7.1" | "octagonal" => Some(8),
-                other => match other
-                    .strip_suffix(" channels")
-                    .and_then(|count| count.parse().ok())
-                {
-                    Some(count) => Some(count),
-                    None => found.channels,
-                },
-            };
-        }
-
-        found
+        source_in(&String::from_utf8_lossy(&output.stderr), track)
     }
 
     /// The encoders worth putting in front of someone, best first.
@@ -328,31 +292,36 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn arguments(&self) -> Vec<String> {
-        let mut arguments: Vec<String> = vec![
+    /// The command line, after the program name.
+    ///
+    /// `OsString` so the two paths in it go to ffmpeg exactly as the
+    /// filesystem spells them, through [`local_path`]; the wire reply shows a
+    /// lossy copy, which is for reading, not for running.
+    pub fn arguments(&self) -> Vec<OsString> {
+        let mut arguments: Vec<OsString> = vec![
             // Overwrite: the caller chose the path and has already decided.
-            "-y".to_owned(),
-            "-nostdin".to_owned(),
-            "-hide_banner".to_owned(),
+            "-y".into(),
+            "-nostdin".into(),
+            "-hide_banner".into(),
             // Decoding, not encoding. Audio encoders are single-threaded --
             // libopus and libmp3lame both encode one frame at a time and no
             // `-threads` value changes that -- but decoding a lossless source
             // like DTS-HD MA or TrueHD is the expensive half, and that does
             // thread. Auto rather than a number: ffmpeg knows how many cores
             // there are and we do not.
-            "-threads".to_owned(),
-            "0".to_owned(),
-            "-loglevel".to_owned(),
-            "error".to_owned(),
+            "-threads".into(),
+            "0".into(),
+            "-loglevel".into(),
+            "error".into(),
             // Machine-readable progress on stdout, so the human-readable
             // rewriting-line kind never has to be parsed.
-            "-progress".to_owned(),
-            "pipe:1".to_owned(),
-            "-nostats".to_owned(),
-            "-i".to_owned(),
-            self.source.to_string_lossy().into_owned(),
-            "-map".to_owned(),
-            format!("0:{}", self.track),
+            "-progress".into(),
+            "pipe:1".into(),
+            "-nostats".into(),
+            "-i".into(),
+            local_path(&self.source),
+            "-map".into(),
+            format!("0:{}", self.track).into(),
             // No chapters. ffmpeg copies them from the first input that has any,
             // and what comes out of here is one audio track -- a chapter list
             // belongs to a film, not to a track taken out of one.
@@ -365,8 +334,8 @@ impl Job {
             // Outside the codec branch because a pass-through carries them just
             // the same -- `-c copy` copies the streams, and this default has
             // nothing to do with the streams.
-            "-map_chapters".to_owned(),
-            "-1".to_owned(),
+            "-map_chapters".into(),
+            "-1".into(),
             // Nor the file's own metadata: its title, and any tags describing the
             // segment. This file is a track, and a track that claims to be "Blade
             // Runner" makes the front-end offer that title for the mux.
@@ -376,8 +345,8 @@ impl Job {
             // which returns `und` and no name -- and those are exactly what should
             // survive: the new track stands in for the old one.
             //
-            "-map_metadata:g".to_owned(),
-            "-1".to_owned(),
+            "-map_metadata:g".into(),
+            "-1".into(),
             // And not ffmpeg's own `ENCODER` stamp either, which it writes on the
             // file and on the track after all metadata handling -- so clearing it
             // by name does nothing and this flag is the only way to stop it.
@@ -399,12 +368,12 @@ impl Job {
             // DURATION and no flag stops it, `-metadata:s:0 DURATION=` included
             // (tried; the muxer fills its own value back in). It is a true
             // statement about the new track, so it stays.
-            "-fflags".to_owned(),
-            "+bitexact".to_owned(),
+            "-fflags".into(),
+            "+bitexact".into(),
         ];
 
         match &self.codec {
-            None => arguments.extend(["-c".to_owned(), "copy".to_owned()]),
+            None => arguments.extend(["-c".into(), "copy".into()]),
             Some(codec) => {
                 // Before the codec, because it is an input filter.
                 //
@@ -422,10 +391,10 @@ impl Job {
                 };
 
                 arguments.extend([
-                    "-af".to_owned(),
-                    format!("aformat=channel_layouts={accepted}"),
+                    "-af".into(),
+                    format!("aformat=channel_layouts={accepted}").into(),
                 ]);
-                arguments.extend(["-c:a".to_owned(), codec.clone()]);
+                arguments.extend(["-c:a".into(), codec.into()]);
 
                 // The source's statistics tags describe the source. ffmpeg
                 // copies stream metadata across, so a re-encoded track arrived
@@ -447,16 +416,16 @@ impl Job {
                     "_STATISTICS_WRITING_DATE_UTC",
                     "_STATISTICS_TAGS",
                 ] {
-                    arguments.extend(["-metadata:s:0".to_owned(), format!("{stale}=")]);
+                    arguments.extend(["-metadata:s:0".into(), format!("{stale}=").into()]);
                 }
 
                 if let Some(bitrate) = &self.bitrate {
-                    arguments.extend(["-b:a".to_owned(), bitrate.clone()]);
+                    arguments.extend(["-b:a".into(), bitrate.into()]);
                 }
             }
         }
 
-        arguments.push(self.output.to_string_lossy().into_owned());
+        arguments.push(local_path(&self.output));
         arguments
     }
 }
@@ -480,14 +449,21 @@ impl Running {
 
 /// The stream ffmpeg described at that index, from its `-i` output.
 ///
-/// Matched on the index rather than counted, and the prefix cannot collide:
-/// ffmpeg numbers an input's streams contiguously from zero, so a `#0:10` never
-/// appears without a `#0:1` before it.
+/// Matched on the index rather than counted, and the index must end there:
+/// the character after it is the delimiter ffmpeg prints next -- `:`, `[` for
+/// a hex id, `(` for a language -- and never another digit. Without that,
+/// `#0:1` is a prefix of `#0:10`, and ffmpeg does not always list streams in
+/// order: a multi-program MPEG-TS prints them grouped by program, so `#0:10`
+/// can come before `#0:1`.
 fn stream_line(text: &str, track: u64) -> Option<&str> {
     let wanted = format!("Stream #0:{track}");
 
-    text.lines()
-        .find(|line| line.trim_start().starts_with(&wanted))
+    text.lines().find(|line| {
+        line.trim_start()
+            .strip_prefix(&wanted)
+            .and_then(|after| after.chars().next())
+            .is_some_and(|next| !next.is_ascii_digit())
+    })
 }
 
 /// What ffmpeg called that stream: "Audio", "Video", "Subtitle".
@@ -508,19 +484,155 @@ fn kind_in(line: &str) -> Option<String> {
 /// A pure function of the text rather than a second run of ffmpeg: the caller
 /// already has the description, and asking twice for one answer is what this used
 /// to do.
+///
+/// Only the line ffmpeg writes for it: `  Duration: ` at the start of a line,
+/// after `Input #0`. A bare search for `Duration: ` found the first one
+/// anywhere -- in the file's name on the `Input #0, ..., from '...'` line, or in
+/// a `Metadata:` tag (indented further) printed above the real one.
 fn duration_in(text: &str) -> Option<u64> {
-    let at = text.find("Duration: ")? + "Duration: ".len();
-    let stamp = text[at..].split(',').next()?.trim();
+    let stamp = text
+        .lines()
+        .skip_while(|line| !line.starts_with("Input #0"))
+        .skip(1)
+        .find_map(|line| line.strip_prefix("  Duration: "))?
+        .split(',')
+        .next()?
+        .trim();
 
     // HH:MM:SS.hh, or "N/A" -- which fails the first parse and says so by
     // returning nothing, rather than a zero that would read as a known length.
     let mut parts = stamp.split(':');
-    let hours: u64 = parts.next()?.parse().ok()?;
-    let minutes: u64 = parts.next()?.parse().ok()?;
-    let seconds: f64 = parts.next()?.parse().ok()?;
+    let hours = digits(parts.next()?)?;
+    let minutes = digits(parts.next()?)?;
+    let (whole, fraction) = parts.next()?.split_once('.').unwrap_or((stamp, ""));
+    if parts.next().is_some() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let seconds = digits(whole.rsplit(':').next()?)?;
 
-    let total = (hours * 3_600_000) + (minutes * 60_000) + (seconds * 1000.0) as u64;
+    // Milliseconds from the fraction, rounded on the digit after them rather
+    // than truncated: `.0005` is a millisecond, `.0004` is not.
+    let padded = format!("{fraction:0<4}");
+    let mut milliseconds = digits(&padded[..3])?;
+    if padded.as_bytes()[3] >= b'5' {
+        milliseconds += 1;
+    }
+
+    let total = hours
+        .checked_mul(3_600_000)?
+        .checked_add(minutes.checked_mul(60_000)?)?
+        .checked_add(seconds.checked_mul(1000)?)?
+        .checked_add(milliseconds)?;
     (total > 0).then_some(total)
+}
+
+/// A run of ASCII digits as a number; anything else, including a sign or an
+/// empty string, is `None`.
+fn digits(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// The bits per second one comma-separated field states, if it states any.
+///
+/// ffmpeg puts a stream's dispositions straight after its last field with no
+/// comma -- `384 kb/s (default)`, `(forced)`, `(original)`, `(comment)`, and
+/// several at once -- so those come off before the unit is looked for. A
+/// number too large to multiply out is no bitrate rather than a wrapped one.
+fn bitrate_in(field: &str) -> Option<u64> {
+    let mut field = field.trim();
+    while let Some(inside) = field.strip_suffix(')') {
+        field = inside.rsplit_once('(')?.0.trim_end();
+    }
+
+    digits(field.strip_suffix(" kb/s")?.trim())?.checked_mul(1000)
+}
+
+/// The channel count a layout name stands for.
+fn channels_in(field: &str) -> Option<u16> {
+    // Layouts, as ffmpeg names them. A count rather than the name, because
+    // the count is the whole of what a bitrate needs.
+    match field.split('(').next().unwrap_or(field).trim() {
+        "mono" => Some(1),
+        "stereo" | "downmix" => Some(2),
+        "3.0" | "2.1" => Some(3),
+        "quad" | "4.0" | "3.1" => Some(4),
+        "5.0" | "4.1" => Some(5),
+        "5.1" | "6.0" | "hexagonal" => Some(6),
+        "6.1" | "7.0" => Some(7),
+        "7.1" | "octagonal" => Some(8),
+        other => other
+            .strip_suffix(" channels")
+            .and_then(|count| count.parse().ok()),
+    }
+}
+
+/// What `ffmpeg -i` says about one stream of its input, and the input's length.
+fn source_in(text: &str, track: u64) -> Source {
+    let mut found = Source {
+        duration_ms: duration_in(text),
+        ..Source::default()
+    };
+
+    // "  Stream #0:1[0x2](jpn): Audio: dts (DTS-HD MA) (...), 48000 Hz,
+    //   5.1(side), fltp, 4523 kb/s (default)"
+    let Some(line) = stream_line(text, track) else {
+        return found;
+    };
+
+    found.kind = kind_in(line);
+
+    // A field that is not a number keeps what an earlier one found, for both.
+    for field in line.split(',').map(str::trim) {
+        found.bitrate_bps = bitrate_in(field).or(found.bitrate_bps);
+        found.channels = channels_in(field).or(found.channels);
+    }
+
+    found
+}
+
+/// The encoders whose codec ffmpeg calls lossless, from `ffmpeg -codecs`.
+///
+/// Six flags: D E type I L S. Wanted: audio, `S`, and not `L` -- a codec with
+/// both is a hybrid whose encoder may be lossy (`DEAILS dts`, encoder `dca`,
+/// writes lossy DTS core). The hybrids whose ffmpeg encoder is lossless anyway
+/// are listed in [`LOSSLESS_ONLY_HYBRID_ENCODERS`].
+fn lossless_in(text: &str) -> HashSet<String> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.strip_prefix(' ')?;
+            let (flags, rest) = line.split_once(' ')?;
+            let flags = flags.as_bytes();
+
+            if (flags.len() != 6) || (flags[2] != b'A') || (flags[5] != b'S') {
+                return None;
+            }
+            let hybrid = flags[4] == b'L';
+
+            let rest = rest.trim_start();
+            let (codec, description) = rest.split_once(' ').unwrap_or((rest, ""));
+
+            // The encoders it names, or the codec itself when it names
+            // none -- FLAC has one encoder and does not bother listing it.
+            let named = description
+                .split_once("(encoders:")
+                .and_then(|(_, tail)| tail.split_once(')'))
+                .map(|(names, _)| {
+                    names
+                        .split_whitespace()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_else(|| vec![codec.to_owned()]);
+
+            Some(named.into_iter().filter(move |name| {
+                !hybrid || LOSSLESS_ONLY_HYBRID_ENCODERS.contains(&name.as_str())
+            }))
+        })
+        .flatten()
+        .collect()
 }
 
 /// How far along, from one line of `-progress` output.
@@ -590,7 +702,13 @@ pub fn drain(reader: impl std::io::Read) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{duration_in, kind_in, stream_line, Job};
+    use std::ffi::{OsStr, OsString};
+    use std::path::Path;
+
+    use super::{
+        bitrate_in, duration_in, kind_in, local_path, lossless_in, source_in, stream_line, Job,
+        Source,
+    };
 
     /// The legend ffmpeg prints above its list, and two real entries.
     const LISTING: &str = "Encoders:\n V..... = Video\n A..... = Audio\n S..... = Subtitle\n ------\n A....D aac                  AAC (Advanced Audio Coding)\n V....D libx264              H.264\n A....D libopus              libopus Opus\n";
@@ -668,10 +786,13 @@ Input #0, matroska,webm, from 'a.mkv':
 
         // What ffmpeg says about a stream it cannot measure. Nothing, rather than
         // a zero that would read as a known length and divide into a percentage.
-        assert_eq!(duration_in("  Duration: N/A, bitrate: N/A\n"), None);
+        assert_eq!(
+            duration_in("Input #0, matroska, from 'a.mkv':\n  Duration: N/A, bitrate: N/A\n"),
+            None
+        );
         assert_eq!(duration_in("no description at all"), None);
         assert_eq!(
-            duration_in("  Duration: 00:00:00.00, start: 0.0\n"),
+            duration_in("Input #0, matroska, from 'a.mkv':\n  Duration: 00:00:00.00, start: 0.0\n"),
             None,
             "zero is not a length"
         );
@@ -732,12 +853,12 @@ Input #0, matroska,webm, from 'a.mkv':
 
     /// The pair either side of a flag, so an assertion says "this value, for
     /// this flag" rather than "this string appears somewhere".
-    fn value_of(arguments: &[String], flag: &str) -> Option<String> {
+    fn value_of<'a>(arguments: &'a [OsString], flag: &str) -> Option<&'a OsStr> {
         arguments
             .iter()
             .position(|argument| argument == flag)
             .and_then(|at| arguments.get(at + 1))
-            .cloned()
+            .map(OsString::as_os_str)
     }
 
     #[test]
@@ -755,13 +876,13 @@ Input #0, matroska,webm, from 'a.mkv':
             let what = codec.unwrap_or("a pass-through");
 
             assert_eq!(
-                value_of(&arguments, "-map_chapters").as_deref(),
-                Some("-1"),
+                value_of(&arguments, "-map_chapters"),
+                Some(OsStr::new("-1")),
                 "{what} carries chapters"
             );
             assert_eq!(
-                value_of(&arguments, "-map_metadata:g").as_deref(),
-                Some("-1"),
+                value_of(&arguments, "-map_metadata:g"),
+                Some(OsStr::new("-1")),
                 "{what} carries the title"
             );
 
@@ -794,6 +915,181 @@ Input #0, matroska,webm, from 'a.mkv':
                 .iter()
                 .any(|argument| argument == "NUMBER_OF_BYTES="),
             "a re-encode kept a stale size"
+        );
+    }
+
+    #[test]
+    fn a_bitrate_survives_the_dispositions_after_it() {
+        // `ffmpeg -i` appends `(default)`, `(forced)`, `(original)`, `(comment)`
+        // right onto the last field with no comma. Almost every primary audio
+        // track is marked `(default)`, so a bare `strip_suffix(" kb/s")` missed
+        // the bitrate of the very track someone was most likely to re-encode.
+        assert_eq!(bitrate_in("384 kb/s"), Some(384_000));
+        assert_eq!(bitrate_in("384 kb/s (default)"), Some(384_000));
+        assert_eq!(
+            bitrate_in("1536 kb/s (default) (forced) (original) (comment)"),
+            Some(1_536_000)
+        );
+        assert_eq!(
+            bitrate_in("18446744073709552 kb/s (default)"),
+            None,
+            "an overflow is no bitrate, not a panic or a wrapped one"
+        );
+        assert_eq!(bitrate_in("+384 kb/s"), None);
+        assert_eq!(bitrate_in("N/A kb/s"), None);
+
+        // And inside a full description, a later non-numeric `kb/s` fragment
+        // never wipes out the bitrate an earlier field already gave.
+        let text = "\
+Input #0, matroska,webm, from 'a.mkv':
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 384 kb/s
+  Stream #0:0(eng): Audio: ac3, 48000 Hz, 5.1(side), fltp, 384 kb/s (default), bogus kb/s
+";
+        assert_eq!(
+            source_in(text, 0),
+            Source {
+                channels: Some(6),
+                bitrate_bps: Some(384_000),
+                duration_ms: Some(10_000),
+                kind: Some("Audio".to_owned()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_hybrid_codec_does_not_hide_a_lossy_encoders_bitrate() {
+        // `ffmpeg -codecs` marks both DTS and WavPack `DEAILS` -- lossy *and*
+        // lossless, because DTS has an XLL extension and WavPack has a hybrid
+        // mode. ffmpeg's `dca` encoder only writes the lossy core (and needs a
+        // bitrate), whereas ffmpeg's `wavpack` encoder only writes lossless
+        // (and ignores `-b:a`).
+        let codecs = "\
+Codecs:
+ D..... = Decoding supported
+ .E.... = Encoding supported
+ ..A... = Audio codec
+ ...I.. = Intra frame-only codec
+ ....L. = Lossy compression
+ .....S = Lossless compression
+ -------
+ DEAI.S alac                 ALAC (Apple Lossless Audio Codec) (decoders: alac alac_at) (encoders: alac alac_at)
+ DEAILS dts                  DCA (DTS Coherent Acoustics) (decoders: dca) (encoders: dca)
+ DEAI.S flac                 FLAC (Free Lossless Audio Codec)
+ DEAIL. opus                 Opus (decoders: opus libopus) (encoders: opus libopus)
+ DEA..S truehd               TrueHD
+ DEAILS wavpack              WavPack
+";
+        let lossless = lossless_in(codecs);
+
+        assert!(lossless.contains("flac"));
+        assert!(lossless.contains("alac"));
+        assert!(lossless.contains("alac_at"));
+        assert!(lossless.contains("truehd"));
+        assert!(
+            lossless.contains("wavpack"),
+            "ffmpeg's wavpack encoder only writes lossless"
+        );
+        assert!(
+            !lossless.contains("dca"),
+            "dca is lossy DTS core and needs a bitrate picker"
+        );
+        assert!(!lossless.contains("libopus"));
+    }
+
+    #[test]
+    fn a_duration_is_not_taken_from_a_filename_or_a_tag_above_it() {
+        // `Input #0` names the file, and container `Metadata:` tags come before
+        // the real `  Duration: ` line. Both can contain the literal bytes
+        // `Duration: `, and fractional milliseconds round rather than truncate.
+        let tricky = "\
+Input #0, matroska,webm, from 'Duration: 99:00:00.00.mkv':
+  Metadata:
+    title           : Duration: 05:00:00.00
+    DURATION        : Duration: 04:00:00.00
+  Duration: 00:01:30.0506, start: 0.000000, bitrate: 5123 kb/s
+  Stream #0:0: Audio: flac, 48000 Hz, stereo, s16
+";
+        assert_eq!(duration_in(tricky), Some(90_051));
+        assert_eq!(
+            duration_in("Input #0, matroska, from 'a.mkv':\n  Duration: 00:00:01.0004, start: 0\n"),
+            Some(1_000)
+        );
+        assert_eq!(
+            duration_in(
+                "Input #0, matroska, from 'a.mkv':\n  Duration: 999999999999999:00:00.00\n"
+            ),
+            None,
+            "an overflowing hour count is None, not a wrap"
+        );
+    }
+
+    #[test]
+    fn a_stream_index_does_not_collide_when_streams_are_out_of_order() {
+        // Multi-program MPEG-TS lists streams per program, so `#0:10` can appear
+        // above `#0:1`, and its delimiter can be `[` or `(` as well as `:`.
+        let ts = "\
+Input #0, mpegts, from 'transport.ts':
+  Duration: 00:10:00.00, start: 1.400000, bitrate: 12000 kb/s
+  Program 1
+    Stream #0:0[0x100]: Video: mpeg2video, yuv420p
+    Stream #0:10[0x10a](eng): Audio: ac3, 48000 Hz, stereo, fltp, 192 kb/s
+  Program 2
+    Stream #0:1[0x101](jpn): Audio: aac, 48000 Hz, 5.1, fltp, 384 kb/s (default)
+    Stream #0:11(ger): Subtitle: dvb_subtitle
+";
+        assert!(
+            stream_line(ts, 1).is_some_and(|line| line.contains("#0:1[0x101]")),
+            "matched #0:10 ahead of #0:1"
+        );
+        assert!(stream_line(ts, 10).is_some_and(|line| line.contains("#0:10[0x10a]")));
+        assert!(stream_line(ts, 11).is_some_and(|line| line.contains("#0:11(ger)")));
+        assert_eq!(stream_line(ts, 2), None);
+    }
+
+    #[test]
+    fn relative_paths_with_colons_or_leading_dashes_are_shielded_for_ffmpeg() {
+        // To ffmpeg, `Show: Ep 1.mkv` is the `Show` URL protocol and `-out.mka`
+        // is an option flag. A leading `./` turns both into ordinary relative
+        // paths without touching absolute ones.
+        let mut tricky = job(None);
+        tricky.source = "Show: Ep 1.mkv".into();
+        tricky.output = "-out.mka".into();
+
+        let arguments = tricky.arguments();
+        assert_eq!(
+            value_of(&arguments, "-i"),
+            Some(OsStr::new("./Show: Ep 1.mkv"))
+        );
+        assert_eq!(
+            arguments.last().map(OsString::as_os_str),
+            Some(OsStr::new("./-out.mka"))
+        );
+        assert_eq!(
+            local_path(Path::new("/media/Show: Ep 1.mkv")),
+            OsString::from("/media/Show: Ep 1.mkv")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_paths_survive_into_the_command_line_byte_for_byte() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+        let raw_source = OsString::from_vec(b"Show: \xff.mkv".to_vec());
+        let raw_output = OsString::from_vec(b"-\xfe.mka".to_vec());
+
+        let mut non_utf8 = job(None);
+        non_utf8.source = raw_source.into();
+        non_utf8.output = raw_output.into();
+
+        let arguments = non_utf8.arguments();
+        assert_eq!(
+            value_of(&arguments, "-i").map(OsStr::as_bytes),
+            Some(&b"./Show: \xff.mkv"[..])
+        );
+        assert_eq!(
+            arguments.last().map(|arg| arg.as_os_str().as_bytes()),
+            Some(&b"./-\xfe.mka"[..])
         );
     }
 }
