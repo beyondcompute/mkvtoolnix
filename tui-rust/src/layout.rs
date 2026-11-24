@@ -157,7 +157,7 @@ impl Column {
     pub fn carries_its_own_margins(self) -> bool {
         matches!(
             self,
-            Self::Copy | Self::Default | Self::Forced | Self::Enabled | Self::Tags
+            Self::Copy | Self::Default | Self::Forced | Self::Enabled
         )
     }
 
@@ -346,8 +346,35 @@ fn width_of(columns: &Columns, column: Column) -> u16 {
     }
 }
 
+const DISPLAY_ORDER: [Column; 11] = [
+    Column::Grip,
+    Column::Copy,
+    Column::Glyph,
+    Column::Kind,
+    Column::Codec,
+    Column::Detail,
+    Column::Size,
+    Column::Tags,
+    Column::Default,
+    Column::Forced,
+    Column::Language,
+];
+
+fn fixed_total_for(columns: &Columns, shown: &[Column]) -> u16 {
+    let result: Vec<(Column, u16)> = DISPLAY_ORDER
+        .iter()
+        .filter(|column| shown.contains(column))
+        .map(|column| (*column, width_of(columns, *column)))
+        .collect();
+
+    starts_of(&result).last().copied().unwrap_or(0)
+        + result.last().map_or(0, |(_, width)| *width)
+        + result
+            .last()
+            .map_or(0, |(column, _)| gap_between(*column, Column::Name))
+}
+
 pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
-    const GAP: u16 = 1;
     const NAME_MINIMUM: u16 = 6;
 
     let mut shown = vec![
@@ -355,47 +382,28 @@ pub fn columns_for_width(columns: &Columns, width: u16) -> Vec<(Column, u16)> {
         Column::Copy,
         Column::Glyph,
         Column::Kind,
-        Column::Language,
         Column::Default,
         Column::Forced,
+        Column::Language,
     ];
-    let with_widths: Vec<(Column, u16)> = shown
-        .iter()
-        .map(|column| (*column, width_of(columns, *column)))
-        .collect();
-    let mut used: u16 = starts_of(&with_widths).last().copied().unwrap_or(0)
-        + with_widths.last().map_or(0, |(_, width)| *width)
-        + GAP
-        + NAME_MINIMUM;
 
     // Add optional columns in reverse drop order; stop at the first that does not fit so priority stays strict.
     for candidate in COLUMN_DROP_ORDER.iter().rev() {
-        let cost = width_of(columns, *candidate) + GAP;
-        if cost == GAP {
+        if width_of(columns, *candidate) == 0 {
             continue;
         }
-        if used + cost > width {
+
+        let mut candidate_shown = shown.clone();
+        candidate_shown.push(*candidate);
+        let needed = fixed_total_for(columns, &candidate_shown) + NAME_MINIMUM;
+        if needed > width {
             break;
         }
 
         shown.push(*candidate);
-        used += cost;
     }
 
-    let order = [
-        Column::Grip,
-        Column::Copy,
-        Column::Glyph,
-        Column::Kind,
-        Column::Codec,
-        Column::Detail,
-        Column::Size,
-        Column::Tags,
-        Column::Default,
-        Column::Forced,
-        Column::Language,
-    ];
-    let mut result: Vec<(Column, u16)> = order
+    let mut result: Vec<(Column, u16)> = DISPLAY_ORDER
         .iter()
         .filter(|column| shown.contains(column))
         .map(|column| (*column, width_of(columns, *column)))
@@ -504,17 +512,18 @@ impl Layout {
 
     /// Narrowest track table width worth keeping beside a side-by-side editor.
     fn minimum_tracks_width(&self) -> u16 {
-        let c = &self.columns;
-        c.grip
-            + c.copy
-            + c.glyph
-            + c.kind
-            + c.codec
-            + c.language
-            + c.default_flag
-            + c.forced_flag
-            + 6
-            + 9
+        const NAME_MINIMUM: u16 = 6;
+        let mandatory_with_codec = [
+            Column::Grip,
+            Column::Copy,
+            Column::Glyph,
+            Column::Kind,
+            Column::Codec,
+            Column::Default,
+            Column::Forced,
+            Column::Language,
+        ];
+        fixed_total_for(&self.columns, &mandatory_with_codec) + NAME_MINIMUM
     }
 
     fn take_from_top(&self, remaining: &mut Rect, height: u16, keep: u16) -> Option<Rect> {
@@ -659,7 +668,7 @@ mod tests {
             };
             let row = lines
                 .iter()
-                .find(|line| line.contains("5.1 48k"))
+                .find(|line| line.contains("audio") && (line.contains("5.1 48k") || line.contains(" D ")))
                 .expect("the audio row");
 
             let at = |text: &str, needle: &str| {
@@ -1061,6 +1070,35 @@ mod tests {
             narrow.contains(&Column::Forced),
             "the editable tick columns always fit: {narrow:?}"
         );
+    }
+
+    #[test]
+    fn tags_column_does_not_carry_margins_and_has_gap_after_size() {
+        assert!(!Column::Tags.carries_its_own_margins());
+        assert_eq!(
+            gap_between(Column::Size, Column::Tags),
+            1,
+            "size and 3-digit tag count must have a gap separating them"
+        );
+    }
+
+    #[test]
+    fn minimum_tracks_width_uses_display_order_gaps() {
+        let layout = Layout::default();
+        let expected = fixed_total_for(
+            &layout.columns,
+            &[
+                Column::Grip,
+                Column::Copy,
+                Column::Glyph,
+                Column::Kind,
+                Column::Codec,
+                Column::Default,
+                Column::Forced,
+                Column::Language,
+            ],
+        ) + 6;
+        assert_eq!(layout.minimum_tracks_width(), expected);
     }
 
     #[test]

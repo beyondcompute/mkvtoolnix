@@ -88,7 +88,8 @@ impl Placement {
 
         // Put errors in the gap above the buttons. On a short terminal keep
         // one list row ahead of this gap and leave the upper gap out as needed.
-        let status = actions && remaining > 1;
+        let need_list = usize::from(!surface.rows.is_empty());
+        let status = (actions && remaining > 1) || (surface.error.is_some() && remaining > need_list);
         remaining -= usize::from(status);
         // Extra entries get the space left after the upper gap and one
         // uncovered terminal row above and below the dialog.
@@ -206,11 +207,9 @@ fn body(surface: &Surface, theme: &Theme, placement: &Placement) -> Vec<Line<'st
     }
     let list_end = lines.len() + placement.capacity;
 
-    let room = (width as usize).saturating_sub(3);
-
     if surface.rows.is_empty() && placement.capacity > 0 {
         lines.push(Line::from(Span::styled(
-            surface.empty.clone(),
+            super::fit(&surface.empty, width as usize),
             theme.read_only(),
         )));
     } else {
@@ -235,8 +234,10 @@ fn body(surface: &Surface, theme: &Theme, placement: &Placement) -> Vec<Line<'st
                 None => format!(" {tick} "),
             };
 
-            let shown = super::elide_middle(&row.shown, room.saturating_sub(2));
-            let used = super::display_width(&marks) + super::display_width(&shown);
+            let marks_width = super::display_width(&marks);
+            let entry_room = (width as usize).saturating_sub(marks_width);
+            let shown = super::elide_middle(&row.shown, entry_room);
+            let used = marks_width + super::display_width(&shown);
             lines.push(Line::from(vec![
                 Span::styled(marks, style),
                 Span::styled(shown, style),
@@ -411,5 +412,94 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn empty_surface_is_fitted_to_width() {
+        let theme = Theme::dark();
+        let surface = Surface {
+            title: "Open".into(),
+            fields_before: Vec::new(),
+            empty: "very long empty message that exceeds short width".into(),
+            rows: Vec::new(),
+            at: 0,
+            error: None,
+            actions: Vec::new(),
+            footer: "esc cancel".into(),
+        };
+        let placement = Placement::of(Rect::new(0, 0, 30, 20), &surface);
+        let lines = body(&surface, &theme, &placement);
+        // Ensure no line exceeds placement.inner.width
+        for line in &lines {
+            let width: usize = line.spans.iter().map(|s| super::super::display_width(&s.content)).sum();
+            assert!(width <= placement.inner.width as usize);
+        }
+    }
+
+    #[test]
+    fn error_with_empty_actions_does_not_clip_footer() {
+        let theme = Theme::dark();
+        let surface = Surface {
+            title: "Open".into(),
+            fields_before: Vec::new(),
+            empty: "empty".into(),
+            rows: vec![Row {
+                order: None,
+                marked: false,
+                chosen: true,
+                dim: false,
+                apart: false,
+                shown: "file.mkv".into(),
+            }],
+            at: 0,
+            error: Some("Permission denied".into()),
+            actions: Vec::new(),
+            footer: "enter open  esc cancel".into(),
+        };
+        let placement = Placement::of(Rect::new(0, 0, 50, 20), &surface);
+        assert!(placement.status, "status line should be allocated when there is an error and actions is empty");
+        let lines = body(&surface, &theme, &placement);
+        let last_line = lines.last().expect("footer line");
+        let rendered: String = last_line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(rendered.contains("enter open  esc cancel"), "footer must retain key hints without clipping: {rendered}");
+    }
+
+    #[test]
+    fn row_shown_elides_without_wasting_two_columns() {
+        let theme = Theme::dark();
+        // A row name that would fit exactly in width - 3 marks width
+        let surface = Surface {
+            title: "Files".into(),
+            fields_before: Vec::new(),
+            empty: "".into(),
+            rows: vec![Row {
+                order: None,
+                marked: false,
+                chosen: false,
+                dim: false,
+                apart: false,
+                shown: "12345".into(),
+            }],
+            at: 0,
+            error: None,
+            actions: Vec::new(),
+            footer: "esc cancel".into(),
+        };
+        let placement = Placement {
+            area: Rect::new(0, 0, 10, 10),
+            inner: Rect::new(1, 1, 8, 8), // width = 8. marks = 3. room = 5.
+            fields: 0,
+            from: 0,
+            capacity: 1,
+            shown: 1,
+            gap: false,
+            rows_y: 1,
+            status: false,
+            actions_y: None,
+        };
+        let lines = body(&surface, &theme, &placement);
+        let file_line = &lines[0];
+        let shown_span = &file_line.spans[1];
+        assert_eq!(shown_span.content, "12345", "5-char name should fit in 8-cell width with 3-cell marks");
     }
 }

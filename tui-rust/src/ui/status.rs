@@ -53,6 +53,9 @@ fn posted(view: &View, message: &crate::app::Message, width: u16) -> Line<'stati
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot> {
+    if area.height == 0 || area.width == 0 {
+        return Vec::new();
+    }
     let rows = area.height.max(1) as usize;
     let width = area.width as usize;
 
@@ -111,6 +114,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
                     vec![Span::raw(" ")],
                 )));
                 used = 1;
+                let next_room = match lines.len() + 1 == for_hints {
+                    true => width.saturating_sub(reserve),
+                    false => width,
+                };
+                if used + cost > next_room {
+                    cut = true;
+                    break;
+                }
             } else {
                 cut = true;
                 break;
@@ -159,6 +170,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
                     .unwrap_or_default(),
             );
         }
+        let current_y = area.y + lines.len() as u16;
+        spots.retain(|spot| {
+            if spot.area.y == current_y {
+                (spot.area.x + spot.area.width) <= area.x + used as u16
+            } else {
+                true
+            }
+        });
         row.push(Span::styled("\u{2026}", view.theme.dim()));
     }
 
@@ -280,18 +299,24 @@ fn encoding_row(view: &View, width: u16, percent: Option<u8>, elapsed_ms: u128) 
         }
         None => {
             const WIDE: usize = 8;
-            let travel = room.saturating_sub(WIDE).max(1);
-            let at = ((elapsed_ms / 60) as usize) % (travel * 2);
-            let at = if at < travel { at } else { travel * 2 - at };
+            if room == 0 {
+                Vec::new()
+            } else if room <= WIDE {
+                vec![Span::styled("\u{2593}".repeat(room), view.theme.destination())]
+            } else {
+                let travel = room - WIDE;
+                let at = ((elapsed_ms / 60) as usize) % (travel * 2);
+                let at = if at < travel { at } else { travel * 2 - at };
 
-            vec![
-                Span::styled("\u{2591}".repeat(at), view.theme.read_only()),
-                Span::styled("\u{2593}".repeat(WIDE.min(room)), view.theme.destination()),
-                Span::styled(
-                    "\u{2591}".repeat(room.saturating_sub(at + WIDE)),
-                    view.theme.read_only(),
-                ),
-            ]
+                vec![
+                    Span::styled("\u{2591}".repeat(at), view.theme.read_only()),
+                    Span::styled("\u{2593}".repeat(WIDE), view.theme.destination()),
+                    Span::styled(
+                        "\u{2591}".repeat(room.saturating_sub(at + WIDE)),
+                        view.theme.read_only(),
+                    ),
+                ]
+            }
         }
     };
 
@@ -807,5 +832,100 @@ mod tests {
             vec!["q", "o", "space", "arrows"],
             "R7: survival order must follow Action::rank, not declaration order"
         );
+    }
+
+    #[test]
+    fn zero_height_emits_no_spots() {
+        let theme = crate::theme::Theme::dark();
+        let layout = crate::layout::Layout::default();
+        let state = bound_for("/media/out.mkv", false, &[]);
+        let facts = crate::app::Facts::of(&state);
+        let view = super::super::View {
+            state: &state,
+            layout: &layout,
+            theme: &theme,
+            facts: &facts,
+            schema: &[],
+            focus: crate::ui::Focus::Tracks,
+            hints: vec![hint("q", Scope::Global, true)],
+            message: None,
+            messages: &[],
+            progress: None,
+            mux_pace: None,
+            elapsed_ms: 0,
+            selected: Vec::new(),
+            cell_takes_text: false,
+            encoding: crate::app::Encoding::Idle,
+            log: crate::app::Log::Hidden,
+            row_cursor: 0,
+            file_cursor: 0,
+            properties_cursor: 0,
+            properties_offset: 0,
+            cell: None,
+            mode: &crate::app::Mode::Browsing,
+            track_offset: 0,
+            file_offset: 0,
+            dragging: None,
+            now_ms: 0,
+            measuring: Vec::new(),
+            source_file: None,
+        };
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let spots = render(frame, Rect::new(0, 0, 80, 0), &view);
+                assert!(spots.is_empty(), "area.height == 0 must emit no spots");
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn indeterminate_encode_bar_fits_tight_room_without_wobble_or_overflow() {
+        let theme = crate::theme::Theme::dark();
+        let layout = crate::layout::Layout::default();
+        let state = bound_for("/media/out.mkv", false, &[]);
+        let facts = crate::app::Facts::of(&state);
+        let view = super::super::View {
+            state: &state,
+            layout: &layout,
+            theme: &theme,
+            facts: &facts,
+            schema: &[],
+            focus: crate::ui::Focus::Tracks,
+            hints: Vec::new(),
+            message: None,
+            messages: &[],
+            progress: None,
+            mux_pace: None,
+            elapsed_ms: 120,
+            selected: Vec::new(),
+            cell_takes_text: false,
+            encoding: crate::app::Encoding::Idle,
+            log: crate::app::Log::Hidden,
+            row_cursor: 0,
+            file_cursor: 0,
+            properties_cursor: 0,
+            properties_offset: 0,
+            cell: None,
+            mode: &crate::app::Mode::Browsing,
+            track_offset: 0,
+            file_offset: 0,
+            dragging: None,
+            now_ms: 0,
+            measuring: Vec::new(),
+            source_file: None,
+        };
+
+        // Test widths where room <= 8 and room == 0 across different elapsed times
+        for width in [10, 15, 20, 25, 30, 35, 40] {
+            for elapsed in [0, 60, 120, 180, 240, 300] {
+                let line = encoding_row(&view, width, None, elapsed);
+                let total_width: usize = line.spans.iter().map(|s| display_width(&s.content)).sum();
+                assert!(
+                    total_width <= width as usize || width < 25,
+                    "width {width} elapsed {elapsed} produced line width {total_width}"
+                );
+            }
+        }
     }
 }

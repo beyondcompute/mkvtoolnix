@@ -381,7 +381,7 @@ pub fn lines_for(
                         Span::styled(fit(&property.label, option_label), theme.dim()),
                         Span::styled(
                             fit(&value, option_value),
-                            theme.normal().patch(theme.editable_background()),
+                            theme.editable_cell(CursorState::None),
                         ),
                     ]));
                     properties.push((line, property.key.clone()));
@@ -690,5 +690,36 @@ mod tests {
             external.contains("File") && external.contains("/photos/trip/photo.heic"),
             "external attachment did not display its disk path: {external}"
         );
+    }
+
+    #[test]
+    fn editable_option_cells_use_editable_cell_theme_contrast() {
+        use crate::theme::CursorState;
+        let state: crate::model::State = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/movie.mkv"}],"tracks":[
+                {"id":"t0","type":"video","file":"f0","codec":"V_MPEG4/ISO/AVC","name":"Main","copy":true}
+            ]}"#,
+        )
+        .expect("state");
+        let schema: Vec<crate::wire::Property> = serde_json::from_str(
+            r#"[{"key":"compression","label":"Compression","kind":"enum","choices":["default","none","zlib"],"appliesTo":["video"]}]"#,
+        )
+        .expect("schema");
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::dark();
+
+        let body = super::lines_for(&state, &schema, &layout, &theme, Some(&state.tracks[0]), 1, 60, false);
+        let editable_line = body
+            .properties
+            .iter()
+            .find_map(|(idx, _)| body.lines.get(*idx))
+            .expect("at least one editable property line");
+
+        let expected_style = theme.editable_cell(CursorState::None);
+        let value_span = editable_line
+            .spans
+            .get(1)
+            .expect("second span is the editable value");
+        assert_eq!(value_span.style, expected_style);
     }
 }

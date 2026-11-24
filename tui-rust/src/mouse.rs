@@ -71,7 +71,7 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
         return Some(Hit {
             pane: Pane::Tracks,
             row: row_in(body, y, header, offsets.tracks),
-            header: (header > 0) && (y == body.y),
+            header: (header > 0) && (body.height > 0) && (y == body.y),
             column: column_in(layout, body, x),
             edge: edge_in(body, y, header),
         });
@@ -363,6 +363,21 @@ mod tests {
     use super::*;
 
     use proptest::prelude::*;
+
+    #[test]
+    fn two_row_tracks_pane_does_not_report_header_on_bottom_border() {
+        let layout = Layout {
+            files_height: 0,
+            ..Default::default()
+        };
+        let area = Rect { x: 0, y: 0, width: 80, height: 3 };
+        let offsets = Offsets::default();
+        let panes = layout.split(area);
+        assert_eq!(panes.tracks.height, 2, "tracks pane must have height 2");
+        // y = 0 is top border, y = 1 is bottom border
+        let landed = hit(&layout, area, offsets, 10, 1).expect("a hit in the tracks pane");
+        assert!(!landed.header, "bottom border of a 2-row pane (body.height == 0) must not report header: true");
+    }
 
     proptest! {
         #[test]

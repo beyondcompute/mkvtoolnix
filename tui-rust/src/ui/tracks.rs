@@ -10,7 +10,7 @@ use crate::layout::Column;
 use crate::model::Track;
 use crate::theme::CursorState;
 
-use super::{Focus, View, display_width, elide_end, fit, inner, titled_block};
+use super::{Focus, View, display_width, elide_end, fit, inner, prefix_within, titled_block};
 
 /// Width of the column naming the track a tags row belongs to.
 const ABOUT_WIDTH: usize = 18;
@@ -130,10 +130,19 @@ fn row_for<'a>(
         }
 
         if let Some(last) = cells.last_mut() {
-            let mut characters: Vec<char> = last.chars().collect();
-            if let Some(end) = characters.last_mut() {
-                *end = mark;
-                *last = characters.into_iter().collect();
+            let target_width = shown
+                .last()
+                .map(|(_, width)| *width as usize)
+                .unwrap_or_else(|| display_width(last));
+            let mark_str = mark.to_string();
+            let mark_width = display_width(&mark_str);
+            if target_width >= mark_width {
+                let prefix = prefix_within(last, target_width - mark_width);
+                let prefix_width = display_width(prefix);
+                let pad = target_width - prefix_width - mark_width;
+                *last = format!("{prefix}{}{mark_str}", " ".repeat(pad));
+            } else {
+                *last = fit(&mark_str, target_width);
             }
         }
     }
@@ -783,16 +792,30 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
         lane
     };
 
-    let mut spans = vec![
-        Span::styled(" ".repeat(tick_at(view, width).saturating_sub(1)), style),
-        Span::styled(
+    let tick_pos = tick_at(view, width);
+    let glyph_pos = glyph_at(view, width);
+
+    let (before_tick, tick_str, after_tick) = if tick_pos == 0 {
+        (
+            String::new(),
+            format!("{} ", fit(&tick(tags_row.copy), 1)),
+            " ".repeat(glyph_pos.saturating_sub(2)),
+        )
+    } else {
+        (
+            " ".repeat(tick_pos.saturating_sub(1)),
             format!(" {} ", fit(&tick(tags_row.copy), 1)),
+            " ".repeat(glyph_pos.saturating_sub(tick_pos + 2)),
+        )
+    };
+
+    let mut spans = vec![
+        Span::styled(before_tick, style),
+        Span::styled(
+            tick_str,
             lane.add_modifier(Modifier::BOLD),
         ),
-        Span::styled(
-            " ".repeat(glyph_at(view, width).saturating_sub(tick_at(view, width) + 2)),
-            style,
-        ),
+        Span::styled(after_tick, style),
         Span::styled(
             "⌗",
             style.patch(view.theme.track_kind("tags", cursor_state)),
@@ -806,7 +829,13 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
             style.patch(view.theme.read_only_cell(cursor_state)),
         ),
         Span::styled(about, style.patch(view.theme.read_only_cell(cursor_state))),
-        Span::styled(format!("{:>3} ", tags_row.entries().unwrap_or(0)), {
+        Span::styled({
+            let count = match tags_row.entries().unwrap_or(0) {
+                n if n > 999 => "\u{2317}".to_string(),
+                n => format!("{n}"),
+            };
+            format!("{:>3} ", count)
+        }, {
             let count = style.patch(view.theme.read_only_cell(cursor_state));
             match tags_row.is_overridden() {
                 true => view.theme.changed_value(count, cursor_state),
@@ -901,5 +930,112 @@ mod tests {
             None,
             "below the viewport"
         );
+    }
+
+    #[test]
+    fn drag_mark_preserves_row_width_with_cjk_and_combining_chars() {
+        let state: crate::model::State = serde_json::from_str(&format!(
+            r#"{{"tracks":[{{"id":"t0","type":"video","name":"日本語テスト{}","codec":"V_MPEG4/ISO/AVC"}}],"files":[]}}"#,
+            "\u{0301}"
+        ))
+        .expect("state");
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::dark();
+        let track = &state.tracks[0];
+        let shown = layout.columns_for(60);
+
+        let drag = crate::ui::DragFeedback::Held(crate::app::Pane::Tracks);
+
+        let facts = crate::app::Facts::of(&state);
+        let view = super::super::View {
+            state: &state,
+            layout: &layout,
+            theme: &theme,
+            facts: &facts,
+            schema: &[],
+            focus: crate::ui::Focus::Tracks,
+            hints: Vec::new(),
+            message: None,
+            messages: &[],
+            progress: None,
+            mux_pace: None,
+            elapsed_ms: 0,
+            selected: Vec::new(),
+            cell_takes_text: false,
+            encoding: crate::app::Encoding::Idle,
+            log: crate::app::Log::Hidden,
+            row_cursor: 0,
+            file_cursor: 0,
+            properties_cursor: 0,
+            properties_offset: 0,
+            cell: None,
+            mode: &crate::app::Mode::Browsing,
+            track_offset: 0,
+            file_offset: 0,
+            dragging: Some(drag),
+            now_ms: 0,
+            measuring: Vec::new(),
+            source_file: None,
+        };
+
+        let line = super::row_for(track, &shown, &view, true, Some(drag));
+        let total_width: usize = line.spans.iter().map(|s| super::display_width(&s.content)).sum();
+        let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(rendered.ends_with(drag.mark()), "must end with drag mark: {rendered}");
+        // Check exact width against a non-dragged row
+        let regular_line = super::row_for(track, &shown, &view, false, None);
+        let regular_width: usize = regular_line.spans.iter().map(|s| super::display_width(&s.content)).sum();
+        assert_eq!(total_width, regular_width, "drag row width must match regular row width exactly");
+    }
+
+    #[test]
+    fn stacked_tags_large_count_and_tick_at_zero() {
+        let state: crate::model::State = serde_json::from_str(
+            r#"{"tracks":[{"id":"t0","type":"tags","kind":"tags","entries":1234,"copy":true}],"files":[]}"#,
+        )
+        .expect("state");
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::dark();
+        let tags_row = &state.tracks[0];
+        let facts = crate::app::Facts::of(&state);
+        let view = super::super::View {
+            state: &state,
+            layout: &layout,
+            theme: &theme,
+            facts: &facts,
+            schema: &[],
+            focus: crate::ui::Focus::Tracks,
+            hints: Vec::new(),
+            message: None,
+            messages: &[],
+            progress: None,
+            mux_pace: None,
+            elapsed_ms: 0,
+            selected: Vec::new(),
+            cell_takes_text: false,
+            encoding: crate::app::Encoding::Idle,
+            log: crate::app::Log::Hidden,
+            row_cursor: 0,
+            file_cursor: 0,
+            properties_cursor: 0,
+            properties_offset: 0,
+            cell: None,
+            mode: &crate::app::Mode::Browsing,
+            track_offset: 0,
+            file_offset: 0,
+            dragging: None,
+            now_ms: 0,
+            measuring: Vec::new(),
+            source_file: None,
+        };
+
+        let line = super::tags_line(tags_row, 60, &view, false);
+        let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            rendered.contains("⌗"),
+            "4+ digit tag count should display tags glyph instead of overflowing: {rendered}"
+        );
+        let total_width: usize = line.spans.iter().map(|s| super::display_width(&s.content)).sum();
+        assert!(total_width <= 60, "must not overflow 60 columns: got {total_width}");
     }
 }

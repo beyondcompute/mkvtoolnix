@@ -5,7 +5,8 @@
 //!    jobs already at ≥40% by then (`ALREADY_WELL_ALONG`) never show an estimate.
 //! 2. Once latched on, the decision stays for the run.
 //! 3. Recomputes only on progress reports so the estimate does not count upward
-//!    between reports, stepping by 1s under 10 minutes and 10s above.
+//!    between reports, stepping by 1s under 10 minutes (clamped to ≥1s while unfinished)
+//!    and 10s above.
 
 use std::time::{Duration, Instant};
 
@@ -76,9 +77,9 @@ pub fn remaining(elapsed_ms: u128, percent: u8) -> Option<Duration> {
     Some(stepped(left))
 }
 
-/// Rounds estimates ≥10 minutes to 10-second steps.
+/// Rounds estimates ≥10 minutes to 10-second steps, clamping unfinished runs to at least 1 second.
 fn stepped(left: Duration) -> Duration {
-    let seconds = left.as_secs();
+    let seconds = left.as_secs().max(1);
     let step = if seconds < 600 { 1 } else { 10 };
 
     Duration::from_secs(seconds / step * step)
@@ -125,6 +126,7 @@ mod tests {
 
     #[test]
     fn it_ticks_in_units_worth_reading() {
+        assert_eq!(stepped(Duration::from_millis(50)), Duration::from_secs(1));
         assert_eq!(stepped(Duration::from_secs(47)), Duration::from_secs(47));
         assert_eq!(stepped(Duration::from_secs(335)), Duration::from_secs(335));
 
@@ -132,6 +134,15 @@ mod tests {
             stepped(Duration::from_secs(1_247)),
             Duration::from_secs(1_240)
         );
+    }
+
+    #[test]
+    fn it_clamps_unfinished_runs_at_ninety_nine_percent() {
+        // 2000 ms elapsed, 99% done: left = 2000 * 1 / 99 = 20 ms.
+        // Must clamp to 1s so it doesn't show "0:00 left" while still running.
+        let left = remaining(2_000, 99);
+        assert_eq!(left, Some(Duration::from_secs(1)));
+        assert_eq!(written(left.unwrap()), "0:01");
     }
 
     #[test]
