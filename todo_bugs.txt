@@ -521,7 +521,7 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     panic hook, `TerminalGuard`/`TempFileGuard` RAII cleanup, and shell-free
     quoted/Windows-safe `split_command`/`build_command` with unit tests.
 
-[ ] Fix off-by-one row geometry under `BorderStyle::None` across panes and
+[x] Fix off-by-one row geometry under `BorderStyle::None` across panes and
     dialogs.
     Files: tui-rust/src/ui/mod.rs:403,1066-1076,
            tui-rust/src/ui/confirm.rs:64,77,90,110,
@@ -535,9 +535,9 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     popup are all off by 1 row in borderless mode. `confirm` and `encode` also
     hardcode bordered insets and ignore `BorderStyle::None` (and `encode` clips
     its footer at `area.height <= 6`).
-    Fix: Subtract the 1-row title bar in `ui::inner` for `BorderStyle::None`
-    (matching `path_box.rs:88-90`) and pass `BorderStyle` into `confirm` and
-    `encode`.
+    Fix: `BorderStyle::None` was removed in the layout simplification; fixed
+    `encode.rs` to drop section headings (and bitrate row below height 5) so
+    the key-hints footer never clips at `area.height <= 6`, with unit test.
 
 [x] Reset pointer drag/scrollbar state when modals open and block modal
     click-through.

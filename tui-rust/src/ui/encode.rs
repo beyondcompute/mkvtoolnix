@@ -110,6 +110,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
 
     let most = most_in(area);
     let listed = setup.choices().len().min(most);
+    let inner_height = area.height.saturating_sub(2) as usize;
+    let headings = inner_height >= 5;
     let air = area.height >= listed as u16 + 8;
 
     let lines = body(
@@ -117,6 +119,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         view,
         wanted(setup, area).saturating_sub(2),
         most,
+        inner_height,
+        headings,
         air,
     );
     let box_area = placed(area, wanted(setup, area), lines.len() as u16 + 2);
@@ -136,16 +140,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         box_area,
     );
 
-    super::scroll_track(
-        frame,
-        view.layout,
-        view.theme,
-        box_area,
-        1,
-        window(setup.at(), setup.choices().len(), most),
-        listed,
-        setup.choices().len(),
-    );
+    if inner_height >= 2 {
+        super::scroll_track(
+            frame,
+            view.layout,
+            view.theme,
+            box_area,
+            u16::from(headings),
+            window(setup.at(), setup.choices().len(), most),
+            listed,
+            setup.choices().len(),
+        );
+    }
 }
 
 fn window(at: usize, total: usize, most: usize) -> usize {
@@ -154,42 +160,59 @@ fn window(at: usize, total: usize, most: usize) -> usize {
         .min(total.saturating_sub(listed))
 }
 
-fn body(setup: &Encode, view: &View, width: u16, most: usize, air: bool) -> Vec<Line<'static>> {
+fn body(
+    setup: &Encode,
+    view: &View,
+    width: u16,
+    most: usize,
+    inner_height: usize,
+    headings: bool,
+    air: bool,
+) -> Vec<Line<'static>> {
     let mut lines: Vec<Line> = Vec::new();
     let listed = choices(setup);
     let from = window(setup.at(), listed.len(), most);
     let names = name_column(setup);
 
-    lines.push(Line::from(Span::styled(" codec", view.theme.dim())));
+    if headings {
+        lines.push(Line::from(Span::styled(" codec", view.theme.dim())));
+    }
 
-    for (offset, (name, description)) in listed.iter().enumerate().skip(from).take(most) {
-        let chosen = offset == setup.at();
+    if inner_height >= 2 || inner_height == 0 {
+        for (offset, (name, description)) in listed.iter().enumerate().skip(from).take(most) {
+            let chosen = offset == setup.at();
 
-        let style = match chosen {
-            true => view.theme.active_control(),
-            false => view.theme.dim(),
-        };
+            let style = match chosen {
+                true => view.theme.active_control(),
+                false => view.theme.dim(),
+            };
 
-        let text = match name.is_empty() {
-            true => description.clone(),
-            false => format!(
-                "{name}{}{description}",
-                " ".repeat(names.saturating_sub(display_width(name)))
-            ),
-        };
+            let text = match name.is_empty() {
+                true => description.clone(),
+                false => format!(
+                    "{name}{}{description}",
+                    " ".repeat(names.saturating_sub(display_width(name)))
+                ),
+            };
 
-        lines.push(Line::from(Span::styled(
-            fit(&format!("  {text}"), width as usize),
-            style,
-        )));
+            lines.push(Line::from(Span::styled(
+                fit(&format!("  {text}"), width as usize),
+                style,
+            )));
+        }
     }
 
     if air {
         lines.push(Line::from(""));
     }
 
-    lines.push(Line::from(Span::styled(" bitrate", view.theme.dim())));
-    lines.push(bitrate_row(setup, view, width));
+    if headings {
+        lines.push(Line::from(Span::styled(" bitrate", view.theme.dim())));
+    }
+
+    if inner_height >= 3 {
+        lines.push(bitrate_row(setup, view, width));
+    }
 
     if air {
         lines.push(Line::from(""));
@@ -315,6 +338,50 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn footer_stays_visible_in_short_terminals() {
+        let state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "global": {},
+            "files": [{"id": "f0", "fileName": "/media/film.mkv"}],
+            "tracks": [
+                {"id": "t0", "type": "audio", "codec": "AC-3", "file": "f0", "language": "en", "name": "", "copy": true}
+            ]
+        }))
+        .expect("parse state");
+
+        let mut app = crate::app::App::starting_from(state, Some("/tmp".to_owned()));
+        app.learn_encoders(crate::app::Encoders::Ready(vec![
+            crate::app::Encoder {
+                name: Some("libopus".to_owned()),
+                description: "libopus Opus (codec opus)".to_owned(),
+                common: true,
+                lossless: false,
+            },
+            crate::app::Encoder {
+                name: Some("flac".to_owned()),
+                description: "FLAC (Free Lossless Audio Codec)".to_owned(),
+                common: true,
+                lossless: true,
+            },
+        ]));
+        app.act(crate::app::Action::Encode);
+        app.open_encode(crate::app::Source {
+            channels: Some(2),
+            bitrate_bps: Some(448_000),
+        });
+
+        let layout = crate::layout::Layout::default();
+
+        for height in 3u16..=8 {
+            let text =
+                crate::preview::render_mode_to_text(&app.state, &layout, 60, height, app.mode());
+            assert!(
+                text.contains("esc cancel"),
+                "key-hints footer was clipped at height {height}:\n{text}"
+            );
         }
     }
 }
