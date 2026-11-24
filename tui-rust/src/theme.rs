@@ -77,6 +77,8 @@ pub struct Theme {
     cursor_focused: Color,
     /// Foreground text on any cursor band or cursor lane.
     cursor_text: Color,
+    /// Softer foreground text on an excluded row's cursor band or lane.
+    excluded_cursor_text: Color,
     /// Transient status notice foreground and background.
     notice_text: Color,
     notice_background: Color,
@@ -119,6 +121,7 @@ impl Theme {
             cursor_focused: Color::Indexed(240),
             cursor_focused_lane: Color::Indexed(243),
             cursor_text: Color::Indexed(231),
+            excluded_cursor_text: Color::Indexed(252),
             notice_text: Color::Indexed(232),
             notice_background: Color::Indexed(220),
             alert: Color::Indexed(167),
@@ -161,6 +164,7 @@ impl Theme {
             cursor_focused: Color::Indexed(253),
             cursor_focused_lane: Color::Indexed(250),
             cursor_text: Color::Indexed(232),
+            excluded_cursor_text: Color::Indexed(238),
             notice_text: Color::Indexed(232),
             notice_background: Color::Indexed(220),
             alert: Color::Indexed(160),
@@ -202,6 +206,7 @@ impl Theme {
             cursor_focused: reset,
             cursor_focused_lane: reset,
             cursor_text: reset,
+            excluded_cursor_text: reset,
             notice_text: reset,
             notice_background: reset,
             alert: reset,
@@ -362,22 +367,43 @@ impl Theme {
     }
 
     /// A row whose track or file is left out of the output: `DIM` over ordinary text,
-    /// `ITALIC` on a cursor row (where `DIM` would break the band's contrast).
+    /// softer non-bold upright text on a cursor row.
     pub fn excluded_row(&self, cursor: CursorState) -> Style {
         self.excluded_cell(self.row(cursor), cursor)
     }
 
-    /// Marks one cell of an excluded row. `DIM` on a cell that is already muted grey
-    /// (or `DIM`) would fall below readable contrast, so those cells go italic instead.
+    /// Marks one cell of an excluded row. Off-cursor cells use clean upright `DIM`
+    /// (desaturating glyphs and resetting read-only text so grey is not double-dimmed);
+    /// cursor cells use a softer non-bold upright foreground (`excluded_cursor_text`)
+    /// on the uniform cursor band.
     pub fn excluded_cell(&self, style: Style, cursor: CursorState) -> Style {
-        let muted = style.add_modifier.contains(Modifier::DIM)
-            || style.fg.is_some_and(|fg| {
-                fg != Color::Reset && [self.read_only, self.secondary, self.heading].contains(&fg)
-            });
-
-        match (cursor, muted) {
-            (CursorState::None, false) => style.add_modifier(Modifier::DIM),
-            _ => style.add_modifier(Modifier::ITALIC),
+        match cursor {
+            CursorState::None => {
+                let without_editable_bg =
+                    style.bg.is_none() || style.bg == Some(Color::Reset);
+                let style = if without_editable_bg {
+                    style.fg(self.text)
+                } else {
+                    style.fg(self.editable_text)
+                };
+                style
+                    .remove_modifier(Modifier::BOLD | Modifier::ITALIC)
+                    .add_modifier(Modifier::DIM)
+            }
+            CursorState::Idle | CursorState::Focused => {
+                let mut style = style
+                    .fg(self.excluded_cursor_text)
+                    .remove_modifier(Modifier::BOLD | Modifier::ITALIC);
+                if self.mode == Mode::Plain {
+                    style = style.add_modifier(Modifier::DIM);
+                } else {
+                    style = style.remove_modifier(Modifier::DIM);
+                    if let Some(bg) = self.row(cursor).bg {
+                        style = style.bg(bg);
+                    }
+                }
+                style
+            }
         }
     }
 
@@ -938,6 +964,17 @@ mod contrast {
                     "focused excluded row",
                     theme.excluded_row(CursorState::Focused),
                 ),
+                (
+                    "idle excluded lane",
+                    theme.excluded_cell(theme.editable_cell(CursorState::Idle), CursorState::Idle),
+                ),
+                (
+                    "focused excluded lane",
+                    theme.excluded_cell(
+                        theme.editable_cell(CursorState::Focused),
+                        CursorState::Focused,
+                    ),
+                ),
             ] {
                 assert_style_contrast(which, name, style);
             }
@@ -997,10 +1034,13 @@ mod contrast {
             let off = theme.excluded_row(CursorState::None);
             assert_eq!(off.fg, Some(Color::Reset), "{which}: ordinary text");
             assert!(off.add_modifier.contains(Modifier::DIM), "{which}");
+            assert!(!off.add_modifier.contains(Modifier::ITALIC), "{which}");
 
             for cursor in [CursorState::Idle, CursorState::Focused] {
                 let on = theme.excluded_row(cursor);
-                assert!(on.add_modifier.contains(Modifier::ITALIC), "{which}");
+                assert_eq!(on.fg, Some(theme.excluded_cursor_text), "{which}");
+                assert!(!on.add_modifier.contains(Modifier::ITALIC), "{which}");
+                assert!(!on.add_modifier.contains(Modifier::BOLD), "{which}");
                 assert!(
                     !on.add_modifier.contains(Modifier::DIM),
                     "{which}: DIM would break the cursor band's contrast"
@@ -1014,13 +1054,25 @@ mod contrast {
         for (theme, _, which) in themes() {
             let muted =
                 theme.excluded_cell(theme.read_only_cell(CursorState::None), CursorState::None);
-            assert_eq!(muted.fg, Some(theme.read_only), "{which}: keeps its grey");
-            assert!(!muted.add_modifier.contains(Modifier::DIM), "{which}");
-            assert!(muted.add_modifier.contains(Modifier::ITALIC), "{which}");
+            assert_eq!(muted.fg, Some(theme.text), "{which}: resets to ordinary text");
+            assert!(muted.add_modifier.contains(Modifier::DIM), "{which}");
+            assert!(!muted.add_modifier.contains(Modifier::ITALIC), "{which}");
+
+            for kind in KINDS {
+                let kind_cell = theme.excluded_cell(
+                    theme.track_kind(kind, CursorState::None),
+                    CursorState::None,
+                );
+                assert_eq!(kind_cell.fg, Some(theme.text), "{which}: {kind} desaturates to text");
+                assert!(kind_cell.add_modifier.contains(Modifier::DIM), "{which}");
+                assert!(!kind_cell.add_modifier.contains(Modifier::ITALIC), "{which}");
+            }
 
             let editable =
                 theme.excluded_cell(theme.editable_cell(CursorState::None), CursorState::None);
+            assert_eq!(editable.fg, Some(theme.editable_text), "{which}");
             assert!(editable.add_modifier.contains(Modifier::DIM), "{which}");
+            assert!(!editable.add_modifier.contains(Modifier::ITALIC), "{which}");
         }
     }
 
@@ -1519,6 +1571,9 @@ mod tests {
 
         let excluded = theme.excluded_row(CursorState::None);
         assert!(excluded.add_modifier.contains(Modifier::DIM));
+        let excluded_on = theme.excluded_row(CursorState::Focused);
+        assert!(excluded_on.add_modifier.contains(Modifier::DIM));
+        assert!(!excluded_on.add_modifier.contains(Modifier::ITALIC));
     }
 
     #[test]

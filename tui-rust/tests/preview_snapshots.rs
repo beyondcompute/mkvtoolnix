@@ -593,34 +593,24 @@ fn a_dropped_track_says_so_in_every_cell() {
     let faint = |style: ratatui::style::Style| style.add_modifier.contains(Modifier::DIM);
     let italic = |style: ratatui::style::Style| style.add_modifier.contains(Modifier::ITALIC);
 
-    // Text and hues are faded with the terminal's own faint, over the palette
-    // rather than instead of it, so the kind stays findable by hue.
+    // Dropped rows are clean, upright, and quiet: every cell is DIM, and no
+    // cell is italic.
     for (what, want) in [
         ("the kind glyph", "\u{266a}"),
+        ("a read-only cell", "AC-3"),
         ("an editable cell", "Director"),
     ] {
-        assert!(
-            faint(cell(row, want)),
-            "{what} of the dropped row is not faint"
-        );
+        let style = cell(row, want);
+        assert!(faint(style), "{what} of the dropped row is not faint");
+        assert!(!italic(style), "{what} of the dropped row is italic");
     }
 
-    // A read-only cell is already muted grey, and faint over grey is
-    // unreadable, so it says "dropped" in italics and keeps its grey.
-    let grey = cell(row, "AC-3");
-    assert!(
-        italic(grey) && !faint(grey),
-        "a muted cell of the dropped row is stacked with faint, or says nothing"
-    );
+    // The kind glyph is cleanly desaturated, sharing the ordinary text
+    // foreground with read-only cells rather than keeping its bright hue.
     assert_eq!(
-        grey.fg,
-        cell(kept, "AC-3").fg,
-        "the muted cell lost its checked grey"
-    );
-    assert_ne!(
         cell(row, "\u{266a}").fg,
-        grey.fg,
-        "the glyph lost its hue to the fade"
+        cell(row, "AC-3").fg,
+        "the kind glyph kept its hue instead of desaturating"
     );
 
     // And the fade means "dropped" rather than "a track": a kept row must
@@ -632,6 +622,11 @@ fn a_dropped_track_says_so_in_every_cell() {
             "a kept track is drawn as dropped"
         );
     }
+    assert_ne!(
+        cell(kept, "\u{266a}").fg,
+        cell(kept, "AC-3").fg,
+        "the kept glyph lost its hue"
+    );
 }
 
 #[test]
@@ -4329,9 +4324,8 @@ fn the_type_glyph_carries_its_types_colour() {
     // drawn as a single span so that the highlight wins over the cell
     // colours, which is why one occurrence is allowed to be Reset.
     //
-    // A dropped track's glyph keeps its hue: the row is faded with the
-    // terminal's own faint rather than recoloured, so "which type is this"
-    // survives "this one is not going into the output".
+    // A dropped track's glyph desaturates into ordinary text rather than keeping
+    // its hue, so "not going into the output" quiets the kind glyph cleanly.
     let buffer = render_scrolled(&state, &layout, 120, 30, 0, 0);
     let pane_left = properties_pane_left(&buffer);
 
@@ -4349,17 +4343,20 @@ fn the_type_glyph_carries_its_types_colour() {
             .map(|(x, y)| buffer[(x, y)].fg)
             .collect();
 
-        // The cursor row's glyph is in the band's own foreground instead.
-        let on_the_band = [
+        // The cursor row's glyph is in the band's own foreground instead, and
+        // an excluded row's glyph desaturates into ordinary text.
+        let allowed = [
+            Some(expected),
             theme.row(CursorState::Idle).fg,
             theme.row(CursorState::Focused).fg,
+            theme.normal().fg,
         ];
 
         assert!(!found.is_empty(), "no {glyph} in the table at all");
         assert!(
             found
                 .iter()
-                .all(|colour| *colour == expected || on_the_band.contains(&Some(*colour))),
+                .all(|colour| allowed.contains(&Some(*colour))),
             "the table's {glyph} is not {expected:?} everywhere: {found:?}"
         );
         assert!(
