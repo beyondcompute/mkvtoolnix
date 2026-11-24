@@ -187,16 +187,7 @@ impl Client {
         let stderr = Arc::new(Mutex::new(Vec::new()));
         let stderr_sink = Arc::clone(&stderr);
         thread::spawn(move || {
-            use std::io::BufRead;
-            for line in BufReader::new(child_stderr).lines().map_while(Result::ok) {
-                let Ok(mut sink) = stderr_sink.lock() else {
-                    continue;
-                };
-                if sink.len() >= 500 {
-                    sink.remove(0);
-                }
-                sink.push(line);
-            }
+            drain_stderr(child_stderr, &stderr_sink);
         });
 
         Ok(Self {
@@ -339,6 +330,59 @@ impl Drop for Client {
         drop(self.outgoing.take());
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+const MAX_STDERR_LINE_BYTES: usize = 64 * 1024;
+const MAX_STDERR_LINES: usize = 500;
+
+/// Drains child stderr line-by-line, lossily decoding UTF-8 so non-UTF-8 bytes never
+/// abort the drain loop and SIGPIPE the child, and keeping a bounded tail of lines.
+pub(crate) fn drain_stderr<R: std::io::Read>(input: R, sink: &Arc<Mutex<Vec<String>>>) {
+    use std::io::{BufRead, Read};
+
+    let mut reader = BufReader::new(input);
+    let mut buf = Vec::new();
+
+    loop {
+        buf.clear();
+        match reader
+            .by_ref()
+            .take(MAX_STDERR_LINE_BYTES as u64)
+            .read_until(b'\n', &mut buf)
+        {
+            Ok(0) => break,
+            Ok(_) => {
+                if !buf.ends_with(b"\n") && buf.len() >= MAX_STDERR_LINE_BYTES {
+                    let mut discard = Vec::new();
+                    loop {
+                        discard.clear();
+                        match reader.by_ref().take(1024).read_until(b'\n', &mut discard) {
+                            Ok(0) => break,
+                            Ok(_) if discard.ends_with(b"\n") => break,
+                            Ok(_) => {}
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                }
+
+                while buf.ends_with(b"\n") || buf.ends_with(b"\r") {
+                    buf.pop();
+                }
+
+                let line = String::from_utf8_lossy(&buf).into_owned();
+                let Ok(mut guarded) = sink.lock() else {
+                    continue;
+                };
+                if guarded.len() >= MAX_STDERR_LINES {
+                    guarded.remove(0);
+                }
+                guarded.push(line);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
     }
 }
 
@@ -517,5 +561,25 @@ mod tests {
         let messages = classify("");
         assert_eq!(messages.len(), 1);
         assert!(matches!(&messages[0], Incoming::Gone(_)));
+    }
+
+    #[test]
+    fn non_utf8_stderr_lines_are_drained_cleanly_through_eof() {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"valid line 1\n");
+        data.extend_from_slice(b"invalid \xff\xfe bytes\n");
+        data.extend_from_slice(b"valid line 2 with \r\n");
+        data.extend_from_slice(b"final line without newline \x80");
+
+        let sink = Arc::new(Mutex::new(Vec::new()));
+        drain_stderr(Cursor::new(data), &sink);
+
+        let lines = sink.lock().unwrap().clone();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0], "valid line 1");
+        assert!(lines[1].contains("invalid "));
+        assert!(lines[1].contains("bytes"));
+        assert_eq!(lines[2], "valid line 2 with ");
+        assert!(lines[3].starts_with("final line without newline"));
     }
 }

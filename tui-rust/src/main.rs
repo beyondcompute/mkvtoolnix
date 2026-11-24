@@ -178,9 +178,6 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     greeting.check_core()?;
     let supports_cover_art = greeting.capabilities.iter().any(|name| name == "coverArt");
 
-    // Best-effort sidecar start; machines without an encoder keep `e` dimmed/informative.
-    let (encoder, encoders) = mtx_tui::encoder::start(scratch);
-
     let (state, opening_directory): (State, Option<String>) = if options.files.is_empty() {
         let state = client
             .ask(wire::WholeState {})
@@ -221,6 +218,9 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         client.shutdown();
         return Ok(Some(frame));
     }
+
+    // Best-effort sidecar start; machines without an encoder keep `e` dimmed/informative.
+    let (encoder, encoders) = mtx_tui::encoder::start(scratch);
 
     let outcome = interactive(
         client,

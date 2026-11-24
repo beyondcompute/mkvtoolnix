@@ -647,21 +647,60 @@ pub fn encode_job(state: &State, id: &str) -> Option<(String, u64, String)> {
     ))
 }
 
+fn is_directory_writable(dir: &Path) -> bool {
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+
+    if let Ok(meta) = dir.metadata() {
+        if meta.permissions().readonly() {
+            return false;
+        }
+    } else {
+        return false;
+    }
+
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let probe = dir.join(format!(".mtx_probe_{}_{timestamp}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(file) => {
+            drop(file);
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<PathBuf> {
     let stem = source.file_stem()?.to_string_lossy();
     let base = format!("{stem}.{language}.{number}");
-    let output = (1u64..)
+    let parent = source.parent().unwrap_or_else(|| Path::new("."));
+    let target_dir = if is_directory_writable(parent) {
+        parent.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    };
+
+    (1u64..)
         .map(|sequence| {
             let name = if sequence == 1 {
                 format!("{base}.mka")
             } else {
                 format!("{base}.{sequence}.mka")
             };
-            source.with_file_name(name)
+            target_dir.join(name)
         })
-        .find(|candidate| !candidate.exists())?;
-
-    Some(output)
+        .find(|candidate| candidate.symlink_metadata().is_err())
 }
 
 #[cfg(test)]
@@ -832,5 +871,49 @@ mod tests {
             std::fs::read_to_string(first).unwrap(),
             "an earlier successful encode"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlink_is_treated_as_occupied_in_available_encoded_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("Show.mkv");
+        let first_candidate = directory.path().join("Show.eng.1.mka");
+        std::os::unix::fs::symlink(
+            directory.path().join("nonexistent_target"),
+            &first_candidate,
+        )
+        .unwrap();
+        assert!(
+            !first_candidate.exists(),
+            "dangling symlink reports exists() == false"
+        );
+        assert!(
+            first_candidate.symlink_metadata().is_ok(),
+            "dangling symlink metadata is ok"
+        );
+
+        let chosen = available_encoded_path(&source, "eng", 1).unwrap();
+        assert_eq!(chosen.file_name().unwrap(), "Show.eng.1.2.mka");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unwritable_source_directory_falls_back_to_temp_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let ro_dir = directory.path().join("readonly");
+        std::fs::create_dir(&ro_dir).unwrap();
+        let source = ro_dir.join("Show.mkv");
+        std::fs::write(&source, b"video").unwrap();
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let chosen = available_encoded_path(&source, "eng", 1).unwrap();
+        assert_ne!(chosen.parent().unwrap(), ro_dir.as_path());
+        assert_eq!(chosen.parent().unwrap(), std::env::temp_dir().as_path());
+        assert_eq!(chosen.file_name().unwrap(), "Show.eng.1.mka");
+
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }

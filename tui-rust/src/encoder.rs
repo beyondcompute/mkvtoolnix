@@ -22,6 +22,13 @@ pub fn start(scratch: &std::path::Path) -> (Option<Client>, crate::app::Encoders
         );
     };
 
+    start_with_binary(binary, scratch)
+}
+
+pub(crate) fn start_with_binary(
+    binary: &Path,
+    scratch: &Path,
+) -> (Option<Client>, crate::app::Encoders) {
     // Resolve before the child changes into its scratch working directory.
     let binary = match executable_path(binary) {
         Ok(binary) => binary,
@@ -33,18 +40,46 @@ pub fn start(scratch: &std::path::Path) -> (Option<Client>, crate::app::Encoders
         Err(error) => return (None, crate::app::Encoders::Unstartable(error.to_string())),
     };
 
+    let greeting = match encoder.ask(crate::wire::Hello {
+        check_mkvmerge: false,
+    }) {
+        Ok(greeting) => greeting,
+        Err(error) => {
+            encoder.shutdown();
+            return (None, crate::app::Encoders::Unstartable(error.to_string()));
+        }
+    };
+
+    if greeting.protocol != 1 {
+        encoder.shutdown();
+        return (
+            None,
+            crate::app::Encoders::Unstartable(format!(
+                "the encoder speaks protocol {}, this front-end speaks 1",
+                greeting.protocol
+            )),
+        );
+    }
+
     let probe = match encoder.ask(crate::wire::Probe {}) {
         Ok(probe) => probe,
-        Err(error) => return (None, crate::app::Encoders::Unstartable(error.to_string())),
+        Err(error) => {
+            encoder.shutdown();
+            return (None, crate::app::Encoders::Unstartable(error.to_string()));
+        }
     };
 
     if !probe.available {
-        return (Some(encoder), crate::app::Encoders::NoFfmpeg);
+        encoder.shutdown();
+        return (None, crate::app::Encoders::NoFfmpeg);
     }
 
     let listing = match encoder.ask(crate::wire::Encoders {}) {
         Ok(listing) => listing,
-        Err(error) => return (None, crate::app::Encoders::Unstartable(error.to_string())),
+        Err(error) => {
+            encoder.shutdown();
+            return (None, crate::app::Encoders::Unstartable(error.to_string()));
+        }
     };
 
     let listed = listing
@@ -75,6 +110,7 @@ pub fn candidates() -> Vec<PathBuf> {
         exe.as_deref(),
         root.as_deref(),
         std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
+        std::env::var_os("PATH"),
     )
 }
 
@@ -83,17 +119,40 @@ fn candidates_for(
     exe: Option<&Path>,
     root: Option<&Path>,
     target_dir: Option<PathBuf>,
+    path_var: Option<std::ffi::OsString>,
 ) -> Vec<PathBuf> {
-    if let Some(named) = env_override {
+    if let Some(named) = env_override
+        && !named.as_os_str().to_string_lossy().trim().is_empty()
+    {
         return vec![named];
     }
 
     let mut paths = Vec::new();
-    if let Some(sibling) = exe
-        .and_then(|path| path.canonicalize().ok().or_else(|| Some(path.to_path_buf())))
-        .and_then(|path| path.parent().map(|dir| dir.join("mtx-encode")))
-    {
-        paths.push(sibling);
+
+    if let Some(exe_path) = exe {
+        if let Ok(canonical) = exe_path.canonicalize()
+            && let Some(parent) = canonical.parent()
+        {
+            let resolved = parent.join("mtx-encode");
+            if !paths.contains(&resolved) {
+                paths.push(resolved);
+            }
+        }
+        if let Some(parent) = exe_path.parent() {
+            let direct = parent.join("mtx-encode");
+            if !paths.contains(&direct) {
+                paths.push(direct);
+            }
+        }
+    }
+
+    if let Some(path_str) = path_var {
+        for dir in std::env::split_paths(&path_str) {
+            let candidate = dir.join("mtx-encode");
+            if candidate.is_file() && !paths.contains(&candidate) {
+                paths.push(candidate);
+            }
+        }
     }
 
     let root = root.map(Path::to_path_buf).unwrap_or_default();
@@ -152,7 +211,7 @@ mod tests {
         std::os::unix::fs::symlink(&real_tui, &link).expect("symlink in bin");
 
         let repo = root.path().join("repo");
-        let candidates = candidates_for(None, Some(&link), Some(&repo), None);
+        let candidates = candidates_for(None, Some(&link), Some(&repo), None, None);
 
         assert_eq!(
             candidates.first().map(PathBuf::as_path),
@@ -173,7 +232,125 @@ mod tests {
             Some(Path::new("/usr/local/bin/mtx-tui")),
             Some(Path::new("/repo")),
             None,
+            None,
         );
         assert_eq!(candidates, vec![override_path]);
+    }
+
+    #[test]
+    fn empty_and_whitespace_mtx_encode_env_is_treated_as_unset() {
+        for empty in ["", "   ", "\t\n"] {
+            let candidates = candidates_for(
+                Some(PathBuf::from(empty)),
+                Some(Path::new("/usr/local/bin/mtx-tui")),
+                Some(Path::new("/repo")),
+                None,
+                None,
+            );
+            assert_ne!(candidates, vec![PathBuf::from(empty)]);
+            assert!(candidates.contains(&PathBuf::from("/usr/local/bin/mtx-encode")));
+        }
+    }
+
+    #[test]
+    fn path_discovery_finds_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = dir.path().join("mtx-encode");
+        std::fs::write(&sidecar, []).unwrap();
+
+        let candidates = candidates_for(
+            None,
+            None,
+            Some(Path::new("/repo")),
+            None,
+            Some(dir.path().as_os_str().to_os_string()),
+        );
+        assert!(candidates.contains(&sidecar));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sidecar_handshake_verifies_hello_and_shuts_down_on_no_ffmpeg() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("mock-sidecar");
+        let script = r#"#!/usr/bin/env python3
+import sys, json
+
+def send(obj):
+    body = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    sys.stdout.buffer.flush()
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    if line.startswith("Content-Length:"):
+        length = int(line.split(":")[1].strip())
+        sys.stdin.readline()
+        body = json.loads(sys.stdin.read(length))
+        id = body.get("id")
+        method = body.get("method")
+        if method == "core.hello":
+            send({"jsonrpc": "2.0", "id": id, "result": {"protocol": 1, "version": "0.1.0", "capabilities": ["encode"]}})
+        elif method == "encode.probe":
+            send({"jsonrpc": "2.0", "id": id, "result": {"available": False}})
+        elif method == "core.shutdown":
+            send({"jsonrpc": "2.0", "id": id, "result": {"stopping": True}})
+            break
+"#;
+        std::fs::write(&binary, script).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (client, encoders) = start_with_binary(&binary, dir.path());
+        assert!(
+            client.is_none(),
+            "client should be shut down and None on NoFfmpeg"
+        );
+        assert!(matches!(encoders, crate::app::Encoders::NoFfmpeg));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sidecar_handshake_rejects_unsupported_protocol() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("mock-sidecar");
+        let script = r#"#!/usr/bin/env python3
+import sys, json
+
+def send(obj):
+    body = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    sys.stdout.buffer.flush()
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    if line.startswith("Content-Length:"):
+        length = int(line.split(":")[1].strip())
+        sys.stdin.readline()
+        body = json.loads(sys.stdin.read(length))
+        id = body.get("id")
+        method = body.get("method")
+        if method == "core.hello":
+            send({"jsonrpc": "2.0", "id": id, "result": {"protocol": 999, "version": "9.9.9", "capabilities": []}})
+        elif method == "core.shutdown":
+            send({"jsonrpc": "2.0", "id": id, "result": {"stopping": True}})
+            break
+"#;
+        std::fs::write(&binary, script).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (client, encoders) = start_with_binary(&binary, dir.path());
+        assert!(client.is_none());
+        assert!(matches!(
+            encoders,
+            crate::app::Encoders::Unstartable(msg) if msg.contains("protocol 999")
+        ));
     }
 }
