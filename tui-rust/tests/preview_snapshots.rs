@@ -3821,6 +3821,78 @@ fn an_attachment_row_says_what_it_is_and_counts_towards_the_output() {
 }
 
 #[test]
+fn attachments_hairline_and_external_mark_rendering() {
+    let state: State = serde_json::from_str(
+        r#"{
+          "global": {"destination":"/media/archive/Show.mkv"},
+          "files": [{"id":"f0","fileName":"/media/incoming/Show.mkv","container":"Matroska","size":4542975,"properties":{}}],
+          "tracks": [
+            {"id":"t0","type":"audio","codec":"PCM","copy":true,"file":"f0",
+             "properties":{"tag_number_of_bytes":"960000","audio_channels":2}},
+            {"id":"t1","type":"attachment","codec":"image/png","name":"embedded.png","copy":true,"file":"f0",
+             "bytes":100000,"properties":{}},
+            {"id":"a0","type":"attachment","codec":"image/jpeg","name":"cover.jpg","copy":true,
+             "bytes":200000,"path":"/tmp/cover.jpg","properties":{}}
+          ]
+        }"#,
+    )
+    .expect("the fixture should deserialise");
+
+    // Standard width: verify hairline with text and @+ / @  marks
+    let buffer = render_to_buffer(&state, &Layout::default(), 100, 24);
+    let lines = characters(&buffer);
+
+    let hairline = lines
+        .iter()
+        .find(|line| line.contains("── attachments ──"))
+        .expect("hairline with '── attachments ──'");
+    assert!(hairline.contains("── attachments ──"));
+
+    let embedded_row = lines
+        .iter()
+        .find(|line| line.contains("embedded"))
+        .expect("embedded attachment row");
+    assert!(embedded_row.contains("@ "));
+    assert!(!embedded_row.contains("@+"));
+
+    let external_row = lines
+        .iter()
+        .find(|line| line.contains("cover.jpg"))
+        .expect("external attachment row");
+    assert!(external_row.contains("@+"));
+
+    // Find the '+' symbol in buffer and verify bold modifier when off-cursor
+    let mut found_plus = false;
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            if buffer[(x, y)].symbol() == "+" {
+                found_plus = true;
+                assert!(
+                    buffer[(x, y)].modifier.contains(ratatui::style::Modifier::BOLD),
+                    "'+' mark should be styled with BOLD off-cursor"
+                );
+            }
+        }
+    }
+    assert!(found_plus, "expected to find '+' cell in buffer");
+
+    // When cursor is on the external attachment row (row 3: audio=0, hairline=1, embedded=2, external=3)
+    let focused_buffer = render_scrolled(&state, &Layout::default(), 100, 24, 3, 0);
+    let focused_lines = characters(&focused_buffer);
+    let focused_ext = focused_lines
+        .iter()
+        .find(|line| line.contains("@+attachment"))
+        .expect("focused external attachment row");
+    assert!(focused_ext.contains("cover.jpg"));
+
+    // Tiny width (< 15): hairline renders plain rule without 'attachments' text
+    let narrow_buffer = render_to_buffer(&state, &Layout::default(), 14, 24);
+    let narrow_lines = characters(&narrow_buffer);
+    assert!(!narrow_lines.iter().any(|line| line.contains("attachments")));
+    assert!(narrow_lines.iter().any(|line| line.contains("───")));
+}
+
+#[test]
 fn the_file_being_read_says_so_on_its_own_row() {
     // The spinner on the size caption says a scan is running; with three
     // files open it does not say which, and `measuring` is a list of files --

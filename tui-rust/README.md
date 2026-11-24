@@ -419,13 +419,16 @@ lose its tag row on remux, when mkvmerge regenerates it as a statistic.
 
 ## Attachments and cover art
 
-Press `Ctrl+O` (**attach**) to add files as attachments. Properties shows the
-disk path (`File`) for added attachments so they stay distinct from attachments
-embedded in a source container. Press `Ctrl+U` (**remove**) on an added
-attachment row to remove it (undoable with `u`). Move to the **Name** cell of
-an added or embedded attachment and press `Enter` to edit the filename stored in
-the next mux, or press `Ctrl+U` on that cell to restore the original name. Undo
-and Redo work for all three edits.
+Press `Ctrl+O` (**attach**) to add files as attachments. When both streams and
+attachments are present, a `── attachments ──` divider separates them in the
+track list. Attachments added from disk display an `@+` glyph mark, while
+embedded attachments show `@`. Properties shows the disk path (`File`) for
+added attachments so they stay distinct from attachments embedded in a source
+container. Press `Ctrl+U` (**remove**) on an added attachment row to remove it
+(undoable with `u`). Move to the **Name** cell of an added or embedded
+attachment and press `Enter` to edit the filename stored in the next mux, or
+press `Ctrl+U` on that cell to restore the original name. Undo and Redo work for
+all three edits.
 
 In a Matroska project, select an included JPEG or PNG attachment and press `c`
 to edit the four cover slots.

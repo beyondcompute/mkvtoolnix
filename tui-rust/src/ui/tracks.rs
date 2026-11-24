@@ -226,20 +226,29 @@ fn row_for<'a>(
         }
 
         if let Some((next, _)) = shown.get(position + 1) {
-            let mark = (*column == Column::Glyph)
-                .then(|| view.state.file_number(track).map(crate::model::file_mark))
-                .flatten()
-                .filter(|mark| !mark.is_empty());
+            if *column == Column::Glyph && track.is_external_attachment() {
+                let style = if held || cursor_state != CursorState::None {
+                    row
+                } else {
+                    row.patch(view.theme.accent()).add_modifier(Modifier::BOLD)
+                };
+                spans.push(Span::styled("+", style));
+            } else {
+                let mark = (*column == Column::Glyph)
+                    .then(|| view.state.file_number(track).map(crate::model::file_mark))
+                    .flatten()
+                    .filter(|mark| !mark.is_empty());
 
-            match mark {
-                Some(mark) if held => spans.push(Span::styled(mark, row)),
-                Some(mark) => spans.push(Span::styled(
-                    mark,
-                    row.patch(view.theme.secondary_cell(cursor_state)),
-                )),
-                None => {
-                    for _ in 0..crate::layout::gap_between(*column, *next) {
-                        spans.push(Span::styled(" ", row));
+                match mark {
+                    Some(mark) if held => spans.push(Span::styled(mark, row)),
+                    Some(mark) => spans.push(Span::styled(
+                        mark,
+                        row.patch(view.theme.secondary_cell(cursor_state)),
+                    )),
+                    None => {
+                        for _ in 0..crate::layout::gap_between(*column, *next) {
+                            spans.push(Span::styled(" ", row));
+                        }
                     }
                 }
             }
@@ -615,6 +624,20 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
                     view.dragging
                         .filter(|drag| drag.pane() == crate::app::Pane::Tracks),
                 )
+            }
+            crate::app::Row::AttachmentsRule => {
+                let width = body.width as usize;
+                if width >= 15 {
+                    Line::from(vec![
+                        Span::styled("──", view.theme.border(false)),
+                        Span::styled(" attachments ", view.theme.dim()),
+                        Span::styled("─".repeat(width - 15), view.theme.border(false)),
+                    ])
+                } else {
+                    Line::from(vec![
+                        Span::styled("─".repeat(width), view.theme.border(false)),
+                    ])
+                }
             }
             crate::app::Row::Tags(at) => {
                 let Some(track) = view.state.track(at) else {

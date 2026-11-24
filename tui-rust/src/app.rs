@@ -2576,6 +2576,7 @@ impl Cell {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Stream(crate::model::TrackIndex),
+    AttachmentsRule,
     Tags(crate::model::TrackIndex),
     TagsCaptions,
 }
@@ -2591,8 +2592,12 @@ impl Row {
     pub fn track(self) -> Option<crate::model::TrackIndex> {
         match self {
             Self::Stream(index) | Self::Tags(index) => Some(index),
-            Self::TagsCaptions => None,
+            Self::AttachmentsRule | Self::TagsCaptions => None,
         }
+    }
+
+    pub fn is_selectable(self) -> bool {
+        !matches!(self, Self::AttachmentsRule)
     }
 }
 
@@ -2877,6 +2882,22 @@ impl App {
     }
 
     fn settle_focus(&mut self) {
+        let rows = self.rows();
+        if let Some(row) = rows.get(self.tracks.cursor())
+            && !row.is_selectable()
+        {
+            let cursor = self.tracks.cursor();
+            let target = if cursor + 1 < rows.len() && rows[cursor + 1].is_selectable() {
+                cursor + 1
+            } else if cursor > 0 && rows[cursor - 1].is_selectable() {
+                cursor - 1
+            } else {
+                rows.iter().position(|r| r.is_selectable()).unwrap_or(0)
+            };
+            let len = rows.len();
+            self.tracks.place(target, len);
+        }
+
         self.focus = match self.focus {
             Focus::Files if !self.facts.open() => Focus::Tracks,
             Focus::Tracks if self.rows().is_empty() && self.facts.open() => Focus::Files,
@@ -2999,15 +3020,24 @@ impl Facts {
     }
 }
 
-/// Ordered rows of the track table (stream/chapter/attachment rows followed by stacked tags).
+/// Ordered rows of the track table (streams/chapters, optional attachments divider, attachments, followed by stacked tags).
 pub fn rows_of(state: &State) -> Vec<Row> {
     let is_tags = crate::model::Track::is_tags_row;
+    let is_attachment = crate::model::Track::is_attachment;
 
-    let mut rows: Vec<Row> = state
+    let streams_and_chapters: Vec<Row> = state
         .tracks
         .iter()
         .enumerate()
-        .filter(|(_, track)| !is_tags(track))
+        .filter(|(_, track)| !is_tags(track) && !is_attachment(track))
+        .map(|(index, _)| Row::Stream(crate::model::TrackIndex(index)))
+        .collect();
+
+    let attachments: Vec<Row> = state
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| is_attachment(track))
         .map(|(index, _)| Row::Stream(crate::model::TrackIndex(index)))
         .collect();
 
@@ -3018,6 +3048,12 @@ pub fn rows_of(state: &State) -> Vec<Row> {
         .filter(|(_, track)| is_tags(track))
         .map(|(index, _)| Row::Tags(crate::model::TrackIndex(index)))
         .collect();
+
+    let mut rows = streams_and_chapters;
+    if !rows.is_empty() && !attachments.is_empty() {
+        rows.push(Row::AttachmentsRule);
+    }
+    rows.extend(attachments);
 
     if !tags_rows.is_empty() {
         rows.push(Row::TagsCaptions);
@@ -3189,29 +3225,39 @@ impl App {
                     .then_some(Movement::Focus(Focus::Destination))
             }),
 
-            (Focus::Tracks, Direction::Up) if self.tracks.cursor() == 0 => {
-                self.facts.open().then(|| Movement::To {
-                    focus: Focus::Files,
-                    index: self.state.files.len() - 1,
-                    take_focus: true,
-                })
+            (Focus::Tracks, Direction::Up) => {
+                let rows = self.rows();
+                (0..self.tracks.cursor())
+                    .rev()
+                    .find(|&i| rows[i].is_selectable())
+                    .map(|index| Movement::To {
+                        focus: Focus::Tracks,
+                        index,
+                        take_focus: true,
+                    })
+                    .or_else(|| {
+                        self.facts.open().then(|| Movement::To {
+                            focus: Focus::Files,
+                            index: self.state.files.len() - 1,
+                            take_focus: true,
+                        })
+                    })
             }
-            (Focus::Tracks, Direction::Up) => Some(Movement::To {
-                focus: Focus::Tracks,
-                index: self.tracks.cursor() - 1,
-                take_focus: true,
-            }),
 
-            (Focus::Tracks, Direction::Down) => (self.tracks.cursor() + 1 < self.rows().len())
-                .then(|| Movement::To {
-                    focus: Focus::Tracks,
-                    index: self.tracks.cursor() + 1,
-                    take_focus: true,
-                })
-                .or_else(|| {
-                    self.focus_has_content(Focus::Destination)
-                        .then_some(Movement::Focus(Focus::Destination))
-                }),
+            (Focus::Tracks, Direction::Down) => {
+                let rows = self.rows();
+                (self.tracks.cursor() + 1..rows.len())
+                    .find(|&i| rows[i].is_selectable())
+                    .map(|index| Movement::To {
+                        focus: Focus::Tracks,
+                        index,
+                        take_focus: true,
+                    })
+                    .or_else(|| {
+                        self.focus_has_content(Focus::Destination)
+                            .then_some(Movement::Focus(Focus::Destination))
+                    })
+            }
 
             (Focus::Files, Direction::Down)
                 if self.files.cursor() + 1 >= self.state.files.len() =>
@@ -3290,9 +3336,20 @@ impl App {
             Pane::Files => row
                 .filter(|&row| row < self.state.files.len())
                 .unwrap_or(self.files.cursor()),
-            Pane::Tracks => row
-                .filter(|&row| row < self.rows().len())
-                .unwrap_or(self.tracks.cursor()),
+            Pane::Tracks => {
+                if let Some(r) = row {
+                    if r < self.rows().len() {
+                        if !self.rows()[r].is_selectable() {
+                            return None;
+                        }
+                        r
+                    } else {
+                        self.tracks.cursor()
+                    }
+                } else {
+                    self.tracks.cursor()
+                }
+            }
             Pane::Properties => row
                 .filter(|&row| self.property_lines.get(row).is_some_and(Option::is_some))
                 .or_else(|| {
@@ -3332,7 +3389,7 @@ impl App {
             Some(Row::Stream(_) | Row::Tags(_)) => self
                 .track_at_row(row)
                 .is_some_and(|track| column.is_editable_for(track)),
-            None => false,
+            Some(Row::AttachmentsRule) | None => false,
         }
     }
 
@@ -9738,7 +9795,7 @@ mod tests {
         );
 
         // An older core omits originalName and offers attachment preview only.
-        app.tracks.move_to(2, 3, 6);
+        app.tracks.move_to(3, 4, 6);
         assert!(
             !app.is_available(Action::EditRow),
             "an attachment from an older core was offered a name editor"
@@ -9901,7 +9958,7 @@ mod tests {
             "a chapters row was offered to the desktop"
         );
 
-        app.tracks.move_to(2, 3, 6);
+        app.tracks.move_to(3, 4, 6);
         assert_eq!(
             app.act(Action::View),
             Some(Request::View {
@@ -10674,6 +10731,73 @@ mod tests {
     }
 
     #[test]
+    fn attachments_rule_is_inserted_only_between_streams_and_attachments() {
+        // Both streams and attachments present -> divider inserted between them.
+        let with_both = app_with(1, &["video", "attachment"]);
+        let rows = with_both.rows();
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(rows[0], Row::Stream(_)));
+        assert_eq!(rows[1], Row::AttachmentsRule);
+        assert!(matches!(rows[2], Row::Stream(_)));
+
+        // Chapters count as stream-level rows above the divider.
+        let with_chapters = app_with(1, &["chapters", "attachment"]);
+        let rows = with_chapters.rows();
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(rows[0], Row::Stream(_)));
+        assert_eq!(rows[1], Row::AttachmentsRule);
+        assert!(matches!(rows[2], Row::Stream(_)));
+
+        // Only streams/chapters -> no attachments rule.
+        let only_streams = app_with(1, &["video", "audio", "chapters"]);
+        assert!(!only_streams.rows().contains(&Row::AttachmentsRule));
+
+        // Only attachments -> no attachments rule.
+        let only_attachments = app_with(1, &["attachment"]);
+        assert!(!only_attachments.rows().contains(&Row::AttachmentsRule));
+
+        // Neither -> no attachments rule.
+        let empty = app_with(0, &[]);
+        assert!(!empty.rows().contains(&Row::AttachmentsRule));
+    }
+
+    #[test]
+    fn attachments_rule_is_skipped_by_navigation_and_ignores_clicks() {
+        let mut app = app_with(1, &["video", "attachment", "tags"]);
+        // Rows: 0: video, 1: AttachmentsRule, 2: attachment, 3: TagsCaptions, 4: Tags
+        assert_eq!(app.rows()[1], Row::AttachmentsRule);
+        assert_eq!(app.tracks.cursor(), 0);
+
+        // Moving Down skips the hairline rule directly to the attachment.
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.tracks.cursor(), 2);
+        assert_eq!(app.current_track().map(|t| t.kind.as_str()), Some("attachment"));
+
+        // Moving Up skips back to the video stream.
+        app.act(Action::MoveCursor(Direction::Up));
+        assert_eq!(app.tracks.cursor(), 0);
+        assert_eq!(app.current_track().map(|t| t.kind.as_str()), Some("video"));
+
+        // Clicks on the AttachmentsRule are ignored.
+        assert_eq!(app.effect_of(Action::Point(Pane::Tracks, Some(1))), Effect::Nothing);
+        assert_eq!(app.act(Action::Point(Pane::Tracks, Some(1))), None);
+        assert_eq!(app.tracks.cursor(), 0);
+
+        // PointCell and ActivateCell on the AttachmentsRule return None.
+        assert_eq!(app.effect_of(Action::PointCell(1, crate::layout::Column::Name)), Effect::Nothing);
+        assert_eq!(app.act(Action::PointCell(1, crate::layout::Column::Name)), None);
+        assert_eq!(app.act(Action::ActivateCell(1, crate::layout::Column::Name)), None);
+        assert_eq!(app.tracks.cursor(), 0);
+
+        // settle_focus never leaves cursor on AttachmentsRule.
+        app.tracks.place(1, app.rows().len());
+        assert_eq!(app.tracks.cursor(), 1);
+        app.settle_focus();
+        assert_ne!(app.tracks.cursor(), 1);
+        assert!(app.rows()[app.tracks.cursor()].is_selectable());
+    }
+
+    #[test]
     fn the_wheel_scrolls_a_pane_without_leaving_it() {
         // Three rows a notch, and no crossing at the edge: a wheel that jumped panes would scroll one list and continue into another.
         let mut app = app_with(2, &["video", "audio", "subtitles", "chapters", "tags"]);
@@ -11198,7 +11322,7 @@ mod tests {
         #[test]
         fn pressing_down_from_the_top_visits_every_row_once(mut app in any_app()) {
             let rows = app.state.files.len()
-                + app.rows().len()
+                + app.rows().iter().filter(|r| r.is_selectable()).count()
                 + usize::from(!app.state.files.is_empty());
             prop_assume!(rows > 0);
 
