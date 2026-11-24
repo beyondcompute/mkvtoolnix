@@ -33,26 +33,46 @@ pub fn desktop() -> bool {
     )
 }
 
-fn launcher() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "open"
-    } else if cfg!(target_os = "windows") {
-        "start"
+fn launcher_command_for_os(target_os: &str, path: &Path) -> std::process::Command {
+    let mut command = if target_os == "windows" {
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "start", ""]);
+        cmd
+    } else if target_os == "macos" {
+        std::process::Command::new("open")
     } else {
-        "xdg-open"
+        std::process::Command::new("xdg-open")
+    };
+    command.arg(path);
+    command.stdin(std::process::Stdio::null());
+    command.stdout(std::process::Stdio::null());
+    command.stderr(std::process::Stdio::null());
+    command
+}
+
+fn launcher_command(path: &Path) -> std::process::Command {
+    if cfg!(target_os = "windows") {
+        launcher_command_for_os("windows", path)
+    } else if cfg!(target_os = "macos") {
+        launcher_command_for_os("macos", path)
+    } else {
+        launcher_command_for_os("linux", path)
     }
 }
 
 /// Spawns the platform desktop launcher detached from stdio without waiting for exit.
 pub fn show(path: &Path) -> Result<(), String> {
-    std::process::Command::new(launcher())
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+    let mut command = launcher_command(path);
+    let launcher_name = command.get_program().to_string_lossy().into_owned();
+    let mut child = command
         .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("could not run {}: {error}", launcher()))
+        .map_err(|error| format!("could not run {launcher_name}: {error}"))?;
+
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -91,5 +111,29 @@ mod tests {
                 "Wayland was not counted"
             );
         }
+    }
+
+    #[test]
+    fn launcher_command_construction() {
+        let path = Path::new("attachment.png");
+
+        let windows = launcher_command_for_os("windows", path);
+        assert_eq!(windows.get_program(), "cmd");
+        let args: Vec<_> = windows.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(args, vec!["/C", "start", "", "attachment.png"]);
+
+        let macos = launcher_command_for_os("macos", path);
+        assert_eq!(macos.get_program(), "open");
+        let args: Vec<_> = macos.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(args, vec!["attachment.png"]);
+
+        let linux = launcher_command_for_os("linux", path);
+        assert_eq!(linux.get_program(), "xdg-open");
+        let args: Vec<_> = linux.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(args, vec!["attachment.png"]);
+
+        let active = launcher_command(path);
+        let active_args: Vec<_> = active.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(active_args.last().copied(), Some("attachment.png"));
     }
 }

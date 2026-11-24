@@ -324,6 +324,8 @@ pub fn apply(
             }),
     };
 
+    let succeeded = reply.is_ok();
+
     match reply {
         Ok(Some(state)) => application.adopt(state),
 
@@ -339,7 +341,7 @@ pub fn apply(
         }
     }
 
-    if brings_files {
+    if brings_files && succeeded {
         measure(client, application);
     }
 
@@ -559,7 +561,9 @@ fn apply_notifications(
                     .mux_pace
                     .get_or_insert_with(crate::pace::Pace::started)
                     .observe(application.progress);
-                refresh = true;
+                if !application.state.muxing {
+                    refresh = true;
+                }
             }
 
             wire::Line::NAME => {
@@ -775,6 +779,42 @@ mod tests {
             &mut application,
         ));
         assert_eq!(application.message.as_deref(), Some("muxing stopped"));
+    }
+
+    #[test]
+    fn merge_progress_during_active_mux_does_not_trigger_full_refresh() {
+        let mut application = App::new(State {
+            muxing: true,
+            ..State::default()
+        });
+
+        let progress_note = note(
+            wire::Progress::NAME,
+            serde_json::json!({ "percent": 42 }),
+        );
+
+        // Active muxing: progress updates without triggering merge.state refresh
+        assert!(!apply_notifications(
+            std::slice::from_ref(&progress_note),
+            &mut application,
+        ));
+        assert_eq!(application.progress, Some(42));
+        assert!(application.mux_pace.is_some());
+
+        // Inactive muxing: progress updates and triggers refresh
+        application.state.muxing = false;
+        assert!(apply_notifications(&[progress_note], &mut application));
+
+        // Measured notification triggers refresh
+        let measured_note = note(wire::Measured::NAME, serde_json::json!({}));
+        assert!(apply_notifications(&[measured_note], &mut application));
+
+        // Finished notification triggers refresh
+        let finished_note = note(
+            wire::Finished::NAME,
+            serde_json::json!({ "status": "ok", "warnings": 0 }),
+        );
+        assert!(apply_notifications(&[finished_note], &mut application));
     }
 
     #[test]

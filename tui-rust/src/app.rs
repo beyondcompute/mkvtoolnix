@@ -631,7 +631,11 @@ impl TextField {
             (KeyCode::Right, KeyModifiers::NONE) => self.step_right(),
             (KeyCode::Home, KeyModifiers::NONE) => self.home(),
             (KeyCode::End, KeyModifiers::NONE) => self.end(),
-            (KeyCode::Char(character), _) if !modifiers.contains(KeyModifiers::CONTROL) => {
+            (KeyCode::Char(character), _)
+                if !modifiers.intersects(
+                    KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                ) =>
+            {
                 self.insert(character);
             }
             _ => return false,
@@ -1004,7 +1008,9 @@ impl Opening {
             Some(action) => self.navigate(action),
             None => {
                 if let KeyCode::Char(character) = key
-                    && !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                    && !modifiers.intersects(
+                        KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                    )
                 {
                     self.accept(character);
                 }
@@ -4803,7 +4809,9 @@ impl App {
             action.available(field)
         }) else {
             if let KeyCode::Char(character) = key
-                && !modifiers.contains(KeyModifiers::CONTROL)
+                && !modifiers.intersects(
+                    KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                )
                 && let Mode::Saving(field) = &mut self.mode
             {
                 field.accept(character);
@@ -5050,7 +5058,9 @@ impl App {
 
         let Some(action) = find_surface_action(OPENING_KEYS, key, modifiers, |_| true) else {
             if let KeyCode::Char(character) = key
-                && !modifiers.contains(KeyModifiers::CONTROL)
+                && !modifiers.intersects(
+                    KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                )
                 && let Mode::Opening(field) = &mut self.mode
             {
                 field.accept(character);
@@ -5655,6 +5665,74 @@ mod opening {
 
     fn control(app: &mut App, key: char) {
         app.key_in_opening(KeyCode::Char(key), KeyModifiers::CONTROL);
+    }
+
+    #[test]
+    fn alt_and_super_do_not_insert_characters_in_open_or_save() {
+        let root = scratch("alt_super_open");
+        let mut app = App::starting_from(
+            crate::preview::sample_state(),
+            Some(format!("{}/", root.display())),
+        );
+        app.act(Action::Open);
+        assert!(app.opening().is_some());
+        let initial_query = app.opening().unwrap().query().to_owned();
+
+        app.key_in_opening(KeyCode::Char('a'), KeyModifiers::ALT);
+        assert_eq!(app.opening().unwrap().query(), initial_query.as_str());
+
+        app.key_in_opening(KeyCode::Char('a'), KeyModifiers::SUPER);
+        assert_eq!(app.opening().unwrap().query(), initial_query.as_str());
+
+        app.key_in_opening(KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_ne!(app.opening().unwrap().query(), initial_query.as_str());
+
+        let _ = std::fs::remove_dir_all(&root);
+
+        let root = scratch("alt_super_save");
+        let mut app = saving_at(&root, "test");
+        app.act(Action::Save);
+        clear_save_name(&mut app);
+        assert_eq!(app.saving().unwrap().name(), "");
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::ALT);
+        assert_eq!(app.saving().unwrap().name(), "");
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::SUPER);
+        assert_eq!(app.saving().unwrap().name(), "");
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_eq!(app.saving().unwrap().name(), "a");
+
+        // New directory sub-field under destination
+        let mut app = saving_at(&root, "test");
+        app.act(Action::EditDestination);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        assert!(app.saving().and_then(Saving::creating_directory).is_some());
+        assert_eq!(
+            app.saving().and_then(Saving::creating_directory).map(DirectoryName::value),
+            Some("")
+        );
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::ALT);
+        assert_eq!(
+            app.saving().and_then(Saving::creating_directory).map(DirectoryName::value),
+            Some("")
+        );
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::SUPER);
+        assert_eq!(
+            app.saving().and_then(Saving::creating_directory).map(DirectoryName::value),
+            Some("")
+        );
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_eq!(
+            app.saving().and_then(Saving::creating_directory).map(DirectoryName::value),
+            Some("a")
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -9752,6 +9830,27 @@ mod tests {
         };
         assert_eq!(property, "delay");
         assert_eq!(value, serde_json::Value::String("5".to_owned()));
+    }
+
+    #[test]
+    fn alt_and_super_do_not_insert_characters_in_prompts() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut app = app_with(1, &["video"]);
+        app.learn_schema(options_schema());
+        on_property(&mut app, "delay");
+        assert!(app.act(Action::Edit).is_none());
+        assert_eq!(app.prompt().map(Prompt::what), Some(Editing::Property));
+        assert_eq!(app.prompt().map(Prompt::value), Some(""));
+
+        app.key_in_prompt(KeyCode::Char('a'), KeyModifiers::ALT);
+        assert_eq!(app.prompt().map(Prompt::value), Some(""));
+
+        app.key_in_prompt(KeyCode::Char('a'), KeyModifiers::SUPER);
+        assert_eq!(app.prompt().map(Prompt::value), Some(""));
+
+        app.key_in_prompt(KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_eq!(app.prompt().map(Prompt::value), Some("a"));
     }
 
     #[test]

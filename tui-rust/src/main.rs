@@ -735,6 +735,60 @@ fn report_keys() -> Result<(), String> {
     Ok(())
 }
 
+/// Dispatches interactive actions through external editors, desktop viewers, and state updates,
+/// settling any open surface afterward.
+fn dispatch_actions<B: ratatui::backend::Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    client: &mut Client,
+    encoder: &mut Option<Client>,
+    scratch: &Path,
+    application: &mut app::App,
+    reordering: &mut Option<wire::MoveCheckpoint>,
+    actions: impl IntoIterator<Item = app::Action>,
+) {
+    for action in actions {
+        if !application.is_available(action) {
+            continue;
+        }
+
+        let Some(request) = application.act(action) else {
+            continue;
+        };
+
+        let Some(request) = externalise(
+            terminal,
+            client,
+            scratch,
+            application,
+            request,
+        ) else {
+            continue;
+        };
+
+        let Some(request) = hand_to_the_desktop(client, application, request) else {
+            continue;
+        };
+
+        apply(
+            client,
+            encoder,
+            application,
+            request,
+            reordering,
+        );
+    }
+
+    if let Some(request) = application.settle_the_surface() {
+        apply(
+            client,
+            encoder,
+            application,
+            request,
+            reordering,
+        );
+    }
+}
+
 /// Takes over the terminal and runs the interactive event loop until quit.
 #[allow(clippy::too_many_arguments)]
 fn interactive(
@@ -988,7 +1042,7 @@ fn interactive(
 
         let actions: Vec<Action> = match event {
             Event::Key(key) => {
-                if key.kind != crossterm::event::KeyEventKind::Press {
+                if key.kind == crossterm::event::KeyEventKind::Release {
                     continue;
                 }
 
@@ -1208,91 +1262,79 @@ fn interactive(
                         .iter()
                         .find(|spot| spot.holds(mouse.column, mouse.row))
                 {
-                    if application.is_available(spot.action)
-                        && let Some(request) = application.act(spot.action)
-                    {
-                        apply(
-                            &mut client,
-                            &mut encoder,
-                            &mut application,
-                            request,
-                            &mut reordering,
-                        );
-                    }
+                    vec![spot.action]
+                } else {
+                    let offsets = mouse::Offsets {
+                        tracks: application.tracks.offset(),
+                        files: application.files.offset(),
+                        properties: application.properties.scroll(),
+                    };
+                    let landed = mouse::hit(&settings, area, offsets, mouse.column, mouse.row);
+                    let over = landed.and_then(|landed| landed.row.map(|row| (landed.pane, row)));
 
-                    continue;
-                }
+                    let (cursor, target, movable) = match over {
+                        Some((app::Pane::Tracks, row)) => (
+                            application.tracks.cursor(),
+                            Some(row),
+                            application
+                                .track_at_row(row)
+                                .is_some_and(model::Track::has_a_place_in_the_order),
+                        ),
+                        Some((app::Pane::Files, row)) => (
+                            application
+                                .band_position(application.files.cursor())
+                                .unwrap_or(0),
+                            application.band_position(row),
+                            row < application.state.files.len(),
+                        ),
+                        _ => (0, None, false),
+                    };
 
-                let offsets = mouse::Offsets {
-                    tracks: application.tracks.offset(),
-                    files: application.files.offset(),
-                    properties: application.properties.scroll(),
-                };
-                let landed = mouse::hit(&settings, area, offsets, mouse.column, mouse.row);
-                let over = landed.and_then(|landed| landed.row.map(|row| (landed.pane, row)));
+                    let sticky_tags =
+                        app::tags_captions_stuck(&application.rows(), application.tracks.offset());
+                    let covered = application.mode().covers_the_panes();
 
-                let (cursor, target, movable) = match over {
-                    Some((app::Pane::Tracks, row)) => (
-                        application.tracks.cursor(),
-                        Some(row),
-                        application
-                            .track_at_row(row)
-                            .is_some_and(model::Track::has_a_place_in_the_order),
-                    ),
-                    Some((app::Pane::Files, row)) => (
-                        application
-                            .band_position(application.files.cursor())
-                            .unwrap_or(0),
-                        application.band_position(row),
-                        row < application.state.files.len(),
-                    ),
-                    _ => (0, None, false),
-                };
+                    let edge = landed.and_then(|landed| match landed.pane {
+                        app::Pane::Tracks => mouse::drag_edge(
+                            landed.pane,
+                            landed.edge,
+                            application.tracks.offset(),
+                            track_rows,
+                            application.rows().len(),
+                        ),
+                        app::Pane::Files => mouse::drag_edge(
+                            landed.pane,
+                            landed.edge,
+                            application.files.offset(),
+                            file_rows,
+                            application.state.files.len(),
+                        ),
+                        app::Pane::Properties => None,
+                    });
 
-                let sticky_tags =
-                    app::tags_captions_stuck(&application.rows(), application.tracks.offset());
-                let covered = application.mode().covers_the_panes();
-
-                let edge = landed.and_then(|landed| match landed.pane {
-                    app::Pane::Tracks => mouse::drag_edge(
-                        landed.pane,
-                        landed.edge,
-                        application.tracks.offset(),
-                        track_rows,
-                        application.rows().len(),
-                    ),
-                    app::Pane::Files => mouse::drag_edge(
-                        landed.pane,
-                        landed.edge,
-                        application.files.offset(),
-                        file_rows,
-                        application.state.files.len(),
-                    ),
-                    app::Pane::Properties => None,
-                });
-
-                let actions = pointer.actions(
-                    mouse.kind,
-                    landed,
-                    mouse::Under {
-                        cursor,
-                        target,
-                        movable,
-                        sticky_tags,
-                        covered,
-                    },
-                );
-                pointer.dragged_to(
-                    if matches!(
+                    let actions = pointer.actions(
                         mouse.kind,
-                        crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left)
-                    ) {
-                        edge
-                    } else {
-                        None
-                    },
-                );
-                actions
+                        landed,
+                        mouse::Under {
+                            cursor,
+                            target,
+                            movable,
+                            sticky_tags,
+                            covered,
+                        },
+                    );
+                    pointer.dragged_to(
+                        if matches!(
+                            mouse.kind,
+                            crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left)
+                        ) {
+                            edge
+                        } else {
+                            None
+                        },
+                    );
+                    actions
+                }
             }
 
             Event::Resize(..) => {
@@ -1303,47 +1345,15 @@ fn interactive(
             _ => Vec::new(),
         };
 
-        for action in actions {
-            if !application.is_available(action) {
-                continue;
-            }
-
-            let Some(request) = application.act(action) else {
-                continue;
-            };
-
-            let Some(request) = externalise(
-                &mut terminal,
-                &mut client,
-                scratch,
-                &mut application,
-                request,
-            ) else {
-                continue;
-            };
-
-            let Some(request) = hand_to_the_desktop(&mut client, &mut application, request) else {
-                continue;
-            };
-
-            apply(
-                &mut client,
-                &mut encoder,
-                &mut application,
-                request,
-                &mut reordering,
-            );
-        }
-
-        if let Some(request) = application.settle_the_surface() {
-            apply(
-                &mut client,
-                &mut encoder,
-                &mut application,
-                request,
-                &mut reordering,
-            );
-        }
+        dispatch_actions(
+            &mut terminal,
+            &mut client,
+            &mut encoder,
+            scratch,
+            &mut application,
+            &mut reordering,
+            actions,
+        );
 
         if !application.running {
             break Ok(());

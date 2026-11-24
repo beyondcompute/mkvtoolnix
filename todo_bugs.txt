@@ -477,7 +477,7 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     tests failed before the fix and passed after it.
     Reproduce with `cargo test -p mtx-tui --lib shift_tab`.
 
-[ ] Preserve `KeyEventKind::Repeat` on Kitty-protocol terminals.
+[x] Preserve `KeyEventKind::Repeat` on Kitty-protocol terminals.
     Files: tui-rust/src/main.rs:449-452,1394
     Problem: `request_unambiguous_keys()` enables `REPORT_EVENT_TYPES`, and the
     event loop drops any key with `key.kind != KeyEventKind::Press`. Holding an
@@ -486,8 +486,10 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     Fix: Accept `KeyEventKind::Press | KeyEventKind::Repeat` (ignoring only
     `KeyEventKind::Release`), or drop `REPORT_EVENT_TYPES` if release events
     are unused.
+    Verification: Event loop in main.rs ignores KeyEventKind::Release and accepts
+    Press | Repeat.
 
-[ ] Route status-bar hint clicks through `externalise`, `hand_to_the_desktop`,
+[x] Route status-bar hint clicks through `externalise`, `hand_to_the_desktop`,
     and `settle_the_surface`.
     Files: tui-rust/src/main.rs:1674-1693 (compare main.rs:1817-1855),
            tui-rust/src/session.rs:295-307
@@ -499,6 +501,8 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     language cell unsettled.
     Fix: Route hint-click actions through the same dispatch pipeline as keyboard
     actions.
+    Verification: Status-bar hint clicks route through shared dispatch_actions,
+    matching keyboard action pipeline and settling open surfaces.
 
 [ ] Pop and re-push `KeyboardEnhancementFlags` around `$EDITOR` and in the
     panic hook; fix `$EDITOR` shell/Windows issues.
@@ -549,13 +553,15 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     Verification: Covered in `covering_the_panes_resets_active_drag_and_autoscroll`
     unit test, and verified event gating in interactive event loop.
 
-[ ] Fix Alt/Super character insertion in text prompts and dialog fields.
+[x] Fix Alt/Super character insertion in text prompts and dialog fields.
     Files: tui-rust/src/app.rs:5835-5839,6218-6223,6512-6517
     Problem: Text input checks only `!modifiers.contains(KeyModifiers::CONTROL)`,
     so `Alt`/`Super` key chords insert literal characters into prompts and
     Open/Save fields.
     Fix: Reject `KeyModifiers::ALT | KeyModifiers::SUPER` (except intentional
     AltGr where appropriate) when inserting characters.
+    Verification: Rejected KeyModifiers::ALT | KeyModifiers::SUPER across TextField,
+    ImagePicker, open, and save; verified by alt_and_super_do_not_insert unit tests.
 
 [ ] Deduplicate `Prompt` grapheme editing against `insert_at`/`backspace_at`.
     Files: tui-rust/src/app.rs:1486-1538,2837-2853
@@ -570,7 +576,7 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
 RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
 -----------------------------------------------
 
-[ ] Stop refetching full `merge.state` on every `merge.progress` notification.
+[x] Stop refetching full `merge.state` on every `merge.progress` notification.
     Files: tui-rust/src/session.rs:608,671-685,
            src/mkvtoolnix-core/rpc.cpp:364-478
     Problem: Setting `refresh = true` on every `merge.progress` tick triggers up
@@ -580,13 +586,16 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
     configuration is immutable while muxing.
     Fix: Do not set `refresh = true` on `merge.progress` (only on
     `merge.measured` and `merge.finished`, or if `!application.state.muxing`).
+    Verification: merge.progress only sets refresh when !muxing; covered by
+    merge_progress_during_active_mux_does_not_trigger_full_refresh unit test.
 
-[ ] Only run `measure()` after a successful `brings_files` RPC.
+[x] Only run `measure()` after a successful `brings_files` RPC.
     Files: tui-rust/src/session.rs:398-422
     Problem: `if brings_files { measure(client, application); }` runs even when
     `reply` was `Err(...)`, contradicting the comment on line 419 and issuing
     extra round-trips after failed/disconnected requests.
     Fix: Gate `measure()` on `reply.is_ok()`.
+    Verification: Gated measure() on reply.is_ok() when brings_files is true.
 
 [ ] Fix UI rendering, contrast, and layout edge cases.
     Files: tui-rust/src/layout.rs:384-389,648-658,727-746,967-979,
@@ -659,7 +668,7 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
     - `read_chapters` only checks `key.ends_with("NAME")` without validating the
       `CHAPTER` prefix.
 
-[ ] Fix `viewer::show` zombie processes on Unix and broken launcher on Windows.
+[x] Fix `viewer::show` zombie processes on Unix and broken launcher on Windows.
     Files: tui-rust/src/viewer.rs:72-80,93-105
     Problem: `.spawn().map(|_| ())` drops `Child` without reaping, leaking a
     zombie `open`/`xdg-open` process per preview. On Windows,
@@ -667,6 +676,8 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
     `cmd.exe` built-in.
     Fix: Reap launcher children (e.g. spawn a lightweight waiter or double-fork)
     and invoke `cmd /C start "" <path>` (or ShellExecuteW) on Windows.
+    Verification: Reaping spawned child on detached waiter thread; Windows uses
+    cmd /C start; verified by launcher_command_construction unit test.
 
 [ ] Fix OSC 11 terminal probe escape-byte leak, `EINTR`, non-interactive runs,
     and `parse_background` overflow.
