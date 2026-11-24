@@ -21,7 +21,7 @@ C++ CORE: CONCURRENCY, SAFETY AND LIFECYCLE
     Fix: Make `m_abort` a `std::atomic<bool>` (acquire/release load/store).
     Verified with `rake tests:tsan` (109/109 RPC scenarios pass).
 
-[ ] Guard `::kill()` against `processId() == 0` in `runMux`.
+[x] Guard `::kill()` against `processId() == 0` in `runMux`.
     Files: src/mkvtoolnix-core/mux_runner.cpp:229-254
     Problem: `callbacks.stopping()` is checked before checking whether the child
     is still running. If `mkvmerge` exits right before abort is observed,
@@ -29,8 +29,9 @@ C++ CORE: CONCURRENCY, SAFETY AND LIFECYCLE
     the entire process group, killing `mkvtoolnix-core` and potentially the
     frontend.
     Fix: Only call `::kill(pid, SIGINT)` when `auto pid = process.processId(); pid > 0`.
+    Verified with `just build-core`.
 
-[ ] Ignore `SIGPIPE` in `mkvtoolnix-core serve` and catch non-`std::exception`
+[x] Ignore `SIGPIPE` in `mkvtoolnix-core serve` and catch non-`std::exception`
     in `merge.run`.
     Files: src/mkvtoolnix-core/main.cpp:166-183,
            src/mkvtoolnix-core/rpc.cpp:1978-1993
@@ -42,6 +43,7 @@ C++ CORE: CONCURRENCY, SAFETY AND LIFECYCLE
     exception terminates the process without calling `endMuxing()`.
     Fix: Ignore `SIGPIPE` on Unix in `serve` mode and add `catch (...)` to the
     `merge.run` worker.
+    Verified with `just build-core`.
 
 [ ] Align client shutdown timeout with `mux_runner`'s SIGINT wait.
     Files: tui-rust/src/core/client.rs:33,379-396,
@@ -54,13 +56,14 @@ C++ CORE: CONCURRENCY, SAFETY AND LIFECYCLE
     Fix: Raise `SHUTDOWN_TIMEOUT` above the core's escalation window (e.g. 12s)
     or make shutdown escalation shorter/configurable.
 
-[ ] Drain or merge `QProcess` stderr in `runMux`.
+[x] Drain or merge `QProcess` stderr in `runMux`.
     Files: src/mkvtoolnix-core/mux_runner.cpp:188-206
     Problem: `QProcess` defaults to `SeparateChannels`, and `drain()` only reads
     stdout. If `mkvmerge` or a linked library writes more than the OS pipe
     buffer (~64 KB) to stderr, the child blocks forever.
     Fix: Read and drain stderr (or merge/forward it explicitly without breaking
     `#GUI#` stdout parsing).
+    Verified with `just build-core`.
 
 [x] Fix Undo-during-cancelled-scan race that strands a file unmeasured.
     The pending cancellation could swallow a measurement request after Undo.
@@ -71,7 +74,7 @@ C++ CORE: CONCURRENCY, SAFETY AND LIFECYCLE
 C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
 ----------------------------------------------------
 
-[ ] Snapshot and restore `m_attachedFiles` in `UndoStack`.
+[x] Snapshot and restore `m_attachedFiles` in `UndoStack`.
     Files: src/mkvtoolnix-core/undo.cpp:16-26,46-57 (compare undo.cpp:204 and
            session.cpp:159-162)
     Problem: `collect()` walks `file.m_tracks` but omits `file.m_attachedFiles`.
@@ -80,6 +83,8 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     combined with other edits in `merge.editTracks`, Undo fails to restore the
     attachment's `copy` flag.
     Fix: Include `file.m_attachedFiles` in `collect()` in `undo.cpp`.
+    See `toggling copy on embedded attachments is recorded on undo and restored`
+    in tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
 [ ] Block staging and overwrite-protection bypasses in `MuxOutput::prepare`.
     Files: src/mkvtoolnix-gui/merge/mux_output.cpp:295-309,
@@ -120,7 +125,7 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     See `exports from different source rows stay separate in one directory`
     in tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
-[ ] Handle statistics-only tag rows cleanly in `readTagsRow`.
+[x] Handle statistics-only tag rows cleanly in `readTagsRow`.
     Files: src/mkvtoolnix-core/tags.cpp:168-176
     Problem: `kept` is counted before `hideWhatMkvmergeSupplies` removes
     generated statistics tags (`DURATION`, `BPS`, etc.). A track carrying only
@@ -128,6 +133,8 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     which then fails validation on reload.
     Fix: Check `tags->ListSize() == 0` after `hideWhatMkvmergeSupplies` (or
     recount remaining tags).
+    See `editing tags on a row with only statistics tags is refused cleanly`
+    in tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
 [ ] Clean up orphaned `mkvtoolnix-metadata-XXXXXX` directories.
     Files: src/mkvtoolnix-core/metadata_files.cpp:73-104,
@@ -158,11 +165,12 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
 UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
 -------------------------------------------------
 
-[ ] Fix `#include` order in `r_matroska.cpp` (headers before `common_pch.h`).
+[x] Fix `#include` order in `r_matroska.cpp` (headers before `common_pch.h`).
     Files: src/input/r_matroska.cpp:15-17
     Problem: `common/avc/util.h` and `common/hevc/util.h` are included before
     `common/common_pch.h`, violating MKVToolNix's precompiled header rules.
     Fix: Move both includes below `#include "common/common_pch.h"`.
+    Verified with `just build-core`.
 
 [ ] Add null checks and handle duplicate destinations in
     `add_appended_track_tags()`.

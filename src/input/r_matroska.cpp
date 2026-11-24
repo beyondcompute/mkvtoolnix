@@ -12,9 +12,10 @@
    Modified by Steve Lhomme <steve.lhomme@free.fr>.
 */
 
+#include "common/common_pch.h"
+
 #include "common/avc/util.h"
 #include "common/hevc/util.h"
-#include "common/common_pch.h"
 
 #include <cmath>
 

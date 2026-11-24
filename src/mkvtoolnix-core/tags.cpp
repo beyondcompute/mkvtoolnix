@@ -168,7 +168,12 @@ readTagsRow(QString const &fileName,
     auto kept = keepOnly(*tags, trackUid);
     hideWhatMkvmergeSupplies(*tags, trackUid);
 
-    if (kept == 0) {
+    auto remainingTags = 0u;
+    for (auto const &child : *tags)
+      if (dynamic_cast<libmatroska::KaxTag *>(child))
+        ++remainingTags;
+
+    if (kept == 0 || remainingTags == 0) {
       error = Q("there are no tags for that row in %1").arg(fileName);
       return {};
     }

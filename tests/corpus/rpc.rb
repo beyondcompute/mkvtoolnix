@@ -1123,6 +1123,48 @@ scenario "attachment names survive editing, undo, project reload and muxing" do 
   end
 end
 
+scenario "toggling copy on embedded attachments is recorded on undo and restored" do |c, tmp_dir|
+  embedded = File.join(tmp_dir, "embedded.txt")
+  File.write(embedded, "embedded attachment content\n")
+  source = bare_mkv(tmp_dir, "source.mkv", 1, ["--attach-file", embedded])
+
+  opened = c.result("merge.new", "paths" => [source])
+  attachment = opened["tracks"].find { |t| t["type"] == "attachment" }
+  expect(attachment && attachment["copy"] == true, "embedded attachment missing or not copied by default")
+  att_id = attachment["id"]
+
+  # 1. Standalone merge.setCopy toggling copy false
+  c.result("merge.setCopy", "track" => att_id, "copy" => false)
+  state = c.result("merge.state")
+  att = state["tracks"].find { |t| t["id"] == att_id }
+  expect(att["copy"] == false, "setCopy did not disable copy")
+  expect(state["undo"]["can"] == true, "toggling copy on embedded attachment was not recorded on undo stack")
+
+  # Restore via merge.undo
+  undone = c.result("merge.undo")
+  att_undone = undone["tracks"].find { |t| t["id"] == att_id }
+  expect(att_undone["copy"] == true, "undo did not restore embedded attachment copy flag")
+
+  # 2. Combined in merge.editTracks
+  audio = state["tracks"].find { |t| t["type"] == "audio" }
+  c.result("merge.editTracks", "edits" => [
+    {"kind" => "copy", "track" => att_id, "copy" => false},
+    {"kind" => "property", "track" => audio["id"], "key" => "name", "value" => "Custom Audio"},
+  ])
+  batch_state = c.result("merge.state")
+  att_batch = batch_state["tracks"].find { |t| t["id"] == att_id }
+  audio_batch = batch_state["tracks"].find { |t| t["id"] == audio["id"] }
+  expect(att_batch["copy"] == false && audio_batch["name"] == "Custom Audio", "batch edits did not apply")
+  expect(batch_state["undo"]["can"] == true, "batch edit was not recorded on undo stack")
+
+  # Restore via merge.undo
+  undone_batch = c.result("merge.undo")
+  att_restored = undone_batch["tracks"].find { |t| t["id"] == att_id }
+  audio_restored = undone_batch["tracks"].find { |t| t["id"] == audio["id"] }
+  expect(att_restored["copy"] == true, "undo did not restore embedded attachment copy flag after batch edit")
+  expect(audio_restored["name"] != "Custom Audio", "undo did not restore audio track name")
+end
+
 scenario "cover art commits the reviewed names and thumbnail as one edit" do |c, tmp_dir|
   png = ->(name, width, height, colour) do
     chunk = ->(type, data) do
@@ -2903,6 +2945,36 @@ scenario "tags targeting several tracks survive when only a later target's tags 
   [ "Shared tag", "All tracks tag" ].each do |value|
     expect(targets_for_tag_value(output, value) == [ uids[1] ], "#{value.inspect} should target only the second track:\n#{output}")
   end
+end
+
+scenario "editing tags on a row with only statistics tags is refused cleanly" do |c, tmp_dir|
+  stats_tags = File.join(tmp_dir, "stats.xml")
+  File.write(stats_tags, <<~XML)
+    <Tags>
+      <Tag>
+        <Targets><TrackUID>12345</TrackUID><TargetTypeValue>50</TargetTypeValue></Targets>
+        <Simple><Name>_STATISTICS_TAGS</Name><String>BPS DURATION</String></Simple>
+        <Simple><Name>BPS</Name><String>1000</String></Simple>
+        <Simple><Name>DURATION</Name><String>00:00:01.000000000</String></Simple>
+      </Tag>
+    </Tags>
+  XML
+  wav = tag_test_audio(tmp_dir)
+  source = File.join(tmp_dir, "stats_only.mka")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", source, "--tags", "0:#{stats_tags}", wav),
+         "could not create stats_only.mka")
+
+  state = c.result("merge.new", "paths" => [source])
+  tag_row = state["tracks"].find { |track| track["type"] == "tags" }
+  expect(tag_row, "expected tags row in identified tracks")
+
+  into = File.join(tmp_dir, "exported")
+  response = c.call("merge.editTags", "track" => tag_row["id"], "into" => into)
+  expect(response["error"], "expected editTags to fail cleanly for statistics-only tags")
+  expect(response["error"]["message"].include?("there are no tags for that row"),
+         "expected error message about no tags, got: #{response['error']['message'].inspect}")
+  expect(!File.exist?(File.join(into, "tags-#{tag_row['id']}.xml")),
+         "should not have written an empty tags document")
 end
 
 scenario "selected tags from appended files target the merged output track" do |c, tmp_dir|

@@ -203,6 +203,7 @@ runMux(Merge::MuxConfig const &config,
   QByteArray pending;
 
   auto drain = [&](bool flush) {
+    process.readAllStandardError();
     pending += process.readAllStandardOutput();
 
     while (true) {
@@ -220,6 +221,10 @@ runMux(Merge::MuxConfig const &config,
       pending.clear();
     }
   };
+
+  QObject::connect(&process, &QProcess::readyReadStandardError, &process, [&process]() {
+    process.readAllStandardError();
+  });
 
   // Woken periodically rather than waiting for output, so that a request to
   // stop is noticed while mkvmerge is quiet -- which it is for most of a large
@@ -244,16 +249,20 @@ runMux(Merge::MuxConfig const &config,
 #if defined(SYS_WINDOWS)
       process.kill();
 #else
-      ::kill(static_cast<pid_t>(process.processId()), SIGINT);
+      auto pid = process.processId();
+      if (pid > 0) {
+        ::kill(static_cast<pid_t>(pid), SIGINT);
 
-      if (!process.waitForFinished(10'000))
-        process.kill();
+        if (!process.waitForFinished(10'000))
+          process.kill();
+      }
 #endif
 
       break;
     }
 
     if (!process.waitForReadyRead(200)) {
+      drain(false);
       if (QProcess::NotRunning == process.state())
         break;
       continue;

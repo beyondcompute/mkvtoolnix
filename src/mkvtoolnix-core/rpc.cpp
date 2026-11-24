@@ -2140,6 +2140,9 @@ Server::dispatch(Rpc::Request const &request) {
         // the process with it, which is what a detached thread does with one.
         params[Q("status")] = Q("failed");
         params[Q("error")]  = Q(error.what());
+      } catch (...) {
+        params[Q("status")] = Q("failed");
+        params[Q("error")]  = Q("the mux failed");
       }
 
       // Publish idle state before the client can see completion. Keep the

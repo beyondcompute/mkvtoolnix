@@ -24,6 +24,9 @@
 #include <QStringList>
 
 #include <cstdio>
+#if !defined(SYS_WINDOWS)
+# include <csignal>
+#endif
 
 #include "common/list_utils.h"
 #include "common/qt.h"
@@ -164,6 +167,9 @@ main(int argc,
   // protocol -- so it has to be answered before the usage check that every
   // other command needs.
   if ((args.size() == 2) && (args[1] == Q("serve"))) {
+#if !defined(SYS_WINDOWS)
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
     // The protocol owns stdout. Everything mkvtoolnix's libraries say about
     // themselves -- kax_file_c warning about an unknown ID, a reader remarking
     // on what it found -- goes through g_mm_stdio, which is stdout too, and a
