@@ -3619,7 +3619,7 @@ impl App {
                 .then_some(Transition::ScrollTo(pane, offset)),
 
             Action::Open => Some(Transition::BeginOpening(Opens::Beside)),
-            Action::OpenAttachments => (self.supports_cover_art && !self.state.global.webm)
+            Action::OpenAttachments => (self.facts.open() && self.supports_cover_art && !self.state.global.webm)
                 .then_some(Transition::BeginOpening(Opens::Attachments)),
             Action::Save => self.facts.open().then_some(Transition::BeginSaving),
             Action::Append => self
@@ -10090,6 +10090,51 @@ mod tests {
         );
         opened.act(Action::EditDestination);
         assert!(opened.saving().is_some_and(Saving::is_destination));
+    }
+
+    #[test]
+    fn open_attachments_requires_open_media_files_and_not_webm() {
+        let mut empty = app_with(0, &[]);
+        empty.supports_cover_art = true;
+        assert!(
+            !empty.is_available(Action::OpenAttachments),
+            "open attachments offered with nothing open"
+        );
+        assert_eq!(
+            empty.act(Action::OpenAttachments),
+            None,
+            "and it performs no transition"
+        );
+        assert!(empty.opening().is_none(), "and opens nothing");
+
+        let mut opened = app_with(1, &["audio"]);
+        opened.supports_cover_art = true;
+        assert!(
+            opened.is_available(Action::OpenAttachments),
+            "open attachments not offered with a media file open"
+        );
+        opened.act(Action::OpenAttachments);
+        assert_eq!(
+            opened.opening().map(Opening::what),
+            Some(&Opens::Attachments),
+            "expected opening attachments picker"
+        );
+
+        // Still blocked in WebM mode.
+        let mut webm_app = app_with(1, &["video"]);
+        webm_app.supports_cover_art = true;
+        let mut state = webm_app.state.clone();
+        state.global.webm = true;
+        webm_app.adopt(state);
+        assert!(
+            !webm_app.is_available(Action::OpenAttachments),
+            "open attachments offered in webm mode"
+        );
+        assert_eq!(
+            webm_app.act(Action::OpenAttachments),
+            None,
+            "and webm mode performs no transition"
+        );
     }
 
     #[test]
