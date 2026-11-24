@@ -17,6 +17,7 @@ use super::{display_width, elide_end, elide_middle, fit, path_box};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CoverAction {
     Move(bool),
+    JumpHome,
     JumpEnd,
     Activate,
     Back,
@@ -25,6 +26,9 @@ enum CoverAction {
 const COVER_KEYS: &[SurfaceBinding<CoverAction>] = &[
     surface_plain(KeyCode::Up, CoverAction::Move(false), Some("arrows")),
     surface_plain(KeyCode::Down, CoverAction::Move(true), None),
+    surface_plain(KeyCode::Tab, CoverAction::Move(true), None),
+    surface_plain(KeyCode::BackTab, CoverAction::Move(false), None),
+    surface_plain(KeyCode::Home, CoverAction::JumpHome, None),
     surface_plain(KeyCode::End, CoverAction::JumpEnd, None),
     surface_plain(KeyCode::Enter, CoverAction::Activate, Some("enter")),
     surface_plain(KeyCode::Esc, CoverAction::Back, Some("esc")),
@@ -33,7 +37,7 @@ const COVER_KEYS: &[SurfaceBinding<CoverAction>] = &[
 fn cover_keys_row(focus: &Focus, ready: bool) -> String {
     surface_keys_row(COVER_KEYS, |action| match (focus, action) {
         (_, CoverAction::Move(false)) => Some("move"),
-        (_, CoverAction::Move(true) | CoverAction::JumpEnd) => None,
+        (_, CoverAction::Move(true) | CoverAction::JumpHome | CoverAction::JumpEnd) => None,
         (Focus::Form(Control::Apply), CoverAction::Activate) if ready => Some("apply"),
         (Focus::Form(Control::Apply), CoverAction::Activate) => None,
         (Focus::Form(Control::Selector(_)), CoverAction::Activate) => Some("select"),
@@ -159,6 +163,9 @@ impl Dialog {
                     let step = if down { 1 } else { CONTROLS.len() - 1 };
                     self.focus = Focus::Form(CONTROLS[(at + step) % CONTROLS.len()]);
                 }
+                CoverAction::JumpHome => {
+                    self.focus = Focus::Form(CONTROLS[0]);
+                }
                 CoverAction::JumpEnd => {}
             },
             Focus::Choosing { slot, cursor } => {
@@ -172,6 +179,9 @@ impl Dialog {
                         Some(Entry::OpenImage) => return Outcome::OpenImage,
                         None => {}
                     },
+                    CoverAction::JumpHome => {
+                        self.focus = Focus::Choosing { slot, cursor: 0 };
+                    }
                     CoverAction::JumpEnd => {
                         self.focus = Focus::Choosing {
                             slot,
@@ -404,7 +414,7 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
             ));
             let hint = cover_keys_row(&dialog.focus, ready);
             (
-                "Cover art",
+                " cover art ".to_string(),
                 has_inline_output.then_some(label_width + field_width),
                 hint,
                 lines,
@@ -457,7 +467,7 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
                 })
                 .collect();
             (
-                slot.label(),
+                format!(" {} ", slot.label().to_lowercase()),
                 None,
                 cover_keys_row(&dialog.focus, ready),
                 lines,
@@ -481,7 +491,7 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
     frame.render_widget(Clear, panel);
     frame.render_widget(Paragraph::new(lines).block(block), panel);
     if let Some(at) = output_title_at {
-        let title = Line::styled(" Renamed to: ", theme.heading());
+        let title = Line::styled(" renamed to ", theme.heading());
         // Keep a border cell between the heading and the right corner.
         let at = at.min(cells.saturating_sub(title.width() + 1));
         frame.buffer_mut().set_line(
@@ -496,6 +506,8 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     #[test]
     fn cover_dialog_ignores_modified_keys_and_derives_footer_from_table() {
@@ -527,5 +539,165 @@ mod tests {
             dialog.key(KeyCode::Esc, KeyModifiers::NONE, &[]),
             Outcome::Cancel
         ));
+    }
+
+    #[test]
+    fn cover_dialog_renders_lowercase_padded_titles() {
+        let theme = Theme::dark();
+        let layout = Layout::default();
+        let images = [Image {
+            id: ImageId(1),
+            name: "image.png",
+        }];
+        let mut dialog = Dialog::open(CoverArt::default(), ImageId(1));
+        let output_names = [Some("renamed.png".to_string()), None, None, None];
+        let renames = [];
+
+        let render_to_string = |dialog: &Dialog| -> String {
+            let mut terminal = Terminal::new(TestBackend::new(72, 20)).unwrap();
+            terminal
+                .draw(|frame| {
+                    render(
+                        frame,
+                        View {
+                            dialog,
+                            images: &images,
+                            output_names: &output_names,
+                            renames: &renames,
+                            theme: &theme,
+                            layout: &layout,
+                            error: None,
+                            ready: true,
+                        },
+                    );
+                })
+                .unwrap();
+            let mut text = String::new();
+            for y in 0..20 {
+                for x in 0..72 {
+                    text.push_str(terminal.backend().buffer()[(x, y)].symbol());
+                }
+                text.push('\n');
+            }
+            text
+        };
+
+        // Form mode with inline output contains " cover art " and " renamed to "
+        let form_screen = render_to_string(&dialog);
+        assert!(form_screen.contains(" cover art "), "{form_screen}");
+        assert!(form_screen.contains(" renamed to "), "{form_screen}");
+        assert!(!form_screen.contains("Cover art"), "{form_screen}");
+        assert!(!form_screen.contains("Renamed to"), "{form_screen}");
+
+        // Choosing mode contains slot title " poster "
+        dialog.focus = Focus::Choosing {
+            slot: Slot::Poster,
+            cursor: 0,
+        };
+        let choosing_screen = render_to_string(&dialog);
+        assert!(choosing_screen.contains(" poster "), "{choosing_screen}");
+    }
+
+    #[test]
+    fn cover_dialog_home_key_navigation() {
+        let mut dialog = Dialog::open(CoverArt::default(), ImageId(0));
+        assert_eq!(dialog.focus, Focus::Form(Control::Apply));
+
+        // In Form mode, Home jumps to CONTROLS[0] (Selector(Slot::Poster))
+        assert!(matches!(
+            dialog.key(KeyCode::Home, KeyModifiers::NONE, &[]),
+            Outcome::Continue
+        ));
+        assert_eq!(dialog.focus, Focus::Form(Control::Selector(Slot::Poster)));
+
+        // In Choosing mode, Home jumps cursor to 0
+        dialog.focus = Focus::Choosing {
+            slot: Slot::Poster,
+            cursor: 3,
+        };
+        assert!(matches!(
+            dialog.key(KeyCode::Home, KeyModifiers::NONE, &[]),
+            Outcome::Continue
+        ));
+        assert_eq!(
+            dialog.focus,
+            Focus::Choosing {
+                slot: Slot::Poster,
+                cursor: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn cover_dialog_tab_and_backtab_navigation() {
+        let mut dialog = Dialog::open(CoverArt::default(), ImageId(0));
+        assert_eq!(dialog.focus, Focus::Form(Control::Apply));
+
+        // Tab moves forward through Form CONTROLS: Apply -> Poster
+        assert!(matches!(
+            dialog.key(KeyCode::Tab, KeyModifiers::NONE, &[]),
+            Outcome::Continue
+        ));
+        assert_eq!(dialog.focus, Focus::Form(Control::Selector(Slot::Poster)));
+
+        // Tab moves forward: Poster -> SmallPoster
+        assert!(matches!(
+            dialog.key(KeyCode::Tab, KeyModifiers::NONE, &[]),
+            Outcome::Continue
+        ));
+        assert_eq!(
+            dialog.focus,
+            Focus::Form(Control::Selector(Slot::SmallPoster))
+        );
+
+        // Shift+Tab (BackTab with KeyModifiers::SHIFT) moves backward: SmallPoster -> Poster
+        assert!(matches!(
+            dialog.key(KeyCode::BackTab, KeyModifiers::SHIFT, &[]),
+            Outcome::Continue
+        ));
+        assert_eq!(dialog.focus, Focus::Form(Control::Selector(Slot::Poster)));
+
+        // Shift+Tab moves backward: Poster -> Apply (wraps around)
+        assert!(matches!(
+            dialog.key(KeyCode::BackTab, KeyModifiers::SHIFT, &[]),
+            Outcome::Continue
+        ));
+        assert_eq!(dialog.focus, Focus::Form(Control::Apply));
+
+        // In Choosing mode: Tab and Shift+Tab navigate choices
+        let images = [Image {
+            id: ImageId(1),
+            name: "image.png",
+        }];
+        dialog.focus = Focus::Choosing {
+            slot: Slot::Poster,
+            cursor: 0,
+        };
+
+        // Tab moves down
+        assert!(matches!(
+            dialog.key(KeyCode::Tab, KeyModifiers::NONE, &images),
+            Outcome::Continue
+        ));
+        assert_eq!(
+            dialog.focus,
+            Focus::Choosing {
+                slot: Slot::Poster,
+                cursor: 1,
+            }
+        );
+
+        // Shift+Tab moves up
+        assert!(matches!(
+            dialog.key(KeyCode::BackTab, KeyModifiers::SHIFT, &images),
+            Outcome::Continue
+        ));
+        assert_eq!(
+            dialog.focus,
+            Focus::Choosing {
+                slot: Slot::Poster,
+                cursor: 0,
+            }
+        );
     }
 }
