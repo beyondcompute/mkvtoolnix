@@ -3570,7 +3570,7 @@ scenario "saving over external chapters tags or attachments is refused and prese
 
   c.result("merge.addFiles", "paths" => [ tag_test_audio(tmp_dir) ])
   c.result("merge.set", "key" => "chapters", "value" => chapters)
-  c.result("merge.set", "key" => "global-tags", "value" => tags)
+  c.result("merge.set", "key" => "globalTags", "value" => tags)
   c.result("merge.addAttachments", "paths" => [ attachment ])
 
   [

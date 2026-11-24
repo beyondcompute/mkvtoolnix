@@ -86,7 +86,7 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     See `toggling copy on embedded attachments is recorded on undo and restored`
     in tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
-[ ] Block staging and overwrite-protection bypasses in `MuxOutput::prepare`.
+[x] Block staging and overwrite-protection bypasses in `MuxOutput::prepare`.
     Files: src/mkvtoolnix-gui/merge/mux_output.cpp:295-309,
            src/mkvtoolnix-gui/merge/mux_config.cpp:694,880-895
     Problem: `MuxOutput::prepare` only rewrites the first `--output` and only
@@ -94,9 +94,9 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     are appended later, passing `-o <path>`, a second `--output <path>`,
     `--redirect-output=<path>`, `-r<path>`, or `@optionfile` bypasses staging,
     overwrite approval, and source-file protection.
-    Fix: Reject any extra `-o`, `--output`, `--output=*`, `--redirect-output`,
-    `--redirect-output=*`, `-r*`, or `@*` option in `additionalOptions` / after
-    the primary `--output`.
+    Fix: Rejected extra `-o`/`-o*`, `--output`/`--output=*`,
+    `--redirect-output`/`--redirect-output=*`, `-r*`, and `@*` in
+    `MuxOutput::prepare`, with RPC regression test in `tests/corpus/rpc.rb`.
 
 [x] Record `merge.installEncodedTrack` as one Undo step.
     The first of the previous three Undo steps left both tracks excluded.
@@ -108,16 +108,17 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     See `invalid global values preserve the project and its history` in
     tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
-[ ] Harden C++ `readMessage` framing parser and align with `rpc-framing`.
+[x] Harden C++ `readMessage` framing parser and align with `rpc-framing`.
     Files: src/mkvtoolnix-core/rpc.cpp:660-713,
            rpc-framing/src/lib.rs:73-116
     Problem: `readMessage` has no cap on header line length or header count,
     uses `std::strtoul` without checking `endptr`/`errno` (`"abc"` parses as 0,
     `"10foo"` parses as 10), silently skips colon-less lines (while Rust returns
     `BadHeader`), and overwrites duplicate `Content-Length` headers.
-    Fix: Bound header line length and header count, require strict ASCII digits
-    for `Content-Length`, and reject conflicting duplicate `Content-Length`
-    headers on both sides.
+    Fix: Bounded header line length (8 KiB) and count (64), required strict
+    ASCII digits with overflow checks, rejected colon-less headers and duplicate
+    `Content-Length` headers consistently in both C++ and `rpc-framing`, with
+    unit and RPC tests.
 
 [x] Avoid filename collisions across open files in `merge.editTags` and
     `merge.viewAttachment`.
@@ -182,7 +183,7 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     Fix: Switched to `std::multimap` with worklist traversal, bounds/null checks,
     and cycle protection in `src/merge/output_control.cpp`.
 
-[ ] Review standalone `mkvmerge --split chapters:all -o "ch-%c.mkv"` overwrite
+[x] Review standalone `mkvmerge --split chapters:all -o "ch-%c.mkv"` overwrite
     regression and `.`/`..` chapter-name edge cases.
     Files: src/merge/output_control.cpp:1661-1690
     Problem: (1) Switching `boost::filesystem::rename` to `QFile::rename`
@@ -192,9 +193,10 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     `/` (and Windows reserved chars), but if the template is bare `%c` and a
     chapter is named `.` or `..` (or empty), the target path still resolves to
     the directory or parent directory.
-    Fix: Track filenames already created in the current run to prevent intra-run
-    collisions without breaking CLI overwrites of pre-existing outputs, and
-    reject/sanitize `.`, `..`, and empty resolved basenames.
+    Fix: Tracked intra-run created output paths (`s_created_output_files` with
+    platform case-folding) so same-run collisions fail while prior-run outputs
+    overwrite cleanly on CLI, and rejected `.`, `..`, empty, and directory
+    resolved destinations in `src/merge/output_control.cpp`.
 
 [ ] Track fork `ID_JSON_FORMAT_VERSION` bump and track-tag reload errors.
     Files: src/merge/id_result.h:37, src/mkvtoolnix-core/session.cpp:133-155,
@@ -208,7 +210,7 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     Fix: Plan an upstream-safe version/extension strategy for identification
     tag entries, and surface re-identification errors on track `Tags` rows too.
 
-[ ] Extend `merge.save` overwrite protection beyond `m_files` and avoid holding
+[x] Extend `merge.save` overwrite protection beyond `m_files` and avoid holding
     `m_measurementsMutex` across test notification I/O.
     Files: src/mkvtoolnix-core/rpc.cpp:549-557,910-912,2167-2170,
            src/mkvtoolnix-core/session.cpp:398-406
@@ -218,9 +220,9 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     `onWait` test observer invokes `notify()` (blocking stdout I/O under
     `s_outputMutex`) while holding `m_measurementsMutex`, blocking worker
     retirement if stdout stalls.
-    Fix: Share or mirror `mux_output.cpp`'s input-path collection for
-    `merge.save`, and emit `test.waitingForScanWorkers` without holding
-    `m_measurementsMutex` across I/O.
+    Fix: Shared `Merge::collectInputPaths` / `Merge::isSourcePath` with
+    `merge.save`, unlocked `m_measurementsMutex` across `onWait()` in
+    `Session::stopScanning`, and added RPC regression test in `tests/corpus/rpc.rb`.
 
 [x] Fix latent `kax_info_c` API bugs.
     Files: src/common/kax_info.cpp:154-160,1265, src/common/kax_info.h:90-92
