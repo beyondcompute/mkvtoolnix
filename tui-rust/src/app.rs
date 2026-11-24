@@ -7546,35 +7546,80 @@ mod tests {
     fn shift_tab_moves_left_in_the_confirmation_dialog() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
-        let mut app = App::new(State::default());
-        app.confirm_incomplete_mux(false);
-        assert_eq!(
-            app.key_in_modal(KeyCode::BackTab, KeyModifiers::SHIFT),
-            None
-        );
-        assert_eq!(
-            app.mode().confirming().expect("a question").chosen(),
-            Some(false)
-        );
+        for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
+            let mut app = App::new(State::default());
+            app.confirm_incomplete_mux(false);
+            assert_eq!(
+                app.key_in_modal(KeyCode::BackTab, modifiers),
+                None
+            );
+            assert_eq!(
+                app.mode().confirming().expect("a question").chosen(),
+                Some(false),
+                "BackTab with {modifiers:?} must choose left button (No)"
+            );
+        }
     }
 
     #[test]
     fn shift_tab_cycles_backwards_in_the_save_dialog() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
-        let directory = tempfile::tempdir().expect("a temporary parent");
-        let mut app = App::starting_from(
-            crate::preview::sample_state(),
-            Some(format!("{}/", directory.path().display())),
-        );
-        assert_eq!(app.act(Action::Save), None);
-        assert_eq!(app.saving().expect("a save dialog").spot, Spot::Field);
+        for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
+            let directory = tempfile::tempdir().expect("a temporary parent");
+            let mut app = App::starting_from(
+                crate::preview::sample_state(),
+                Some(format!("{}/", directory.path().display())),
+            );
+            assert_eq!(app.act(Action::Save), None);
+            assert_eq!(app.saving().expect("a save dialog").spot, Spot::Field);
 
-        assert_eq!(
-            app.key_in_modal(KeyCode::BackTab, KeyModifiers::SHIFT),
-            None
-        );
-        assert_eq!(app.saving().expect("a save dialog").spot, Spot::Button(0));
+            assert_eq!(
+                app.key_in_modal(KeyCode::BackTab, modifiers),
+                None
+            );
+            assert_eq!(
+                app.saving().expect("a save dialog").spot,
+                Spot::Button(0),
+                "BackTab with {modifiers:?} must cycle backwards from Field to last button"
+            );
+        }
+    }
+
+    #[test]
+    fn backtab_in_open_dialog_is_handled_cleanly() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
+            let mut app = App::new(crate::preview::sample_state());
+            assert_eq!(app.act(Action::Open), None);
+            assert!(app.mode().opening().is_some());
+
+            // BackTab in Open dialog should return None, leave dialog open, and not mutate text
+            assert_eq!(app.key_in_modal(KeyCode::BackTab, modifiers), None);
+            assert!(app.mode().opening().is_some());
+        }
+    }
+
+    #[test]
+    fn repeat_key_events_in_app_and_intent() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+        for kind in [KeyEventKind::Press, KeyEventKind::Repeat] {
+            let key = KeyEvent::new_with_kind(KeyCode::Char('d'), KeyModifiers::NONE, kind);
+            assert_eq!(Intent::of(key, false), Intent::Narrow('d'));
+
+            let key = KeyEvent::new_with_kind(KeyCode::Up, KeyModifiers::NONE, kind);
+            assert_eq!(Intent::of(key, true), Intent::Deeper);
+
+            let key = KeyEvent::new_with_kind(KeyCode::Down, KeyModifiers::NONE, kind);
+            assert_eq!(Intent::of(key, true), Intent::Back);
+
+            for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
+                let key = KeyEvent::new_with_kind(KeyCode::BackTab, modifiers, kind);
+                assert_eq!(Intent::of(key, true), Intent::Leave);
+            }
+        }
     }
 
     #[test]
@@ -9279,19 +9324,21 @@ mod tests {
             KeyCode::Tab,
             KeyCode::BackTab,
         ] {
-            let mut app = choosing_german();
-            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+                let mut app = choosing_german();
+                let key = KeyEvent::new(code, modifiers);
 
-            let stored = app.follow(Intent::of(key, true));
+                let stored = app.follow(Intent::of(key, true));
 
-            assert!(
-                matches!(stored, Next::PassedOn(Some(Request::SetTrack { .. }))),
-                "{code:?} did not store the choice on the way out: {stored:?}"
-            );
-            assert!(
-                app.typing().is_none(),
-                "{code:?} left the field open behind it"
-            );
+                assert!(
+                    matches!(stored, Next::PassedOn(Some(Request::SetTrack { .. }))),
+                    "{code:?} with {modifiers:?} did not store the choice on the way out: {stored:?}"
+                );
+                assert!(
+                    app.typing().is_none(),
+                    "{code:?} with {modifiers:?} left the field open behind it"
+                );
+            }
         }
     }
 

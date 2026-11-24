@@ -650,16 +650,16 @@ mod tests {
             Focus::Form(Control::Selector(Slot::SmallPoster))
         );
 
-        // Shift+Tab (BackTab with KeyModifiers::SHIFT) moves backward: SmallPoster -> Poster
+        // Shift+Tab (BackTab with crossterm's SHIFT or fallback NONE) moves backward: SmallPoster -> Poster
         assert!(matches!(
             dialog.key(KeyCode::BackTab, KeyModifiers::SHIFT, &[]),
             Outcome::Continue
         ));
         assert_eq!(dialog.focus, Focus::Form(Control::Selector(Slot::Poster)));
 
-        // Shift+Tab moves backward: Poster -> Apply (wraps around)
+        // Shift+Tab (with KeyModifiers::NONE) moves backward: Poster -> Apply (wraps around)
         assert!(matches!(
-            dialog.key(KeyCode::BackTab, KeyModifiers::SHIFT, &[]),
+            dialog.key(KeyCode::BackTab, KeyModifiers::NONE, &[]),
             Outcome::Continue
         ));
         assert_eq!(dialog.focus, Focus::Form(Control::Apply));
@@ -687,17 +687,24 @@ mod tests {
             }
         );
 
-        // Shift+Tab moves up
-        assert!(matches!(
-            dialog.key(KeyCode::BackTab, KeyModifiers::SHIFT, &images),
-            Outcome::Continue
-        ));
-        assert_eq!(
-            dialog.focus,
-            Focus::Choosing {
+        // Shift+Tab moves up with SHIFT or NONE
+        for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
+            dialog.focus = Focus::Choosing {
                 slot: Slot::Poster,
-                cursor: 0,
-            }
-        );
+                cursor: 1,
+            };
+            assert!(matches!(
+                dialog.key(KeyCode::BackTab, modifiers, &images),
+                Outcome::Continue
+            ));
+            assert_eq!(
+                dialog.focus,
+                Focus::Choosing {
+                    slot: Slot::Poster,
+                    cursor: 0,
+                },
+                "BackTab with {modifiers:?} must navigate up in choices"
+            );
+        }
     }
 }

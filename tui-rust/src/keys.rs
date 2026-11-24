@@ -434,12 +434,22 @@ mod tests {
 
     #[test]
     fn shift_tab_cycles_panes_backwards() {
+        use crossterm::event::KeyEventKind;
+
         let keymap = default_keymap();
 
         for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
             assert_eq!(
                 action_for(&keymap, KeyEvent::new(KeyCode::BackTab, modifiers)),
                 Some(Action::CyclePane(Direction::Up))
+            );
+            assert_eq!(
+                action_for(
+                    &keymap,
+                    KeyEvent::new_with_kind(KeyCode::BackTab, modifiers, KeyEventKind::Repeat)
+                ),
+                Some(Action::CyclePane(Direction::Up)),
+                "BackTab with {modifiers:?} and KeyEventKind::Repeat must cycle panes backwards"
             );
         }
         assert_eq!(
@@ -449,6 +459,59 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn repeat_key_events_resolve_identically_to_press() {
+        use crossterm::event::KeyEventKind;
+
+        let keymap = default_keymap();
+
+        for code in [
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Char('k'),
+            KeyCode::Char('j'),
+            KeyCode::PageUp,
+            KeyCode::PageDown,
+        ] {
+            for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+                let press = KeyEvent::new_with_kind(code, modifiers, KeyEventKind::Press);
+                let repeat = KeyEvent::new_with_kind(code, modifiers, KeyEventKind::Repeat);
+
+                assert_eq!(
+                    action_for(&keymap, repeat),
+                    action_for(&keymap, press),
+                    "KeyEventKind::Repeat differed from Press for {code:?} with {modifiers:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn backtab_matches_binding_with_shift_and_none() {
+        assert!(matches_binding(
+            KeyCode::BackTab,
+            KeyModifiers::NONE,
+            KeyCode::BackTab,
+            KeyModifiers::SHIFT,
+        ));
+        assert!(matches_binding(
+            KeyCode::BackTab,
+            KeyModifiers::NONE,
+            KeyCode::BackTab,
+            KeyModifiers::NONE,
+        ));
+        assert!(!matches_binding(
+            KeyCode::BackTab,
+            KeyModifiers::NONE,
+            KeyCode::BackTab,
+            KeyModifiers::CONTROL,
+        ));
     }
 
     #[test]

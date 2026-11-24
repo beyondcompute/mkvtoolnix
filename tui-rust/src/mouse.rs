@@ -91,6 +91,9 @@ fn row_in(body: Rect, y: u16, header: u16, offset: usize) -> Option<usize> {
 
 /// Autoscroll zone covering the pane border and the nearest two list rows.
 fn edge_in(body: Rect, y: u16, header: u16) -> Option<Direction> {
+    if body.height.saturating_sub(header) == 0 {
+        return None;
+    }
     const ROWS: u16 = 2;
 
     let first = body.y.saturating_add(header);
@@ -109,6 +112,9 @@ fn edge_in(body: Rect, y: u16, header: u16) -> Option<Direction> {
 
 /// Resolves screen column `x` to a track table [`Column`] (`None` in inter-column gaps).
 fn column_in(layout: &Layout, body: Rect, x: u16) -> Option<Column> {
+    if x < body.x || x >= body.x + body.width {
+        return None;
+    }
     let shown = layout.columns_for(body.width);
 
     for (index, start) in crate::layout::starts_of(&shown).into_iter().enumerate() {
@@ -379,11 +385,58 @@ mod tests {
         assert!(!landed.header, "bottom border of a 2-row pane (body.height == 0) must not report header: true");
     }
 
+    #[test]
+    fn tiny_terminals_never_panic_or_report_phantom_hits() {
+        let layout = Layout::default();
+        let offsets = Offsets::default();
+        for (width, height) in [
+            (0, 0),
+            (1, 0),
+            (0, 1),
+            (1, 1),
+            (2, 2),
+            (5, 2),
+            (10, 3),
+            (15, 5),
+            (19, 5),
+            (20, 5),
+            (5, 20),
+        ] {
+            let area = Rect { x: 0, y: 0, width, height };
+            let panes = layout.split(area);
+            for x in 0..=width.saturating_add(2) {
+                for y in 0..=height.saturating_add(2) {
+                    if let Some(landed) = hit(&layout, area, offsets, x, y) {
+                        assert!(
+                            x < width && y < height,
+                            "hit outside terminal area: ({x}, {y}) for {width}x{height}"
+                        );
+                        if let Some(col) = landed.column {
+                            let body = inner(&layout, panes.tracks);
+                            assert!(
+                                body.width > 0,
+                                "column {col:?} reported for 0-width inner body"
+                            );
+                            assert!(
+                                x >= body.x && x < body.x + body.width,
+                                "column {col:?} reported outside inner body: x={x}, body={body:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     proptest! {
         #[test]
         fn a_hit_names_a_row_the_pane_has_on_screen(
-            (width, height, x, y) in (20u16..200, 6u16..60)
-                .prop_flat_map(|(width, height)| (Just(width), Just(height), 0..width, 0..height)),
+            (width, height, x, y) in (0u16..=200, 0u16..=60)
+                .prop_flat_map(|(width, height)| {
+                    let max_x = width.saturating_add(2).max(1);
+                    let max_y = height.saturating_add(2).max(1);
+                    (Just(width), Just(height), 0..max_x, 0..max_y)
+                }),
             offset in 0usize..40,
         ) {
             let layout = Layout::default();
@@ -407,7 +460,7 @@ mod tests {
         }
 
         #[test]
-        fn the_columns_tile_the_row_in_order(width in 20u16..300) {
+        fn the_columns_tile_the_row_in_order(width in 0u16..=300) {
             let layout = Layout::default();
             let area = Rect { x: 0, y: 0, width, height: 30 };
             let body = inner(&layout, layout.split(area).tracks);
