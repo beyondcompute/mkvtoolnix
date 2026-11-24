@@ -63,6 +63,10 @@ struct Options {
     /// Print the table and then every track's details in full, and exit.
     #[arg(long)]
     inspect: bool,
+
+    /// Isolate settings and identification cache in a disposable per-run directory.
+    #[arg(long)]
+    isolated: bool,
 }
 
 fn main() -> std::process::ExitCode {
@@ -133,6 +137,31 @@ impl Drop for Scratch {
     }
 }
 
+/// Environment overrides for `mkvtoolnix-core`.
+///
+/// Normal interactive sessions inherit the user's real MKVToolNix preferences,
+/// identification cache, and any explicit `MKVTOOLNIX_GUI_*` / `MTXCORE_TEST_MODE`
+/// environment variables. `--isolated`, `--once`, and `--inspect` isolate settings
+/// and cache inside the disposable per-run scratch directory.
+fn core_env(isolated: bool, scratch: &Path) -> Vec<(&'static str, String)> {
+    if !isolated {
+        return Vec::new();
+    }
+
+    let config = scratch.join("prefs.ini");
+    vec![
+        ("MTXCORE_TEST_MODE", "1".to_owned()),
+        (
+            "MKVTOOLNIX_GUI_STATE_DIR",
+            scratch.to_string_lossy().into_owned(),
+        ),
+        (
+            "MKVTOOLNIX_GUI_CONFIG_FILE",
+            config.to_string_lossy().into_owned(),
+        ),
+    ]
+}
+
 fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, String> {
     let is_interactive = !options.inspect && !options.once;
     let mode = if is_interactive {
@@ -153,16 +182,14 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
         .canonicalize()
         .map_err(|error| format!("could not resolve {}: {error}", binary.display()))?;
 
-    // Isolate settings in a per-run scratch directory without overriding HOME.
     let workspace = Scratch::made()?;
     let scratch = workspace.path();
 
-    let config = scratch.join("prefs.ini");
-    let env = [
-        ("MTXCORE_TEST_MODE", "1"),
-        ("MKVTOOLNIX_GUI_STATE_DIR", scratch.to_str().unwrap_or("")),
-        ("MKVTOOLNIX_GUI_CONFIG_FILE", config.to_str().unwrap_or("")),
-    ];
+    let owned_env = core_env(options.isolated || !is_interactive, scratch);
+    let env: Vec<(&str, &str)> = owned_env
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
 
     let mut client = Client::spawn(&binary, &env, scratch).map_err(|e| e.to_string())?;
 
@@ -1854,5 +1881,27 @@ mod tests {
         let keymap = keys::default_keymap();
         assert_eq!(keys::action_for(&keymap, key_press), Some(app::Action::Quit));
         assert_eq!(keys::action_for(&keymap, key_repeat), Some(app::Action::Quit));
+    }
+
+    #[test]
+    fn normal_interactive_runs_do_not_force_test_mode_env() {
+        let scratch = Path::new("/tmp/example-scratch");
+        assert!(
+            core_env(false, scratch).is_empty(),
+            "normal interactive runs must inherit user settings/cache and caller env"
+        );
+
+        let isolated = core_env(true, scratch);
+        assert_eq!(
+            isolated,
+            vec![
+                ("MTXCORE_TEST_MODE", "1".to_owned()),
+                ("MKVTOOLNIX_GUI_STATE_DIR", "/tmp/example-scratch".to_owned()),
+                (
+                    "MKVTOOLNIX_GUI_CONFIG_FILE",
+                    "/tmp/example-scratch/prefs.ini".to_owned()
+                ),
+            ]
+        );
     }
 }

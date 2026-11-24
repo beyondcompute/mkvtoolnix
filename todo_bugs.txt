@@ -718,14 +718,16 @@ RUST TUI: RENDERING, LAYOUT, IO AND PERFORMANCE
 ARCHITECTURAL DEBT AND DESIGN GAPS
 ----------------------------------
 
-[ ] Stop forcing `MTXCORE_TEST_MODE=1` and disposable `prefs.ini` in normal
+[x] Stop forcing `MTXCORE_TEST_MODE=1` and disposable `prefs.ini` in normal
     interactive `mtx-tui` runs.
     Files: tui-rust/src/main.rs:240-248, src/mkvtoolnix-core/rpc.cpp:744
     Problem: Interactive TUI sessions ignore the user's MKVToolNix preferences,
     bypass the persistent identification cache (using `.qttest`), and keep test
     pause hooks enabled in production.
-    Fix: Use real user settings/cache by default and reserve `MTXCORE_TEST_MODE`
-    + disposable state dir for an explicit `--isolated` / test flag.
+    Fix: Normal interactive runs now inherit real user settings/cache and any
+    caller-supplied `MKVTOOLNIX_GUI_*` / `MTXCORE_TEST_MODE` env vars; test-mode
+    isolation is reserved for `--isolated`, `--once`, and `--inspect`, with unit
+    test in `tui-rust/src/main.rs`.
 
 [ ] Move long-running RPCs off the blocking UI loop or make `Client` cancellable
     / recoverable.
