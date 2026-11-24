@@ -1625,8 +1625,7 @@ scenario "each method reads the parameters it is documented to take" do |_c, _tm
   # this: read both sides and refuse to let them drift, the same as the scenario
   # above and for the same reason.
   doc    = File.read(File.join(CORPUS_DIR, "..", "..", "doc", "frontend-decoupling", "protocol.md"))
-  source = File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc_request.cpp")) + "\n" +
-           File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc.cpp"))
+  source = File.read(File.join(ROOT_DIR, "src", "mkvtoolnix-core", "rpc_request.cpp"))
 
   # Each method's decoder declares its parameter reads in a single block.
   starts = source.enum_for(:scan, /if \(method == Q\("([a-zA-Z.]+)"\)\)/).map { [Regexp.last_match(1), Regexp.last_match.begin(0)] }

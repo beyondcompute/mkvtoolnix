@@ -765,7 +765,7 @@ TESTING, CONTRACT CHECKING AND MODEL-CHECKING GAPS
     Fix: Populated optional fields with `Some(...)` in `sent()` and added
     `wire::SENT_REQUESTS` so all 41 request structs are verified individually.
 
-[ ] Tighten `tests/corpus/rpc.rb` parameter-check regex and broaden
+[x] Tighten `tests/corpus/rpc.rb` parameter-check regex and broaden
     `differential.rb` inputs.
     Files: tests/corpus/rpc.rb:1356-1440,
            tests/corpus/differential.rb:119-135
@@ -774,27 +774,32 @@ TESTING, CONTRACT CHECKING AND MODEL-CHECKING GAPS
     checks. `differential.rb` only tests single-track `.wav`/`.srt` files and
     never tests multi-track Matroska files with video, chapters, tags, and
     attachments.
-    Fix: Extend `rpc.rb` to inspect nested parameter decoders and required flags,
-    and add multi-track Matroska fixtures with chapters/tags/attachments to
+    Fix: Extended `rpc.rb` to inspect nested parameter decoders (`edit.*`) and
+    required-vs-optional consistency against `protocol.md`, and added multi-track
+    Matroska fixtures (video, audio, chapters, tags, embedded attachments) to
     `differential.rb`.
 
-[ ] Align `ScanLifecycle.tla` with C++ lock scope and shared `m_scanThreads`.
+[x] Align `ScanLifecycle.tla` with C++ lock scope and shared `m_scanThreads`.
     Files: tests/model-checking/ScanLifecycle.tla:97-112,
            src/mkvtoolnix-core/rpc.cpp:1012-1102,1955-1998
     Problem: `ScanLifecycle.tla` releases `m_scanMutex` before `Retire` and
     omits `notify()`, whereas C++ holds `m_scanMutex` across `notify()` (so a
     blocked stdout pipe stalls all other scan workers and shutdown). The model
     also omits `merge.run` workers even though they share `m_scanThreads`.
-    Fix: Model `notify()` under the scan lock (or release `scanning` before
-    `notify()` in `rpc.cpp`) and include mux workers sharing `m_scanThreads`.
+    Fix: Released `m_scanMutex` (`scanning.unlock()`) before `notify()` in
+    `rpc.cpp` and updated `ScanLifecycle.tla` / `ScanLifecycle.cfg` to model
+    post-lock `Notify` and `merge.run` mux workers sharing `m_scanThreads`
+    (with `NoOrphanedWorker` invariant).
 
-[ ] Expand TUI property/unit test ranges for tiny terminals, `BorderStyle::None`,
+[x] Expand TUI property/unit test ranges for tiny terminals, `BorderStyle::None`,
     and real `crossterm` modifier combinations.
     Files: tui-rust/src/mouse.rs:519, tui-rust/src/keys.rs,
            tui-rust/src/app.rs
     Problem: Geometry proptests start at `20x6` with `Layout::default()` (never
     covering `< 20` width, `0x0`/`1x1`, or `BorderStyle::None`), and key tests
     inject `BackTab` with `KeyModifiers::NONE` instead of crossterm's `SHIFT`.
-    Fix: Test `0..=200` widths, `0..=60` heights, all `BorderStyle` variants,
-    and real crossterm `KeyModifiers::SHIFT` for `BackTab` plus
-    `KeyEventKind::Repeat`.
+    Fix: Expanded `mouse.rs` proptests to `0..=200` × `0..=60` (fixing zero/OOB
+    bounds in `column_in` and `edge_in`; `BorderStyle::None` was removed), and
+    added tests for `BackTab` with `KeyModifiers::SHIFT`/`NONE` and
+    `KeyEventKind::Repeat` across `keys.rs`, `app.rs`, `cover_art.rs`, and
+    `main.rs`.
