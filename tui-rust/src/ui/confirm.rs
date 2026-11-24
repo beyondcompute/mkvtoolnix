@@ -101,12 +101,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
         view.theme,
     ));
 
-    let footer = match confirm.chosen().is_some() {
-        true => " arrows choose  enter answers  esc cancel",
-        false => " arrows choose  esc cancel",
-    };
+    let footer = format!(" {}", crate::app::confirm_keys_row(confirm.chosen().is_some()));
     lines.push(Line::from(Span::styled(
-        fit(footer, width),
+        fit(&footer, width),
         view.theme.footer(),
     )));
 

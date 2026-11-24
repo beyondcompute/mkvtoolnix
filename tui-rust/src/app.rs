@@ -868,6 +868,31 @@ impl Opening {
         };
     }
 
+    fn jump(&mut self, end: bool) {
+        if self.matches.is_empty() {
+            return;
+        }
+        self.at = if end { self.matches.len() - 1 } else { 0 };
+        self.row_chosen = true;
+    }
+
+    fn page(&mut self, down: bool) {
+        if self.matches.is_empty() {
+            return;
+        }
+        if !self.row_chosen {
+            self.at = if down { 0 } else { self.matches.len() - 1 };
+            self.row_chosen = true;
+            return;
+        }
+        const PAGE: usize = 10;
+        self.at = match down {
+            true => (self.at + PAGE).min(self.matches.len() - 1),
+            false => self.at.saturating_sub(PAGE),
+        };
+        self.row_chosen = true;
+    }
+
     fn point(&mut self, entry: usize) -> bool {
         if self.matches.is_empty() {
             return false;
@@ -893,6 +918,8 @@ impl Opening {
     fn navigate(&mut self, action: OpeningAction) {
         match action {
             OpeningAction::Step(down) => self.step(down),
+            OpeningAction::Jump(end) => self.jump(end),
+            OpeningAction::Page(down) => self.page(down),
             OpeningAction::Backspace => self.backspace(),
             OpeningAction::Complete => self.complete(),
             OpeningAction::Upwards => self.upwards(),
@@ -1045,7 +1072,6 @@ enum SavingTarget {
     Save,
     NewDirectory,
     CreateDirectory,
-    CancelDirectory,
 }
 
 impl Saving {
@@ -1090,7 +1116,7 @@ impl Saving {
     }
 
     pub fn new_directory_at(&self) -> Option<usize> {
-        self.is_destination().then(|| self.save_at() + 1)
+        (self.is_destination() && self.creating.is_none()).then(|| self.save_at() + 1)
     }
 
     pub fn can_save(&self) -> bool {
@@ -1121,10 +1147,7 @@ impl Saving {
 
     fn target(&self) -> SavingTarget {
         if self.creating.is_some() {
-            return match self.spot {
-                Spot::Button(1) => SavingTarget::CancelDirectory,
-                _ => SavingTarget::CreateDirectory,
-            };
+            return SavingTarget::CreateDirectory;
         }
 
         match self.spot {
@@ -1362,7 +1385,9 @@ impl Saving {
     }
 
     fn actions(&self) -> usize {
-        if self.is_destination() {
+        if self.creating.is_some() {
+            1
+        } else if self.is_destination() {
             2
         } else {
             1
@@ -1653,6 +1678,20 @@ impl Encode {
         };
     }
 
+    fn jump(&mut self, end: bool) {
+        let shown = self.choices().len();
+        self.at = if end { shown.saturating_sub(1) } else { 0 };
+    }
+
+    fn page(&mut self, down: bool) {
+        const PAGE: usize = 10;
+        let shown = self.choices().len();
+        self.at = match down {
+            true => (self.at + PAGE).min(shown.saturating_sub(1)),
+            false => self.at.saturating_sub(PAGE),
+        };
+    }
+
     pub(crate) fn step_rate(&mut self, right: bool) {
         if !self.takes_bitrate() {
             return;
@@ -1747,6 +1786,8 @@ pub(crate) fn surface_keys_row<Action: Copy>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncodeAction {
     Move(bool),
+    Jump(bool),
+    Page(bool),
     Rate(bool),
     Widen,
     Start,
@@ -1774,6 +1815,10 @@ pub const ENCODE_KEYS: &[EncodeBinding] = &[
     surface_plain(crossterm::event::KeyCode::Down, EncodeAction::Move(true), None),
     surface_plain(crossterm::event::KeyCode::Left, EncodeAction::Rate(false), None),
     surface_plain(crossterm::event::KeyCode::Right, EncodeAction::Rate(true), None),
+    surface_plain(crossterm::event::KeyCode::Home, EncodeAction::Jump(false), None),
+    surface_plain(crossterm::event::KeyCode::End, EncodeAction::Jump(true), None),
+    surface_plain(crossterm::event::KeyCode::PageUp, EncodeAction::Page(false), None),
+    surface_plain(crossterm::event::KeyCode::PageDown, EncodeAction::Page(true), None),
     surface_plain(
         crossterm::event::KeyCode::Char('a'),
         EncodeAction::Widen,
@@ -1800,7 +1845,10 @@ fn encode_label(action: EncodeAction, showing_all: bool) -> Option<&'static str>
         EncodeAction::Widen => "all codecs",
         EncodeAction::Start => "start",
         EncodeAction::Cancel => "cancel",
-        EncodeAction::Move(true) | EncodeAction::Rate(_) => return None,
+        EncodeAction::Move(true)
+        | EncodeAction::Jump(_)
+        | EncodeAction::Page(_)
+        | EncodeAction::Rate(_) => return None,
     })
 }
 
@@ -1832,19 +1880,10 @@ enum ConfirmAction {
 
 const CONFIRM_KEYS: &[SurfaceBinding<ConfirmAction>] = &[
     surface_plain(
-        crossterm::event::KeyCode::Char('y'),
-        ConfirmAction::Yes,
-        Some("y"),
+        crossterm::event::KeyCode::Left,
+        ConfirmAction::Step(false),
+        Some("arrows"),
     ),
-    surface_plain(crossterm::event::KeyCode::Char('Y'), ConfirmAction::Yes, None),
-    surface_plain(
-        crossterm::event::KeyCode::Char('n'),
-        ConfirmAction::No,
-        Some("n"),
-    ),
-    surface_plain(crossterm::event::KeyCode::Char('N'), ConfirmAction::No, None),
-    surface_plain(crossterm::event::KeyCode::Esc, ConfirmAction::No, None),
-    surface_plain(crossterm::event::KeyCode::Left, ConfirmAction::Step(false), None),
     surface_plain(crossterm::event::KeyCode::Right, ConfirmAction::Step(true), None),
     surface_plain(crossterm::event::KeyCode::Tab, ConfirmAction::Step(true), None),
     surface_plain(
@@ -1852,7 +1891,28 @@ const CONFIRM_KEYS: &[SurfaceBinding<ConfirmAction>] = &[
         ConfirmAction::Step(false),
         None,
     ),
-    surface_plain(crossterm::event::KeyCode::Enter, ConfirmAction::Activate, None),
+    surface_plain(
+        crossterm::event::KeyCode::Enter,
+        ConfirmAction::Activate,
+        Some("enter"),
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::Esc,
+        ConfirmAction::No,
+        Some("esc"),
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::Char('y'),
+        ConfirmAction::Yes,
+        None,
+    ),
+    surface_plain(crossterm::event::KeyCode::Char('Y'), ConfirmAction::Yes, None),
+    surface_plain(
+        crossterm::event::KeyCode::Char('n'),
+        ConfirmAction::No,
+        None,
+    ),
+    surface_plain(crossterm::event::KeyCode::Char('N'), ConfirmAction::No, None),
 ];
 
 /// Actions inside the Open / Append file browser dialog.
@@ -1863,6 +1923,8 @@ enum OpeningAction {
     Mark,
     Complete,
     Step(bool),
+    Jump(bool),
+    Page(bool),
     Upwards,
     Backspace,
 }
@@ -1897,6 +1959,10 @@ const OPENING_KEYS: &[SurfaceBinding<OpeningAction>] = &[
     ),
     surface_plain(crossterm::event::KeyCode::Up, OpeningAction::Step(false), None),
     surface_plain(crossterm::event::KeyCode::Down, OpeningAction::Step(true), None),
+    surface_plain(crossterm::event::KeyCode::Home, OpeningAction::Jump(false), None),
+    surface_plain(crossterm::event::KeyCode::End, OpeningAction::Jump(true), None),
+    surface_plain(crossterm::event::KeyCode::PageUp, OpeningAction::Page(false), None),
+    surface_plain(crossterm::event::KeyCode::PageDown, OpeningAction::Page(true), None),
     surface_plain(
         crossterm::event::KeyCode::Backspace,
         OpeningAction::Backspace,
@@ -1929,7 +1995,10 @@ fn opening_label(action: OpeningAction, field: &Opening) -> Option<&'static str>
         OpeningAction::Complete if field.chosen().is_none() => return None,
         OpeningAction::Complete => "complete",
 
-        OpeningAction::Step(_) | OpeningAction::Backspace => return None,
+        OpeningAction::Step(_)
+        | OpeningAction::Jump(_)
+        | OpeningAction::Page(_)
+        | OpeningAction::Backspace => return None,
     })
 }
 
@@ -1976,11 +2045,6 @@ const SAVING_KEYS: &[SurfaceBinding<SavingAction>] = &[
         Some("enter"),
     ),
     surface_plain(
-        crossterm::event::KeyCode::Esc,
-        SavingAction::Leave,
-        Some("esc"),
-    ),
-    surface_plain(
         crossterm::event::KeyCode::Up,
         SavingAction::Step(false),
         Some("arrows, tab"),
@@ -2019,6 +2083,11 @@ const SAVING_KEYS: &[SurfaceBinding<SavingAction>] = &[
         SavingAction::Upwards,
     ),
     surface_ctrl('u', SavingAction::Clear, Some("ctrl+u")),
+    surface_plain(
+        crossterm::event::KeyCode::Esc,
+        SavingAction::Leave,
+        Some("esc"),
+    ),
 ];
 
 fn saving_label(action: SavingAction, field: &Saving) -> Option<&'static str> {
@@ -2073,12 +2142,13 @@ const PROMPT_KEYS: &[SurfaceBinding<PromptAction>] = &[
     surface_plain(crossterm::event::KeyCode::End, PromptAction::Jump(true), None),
 ];
 
-pub fn confirm_keys_row() -> String {
-    CONFIRM_KEYS
-        .iter()
-        .filter_map(|binding| binding.hint)
-        .collect::<Vec<_>>()
-        .join(" / ")
+pub fn confirm_keys_row(chosen: bool) -> String {
+    surface_keys_row(CONFIRM_KEYS, |action| match action {
+        ConfirmAction::Step(false) => Some("choose"),
+        ConfirmAction::Activate if chosen => Some("confirm"),
+        ConfirmAction::No => Some("cancel"),
+        _ => None,
+    })
 }
 
 /// Actions inside the `?` keyboard reference overlay.
@@ -4844,13 +4914,6 @@ impl App {
                 self.create_directory();
                 None
             }
-            SavingTarget::CancelDirectory => {
-                if let Mode::Saving(field) = &mut self.mode {
-                    field.creating = None;
-                    field.spot = Spot::Field;
-                }
-                None
-            }
             SavingTarget::Parent => {
                 self.upwards_in_saving();
                 None
@@ -5290,6 +5353,16 @@ impl App {
             EncodeAction::Move(down) => {
                 self.step_encode(down);
             }
+            EncodeAction::Jump(end) => {
+                if let Mode::Encoding(setup) = &mut self.mode {
+                    setup.jump(end);
+                }
+            }
+            EncodeAction::Page(down) => {
+                if let Mode::Encoding(setup) = &mut self.mode {
+                    setup.page(down);
+                }
+            }
             EncodeAction::Rate(right) => {
                 self.rate_encode(right);
             }
@@ -5499,9 +5572,7 @@ mod opening {
                         prop_assert_eq!(saving.spot, Spot::Row(entry + 1));
                         prop_assert!(saving.matches.get(entry).is_some());
                     }
-                    SavingTarget::NewDirectory
-                    | SavingTarget::CreateDirectory
-                    | SavingTarget::CancelDirectory => {
+                    SavingTarget::NewDirectory | SavingTarget::CreateDirectory => {
                         prop_assert!(false, "configuration saving grew a destination action")
                     }
                 }
@@ -5584,6 +5655,43 @@ mod opening {
 
     fn control(app: &mut App, key: char) {
         app.key_in_opening(KeyCode::Char(key), KeyModifiers::CONTROL);
+    }
+
+    #[test]
+    fn keyboard_navigation_in_open() {
+        let directory = scratch("nav_open");
+        for i in 0..25 {
+            std::fs::write(directory.join(format!("file_{i:02}.mkv")), []).expect("fixture file");
+        }
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/file", directory.display()));
+
+        let field = app.opening().expect("the open field");
+        assert_eq!(field.matches().len(), 26);
+        assert_eq!(field.at(), 1);
+
+        // PageDown steps by 10 rows
+        app.key_in_opening(KeyCode::PageDown, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().at(), 11);
+
+        app.key_in_opening(KeyCode::PageDown, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().at(), 21);
+
+        // End jumps to last match (25)
+        app.key_in_opening(KeyCode::End, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().at(), 25);
+
+        // PageUp steps back by 10 rows
+        app.key_in_opening(KeyCode::PageUp, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().at(), 15);
+
+        // Home jumps to first match (0)
+        app.key_in_opening(KeyCode::Home, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().at(), 0);
+
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
@@ -6779,6 +6887,43 @@ mod encoding {
             "a closed box has nothing to send"
         );
     }
+
+    #[test]
+    fn keyboard_navigation_in_encode() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let encoders: Vec<Encoder> = (0..25)
+            .map(|i| Encoder {
+                name: Some(format!("codec_{i:02}")),
+                description: format!("Codec {i}"),
+                common: true,
+                lossless: false,
+            })
+            .collect();
+        let mut app = at_audio(Encoders::Ready(encoders));
+        app.open_encode(five_one());
+
+        assert_eq!(app.encoding().unwrap().at(), 0);
+
+        // PageDown steps by 10 rows
+        app.key_in_encode(KeyCode::PageDown, KeyModifiers::NONE);
+        assert_eq!(app.encoding().unwrap().at(), 10);
+
+        app.key_in_encode(KeyCode::PageDown, KeyModifiers::NONE);
+        assert_eq!(app.encoding().unwrap().at(), 20);
+
+        // End jumps to last (24)
+        app.key_in_encode(KeyCode::End, KeyModifiers::NONE);
+        assert_eq!(app.encoding().unwrap().at(), 24);
+
+        // PageUp steps back by 10 rows
+        app.key_in_encode(KeyCode::PageUp, KeyModifiers::NONE);
+        assert_eq!(app.encoding().unwrap().at(), 14);
+
+        // Home jumps to first (0)
+        app.key_in_encode(KeyCode::Home, KeyModifiers::NONE);
+        assert_eq!(app.encoding().unwrap().at(), 0);
+    }
 }
 
 #[cfg(test)]
@@ -7590,16 +7735,11 @@ mod tests {
         );
 
         // Whatever the arrows did, Enter still acts on the sub-box and only on the sub-box -- which is the guarantee the `_` arm used to fake.
-        assert!(matches!(
-            field.target(),
-            SavingTarget::CreateDirectory | SavingTarget::CancelDirectory
-        ));
+        assert_eq!(field.target(), SavingTarget::CreateDirectory);
 
-        // And its Cancel returns to the surface rather than closing the box.
-        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
-        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
-        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
-        let field = app.saving().expect("cancel closed the destination box");
+        // And Esc returns to the surface rather than closing the box.
+        app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
+        let field = app.saving().expect("esc closed the destination box");
         assert!(field.creating_directory().is_none());
         assert!(!root.path().join("inner").join("inner").exists());
     }
@@ -7649,12 +7789,14 @@ mod tests {
         assert!(row.contains("ctrl+n new dir"), "{row}");
         assert!(row.contains("arrows, tab move"), "{row}");
         assert!(!row.contains("clear"), "{row}");
+        assert!(row.ends_with("esc cancel"), "{row}");
 
         app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
         let row = agrees(app.saving().expect("the sub-box"));
         assert!(row.contains("ctrl+u clear"), "{row}");
         assert!(row.contains("enter create"), "{row}");
         assert!(row.contains("esc back"), "{row}");
+        assert!(row.ends_with("esc back"), "{row}");
         assert!(
             !row.contains("ctrl+n"),
             "the sub-box offers a key it has taken over:\n{row}"
@@ -7665,10 +7807,20 @@ mod tests {
         app.key_in_saving(KeyCode::Esc, KeyModifiers::NONE);
         app.act(Action::Save);
         let row = agrees(app.saving().expect("a save box"));
+        assert!(row.ends_with("esc cancel"), "{row}");
         assert!(
             !row.contains("ctrl+n"),
             "saving a configuration offered ctrl+n:\n{row}"
         );
+    }
+
+    #[test]
+    fn confirm_footer_shows_imperative_confirm_only_when_chosen() {
+        assert_eq!(
+            confirm_keys_row(true),
+            "arrows choose  enter confirm  esc cancel"
+        );
+        assert_eq!(confirm_keys_row(false), "arrows choose  esc cancel");
     }
 
     /// The row fits the box it is drawn in.
@@ -8245,10 +8397,9 @@ mod tests {
         app.act(Action::EditDestination);
         app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
 
-        // Onto Cancel, then type. Every edit brings the selection back.
+        // Onto Create, then type. Every edit brings the selection back.
         app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
-        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
-        assert_eq!(app.saving().expect("open").spot, Spot::Button(1));
+        assert_eq!(app.saving().expect("open").spot, Spot::Button(0));
 
         for character in "wanted".chars() {
             app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
@@ -8271,7 +8422,7 @@ mod tests {
             app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
         }
         app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
-        app.key_in_saving(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(app.saving().expect("open").spot, Spot::Button(0));
         app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
         assert!(
             app.saving().expect("open").on_field(),

@@ -526,7 +526,7 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     (matching `path_box.rs:88-90`) and pass `BorderStyle` into `confirm` and
     `encode`.
 
-[ ] Reset pointer drag/scrollbar state when modals open and block modal
+[x] Reset pointer drag/scrollbar state when modals open and block modal
     click-through.
     Files: tui-rust/src/main.rs:1346,1522-1673,
            tui-rust/src/mouse.rs:358-360
@@ -538,6 +538,8 @@ RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS
     Fix: Clear pointer drag/bar state whenever `mode().owns_the_keyboard()` is
     true, suppress `autoscroll()` when covered, and gate mouse handling for
     `Encode` and `Prompt` modals.
+    Verification: Covered in `covering_the_panes_resets_active_drag_and_autoscroll`
+    unit test, and verified event gating in interactive event loop.
 
 [ ] Fix Alt/Super character insertion in text prompts and dialog fields.
     Files: tui-rust/src/app.rs:5835-5839,6218-6223,6512-6517

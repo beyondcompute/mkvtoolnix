@@ -938,6 +938,10 @@ fn interactive(
             application.set_help_viewport(page.rows, page.max_scroll);
         }
 
+        if application.mode().owns_the_keyboard() {
+            pointer.reset();
+        }
+
         match event::poll(std::time::Duration::from_millis(120)) {
             Ok(false) => {
                 drain_encoder(&mut client, &mut encoder, &mut application);
@@ -945,7 +949,8 @@ fn interactive(
                     continue;
                 }
 
-                if let Some(action) = pointer.autoscroll()
+                if !application.mode().owns_the_keyboard()
+                    && let Some(action) = pointer.autoscroll()
                     && application.is_available(action)
                     && let Some(request) = application.act(action)
                 {
@@ -1033,6 +1038,10 @@ fn interactive(
 
             Event::Mouse(mouse) => {
                 let area = terminal.get_frame().area();
+
+                if application.mode().owns_the_keyboard() {
+                    pointer.reset();
+                }
 
                 if application.mode().helping().is_some() {
                     use crossterm::event::{MouseButton, MouseEventKind};
@@ -1141,6 +1150,24 @@ fn interactive(
                         _ => {}
                     }
 
+                    continue;
+                }
+
+                if application.mode().encoding().is_some() {
+                    use crossterm::event::MouseEventKind;
+                    match mouse.kind {
+                        MouseEventKind::ScrollDown => {
+                            application.step_encode(true);
+                        }
+                        MouseEventKind::ScrollUp => {
+                            application.step_encode(false);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
+                if application.mode().owns_the_keyboard() {
                     continue;
                 }
 

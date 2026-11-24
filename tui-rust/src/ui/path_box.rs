@@ -250,7 +250,7 @@ fn body(surface: &Surface, theme: &Theme, placement: &Placement) -> Vec<Line<'st
         let status = surface.error.as_ref().map_or_else(Line::default, |error| {
             Line::from(Span::styled(
                 fit(&format!(" {error}"), width as usize),
-                theme.dim(),
+                theme.alert_notice(),
             ))
         });
         lines.push(status);

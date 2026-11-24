@@ -221,6 +221,15 @@ impl Pointer {
         self.bar.is_some()
     }
 
+    /// Resets any active drag, scrollbar, or autoscroll state.
+    pub fn reset(&mut self) {
+        self.bar = None;
+        self.held = None;
+        self.edge = None;
+        self.pressed = None;
+        self.moved = false;
+    }
+
     fn dragging(&self) -> bool {
         self.held.is_some()
     }
@@ -243,6 +252,7 @@ impl Pointer {
         } = under;
 
         if covered {
+            self.reset();
             return Vec::new();
         }
         if kind == MouseEventKind::Down(MouseButton::Left) {
@@ -710,6 +720,48 @@ mod tests {
             !pointer.is_dragging(),
             "a press through a box picked something up"
         );
+    }
+
+    #[test]
+    fn covering_the_panes_resets_active_drag_and_autoscroll() {
+        let mut pointer = Pointer::default();
+        let free = Under {
+            cursor: 0,
+            target: Some(0),
+            movable: true,
+            sticky_tags: false,
+            covered: false,
+        };
+        pointer.actions(
+            MouseEventKind::Down(MouseButton::Left),
+            on(Pane::Tracks, Some(0), Some(Column::Copy)),
+            free,
+        );
+        assert!(pointer.is_dragging());
+        pointer.dragged_to(Some((Pane::Tracks, Direction::Down)));
+        assert_eq!(pointer.autoscroll(), Some(Action::Reorder(Direction::Down)));
+
+        // Modal covers the panes
+        let covered = Under {
+            covered: true,
+            ..free
+        };
+        assert_eq!(
+            pointer.actions(
+                MouseEventKind::Drag(MouseButton::Left),
+                on(Pane::Tracks, Some(1), Some(Column::Copy)),
+                covered,
+            ),
+            vec![]
+        );
+        assert!(!pointer.is_dragging());
+        assert_eq!(pointer.autoscroll(), None);
+
+        // Explicit reset also clears scrollbar and drag state
+        pointer.reset();
+        assert!(!pointer.on_the_bar());
+        assert!(!pointer.is_dragging());
+        assert_eq!(pointer.autoscroll(), None);
     }
 
     #[test]

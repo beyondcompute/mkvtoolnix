@@ -78,7 +78,7 @@ fn the_reached_answer_is_the_highlighted_one() {
         let (yes, no) = (banded("yes"), banded("no"));
         let offers_enter = characters(&buffer)
             .iter()
-            .any(|line| line.contains("enter answers"));
+            .any(|line| line.contains("enter confirm"));
 
         (yes, no, offers_enter)
     };

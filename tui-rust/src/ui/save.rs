@@ -14,22 +14,12 @@ pub fn hit(area: Rect, field: &Saving, x: u16, y: u16) -> Option<Option<usize>> 
 fn actions(field: &Saving) -> Vec<path_box::Action> {
     let chosen = |at| field.is_chosen(at);
     if let Some(creating) = field.creating_directory() {
-        return vec![
-            path_box::Action {
-                shown: "Create",
-                chosen: chosen(field.save_at()),
-                available: !creating.value().trim().is_empty(),
-                at: field.save_at(),
-            },
-            path_box::Action {
-                shown: "Cancel",
-                chosen: field.new_directory_at().is_some_and(chosen),
-                available: true,
-                at: field
-                    .new_directory_at()
-                    .expect("destination has two actions"),
-            },
-        ];
+        return vec![path_box::Action {
+            shown: "Create",
+            chosen: chosen(field.save_at()),
+            available: !creating.value().trim().is_empty(),
+            at: field.save_at(),
+        }];
     }
 
     let mut actions = vec![path_box::Action {
