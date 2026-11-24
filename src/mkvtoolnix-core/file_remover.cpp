@@ -175,8 +175,10 @@ removeFiles(Merge::MuxConfig &config,
   for (auto const &file : regular)
     removeOneFile(config, file);
 
-  if (closing && config.m_files.isEmpty())
+  if (closing && config.m_files.isEmpty()) {
     config.m_firstInputFileName.clear();
+    config.m_attachments.clear();
+  }
 }
 
 }

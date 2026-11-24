@@ -2594,6 +2594,37 @@ scenario "added attachments report their disk path and can be removed and undone
   expect(back["tracks"].count { |t| t["type"] == "attachment" } == 2, "continues did not fold both removals")
 end
 
+scenario "closing the last media file clears added attachments and undo restores both" do |c, tmp_dir|
+  first_media  = bare_mkv(tmp_dir, "first.mkv", 1)
+  second_media = bare_mkv(tmp_dir, "second.mkv", 1)
+  state = c.result("merge.addFiles", "paths" => [ first_media, second_media ])
+  expect(state["files"].size == 2, "expected two open files")
+  first_id  = state["files"][0]["id"]
+  second_id = state["files"][1]["id"]
+
+  extra = File.join(tmp_dir, "extra.txt")
+  File.write(extra, "attachment content")
+  state = c.result("merge.addAttachments", "paths" => [ extra ])
+  expect(state["tracks"].any? { |t| t["type"] == "attachment" }, "expected added attachment")
+
+  # Closing one file out of multiple keeps the external attachment.
+  closed_one = c.result("merge.removeFiles", "files" => [ first_id ])
+  expect(closed_one["files"].size == 1, "expected one remaining file")
+  expect(closed_one["tracks"].any? { |t| t["type"] == "attachment" }, "closing one file must keep external attachments")
+
+  # Closing the last file clears external attachments.
+  closed_last = c.result("merge.removeFiles", "files" => [ second_id ])
+  expect(closed_last["files"].empty?, "expected no remaining files")
+  expect(closed_last["tracks"].none? { |t| t["type"] == "attachment" }, "closing the last file must clear external attachments")
+
+  # Undo restores both the last closed file and the external attachment.
+  undone = c.result("merge.undo")
+  expect(undone["files"].size == 1, "undo must restore the closed file")
+  expect(undone["files"].first["id"] == second_id, "undo restored wrong file id")
+  attachment = undone["tracks"].find { |t| t["type"] == "attachment" }
+  expect(attachment && attachment["name"] == "extra.txt", "undo must restore the external attachment")
+end
+
 def tag_test_audio(tmp_dir, bytes: 4_800)
   wav = File.join(tmp_dir, "Silence.wav")
   File.binwrite(wav, [ "RIFF", 36 + bytes, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", bytes ]
