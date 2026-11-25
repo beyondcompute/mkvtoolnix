@@ -4123,7 +4123,6 @@ scenario "a Matroska file with EBML Void before Segment is recognized with compl
 end
 
 scenario "repeated persistMetadata saves and jobs.remove clean up obsolete metadata directories" do |c, tmp_dir|
-  source = bare_mkv(tmp_dir, "Source.mka", 4)
   scratch = File.join(tmp_dir, "scratch")
   FileUtils.mkdir_p(scratch)
   chapters = File.join(scratch, "chapters.xml")
@@ -4138,6 +4137,7 @@ scenario "repeated persistMetadata saves and jobs.remove clean up obsolete metad
       </EditionEntry>
     </Chapters>
   XML
+  source = bare_mkv(tmp_dir, "Source.mka", 4, [ "--chapters", chapters ])
 
   state = c.result("merge.addFiles", "paths" => [ source ])
   chap_row = state["tracks"].find { |t| t["type"] == "chapters" }
@@ -4164,7 +4164,7 @@ scenario "repeated persistMetadata saves and jobs.remove clean up obsolete metad
   remaining_queue_dirs = Dir.glob(File.join(queue_dir, "mkvtoolnix-metadata-*"))
   expect(remaining_queue_dirs.size == 1, "expected 1 metadata dir after removing job1, got #{remaining_queue_dirs.inspect}")
 
-  job2_cfg = File.read(File.join(queue_dir, "#{job2['uuid']}.mtxcfg"))
+  job2_cfg = File.read(File.join(queue_dir, "{#{job2['uuid']}}.mtxcfg"))
   expect(job2_cfg.include?(File.basename(remaining_queue_dirs.first)),
          "remaining job's metadata dir was not preserved")
 end

@@ -105,7 +105,7 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
 }
 
 QSet<QString>
-referencedMetadataDirs(Merge::MuxConfig const &config,
+referencedMetadataDirs(QStringList const &paths,
                        QString const &parentDir) {
   auto normalizedParent = [](QString const &dirPath) {
     auto dir       = QDir{dirPath};
@@ -116,30 +116,35 @@ referencedMetadataDirs(Merge::MuxConfig const &config,
   auto expectedParent = normalizedParent(parentDir);
   QSet<QString> dirs;
 
-  auto recordIfSibling = [&expectedParent, &normalizedParent, &dirs](QString const &path) {
+  for (auto const &path : paths) {
     if (path.isEmpty())
-      return;
+      continue;
 
     auto dir = QFileInfo{path}.absoluteDir();
     if (!dir.dirName().startsWith(Q("mkvtoolnix-metadata-")))
-      return;
+      continue;
 
     auto parent = dir;
     if (!parent.cdUp())
-      return;
+      continue;
 
     if (normalizedParent(parent.absolutePath()) != expectedParent)
-      return;
+      continue;
 
     dirs.insert(normalizedParent(dir.absolutePath()));
-  };
+  }
 
-  recordIfSibling(config.m_chapters);
-  recordIfSibling(config.m_globalTags);
+  return dirs;
+}
 
-  auto walk = [&recordIfSibling](auto const &self, Merge::SourceFile const &file) -> void {
+QSet<QString>
+referencedMetadataDirs(Merge::MuxConfig const &config,
+                       QString const &parentDir) {
+  QStringList paths{config.m_chapters, config.m_globalTags};
+
+  auto walk = [&paths](auto const &self, Merge::SourceFile const &file) -> void {
     for (auto const &track : file.m_tracks)
-      recordIfSibling(track->m_tags);
+      paths << track->m_tags;
     for (auto const &child : file.m_appendedFiles)
       self(self, *child);
     for (auto const &part : file.m_additionalParts)
@@ -148,7 +153,7 @@ referencedMetadataDirs(Merge::MuxConfig const &config,
   for (auto const &file : config.m_files)
     walk(walk, *file);
 
-  return dirs;
+  return referencedMetadataDirs(paths, parentDir);
 }
 
 void

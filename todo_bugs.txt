@@ -137,7 +137,7 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     See `editing tags on a row with only statistics tags is refused cleanly`
     in tests/corpus/rpc.rb. Reproduce with `just test-rpc`.
 
-[ ] Clean up orphaned `mkvtoolnix-metadata-XXXXXX` directories.
+[x] Clean up orphaned `mkvtoolnix-metadata-XXXXXX` directories.
     Files: src/mkvtoolnix-core/metadata_files.cpp:73-104,
            src/mkvtoolnix-core/job_queue.cpp:242-245,261-279,
            src/mkvtoolnix-core/rpc.cpp:914-919
@@ -145,10 +145,13 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     `mkvtoolnix-metadata-XXXXXX` directory beside the `.mtxcfg`, orphaning
     previous ones. `JobQueue::remove` deletes the `.mtxcfg` files but never
     removes the metadata directory created by `JobQueue::add`.
-    Fix: Track or reap obsolete metadata directories when overwriting a project
-    or removing a queued job (while ensuring no other live reference uses them).
+    Fix: Added `referencedMetadataDirs` / `removeUnreferencedMetadataDirs`
+    helpers; `JobQueue::remove` and `merge.save {persistMetadata: true}` now
+    reap unreferenced sibling `mkvtoolnix-metadata-*` directories while
+    preserving directories referenced by remaining jobs, live session, or undo
+    stack, with RPC tests in `tests/corpus/rpc.rb`.
 
-[ ] Revisit `FileExtent::completeness` `Sparse` false positives on compressed
+[x] Revisit `FileExtent::completeness` `Sparse` false positives on compressed
     filesystems and top-level EBML `Void` handling.
     Files: src/mkvtoolnix-core/file_extent.cpp:59-62,142-178
     Problem: (1) On APFS/ZFS/Btrfs with transparent filesystem compression, an
@@ -157,10 +160,10 @@ C++ CORE: DATA INTEGRITY, UNDO, STAGING AND PROTOCOL
     in `jobs.runPending`, and forces recovery warnings. (2) Line 176 breaks out
     of the top-level header walk if an EBML `Void` (`0xEC`) sits between
     `EBMLHead` and `Segment`, leaving `matroska = false` and `declared` unset.
-    Fix: Allow stepping over top-level `Void` elements before `Segment`, and
-    avoid treating filesystem compression as sparse holes (e.g. probe actual
-    hole extents with `SEEK_DATA`/`SEEK_HOLE` where available, or detect
-    compressed files).
+    Fix: Stepped over top-level EBML `Void` (`0xEC`) elements before
+    `Segment` and checked `SEEK_HOLE` when `st_blocks` looks sparse (treating
+    files with `holeOffset == onDisk` as compressed rather than sparse), with an
+    RPC regression test for `Void`-before-`Segment`.
 
 
 UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
@@ -198,7 +201,7 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     overwrite cleanly on CLI, and rejected `.`, `..`, empty, and directory
     resolved destinations in `src/merge/output_control.cpp`.
 
-[ ] Track fork `ID_JSON_FORMAT_VERSION` bump and track-tag reload errors.
+[x] Track fork `ID_JSON_FORMAT_VERSION` bump and track-tag reload errors.
     Files: src/merge/id_result.h:37, src/mkvtoolnix-core/session.cpp:133-155,
            src/mkvtoolnix-core/rpc.cpp:291-306
     Problem: (1) Bumping `ID_JSON_FORMAT_VERSION` from 21 to 22 in the fork
@@ -207,8 +210,13 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     `Session::refreshIds()`, the error is stored only in `m_globalTagErrors`,
     which `describeTrack()` only reads for `GlobalTags` rows; track `Tags` rows
     silently drop the error.
-    Fix: Plan an upstream-safe version/extension strategy for identification
-    tag entries, and surface re-identification errors on track `Tags` rows too.
+    Fix: Consolidated the fork's additive identification fields (`video_bit_depth`
+    and tag `entries`) into a single fork schema `21` (updating
+    `mkvmerge-identification-output-schema-v21.json` and removing `v22.json`;
+    upstream `release-104.0` is `20`), added `forkIdentificationSchemaVersion = 2`
+    in `FileIdentifier::cacheProperties()` so older v21/upstream caches miss
+    cleanly (documented in `doc/frontend-decoupling/README.md`), and surfaced
+    `metadataUnread` on track `Tags` rows in `describeTrack`, with RPC test.
 
 [x] Extend `merge.save` overwrite protection beyond `m_files` and avoid holding
     `m_measurementsMutex` across test notification I/O.
@@ -235,7 +243,7 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     Fix: Restored `p->m_out = g_mm_stdio` on `set_quiet(false)`, checked
     `duration_ns > 0` in `bitrate()`, and used `find()` in `display_track_info()`.
 
-[ ] Fix Qt GUI job-queue parity gaps (damaged canonical alias & overwrite pref).
+[x] Fix Qt GUI job-queue parity gaps (damaged canonical alias & overwrite pref).
     Files: src/mkvtoolnix-gui/jobs/model.cpp:746-795,
            src/mkvtoolnix-gui/merge/tab.cpp:450-465,554,
            src/mkvtoolnix-gui/jobs/mux_job.cpp:178,
@@ -246,9 +254,9 @@ UPSTREAM INTEGRATION, GUI PARITY AND BUILD SYSTEM
     `publish(false, approvedOutputFiles)` using a queue-time snapshot, so files
     created/modified between queueing and execution fail instead of overwriting.
     (3) `info/tab.cpp:183` calls `addJob()` without catching `Util::ProcessX`.
-    Fix: Mirror the canonical-file check in `Model::loadJobs()`, honor
-    `!m_warnBeforeOverwriting` on publish, and catch `Util::ProcessX` in
-    `info/tab.cpp`.
+    Fix: Mirrored canonical-file check in `Model::loadJobs()`, passed
+    `!Util::Settings::get().m_warnBeforeOverwriting` to `publish()` in
+    `MuxJob::processFinished()`, and caught `Util::ProcessX` in `info/tab.cpp`.
 
 [x] Fix Windows linker flags in `Rakefile` and stale-binary test order in
     `rake tests:tui`.
@@ -455,14 +463,16 @@ ENCODER SIDECAR (`encode-rust` & TUI ENCODER INTEGRATION)
     `available_encoded_path`, and ignored empty `MTX_ENCODE` while searching
     `current_exe().parent()` and `$PATH`, with unit tests.
 
-[ ] Resolve mkvmerge track ID vs ffmpeg stream index mismatch on non-MKV files.
+[x] Resolve mkvmerge track ID vs ffmpeg stream index mismatch on non-MKV files.
     Files: tui-rust/src/session.rs:750-758, encode-rust/src/server.rs:292-318,
            doc/frontend-decoupling/transcoding.md:17-25
     Problem: The TUI passes mkvmerge's `trackId` as ffmpeg's stream index. If
     numbering diverges and lands on a *different* audio stream (e.g. MP4/TS),
     the audio-kind check passes and the wrong audio track is encoded.
-    Fix: Match streams by codec/language/stream-id/uid metadata or query
-    `ffprobe`/container stream IDs before encoding.
+    Fix: Added optional `audioIndex` to `encode-protocol` (`SourceOf` / `Run`),
+    computed 0-based per-file `audio_index` in `tui-rust/src/session.rs`, and
+    resolved the `audio_index`-th audio stream's global `ffmpeg -i` index in
+    `encode-rust`, with unit and integration tests and updated protocol docs.
 
 
 RUST TUI: CRASHES, INFINITE LOOPS AND INPUT BUGS

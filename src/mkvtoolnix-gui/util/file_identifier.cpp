@@ -368,6 +368,7 @@ FileIdentifier::cacheProperties()
   properties[u"fileSize"_s]             = info.size();
   properties[u"fileModificationTime"_s] = info.lastModified().toMSecsSinceEpoch();
   properties[u"identificationFormatVersion"_s] = ID_JSON_FORMAT_VERSION;
+  properties[u"forkIdentificationSchemaVersion"_s] = 2;
 
   return properties;
 }

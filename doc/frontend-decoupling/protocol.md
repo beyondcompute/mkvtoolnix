@@ -41,7 +41,7 @@ by the protocol number, so a partial implementation can say what it supports:
 |---|---|
 | `identify.file {path}` | one file’s tracks, without adding it to the configuration |
 
-The fork’s [mkvmerge identification schema v22](../json-schema/mkvmerge-identification-output-schema-v22.json)
+The fork’s [mkvmerge identification schema v21](../json-schema/mkvmerge-identification-output-schema-v21.json)
 adds optional name/value `entries` arrays on global and track tag groups.
 (This schema version belongs to `mkvmerge -J`; the RPC protocol has its own
 version.) Tag values survive cache hits and project reloads. For older MP4,

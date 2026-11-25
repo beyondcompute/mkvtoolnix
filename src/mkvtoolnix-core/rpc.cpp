@@ -1060,6 +1060,7 @@ Server::dispatch(Rpc::Request const &request) {
         if (!oldMetadataDirs.isEmpty()) {
           auto stillReferenced = savedMetadataDirs;
           stillReferenced.unite(referencedMetadataDirs(*m_session.config, parentDir));
+          stillReferenced.unite(referencedMetadataDirs(m_session.undo.metadataPaths(), parentDir));
           removeUnreferencedMetadataDirs(oldMetadataDirs, stillReferenced);
         }
       } else

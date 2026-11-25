@@ -86,11 +86,13 @@ metadata formats instead.
 
 ## Identification schema versioning
 
-`ID_JSON_FORMAT_VERSION` in [id_result.h](../../src/merge/id_result.h) remains
-at upstream `21`. Fork additions to `mkvmerge -J` (such as `simple_tags` on
-tag entries) are purely additive JSON properties, so bumping the upstream
-version number to `22` would collide with a future upstream v22 schema. To
-invalidate stale pre-fork identification caches without bumping that number,
-`FileIdentifier::cacheProperties()` records `identificationFormatVersion` in
-the cache metadata so entries created before that key existed miss
-automatically.
+Upstream `release-104.0` defines `ID_JSON_FORMAT_VERSION = 20`. Because the
+upstream JSON schemas set `"additionalProperties": false`, the fork consolidates
+its additive identification fields (`video_bit_depth` and tag `entries`) into
+a single fork schema `21` in [id_result.h](../../src/merge/id_result.h) and
+[v21 schema](../json-schema/mkvmerge-identification-output-schema-v21.json)
+(rebasing to `upstream + 1` whenever upstream advances past `20`). To
+invalidate stale caches from upstream builds or earlier fork v21 revisions even
+if version numbers overlap, `FileIdentifier::cacheProperties()` records both
+`identificationFormatVersion` and `forkIdentificationSchemaVersion` (`2`) in
+the cache metadata so mismatched entries miss automatically.

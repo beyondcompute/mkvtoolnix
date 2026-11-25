@@ -3,6 +3,7 @@
 #include <functional>
 
 #include <QSet>
+#include <QStringList>
 
 #include "mkvtoolnix-gui/merge/mux_config.h"
 
@@ -15,6 +16,7 @@ QString metadataReplacementPath(Merge::Track const &row);
 void saveWithMetadata(Merge::MuxConfigPtr const &config, QString const &target,
                       std::function<void(Merge::MuxConfigPtr const &)> const &save);
 
+QSet<QString> referencedMetadataDirs(QStringList const &paths, QString const &parentDir);
 QSet<QString> referencedMetadataDirs(Merge::MuxConfig const &config, QString const &parentDir);
 void removeUnreferencedMetadataDirs(QSet<QString> const &candidates, QSet<QString> const &stillReferenced);
 

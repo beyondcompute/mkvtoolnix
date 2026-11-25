@@ -233,6 +233,9 @@
                 "properties": {
                     "num_entries": {
                         "type": "integer"
+                    },
+                    "entries": {
+                        "$ref": "#/definitions/tagEntries"
                     }
                 },
                 "required": [
@@ -257,6 +260,9 @@
                     },
                     "track_id": {
                         "type": "integer"
+                    },
+                    "entries": {
+                        "$ref": "#/definitions/tagEntries"
                     }
                 },
                 "required": [
@@ -536,6 +542,27 @@
             "type": "array",
             "items": {
                 "type": "string"
+            }
+        }
+    },
+    "definitions": {
+        "tagEntries": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "value": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "name",
+                    "value"
+                ]
             }
         }
     }
