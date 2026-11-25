@@ -35,6 +35,7 @@ pub fn create_private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
     let base = std::env::temp_dir();
+    let base = std::path::absolute(&base).unwrap_or(base);
     let pid = std::process::id();
 
     for _ in 0..100 {
@@ -177,6 +178,26 @@ pub fn with_separator(path: &Path) -> String {
 /// Expands a leading `~` or `~/...` using `$HOME` (leaves `~user` untouched).
 pub fn expand(typed: &str) -> String {
     expand_with_home(typed, std::env::var_os("HOME").as_deref())
+}
+
+/// Expands `~` and resolves relative paths against `mtx-tui`'s current working
+/// directory without dereferencing symlinks, so paths sent to child processes
+/// running in a disposable scratch directory always address the intended file.
+pub fn absolutize(typed: &str) -> String {
+    let expanded = expand(typed);
+    if expanded.is_empty() {
+        return expanded;
+    }
+    let trailing_slash = expanded.ends_with('/') && expanded != "/";
+    let path = Path::new(&expanded);
+    let resolved = std::path::absolute(path)
+        .map(|abs| normalize_path(&abs))
+        .unwrap_or_else(|_| path.to_path_buf());
+    if trailing_slash {
+        with_separator(&resolved)
+    } else {
+        resolved.to_string_lossy().into_owned()
+    }
 }
 
 fn expand_with_home(typed: &str, home: Option<&std::ffi::OsStr>) -> String {

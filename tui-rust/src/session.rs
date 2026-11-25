@@ -643,19 +643,20 @@ pub fn encode_job(state: &State, id: &str) -> Option<EncodeJob> {
         .iter()
         .find(|file| Some(file.id.as_str()) == track.file.as_deref())?;
 
-    let audio_index = (track.kind == "audio")
-        .then(|| {
-            state
-                .tracks
-                .iter()
-                .filter(|candidate| {
-                    candidate.kind == "audio"
-                        && candidate.file.as_deref() == Some(file.id.as_str())
-                })
-                .position(|candidate| candidate.id == track.id)
-                .map(|index| index as u64)
-        })
-        .flatten();
+    // Derive the 0-based per-file audio stream index from immutable `track_id`
+    // order rather than `state.tracks` position, which changes when the user
+    // reorders tracks in the mux.
+    let audio_index = (track.kind == "audio").then(|| {
+        state
+            .tracks
+            .iter()
+            .filter(|candidate| {
+                candidate.kind == "audio"
+                    && candidate.file.as_deref() == Some(file.id.as_str())
+                    && candidate.track_id().is_some_and(|tid| tid < number)
+            })
+            .count() as u64
+    });
 
     let source = PathBuf::from(&file.file_name);
     let language = track
@@ -716,10 +717,16 @@ fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<
     let stem = source.file_stem()?.to_string_lossy();
     let base = format!("{stem}.{language}.{number}");
     let parent = source.parent().unwrap_or_else(|| Path::new("."));
-    let target_dir = if is_directory_writable(parent) {
-        parent.to_path_buf()
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
     } else {
-        std::env::temp_dir()
+        parent
+    };
+    let target_dir = if is_directory_writable(parent) {
+        std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf())
+    } else {
+        let tmp = std::env::temp_dir();
+        std::path::absolute(&tmp).unwrap_or(tmp)
     };
 
     (1u64..)
@@ -982,5 +989,35 @@ mod tests {
         let job_t6 = super::encode_job(&state, "t6").expect("t6 job");
         assert_eq!(job_t6.track, 2);
         assert_eq!(job_t6.audio_index, Some(1));
+    }
+
+    #[test]
+    fn encode_job_keeps_track_id_audio_index_after_reordering_and_absolutizes_output() {
+        // Tracks moved in mux order (t3/trackId=3 placed before t1/trackId=1) must
+        // still map to their immutable container audio stream index, not mux position.
+        let state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [
+                { "id": "f0", "fileName": "relative_movie.mp4" }
+            ],
+            "tracks": [
+                { "id": "t3", "type": "audio", "file": "f0", "trackId": 3, "language": "jpn" },
+                { "id": "t0", "type": "video", "file": "f0", "trackId": 0 },
+                { "id": "t1", "type": "audio", "file": "f0", "trackId": 1, "language": "eng" }
+            ]
+        }))
+        .expect("valid state");
+
+        let job_t1 = super::encode_job(&state, "t1").expect("t1 job");
+        assert_eq!(job_t1.track, 1);
+        assert_eq!(job_t1.audio_index, Some(0));
+        assert!(
+            std::path::Path::new(&job_t1.output).is_absolute(),
+            "encoded output path must be absolute even for relative source: {}",
+            job_t1.output
+        );
+
+        let job_t3 = super::encode_job(&state, "t3").expect("t3 job");
+        assert_eq!(job_t3.track, 3);
+        assert_eq!(job_t3.audio_index, Some(1));
     }
 }

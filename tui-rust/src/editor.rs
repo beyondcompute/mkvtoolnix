@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 /// If `LeaveAlternateScreen` succeeds but `disable_raw_mode` fails, it restores
 /// the alternate screen to avoid leaving the terminal in a broken state.
 pub fn release() -> Result<(), String> {
-    use crossterm::event::{DisableMouseCapture, PopKeyboardEnhancementFlags};
+    use crossterm::event::DisableMouseCapture;
     use crossterm::terminal::{disable_raw_mode, LeaveAlternateScreen};
 
-    let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+    crate::keys::pop_keyboard_enhancement();
     let screen_left = crossterm::execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
     if let Err(e) = screen_left {
         return Err(e.to_string());
@@ -22,14 +22,7 @@ pub fn release() -> Result<(), String> {
     if let Err(e) = disable_raw_mode() {
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
         let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture);
-        if crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) {
-            let flags = crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                | crossterm::event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
-            let _ = crossterm::execute!(
-                std::io::stdout(),
-                crossterm::event::PushKeyboardEnhancementFlags(flags)
-            );
-        }
+        let _ = crate::keys::push_keyboard_enhancement();
         return Err(e.to_string());
     }
 
@@ -37,20 +30,14 @@ pub fn release() -> Result<(), String> {
 }
 
 pub fn reclaim() -> Result<(), String> {
-    use crossterm::event::{
-        EnableMouseCapture, KeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-    };
+    use crossterm::event::EnableMouseCapture;
     use crossterm::terminal::{enable_raw_mode, EnterAlternateScreen};
 
     enable_raw_mode().map_err(|e| e.to_string())?;
     crossterm::execute!(std::io::stdout(), EnterAlternateScreen).map_err(|e| e.to_string())?;
 
     let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
-    if crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) {
-        let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-            | KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
-        let _ = crossterm::execute!(std::io::stdout(), PushKeyboardEnhancementFlags(flags));
-    }
+    let _ = crate::keys::push_keyboard_enhancement();
     Ok(())
 }
 
@@ -211,11 +198,62 @@ pub fn edit_in_place(path: &Path) -> Result<bool, String> {
     edit(path)
 }
 
+#[cfg(unix)]
+struct IgnoreSigintGuard {
+    previous: libc::sigaction,
+    installed: bool,
+}
+
+#[cfg(unix)]
+impl IgnoreSigintGuard {
+    fn install() -> Self {
+        let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
+        let mut ignore: libc::sigaction = unsafe { std::mem::zeroed() };
+        ignore.sa_sigaction = libc::SIG_IGN;
+        unsafe {
+            libc::sigemptyset(&mut ignore.sa_mask);
+        }
+        let installed =
+            unsafe { libc::sigaction(libc::SIGINT, &ignore, &mut previous) == 0 };
+        Self {
+            previous,
+            installed,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for IgnoreSigintGuard {
+    fn drop(&mut self) {
+        if self.installed {
+            unsafe {
+                libc::sigaction(libc::SIGINT, &self.previous, std::ptr::null_mut());
+            }
+        }
+    }
+}
+
 fn edit(path: &Path) -> Result<bool, String> {
     release()?;
     let guard = TerminalGuard::new();
 
     let mut command = build_command(&command(), path);
+    #[cfg(unix)]
+    let _sigint = {
+        use std::os::unix::process::CommandExt;
+        // Restore default SIGINT inside the editor child while ignoring it in mtx-tui
+        // so pressing Ctrl+C to cancel waiting on `$EDITOR` never kills the TUI.
+        unsafe {
+            command.pre_exec(|| {
+                let mut dfl: libc::sigaction = std::mem::zeroed();
+                dfl.sa_sigaction = libc::SIG_DFL;
+                libc::sigemptyset(&mut dfl.sa_mask);
+                libc::sigaction(libc::SIGINT, &dfl, std::ptr::null_mut());
+                Ok(())
+            });
+        }
+        IgnoreSigintGuard::install()
+    };
     let status = command.status();
 
     guard.defuse();

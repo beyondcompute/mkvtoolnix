@@ -912,7 +912,17 @@ impl App {
                         self.files
                             .scroll_to(offset, self.state.files.len(), file_rows)
                     }
-                    Pane::Tracks => self.tracks.scroll_to(offset, self.rows().len(), track_rows),
+                    Pane::Tracks => {
+                        let was_on = self.current_track().map(|track| track.id.clone());
+                        self.tracks.scroll_to(offset, self.rows().len(), track_rows);
+                        self.settle_focus();
+                        if self.current_track().map(|track| track.id.as_str()) != was_on.as_deref()
+                        {
+                            self.properties.scroll_to(0);
+                            self.properties.place(0);
+                            self.property_lines.clear();
+                        }
+                    }
                     Pane::Properties => self.properties.scroll_to(offset),
                 }
                 None
@@ -1017,8 +1027,8 @@ impl App {
         self.facts = Facts::of(&self.state);
         self.note_scans();
 
-        if let Some(id) = was_on
-            && let Some(at) = self.state.position_of(&id)
+        if let Some(id) = &was_on
+            && let Some(at) = self.state.position_of(id)
             && let Some(row) = self.rows().iter().position(|row| row.track() == Some(at))
         {
             let len = self.rows().len();
@@ -1034,6 +1044,21 @@ impl App {
         self.tracks.clamp_into(self.rows().len());
         self.files.clamp_into(self.state.files.len());
         self.settle_focus();
+
+        if self.current_track().map(|track| track.id.as_str()) != was_on.as_deref() {
+            self.properties.scroll_to(0);
+            self.properties.place(0);
+            self.property_lines.clear();
+        }
+
+        // Close any row-anchored mode whose anchored track no longer exists in the adopted state.
+        if let Anchor::Rows(anchored) = self.mode.anchor()
+            && anchored
+                .iter()
+                .any(|id| self.state.position_of(id).is_none())
+        {
+            self.mode = Mode::Browsing;
+        }
     }
 
     pub fn mode(&self) -> &Mode {

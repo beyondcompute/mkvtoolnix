@@ -151,3 +151,35 @@ atomic steps at actual lock boundaries, test blocked/intervening steps in
 gestures, and replay counterexamples against the real core. See the
 [scan lifecycle model](../../tests/model-checking/README.md) and
 [move checkpoints](protocol.md#files-and-tracks).
+
+## 14. Enforce path, identity, and lifecycle invariants at boundaries
+
+A cross-layer audit of `mkvtoolnix-core`, `mtx-encode`, and `mtx-tui` exposed
+three recurring failure modes where both halves looked right locally and broke
+at the seam:
+
+- **Child-process working directory (`scratch`).** `mkvtoolnix-core` and
+  `mtx-encode` run inside a disposable per-session `scratch` directory removed
+  on exit, while `mtx-tui` stays in the user's working directory. Relative paths
+  from Open/Save/Destination prompts, cover art, encoded `.mka` outputs,
+  `$TMPDIR`, or empty/relative `ToPreviousDirectory`/`ToFixedDirectory` settings
+  resolved inside `scratch` and vanished on quit. Absolutize paths on the
+  frontend ([`paths::absolutize`](../../tui-rust/src/paths.rs)) and reject
+  non-absolute output directories in
+  [`computeDestination`](../../src/mkvtoolnix-core/destination.cpp).
+- **Immutable identity over presentation order.** `merge.moveTracks` reorders
+  `state.tracks` without changing source container stream indices; deriving
+  `audioIndex` from `state.tracks` position caused `mtx-encode` to transcode and
+  replace the wrong audio stream. Compute container stream indices from
+  immutable `track_id` order ([`encode_job`](../../tui-rust/src/session.rs)),
+  and settle or cancel row-anchored UI modes when state updates move or remove
+  their track.
+- **Unregister before unlock, single-shot cleanup, shared terminal flags.**
+  Clearing `m_scanner` after unlocking `m_scanMutex` ([`rpc.cpp`](../../src/mkvtoolnix-core/rpc.cpp)),
+  re-running `WorkerGuard` cleanup in `Drop` after `send_outcome()`
+  ([`encode-rust/src/server.rs`](../../encode-rust/src/server.rs)), and pushing
+  Kitty keyboard enhancement flags without `REPORT_ALTERNATE_KEYS` in one of two
+  call sites ([`keys::push_keyboard_enhancement`](../../tui-rust/src/keys.rs))
+  all broke on handoffs. Clear active handles and emit terminal notifications
+  before releasing locks or marking idle, guard `Drop` against double reset, and
+  keep terminal mode push/pop in one shared helper.

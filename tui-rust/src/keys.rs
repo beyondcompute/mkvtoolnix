@@ -155,11 +155,44 @@ pub(crate) fn without_backtab_shift(code: KeyCode, modifiers: KeyModifiers) -> K
     }
 }
 
+/// Kitty keyboard enhancement flags shared by the terminal event loop and `$EDITOR` handoff.
+///
+/// `REPORT_ALTERNATE_KEYS` is required alongside `REPORT_EVENT_TYPES` so Kitty-protocol
+/// key repeats of shifted keys (e.g., holding `Shift+U` for Redo or `<`/`>` for reorder)
+/// deliver the shifted character rather than lowercase `u` + `SHIFT`.
+pub fn push_keyboard_enhancement() -> bool {
+    use crossterm::event::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+    use std::sync::OnceLock;
+
+    static SUPPORTS: OnceLock<bool> = OnceLock::new();
+    let supported = *SUPPORTS
+        .get_or_init(|| crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false));
+    if !supported {
+        return false;
+    }
+
+    let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+        | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
+
+    crossterm::execute!(std::io::stdout(), PushKeyboardEnhancementFlags(flags)).is_ok()
+}
+
+/// Restores the terminal's previous keyboard enhancement stack entry.
+pub fn pop_keyboard_enhancement() {
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::PopKeyboardEnhancementFlags
+    );
+}
+
 /// Returns whether `(code, modifiers)` matches `(binding_code, binding_modifiers)`.
 ///
-/// Ignores `SHIFT` on `KeyCode::Char(_)` (the character itself already encodes
-/// shifted state, while terminals differ on whether they also set `SHIFT`) and
-/// on `KeyCode::BackTab` (crossterm decodes CSI Z with `SHIFT`).
+/// Ignores `SHIFT` only on non-control, non-space, non-lowercase `KeyCode::Char(_)`
+/// bindings (such as `'U'`, `'<'`, `'>'`, `'?'`, where terminals and Kitty alternate-key
+/// decoding differ on whether `SHIFT` remains set) and on `KeyCode::BackTab`.
+/// Preserves `SHIFT` on `Ctrl+Shift+*`, `Shift+Space`, and lowercase `Char` + `SHIFT`
+/// so `Ctrl+Shift+U` never fires `Ctrl+U` and shifted repeats never trigger `Undo`.
 pub(crate) fn matches_binding(
     binding_code: KeyCode,
     binding_modifiers: KeyModifiers,
@@ -167,7 +200,13 @@ pub(crate) fn matches_binding(
     modifiers: KeyModifiers,
 ) -> bool {
     let modifiers = without_backtab_shift(code, modifiers);
-    let ignore_shift = matches!(code, KeyCode::Char(_));
+    let has_ctrl = binding_modifiers.contains(KeyModifiers::CONTROL)
+        || modifiers.contains(KeyModifiers::CONTROL);
+    let ignore_shift = !has_ctrl
+        && matches!(
+            binding_code,
+            KeyCode::Char(c) if c != ' ' && !c.is_lowercase()
+        );
     let without_shift = |modifiers: KeyModifiers| {
         if ignore_shift {
             modifiers.difference(KeyModifiers::SHIFT)
@@ -680,5 +719,53 @@ mod tests {
         assert!(keymap.iter().any(|binding| {
             binding.action == Action::FocusDestination && binding.hint.is_none()
         }));
+    }
+
+    #[test]
+    fn shift_is_preserved_on_ctrl_space_and_lowercase_bindings() {
+        let keymap = default_keymap();
+
+        // Ctrl+Shift+<letter> must not trigger Ctrl+<letter> (e.g. Ctrl+Shift+U != Ctrl+U).
+        assert_eq!(
+            action_for(
+                &keymap,
+                KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+            ),
+            None
+        );
+        assert_eq!(
+            action_for(
+                &keymap,
+                KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+            ),
+            None
+        );
+        // Shift+Space must not trigger bare Space.
+        assert_eq!(
+            action_for(&keymap, KeyEvent::new(KeyCode::Char(' '), KeyModifiers::SHIFT)),
+            None
+        );
+        // Kitty shifted-lowercase repeats (`Char('u'), SHIFT`) must never trigger lowercase `Undo`.
+        assert_eq!(
+            action_for(&keymap, KeyEvent::new(KeyCode::Char('u'), KeyModifiers::SHIFT)),
+            None
+        );
+        // Shifted symbols / uppercase bindings still work with or without SHIFT.
+        assert_eq!(
+            action_for(&keymap, KeyEvent::new(KeyCode::Char('U'), KeyModifiers::SHIFT)),
+            Some(Action::Redo)
+        );
+        assert_eq!(
+            action_for(&keymap, KeyEvent::new(KeyCode::Char('U'), KeyModifiers::NONE)),
+            Some(Action::Redo)
+        );
+        assert_eq!(
+            action_for(&keymap, KeyEvent::new(KeyCode::Char('<'), KeyModifiers::SHIFT)),
+            Some(Action::Reorder(Direction::Up))
+        );
+        assert_eq!(
+            action_for(&keymap, KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
+            Some(Action::CyclePane(Direction::Up))
+        );
     }
 }

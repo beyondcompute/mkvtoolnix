@@ -55,6 +55,10 @@ pub fn dispatch_actions<B: ratatui::backend::Backend>(
     actions: impl IntoIterator<Item = app::Action>,
 ) {
     for action in actions {
+        if let Some(request) = application.settle_before(action) {
+            apply(client, encoder, application, request, reordering);
+        }
+
         if !application.is_available(action) {
             continue;
         }

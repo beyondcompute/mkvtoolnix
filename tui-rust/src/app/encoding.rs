@@ -422,6 +422,11 @@ impl App {
     pub fn encoded(&mut self, made: String, from: String) {
         self.encoded_from.insert(made.clone(), from);
 
+        // Do not hijack the track cursor while the user is editing a cell or modal.
+        if !matches!(self.mode, Mode::Browsing) {
+            return;
+        }
+
         if let Some(at) = self.rows().iter().position(|row| {
             row.track()
                 .and_then(|at| self.state.track(at))
@@ -429,7 +434,8 @@ impl App {
                 == Some(made.as_str())
         }) {
             let rows = self.rows().len();
-            self.tracks.move_to(at, rows, rows);
+            self.tracks.place(at, rows);
+            self.tracks.follow(rows, self.showing.0);
         }
     }
 

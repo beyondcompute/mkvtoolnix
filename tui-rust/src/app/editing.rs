@@ -478,6 +478,47 @@ impl App {
         })
     }
 
+    /// Settles an open inline `Mode::Choosing` before executing an action that
+    /// leaves the language cell, replaces `self.mode`, or mutates track identity.
+    pub fn settle_before(&mut self, action: Action) -> Option<Request> {
+        if !matches!(self.mode, Mode::Choosing(_)) {
+            return None;
+        }
+
+        match action {
+            Action::Undo | Action::Redo => {
+                self.stop_typing();
+                None
+            }
+            Action::ActivateCell(row, column)
+                if column != crate::layout::Column::Language
+                    || row != self.tracks.cursor() =>
+            {
+                self.commit_typing()
+            }
+            Action::PointCell(row, column)
+                if column != crate::layout::Column::Language
+                    || row != self.tracks.cursor() =>
+            {
+                self.commit_typing()
+            }
+            Action::Focus(pane) if pane != super::Pane::Tracks => self.commit_typing(),
+            Action::FocusDestination
+            | Action::Help
+            | Action::Open
+            | Action::OpenAttachments
+            | Action::Save
+            | Action::EditDestination
+            | Action::EditRow
+            | Action::EditColumn
+            | Action::CoverArt
+            | Action::Encode
+            | Action::Mux
+            | Action::ClearCell => self.commit_typing(),
+            _ => None,
+        }
+    }
+
     /// Commits and closes any row-anchored surface if the cursor has moved off its anchored rows.
     pub fn settle_the_surface(&mut self) -> Option<Request> {
         let Anchor::Rows(anchored) = self.mode.anchor() else {

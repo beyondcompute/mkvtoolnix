@@ -4852,3 +4852,93 @@ use unicode_segmentation::UnicodeSegmentation;
         app.act(Action::Quit);
         assert!(!app.running);
     }
+
+    #[test]
+    fn encoded_preserves_cursor_while_editing_inline() {
+        let mut app = app_with(1, &["audio", "audio"]);
+        app.set_editable_columns(vec![crate::layout::Column::Name]);
+        app.set_viewport(6, 4, 4, 0);
+
+        // Start inline Name editing on track 0.
+        app.act(Action::ActivateCell(0, crate::layout::Column::Name));
+        assert!(app.mode.entering().is_some(), "expected inline Name edit");
+
+        // Background encode completion must not hijack the cursor away from track 0.
+        app.encoded("t1".to_owned(), "t0".to_owned());
+        assert_eq!(app.tracks.cursor(), 0);
+        assert!(app.mode.entering().is_some());
+    }
+
+    #[test]
+    fn scroll_to_snaps_off_attachments_rule_and_resets_properties() {
+        let json = r#"{
+            "global": {},
+            "files": [{"id": "f0", "fileName": "/f0.mkv"}],
+            "tracks": [
+                {"id": "t0", "type": "video", "copy": true, "enabled": true, "file": "f0"},
+                {"id": "t1", "type": "audio", "copy": true, "enabled": true, "file": "f0"}
+            ],
+            "attachments": [
+                {"id": "a0", "name": "cover.jpg", "mimeType": "image/jpeg", "size": 100}
+            ]
+        }"#;
+        let mut app = App::new(serde_json::from_str(json).expect("fixture"));
+        app.set_viewport(1, 3, 2, 20);
+        app.act(Action::CrossPane(Side::Right));
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.properties.scroll(), 1);
+
+        // Row 2 is Row::AttachmentsRule; scrolling to offset 2 must snap off the divider
+        // onto a selectable row and reset the details scroll.
+        app.act(Action::ScrollTo(Pane::Tracks, 2));
+        assert!(
+            !matches!(app.rows().get(app.tracks.cursor()), Some(Row::AttachmentsRule)),
+            "ScrollTo must not leave cursor on Row::AttachmentsRule"
+        );
+        assert_eq!(app.properties.scroll(), 0);
+    }
+
+    #[test]
+    fn adopt_clears_row_anchored_mode_when_track_disappears() {
+        let mut app = app_with(1, &["audio", "audio"]);
+        app.set_editable_columns(vec![crate::layout::Column::Name]);
+        app.act(Action::MoveCursor(Direction::Down));
+        assert_eq!(app.tracks.cursor(), 1);
+        app.act(Action::ActivateCell(1, crate::layout::Column::Name));
+        assert!(app.mode.entering().is_some());
+
+        // Adopt a state where `t1` no longer exists.
+        let smaller = app_with(1, &["audio"]).state;
+        app.adopt(smaller);
+        assert!(
+            app.mode.entering().is_none(),
+            "stale inline edit must close when its track disappears"
+        );
+    }
+
+    #[test]
+    fn settle_before_commits_language_choice_before_same_row_activate_and_cancels_before_undo() {
+        let mut app = app_with(1, &["audio"]);
+        app.set_editable_columns(vec![
+            crate::layout::Column::Language,
+            crate::layout::Column::Name,
+        ]);
+        let matches = vec![crate::model::Language {
+            tag: "fra".to_owned(),
+            name: "French".to_owned(),
+            common: true,
+        }];
+
+        assert!(app.type_into_cell("fr".to_owned(), matches.clone()));
+        let committed = app.settle_before(Action::ActivateCell(0, crate::layout::Column::Name));
+        assert!(
+            matches!(&committed, Some(Request::SetTrack { property, value, .. }) if property == "language" && *value == serde_json::json!("fra")),
+            "expected same-row ActivateCell to commit pending language choice, got {committed:?}"
+        );
+        assert!(app.typing().is_none());
+
+        // Undo cancels Choosing cleanly instead of committing onto a changing state.
+        assert!(app.type_into_cell("fr".to_owned(), matches));
+        assert_eq!(app.settle_before(Action::Undo), None);
+        assert!(app.typing().is_none());
+    }

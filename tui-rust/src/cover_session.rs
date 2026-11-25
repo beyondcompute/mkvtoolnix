@@ -150,10 +150,8 @@ impl Editing {
         if existing.is_none() {
             self.candidates.push(Candidate {
                 name: name.to_string_lossy().into_owned(),
-                path: Some(canonical),
-                source: CoverSource::Path {
-                    path: path.to_string_lossy().into_owned(),
-                },
+                path: Some(canonical.clone()),
+                source: CoverSource::Path { path: canonical },
             });
         }
         self.picker = None;

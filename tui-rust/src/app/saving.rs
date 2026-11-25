@@ -521,7 +521,7 @@ impl App {
                 match parent.as_ref() {
                     "" | "." => crate::paths::current_directory(),
                     "/" => "/".to_owned(),
-                    _ => format!("{parent}/"),
+                    _ => crate::paths::absolutize(&format!("{parent}/")),
                 }
             });
         let name = path
@@ -675,7 +675,7 @@ impl App {
             return;
         };
         if field.directory_error().is_none() && !field.directory().is_empty() {
-            self.opened_in = Some(field.directory().to_owned());
+            self.opened_in = Some(crate::paths::absolutize(field.directory()));
         }
     }
 
@@ -745,7 +745,8 @@ impl App {
         }
 
         let destination = field.is_destination();
-        let path = std::path::Path::new(&crate::paths::expand(field.listing()))
+        let directory = crate::paths::absolutize(field.listing());
+        let path = std::path::Path::new(&directory)
             .join(field.name())
             .to_string_lossy()
             .into_owned();
@@ -809,10 +810,11 @@ impl App {
             return refuse(field, "enter one directory name");
         }
 
-        let target = std::path::Path::new(&crate::paths::expand(field.listing())).join(&name);
+        let parent = crate::paths::absolutize(field.listing());
+        let target = std::path::Path::new(&parent).join(&name);
         match std::fs::create_dir(&target) {
             Ok(()) => {
-                let into = format!("{}{name}/", field.listing());
+                let into = crate::paths::with_separator(&target);
                 field.creating = None;
                 field.walk_to(into);
                 true
@@ -995,6 +997,32 @@ mod tests {
             app.mode().confirming().is_some(),
             "activating an existing configuration did not ask to replace it"
         );
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn relative_destination_resolves_to_absolute_path() {
+        let at = scratch("save-relative-dest");
+        let mut app = saving_at(&at, "suggested");
+        app.act(Action::EditDestination);
+
+        let len = app.saving().expect("saving").value().chars().count();
+        for _ in 0..len {
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        typed_save(&mut app, "definitely-not-existing-output-12345.mkv");
+
+        let request = app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        let Some(Request::SetGlobal { key, value }) = request else {
+            panic!("expected SetGlobal destination, got {request:?}");
+        };
+        assert_eq!(key, "destination");
+        let expected = std::env::current_dir()
+            .expect("cwd")
+            .join("definitely-not-existing-output-12345.mkv");
+        assert_eq!(std::path::Path::new(&value), expected.as_path());
+        assert!(std::path::Path::new(&value).is_absolute());
 
         let _ = std::fs::remove_dir_all(&at);
     }

@@ -98,15 +98,24 @@ impl State {
         }
     }
 
-    fn finish_worker(&self) {
+    fn kill_active_child(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mut child) = inner.child.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+
+    fn mark_idle(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.phase = RunPhase::Idle;
         self.encoding.store(false, Ordering::SeqCst);
         self.stopping.store(false, Ordering::SeqCst);
+    }
+
+    fn finish_worker(&self) {
+        self.kill_active_child();
+        self.mark_idle();
     }
 
     fn join_worker(&self) {
@@ -117,12 +126,6 @@ impl State {
             .take();
         if let Some(worker) = worker {
             let _ = worker.join();
-        }
-    }
-
-    fn reap_finished_worker(&self) {
-        if !self.encoding.load(Ordering::SeqCst) {
-            self.join_worker();
         }
     }
 }
@@ -182,14 +185,15 @@ impl WorkerGuard {
         }
     }
 
-    fn cleanup_and_reset(&mut self) {
+    fn cleanup_resources(&mut self) {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
-        // Kill/reap any child still registered in state and reset encoding/phase before
-        // joining complaints (so stderr reaches EOF) and before emitting FINISHED.
-        self.state.finish_worker();
+        // Kill/reap any child still registered in state so stderr reaches EOF
+        // before joining complaints, while keeping phase non-Idle until after
+        // FINISHED is emitted so a new run cannot slip in ahead of FINISHED.
+        self.state.kill_active_child();
         if let Some(complaints) = self.complaints.take() {
             let _ = complaints.join();
         }
@@ -201,25 +205,27 @@ impl WorkerGuard {
     fn send_outcome(&mut self, outcome: wire::Finished) {
         if !self.outcome_sent {
             self.outcome_sent = true;
-            self.cleanup_and_reset();
+            self.cleanup_resources();
             self.output.notify(
                 wire::note::FINISHED,
                 serde_json::to_value(outcome).unwrap_or_default(),
             );
+            self.state.mark_idle();
         }
     }
 }
 
 impl Drop for WorkerGuard {
     fn drop(&mut self) {
-        self.cleanup_and_reset();
         if !self.outcome_sent {
             self.outcome_sent = true;
+            self.cleanup_resources();
             let failure = failed("the encode worker terminated unexpectedly".to_owned());
             self.output.notify(
                 wire::note::FINISHED,
                 serde_json::to_value(failure).unwrap_or_default(),
             );
+            self.state.mark_idle();
         }
     }
 }
@@ -433,9 +439,6 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         asked.audio_index,
     )?;
 
-    // Reap the previous completed worker before its slot is reused.
-    state.reap_finished_worker();
-
     {
         let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.phase != RunPhase::Idle || state.encoding.swap(true, Ordering::SeqCst) {
@@ -445,6 +448,10 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
         inner.child = None;
     }
     state.stopping.store(false, Ordering::SeqCst);
+
+    // Reap the previous completed worker after reserving the running slot
+    // (its outcome was already emitted and state marked Idle before exiting).
+    state.join_worker();
 
     if std::fs::symlink_metadata(target).is_ok() {
         state.finish_worker();
@@ -908,5 +915,57 @@ mod tests {
         }
 
         assert_eq!(times, vec![1_000_000, 2_000_000]);
+    }
+
+    #[test]
+    fn worker_guard_drop_after_send_outcome_does_not_clobber_next_job() {
+        use super::{RunPhase, WorkerGuard};
+        use std::sync::atomic::Ordering;
+
+        let output = Arc::new(Output {
+            lock: Mutex::new(()),
+        });
+        let state = Arc::new(State::default());
+
+        let temp1 = std::env::temp_dir().join(format!("mtx-test-guard-next1-{}", std::process::id()));
+        let temp2 = std::env::temp_dir().join(format!("mtx-test-guard-next2-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&temp1);
+        let _ = std::fs::create_dir_all(&temp2);
+
+        // Simulate Worker 1 having already completed send_outcome(), after which
+        // Worker 2 immediately started and set phase = Running, encoding = true.
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.phase = RunPhase::Running;
+            state.encoding.store(true, Ordering::SeqCst);
+        }
+
+        let mut finished_guard = WorkerGuard::new(Arc::clone(&state), Arc::clone(&output), temp1.clone());
+        finished_guard.outcome_sent = true;
+        drop(finished_guard);
+
+        assert!(
+            state.encoding.load(Ordering::SeqCst),
+            "dropping an already-finished guard must not clear the next job's encoding flag"
+        );
+        assert_eq!(
+            state.inner.lock().unwrap().phase,
+            RunPhase::Running,
+            "dropping an already-finished guard must not reset the next job's phase to Idle"
+        );
+        assert!(
+            temp2.exists(),
+            "unrelated staging directory must remain untouched"
+        );
+
+        // And a real send_outcome() cleans up its own staging dir and transitions to Idle.
+        let mut active_guard = WorkerGuard::new(Arc::clone(&state), Arc::clone(&output), temp2.clone());
+        active_guard.send_outcome(super::failed("test outcome".to_owned()));
+        assert!(!state.encoding.load(Ordering::SeqCst));
+        assert_eq!(state.inner.lock().unwrap().phase, RunPhase::Idle);
+        assert!(!temp2.exists(), "send_outcome must clean up its staging dir");
+
+        let _ = std::fs::remove_dir_all(&temp1);
+        let _ = std::fs::remove_dir_all(&temp2);
     }
 }

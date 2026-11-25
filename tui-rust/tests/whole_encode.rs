@@ -437,23 +437,17 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
         "the encode added something other than one audio track: {kinds:?}"
     );
 
-    // Two undos put the ticks back where they were.
-    //
-    // `merge.addFiles` clears the undo stack, so the file itself cannot be
-    // taken back -- but the choice of which track goes into the output can, and
-    // that is the part worth changing your mind about. One `u` used to restore
-    // the original and leave the substitute ticked as well: both in the output.
-    for _ in 0..2 {
-        harness.act(Action::Undo);
-    }
+    // One undo takes back the whole encoded installation: removing the produced
+    // file/tracks and restoring the original tick in a single step.
+    harness.act(Action::Undo);
 
     assert!(
         harness.track(&original).copy,
         "undo did not put the original back"
     );
     assert!(
-        !harness.track(&made).copy,
-        "undo left the substitute ticked as well"
+        harness.app.state.tracks.iter().all(|track| track.id != made),
+        "undo left the encoded replacement in the table"
     );
     assert!(
         harness.track(&other).copy,

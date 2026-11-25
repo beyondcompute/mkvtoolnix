@@ -15,20 +15,11 @@ use super::dispatch::{dispatch_actions, language_key};
 
 /// Requests the Kitty keyboard enhancement protocol for unambiguous modifiers and release events.
 fn request_unambiguous_keys() -> bool {
-    use crossterm::event::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
-
-    let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-        | KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
-
-    crossterm::execute!(std::io::stdout(), PushKeyboardEnhancementFlags(flags)).is_ok()
-        && crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
+    keys::push_keyboard_enhancement()
 }
 
 fn release_unambiguous_keys() {
-    let _ = crossterm::execute!(
-        std::io::stdout(),
-        crossterm::event::PopKeyboardEnhancementFlags
-    );
+    keys::pop_keyboard_enhancement();
 }
 
 /// Prints raw key events as delivered by the terminal (`--keys`).
@@ -548,6 +539,16 @@ pub fn interactive(
                         if application.is_available(action) {
                             application.act(action);
                         }
+                    }
+
+                    if let Some(request) = application.settle_the_surface() {
+                        apply(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            request,
+                            &mut reordering,
+                        );
                     }
 
                     continue;

@@ -93,7 +93,8 @@ impl Opening {
     }
 
     pub(super) fn absolute(&self, entry: &crate::paths::Entry) -> Option<String> {
-        (!entry.directory).then(|| crate::paths::taken(self.query.as_str(), entry))
+        (!entry.directory)
+            .then(|| crate::paths::absolutize(&crate::paths::taken(self.query.as_str(), entry)))
     }
 
     pub fn matches(&self) -> &[crate::paths::Entry] {
@@ -327,9 +328,14 @@ impl Opening {
     }
 
     fn chosen_path(&self) -> String {
-        match self.chosen() {
+        let path = match self.chosen() {
             Some(entry) => crate::paths::taken(self.query.as_str(), entry),
             None => crate::paths::expand(self.query.as_str()),
+        };
+        if path.is_empty() {
+            path
+        } else {
+            crate::paths::absolutize(&path)
         }
     }
 
@@ -564,7 +570,7 @@ impl App {
         self.opened_in = field
             .query()
             .rfind('/')
-            .map(|cut| field.query()[..=cut].to_owned());
+            .map(|cut| crate::paths::absolutize(&field.query()[..=cut]));
     }
 
     pub fn point_in_opening(&mut self, entry: usize) -> bool {
@@ -586,11 +592,21 @@ impl App {
     }
 
     fn commit_opening(&mut self) -> Option<Request> {
-        let Mode::Opening(field) = &mut self.mode else {
-            return None;
+        let has_marked = match &self.mode {
+            Mode::Opening(field) => !field.marked.is_empty(),
+            _ => return None,
         };
-        if field.walk_if_directory() {
-            return None;
+
+        if !has_marked {
+            let Mode::Opening(field) = &mut self.mode else {
+                return None;
+            };
+            if field.walk_if_directory() {
+                return None;
+            }
+            if field.chosen_path().is_empty() {
+                return None;
+            }
         }
 
         self.remember_opening();
@@ -599,13 +615,21 @@ impl App {
             return None;
         };
 
-        let path = field.chosen_path();
+        let paths = if !field.marked.is_empty() {
+            field.marked
+        } else {
+            let path = field.chosen_path();
+            if path.is_empty() {
+                return None;
+            }
+            vec![path]
+        };
 
-        if path.is_empty() {
-            return None;
-        }
-
-        if crate::paths::is_configuration(&path) && matches!(field.what, Opens::Beside) {
+        if paths.len() == 1
+            && crate::paths::is_configuration(&paths[0])
+            && matches!(field.what, Opens::Beside)
+        {
+            let path = paths.into_iter().next().expect("checked len == 1");
             if !self.facts.open() {
                 return Some(Request::OpenConfig { path });
             }
@@ -619,11 +643,6 @@ impl App {
 
             return None;
         }
-
-        let paths = match field.marked.is_empty() {
-            true => vec![path],
-            false => field.marked.clone(),
-        };
 
         Some(match field.what {
             Opens::Beside => Request::AddFiles { paths },
@@ -1476,5 +1495,97 @@ mod tests {
                 path: String::new(),
             })
         );
+    }
+
+    #[test]
+    fn marked_files_win_over_cursor_on_config_or_directory() {
+        let directory = scratch("marked-wins");
+        std::fs::create_dir_all(directory.join("sub")).expect("subdir");
+        std::fs::write(directory.join("a.mkv"), b"").expect("a.mkv");
+        std::fs::write(directory.join("b.mtxcfg"), b"{}").expect("b.mtxcfg");
+        std::fs::write(directory.join("c.mkv"), b"").expect("c.mkv");
+
+        // Marking `a.mkv` steps cursor onto `b.mtxcfg`; Enter must open `a.mkv`,
+        // not discard the mark and confirm-open `b.mtxcfg`.
+        let mut app = App::starting_from(
+            crate::preview::sample_state(),
+            Some(format!("{}/", directory.display())),
+        );
+        app.act(Action::Open);
+        // Matches: [.., sub/, a.mkv, b.mtxcfg, c.mkv] -> step onto a.mkv (index 2).
+        app.point_in_opening(2);
+        assert_eq!(
+            app.opening().unwrap().chosen().map(|e| e.name.as_str()),
+            Some("a.mkv")
+        );
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(
+            app.opening().unwrap().chosen().map(|e| e.name.as_str()),
+            Some("b.mtxcfg")
+        );
+
+        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            matches!(&request, Some(Request::AddFiles { paths }) if paths.len() == 1 && paths[0].ends_with("/a.mkv")),
+            "expected marked a.mkv to be added, got {request:?}"
+        );
+        assert!(
+            app.mode().confirming().is_none(),
+            "unmarked cursor .mtxcfg must not hijack marked files"
+        );
+
+        // Moving cursor onto a directory while a file is marked still commits the marked file on Enter.
+        app.act(Action::Open);
+        app.point_in_opening(2);
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.point_in_opening(0); // `..`
+        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            matches!(&request, Some(Request::AddFiles { paths }) if paths.len() == 1 && paths[0].ends_with("/a.mkv")),
+            "expected marked a.mkv to be added when cursor is on .., got {request:?}"
+        );
+
+        // Marking a single `.mtxcfg` while cursor moves onto `c.mkv` routes to OpenConfig confirmation.
+        app.act(Action::Open);
+        app.point_in_opening(3); // b.mtxcfg
+        assert_eq!(
+            app.opening().unwrap().chosen().map(|e| e.name.as_str()),
+            Some("b.mtxcfg")
+        );
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
+        assert!(
+            app.mode()
+                .confirming()
+                .is_some_and(|c| c.question().contains("b.mtxcfg")),
+            "marked .mtxcfg should prompt to replace open configuration"
+        );
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn relative_open_query_resolves_to_absolute_path() {
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+
+        // Clear the prefilled directory query down to empty, then type a relative file name.
+        let len = app.opening().unwrap().query().chars().count();
+        for _ in 0..len {
+            app.key_in_opening(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        typed(&mut app, "definitely-not-a-real-file-12345.mkv");
+
+        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        let Some(Request::AddFiles { paths }) = request else {
+            panic!("expected AddFiles, got {request:?}");
+        };
+        assert_eq!(paths.len(), 1);
+        assert!(
+            std::path::Path::new(&paths[0]).is_absolute(),
+            "relative typed path must be absolutized before RPC dispatch: {}",
+            paths[0]
+        );
+        assert!(paths[0].ends_with("definitely-not-a-real-file-12345.mkv"));
     }
 }

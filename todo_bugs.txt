@@ -11,7 +11,7 @@ decisions and invariants belong in `doc/frontend-decoupling/` and
 HIGH SEVERITY: DATA LOSS, WRONG TRACK, CRASHES & DESTRUCTIVE INPUT
 ------------------------------------------------------------------
 
-[ ] Reordering audio tracks causes `encode_job` to encode and replace the wrong audio track.
+[x] Reordering audio tracks causes `encode_job` to encode and replace the wrong audio track.
     Files: tui-rust/src/session.rs:646-658, encode-rust/src/ffmpeg.rs:652-678,
            src/mkvtoolnix-core/rpc.cpp:489,2127
     Problem: `encode_job` computes `audio_index` via `.position()` in
@@ -24,7 +24,7 @@ HIGH SEVERITY: DATA LOSS, WRONG TRACK, CRASHES & DESTRUCTIVE INPUT
     `track_id()` is strictly less than the target's `track_id()` (sorted by
     immutable `track_id`), and add a regression test with reordered audio tracks.
 
-[ ] Resolve relative paths against `mtx-tui` CWD before sending to child processes running in disposable `scratch` CWD.
+[x] Resolve relative paths against `mtx-tui` CWD before sending to child processes running in disposable `scratch` CWD.
     Files: tui-rust/src/main.rs:131-135,191,247, tui-rust/src/paths.rs:37,122-132,280-288,
            tui-rust/src/app/saving.rs:214-220,259-264,748-775,
            tui-rust/src/app/opening.rs:329-334,602-632,
@@ -43,11 +43,11 @@ HIGH SEVERITY: DATA LOSS, WRONG TRACK, CRASHES & DESTRUCTIVE INPUT
         output written into `scratch` and deleted on quit.
     (5) Relative `$TMPDIR` (`paths.rs:37`) is not absolutized, so children
         resolve relative `scratch` paths twice (breaking `editTags`/`viewAttachment`).
-    Fix: Absolutize paths against `current_dir()` in `paths::expand` /
-    `create_private_temp_dir` / `saving` / `opening` / `available_encoded_path`,
-    and send `canonical` in `cover_session.rs:155`.
+    Fix: Absolutize paths against `current_dir()` in `paths::absolutize` /
+    `create_private_temp_dir` / `saving` / `opening` / `available_encoded_path` /
+    `main.rs`, and send `canonical` in `cover_session.rs`.
 
-[ ] `Opening::commit_opening` checks cursor row (`is_configuration` / empty) before `field.marked`.
+[x] `Opening::commit_opening` checks cursor row (`is_configuration` / empty) before `field.marked`.
     Files: tui-rust/src/app/opening.rs:588-633
     Problem: Marking files with `Space` auto-steps the cursor onto the next row.
     If that row is a `.mtxcfg`, pressing `Enter` hits `is_configuration(&path)`
@@ -59,7 +59,7 @@ HIGH SEVERITY: DATA LOSS, WRONG TRACK, CRASHES & DESTRUCTIVE INPUT
     inspecting `field.chosen_path()`, validate before taking `self.mode`, and
     handle marked `.mtxcfg` explicitly.
 
-[ ] Fix Kitty keyboard protocol + `SHIFT` stripping (`Ctrl+Shift` collisions and held `Shift+U` turning Redo into Undo).
+[x] Fix Kitty keyboard protocol + `SHIFT` stripping (`Ctrl+Shift` collisions and held `Shift+U` turning Redo into Undo).
     Files: tui-rust/src/keys.rs:163-180, tui-rust/src/runtime/terminal.rs:20-21,
            tui-rust/src/app/text.rs:121-127, tui-rust/src/app/opening.rs:495,
            tui-rust/src/app/saving.rs:595
@@ -75,9 +75,9 @@ HIGH SEVERITY: DATA LOSS, WRONG TRACK, CRASHES & DESTRUCTIVE INPUT
     1 uppercase char followed by lowercase repeats.
     Fix: Only ignore `SHIFT` on unmodified non-control `Char` bindings (never
     when `CONTROL` is set or on `' '` / lowercase letters with `SHIFT`), and
-    request `REPORT_ALTERNATE_KEYS` (or normalize shifted repeat events).
+    request `REPORT_ALTERNATE_KEYS` in `keys::push_keyboard_enhancement`.
 
-[ ] Isolate `SIGINT` (`Ctrl+C`) while `$EDITOR` is open so cancelling the editor does not kill `mtx-tui`.
+[x] Isolate `SIGINT` (`Ctrl+C`) while `$EDITOR` is open so cancelling the editor does not kill `mtx-tui`.
     Files: tui-rust/src/editor.rs:22,214-227
     Problem: `editor::release()` disables raw mode (re-enabling `ISIG`), then
     spawns `$EDITOR` in the same foreground process group while `mtx-tui` keeps
@@ -85,10 +85,9 @@ HIGH SEVERITY: DATA LOSS, WRONG TRACK, CRASHES & DESTRUCTIVE INPUT
     (`code --wait`, `subl -w`, `ed`) immediately kills `mtx-tui` without running
     `reclaim()`, `TempFileGuard`, `Scratch::drop`, or child shutdown.
     Fix: Ignore `SIGINT` in the parent process around `command.status()` on Unix
-    (restoring the previous disposition in a RAII guard while the child resets
-    `SIGINT` to `SIG_DFL` via `pre_exec` or inherits default before parent ignores).
+    with an RAII guard while the child resets `SIGINT` to `SIG_DFL` via `pre_exec`.
 
-[ ] Settle/guard inline editors across background `encoded()` and scrollbar `ScrollTo`; prevent `ScrollTo` landing on `Row::AttachmentsRule`.
+[x] Settle/guard inline editors across background `encoded()` and scrollbar `ScrollTo`; prevent `ScrollTo` landing on `Row::AttachmentsRule`.
     Files: tui-rust/src/app/encoding.rs:422-434, tui-rust/src/app/mod.rs:908-919,1008-1037,
            tui-rust/src/runtime/terminal.rs:298-324,543-554, tui-rust/src/app/editing.rs:497-503
     Problem: (1) When `drain_encoder` → `encoded()` moves `tracks.cursor` to a
@@ -103,11 +102,12 @@ HIGH SEVERITY: DATA LOSS, WRONG TRACK, CRASHES & DESTRUCTIVE INPUT
     (3) `adopt()` never resets `properties` when the current track changes and
     never closes `Mode::Encoding`/`Mode::CoverArt` if their anchored track
     disappears.
-    Fix: Settle or cancel stale row-anchored modes when `encoded()`/`adopt()`/
-    scrollbar `ScrollTo` moves or removes the anchored track, ensure `ScrollTo`
-    snaps off non-selectable rows and resets `properties` on track change.
+    Fix: Guard `encoded()` cursor move to `Mode::Browsing` (using `place` +
+    `follow(rows, self.showing.0)`), settle/snap `ScrollTo` off non-selectable
+    rows and reset `properties`, settle surface after scrollbar drag, and reset
+    stale row-anchored modes + `properties` in `adopt()`.
 
-[ ] Fix confirmation dialog `hit()` firing `Yes`/`No` on left border, clipped bottom border, or zero-rendered buttons.
+[x] Fix confirmation dialog `hit()` firing `Yes`/`No` on left border, clipped bottom border, or zero-rendered buttons.
     Files: tui-rust/src/ui/confirm.rs:46-81
     Problem: `confirm::hit` tests outer `placement.holds(x, y)` instead of inner
     bounds and uses `x.saturating_sub(area.x + 1)`. At width <= 21 (`from == 0`),
@@ -116,6 +116,102 @@ HIGH SEVERITY: DATA LOSS, WRONG TRACK, CRASHES & DESTRUCTIVE INPUT
     buttons are clipped out of view yet clicking the border still fires `Yes`/`No`.
     Also missing `to - from >= 2` guard when `path_box::button()` returns `""`.
     Fix: Reject clicks outside the inner rect (`x <= area.x || x >= area.x + width - 1 || y <= area.y || y >= area.y + height - 1`) and require `to - from >= 2`.
+
+[x] Fix `WorkerGuard::drop` double `cleanup_and_reset()` killing the next encode job's `ffmpeg` mid-run.
+    Files: encode-rust/src/server.rs:185-225,436-447
+    Problem: `WorkerGuard::drop()` unconditionally calls `self.cleanup_and_reset()`
+    even after `send_outcome()` already ran it and marked `state` idle. If
+    Worker 2 starts before Worker 1 finishes dropping, Worker 1's `Drop` calls
+    `state.finish_worker()` a second time, killing Worker 2's active `ffmpeg`
+    and resetting `phase = Idle`.
+    Fix: Guard all cleanup/notification/reset in `Drop` with `if !self.outcome_sent`,
+    emit `encode.finished` before `mark_idle()`, and reserve `RunPhase::Running`
+    before `join_worker()`.
+
+[x] Share Kitty keyboard enhancement flags (with `REPORT_ALTERNATE_KEYS`) between `runtime/terminal.rs` and `editor.rs`.
+    Files: tui-rust/src/editor.rs:25-32,49-53, tui-rust/src/runtime/terminal.rs:17-32
+    Problem: `editor::release` / `editor::reclaim` duplicate Kitty flags without
+    `REPORT_ALTERNATE_KEYS`, re-introducing the `Shift+U` Undo/Redo and shifted
+    repeat bugs after every `$EDITOR` session (and re-querying
+    `supports_keyboard_enhancement()` synchronously on every exit).
+    Fix: Shared cached `keys::push_keyboard_enhancement()` / `pop_keyboard_enhancement()`.
+
+[x] Settle `Mode::Choosing` before same-row `ActivateCell` or modal-opening transitions overwrite `self.mode`.
+    Files: tui-rust/src/app/mod.rs:904-907,924-969, tui-rust/src/app/editing.rs:237,482-505,
+           tui-rust/src/runtime/dispatch.rs:57-79
+    Problem: Clicking another column on the same track (`ActivateCell`) or
+    clicking modal status-bar hints (`? help`, `ctrl+o attach`) while
+    `Mode::Choosing` has uncommitted language input overwrites `self.mode` before
+    `settle_the_surface()`, silently dropping the language edit. Clicking
+    `U redo` / `ctrl+x` during `Mode::Choosing` can commit onto a deleted track
+    or leave `Typing.was` stale.
+    Fix: Added `App::settle_before(action)` called in `dispatch_actions` before
+    `act(action)` to commit (or cancel on Undo/Redo) `Mode::Choosing` cleanly.
+
+[x] Unregister `m_scanner` before `scanning.unlock()` in `merge.measure` and guard `scanningWith(nullptr)` by generation.
+    Files: src/mkvtoolnix-core/rpc.cpp:1158-1246, src/mkvtoolnix-core/session.cpp:331-347
+    Problem: Worker 1 calls `scanning.unlock()` at `rpc.cpp:1243` before its
+    `at_scope_exit_c forget` runs `m_session.scanningWith(nullptr)` after
+    `notify()`. Worker 2 acquires `m_scanMutex` and registers `m_scanner = &info2`,
+    then Worker 1's `forget` wipes `m_scanner = nullptr`, hanging file-close
+    cancellation and `core.shutdown`.
+    Fix: Unregister `m_scanner` before `scanning.unlock()` and only clear
+    `m_scanner` in `Session::scanningWith(nullptr, id, gen)` when
+    `generation == 0 || m_scannerGeneration == generation`.
+
+[x] Prevent `computeDestination` from resolving empty/relative `ToPreviousDirectory`/`ToFixedDirectory` against `mkvtoolnix-core`'s disposable `scratch` CWD.
+    Files: src/mkvtoolnix-core/destination.cpp:66,101-106, src/mkvtoolnix-gui/util/settings.cpp:565,618
+    Problem: With real `mkvtoolnix-gui.ini` loaded, empty/relative `lastOutputDir`
+    or `fixedOutputDir` (`QDir{""}` -> `"."`) makes `computeDestination()` place
+    the auto-derived output inside `<scratch>/movie.mkv`, which `Scratch::drop`
+    silently deletes on exit.
+    Fix: Fall back to `firstInputFileInfo.absoluteDir()` when `outputDir` is
+    empty, `"."`, or non-absolute in `computeDestination()`.
+
+[x] Scope `MuxOutput::prepare` flag checks to `m_additionalOptions` (stop rejecting `@`/`-o`/`-r` titles & attachment names) and protect `additional-options` inputs in `merge.save`.
+    Files: src/mkvtoolnix-gui/merge/mux_output.cpp:106-135,302-321,
+           src/mkvtoolnix-core/rpc.cpp:1037
+    Problem: `MuxOutput::prepare` scans every argv token (including `--title`
+    and `--attachment-name` values) with `startsWith("-r")`, `startsWith("-o")`,
+    and `startsWith('@')`, rejecting legitimate titles/attachments like `@Home`,
+    `@2x.png`, `-raw.ttf`. Also `collectOptionInputs` misses `-t`/positional
+    `additional-options` inputs, and `merge.save` omits built options from
+    `collectInputPaths`.
+    Fix: Validate `m_additionalOptions` tokens instead of option values (while
+    still checking exact `-r`/`--redirect-output` across all options), handle
+    `-t` / `--opt=val` / positional inputs in `collectOptionInputs`, and pass
+    built options to `collectInputPaths` in `rpc.cpp:1037`.
+
+[x] Run `removeTracks` before redistributing surviving appended tracks in `removeFiles`.
+    Files: src/mkvtoolnix-core/file_remover.cpp:68-96,155-156,
+           src/mkvtoolnix-core/file_adder.cpp:65-94
+    Problem: `reDistributeAppendedTracks` runs before `removeTracks`, so
+    `config.m_tracks.at(0)->m_file` can be the file being removed (`f0`),
+    re-attaching a surviving appended track back onto `f0` before `removeTracks`
+    orphans it and makes saved `.mtxcfg` unloadable.
+    Fix: Collect surviving tracks to redistribute, remove `tracksToRemove`
+    first, then re-append them onto a surviving regular track's file.
+
+[x] Reject appending onto a chapters/tags-only configuration with no regular tracks.
+    Files: src/mkvtoolnix-core/file_adder.cpp:59-109,166-178,279-292,
+           src/mkvtoolnix-core/rpc.cpp:1376-1455
+    Problem: `appendFile` marks a file appended before `appendTracksTo` sees
+    `lastTrack == nullptr` and returns early, orphaning all of its tracks and
+    producing an unloadable `.mtxcfg`.
+    Fix: Refuse `merge.appendFiles` (and skip sequence-append) when no regular
+    track exists in `config.m_tracks` to append onto.
+
+[x] Emit `--tags` for appended tracks in `Track::buildMkvmergeOptions` so `merge.replaceMetadata` on appended track-tags rows does not silently drop tags.
+    Files: src/mkvtoolnix-gui/merge/track.cpp:634,674-675,
+           src/mkvtoolnix-core/rpc.cpp:118-135,1747-1790,
+           src/merge/output_control.cpp:603,775
+    Problem: `merge.replaceMetadata` on an appended file's track-tags row sets
+    `t_tags->m_muxThis = false` (emitting `--no-track-tags`) while `Track::
+    buildMkvmergeOptions` gates `--tags` inside `if (!m_appendedTo)`, silently
+    dropping both edited and embedded track tags at mux time even though
+    `mkvmerge` supports `add_appended_track_tags()`.
+    Fix: Moved `if (!m_tags.isEmpty())` `--tags` emission outside `if (!m_appendedTo)`
+    and verified with a real mux RPC test.
 
 
 MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
@@ -141,7 +237,7 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
     `u32` conversion, ignore `Some(0)` bitrate cap, and auto-widen when shortlist
     is empty.
 
-[ ] Fix `encode-rust` `WorkerGuard` ordering race between `finish_worker()` and `encode.finished` notification.
+[x] Fix `encode-rust` `WorkerGuard` ordering race between `finish_worker()` and `encode.finished` notification.
     Files: encode-rust/src/server.rs:185-210,436-447,546-554
     Problem: `WorkerGuard::cleanup_and_reset()` sets `phase = Idle, encoding = false`
     before joining `complaints`, removing `staging_dir`, and sending
@@ -234,6 +330,47 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
     Fix: Use `ShellExecuteW` / `rundll32 url.dll,FileProtocolHandler` (or safe
     escaping) on Windows, handle `\r\n` in `ffmpeg.rs`, append `EXE_SUFFIX` and
     check execute permissions on Unix, and support platform separators/`USERPROFILE`.
+
+[ ] Fix C++ core attachment/cover-art/reordering/macOS/Windows framing bugs found in cluster pass.
+    Files: src/input/r_flac.cpp:284, src/input/subtitles.cpp:596,
+           src/mkvtoolnix-core/track_props.cpp:166-185,
+           src/mkvtoolnix-core/track_mover.cpp:122-140,
+           src/mkvtoolnix-core/rpc.cpp:2097-2123,
+           src/mkvtoolnix-gui/merge/mux_output.cpp:35-44,348-352,
+           src/mkvtoolnix-core/attachments.cpp:276-284,
+           src/mkvtoolnix-core/main.cpp:169-189
+    Problem: (1) `--attachment-name-override` is ignored on FLAC cover art and
+    ASS/SSA embedded attachments (`add_attachment` vs `add_input_attachment`).
+    (2) Renaming a cover-art attachment via `setTrack` leaves orphaned
+    `m_smallCoverData` that Cover Art UI can never clear.
+    (3) `track_mover.cpp` inverts multi-selected appended tracks at boundaries,
+    fails to sync `m_muxThis` on cross-parent migration (failing `--append-to`),
+    and `moveFiles`/`moveTracks` don't deduplicate IDs.
+    (4) `existingMuxOutputs` & `approvalPath` lack macOS APFS case-folding.
+    (5) `copyForViewing` peeks 64 KiB and rejects valid >64 KiB UTF-8 text when
+    a multi-byte char straddles byte 65535→65536.
+    (6) `mkvtoolnix-core serve` leaves Windows `stdin`/`stdout` in `_O_TEXT`
+    mode, corrupting LSP `Content-Length` framing.
+    Fix: Switch `r_flac`/`subtitles` to `add_input_attachment`, clear
+    `m_smallCoverData` on rename, fix `couldNotBeMoved`/`m_muxThis`/ID dedup in
+    track mover, add `SYS_APPLE` case-folding in `mux_output.cpp`, trim trailing
+    incomplete UTF-8 sequence in `copyForViewing`, and set `_O_BINARY` on Windows.
+
+[ ] Fix Rust sibling border hit-testing, dead Language Enter click, track drag hierarchy, and XML chapter override editing.
+    Files: tui-rust/src/mouse.rs:40-90, tui-rust/src/hints.rs:74-83,
+           tui-rust/src/app/navigation.rs:603-618,
+           tui-rust/src/runtime/external.rs:119-149
+    Problem: (1) `mouse::hit`/`row_in` ignores `x`, letting left/right border
+    clicks start drag-reorders.
+    (2) Clicking status-bar `"enter change"`/`"enter choose"` on `Column::Language`
+    is a dead no-op.
+    (3) `track_step` flattens appended tracks, causing false-positive `< >` and
+    drag oscillation across parent+child blocks.
+    (4) Pressing `x` on an overridden XML chapters file loads XML into `$EDITOR`
+    then rejects every save in `document::read_chapters`.
+    Fix: Gate `row_in` on horizontal body bounds, route clickable Language Enter
+    hint or disable its click spot, scope `track_step`/track drag to bands, and
+    handle XML chapter overrides cleanly.
 
 
 MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
@@ -401,6 +538,26 @@ LOW SEVERITY: EDGE CASES & CLEANUPS
     graphemes, fall through to tight button rendering at width <= 4 and pad to
     slot width, use `.saturating_add(BAR)`, return `true` from `covers_the_panes`
     for `Confirming`, and use `display_width` / bounds checks in `captions_in_border`.
+
+[ ] Fix low-severity C++ & Rust cluster leftovers (`undo.cpp`, `chapters.cpp`, `file_extent.cpp`, `opening.rs`, `external.rs`, `terminal.rs`, `encoder.rs`, `main.rs`, `ffmpeg.rs`).
+    Files: src/mkvtoolnix-core/undo.cpp:244-271, src/mkvtoolnix-core/chapters.cpp:54,68-70,126-127,
+           src/mkvtoolnix-core/rpc.cpp:330-347, src/mkvtoolnix-core/file_extent.cpp:175,
+           tui-rust/src/app/opening.rs:439-440, tui-rust/src/runtime/external.rs:216-233,
+           tui-rust/src/runtime/terminal.rs:397-523, tui-rust/src/encoder.rs:13,124-128,
+           tui-rust/src/main.rs:211-220, encode-rust/src/ffmpeg.rs:907-911
+    Problem: (1) `Globals::restore` fails to undo edits to initially empty
+    `chapter-language`.
+    (2) `chapters.cpp` ignores `KaxChapLanguageIETF`, drops nameless-parent
+    nesting, and sorts `>= 100h` lexicographically.
+    (3) `rpc.cpp:330-347` attaches `m_globalTagErrors` onto track `Tags` rows too.
+    (4) `file_extent.cpp:175` lacks `uint64_t` overflow check on `declared`.
+    (5) `opening.rs:439` labels `space unmark` by `marked == 1` instead of cursor mark.
+    (6) `through_editor_in_place` treats an unlinked file as modified.
+    (7) `Mode::CoverArt` lacks mouse handling.
+    (8) `MTX_ENCODE=<bare-name>` does not resolve via `$PATH`.
+    (9) CLI file args canonicalize symlinks instead of `std::path::absolute`.
+    (10) `ffmpeg.rs:907-911` slices stderr at a raw byte offset without `is_char_boundary`.
+    Fix: Address each edge case cleanly.
 
 
 ARCHITECTURAL DEBT AND DESIGN GAPS

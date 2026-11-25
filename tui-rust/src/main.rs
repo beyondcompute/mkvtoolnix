@@ -213,6 +213,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
             .iter()
             .map(|p| {
                 p.canonicalize()
+                    .or_else(|_| std::path::absolute(p))
                     .unwrap_or_else(|_| p.clone())
                     .to_string_lossy()
                     .into_owned()
