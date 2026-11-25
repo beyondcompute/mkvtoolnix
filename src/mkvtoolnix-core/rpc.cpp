@@ -1034,7 +1034,8 @@ Server::dispatch(Rpc::Request const &request) {
   if (auto const *command = std::get_if<Rpc::Save>(&request)) {
     auto const &path = command->path;
 
-    auto inputs = Merge::collectInputPaths(*m_session.config);
+    auto options = m_session.config->buildMkvmergeOptions().effectiveOptions(Util::DontEscape);
+    auto inputs  = Merge::collectInputPaths(*m_session.config, options);
     if (Merge::isSourcePath(path, inputs))
       return DispatchResult::error(RpcError::InvalidParams, Q("saving %1 would overwrite a source file").arg(path));
 
@@ -1178,7 +1179,7 @@ Server::dispatch(Rpc::Request const &request) {
 
           return;
         }
-        at_scope_exit_c forget([this]() { m_session.scanningWith(nullptr); });
+        at_scope_exit_c forget([this, id, scan]() { m_session.scanningWith(nullptr, id, scan); });
 
         info.set_quiet(true);
         info.set_show_track_info(true);
@@ -1240,6 +1241,7 @@ Server::dispatch(Rpc::Request const &request) {
         params[Q("tracks")] = tracks;
         if (!failure.isEmpty())
           params[Q("error")] = failure;
+        m_session.scanningWith(nullptr, id, scan);
         scanning.unlock();
         pauseScanForTest("before-notify", id);
         notify(Q("merge.measured"), params);
@@ -1413,6 +1415,14 @@ Server::dispatch(Rpc::Request const &request) {
       }
 
 
+      QSet<Merge::SourceFile const *> moving{ files.begin(), files.end() };
+      auto hasRemainingRegularTrack = std::any_of(m_session.config->m_tracks.begin(), m_session.config->m_tracks.end(),
+                                                  [&moving](auto const *track) {
+                                                    return track->isRegular() && !moving.contains(track->m_file);
+                                                  });
+      if (!hasRemainingRegularTrack)
+        return DispatchResult::error(RpcError::InvalidParams, Q("there are no regular tracks to append to"));
+
       appendOpenFiles(*m_session.config, target, files);
 
       // The suffix follows what is going in, as it does after every other change
@@ -1431,6 +1441,11 @@ Server::dispatch(Rpc::Request const &request) {
       m_session.refreshIds();
       return DispatchResult::ok(stateObject(m_session));
     }
+
+    auto hasRegularTrack = std::any_of(m_session.config->m_tracks.begin(), m_session.config->m_tracks.end(),
+                                       [](auto const *track) { return track->isRegular(); });
+    if (!hasRegularTrack)
+      return DispatchResult::error(RpcError::InvalidParams, Q("there are no regular tracks to append to"));
 
     auto const &paths = std::get<Rpc::AppendFiles::Paths>(command->sources).paths;
     QString error;

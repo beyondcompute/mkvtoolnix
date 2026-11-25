@@ -671,9 +671,6 @@ Track::buildMkvmergeOptions(MkvmergeOptionBuilder &opt)
     if (m_audioEmphasis != audio_emphasis_c::unspecified)
       opt.options << u"--audio-emphasis"_s << u"%1:%2"_s.arg(sid).arg(Q(audio_emphasis_c::symbol(static_cast<int>(m_audioEmphasis))));
 
-    if (!m_tags.isEmpty())
-      opt.options << u"--tags"_s << Util::CommandLineOption::fileName(u"%1:%2"_s.arg(sid).arg(m_tags));
-
     if (m_setAspectRatio && !m_aspectRatio.isEmpty())
       opt.options << u"--aspect-ratio"_s << u"%1:%2"_s.arg(sid).arg(m_aspectRatio);
 
@@ -747,6 +744,9 @@ Track::buildMkvmergeOptions(MkvmergeOptionBuilder &opt)
     auto unit = m_defaultDuration.contains(QRegularExpression{"\\d$"}) ? u"fps"_s : u""_s;
     opt.options << u"--default-duration"_s << u"%1:%2%3"_s.arg(sid).arg(m_defaultDuration).arg(unit);
   }
+
+  if (!m_tags.isEmpty())
+    opt.options << u"--tags"_s << Util::CommandLineOption::fileName(u"%1:%2"_s.arg(sid).arg(m_tags));
 
   if (!m_timestamps.isEmpty())
     opt.options << u"--timestamps"_s << Util::CommandLineOption::fileName(u"%1:%2"_s.arg(sid).arg(m_timestamps));

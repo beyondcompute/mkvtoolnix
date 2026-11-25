@@ -334,11 +334,19 @@ Session::scanningWith(mtx::kax_info_c *scanner,
                       uint64_t generation) {
   std::lock_guard<std::mutex> lock{m_measurementsMutex};
 
+  if (!scanner) {
+    if ((generation == 0) || (m_scannerGeneration == generation)) {
+      m_scanner = nullptr;
+      m_scannerGeneration = 0;
+    }
+    return true;
+  }
+
   // One locked step for "is this still wanted" and "here is the scanner to stop
   // if it stops being wanted". Closing the file between those two steps could
   // miss the scanner and let it finish the entire walk.
   auto scan = m_measuring.constFind(fileId);
-  if (scanner && (m_stoppingScans || (scan == m_measuring.cend()) || (scan->generation != generation) || scan->cancelled))
+  if (m_stoppingScans || (scan == m_measuring.cend()) || (scan->generation != generation) || scan->cancelled)
     return false;
 
   m_scanner = scanner;

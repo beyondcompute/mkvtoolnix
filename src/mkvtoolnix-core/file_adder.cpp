@@ -166,7 +166,11 @@ addFilesAndTracks(Merge::MuxConfig &config,
   for (auto const &file : filesToProcess) {
     auto sequenceData = mtx::sequenced_file_names::analyzeFileNameForSequenceData(file->m_fileName);
 
+    auto hasRegularTrack = std::any_of(config.m_tracks.begin(), config.m_tracks.end(),
+                                       [](auto const *track) { return track->isRegular(); });
+
     if (   reconstructSequences
+        && hasRegularTrack
         && previousSequenceData
         && previouslyAdded
         && sequenceData

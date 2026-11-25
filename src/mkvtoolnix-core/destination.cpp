@@ -113,6 +113,13 @@ computeDestination(Merge::MuxConfig const &config,
   else
     return {};
 
+  // Unset or relative configured directories (such as QDir{""} -> ".") must not
+  // resolve against the core process's working directory (which may be a
+  // disposable scratch directory). Fall back to the first input's directory.
+  if (   ((Util::Settings::ToPreviousDirectory == policy) || (Util::Settings::ToFixedDirectory == policy))
+      && (outputDir.path().isEmpty() || (outputDir.path() == Q(".")) || !outputDir.isAbsolute()))
+    outputDir = firstInputFileInfo.absoluteDir();
+
   auto cleanedTitle  = Util::replaceInvalidFileNameCharacters(config.m_title);
   auto directoryName = firstInputFileInfo.dir().dirName();
   auto baseName      = settings.m_mergeSetDestinationFromTitle     && !cleanedTitle.isEmpty()  ? cleanedTitle

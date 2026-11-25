@@ -4205,6 +4205,132 @@ scenario "missing source file on reloaded mtxcfg surfaces metadataUnread on trac
          "expected metadataUnread on track tags row when source is missing, got #{row.inspect}")
 end
 
+scenario "titles and attachments starting with @, -o, or -r mux cleanly while additional-options inputs stay protected" do |c, tmp_dir|
+  source = bare_mkv(tmp_dir, "Source.mka", 1)
+  att = File.join(tmp_dir, "@2x.png")
+  File.binwrite(att, "\x89PNG\r\n\x1a\n" + ("\0" * 16))
+  extra_tags = File.join(tmp_dir, "extra-tags.xml")
+  File.write(extra_tags, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>Extra</String></Simple></Tag></Tags>")
+
+  c.result("merge.addFiles", "paths" => [ source ])
+  c.result("merge.set", "key" => "title", "value" => "@Home -red -original")
+  c.result("merge.addAttachments", "paths" => [ att ])
+  out = File.join(tmp_dir, "out.mka")
+  c.result("merge.set", "key" => "destination", "value" => out)
+  c.result("merge.run")
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "ok", "expected mux with @Home title and @2x.png attachment to succeed: #{outcome.inspect}")
+
+  # merge.save must still protect files referenced via additional-options
+  c.result("merge.set", "key" => "additional-options", "value" => "--global-tags #{extra_tags}")
+  refused = c.call("merge.save", "path" => extra_tags)
+  expect(refused["error"], "merge.save should refuse overwriting an additional-options input")
+end
+
+scenario "removing a file whose track holds a surviving redistributed appended track keeps a valid configuration" do |c, tmp_dir|
+  f0 = bare_mkv(tmp_dir, "Alpha.mka", 1)
+  f1 = bare_mkv(tmp_dir, "Beta.mka", 1)
+  f2 = bare_mkv(tmp_dir, "Gamma.mka", 1)
+
+  state = c.result("merge.addFiles", "paths" => [ f0, f1 ])
+  f0_id, f1_id = state["files"].map { |f| f["id"] }
+  state = c.result("merge.appendFiles", "target" => f1_id, "paths" => [ f2 ])
+  appended = state["tracks"].find { |t| t["appended"] }
+  expect(appended, "expected appended track from f2")
+
+  # Move f2's appended track up onto f0's track, then remove f0.
+  c.result("merge.moveTracks", "tracks" => [ appended["id"] ], "direction" => "up")
+  after = c.result("merge.removeFiles", "files" => [ f0_id ])
+  surviving_appended = after["tracks"].find { |t| t["appended"] }
+  expect(surviving_appended, "redistributed appended track disappeared after removing f0: #{after['tracks'].inspect}")
+
+  saved = File.join(tmp_dir, "redistributed.mtxcfg")
+  c.result("merge.save", "path" => saved)
+  reloaded = c.result("merge.open", "path" => saved)
+  expect(reloaded["tracks"].any? { |t| t["appended"] }, "saved mtxcfg lost redistributed appended track")
+end
+
+scenario "appending onto a chapters-only file is refused cleanly" do |c, tmp_dir|
+  chapters = File.join(tmp_dir, "only-chapters.xml")
+  File.write(chapters, <<~XML)
+    <?xml version="1.0" encoding="UTF-8"?>
+    <Chapters>
+      <EditionEntry>
+        <ChapterAtom>
+          <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
+          <ChapterDisplay><ChapterString>Chapter 1</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
+        </ChapterAtom>
+      </EditionEntry>
+    </Chapters>
+  XML
+  media = bare_mkv(tmp_dir, "Media.mka", 1)
+  chap_only = File.join(tmp_dir, "chapters-only.mks")
+  expect(system(MKVMERGE, "-q", "-o", chap_only, "--no-audio", "--chapters", chapters, media),
+         "could not create chapters-only Matroska file")
+
+  state = c.result("merge.addFiles", "paths" => [ chap_only ])
+  chap_file_id = state["files"].first["id"]
+
+  refused = c.call("merge.appendFiles", "target" => chap_file_id, "paths" => [ media ])
+  expect(refused["error"], "appending onto chapters-only configuration should be refused")
+end
+
+scenario "replacing tags on an appended file's track-tags row preserves the edited tags when muxing" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir)
+  orig_tags = File.join(tmp_dir, "orig.xml")
+  File.write(orig_tags, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>Original</String></Simple></Tag></Tags>")
+  part1 = File.join(tmp_dir, "part1.mka")
+  part2 = File.join(tmp_dir, "part2.mka")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", part1, wav), "could not create part1")
+  expect(system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", part2, "--tags", "0:#{orig_tags}", wav), "could not create part2")
+
+  state = c.result("merge.addFiles", "paths" => [ part1 ])
+  p1_id = state["files"].first["id"]
+  state = c.result("merge.appendFiles", "target" => p1_id, "paths" => [ part2 ])
+  tags_row = state["tracks"].find { |t| t["type"] == "tags" }
+  expect(tags_row, "expected track tags row for appended part2")
+
+  edited = File.join(tmp_dir, "edited.xml")
+  File.write(edited, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>EditedAppended</String></Simple></Tag></Tags>")
+  c.result("merge.replaceMetadata", "track" => tags_row["id"], "path" => edited)
+
+  xml = mux_and_extract_tags(c, File.join(tmp_dir, "merged.mka"))
+  expect(xml.include?("EditedAppended"), "edited tags on appended file were dropped:\n#{xml}")
+end
+
+scenario "empty ToPreviousDirectory falls back to input directory rather than core working directory" do |_c, tmp_dir|
+  input_dir = File.join(tmp_dir, "media")
+  scratch_dir = File.join(tmp_dir, "scratch")
+  FileUtils.mkdir_p([ input_dir, scratch_dir ])
+  source = bare_mkv(input_dir, "Movie.mka", 1)
+
+  prefs = File.join(scratch_dir, "prefs.ini")
+  File.write(prefs, <<~INI)
+    [settings]
+    outputFileNamePolicy=1
+    lastOutputDir=
+  INI
+
+  client = Client.new(
+    [ CORE, "serve" ],
+    scratch_dir,
+    {
+      "MKVTOOLNIX_GUI_CONFIG_FILE" => prefs,
+      "MKVTOOLNIX_GUI_STATE_DIR"   => scratch_dir,
+      "MTXCORE_TEST_MODE"          => "1",
+      "PATH"                       => "#{tmp_dir}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
+    }
+  )
+  begin
+    state = client.result("merge.addFiles", "paths" => [ source ])
+    dest = state["global"]["destination"]
+    expect(File.dirname(dest) == input_dir,
+           "expected destination in input dir #{input_dir}, got #{dest.inspect}")
+  ensure
+    client.close
+  end
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.

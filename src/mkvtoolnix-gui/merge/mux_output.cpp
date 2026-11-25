@@ -13,11 +13,13 @@
 
 #include "common/path.h"
 #include "common/qt.h"
+#include "common/strings/editing.h"
 #include "mkvtoolnix-gui/merge/attachment.h"
 #include "mkvtoolnix-gui/merge/mux_config.h"
 #include "mkvtoolnix-gui/merge/mux_output.h"
 #include "mkvtoolnix-gui/merge/source_file.h"
 #include "mkvtoolnix-gui/merge/track.h"
+#include "mkvtoolnix-gui/util/string.h"
 
 namespace mtx::gui::Merge {
 
@@ -102,33 +104,64 @@ collectSourcePaths(QList<Merge::SourceFilePtr> const &files,
   }
 }
 
+QStringList
+collectAdditionalOptionTokens(MuxConfig const &config) {
+  QStringList tokens;
+  auto globalAdditional = Q(mtx::string::strip_copy(to_utf8(config.m_additionalOptions)));
+  if (!globalAdditional.isEmpty())
+    tokens << Util::unescapeSplit(globalAdditional, Util::EscapeShellUnix);
+
+  auto walkFiles = [&tokens](auto const &self, QList<SourceFilePtr> const &files) -> void {
+    for (auto const &file : files) {
+      for (auto const &track : file->m_tracks) {
+        auto extra = Q(mtx::string::strip_copy(to_utf8(track->m_additionalOptions)));
+        if (!extra.isEmpty())
+          tokens << extra.split(QRegularExpression{Q(" +")}, Qt::SkipEmptyParts);
+      }
+      self(self, file->m_additionalParts);
+      self(self, file->m_appendedFiles);
+    }
+  };
+  walkFiles(walkFiles, config.m_files);
+  return tokens;
+}
+
 void
 collectOptionInputs(QStringList const &options,
                     QStringList &paths) {
-  static auto const trackFileOptions = QStringList{Q("--tags"), Q("--timestamps"), Q("--timecodes")};
+  static auto const trackFileOptions = QStringList{Q("-t"), Q("--tags"), Q("--timestamps"), Q("--timecodes")};
   static auto const fileOptions = QStringList{Q("--chapters"), Q("--global-tags"), Q("--segmentinfo"), Q("--attach-file"), Q("--attach-file-once")};
   static auto const segmentOptions = QStringList{Q("--segment-uid"), Q("--link-to-previous"), Q("--link-to-next")};
   static auto const ifoTitle = QRegularExpression{Q("(?<=\\.ifo):[0-9]+$"), QRegularExpression::CaseInsensitiveOption};
 
-  for (qsizetype idx = 0; idx + 1 < options.size(); ++idx) {
-    auto const &option = options[idx];
-    auto const &value  = options[idx + 1];
+  auto addValue = [&](QString const &option, QString const &value) {
     if (fileOptions.contains(option)) {
       auto path = value;
       if (option == Q("--chapters"))
         path.remove(ifoTitle);
       paths << path;
-      ++idx;
     } else if (trackFileOptions.contains(option)) {
       auto colon = value.indexOf(QLatin1Char{':'});
       if (colon >= 0)
         paths << value.mid(colon + 1).trimmed();
-      ++idx;
     } else if (segmentOptions.contains(option)) {
       auto references = option == Q("--segment-uid") ? value.split(QLatin1Char{','}) : QStringList{value};
       for (auto const &reference : references)
         if (reference.startsWith(QLatin1Char{'='}))
           paths << reference.mid(1);
+    }
+  };
+
+  for (qsizetype idx = 0; idx < options.size(); ++idx) {
+    auto const &option = options[idx];
+    if (auto eq = option.indexOf(QLatin1Char{'='}); eq > 0 && option.startsWith(Q("--"))) {
+      addValue(option.left(eq), option.mid(eq + 1));
+      continue;
+    }
+    if (idx + 1 >= options.size())
+      continue;
+    if (fileOptions.contains(option) || trackFileOptions.contains(option) || segmentOptions.contains(option)) {
+      addValue(option, options[idx + 1]);
       ++idx;
     }
   }
@@ -159,6 +192,10 @@ collectInputPaths(MuxConfig const &config,
     inputs << attachment->m_fileName;
   collectSourcePaths(config.m_files, inputs);
   collectOptionInputs(options, inputs);
+  for (auto const &token : collectAdditionalOptionTokens(config)) {
+    if (!token.isEmpty() && !token.startsWith(QLatin1Char{'-'}) && token != Q("(") && token != Q(")") && token != Q("+") && token != Q("="))
+      inputs << token;
+  }
   inputs.removeAll(QString{});
   inputs.removeDuplicates();
   return inputs;
@@ -303,21 +340,25 @@ MuxOutput::prepare(MuxConfig const &config,
   if ((at < 0) || ((at + 1) >= options.size()))
     return QY("The multiplexing command has no destination file.");
 
-  // Both front ends consume diagnostics from stdout. mkvmerge handles log
-  // redirection before opening its mux output, outside these checks.
-  // Reject diagnostics redirection anywhere, and extra destination or option-file overrides.
-  for (qsizetype idx = 0; idx < options.size(); ++idx) {
-    auto const &opt = options[idx];
+  // Both front ends consume diagnostics from stdout. mkvmerge's handle_common_args
+  // intercepts exact `-r` / `--redirect-output` anywhere in argv before option
+  // values are parsed, whereas destination / option-file overrides can only come
+  // from user-supplied additional options (not legitimate `--title` or
+  // `--attachment-name` values starting with `@`, `-o`, or `-r`).
+  for (auto const &opt : options) {
+    if (opt == Q("--redirect-output") || opt == Q("-r"))
+      return QY("The front end captures multiplexing diagnostics. Remove --redirect-output or -r from the additional options.");
+  }
+
+  for (auto const &opt : collectAdditionalOptionTokens(config)) {
     if (opt == Q("--redirect-output") || opt.startsWith(Q("--redirect-output=")) ||
         (opt.startsWith(Q("-r")) && !opt.startsWith(Q("--"))))
       return QY("The front end captures multiplexing diagnostics. Remove --redirect-output or -r from the additional options.");
 
-    if (idx > at + 1) {
-      if (opt == Q("-o") || (opt.startsWith(Q("-o")) && !opt.startsWith(Q("--"))) ||
-          opt == Q("--output") || opt.startsWith(Q("--output=")) ||
-          opt.startsWith(QLatin1Char{'@'}))
-        return QY("The multiplexing destination cannot be overridden in additional options.");
-    }
+    if (opt == Q("-o") || (opt.startsWith(Q("-o")) && !opt.startsWith(Q("--"))) ||
+        opt == Q("--output") || opt.startsWith(Q("--output=")) ||
+        opt.startsWith(QLatin1Char{'@'}))
+      return QY("The multiplexing destination cannot be overridden in additional options.");
   }
 
   m_stage = std::make_unique<QTemporaryDir>(m_parent.filePath(Q(".mkvtoolnix-core-XXXXXX")));

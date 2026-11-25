@@ -64,10 +64,10 @@ removeTracks(Merge::MuxConfig &config,
 //
 // Reachable only when track-level and file-level append relationships disagree,
 // which today means a configuration produced by drag and drop.
-void
-reDistributeAppendedTracks(Merge::MuxConfig &config,
-                           QSet<Merge::SourceFile *> const &filesToRemove) {
-  QList<Merge::Track *> toRedistribute;
+QList<Merge::TrackPtr>
+collectAppendedTracksToRedistribute(Merge::MuxConfig const &config,
+                                    QSet<Merge::SourceFile *> const &filesToRemove) {
+  QList<Merge::TrackPtr> owned;
 
   for (auto const &track : config.m_tracks)
     for (auto const &appended : track->m_appendedTracks) {
@@ -75,24 +75,31 @@ reDistributeAppendedTracks(Merge::MuxConfig &config,
         continue;
 
       if (appended->m_appendedTo && filesToRemove.contains(appended->m_appendedTo->m_file))
-        toRedistribute << appended;
+        for (auto const &candidate : appended->m_file->m_tracks)
+          if (candidate.get() == appended)
+            owned << candidate;
     }
 
+  return owned;
+}
+
+void
+reDistributeAppendedTracks(Merge::MuxConfig &config,
+                           QList<Merge::TrackPtr> const &toRedistribute) {
   if (toRedistribute.isEmpty())
     return;
 
-  removeTracks(config, QSet<Merge::Track *>{ toRedistribute.begin(), toRedistribute.end() });
+  Merge::SourceFile *targetFile{};
+  for (auto const &track : config.m_tracks)
+    if (track->isRegular()) {
+      targetFile = track->m_file;
+      break;
+    }
 
-  if (config.m_tracks.isEmpty())
+  if (!targetFile)
     return;
 
-  QList<Merge::TrackPtr> owned;
-  for (auto const &track : toRedistribute)
-    for (auto const &candidate : track->m_file->m_tracks)
-      if (candidate.get() == track)
-        owned << candidate;
-
-  appendTracksTo(config, config.m_tracks.at(0)->m_file, owned);
+  appendTracksTo(config, targetFile, toRedistribute);
 }
 
 void
@@ -152,8 +159,9 @@ removeFiles(Merge::MuxConfig &config,
   auto closing = removal == FileRemoval::Close;
   auto hasEditedChapters = closing && hasSharedMetadataOwner(config, Merge::TrackType::Chapters, config.m_chapters);
   auto hasEditedGlobalTags = closing && hasSharedMetadataOwner(config, Merge::TrackType::GlobalTags, config.m_globalTags);
-  reDistributeAppendedTracks(config, filesToRemove);
+  auto toRedistribute = collectAppendedTracksToRedistribute(config, filesToRemove);
   removeTracks(config, tracksToRemove);
+  reDistributeAppendedTracks(config, toRedistribute);
 
   // Only row-owned edits leave with an owner. Paths set on the configuration
   // directly remain usable after closing a source.
