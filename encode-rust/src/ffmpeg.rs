@@ -156,14 +156,23 @@ impl Ffmpeg {
     }
 
     /// What the source track actually is: how many channels, how many bits per
-    /// second, how long.
+    /// second, how long, and the resolved ffmpeg global stream index.
     ///
     /// Asked because the answers decide what a sensible bitrate *is*. 128k is a
     /// reasonable default for two channels and ruinous for six -- it is the
     /// same number spread over three times the audio -- and a front-end with no
     /// idea how many channels there are cannot offer a default that is not
     /// occasionally terrible.
-    pub fn source(&self, path: &Path, track: u64) -> Source {
+    ///
+    /// When `audio_index` is `Some(n)`, resolves the `n`-th audio stream in
+    /// ffmpeg's stream list; when `None`, falls back to `track` as a global
+    /// ffmpeg stream index.
+    pub fn resolve_source(
+        &self,
+        path: &Path,
+        track: u64,
+        audio_index: Option<u64>,
+    ) -> Result<(Source, u64), String> {
         let Ok(output) = Command::new(&self.path)
             .args(["-hide_banner", "-i"])
             .arg(local_path(path))
@@ -171,14 +180,14 @@ impl Ffmpeg {
             .stderr(Stdio::piped())
             .output()
         else {
-            return Source::default();
+            return resolve_source_in("", track, audio_index);
         };
 
         // One run of ffmpeg, not two. The duration is in the very output already
         // in hand -- this used to call `duration_ms`, which ran `-i` again for
         // the same description, on a path the front-end waits on before it can
         // open a box.
-        source_in(&String::from_utf8_lossy(&output.stderr), track)
+        resolve_source_in(&String::from_utf8_lossy(&output.stderr), track, audio_index)
     }
 
     /// The encoders worth putting in front of someone, best first.
@@ -587,20 +596,105 @@ fn channels_in(field: &str) -> Option<u16> {
     }
 }
 
+/// One parsed stream line from `ffmpeg -i` output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedStream<'a> {
+    global_index: u64,
+    kind: String,
+    line: &'a str,
+}
+
+fn parse_stream_line(line: &str) -> Option<ParsedStream<'_>> {
+    let trimmed = line.trim_start();
+    let rest = trimmed.strip_prefix("Stream #0:")?;
+    let digit_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digit_len == 0 {
+        return None;
+    }
+    let global_index: u64 = rest[..digit_len].parse().ok()?;
+    let after_digits = &rest[digit_len..];
+    if after_digits.is_empty() {
+        return None;
+    }
+    let kind = kind_in(line)?;
+    Some(ParsedStream {
+        global_index,
+        kind,
+        line,
+    })
+}
+
+fn streams_in(text: &str) -> Vec<ParsedStream<'_>> {
+    text.lines().filter_map(parse_stream_line).collect()
+}
+
 /// What `ffmpeg -i` says about one stream of its input, and the input's length.
+#[cfg_attr(not(test), allow(dead_code))]
 fn source_in(text: &str, track: u64) -> Source {
+    resolve_source_in(text, track, None)
+        .map(|(source, _)| source)
+        .unwrap_or_default()
+}
+
+/// Resolves the target stream from `ffmpeg -i` output.
+///
+/// When `audio_index` is `Some(n)`, selects the `n`-th audio stream in ffmpeg's
+/// stream list (returning a clear error if out of bounds, and verifying it is
+/// audio) and returns its global stream index. When `audio_index` is `None`,
+/// falls back to `track` as a global ffmpeg stream index.
+pub fn resolve_source_in(
+    text: &str,
+    track: u64,
+    audio_index: Option<u64>,
+) -> Result<(Source, u64), String> {
+    let duration_ms = duration_in(text);
+
+    let (resolved_track, line) = match audio_index {
+        Some(target_audio) => {
+            let streams = streams_in(text);
+            let mut audio_count = 0u64;
+            let mut matched = None;
+            for stream in &streams {
+                if stream.kind.eq_ignore_ascii_case("audio") {
+                    if audio_count == target_audio {
+                        matched = Some(stream);
+                        break;
+                    }
+                    audio_count += 1;
+                }
+            }
+            let Some(stream) = matched else {
+                return Err(format!(
+                    "audio stream index {target_audio} is out of bounds (file has {audio_count} audio stream(s))"
+                ));
+            };
+            if !stream.kind.eq_ignore_ascii_case("audio") {
+                return Err(format!(
+                    "resolved stream {} (audioIndex {target_audio}) is {}, not audio",
+                    stream.global_index, stream.kind
+                ));
+            }
+            (stream.global_index, stream.line)
+        }
+        None => {
+            let Some(line) = stream_line(text, track) else {
+                return Ok((
+                    Source {
+                        duration_ms,
+                        ..Source::default()
+                    },
+                    track,
+                ));
+            };
+            (track, line)
+        }
+    };
+
     let mut found = Source {
-        duration_ms: duration_in(text),
+        duration_ms,
+        kind: kind_in(line),
         ..Source::default()
     };
-
-    // "  Stream #0:1[0x2](jpn): Audio: dts (DTS-HD MA) (...), 48000 Hz,
-    //   5.1(side), fltp, 4523 kb/s (default)"
-    let Some(line) = stream_line(text, track) else {
-        return found;
-    };
-
-    found.kind = kind_in(line);
 
     // A field that is not a number keeps what an earlier one found, for both.
     for field in line.split(',').map(str::trim) {
@@ -608,7 +702,7 @@ fn source_in(text: &str, track: u64) -> Source {
         found.channels = channels_in(field).or(found.channels);
     }
 
-    found
+    Ok((found, resolved_track))
 }
 
 /// The encoders whose codec ffmpeg calls lossless, from `ffmpeg -codecs`.
@@ -1352,5 +1446,74 @@ Input #0, mpegts, from 'transport.ts':
         let input = vec![b'x'; MAX_STDERR_BYTES * 2];
         let drained = drain(&input[..]);
         assert!(drained.len() <= MAX_STDERR_BYTES);
+    }
+
+    #[test]
+    fn audio_index_resolves_mp4_stream_when_track_id_diverges() {
+        // On MP4 with a timecode/data stream (#0:1), mkvmerge skips the data
+        // stream and numbers the two audio tracks as trackId 1 and trackId 2.
+        // Without audioIndex, trackId 2 would hit #0:2 (the *first* audio track,
+        // stereo AAC) instead of #0:3 (the *second* audio track, 5.1 AC-3).
+        let mp4 = "\
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
+  Duration: 00:02:00.00, start: 0.000000, bitrate: 8000 kb/s
+  Stream #0:0(und): Video: h264 (High), yuv420p, 1920x1080, 7000 kb/s
+  Stream #0:1(eng): Data: none (tmcd / 0x64636D74)
+  Stream #0:2(eng): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 128 kb/s
+  Stream #0:3(jpn): Audio: ac3 (ac-3 / 0x332D6361), 48000 Hz, 5.1(side), fltp, 384 kb/s
+";
+
+        // Legacy caller (audio_index = None) uses `track` as global index:
+        // track=2 lands on #0:2 (stereo 128k), even if mkvmerge meant trackId 2 (#0:3).
+        let (legacy_source, legacy_resolved) =
+            super::resolve_source_in(mp4, 2, None).expect("legacy lookup");
+        assert_eq!(legacy_resolved, 2);
+        assert_eq!(legacy_source.channels, Some(2));
+        assert_eq!(legacy_source.bitrate_bps, Some(128_000));
+
+        // With audio_index = Some(1) (the second audio stream), it resolves to #0:3!
+        let (resolved_source, resolved_index) =
+            super::resolve_source_in(mp4, 2, Some(1)).expect("audio_index=1 resolves to #0:3");
+        assert_eq!(resolved_index, 3);
+        assert_eq!(resolved_source.channels, Some(6));
+        assert_eq!(resolved_source.bitrate_bps, Some(384_000));
+        assert_eq!(resolved_source.kind.as_deref(), Some("Audio"));
+
+        // audio_index = Some(0) resolves to #0:2 even when mkvmerge trackId is 1 (Data).
+        let (first_source, first_index) =
+            super::resolve_source_in(mp4, 1, Some(0)).expect("audio_index=0 resolves to #0:2");
+        assert_eq!(first_index, 2);
+        assert_eq!(first_source.channels, Some(2));
+        assert_eq!(first_source.bitrate_bps, Some(128_000));
+
+        // Out-of-bounds audio_index returns a clear error.
+        let err = super::resolve_source_in(mp4, 2, Some(2)).unwrap_err();
+        assert!(
+            err.contains("out of bounds") && err.contains("2 audio stream(s)"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn audio_index_respects_ffmpeg_stream_order_on_mpegts() {
+        let ts = "\
+Input #0, mpegts, from 'transport.ts':
+  Duration: 00:10:00.00, start: 1.400000, bitrate: 12000 kb/s
+  Program 1
+    Stream #0:0[0x100]: Video: mpeg2video, yuv420p
+    Stream #0:10[0x10a](eng): Audio: ac3, 48000 Hz, stereo, fltp, 192 kb/s
+  Program 2
+    Stream #0:1[0x101](jpn): Audio: aac, 48000 Hz, 5.1, fltp, 384 kb/s (default)
+    Stream #0:11(ger): Subtitle: dvb_subtitle
+";
+        let (first, first_idx) = super::resolve_source_in(ts, 99, Some(0)).unwrap();
+        assert_eq!(first_idx, 10);
+        assert_eq!(first.channels, Some(2));
+        assert_eq!(first.bitrate_bps, Some(192_000));
+
+        let (second, second_idx) = super::resolve_source_in(ts, 99, Some(1)).unwrap();
+        assert_eq!(second_idx, 1);
+        assert_eq!(second.channels, Some(6));
+        assert_eq!(second.bitrate_bps, Some(384_000));
     }
 }

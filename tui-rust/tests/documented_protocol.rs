@@ -319,6 +319,7 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
             as_json(&wire::Source {
                 source: "a.mkv".to_owned(),
                 track: 1,
+                audio_index: Some(0),
             }),
         ),
         (
@@ -327,6 +328,7 @@ fn sent() -> Vec<(&'static str, &'static str, Value)> {
             as_json(&wire::Encode {
                 source: "a.mkv".to_owned(),
                 track: 1,
+                audio_index: Some(0),
                 output: "b.mka".to_owned(),
                 codec: Some("libopus".to_owned()),
                 bitrate: Some("192k".to_owned()),

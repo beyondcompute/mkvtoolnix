@@ -16,13 +16,20 @@ The TUI reports the resulting file's path so it can be used again.
 
 ## Identify the stream before converting
 
-The sidecar interprets its track parameter as an ffmpeg stream index. The TUI
-currently passes the mkvmerge track ID. The expected Matroska ordering agrees,
-but files where the tools enumerate streams differently can map that number
-to the wrong stream. The audio-type check catches a mismatch that points to
-video. A mismatch that lands on a second audio stream remains a risk. When
-extending support to more source formats, verify the selected stream's
-identity as well as its type.
+The TUI passes both `track` (the `mkvmerge` `trackId`, for backward
+compatibility) and `audioIndex` (the zero-based ordinal of the target audio
+track among all audio tracks of that file). For Matroska, `mkvmerge`'s track ID
+and ffmpeg's global stream index usually agree, but on non-Matroska containers
+such as MP4 or MPEG-TS (for example when timecode/data streams are present or
+programs reorder streams), `trackId` can diverge from ffmpeg's global stream
+index and even land on a different audio track.
+
+When `audioIndex` is provided, the sidecar parses all `Stream #0:<index>`
+lines from `ffmpeg -i` in order, selects the `audioIndex`-th audio stream
+(returning an error if out of bounds or non-audio), and passes its resolved
+global stream index to `-map 0:{resolved}`. When `audioIndex` is omitted by a
+legacy caller, the sidecar falls back to looking up `track` as a global ffmpeg
+stream index and verifying that it is audio.
 
 ## Keep metadata about the new track
 

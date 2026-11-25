@@ -49,12 +49,21 @@ pub struct SourceOf {
     /// Which track of that file. Required: guessing zero here answers about a
     /// different track than the one asked about, and answers confidently.
     ///
-    /// **An ffmpeg stream index**, and the front-end sends mkvmerge's track id
-    /// for it. Those agree for Matroska -- both enumerate the Tracks element in
-    /// order -- and are not guaranteed to for every container. Written down
-    /// because it is the one number here whose meaning differs between the two
-    /// programs that handle it; see `Run::track` for what is done about it.
+    /// **An ffmpeg stream index** for legacy callers that omit `audioIndex`.
+    /// When `audioIndex` is present, the sidecar resolves the target stream by
+    /// its 0-based audio ordinal in ffmpeg's stream list instead, avoiding
+    /// container-specific mismatches between mkvmerge's track ID and ffmpeg's
+    /// global stream index.
     pub track: u64,
+    /// Zero-based index among audio streams in `source`, used to resolve the
+    /// matching ffmpeg stream even when mkvmerge's `trackId` diverges from
+    /// ffmpeg's global stream index (for example on MP4 or MPEG-TS).
+    #[serde(
+        default,
+        rename = "audioIndex",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub audio_index: Option<u64>,
 }
 
 /// `encode.run`: start one.
@@ -64,15 +73,20 @@ pub struct Run {
     /// Required, for the reason in the module note: the default was zero, and
     /// zero is a real track.
     ///
-    /// **An ffmpeg stream index**, spent as `-map 0:{track}`, and the front-end
-    /// sends mkvmerge's track id for it. The sidecar refuses an index that names
-    /// a stream ffmpeg calls anything but audio, which catches the mismatch that
-    /// lands on the video. The one it cannot catch is a mismatch that lands on
-    /// *another audio track*: both ends see an audio stream and nothing on either
-    /// side can tell which one was meant. ffmpeg offers no selector that carries
-    /// identity -- `0:a:1` is positional too -- so this is a residual risk, named
-    /// rather than papered over.
+    /// **An ffmpeg stream index** when `audioIndex` is omitted, spent as
+    /// `-map 0:{track}`. When `audioIndex` is provided, the sidecar resolves the
+    /// `audioIndex`-th audio stream in ffmpeg's stream list and passes its
+    /// global index to `-map 0:{resolved}`.
     pub track: u64,
+    /// Zero-based index among audio streams in `source`. When present, the
+    /// sidecar selects the `audioIndex`-th audio stream from `ffmpeg -i` rather
+    /// than trusting `track` as a global ffmpeg stream index.
+    #[serde(
+        default,
+        rename = "audioIndex",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub audio_index: Option<u64>,
     pub output: String,
     /// Absent means copy, which is the pass-through -- it proves the whole path
     /// without an encoder being involved.

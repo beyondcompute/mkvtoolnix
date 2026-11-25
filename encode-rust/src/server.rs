@@ -383,7 +383,12 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
                 return Err((-32602, "encode.source needs a source".to_owned()));
             }
 
-            let about = audio_source(&found, std::path::Path::new(&asked.source), asked.track)?;
+            let (about, _) = audio_source(
+                &found,
+                std::path::Path::new(&asked.source),
+                asked.track,
+                asked.audio_index,
+            )?;
 
             answered(wire::About {
                 channels: about.channels,
@@ -421,7 +426,12 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
 
     // What that index actually names, asked before anything is reserved or
     // started.
-    let about = audio_source(&found, std::path::Path::new(source), asked.track)?;
+    let (about, resolved_track) = audio_source(
+        &found,
+        std::path::Path::new(source),
+        asked.track,
+        asked.audio_index,
+    )?;
 
     // Reap the previous completed worker before its slot is reused.
     state.reap_finished_worker();
@@ -492,7 +502,7 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
             .as_deref()
             .map(|codec| found.channel_layouts(codec))
             .unwrap_or_default(),
-        track: asked.track,
+        track: resolved_track,
         output: target.into(),
         codec,
         bitrate: asked.bitrate.clone(),
@@ -703,8 +713,13 @@ fn audio_source(
     found: &Ffmpeg,
     path: &std::path::Path,
     track: u64,
-) -> Result<ffmpeg::Source, (i64, String)> {
-    checked_audio(found.source(path, track), track)
+    audio_index: Option<u64>,
+) -> Result<(ffmpeg::Source, u64), (i64, String)> {
+    let (about, resolved_track) = found
+        .resolve_source(path, track, audio_index)
+        .map_err(|message| (-32602, message))?;
+    let checked = checked_audio(about, resolved_track)?;
+    Ok((checked, resolved_track))
 }
 
 fn checked_audio(about: ffmpeg::Source, track: u64) -> Result<ffmpeg::Source, (i64, String)> {

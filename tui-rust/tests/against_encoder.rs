@@ -222,6 +222,7 @@ fn a_running_encode_reports_that_it_is_running() {
         .ask(mtx_tui::wire::Encode {
             source: source.to_string_lossy().into_owned(),
             track: 0,
+            audio_index: Some(0),
             output: target.to_string_lossy().into_owned(),
             codec: Some("libopus".to_owned()),
             bitrate: Some("64k".to_owned()),

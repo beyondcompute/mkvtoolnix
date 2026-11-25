@@ -100,13 +100,14 @@ pub fn apply(
                     note = Some("nothing here can be encoded".to_owned());
                     Ok(None)
                 }
-                Some((encoder, (source, id, output))) => {
-                    application.expect_encode(track.clone(), output.clone());
+                Some((encoder, job)) => {
+                    application.expect_encode(track.clone(), job.output.clone());
                     encoder
                         .ask(wire::Encode {
-                            source,
-                            track: id,
-                            output: output.clone(),
+                            source: job.source,
+                            track: job.track,
+                            audio_index: job.audio_index,
+                            output: job.output,
                             codec,
                             bitrate,
                             duration_ms: None,
@@ -130,8 +131,14 @@ pub fn apply(
             let about = encoder
                 .as_mut()
                 .zip(encode_job(&application.state, &track))
-                .and_then(|(encoder, (source, id, _))| {
-                    encoder.ask(wire::Source { source, track: id }).ok()
+                .and_then(|(encoder, job)| {
+                    encoder
+                        .ask(wire::Source {
+                            source: job.source,
+                            track: job.track,
+                            audio_index: job.audio_index,
+                        })
+                        .ok()
                 });
 
             let source = about
@@ -618,14 +625,37 @@ fn is_noise(line: &str) -> bool {
     PREFIXES.iter().any(|prefix| line.starts_with(prefix))
 }
 
-/// Resolves the source file path, `mkvmerge` track ID, and next available `.mka` output path for encoding `id`.
-pub fn encode_job(state: &State, id: &str) -> Option<(String, u64, String)> {
+/// Resolved parameters for probing or encoding one audio track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodeJob {
+    pub source: String,
+    pub track: u64,
+    pub audio_index: Option<u64>,
+    pub output: String,
+}
+
+/// Resolves the source file path, `mkvmerge` track ID, 0-based audio index within that file, and next available `.mka` output path for encoding `id`.
+pub fn encode_job(state: &State, id: &str) -> Option<EncodeJob> {
     let track = state.tracks.iter().find(|track| track.id == id)?;
     let number = track.track_id()?;
     let file = state
         .files
         .iter()
         .find(|file| Some(file.id.as_str()) == track.file.as_deref())?;
+
+    let audio_index = (track.kind == "audio")
+        .then(|| {
+            state
+                .tracks
+                .iter()
+                .filter(|candidate| {
+                    candidate.kind == "audio"
+                        && candidate.file.as_deref() == Some(file.id.as_str())
+                })
+                .position(|candidate| candidate.id == track.id)
+                .map(|index| index as u64)
+        })
+        .flatten();
 
     let source = PathBuf::from(&file.file_name);
     let language = track
@@ -640,11 +670,12 @@ pub fn encode_job(state: &State, id: &str) -> Option<(String, u64, String)> {
 
     let output = available_encoded_path(&source, &language, number)?;
 
-    Some((
-        file.file_name.clone(),
-        number,
-        output.to_string_lossy().into_owned(),
-    ))
+    Some(EncodeJob {
+        source: file.file_name.clone(),
+        track: number,
+        audio_index,
+        output: output.to_string_lossy().into_owned(),
+    })
 }
 
 fn is_directory_writable(dir: &Path) -> bool {
@@ -915,5 +946,41 @@ mod tests {
         assert_eq!(chosen.file_name().unwrap(), "Show.eng.1.mka");
 
         std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn encode_job_computes_zero_based_audio_index_per_file() {
+        let state: crate::model::State = serde_json::from_value(serde_json::json!({
+            "files": [
+                { "id": "f0", "fileName": "/tmp/first.mp4" },
+                { "id": "f1", "fileName": "/tmp/second.ts" }
+            ],
+            "tracks": [
+                { "id": "t0", "type": "video", "file": "f0", "trackId": 0 },
+                { "id": "t1", "type": "audio", "file": "f0", "trackId": 1, "language": "eng" },
+                { "id": "t2", "type": "subtitles", "file": "f0", "trackId": 2 },
+                { "id": "t3", "type": "audio", "file": "f0", "trackId": 3, "language": "jpn" },
+                { "id": "t4", "type": "video", "file": "f1", "trackId": 0 },
+                { "id": "t5", "type": "audio", "file": "f1", "trackId": 1, "language": "deu" },
+                { "id": "t6", "type": "audio", "file": "f1", "trackId": 2, "language": "fra" }
+            ]
+        }))
+        .expect("valid state");
+
+        let job_t1 = super::encode_job(&state, "t1").expect("t1 job");
+        assert_eq!(job_t1.track, 1);
+        assert_eq!(job_t1.audio_index, Some(0));
+
+        let job_t3 = super::encode_job(&state, "t3").expect("t3 job");
+        assert_eq!(job_t3.track, 3);
+        assert_eq!(job_t3.audio_index, Some(1));
+
+        let job_t5 = super::encode_job(&state, "t5").expect("t5 job");
+        assert_eq!(job_t5.track, 1);
+        assert_eq!(job_t5.audio_index, Some(0));
+
+        let job_t6 = super::encode_job(&state, "t6").expect("t6 job");
+        assert_eq!(job_t6.track, 2);
+        assert_eq!(job_t6.audio_index, Some(1));
     }
 }

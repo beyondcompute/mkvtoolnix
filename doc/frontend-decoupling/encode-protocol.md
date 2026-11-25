@@ -19,7 +19,7 @@ Capabilities are `encode`, `passthrough`, and `notifications`.
 |---|---|
 | `encode.probe` | `{available}`, plus `version` and `path` when ffmpeg is available |
 | `encode.encoders` | `{encoders}` containing entries with `name`, `description`, `common`, and `lossless` |
-| `encode.source {source, track}` | `{channels, bitrate, durationMs}`. Unknown values can be null. Bitrate is in bits per second. |
+| `encode.source {source, track, audioIndex?}` | `{channels, bitrate, durationMs}`. Unknown values can be null. Bitrate is in bits per second. |
 
 The list comes from the local ffmpeg, excludes experimental encoders, and
 puts common encoders first. An unavailable ffmpeg is a valid probe result.
@@ -28,13 +28,18 @@ puts common encoders first. An unavailable ffmpeg is a valid probe result.
 
 | method | answers |
 |---|---|
-| `encode.run {source, track, output, codec?, bitrate?, durationMs?}` | `{started, arguments}` |
+| `encode.run {source, track, output, audioIndex?, codec?, bitrate?, durationMs?}` | `{started, arguments}` |
 | `encode.abort` | `{stopping}` |
 | `encode.state` | `{encoding}` |
 
 For both source inspection and encoding, `track` is the zero-based **ffmpeg
-stream index**. The TUI currently supplies mkvmerge's track ID. See the
-[stream identity limitation](transcoding.md#identify-the-stream-before-converting).
+stream index** used as `-map 0:{track}` when `audioIndex` is omitted (legacy
+callers). When `audioIndex` is provided, it specifies the zero-based ordinal
+among audio streams in `source`, and the sidecar resolves the matching stream's
+ffmpeg global index from `ffmpeg -i` before probing or passing `-map`. This
+prevents track-number mismatches on non-Matroska containers (such as MP4 or
+MPEG-TS) where `mkvmerge`'s `trackId` diverges from ffmpeg's global stream
+index. See [stream identity](transcoding.md#identify-the-stream-before-converting).
 
 Omit `codec` to copy the stream and omit `bitrate` for lossless encoders.
 A caller-supplied `durationMs` sets the basis for percentage progress. Otherwise

@@ -956,3 +956,100 @@ fn an_index_that_names_a_video_stream_is_refused() {
 
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn audio_index_selects_the_intended_audio_stream_even_when_track_diverges() {
+    let mut sidecar = Sidecar::start();
+    if !have_ffmpeg(&mut sidecar) {
+        eprintln!("skipping: no ffmpeg");
+        return;
+    }
+
+    let directory = scratch("audio-index");
+    let source = directory.join("multi.mp4");
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=channel_layout=mono:sample_rate=48000:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=channel_layout=stereo:sample_rate=48000:d=1",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "2:a:0",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            source.to_str().unwrap(),
+        ])
+        .status()
+        .expect("ffmpeg should make multi-audio mp4");
+    assert!(status.success(), "ffmpeg failed to create fixture");
+
+    // Deliberately pass a mismatched `track: 0` (which is the video stream).
+    // `audioIndex: 1` must resolve to the second audio stream (#0:2, stereo).
+    let probed = sidecar.call(
+        "encode.source",
+        json!({ "source": source, "track": 0, "audioIndex": 1 }),
+    );
+    assert_eq!(
+        probed["result"]["channels"], 2,
+        "audioIndex 1 must probe the stereo second audio stream: {probed}"
+    );
+
+    // Out-of-bounds `audioIndex` is refused clearly.
+    let oob = sidecar.call(
+        "encode.source",
+        json!({ "source": source, "track": 0, "audioIndex": 2 }),
+    );
+    assert_eq!(oob["error"]["code"], -32602, "expected -32602: {oob}");
+
+    let output = directory.join("second-audio.mka");
+    let started = sidecar.call(
+        "encode.run",
+        json!({
+            "source": source,
+            "track": 0,
+            "audioIndex": 1,
+            "output": output.to_string_lossy(),
+            "codec": "libopus",
+            "bitrate": "64k"
+        }),
+    );
+    assert!(
+        started["result"]["started"].as_bool().unwrap_or(false),
+        "encode.run with audioIndex=1 should start: {started}"
+    );
+    let args: Vec<String> = serde_json::from_value(started["result"]["arguments"].clone())
+        .expect("arguments array");
+    let map_pos = args
+        .iter()
+        .position(|arg| arg == "-map")
+        .expect("-map argument");
+    assert_eq!(
+        args.get(map_pos + 1).map(String::as_str),
+        Some("0:2"),
+        "audioIndex 1 must map global stream 0:2: {args:?}"
+    );
+
+    let finished = sidecar.wait_for("encode.finished");
+    assert_eq!(finished["params"]["status"], "ok", "{finished}");
+    assert!(output.exists(), "output file should be created");
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
