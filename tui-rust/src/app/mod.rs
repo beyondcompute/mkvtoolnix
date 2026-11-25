@@ -348,7 +348,12 @@ impl App {
         self.state
             .tracks
             .iter()
-            .filter(|track| !track.generated_cover() && property.applies_to(&track.kind))
+            .filter(|track| {
+                let appended = track.stream().is_some_and(|stream| stream.appended());
+                !track.generated_cover()
+                    && property.applies_to(&track.kind)
+                    && !(appended && property.skip_when_appended)
+            })
             .collect()
     }
 
@@ -611,10 +616,11 @@ impl App {
                 ))),
                 track
                     if (track.is_stream() || track.attachment_original_name().is_some())
-                        && self
-                            .schema
-                            .iter()
-                            .any(|property| property.applies_to(&track.kind)) =>
+                        && self.schema.iter().any(|property| {
+                            let appended = track.stream().is_some_and(|stream| stream.appended());
+                            property.applies_to(&track.kind)
+                                && !(appended && property.skip_when_appended)
+                        }) =>
                 {
                     Some(Transition::Ask(Request::Externalize(Target::Row(
                         track.id.clone(),

@@ -291,16 +291,17 @@ fn default_core_path() -> PathBuf {
 }
 
 fn core_path_for(exe: Option<&Path>, manifest_root: Option<&Path>) -> PathBuf {
+    let bin = format!("mkvtoolnix-core{}", std::env::consts::EXE_SUFFIX);
     if let Some(sibling) = exe
         .and_then(|path| path.canonicalize().ok().or_else(|| Some(path.to_path_buf())))
-        .and_then(|path| path.parent().map(|dir| dir.join("mkvtoolnix-core")))
+        .and_then(|path| path.parent().map(|dir| dir.join(&bin)))
         .filter(|path| path.is_file())
     {
         return sibling;
     }
 
     manifest_root
-        .map(|root| root.join("src/mkvtoolnix-core/mkvtoolnix-core"))
+        .map(|root| root.join("src/mkvtoolnix-core").join(&bin))
         .unwrap_or_default()
 }
 

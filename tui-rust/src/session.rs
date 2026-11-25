@@ -95,62 +95,90 @@ pub fn apply(
             codec,
             bitrate,
         } => {
-            match encoder.as_mut().zip(encode_job(&application.state, &track)) {
-                None => {
-                    note = Some("nothing here can be encoded".to_owned());
-                    Ok(None)
-                }
-                Some((encoder, job)) => {
-                    application.expect_encode(track.clone(), job.output.clone());
-                    encoder
-                        .ask(wire::Encode {
-                            source: job.source,
-                            track: job.track,
-                            audio_index: job.audio_index,
-                            output: job.output,
-                            codec,
-                            bitrate,
-                            duration_ms: None,
-                        })
-                        .map(|_| None)
-                        .map_err(|error| {
-                            application.took_encode();
-                            note = Some(format!("the encoder refused: {error}"));
-                            error
-                        })
+            if application.encoding.running() || application.pending_encode().is_some() {
+                note = Some("an encode is already running".to_owned());
+                Ok(None)
+            } else {
+                match encoder.as_mut().zip(encode_job(&application.state, &track)) {
+                    None => {
+                        note = Some("nothing here can be encoded".to_owned());
+                        Ok(None)
+                    }
+                    Some((encoder, job)) => {
+                        let output = job.output.clone();
+                        encoder
+                            .ask(wire::Encode {
+                                source: job.source,
+                                track: job.track,
+                                audio_index: job.audio_index,
+                                output: job.output,
+                                codec,
+                                bitrate,
+                                duration_ms: None,
+                            })
+                            .map(|_| {
+                                application.expect_encode(track.clone(), output);
+                                application.encoding = application.encoding.at(None);
+                                None
+                            })
+                            .map_err(|error| {
+                                if matches!(error, CallError::Disconnected(_)) {
+                                    application.encoding = app::Encoding::Idle;
+                                    application.took_encode();
+                                }
+                                note = Some(format!("the encoder refused: {error}"));
+                                error
+                            })
+                    }
                 }
             }
         }
 
         Request::AbortEncode => match encoder.as_mut() {
-            Some(encoder) => encoder.ask(wire::AbortEncode {}).map(|_| None),
-            None => Ok(None),
+            Some(encoder) => encoder.ask(wire::AbortEncode {}).map(|_| None).map_err(|error| {
+                if matches!(error, CallError::Disconnected(_)) {
+                    application.encoding = app::Encoding::Idle;
+                    application.took_encode();
+                }
+                error
+            }),
+            None => {
+                application.encoding = app::Encoding::Idle;
+                application.took_encode();
+                Ok(None)
+            }
         },
 
-        Request::ProbeSource { track } => {
-            let about = encoder
-                .as_mut()
-                .zip(encode_job(&application.state, &track))
-                .and_then(|(encoder, job)| {
-                    encoder
-                        .ask(wire::Source {
-                            source: job.source,
-                            track: job.track,
-                            audio_index: job.audio_index,
-                        })
-                        .ok()
-                });
-
-            let source = about
-                .map(|about| app::Source {
-                    channels: about.channels,
-                    bitrate_bps: about.bitrate,
-                })
-                .unwrap_or_default();
-
-            application.open_encode(source);
-            Ok(None)
-        }
+        Request::ProbeSource { track } => match encoder
+            .as_mut()
+            .zip(encode_source(&application.state, &track))
+        {
+            None => {
+                note = Some("nothing here can be encoded".to_owned());
+                Ok(None)
+            }
+            Some((encoder, source_info)) => match encoder.ask(wire::Source {
+                source: source_info.source,
+                track: source_info.track,
+                audio_index: source_info.audio_index,
+            }) {
+                Ok(about) => {
+                    application.open_encode(app::Source {
+                        channels: about.channels,
+                        bitrate_bps: about.bitrate,
+                    });
+                    Ok(None)
+                }
+                Err(error) => {
+                    if matches!(error, CallError::Disconnected(_)) {
+                        application.encoding = app::Encoding::Idle;
+                        application.took_encode();
+                    }
+                    note = Some(format!("the encoder could not inspect that track: {error}"));
+                    Err(error)
+                }
+            },
+        },
 
         Request::AddFiles { paths } => client.ask(wire::AddFiles { paths }).map(Some),
         Request::AddAttachments { paths } => client.ask(wire::AddAttachments { paths }).map(Some),
@@ -466,12 +494,14 @@ pub fn drain_encoder(
             }
 
             wire::EncodeFinished::NAME => {
-                let Some(finished) = wire::payload::<wire::EncodeFinished>(note) else {
-                    continue;
-                };
-
                 application.encoding = app::Encoding::Idle;
                 let job = application.took_encode();
+
+                let Some(finished) = wire::payload::<wire::EncodeFinished>(note) else {
+                    application.message =
+                        Some("the encoder sent an unreadable completion".to_owned());
+                    continue;
+                };
 
                 application.message = Some(match finished.status {
                     wire::EncodeOutcome::Ok => match job {
@@ -491,6 +521,14 @@ pub fn drain_encoder(
 
             _ => {}
         }
+    }
+
+    if (application.encoding.running() || application.pending_encode().is_some())
+        && encoder.is_disconnected()
+    {
+        application.encoding = app::Encoding::Idle;
+        application.took_encode();
+        application.message = Some("re-encoding failed: the encoder sidecar exited unexpectedly".to_owned());
     }
 }
 
@@ -634,8 +672,16 @@ pub struct EncodeJob {
     pub output: String,
 }
 
-/// Resolves the source file path, `mkvmerge` track ID, 0-based audio index within that file, and next available `.mka` output path for encoding `id`.
-pub fn encode_job(state: &State, id: &str) -> Option<EncodeJob> {
+/// Source file and stream identity for probing or encoding one audio track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodeSource {
+    pub source: String,
+    pub track: u64,
+    pub audio_index: Option<u64>,
+}
+
+/// Resolves the source file path, `mkvmerge` track ID, and 0-based audio index within that file without touching disk.
+pub fn encode_source(state: &State, id: &str) -> Option<EncodeSource> {
     let track = state.tracks.iter().find(|track| track.id == id)?;
     let number = track.track_id()?;
     let file = state
@@ -658,7 +704,19 @@ pub fn encode_job(state: &State, id: &str) -> Option<EncodeJob> {
             .count() as u64
     });
 
-    let source = PathBuf::from(&file.file_name);
+    Some(EncodeSource {
+        source: file.file_name.clone(),
+        track: number,
+        audio_index,
+    })
+}
+
+/// Resolves the source file path, `mkvmerge` track ID, 0-based audio index within that file, and next available `.mka` output path for encoding `id`.
+pub fn encode_job(state: &State, id: &str) -> Option<EncodeJob> {
+    let track = state.tracks.iter().find(|track| track.id == id)?;
+    let info = encode_source(state, id)?;
+
+    let source = PathBuf::from(&info.source);
     let language = track
         .stream()
         .map(|stream| stream.language().to_owned())
@@ -669,12 +727,12 @@ pub fn encode_job(state: &State, id: &str) -> Option<EncodeJob> {
         language
     };
 
-    let output = available_encoded_path(&source, &language, number)?;
+    let output = available_encoded_path(&source, &language, info.track)?;
 
     Some(EncodeJob {
-        source: file.file_name.clone(),
-        track: number,
-        audio_index,
+        source: info.source,
+        track: info.track,
+        audio_index: info.audio_index,
         output: output.to_string_lossy().into_owned(),
     })
 }
@@ -686,11 +744,7 @@ fn is_directory_writable(dir: &Path) -> bool {
         dir
     };
 
-    if let Ok(meta) = dir.metadata() {
-        if meta.permissions().readonly() {
-            return false;
-        }
-    } else {
+    if !dir.is_dir() {
         return false;
     }
 
@@ -713,6 +767,22 @@ fn is_directory_writable(dir: &Path) -> bool {
     }
 }
 
+fn encoded_fallback_dir() -> PathBuf {
+    static FALLBACK_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let dir = FALLBACK_DIR
+        .get_or_init(|| {
+            crate::paths::create_private_temp_dir("mtx-encode-output").unwrap_or_else(|_| {
+                let tmp = std::env::temp_dir();
+                std::path::absolute(&tmp).unwrap_or(tmp)
+            })
+        })
+        .clone();
+    if !dir.is_dir() {
+        let _ = std::fs::create_dir_all(&dir);
+    }
+    dir
+}
+
 fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<PathBuf> {
     let stem = source.file_stem()?.to_string_lossy();
     let base = format!("{stem}.{language}.{number}");
@@ -725,8 +795,7 @@ fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<
     let target_dir = if is_directory_writable(parent) {
         std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf())
     } else {
-        let tmp = std::env::temp_dir();
-        std::path::absolute(&tmp).unwrap_or(tmp)
+        encoded_fallback_dir()
     };
 
     (1u64..)
@@ -948,8 +1017,18 @@ mod tests {
         std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
 
         let chosen = available_encoded_path(&source, "eng", 1).unwrap();
-        assert_ne!(chosen.parent().unwrap(), ro_dir.as_path());
-        assert_eq!(chosen.parent().unwrap(), std::env::temp_dir().as_path());
+        let parent = chosen.parent().unwrap();
+        assert_ne!(parent, ro_dir.as_path());
+        let expected_tmp = std::path::absolute(std::env::temp_dir()).unwrap();
+        assert!(
+            parent.starts_with(&expected_tmp) && parent != expected_tmp.as_path(),
+            "fallback output should live in a private subdir of temp_dir, got {}",
+            parent.display()
+        );
+        assert_eq!(
+            std::fs::metadata(parent).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         assert_eq!(chosen.file_name().unwrap(), "Show.eng.1.mka");
 
         std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();

@@ -294,6 +294,14 @@ impl Client {
         self.notifications.try_iter().collect()
     }
 
+    /// Returns whether the child process has exited or the outgoing pipe is closed.
+    pub fn is_disconnected(&mut self) -> bool {
+        if self.outgoing.is_none() {
+            return true;
+        }
+        matches!(self.child.try_wait(), Ok(Some(_)) | Err(_))
+    }
+
     /// Returns the buffered tail of the child's stderr.
     #[allow(dead_code)]
     pub fn stderr_tail(&self) -> Vec<String> {
@@ -327,9 +335,22 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
+        // Close stdin first so the child sees EOF and can clean up its own children/staging dirs.
         drop(self.outgoing.take());
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let deadline = Instant::now() + Duration::from_millis(200);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                _ => {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    return;
+                }
+            }
+        }
     }
 }
 

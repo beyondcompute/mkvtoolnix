@@ -111,7 +111,11 @@ impl Saving {
     }
 
     pub fn can_save(&self) -> bool {
-        self.directory_error.is_none() && !self.name.is_empty()
+        let trimmed = self.name.trim();
+        self.directory_error.is_none()
+            && !trimmed.is_empty()
+            && !matches!(trimmed, "." | ".." | "~")
+            && !self.name.contains('/')
     }
 
     pub fn on_field(&self) -> bool {
@@ -286,13 +290,19 @@ impl Saving {
             false => String::new(),
         };
         let purpose = self.purpose;
+        let query = if prefix.starts_with('.') {
+            format!("{directory}.")
+        } else {
+            directory
+        };
         self.matches = crate::paths::matching_where(
-            &directory,
+            &query,
             200,
             &std::collections::HashSet::new(),
             |entry| {
                 if entry.directory {
-                    return true;
+                    return !prefix.starts_with('.')
+                        || crate::paths::starts_with_prefix(&entry.name, &prefix);
                 }
                 let worth_replacing = match purpose {
                     SavingPurpose::Configuration => crate::paths::is_configuration(&entry.name),
@@ -746,34 +756,37 @@ impl App {
 
         let destination = field.is_destination();
         let directory = crate::paths::absolutize(field.listing());
-        let path = std::path::Path::new(&directory)
-            .join(field.name())
+        let raw_path = std::path::Path::new(&directory)
+            .join(field.name().trim())
             .to_string_lossy()
             .into_owned();
+        let path = match destination {
+            true => raw_path,
+            false => crate::paths::configuration_name(&raw_path),
+        };
+
+        if std::path::Path::new(&path).is_dir() {
+            self.message = Some("that name is a directory".to_owned());
+            return None;
+        }
 
         self.remember_saving();
         self.mode = Mode::Browsing;
 
-        let (then, path) = match destination {
+        let then = match destination {
             true => {
                 if path == self.state.global.destination {
                     return None;
                 }
-                (
-                    Request::SetGlobal {
-                        key: "destination".to_owned(),
-                        value: path.clone(),
-                    },
-                    path,
-                )
+                Request::SetGlobal {
+                    key: "destination".to_owned(),
+                    value: path.clone(),
+                }
             }
-            false => {
-                let path = crate::paths::configuration_name(&path);
-                (Request::SaveConfig { path: path.clone() }, path)
-            }
+            false => Request::SaveConfig { path: path.clone() },
         };
 
-        if std::path::Path::new(&path).exists() {
+        if std::fs::symlink_metadata(&path).is_ok() {
             let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
             let question = match destination {
                 true => format!("{name} already exists — overwrite it when muxing?"),
@@ -1023,6 +1036,56 @@ mod tests {
             .join("definitely-not-existing-output-12345.mkv");
         assert_eq!(std::path::Path::new(&value), expected.as_path());
         assert!(std::path::Path::new(&value).is_absolute());
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn save_allows_dot_directory_navigation_and_rejects_invalid_names() {
+        let at = scratch("save-dotdir");
+        std::fs::create_dir(at.join(".config")).expect("dotdir");
+        std::fs::create_dir(at.join("existing_dir.mtxcfg")).expect("dir colliding with name");
+
+        let mut app = saving_at(&at, "movie");
+        app.act(Action::Save);
+        clear_save_name(&mut app);
+
+        // Typing `.` reveals `.config/` so users can navigate into hidden directories.
+        typed_save(&mut app, ".");
+        assert!(
+            app.saving()
+                .unwrap()
+                .matches()
+                .iter()
+                .any(|entry| entry.directory && entry.name == ".config"),
+            "typing `.` should show .config directory"
+        );
+        assert!(
+            !app.saving().unwrap().can_save(),
+            "bare `.` must not be saveable as a file name"
+        );
+
+        // `..`, `~`, and whitespace-only names are also rejected.
+        for bad in ["..", "~", "   "] {
+            clear_save_name(&mut app);
+            typed_save(&mut app, bad);
+            assert!(
+                !app.saving().unwrap().can_save(),
+                "{bad:?} must not be saveable"
+            );
+        }
+
+        // Existing directory with matching name is refused on commit.
+        clear_save_name(&mut app);
+        typed_save(&mut app, "existing_dir");
+        assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
+        assert!(
+            app.message
+                .as_deref()
+                .is_some_and(|m| m.contains("directory")),
+            "expected directory refusal message, got {:?}",
+            app.message
+        );
 
         let _ = std::fs::remove_dir_all(&at);
     }

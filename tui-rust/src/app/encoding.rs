@@ -118,7 +118,11 @@ impl Source {
         let channels = u32::from(self.channels());
         let mut values: Vec<u32> = PER_CHANNEL.iter().map(|each| each * channels).collect();
 
-        if let Some(cap) = self.bitrate_bps.map(|bits| (bits / 1000) as u32) {
+        if let Some(cap) = self
+            .bitrate_bps
+            .filter(|bits| *bits > 0)
+            .map(|bits| u32::try_from(bits / 1000).unwrap_or(u32::MAX))
+        {
             let kept: Vec<u32> = values
                 .iter()
                 .copied()
@@ -190,6 +194,9 @@ impl Encode {
         if !self.all && !self.has_more() {
             return;
         }
+        if self.all && !self.every.iter().any(|choice| choice.common || choice.name.is_none()) {
+            return;
+        }
 
         let was = self
             .choices()
@@ -226,7 +233,7 @@ impl Encode {
         let channels = self.source.channels();
         let each = rung / u32::from(channels).max(1);
 
-        match self.source.bitrate_bps {
+        match self.source.bitrate_bps.filter(|bits| *bits > 0) {
             Some(bits) if self.capped() => format!(
                 "{channels} ch, {each}k each (capped at source {}k)",
                 bits / 1000
@@ -464,11 +471,14 @@ impl App {
             (true, true) => track.id.clone(),
         };
 
+        let every = self.encoders.ready().unwrap_or_default().to_vec();
+        let all = !every.iter().any(|choice| choice.common || choice.name.is_none());
+
         self.mode = Mode::Encoding(Encode {
             track: track.id.clone(),
             subject,
-            every: self.encoders.ready().unwrap_or_default().to_vec(),
-            all: false,
+            every,
+            all,
             at: 0,
             bitrates: source.ladder(),
             bitrate_at: source.default_rung(),
@@ -1145,6 +1155,33 @@ mod tests {
         // Home jumps to first (0)
         app.key_in_encode(KeyCode::Home, KeyModifiers::NONE);
         assert_eq!(app.encoding().unwrap().at(), 0);
+    }
+
+    #[test]
+    fn zero_or_huge_source_bitrate_and_non_common_only_encoders_stay_usable() {
+        let zero = Source {
+            channels: Some(2),
+            bitrate_bps: Some(0),
+        };
+        assert_eq!(zero.ladder(), vec![64, 96, 128, 160, 192, 256]);
+
+        let huge = Source {
+            channels: Some(2),
+            bitrate_bps: Some(u64::MAX),
+        };
+        assert_eq!(huge.ladder(), vec![64, 96, 128, 160, 192, 256]);
+
+        let uncommon_only = Encoders::Ready(vec![Encoder {
+            name: Some("pcm_s16le".to_owned()),
+            description: "PCM 16-bit".to_owned(),
+            common: false,
+            lossless: true,
+        }]);
+        let mut app = at_audio(uncommon_only);
+        app.open_encode(zero);
+        let setup = app.encoding().expect("encode box open");
+        assert!(setup.showing_all(), "empty shortlist must auto-widen");
+        assert_eq!(setup.choices().len(), 1);
     }
 }
 

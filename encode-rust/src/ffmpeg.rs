@@ -248,15 +248,17 @@ impl Ffmpeg {
         // the top produced an encoder called "=" that ffmpeg would reject if
         // anyone chose it. Everything before the separator is prose.
         let text = String::from_utf8_lossy(&output.stdout);
-        let listing = match text.split_once("\n ------\n") {
-            Some((_, listing)) => listing,
+        let lines: Vec<&str> = text.lines().collect();
+        let listing = match lines.iter().position(|line| line.trim() == "------") {
+            Some(sep) => &lines[sep + 1..],
             // No separator: an ffmpeg that prints its list differently. Better
             // to read what is there than to report none at all.
-            None => &text,
+            None => &lines[..],
         };
 
         listing
-            .lines()
+            .iter()
+            .copied()
             .filter_map(|line| {
                 let line = line.strip_prefix(' ')?;
                 let (flags, rest) = line.split_once(' ')?;

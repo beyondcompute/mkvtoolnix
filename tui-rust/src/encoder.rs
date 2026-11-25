@@ -4,13 +4,37 @@ use std::path::{Path, PathBuf};
 
 use crate::core::client::Client;
 
+const ENCODER_BIN: &str = if cfg!(windows) {
+    "mtx-encode.exe"
+} else {
+    "mtx-encode"
+};
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 /// Starts the encoder sidecar and probes `ffmpeg` availability and encoders.
 ///
 /// Never fatal: missing sidecar or missing `ffmpeg` leaves the encode action disabled.
 pub fn start(scratch: &std::path::Path) -> (Option<Client>, crate::app::Encoders) {
     let candidates = candidates();
 
-    let Some(binary) = candidates.iter().find(|path| path.is_file()) else {
+    let Some(binary) = candidates.iter().find(|path| is_executable_file(path)) else {
         return (
             None,
             crate::app::Encoders::Missing(
@@ -133,13 +157,13 @@ fn candidates_for(
         if let Ok(canonical) = exe_path.canonicalize()
             && let Some(parent) = canonical.parent()
         {
-            let resolved = parent.join("mtx-encode");
+            let resolved = parent.join(ENCODER_BIN);
             if !paths.contains(&resolved) {
                 paths.push(resolved);
             }
         }
         if let Some(parent) = exe_path.parent() {
-            let direct = parent.join("mtx-encode");
+            let direct = parent.join(ENCODER_BIN);
             if !paths.contains(&direct) {
                 paths.push(direct);
             }
@@ -148,8 +172,8 @@ fn candidates_for(
 
     if let Some(path_str) = path_var {
         for dir in std::env::split_paths(&path_str) {
-            let candidate = dir.join("mtx-encode");
-            if candidate.is_file() && !paths.contains(&candidate) {
+            let candidate = dir.join(ENCODER_BIN);
+            if is_executable_file(&candidate) && !paths.contains(&candidate) {
                 paths.push(candidate);
             }
         }
@@ -159,9 +183,9 @@ fn candidates_for(
     let target = target_dir.unwrap_or_else(|| root.join("target"));
 
     for fallback in [
-        target.join("release/mtx-encode"),
-        target.join("debug/mtx-encode"),
-        root.join("src/mkvtoolnix-core/mtx-encode"),
+        target.join("release").join(ENCODER_BIN),
+        target.join("debug").join(ENCODER_BIN),
+        root.join("src/mkvtoolnix-core").join(ENCODER_BIN),
     ] {
         if !paths.contains(&fallback) {
             paths.push(fallback);
@@ -255,8 +279,25 @@ mod tests {
     #[test]
     fn path_discovery_finds_sidecar() {
         let dir = tempfile::tempdir().unwrap();
-        let sidecar = dir.path().join("mtx-encode");
+        let sidecar = dir.path().join(ENCODER_BIN);
         std::fs::write(&sidecar, []).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let without_exec = candidates_for(
+                None,
+                None,
+                Some(Path::new("/repo")),
+                None,
+                Some(dir.path().as_os_str().to_os_string()),
+            );
+            assert!(
+                !without_exec.contains(&sidecar),
+                "non-executable file on PATH must be skipped"
+            );
+            std::fs::set_permissions(&sidecar, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
 
         let candidates = candidates_for(
             None,

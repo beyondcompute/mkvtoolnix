@@ -111,6 +111,7 @@ pub fn split_command(cmd: &str) -> Vec<String> {
 
     let mut tokens = Vec::new();
     let mut current = String::new();
+    let mut in_token = false;
     let mut in_single = false;
     let mut in_double = false;
     let mut chars = trimmed.chars().peekable();
@@ -119,11 +120,14 @@ pub fn split_command(cmd: &str) -> Vec<String> {
         match ch {
             '\'' if !in_double => {
                 in_single = !in_single;
+                in_token = true;
             }
             '"' if !in_single => {
                 in_double = !in_double;
+                in_token = true;
             }
             '\\' if in_double => {
+                in_token = true;
                 if let Some(&next) = chars.peek() {
                     if next == '"' || next == '\\' {
                         chars.next();
@@ -136,8 +140,9 @@ pub fn split_command(cmd: &str) -> Vec<String> {
                 }
             }
             '\\' if !in_single => {
+                in_token = true;
                 if let Some(&next) = chars.peek() {
-                    if next.is_whitespace() || next == '"' || next == '\'' {
+                    if next.is_whitespace() || next == '"' || next == '\'' || next == '\\' {
                         chars.next();
                         current.push(next);
                     } else {
@@ -148,16 +153,18 @@ pub fn split_command(cmd: &str) -> Vec<String> {
                 }
             }
             _ if ch.is_whitespace() && !in_single && !in_double => {
-                if !current.is_empty() {
+                if in_token {
                     tokens.push(std::mem::take(&mut current));
+                    in_token = false;
                 }
             }
             _ => {
                 current.push(ch);
+                in_token = true;
             }
         }
     }
-    if !current.is_empty() {
+    if in_token {
         tokens.push(current);
     }
     tokens
@@ -383,5 +390,17 @@ mod tests {
 
         assert!(!path.exists(), "temp file should be removed on guard drop");
         std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    #[test]
+    fn split_command_keeps_empty_quoted_args_and_escaped_backslash_before_space() {
+        assert_eq!(
+            split_command(r#"vim -u "" -i ''"#),
+            vec!["vim", "-u", "", "-i", ""]
+        );
+        assert_eq!(
+            split_command(r#"editor a\\ b"#),
+            vec!["editor", r#"a\"#, "b"]
+        );
     }
 }

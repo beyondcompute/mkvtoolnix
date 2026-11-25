@@ -123,7 +123,7 @@ impl Entry {
 fn split(typed: &str) -> (PathBuf, String) {
     let expanded = expand(typed);
 
-    match expanded.rfind('/') {
+    match expanded.rfind(std::path::is_separator) {
         Some(at) => (
             PathBuf::from(&expanded[..=at]),
             expanded[at + 1..].to_owned(),
@@ -168,16 +168,20 @@ pub fn parent_directory(typed: &str) -> Option<(String, String)> {
 
 pub fn with_separator(path: &Path) -> String {
     let shown = path.to_string_lossy();
-    if shown.ends_with('/') {
+    if shown.ends_with(std::path::is_separator) {
         shown.into_owned()
     } else {
-        format!("{shown}/")
+        format!("{shown}{}", std::path::MAIN_SEPARATOR)
     }
 }
 
-/// Expands a leading `~` or `~/...` using `$HOME` (leaves `~user` untouched).
+/// Expands a leading `~` or `~/...` using `$HOME` (falling back to `%USERPROFILE%` on Windows; leaves `~user` untouched).
 pub fn expand(typed: &str) -> String {
-    expand_with_home(typed, std::env::var_os("HOME").as_deref())
+    #[cfg(windows)]
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME");
+    expand_with_home(typed, home.as_deref())
 }
 
 /// Expands `~` and resolves relative paths against `mtx-tui`'s current working
@@ -188,7 +192,7 @@ pub fn absolutize(typed: &str) -> String {
     if expanded.is_empty() {
         return expanded;
     }
-    let trailing_slash = expanded.ends_with('/') && expanded != "/";
+    let trailing_slash = expanded.ends_with(std::path::is_separator) && expanded.len() > 1;
     let path = Path::new(&expanded);
     let resolved = std::path::absolute(path)
         .map(|abs| normalize_path(&abs))
@@ -205,7 +209,7 @@ fn expand_with_home(typed: &str, home: Option<&std::ffi::OsStr>) -> String {
         return typed.to_owned();
     };
 
-    if !rest.is_empty() && !rest.starts_with('/') {
+    if !rest.is_empty() && !rest.starts_with(std::path::is_separator) {
         return typed.to_owned();
     }
 
@@ -223,7 +227,7 @@ fn expand_with_home(typed: &str, home: Option<&std::ffi::OsStr>) -> String {
             false => rest.to_owned(),
         }
     } else {
-        let home_trimmed = home_str.trim_end_matches('/');
+        let home_trimmed = home_str.trim_end_matches(std::path::is_separator);
         format!("{home_trimmed}{rest}")
     }
 }

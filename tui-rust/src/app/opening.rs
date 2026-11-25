@@ -281,22 +281,26 @@ impl Opening {
 
     fn upwards(&mut self) {
         let current = self.query.as_str();
-        let trimmed = current.trim_end_matches('/');
-        let left = std::path::Path::new(trimmed)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        let Some(cut) = trimmed.rfind('/') else {
+        if current.is_empty()
+            || current.ends_with('/')
+            || current == ".."
+            || current.ends_with("/..")
+            || current == "~"
+        {
+            self.parent();
+            return;
+        }
+        let Some(cut) = current.rfind('/') else {
+            self.parent();
             return;
         };
         let above = &current[..=cut];
         if above == current {
+            self.parent();
             return;
         }
         self.query.set(above.to_owned());
         self.relist();
-        if let Some(left) = left {
-            self.select_directory(&left);
-        }
     }
 
     fn parent(&mut self) {
@@ -1587,5 +1591,20 @@ mod tests {
             paths[0]
         );
         assert!(paths[0].ends_with("definitely-not-a-real-file-12345.mkv"));
+    }
+
+    #[test]
+    fn ctrl_u_leaves_dot_slash_and_normalizes_dot_dot_paths() {
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+
+        // From `/foo/bar/../`, ctrl+u must ascend above `/foo/`, not descend back into `bar/`.
+        let len = app.opening().unwrap().query().chars().count();
+        for _ in 0..len {
+            app.key_in_opening(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        typed(&mut app, "/foo/bar/../");
+        control(&mut app, 'u');
+        assert_eq!(app.opening().unwrap().query(), "/");
     }
 }

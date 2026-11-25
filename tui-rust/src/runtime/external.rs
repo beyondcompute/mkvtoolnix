@@ -7,6 +7,44 @@ use crate::core::client::Client;
 use crate::session::describe;
 use crate::{app, document, editor, model, paths, session, viewer, wire};
 
+/// Creates a guaranteed-unique subdirectory under `scratch` so repeated edits
+/// never collide with or truncate an active replacement file (even under coarse clocks).
+fn unique_edit_dir(scratch: &Path, prefix: &str) -> std::io::Result<PathBuf> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    let pid = std::process::id();
+    for _ in 0..1000 {
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_nanos())
+            .unwrap_or_default();
+        let candidate = scratch.join(format!("{prefix}-{pid}-{nanos}-{seq}"));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not allocate a unique scratch directory",
+    ))
+}
+
+fn looks_like_xml_chapters(path: &str, content: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
+        || content
+            .strip_prefix('\u{feff}')
+            .unwrap_or(content)
+            .trim_start()
+            .starts_with('<')
+}
+
 /// Extracts an attachment via the core and hands it to the system desktop viewer.
 pub fn hand_to_the_desktop(
     client: &mut Client,
@@ -62,14 +100,14 @@ pub fn externalize<B: ratatui::backend::Backend>(
         }
 
         Target::Tags(row) => {
-            // Use a fresh subdirectory per edit so canceling a second edit never clobbers an active replacement file.
-            let into = scratch.join(format!(
-                "tags-{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|since| since.as_nanos())
-                    .unwrap_or_default()
-            ));
+            // Use a fresh unique subdirectory per edit so canceling a second edit never clobbers an active replacement file.
+            let into = match unique_edit_dir(scratch, "tags") {
+                Ok(into) => into,
+                Err(error) => {
+                    application.message = Some(format!("{}: {error}", scratch.display()));
+                    return None;
+                }
+            };
 
             let active = application
                 .state
@@ -82,9 +120,11 @@ pub fn externalize<B: ratatui::backend::Backend>(
             let path = match active {
                 Some(active) => {
                     let path = into.join("edited.xml");
-                    if let Err(error) = std::fs::create_dir_all(&into)
-                        .and_then(|()| std::fs::copy(&active, &path).map(|_| ()))
-                    {
+                    if path == Path::new(&active) {
+                        application.message = Some("could not allocate a distinct tag edit path".to_owned());
+                        return None;
+                    }
+                    if let Err(error) = std::fs::copy(&active, &path) {
                         application.message = Some(format!("{active}: {error}"));
                         return None;
                     }
@@ -117,13 +157,38 @@ pub fn externalize<B: ratatui::backend::Backend>(
             let row_id = row.id.clone();
 
             let text = if row.is_overridden() {
-                match std::fs::read_to_string(row.replacement()) {
+                let replacement = row.replacement().to_owned();
+                let content = match std::fs::read_to_string(&replacement) {
                     Ok(text) => text,
                     Err(error) => {
-                        application.message = Some(format!("{}: {error}", row.replacement()));
+                        application.message = Some(format!("{replacement}: {error}"));
                         return None;
                     }
+                };
+                // XML chapters cannot be parsed as simple OGM text; edit a fresh copy in place.
+                if looks_like_xml_chapters(&replacement, &content) {
+                    let into = match unique_edit_dir(scratch, "chapters") {
+                        Ok(into) => into,
+                        Err(error) => {
+                            application.message = Some(format!("{}: {error}", scratch.display()));
+                            return None;
+                        }
+                    };
+                    let path = into.join("edited.xml");
+                    if let Err(error) = std::fs::copy(&replacement, &path) {
+                        application.message = Some(format!("{replacement}: {error}"));
+                        return None;
+                    }
+                    if !through_editor_in_place(terminal, &path, application)? {
+                        application.message = Some("no changes".to_owned());
+                        return None;
+                    }
+                    return Some(Request::ReplaceMetadata {
+                        track: row_id,
+                        path: path.to_string_lossy().into_owned(),
+                    });
                 }
+                content
             } else {
                 let answer = match client.ask(wire::ChaptersOf { file: file.clone() }) {
                     Ok(answer) => answer,
@@ -148,18 +213,14 @@ pub fn externalize<B: ratatui::backend::Backend>(
                 }
             };
 
-            let into = scratch.join(format!(
-                "chapters-{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|since| since.as_nanos())
-                    .unwrap_or_default()
-            ));
+            let into = match unique_edit_dir(scratch, "chapters") {
+                Ok(into) => into,
+                Err(error) => {
+                    application.message = Some(format!("{}: {error}", scratch.display()));
+                    return None;
+                }
+            };
             let path = into.join("edited.txt");
-            if let Err(error) = std::fs::create_dir_all(&into) {
-                application.message = Some(format!("{}: {error}", into.display()));
-                return None;
-            }
             if let Err(error) = std::fs::write(&path, clean) {
                 application.message = Some(format!("{}: {error}", path.display()));
                 return None;

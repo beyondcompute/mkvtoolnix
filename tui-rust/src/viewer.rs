@@ -35,8 +35,9 @@ pub fn desktop() -> bool {
 
 fn launcher_command_for_os(target_os: &str, path: &Path) -> std::process::Command {
     let mut command = if target_os == "windows" {
-        let mut cmd = std::process::Command::new("cmd");
-        cmd.args(["/C", "start", ""]);
+        // Avoid `cmd /C start`, which interprets shell metacharacters (&, |, ^, %VAR%).
+        let mut cmd = std::process::Command::new("rundll32");
+        cmd.arg("url.dll,FileProtocolHandler");
         cmd
     } else if target_os == "macos" {
         std::process::Command::new("open")
@@ -118,9 +119,9 @@ mod tests {
         let path = Path::new("attachment.png");
 
         let windows = launcher_command_for_os("windows", path);
-        assert_eq!(windows.get_program(), "cmd");
+        assert_eq!(windows.get_program(), "rundll32");
         let args: Vec<_> = windows.get_args().map(|a| a.to_str().unwrap()).collect();
-        assert_eq!(args, vec!["/C", "start", "", "attachment.png"]);
+        assert_eq!(args, vec!["url.dll,FileProtocolHandler", "attachment.png"]);
 
         let macos = launcher_command_for_os("macos", path);
         assert_eq!(macos.get_program(), "open");

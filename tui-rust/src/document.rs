@@ -111,10 +111,12 @@ pub fn write_row(state: &State, schema: &[Property], track: &Track) -> String {
         "{COMMENT} Delete a line to leave that property as it is.\n"
     ));
 
-    for property in schema
-        .iter()
-        .filter(|property| property.applies_to(&track.kind) && !property.is_a_path())
-    {
+    let appended = track.stream().is_some_and(|stream| stream.appended());
+    for property in schema.iter().filter(|property| {
+        property.applies_to(&track.kind)
+            && !(appended && property.skip_when_appended)
+            && !property.is_a_path()
+    }) {
         out.push('\n');
         out.push_str(&format!(
             "{COMMENT} {} — {}\n",
@@ -188,6 +190,13 @@ pub fn read_row(text: &str, schema: &[Property], track: &Track) -> Result<Vec<Ed
             return Err(Problem {
                 line: number,
                 says: format!("{key} does not apply to a {} track", track.kind),
+            });
+        }
+
+        if track.stream().is_some_and(|stream| stream.appended()) && property.skip_when_appended {
+            return Err(Problem {
+                line: number,
+                says: format!("{key} is inherited by appended tracks"),
             });
         }
 
@@ -286,6 +295,7 @@ pub fn write_chapters(chapters: &[crate::wire::Chapter], editions: u32) -> Strin
 /// Parses an edited chapter buffer into a comment-free, sequentially numbered
 /// `mkvmerge` simple chapter file (empty string when all chapter lines were deleted).
 pub fn read_chapters(text: &str) -> Result<String, Problem> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut pairs: Vec<(String, String)> = Vec::new();
     let mut pending: Option<(usize, String)> = None;
 
@@ -329,17 +339,17 @@ pub fn read_chapters(text: &str) -> Result<String, Problem> {
 
             (None, false) => {
                 let at = value.trim();
-                if !looks_like_a_time(at) {
+                let Some(normalized) = normalize_chapter_time(at) else {
                     return Err(Problem {
                         line: number,
                         says: format!("{at:?} is not a time like 00:01:30.000"),
                     });
-                }
-                pending = Some((number, at.to_owned()));
+                };
+                pending = Some((number, normalized));
             }
 
             (Some((_, at)), true) => {
-                pairs.push((at.clone(), value.trim_start().to_owned()));
+                pairs.push((at.clone(), value.to_owned()));
                 pending = None;
             }
         }
@@ -375,20 +385,54 @@ pub fn chapters_changed(handed_over: &str, saved: &str) -> Result<Option<String>
     Ok((clean != was).then_some(clean))
 }
 
-fn looks_like_a_time(value: &str) -> bool {
-    let (rest, fraction) = value.split_once('.').unwrap_or((value, "0"));
+/// Validates `HH:MM:SS` or `HH:MM:SS.fff...` (1..=9 fractional digits, `MM < 60`, `SS < 60`),
+/// normalizing fractionless timestamps to `.000` so `mkvmerge` accepts them.
+fn normalize_chapter_time(value: &str) -> Option<String> {
+    let (rest, fraction) = match value.split_once('.') {
+        Some((rest, frac)) => (rest, Some(frac)),
+        None => (value, None),
+    };
     let parts: Vec<&str> = rest.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
 
-    parts.len() == 3
-        && !fraction.is_empty()
-        && fraction.chars().all(|c| c.is_ascii_digit())
-        && parts
-            .iter()
-            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+    let [hours, minutes, seconds] = [parts[0], parts[1], parts[2]];
+    if hours.is_empty()
+        || !hours.chars().all(|c| c.is_ascii_digit())
+        || hours.parse::<u32>().is_err()
+    {
+        return None;
+    }
+    if minutes.is_empty()
+        || minutes.len() > 2
+        || !minutes.chars().all(|c| c.is_ascii_digit())
+        || minutes.parse::<u8>().ok()? >= 60
+    {
+        return None;
+    }
+    if seconds.is_empty()
+        || seconds.len() > 2
+        || !seconds.chars().all(|c| c.is_ascii_digit())
+        || seconds.parse::<u8>().ok()? >= 60
+    {
+        return None;
+    }
+
+    match fraction {
+        Some(frac) => {
+            if frac.is_empty() || frac.len() > 9 || !frac.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            Some(value.to_owned())
+        }
+        None => Some(format!("{value}.000")),
+    }
 }
 
 /// Splits non-empty, non-comment lines at the first `:` with 1-based line numbers.
 fn lines(text: &str) -> Result<Vec<(usize, String, String)>, Problem> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut out = Vec::new();
 
     for (index, line) in text.lines().enumerate() {
@@ -1081,5 +1125,64 @@ mod tests {
         }
         let reloaded = read_chapters(&ch_text).expect("chapters reload should succeed");
         assert!(reloaded.contains("CHAPTER01NAME=Part one  two"));
+    }
+
+    #[test]
+    fn chapters_validate_timestamps_preserve_leading_spaces_and_strip_bom() {
+        // BOM stripped, fractionless time normalized to .000, leading/trailing spaces preserved.
+        let with_bom = "\u{feff}# header\nCHAPTER01=00:01:30\nCHAPTER01NAME=  Indented  \n";
+        let clean = read_chapters(with_bom).expect("valid chapter with BOM");
+        assert_eq!(
+            clean,
+            "CHAPTER01=00:01:30.000\nCHAPTER01NAME=  Indented  \n"
+        );
+
+        // Minutes >= 60, seconds >= 60, and >9 fractional digits are rejected.
+        for bad in [
+            "CHAPTER01=00:60:00.000\nCHAPTER01NAME=bad\n",
+            "CHAPTER01=00:00:60.000\nCHAPTER01NAME=bad\n",
+            "CHAPTER01=00:00:01.1234567890\nCHAPTER01NAME=bad\n",
+            "CHAPTER01=00:00:01.\nCHAPTER01NAME=bad\n",
+        ] {
+            assert!(
+                read_chapters(bad).is_err(),
+                "invalid timestamp should be rejected: {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn appended_track_omits_and_rejects_skip_when_appended_properties_and_strips_bom() {
+        let st: State = serde_json::from_value(serde_json::json!({
+            "global": {},
+            "files": [{"id": "f0", "fileName": "/media/part2.mkv", "appended": true}],
+            "tracks": [
+                {"id": "t0", "type": "audio", "codec": "AC-3", "file": "f0", "appended": true, "language": "eng", "delay": "0", "copy": true}
+            ]
+        }))
+        .expect("parse state");
+
+        let mut test_schema = schema();
+        for prop in &mut test_schema {
+            if prop.key == "language" {
+                prop.skip_when_appended = true;
+            }
+        }
+
+        let row = write_row(&st, &test_schema, &st.tracks[0]);
+        assert!(
+            !row.contains("\nlanguage:"),
+            "skip_when_appended property should be omitted from appended row:\n{row}"
+        );
+        assert!(
+            read_row("\u{feff}# comment\nlanguage: fre\n", &test_schema, &st.tracks[0]).is_err(),
+            "read_row must reject skip_when_appended property on appended track"
+        );
+        assert_eq!(
+            read_row("\u{feff}# comment\ndelay: 100\n", &test_schema, &st.tracks[0])
+                .expect("BOM + allowed property should parse")
+                .len(),
+            1
+        );
     }
 }
