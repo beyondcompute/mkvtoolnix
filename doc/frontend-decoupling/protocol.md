@@ -1,34 +1,32 @@
 # Core RPC reference
 
-The Ruby RPC and Rust client tests check the method and parameter names in
-this reference against the code on both sides of the wire. For design rationale,
-see the [frontend notes](README.md).
+The Ruby RPC tests (`tests/corpus/rpc.rb`) and Rust client tests
+(`tui-rust/tests/documented_protocol.rs`) check the method and parameter names
+in these tables against both sides of the wire. For design rationale, see the
+[frontend decoupling notes](README.md).
 
 ## Framing
 
-LSP-style: `Content-Length: <bytes>\r\n\r\n<body>`, JSON-RPC 2.0. **Stdout is the
-protocol stream** — anything the libraries would otherwise print goes to stderr,
-which is why `g_mm_stdio` is redirected in `main.cpp`.
+LSP-style framing (`Content-Length: <bytes>\r\n\r\n<body>`) with JSON-RPC 2.0.
+**Stdout is the protocol stream** — library diagnostics go to stderr via the
+`g_mm_stdio` redirect in `main.cpp`.
 
-Objects carry stable string ids minted by the core — `"f3"`, `"t17"`. They name
-live objects for the length of a session and are not the pointers `mux_config.cpp`
-serialises; those are an on-disk detail and leaking them would be permanent.
+Objects carry stable string IDs minted by the core (such as `"f3"` and
+`"t17"`), distinct from the serialized pointer values in `.mtxcfg` files. An ID
+survives field and order edits for the length of a session, and is replaced
+when objects are rebuilt (`merge.open`, `merge.new`, or removing and re-adding a
+file; see `session.h`).
 
-An id survives every edit that changes a field or an order, and does not survive
-anything that rebuilds the objects — `merge.open`, `merge.new`, or removing and
-re-adding a file. See `session.h`.
-
-The core decodes named parameters before executing a request. Malformed values,
-missing required fields, and conflicting alternatives return `-32602` before
-the handler runs. Optional values use their defaults when omitted. Unknown
-parameter names are ignored for forward compatibility. Merge property values
-follow the types in the property tables below.
+Parameters are decoded before execution. Malformed values, missing required
+fields, and conflicting alternatives return `-32602` without modifying state.
+Optional parameters fall back to defaults when omitted; unknown parameter names
+are ignored for forward compatibility.
 
 ## Handshake
 
 | method | answers |
 |---|---|
-| `core.hello {checkMkvmerge?}` | `{protocol, version, capabilities}`. With `checkMkvmerge` enabled, fails if the resolved mkvmerge cannot report the core's version. |
+| `core.hello {checkMkvmerge?}` | `{protocol, version, capabilities}`. With `checkMkvmerge` enabled, fails if the resolved `mkvmerge` cannot report the core’s version. |
 | `core.shutdown` | ends the session |
 
 Capabilities are strings, and additive features are announced rather than implied
@@ -41,15 +39,15 @@ by the protocol number, so a partial implementation can say what it supports:
 
 | method | answers |
 |---|---|
-| `identify.file {path}` | one file's tracks, without adding it to anything |
+| `identify.file {path}` | one file’s tracks, without adding it to the configuration |
 
-The fork's [mkvmerge identification schema v22](../json-schema/mkvmerge-identification-output-schema-v22.json)
-includes optional name/value `entries` arrays on global and track tag groups.
-This schema version belongs to `mkvmerge -J`. The RPC protocol has its own
-version. Tag values survive cache hits and project reload. For older MP4, FLAC,
-or OGM projects that saved only a count, the core tries to recover the values
-from the input and keeps the saved row's selection and settings.
-
+The fork’s [mkvmerge identification schema v22](../json-schema/mkvmerge-identification-output-schema-v22.json)
+adds optional name/value `entries` arrays on global and track tag groups.
+(This schema version belongs to `mkvmerge -J`; the RPC protocol has its own
+version.) Tag values survive cache hits and project reloads. For older MP4,
+FLAC, or OGM projects that saved only a count, the core tries to recover the
+values from the source file while keeping the saved row’s selection and
+settings.
 
 ## The configuration
 
@@ -65,89 +63,73 @@ from the input and keeps the saved row's selection and settings.
 | `merge.abort` | asks the running mux to stop and returns `{stopping, state}` |
 
 With `persistMetadata: true`, saving copies edited chapter and tag files used
-by metadata rows to a directory beside the project and writes those paths into
-the saved configuration. The TUI uses this option so its saved projects survive
-removal of its scratch directory. Keep the saved files and their metadata
-directory in place when reopening the project. Other metadata paths remain
-external references.
+by metadata rows into a directory beside the project and writes those paths
+into the `.mtxcfg` file so saved projects do not rely on a temporary directory.
+Keep that metadata directory beside the project file when reopening it. Other
+metadata paths remain external references.
 
-A mux runs off the dispatch thread and the state reports `muxing` while it does
--- the same arrangement as `merge.measure`, for the same reason: a reply that
-took minutes would stall every other request behind it, and a front-end that
-could ask nothing meanwhile could neither draw progress nor stop it. On Unix,
-the core interrupts mkvmerge and kills it if it fails to stop. On Windows, the
-core kills the child process.
+Muxes and size scans run off the dispatch thread (reporting `muxing` or
+`measuring` in state) so other requests remain responsive. On Unix, aborting
+interrupts `mkvmerge` and kills it if it does not exit; on Windows, the core
+terminates the child process.
 
-The core stages mux output beside the destination. It refuses to replace an
-existing output unless this run sends `overwrite: true`. Source files are
-protected even after overwrite is confirmed. State includes `destinationExists`
-and, when present, `existingDestination`, which can name an existing split file.
-Mux diagnostics arrive through the protocol. Core runs reject `--redirect-output`
-and `-r` in additional options.
+The core stages mux output beside the destination and refuses to replace an
+existing output unless `overwrite: true` is passed. Source files remain
+protected even with `overwrite: true`. State reports `destinationExists` and,
+when present, `existingDestination` (which may name an existing split file).
+Mux diagnostics arrive via protocol notifications; `--redirect-output` and `-r`
+in additional options are rejected.
 
-The core checks input extents when starting a mux. If a source is `short` or
-`sparse`, `merge.run` returns `IncompleteInput` unless `allowIncomplete` is true.
-An approved recovery reports the incomplete inputs as warnings. If it publishes
-output, `merge.finished` reports `status: "warnings"` and
-`recoveredIncompleteInput: true`, even when mkvmerge's `exitCode` is zero.
-The core discards staged output when it detects that an incomplete input changed
-during the run. The same opt-in is available as `run --allow-incomplete` on the
-core command line.
+When starting a mux, the core checks input extents. If a source is `short` or
+`sparse`, `merge.run` fails with `IncompleteInput` (`-32005`) unless
+`allowIncomplete: true` is set. An approved recovery reports the incomplete
+inputs as warnings; if output is published, `merge.finished` reports
+`status: "warnings"` and `recoveredIncompleteInput: true`, even when
+`mkvmerge` exits with code 0. Staged output is discarded if an incomplete
+input changes during the run. The CLI equivalent is `run --allow-incomplete`.
 
-A file reports `appended`, and `appendedTo` when it is -- the same pair a track
-carries. Both are needed rather than one: the flag says how to draw it, and the
-parent says what an operation on it would reach, because **removing a file removes
-everything appended to it**. A front-end that knew only the flag had to guess
-parentage from the order of the list.
+Files and tracks report both `appended` (whether they are appended) and
+`appendedTo` (the parent ID, since removing a parent file removes everything
+appended to it).
 
-**`tracks` holds every row that can be ticked**, which is more than the streams:
-chapters, global tags, a track's tags, and the files carried inside a source file.
-Each says which `type` it is, and a front-end that treats an unknown one as a row
-it cannot detail — rather than as an error — keeps working against a newer core.
+`tracks` holds every selectable row — streams, chapters, global tags, track
+tags, and attachments — distinguished by `type`. Frontends should tolerate
+unknown `type` values so they stay compatible with newer cores.
 
-An attachment carries `bytes`, its size, where chapters and tags carry `entries`,
-a count. Two fields rather than one because mkvmerge keeps both in one member and
-they are not the same kind of number: "3000000 entries" is a sentence a front-end
-would have every right to draw. Those bytes go into the output whole, so a
-projected output size that leaves them out is short by a font pack — tens of
-megabytes, against the 0.24% a container costs. `copy` on an attachment is the
-same flag `--attachments` is built from, so excluding one really does take its
-bytes out. They come after the streams: `m_tracks` is in mux order, which
-interleaves files, and an attachment has no place in that order anyway.
+Attachments carry `bytes` (size), whereas chapters and tags carry `entries`
+(count). Attachment bytes are included in projected output size when `copy` is
+enabled (`--attachments`). Attachments appear after streams because they have
+no position in mux track order.
 
-Embedded and separately added attachments report `name` as the output filename
-and `originalName` as the name restored when the override is cleared. Use the
-`name` property with `merge.setTrack` or `merge.editTracks` to rename either
-kind, including attachments from appended sources. An empty string restores
-`originalName`, and `applied` reports the resulting name. The edit is undoable
-and saved with the project. The embedded attachment keeps its bytes and UID.
+Embedded and separately added attachments report `name` (output filename) and
+`originalName` (restored when cleared). Passing `name` to `merge.setTrack` or
+`merge.editTracks` renames either kind, including attachments from appended
+sources; an empty string restores `originalName`, and `applied` returns the
+effective name. Renames are undoable and persisted in the project, preserving
+embedded bytes and UIDs.
 
-When an edited chapters or tags file supersedes an embedded row, that row also
-reports `overridden: true`, `replacement`, and the edited file's effective
-`entries` count. Tags rows additionally report `metadataValues` so a table does
-not keep showing the source's stale name/value pairs. An unreadable replacement
-reports `metadataUnread` instead of a count or values. For containers that
-identify tag entries, embedded global and track tags also carry `metadataValues`.
-The core reads embedded Matroska global tags once per source file. `copy` stays
-true for an active edit even though the core
-suppresses the embedded content underneath. `overridden` distinguishes that state
-from the embedded source and lets a deselected edit retain its path.
-Closing the last row that owns an active shared chapters or global-tags edit
-clears that edit from the configuration. Paths set directly through `merge.set`
-remain independent of source rows.
+When an edited chapters or tags file supersedes an embedded row, that row
+reports `overridden: true`, `replacement`, and the edited file’s `entries`
+count; tags rows also report `metadataValues` (or `metadataUnread` if the
+replacement cannot be read). Embedded global and track tags carry
+`metadataValues` when the container provides tag entries; embedded Matroska
+global tags are read once per source file. `copy` stays `true` while an edit is
+active even though the core suppresses the embedded content underneath. Closing
+the last row owning a shared chapters or global-tags edit clears that edit from
+the configuration; paths set directly through `merge.set` remain independent of
+source rows.
 
-`merge.state` is the snapshot returned directly by structural edits and under
-`state` when a reply also reports an edit's outcome. A front-end replaces
-its state from that snapshot. Patching means knowing the rules — that
-excluding a parent excludes its appended tracks, that adding a file recomputes
-the title and the destination — and those rules are the reason this seam exists.
+Structural edits return `merge.state` (either directly or as `state`).
+Frontends should replace their local snapshot from it rather than patching
+fields locally, because edits can cascade to parent/child selection, title,
+and destination.
 
 ### Files and tracks
 
 | method | answers |
 |---|---|
 | `merge.addFiles {paths}` | identifies and adds; returns the state |
-| `merge.installEncodedTrack {track, path}` | validates a replacement file that is new to the project, installs it for a standalone audio track, and returns `{track, state}` with the replacement's ID |
+| `merge.installEncodedTrack {track, path}` | validates a replacement file that is new to the project, installs it for a standalone audio track, and returns `{track, state}` with the replacement’s ID |
 | `merge.appendFiles {paths?, files?, target, continues?}` | appends rather than muxing beside |
 | `merge.unappendFiles {files}` | an appended file becomes one of its own |
 | `merge.chaptersOf {file}` | the chapters inside a source file, flattened |
@@ -161,95 +143,61 @@ the title and the destination — and those rules are the reason this seam exist
 | `merge.removeFiles {files, continues?}` | |
 | `merge.moveFiles {files, direction, continues?, afterMove?}` | one position per call, with `moved` and an optional `moveCheckpoint` beside the state fields |
 | `merge.moveTracks {tracks, direction, continues?, afterMove?}` | one position per call, with `moved` and an optional `moveCheckpoint` beside the state fields |
-| `merge.canDrop {tracks, target?}` | a query, so a front-end can refuse before trying |
+| `merge.canDrop {tracks, target?}` | a query, so a frontend can refuse before trying |
 
-Cover slots are ordered poster, small poster, landscape, small landscape.
-The catalog includes `{id, name, path?}` for each selectable image. `path`
-is present for attachments backed by a file on disk (both here and on their
-rows in `state.tracks`).
-Each choice is `null`, `{image: id}`, `{path: path}`, or `{generate: true}`
-for a small slot with a full-size image. A preview includes the output name for
-each slot and the `{from, to}` pairs for displaced covers. Apply recomputes the
-preview before making any changes. The embedded attachment is renamed in the
-mux so its bytes and UID are preserved. Generated thumbnails follow their
-parent's copy state and are saved with the project so reopening it does not
-depend on temporary files. State reports the thumbnail as an attachment with
-`properties.generatedCover`. Its name is derived from the parent's output name.
-Manage the thumbnail through the cover selector or the parent's copy flag.
+Cover slots are ordered poster, small poster, landscape, small landscape. The
+catalog provides `{id, name, path?}` for each selectable image (`path` is
+present for disk-backed attachments, as on `state.tracks`). Each choice is
+`null`, `{image: id}`, `{path: path}`, or `{generate: true}` (for a small slot
+with a corresponding full-size image). Preview returns target names and
+`{from, to}` renames for displaced covers; Apply recomputes the preview before
+mutating state. Embedded attachments are renamed in the mux so their bytes and
+UIDs stay intact. Generated thumbnails follow their parent’s `copy` state, are
+saved with the project, appear in `state.tracks` with
+`properties.generatedCover`, and derive their names from the parent’s output
+name.
 
-`continues` folds an edit into the one before it for undo, and every method that
-can form a multi-call gesture takes it. **The first call's label wins**, and the
-labels do not have to match. A drag crosses one row at a time — that is what makes
-the row move under the pointer — and the front-end is the only thing that knows
-where the gesture ends. A successful move returns an opaque `moveCheckpoint`.
-Pass it as `afterMove` on the next step of the drag. If another edit, Undo or
-Redo has changed the history since that checkpoint, the next successful move
-starts a separate Undo entry. A blocked move leaves history alone. For legacy
-clients, the core uses `continues` when `afterMove` is absent.
+For multi-step drag gestures, pass the `moveCheckpoint` returned by a
+successful move as `afterMove` on the next step to group the drag into one Undo
+entry. If another edit, Undo, or Redo occurs between steps, the next move
+starts a new Undo entry; blocked moves do not touch history. `continues` is
+retained for legacy clients when `afterMove` is omitted (the first call’s label
+wins).
 
-**Adding and removing files is undoable**, and the files come back as themselves:
-an undo record owns what it removed, so the object is closed rather than
-destroyed, and it keeps its id, its flags and what a scan measured of it. While it
-waits there it is not in the configuration and not reachable by that id — closed
-is closed.
+Adding and removing files are undoable: removed files are held in the Undo
+record with their original IDs, flags, and measured sizes, though they are not
+reachable by ID while closed.
 
-**A file can move between the two levels**, which the Qt GUI cannot do at all:
-there, appending is decided when a file is added and its drag-and-drop refuses to
-change it. `merge.unappendFiles` moves one out to the top level and
-`merge.appendFiles {files}` moves one in, and both move *the object* — same id,
-same properties, same measured sizes, one undo step. A front-end can compose the
-same effect out of a close and an open, and one did; what that costs is a second
-reading of the file, fresh ids, the properties a newly added file gets, and two
-steps to take back.
+Open files can also switch between top-level and appended via
+`merge.unappendFiles` and `merge.appendFiles {files}` in one undoable step,
+keeping their IDs, properties, and measured sizes. `merge.appendFiles` accepts
+either `paths` or `files`, not both. It refuses un-appending a top-level file
+or appending a file that already has children (only one append level exists).
+Appending copies `copy` from the matched target track (and excludes surplus
+tracks appended to the last target); un-appending preserves selections.
 
-`appendFiles` takes `paths` or `files`, not both: one reads files off the disk,
-the other moves ones already open, and a caller sending both has not decided
-which it wanted. Refused, with the request: a file that is not appended has
-nothing to un-append from; a file with files appended to it cannot itself be
-appended, since only one level exists and its children would have nowhere to go.
+`merge.chaptersOf` returns chapters in timestamp order — including nested,
+hidden, and disabled entries — with `at` (`00:00:00.000` simple format),
+`name`, `edition`, and optional `nestedUnder`, `hidden`, `disabled`, and
+`alsoCalled`. Strip editor notes and pass only `CHAPTERxx=` and
+`CHAPTERxxNAME=` lines to `merge.replaceMetadata`.
 
-Appending changes what is selected and un-appending does not. An appended track
-takes the `copy` of the track it joins — mkvmerge concatenates the two, so a track
-that disagreed with the one it continues would be half in the output — and a track
-with no counterpart in the target is appended to the last one and excluded.
+`merge.viewAttachment` writes a read-only preview into `into`, choosing a safe
+filename and deriving type/extension from the file bytes rather than untrusted
+source metadata (supports fonts, common raster images, PDF, and plain text; see
+[the preview implementation](../../src/mkvtoolnix-core/attachments.cpp)). Keep
+the preview file alive until the external viewer finishes reading it.
 
-`merge.chaptersOf` returns chapters in timestamp order, including nested,
-hidden, and disabled entries. Each entry has `at`, `name`, and `edition`.
-It can also have `nestedUnder`, `hidden`, `disabled`, and `alsoCalled`.
-Timestamps use the simple chapter format (`00:00:00.000`), truncated to
-milliseconds. The extra fields identify information that a flat chapter
-list cannot preserve. When using that format with `merge.replaceMetadata`,
-strip editor notes and pass only `CHAPTERxx=` and `CHAPTERxxNAME=` lines.
-
-`merge.viewAttachment` takes an attachment row ID and writes a read-only
-preview into `into`. The core chooses a safe filename and derives the
-type and extension from the bytes. The filename and declared MIME type
-embedded in the source are user-controlled. Supported previews cover
-fonts, common raster images, PDF, and plain text.
-[Preview implementation](../../src/mkvtoolnix-core/attachments.cpp)
-
-Keep the preview path alive after handing it to the desktop. Some
-applications accept the open request and read the file later.
-
-`merge.editTags` writes editable Matroska XML for the selected row into
-`into`. A global row carries tags without a track target. A track row
-carries tags applicable to that track. The export removes track UID targets
-and generated statistics because muxing supplies them again. Other targets
-and authored tags are preserved.
-
-Within one session, tag exports and embedded attachment previews for
-different rows get distinct paths when they share an `into` directory.
-
-Pass the edited document to `merge.replaceMetadata` for the same row. The
-core installs the replacement and suppresses the corresponding embedded
-metadata in one undoable edit. The row remains selected while the edited
-metadata is active.
-
-A shared tag belongs to each track named in its targets. A track UID of zero
-applies to every track in the source segment. During muxing, each selected
-track gets a copy targeting its output UID. When tracks are appended, tags
-from each selected contributing track use the joined output track's UID.
-[Matroska specification](https://www.rfc-editor.org/rfc/rfc9559.html#section-5.1.8.1.1.3)
+`merge.editTags` writes editable Matroska XML into `into` (global tags without
+track targets, or tags targeting that track), stripping track UID targets and
+generated statistics that muxing regenerates while preserving other targets and
+authored tags. Different rows exported into the same `into` directory within a
+session receive distinct paths. Passing the edited XML back to
+`merge.replaceMetadata` installs the replacement and suppresses the embedded
+metadata in one Undo step while keeping the row selected. Shared tags target
+every listed track (UID `0` applies to all source segments); during muxing,
+selected tracks receive copies targeting their output UIDs (see the
+[Matroska specification](https://www.rfc-editor.org/rfc/rfc9559.html#section-5.1.8.1.1.3)).
 
 ### Properties
 
@@ -264,82 +212,44 @@ from each selected contributing track use the joined output track's UID.
 | `merge.globalSchema` | the globals, their kinds, and their current values |
 
 `merge.set` accepts JSON strings for `string`, `path`, `enum`, and `language`
-properties. Boolean properties accept JSON booleans and the strings `yes`, `no`,
-`true`, and `false`. Unsigned properties accept whole numbers from 0 through
-2,147,483,647 as JSON numbers or decimal strings. An invalid value returns
-`-32602` and preserves the project and its Undo history.
+properties; booleans or `"yes"`/`"no"`/`"true"`/`"false"` for booleans; and
+whole numbers `0`–`2,147,483,647` (JSON number or decimal string) for unsigned
+properties. Invalid values return `-32602` without altering project state or
+Undo history.
 
-**A property's `kind` is `string`, `bool`, `enum`, `language`, `unsigned` or
-`path`**, and `path` is the one worth reading twice: it means a reference to a file
-that has to exist, not a value. A front-end can put a value in a cell or in a text
-document; a path wants a chooser, because there is nothing to complete against in a
-buffer and nothing refuses a mistyped one until mkvmerge does at mux time. Three
-properties carry it — a track's `tags`, and `globalTags` and `chapters` among the
-globals. Named in the core's table rather than left for each front-end to recognise
-by key, which would be a second copy of the table, wrong the first time one is
-added.
+Property `kind` is `string`, `bool`, `enum`, `language`, `unsigned`, or `path`
+(`path` denotes an existing file reference — track `tags`, global `globalTags`,
+and `chapters` — rather than free text). `string` properties with custom syntax
+(`delay`, `stretchBy`, `defaultDuration`) include a user-facing `hint` derived
+from `doc/man/mkvmerge.xml`; `hint` is omitted when no syntax guidance applies.
 
-**A `string` property with a syntax carries a `hint`**, absent where the kind says
-it all. `delay`, `stretchBy` and `defaultDuration` are all strings, and each takes a
-form mkvmerge defines: milliseconds, a factor or a ratio, a number with one of seven
-unit suffixes. A front-end printing "text" over those has spent a line teaching
-nothing. The words come from `doc/man/mkvmerge.xml` and live in the core because the
-syntax is mkvmerge's — a copy on the far side would drift from the option that has
-to accept it. In the reader's words, though, not the option's: `--sync` names the
-stretch `o/p`, and a hint that says so has sent someone to the man page it exists to
-replace. Absent rather than empty, so "no guidance" is not something a reader has to
-distinguish from "guidance is the empty string".
+`setCopy` can update the derived destination extension (`.mkv` with video,
+`.mka` without video, `.mks` for subtitles only, `.mk3d` for stereoscopy,
+`.webm` in WebM mode) unless the destination was set explicitly with
+`merge.set`. While `mkvmerge` writes Matroska regardless of `.mkv`/`.mka`/`.mks`
+labeling, naming the destination `.webm` automatically enables WebM compliance
+mode (`mkvmerge.cpp:2301`) and rejects codecs disallowed in WebM.
 
-**`setCopy` can change the destination.** The suffix follows what is going in --
-`.mkv` with video, `.mka` without it, `.mks` for subtitles alone, `.mk3d` for
-stereoscopy, `.webm` in WebM mode -- so dropping the video from a film renames the
-output. A front-end that keeps its own copy of the destination will find it stale;
-one that redisplays the state it gets back will not. Not done over a destination
-that was set through `merge.set`: the policy tells a chosen name from a derived one,
-and only re-derives over the derived one.
+`setCopy` accepts either `track` or `tracks` (not both), allowing batch
+operations such as toggling all tag rows as a single Undo step. `setTrack`
+applies one property map across multiple tracks; `editTracks` applies
+per-track `{kind: "property", track, key, value}` and
+`{kind: "copy", track, copy}` entries (at most once per track/property) in one
+Undo step. Unknown
+tracks or invalid values reject the whole batch before changing state, while
+inapplicable properties are reported in `skipped` (`appended`, `type-mismatch`,
+`nothing-applicable`).
 
-That extension is not decoration. mkvmerge writes Matroska whatever the file is
-called -- a `.mka` holding video is a valid file and plays -- with one exception:
-`.webm` switches WebM compliance on by itself, and then refuses codecs that are not
-allowed in it ("Automatically enabling WebM compliance mode due to destination file
-name extension", `mkvmerge.cpp:2301`). So naming the output `.webm` is a decision,
-and naming it anything else is a label.
-
-`setCopy` takes one track or a list of them — one of the two, not both. The list
-exists so that a front-end's "keep or drop every tags row" arrives as one call
-and is therefore one thing to undo, rather than twenty-five.
-
-`setTrack` sets one set of values across many tracks. `editTracks` also takes
-different values per track and can combine them with copy changes. Each entry
-is either `{kind: "property", track, key, value}` or `{kind: "copy", track, copy}`.
-A track and property can occur only once in the batch. An unknown track or an
-invalid edit rejects the whole request before the configuration or history
-changes. Inapplicable properties are reported in `skipped`, alongside the
-edits that were applied. When several copy changes interact, the response
-reports the final effective copy values.
-
-**Every property `setTrack` writes, `merge.state` reports** — all sixteen, on
-every track, whatever their value. Empty and false are sent rather than omitted,
-because a field that appears only once set cannot be told from one the core does
-not have. `compression` comes back as the word the schema offers and `setTrack`
-takes, not as a number.
-
-The two used to disagree: sixteen writable, five readable. Nothing noticed,
-because a property no front-end can display is a property none offers, so the
-gap was invisible from both sides.
-
-Three disciplines hold across all of these, and a front-end that assumes
-otherwise displays a configuration that does not exist:
-
-- **What was applied, not what was asked.** `setCopy` on a track whose parent is
-  excluded answers `false`. A language given as `ger` is stored and echoed as
-  `de`.
-- **What was declined, and why.** `setTrack` reports `skipped` per track with a
-  reason — `appended`, `type-mismatch`, `nothing-applicable`. Deciding for
-  yourself which properties apply to which type means keeping a second copy of
-  the schema.
-- **All or nothing.** An unknown key or an unusable value refuses the whole
-  request, across every track, before anything is written.
+`merge.state` reports all 16 writable track properties on every track (including
+empty and false values, with `compression` as schema strings rather than
+numbers). Responses follow three guarantees:
+- **Effective values:** replies report what was actually applied (for instance,
+  `setCopy` on an excluded parent’s child returns `false`; `ger` normalizes to
+  `de`).
+- **Explicit skips:** inapplicable updates are returned in `skipped` with a
+  reason rather than silently dropped.
+- **Atomic validation:** an invalid key or value rejects the entire call before
+  mutating state.
 
 ### Undo
 
@@ -348,22 +258,13 @@ otherwise displays a configuration that does not exist:
 | `merge.undo` | the state, plus `moved` |
 | `merge.redo` | the same |
 
-`merge.state` reports `undo` and `redo` as `{can, label}`. Availability is the
-core's answer: it knows which edits changed anything, and an edit that changed
-nothing is not on the stack.
+`merge.state` reports `undo` and `redo` as `{can, label}`; no-op edits are not
+pushed onto the stack. History covers track/file order, all `setTrack`
+properties, open/appended files, attachments, metadata overrides, and all
+`merge.globalSchema` globals. `merge.open` and `merge.new` clear the Undo stack.
 
-Covers the order, every property `setTrack` can set, which files are open and
-where, and every global `merge.set` can write — the last built from the same
-table `merge.globalSchema` publishes, so a key added there is snapshotted without
-anyone remembering to. What clears it is a configuration replaced wholesale — `merge.open` and
-`merge.new` — because its records name objects by pointer and those objects
-really do go.
-
-**The files a session starts with are not undoable.** `merge.new {paths}` is how
-a front-end says so: it clears the stack and then adds them, so a starting point
-is whatever the stack was cleared over. Files named on a command line are that,
-not an edit to something — sent through `merge.addFiles` instead, they land on the
-stack and the first undo of a session closes the file that was asked for.
+`merge.new {paths}` clears the stack and adds the initial files as a baseline,
+whereas `merge.addFiles` pushes an undoable edit onto history.
 
 ### Measuring
 
@@ -371,19 +272,17 @@ stack and the first undo of a session closes the file that was asked for.
 |---|---|
 | `merge.measure` | `started` — which files a scan began on |
 
-Measurement runs off the dispatch thread. The core skips files with an
-uncancelled or cached measurement, files that provide their own sizes, and inputs
-reported as `short` or `sparse`. `started` lists newly scheduled file IDs.
-State's `measuring` includes both queued and running scans.
+Measurement runs off the dispatch thread. The core skips files with active or
+cached measurements, files with statistics tags, and `short`/`sparse` inputs.
+`started` returns newly scheduled file IDs, and `state.measuring` lists queued
+and active scans.
 
-Closing a file abandons its pending measurement. A completion notification
-for that scan can report `error: "the file was closed"` with no statistics.
-An ID may briefly appear in `measuring` after its row has closed. After Undo
-restores the file, `merge.measure` can schedule a replacement while its old
-worker retires. A superseded worker leaves the replacement's state and
-completion notification to the new worker. Match measurements by file ID,
-since reordering does not change their owner.
-[Measurement trade-offs](measuring-track-sizes.md)
+Closing a file abandons its pending scan; its completion notification may
+report `error: "the file was closed"` and its ID can briefly remain in
+`measuring` until cleanup finishes. If Undo restores the file and
+`merge.measure` schedules a new worker, the superseded worker leaves state and
+notifications to the replacement. Match scan results by file ID. See
+[measurement trade-offs](decisions.md#measuring-per-track-sizes).
 
 ## Preferences
 
@@ -392,20 +291,11 @@ since reordering does not change their owner.
 | `prefs.languages {query?, limit?}` | `languages` — `[{tag, name, common}]` |
 | `prefs.fileTypes` | `types` — `[{title, extensions}]`, what this build can read |
 
-Searched rather than listed: there are 8,783 of them. An empty query is the
-shortlist. Each tag is round-tripped through `language_c`, so what is offered is
-what would be stored.
-
-`prefs.fileTypes` is mkvmerge's own table of what it reads -- the same one the Qt
-GUI builds its file dialog filters from -- and it is answered here because it is a
-fact about *this build*: one without libFLAC reads no FLAC, so a list kept by a
-front-end would be right for one binary at best. Extensions are bare and lower
-case: `mkv`, not `*.mkv`. A front-end matching a file name does that comparison
-itself, and the glob is a Qt convention rather than a fact.
-
-Note what is *not* in it: `.mtxcfg`, which is a configuration rather than a source
-file, and image formats, which are attachments. A front-end that opens either adds
-them itself.
+`prefs.languages` searches the 8,783 languages (returning the shortlist on an
+empty query), round-tripped through `language_c` so offered tags match stored
+tags. `prefs.fileTypes` exposes `mkvmerge`’s supported media extensions for the
+current build as bare lowercase extensions (`mkv`, not `*.mkv`), excluding
+`.mtxcfg` and attachment image formats.
 
 ## Jobs
 
@@ -416,36 +306,29 @@ them itself.
 | `jobs.remove {uuid}` | `removed` — the uuid it took off the queue |
 | `jobs.runPending` | runs them, streaming `jobs.progress` and `jobs.line` |
 
-`jobs.add` queues the configuration that is open and stores copies of edited
-metadata beside the queue file. `startNow` defaults to false, which queues
-without running.
+`jobs.add` snapshots the open configuration and copies edited metadata beside
+the queue file (`startNow` defaults to `false`).
 
-The on-disk queue is the GUI's own format, and `differential.rb` checks that what
-this writes loads back through `Jobs::Job::loadJob`. The GUI holds the writer
-lock while its queue is active. Each core queue mutation holds the same lock
-from load through save. `jobs.list` can read the persisted queue during a run.
-A running checkpoint found with no active writer is reported as aborted. A
-later mutation records that status when the checkpoint is writable. When
-duplicate job files lack a canonical copy, both runners prefer a copy that
-will stay off the automatic queue. When the core finds a damaged canonical
-job file, it leaves the file on disk and skips the job and its aliases.
+Queue files use MKVToolNix GUI’s on-disk format (`differential.rb` checks that
+`Jobs::Job::loadJob` loads them). Each core mutation holds the GUI’s queue
+writer lock, preserves unrelated job files and GUI ordering, and updates job
+files atomically (preserving the last valid state if a checkpoint fails).
+`jobs.list` can read the queue while a run is active; stale running checkpoints
+with no active writer are reported as aborted and updated on the next writable
+mutation. Duplicate copies without a canonical file prefer a non-pending state;
+damaged canonical job files are left on disk and skipped with their aliases.
 
-Queue writes preserve unrelated job files and the GUI's ordering for jobs it
-alone handles. `jobs.runPending` is synchronous and refuses to start while a
-foreground mux is active in the same session. Both front ends stage queued mux
-output and require prior approval for any output they replace. The Qt GUI
-records each approved output file's identity and checks it again at publication.
-Older queue records with path-only approval require fresh approval. New jobs
-from `jobs.add` have no overwrite approval. Job files are replaced atomically.
-A failed checkpoint leaves the last written job state on disk.
-If a job's temporary options file cannot be created, the core records the
-job as failed with the filesystem error and continues with the remaining jobs.
-At execution time, the core also fails any queued job whose input is known to
-be incomplete. Recovery requires an explicit foreground run.
+`jobs.runPending` runs synchronously and refuses to start while a foreground mux
+is active in the session. Both frontends stage queued outputs and require prior
+per-file overwrite approval (older path-only records require fresh approval;
+`jobs.add` starts with no overwrite approval). If a job’s temporary options file
+cannot be created, it is marked failed and remaining jobs continue. Queued jobs
+with incomplete inputs fail at execution time; recovery requires an explicit
+foreground run.
 
 ## Notifications
 
-No id, no reply expected.
+Notifications have no ID and expect no reply.
 
 | notification | when |
 |---|---|
@@ -456,10 +339,9 @@ No id, no reply expected.
 | `jobs.progress` | |
 | `jobs.line` | |
 
-A front-end must not depend on receiving one. `merge.measured` used to be the
-only way to learn a scan had ended, so a dropped notification left a spinner
-turning forever; the state reports `measuring` instead, and the notification is
-now an invitation to refresh rather than the fact itself.
+Frontends must not depend solely on notifications to clear in-progress UI:
+treat `merge.measured` as a refresh trigger and read `state.measuring` as the
+source of truth.
 
 ## Errors
 
@@ -467,10 +349,10 @@ Standard JSON-RPC codes, plus:
 
 | code | meaning |
 |---|---|
-| `-32001` | `UnknownObject` — an id naming nothing live |
+| `-32001` | `UnknownObject` — an ID naming no live object |
 | `-32002` | `IdentifyFailed` |
 | `-32004` | `QueueUnavailable` — the queue could not be locked for writing |
 | `-32005` | `IncompleteInput` — starting the mux requires approval to recover incomplete input |
 
-An id that no longer names a live object is *not found*, rather than found and
-stale: nothing here dereferences a remembered pointer.
+Closed or removed IDs return `UnknownObject` (`-32001`); no stale pointers are
+retained.

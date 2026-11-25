@@ -1,0 +1,188 @@
+# Design decisions
+
+Architectural and trade-off notes for mux output handling, background track-size
+measurement, and the audio re-encoding sidecar.
+
+## Mux output, overwriting, and incomplete inputs
+
+### Staging and stopping
+
+`mkvmerge` can finalize cues and durations when interrupted, so writing
+directly to the destination previously left playable fragments at the target
+path. Stopping a mux now discards its staged output.
+
+The staging directory sits beside the destination. A mux can produce several
+files, and keeping them on the same filesystem lets publication rename them
+into place without copying the media again. The saved project keeps the
+requested destination. Publication checks the whole output set and restores
+previous outputs if moving the new files fails partway. Abrupt process
+termination can leave a staging directory behind.
+
+Pause, if implemented later, would keep the child process and its open files
+alive for the current session. Resuming after exit would require `mkvmerge`
+support or a different workflow.
+
+### Overwriting
+
+Staging hides the final path from `mkvmerge`’s input-protection check, so the
+core checks the actual output names at publication — including split files —
+against sources and metadata inputs. Qt and the core share that check because
+either can run a job created by the other.
+
+The GUI handoff test reproduced a queued job replacing a file created after
+enqueueing, and a separate test replaced an approved file at the same path.
+Queued overwrite consent therefore belongs to the specific file the user
+approved. See the [queue contract](protocol.md#jobs) for the policy.
+
+### Incomplete inputs
+
+Incomplete inputs remain openable so users can inspect or recover the data that
+is present. Recovery requires an explicit foreground choice. A 30-second source
+cut inside a cluster produced 26.24 seconds of output with `mkvmerge` exit
+code 0, so the core surfaces partial recovery even when `mkvmerge` succeeds,
+and discards staged output if it detects a source change during recovery. See the
+[core recovery contract](protocol.md#the-configuration).
+
+Evaluate recovery by packet coverage as well as duration. One sparse input
+produced audio spanning 1:47:42 with 47:37 of gaps; preserving timestamps kept
+the surviving packets aligned. An automatic size scan took 26 seconds on that
+input, so scanning is skipped for known-incomplete sources. Buffered resync
+reduced the mux from 24 seconds to about 2.3 seconds in local runs, with
+matching packet payloads, timestamps, and resync diagnostics.
+
+## Measuring per-track sizes
+
+A file may already contain per-track byte counts in its statistics tags. When
+those values are absent, the core can measure the tracks by reading the file;
+the [RPC reference](protocol.md#measuring) describes when it scans.
+
+These measurements were taken on an M-series Mac with 24 GB RAM and an internal
+SSD. They show why the best optimization depends on both the file layout and the
+fields a caller needs.
+
+### Skip work the caller did not request
+
+Profiling `mkvinfo --track-info` over a 7.6 GB file found 6,206 of 6,836
+main-thread samples in Adler-32. Frame checksums were being computed even
+though track statistics only need frame sizes and timestamps. Computing hashes
+only for checksum and summary output cut the cost of a 1.76 GB scan:
+
+| Timing | Before | After |
+|---|---:|---:|
+| CPU | 5.41 s | 0.92 s |
+| Cold wall time | 7.22 s | 2.60 s |
+| Warm wall time | 5.9 s | 1.00 s |
+
+The output matched byte for byte. Summary mode still needs hashes even when an
+API caller enables summary without enabling checksum output. An audit of
+`2c5809c1a` compared 13 CLI modes, matched 20 hashes against zlib across both
+Matroska block types and all four lacing modes, and confirmed zero frame hashes
+on track-only scans. The core measures the same tracks as `mkvinfo --track-info`.
+
+### Reuse counts directly when the process boundary costs more
+
+After removing unnecessary hashing, a 9.64 GB file with few tracks took
+23.9 seconds wall time and 4.1 seconds CPU. On a 7.8 GB file with 26 tracks,
+the old subprocess took 8.08 seconds wall time and 6.70 seconds CPU to render
+and parse 317 MB of text. File layout determines whether disk reads or
+per-element formatting dominate.
+
+Using the shared info reader directly gave the core structured counts and
+eliminated the text pipe and regex parser. A 1.36 GB file with three tracks went
+from 1.08 seconds and 36 MB of text to 0.80 seconds, with identical counts.
+Quiet output still leaves some formatting work in the reader.
+
+Running the reader inside the core makes the core responsible for its
+isolation: diagnostics once corrupted the protocol stream on stdout, and
+parallel scans crashed on shared reader state. Keep diagnostics off stdout,
+contain worker failures, and serialize scans unless the reader can safely run
+in parallel. The [scan lifecycle model](../../tests/model-checking/README.md)
+covers cancellation and shutdown.
+
+### Sampling trade-off
+
+A prototype sampled whole clusters and scaled each track’s share by the known
+total cluster size. Reading all clusters reproduced exact byte counts on the
+tested inputs. With partial sampling, the total stayed useful while per-track
+splits were approximate:
+
+| Clusters sampled | Bytes read | Largest track error | Tracks above 5% share |
+|---:|---:|---:|---:|
+| 10 | ~10 MB | 2.7–4.7% | 2.7–20% |
+| 100 | ~90–150 MB | 0.3–0.7% | 0.6–1.4% |
+| 1,000 | ~0.8–1.5 GB | 0.02–0.2% | 0.09–0.2% |
+
+With 100 samples, a 14.4 GB file took 2.3 seconds cold versus about 36 seconds
+for a full scan. Sparse subtitle tracks were often missed or poorly estimated.
+Locating clusters can dominate the work too: on one file, finding 19,259
+clusters took 4.04 seconds while reading the samples took 0.05 seconds.
+
+The project kept exact counts. Sampling would require a separate estimate
+concept in the protocol and a way to communicate uncertainty for sparse tracks.
+If revisiting it, measure both the cost of locating samples and the errors on
+small tracks.
+
+## Re-encoding (`ffmpeg` sidecar)
+
+### Process boundary
+
+Re-encoding converts audio through `ffmpeg`, while `mkvmerge` muxes streams
+into a container. The encoder sidecar (`mtx-encode`) owns `ffmpeg` and can
+serve any frontend, while `mkvtoolnix-core` owns project state and merge rules.
+Because an encode produces an ordinary audio file, saved projects that include
+a re-encoded track still open in MKVToolNix GUI. See the
+[encoder contract](encode-protocol.md).
+
+The TUI installs a completed encode through one core operation so identifying
+the file, selecting its track, and deselecting the original form one project
+edit and one Undo step. A successful encode can outlive a failed installation,
+and the TUI reports the output file path so it can be reused. See the
+[installation contract](protocol.md#files-and-tracks).
+
+### Identify the stream before converting
+
+The TUI passes both `track` (the `mkvmerge` `trackId`, for backward
+compatibility) and `audioIndex` (the zero-based ordinal of the target audio
+track among all audio tracks in that file). For Matroska, `mkvmerge`’s track
+ID and `ffmpeg`’s global stream index usually agree; on non-Matroska containers
+such as MP4 or MPEG-TS (for example when timecode/data streams are present or
+programs reorder streams), `trackId` can diverge from `ffmpeg`’s global stream
+index and even match a different audio track.
+
+When `audioIndex` is provided, the sidecar parses all `Stream #0:<index>`
+lines from `ffmpeg -i` in order, selects the `audioIndex`-th audio stream
+(returning an error if out of bounds or non-audio), and passes its resolved
+global stream index to `-map 0:{resolved}`. When `audioIndex` is omitted by a
+legacy caller, the sidecar falls back to looking up `track` as a global
+`ffmpeg` stream index and verifying that it is audio.
+
+### Keep metadata about the new track
+
+A replacement track should preserve its language and name. Copying chapters,
+global tags, and source stream statistics caused duplicated chapters in the
+final mux, while stripping all metadata also dropped language and name. Selective
+metadata scoping lets the encoder add fresh metadata for the new stream without
+duplicating container-level metadata.
+
+Verify timestamp alignment in integration tests. In a multi-track fixture, an
+audio stream starting at 1.000 seconds came out at 1.001 seconds with
+`libopus`, whereas `ffmpeg` normalized the start timestamp in a single-track
+fixture. Check alignment against the actual source rather than assuming codec
+behavior. Preserving all timestamps would also retain large absolute clock
+offsets in some transport streams, so any default change should explicitly
+choose the time origin.
+
+### Discover capabilities and test both ends
+
+The local `ffmpeg` build determines which encoders and channel layouts are
+available, so query it before presenting options. Bitrate defaults should
+account for channel count, and lossless encoders omit bitrate selection. One
+common compatibility issue was `libopus` rejecting the named layout
+`5.1(side)`, which was resolved by normalizing the layout rather than changing
+the channel-mapping family.
+
+Use real `ffmpeg` to verify stream selection, timing, and metadata, and a
+scripted encoder to reproduce aborts during silence and late failures after an
+output file exists. Waiting for another progress line previously blocked an
+abort for the duration of the encoder’s silence. See the
+[testing guide](testing.md#tests-across-a-process-boundary).

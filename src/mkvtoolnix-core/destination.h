@@ -17,7 +17,7 @@
        MainWindow::jobTool()->model() to avoid colliding with queued jobs;
        that becomes a callback, which also makes it testable.
 
-   See doc/frontend-decoupling/README.md finding 7 and plan.md phase 5.
+   See doc/frontend-decoupling/README.md finding 7 and "How the split was built" step 5.
 */
 
 #pragma once

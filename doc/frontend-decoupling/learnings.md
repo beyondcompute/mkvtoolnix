@@ -1,263 +1,153 @@
 # Learnings
 
-Patterns from the frontend split, with the incident that made each one worth
-keeping. See the [architecture notes](README.md) and [testing strategy](testing.md).
+Lessons from the frontend split, paired with the incident that motivated each
+one. See the [architecture notes](README.md) and [testing strategy](testing.md).
 
-## 1. Reading the code is not knowing the behaviour
+## 1. Reading the code is not knowing the behavior
 
 Every function involved here is open source and was read before being
-reimplemented. That was not sufficient, six times:
+reimplemented, yet six defects still slipped past inspection:
 
-| What was read | What was wrong |
+| What was read | What was missed |
 |---|---|
-| `Settings::load()`, grepped for `qApp\|QApplication\|QFont` | Zero hits, declared headless-safe. Three GUI dependencies sat one indirection away (`defaultUiFont()` → `App::font()`) |
-| `SourceFileModel::addFilesAndTracks()` | Faithfully mirrored — and missed that `Tab` sets `m_firstInputFileName` three lines *after* calling it |
-| `setDefaultsColor()` | Plainly says `color_matrix_coefficients`; the fixture was written `colour_` |
-| `Track::m_hearingImpairedFlagWasSet` | Read as "was it set". It holds the *container's* value; the emission test is a change detector |
-| `enableMuxingTracksByTheseTypes` | Read as a value. It is read with `toList()`, so a single INI entry parses as a string and yields an empty list |
-| `MainWindow::get()` usage in the models | Assumed a null return would do, since `connect()` short-circuits. It is also dereferenced for the palette |
+| `Settings::load()`, grepped for `qApp\|QApplication\|QFont` | Zero hits, yet three GUI dependencies sat one indirection away (`defaultUiFont()` → `App::font()`) |
+| `SourceFileModel::addFilesAndTracks()` | Mirrored faithfully, missing that `Tab` sets `m_firstInputFileName` three lines *after* calling it |
+| `setDefaultsColor()` | Code says `color_matrix_coefficients`; fixture was written `colour_` |
+| `Track::m_hearingImpairedFlagWasSet` | Holds the *container’s* value for change detection, not whether the user set the flag |
+| `enableMuxingTracksByTheseTypes` | Read via `toList()`, so a single INI value parses as a string and yields an empty list |
+| `MainWindow::get()` usage in models | Assumed null was safe because `connect()` short-circuits; it is also dereferenced for the palette |
 
-Two of these are transcription slips, which no amount of care fully prevents.
-The other four are structural, and worth naming:
+Beyond transcription slips, three structural patterns stand out:
 
-**Nothing tells you where to stop reading.** The `firstInputFileName` miss is
-the clearest case: the model was read correctly and completely, and the bug was
-in its caller. Depth of reading does not help when the question is *breadth*.
+- **Nothing tells you where to stop reading.** The `firstInputFileName` bug sat
+  in the model’s caller, not the model itself.
+- **Grep cannot establish a closure.** Searching for direct symbol references
+  misses indirect calls; `nm` symbol closure and an actual link answered the
+  question in minutes.
+- **Untyped carriers hide wrong names.** In `QVariantMap` bags and `QSettings`
+  INI files, misspelled or misused keys fail silently without compile errors.
 
-**Grep cannot establish a closure.** A search for direct references answers
-"does this file mention X", not "can this code reach X". For the link question,
-`nm`-based symbol closure gave the real answer in minutes, and an actual link
-gave the certain one. For call graphs the equivalent is running the thing.
+## 2. Measure before prioritizing
 
-**Names encode intent, not semantics.** `<flag>WasSet` and
-`enableMuxingTracksByTheseTypes` both read as exactly what they are not. In
-untyped carriers — `QVariantMap` property bags, `QSettings` values — this is not
-even a compile error, which is why a fixture using them can be entirely inert
-while looking thorough.
+Three measurements reversed initial risk estimates within minutes:
 
-## 2. Measure before prioritising
+- **Upstream churn.** Over two years, upstream made 60 commits to
+  `src/common` and 28 to `src/merge`, compared to only 16 in `gui/merge` and
+  5 in `gui/jobs`. The parts needing edits were the quietest.
+- **Test coverage.** Measuring coverage showed `Attachment::buildMkvmergeOptions`
+  and `setDefaultsNonRegular` had never executed at all — revealing a whole
+  untested feature cheaply.
+- **Link closure.** Measuring with `nm` showed the headless binary needed 22
+  objects and 5 stubs with no `MainWindow`, resolving the main architectural
+  unknown before code was written.
 
-Three times, measurement contradicted a confident plan:
+## 3. Establish a known-good reference early
 
-- **Upstream churn.** The initial worry was that refactoring the GUI would make
-  rebases painful. Measured: over two years upstream made 60 commits to
-  `src/common` and 28 to `src/merge`, but **16** to `gui/merge` and **5** to
-  `gui/jobs`. The parts under active development were exactly the parts not
-  needing changes. That inverted the risk assessment.
-- **Test coverage.** The intent was to keep adding track-property fixtures.
-  Measured: `Attachment::buildMkvmergeOptions` had **never executed** and
-  `setDefaultsNonRegular` had never run. Attachments — an entire feature — were
-  the cheapest large win, and would not have been guessed.
-- **Link closure.** The plan's riskiest assumption was that the headless binary
-  would not drag in `MainWindow`. Measured with `nm`: 22 objects, 5 stubs, no
-  `MainWindow`. That converted the plan's biggest unknown into a footnote before
-  any code was written.
-
-The corollary: *estimates about a codebase are worth roughly one measurement
-each.* All three measurements took minutes.
-
-## 3. The cheapest ground truth is somebody else's five minutes
-
-The single most valuable verification in this effort was asking the user to open
-the GUI, add two files, and save the configuration. That produced a real
-`.mtxcfg` to diff against, and immediately exposed a field
-(`firstInputFileName`) that static analysis, careful reading and a full corpus
-had all missed.
-
-The elaborate version — a headless harness linking the real Qt models — was
-worth building, and it now covers far more. But it came *second*, and it was
-easier to build knowing what the answer should look like. Reaching for
-automation before establishing one known-good data point is the wrong order.
-
-A useful sharpener: the two files were deliberately chosen to be of *different
-track types* with *language-bearing names*, so that a single save exercised
-identification, the defaults engine, BCP 47 normalisation and type ordering at
-once. Ground truth is cheap, but discriminating ground truth still needs design.
+Asking for a real `.mtxcfg` saved from MKVToolNix GUI after adding two files
+(`Show.eng.wav` and `Show.ger.srt` — different track types with
+language-bearing names) immediately exposed `firstInputFileName`, which static
+reading and the initial corpus had missed. The automated Qt model differential
+harness was worth building, but establishing one real GUI ground-truth sample
+came first and guided what to automate.
 
 ## 4. Build the oracle before the product
 
-The plan's original sequence was: refactor, then add a protocol, then build a
-front-end. The inversion that worked was to build the headless binary **as a
-test oracle first**, and only later as something a front-end talks to.
+Building `mkvtoolnix-core` first as a CLI test oracle (`rake tests:corpus`)
+rather than starting with RPC or UI code made every subsequent refactor
+verifiable, added standalone rebase value after upstream merges, and captured
+behavioral expectations in a form independent of any frontend.
 
-That paid off in three ways. It made the corpus possible, which made every
-subsequent refactor verifiable. It produced value even with no front-end in
-existence — `rake tests:corpus` after a rebase is worth having on its own. And
-it kept the expensive knowledge in a form that survives abandoning the approach:
-if the sidecar were dropped tomorrow, the goldens still specify the behaviour
-any reimplementation must reproduce.
+## 5. Duplication is safe when drift is detected
 
-## 5. Duplication is safe exactly when drift is detected
-
-The instinct on finding the same logic in two places is to extract a shared
-unit. That instinct is wrong when the two places have different owners.
-
-Upstream owns the Qt models; this fork owns the headless mirrors. Extracting a
-shared unit would put a call to our code inside a file upstream maintains — a
-guaranteed conflict on every future change to it — while the behavioural change
-would *still* need porting by hand. Keeping a separate copy gets a clean merge
-and the same hand-port.
-
-So the copies stay, deliberately mirror-shaped, each naming the model function
-it mirrors, and the price is `tests/corpus/differential.rb`. Duplication is only
-dangerous when nothing notices divergence. [Ownership decisions](README.md#ownership-and-shared-policy)
-
-The general form: **before deduplicating, ask who owns each copy.** Shared code
-across an ownership boundary is not a simplification.
+Deduplicating code across an ownership boundary is counterproductive: upstream
+owns the Qt item models, while this fork owns the headless mirrors. Extracting
+shared helpers into upstream files would cause merge conflicts on every rebase
+while still requiring manual porting of behavior changes. Keeping deliberate
+mirror copies — each citing the model function it mirrors and checked by
+`tests/corpus/differential.rb` — keeps merges clean and catches drift. See
+[ownership decisions](README.md#ownership-and-shared-policy).
 
 ## 6. A green test is a claim that needs testing
 
-Four of six deliberate sabotages initially passed. Two fixtures tested nothing
-at all. One normaliser made a reordering compare equal, so the very regression
-it existed to catch could not fail.
-
-None of this was visible from the outside — every one of those runs was green
-and the coverage numbers went up. The only thing that surfaced them was
-breaking the implementation on purpose and demanding a failure.
-
-See [checks that catch the intended failure](testing.md#check-that-a-failure-would-be-visible).
-**coverage says a line ran, not that anything would notice if it changed.**
+Four of six deliberate sabotages initially passed: two fixtures tested nothing
+at all, and one ID normalizer made a track reordering compare equal. Coverage
+counts show that a line ran, not that an assertion checked its effect; break
+the implementation intentionally to verify a test notices. See
+[ensure failures are visible](testing.md#ensure-failures-are-visible).
 
 ## 7. Ownership decides what is observable
 
-Deleting the append cascade from `removeFiles()` changed no output whatsoever —
-not because the test was weak, but because `m_appendedFiles` is owned by the
-parent, so destroying the parent takes the subtree regardless.
+Deleting the append cascade from `removeFiles()` changed no output — not
+because the test was weak, but because the parent owns `m_appendedFiles` and
+destroying the parent destroys the subtree regardless. Distinguish weak
+scenarios (which should be strengthened) from structurally unobservable paths
+(which should be documented as such).
 
-That is a genuine finding about the code, and it looks identical to a testing
-failure from a green run. The distinction matters: a weak scenario should be
-strengthened, whereas unobservable code should be marked as such rather than
-credited as verified. Both were happening here and telling them apart required
-reasoning about ownership, not more tests.
+## 8. Build-system constraints shape architecture
 
-## 8. Constraints in the build system shape the architecture
+`Rakefile` compiles every `.o` beside its source without per-target object
+directories, so no `.cpp` file can be compiled twice with different flags. That
+eliminates `#ifdef HEADLESS` compile-time seams and dictates link-time seams
+(omitting objects and supplying stubs) and runtime flags instead. Checking
+build constraints early avoids designing around seams the build cannot express.
 
-`Rakefile:104` places every `.o` next to its source with no per-target object
-directory. One line, and it eliminates the entire category of compile-time
-seams: no file can be compiled twice with different flags, so `#ifdef HEADLESS`
-is not available. Every seam in this design is link-time (omit the object,
-supply a stub) or runtime (a flag checked during execution) as a direct result.
+## 9. Call the code directly rather than inferring from side effects
 
-Worth checking early. It is the sort of constraint that invalidates an
-architecture after it is written, not before.
-
-## 9. Do not infer from side effects when you can call the function
-
-The job queue was briefly, and wrongly, documented as incompatible with the
-GUI's.
-
-The reasoning looked sound: point the real GUI at a directory the core had
-written, and afterwards its settings contained `jobQueue/order=@Invalid()` — an
-empty list, therefore zero jobs loaded, therefore the files were rejected. A
-debugger even confirmed `Job::loadJob` was reached four times for two files, so
-the failure appeared to be inside the load. That went into a header comment and
-a commit message as an established negative result.
-
-It was an artifact of how the process was stopped. `Model::saveJobs()` is
-connected to `MainWindow::aboutToClose`, so it runs only on a clean close — and
-the GUI had been killed with SIGTERM by a `timeout`. The order key was simply
-stale. Nothing had failed.
-
-The clean answer took one step: call `Jobs::Job::loadJob` directly, from the
-harness that already links GUI objects. It accepts the files and recovers the
-right uuid, status and description. Two more stubs were needed to link
-`job.o` — the same technique already used for the models.
-
-Two lessons, and the second is the general one:
-
-- **A negative result deserves the same scrutiny as a positive one.** This one
-  was believed because it was *inconvenient*, which felt like evidence of
-  honesty. It was not evidence of anything.
-- **Observing a side effect is weaker than invoking the code.** The order key
-  is three layers away from the question — load, then model state, then a save
-  that only happens on one particular exit path. Each layer is a place for an
-  unrelated explanation to enter. Calling `loadJob` has none.
-
-It is now a standing check in `differential.rb`: every job file the core writes
-is fed to the GUI's own loader, and the recovered status is asserted. Verified
-to fail by writing a bogus `jobType`.
+The job queue was briefly documented as incompatible with the GUI because after
+pointing the GUI at core-written job files, `settings` contained
+`jobQueue/order=@Invalid()`. In reality, `Model::saveJobs()` only runs on a
+clean `MainWindow::aboutToClose`, and the test harness had killed the GUI with
+`SIGTERM`. Calling `Jobs::Job::loadJob` directly from the test harness settled
+the question immediately — the files loaded cleanly with the right UUID,
+status, and description. Treat inconvenient negative results with the same
+scrutiny as positive ones, and invoke the target function directly whenever
+possible.
 
 ## 10. Validate messages at both ends of a process boundary
 
-A renamed field in an encoder reply became a confident false value. A
-misspelled request key used to default to stream zero, which could encode the
-wrong track and report success. The same pattern made a missing file list
-look like a successful no-op. Required fields should fail during decoding,
-before a command changes state. Accept extra fields where the protocol
-allows future additions.
+A renamed encoder reply field, a misspelled request parameter defaulting to
+stream zero, and an empty file list treated as a no-op all passed isolated
+unit tests. Decode required fields strictly before mutating state (while
+ignoring unknown fields for forward compatibility), give distinct failure
+states distinct representations instead of collapsing them into `null` or empty
+lists, share wire types where both sides share a language, and test the real
+client against the real server and documented contract. See
+[core RPC](protocol.md) and [testing strategy](testing.md).
 
-Give distinct outcomes distinct representations. An encoder can be running
-with unknown progress, unavailable on this machine, or unable to start.
-Collapsing those into a missing percentage or empty list made the interface
-describe the wrong problem.
+When changing a protocol, audit transport/shutdown paths as well as normal
+application requests — shutdown once kept sending an undeclared message after
+application requests had been typed.
 
-Share message types when both sides can use them, as the Rust encoder and TUI
-do. Across languages, validate each side against the documented contract and
-drive the actual client against the real server. Direct RPC tests once spelled
-parameters the same way as the server, so they passed while the application's
-own request was wrong. [Core contract](protocol.md) · [Testing strategy](testing.md)
+## 11. Test which files an operation creates or changes
 
-When changing a protocol, walk send paths in the transport as well as the
-application. Audit requests, replies, notifications, and defaults on both
-sides. Shutdown was still sending an undeclared message after the normal
-application calls had been typed. Reintroduce a known defect to check that
-the test fails at the boundary it claims to cover.
+During extraction, `--redirect-output` could truncate an existing destination
+before the publish check, and adding a job under the queue writer lock rewrote
+completed jobs and reset GUI warning acknowledgments. When moving file
+operations behind a core, seed unrelated files with known contents, check that
+they stay byte-identical, and verify what remains on failure. Use the real child
+process for option parsing and filename collisions, and a fake child when you
+need deterministic timing. See [RPC tests](../../tests/corpus/rpc.rb).
 
-## 11. Process notes
+## 12. Check the media as well as the reported result
 
-**A 4 MB binary reached a commit.** `git add src/mkvtoolnix-core/` swept in the
-built executable. Caught by checking file sizes before pushing anything; fixed
-by rewriting two local commits and adding a `.gitignore` entry. Worth a glance
-at `git diff --cached --stat` on any directory-wide add.
+An audio tag row disappeared after a language edit because the only original
+tag (`DURATION`) became a generated statistic, which identification excludes
+from editable tag counts (a custom `COMMENT` tag survived). Similarly, a sparse
+input produced audio spanning 1:47:42 with 47 minutes of gaps, and a truncated
+input exited with code 0. Inspect extracted metadata, packet coverage, and
+process exit status together rather than trusting exit code alone. See
+[recovery decisions](decisions.md#incomplete-inputs).
 
-**Reconfiguring can fail safely.** Re-running `./configure` to enable gtest
-failed on Ogg, because `mac-build.sh` exports per-dependency flags a bare
-invocation lacks. It left `build-config` untouched — but the backup taken
-beforehand is what made that verifiable rather than hoped for.
+## 13. Test interleavings between lock boundaries
 
-**Enabling the unit tests proved nothing about this work.** 290 tests pass and
-cover `src/common`, `src/merge` and `src/propedit` — none of the code written
-here. Establishing a baseline is worthwhile; mistaking it for coverage is not.
-
-## 12. Test which files an operation changes
-
-The mux runner staged its media output. `--redirect-output` could truncate an
-existing destination before the publish check. Adding a job under the queue's
-writer lock rewrote completed jobs and reset their GUI warning acknowledgements.
-Both failures were visible in the files left after the call.
-
-When moving an operation behind a new core, check which files it creates or
-changes. Seed existing files with known contents, check that unrelated files
-stay byte-identical, and assert what remains on failure. Use the real child
-process for option parsing and filename collisions, and a fake when you need
-precise timing. [RPC regression tests](../../tests/corpus/rpc.rb)
-
-## 13. Check the media as well as the reported result
-
-An audio tag row disappeared after a language edit. Comparing extracted XML
-and remuxing with the language unchanged showed that the only original audio
-tag, `DURATION`, had become a generated statistic. Identification excludes
-statistics from its editable tag count. A custom audio `COMMENT` survived the
-same remux and kept the row visible.
-
-A sparse input produced an audio file whose header spanned nearly the entire
-movie. Packet timestamps revealed more than 47 minutes of gaps, and decoding
-found a damaged packet. A control input truncated at EOF produced a shorter
-file with exit code 0. Compare the metadata, packet coverage and tool outcome
-before drawing conclusions from any one of them. [Recovery decision](interrupting-a-mux.md#incomplete-inputs)
-
-## 14. Test the steps that can happen between two successful operations
-
-The scan model originally combined decrementing the worker count and signaling
-the waiter. That removed the interval in which shutdown could observe zero
-workers while the last worker still needed the session. Modeling the count,
-lifetime, and wake-up separately exposed premature exit and a missing-wake
-stall. Check that a model's atomic steps correspond to the implementation's
-lock boundaries, then replay important schedules against the real core.
-[Scan lifecycle model](../../tests/model-checking/README.md)
-
-The Undo tests had a similar gap. Their generator sent a continuation only
-after a successful move. A real drag could start with a blocked move and then
-absorb an unrelated title edit on its first successful step. Exercise blocked
-steps and intervening edits in a gesture, and group only around a move
-checkpoint the core has confirmed. [Move checkpoints](protocol.md#files-and-tracks)
+The TLA+ scan model initially combined decrementing the worker count and
+signaling the waiter into one atomic step, hiding a shutdown race where
+shutdown observed zero workers while the last worker still needed the session.
+Separating count updates, lifetime, and wake-ups exposed both premature exit
+and a missed wake-up. Similarly, Undo move-grouping tests initially skipped
+intervening edits and blocked steps, missing a case where a blocked move
+preceded an unrelated edit and absorbed it into the drag’s Undo group. Model
+atomic steps at actual lock boundaries, test blocked/intervening steps in
+gestures, and replay counterexamples against the real core. See the
+[scan lifecycle model](../../tests/model-checking/README.md) and
+[move checkpoints](protocol.md#files-and-tracks).

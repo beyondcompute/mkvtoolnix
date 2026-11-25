@@ -1,71 +1,48 @@
-# Frontend boundaries
+# TUI architecture and UI design
 
-This crate is both a terminal application and the first client of
-`mkvtoolnix-core`. A future graphical, web or other frontend should be able to
-use it as an executable account of how the protocol is consumed without having
-to inherit terminal concepts such as rows, panes and key bindings.
+`mtx-tui` is both a terminal application and the first client of
+`mkvtoolnix-core`. A future graphical or web frontend should be able to use it
+as a behavioral reference for consuming the protocol without inheriting
+terminal concepts such as rows, panes, and key bindings.
 
-The short version is:
+For user workflows, see [the TUI guide](README.md).
 
-- the protocol and the core's state are the cross-frontend contract;
-- commands and structured outcomes are potentially reusable frontend support;
-- navigation, selection, layout and wording belong to each frontend.
+## Frontend boundaries
 
-The TUI is already a good **behavioural reference**. It is not yet intended to
-be a stable library that another frontend imports. Keeping those two claims
-separate prevents `pub` visibility added for tests from accidentally becoming
-an API promise.
+All merge semantics live in `mkvtoolnix-core`. A frontend sends an intention,
+adopts the state returned by the core, and displays what the core applied. It
+does not predict applicability, patch dependent fields locally, or infer
+success from a requested value.
 
-## The boundary that matters
+The language-neutral contract is the JSON-RPC surface in
+[`../doc/frontend-decoupling/protocol.md`](../doc/frontend-decoupling/protocol.md),
+which is verified against both the core’s dispatch table and this client.
+Stable object IDs are part of that contract; display positions are not. Every
+adopted state can reorder or rebuild the displayed collection, so frontends
+must map IDs to rows rather than letting table indices act as object identity.
 
-All merge semantics stay in `mkvtoolnix-core`. A frontend sends an intention,
-adopts the state returned by the core and presents what the core actually
-applied. It does not predict applicability, patch dependent fields locally or
-infer success from a requested value.
-
-The language-neutral contract is the JSON-RPC surface documented in
-[`../doc/frontend-decoupling/protocol.md`](../doc/frontend-decoupling/protocol.md).
-That document is checked against the core's dispatch table. It is a stronger
-foundation for another frontend than Rust source reuse, especially if that
-frontend is written in C++, Go or TypeScript.
-
-Stable object ids are part of that contract. Displayed positions are not. A
-frontend may map a track id to a table row, tree index or selected object, but
-it must not let one of those presentation indices escape as object identity.
-Every adopted state can reorder or rebuild the displayed collection.
-
-The current headless core reuses upstream's mux engine, defaults, and project
-serializer. That keeps upstream syncs focused on shared behavior. If we
-experiment with a Rust core component, project editing and Undo are one
-bounded slice with the real-core history tests as a reference. Scan worker
-orchestration is a separate slice with TLA+ counterexamples and deterministic
-RPC replays. Either experiment can run behind the existing protocol and use
-the C++ reader. Source-level contracts and concurrency tests could add evidence
-about a Rust implementation, while the model records shutdown and progress
-assumptions. [Scan model scope](../tests/model-checking/README.md)
+The headless core reuses upstream’s mux engine, defaults, and project
+serializer. Any future Rust core experiments (such as project editing/Undo or
+scan orchestration) can sit behind the same protocol and C++ reader, with the
+corpus and [scan lifecycle model](../tests/model-checking/README.md) as
+reference constraints.
 
 ## What another frontend should reuse
 
 | Concern | Intended treatment |
 |---|---|
-| JSON-RPC framing, correlation and notifications | Reuse directly when the language permits, otherwise implement the protocol |
-| Message declarations (`wire`) | Reuse or generate; they are the protocol in one file, checked against its documents by `tests/documented_protocol.rs` |
+| JSON-RPC framing, correlation, and notifications | Reuse directly when the language permits, otherwise implement the protocol |
+| Message declarations (`wire`) | Reuse or generate; verified against the protocol docs by `tests/documented_protocol.rs` |
 | Wire state and capability shapes | Reuse or generate equivalents |
-| Semantic commands such as set-track, move-tracks and mux | Share as a vocabulary, not as buttons or keys |
+| Semantic commands (`set-track`, `move-tracks`, `mux`, …) | Share as a vocabulary, not as buttons or keys |
 | Applied values and structured refusal reasons | Consume in every frontend |
-| Protocol fixtures and behaviour scenarios | Share across languages as conformance tests |
+| Protocol fixtures and behavior scenarios | Share across languages as conformance tests |
 | Human-readable formatting | Share only when product consistency requires identical wording |
-| Pane navigation, row arrangement and viewport state | Keep TUI-specific |
+| Pane navigation, row arrangement, and viewport state | Keep TUI-specific |
 | Key and mouse routing | Keep TUI-specific |
-| Terminal layout, cell width, glyphs, colours and theme detection | Keep TUI-specific |
-
-In particular, the TUI's navigation is useful evidence about interaction
-invariants, not a generic navigation engine. A GUI will naturally have a
-selection model, inspectors, menus and model indices of its own.
+| Terminal layout, cell width, glyphs, colors, and theme detection | Keep TUI-specific |
 
 ## Module direction
-
-The intended dependency direction inside this crate is:
 
 ```text
 model       command       wire
@@ -78,80 +55,175 @@ layout <----- app <----- keys / mouse / main
 core/client <----- session -----> app        (temporary coupling)
 ```
 
-The names in that sketch mean:
-
 - `model` mirrors decoded protocol state. It may provide safe accessors over
-  awkward wire shapes, but must not depend on panes, columns or terminal types.
-- `command` describes intentions that cross a process boundary. It must not
-  know which gesture produced one.
-- `wire` is how those intentions are *said*: one declaration per method, carrying
-  its dispatch name, its parameters and the shape of its answer. Deliberately not
-  `command` -- an intention and a message are not the same shape, and folding them
-  together would put the protocol's spelling into the vocabulary the front-end
-  thinks in. Nothing above it may build a request by hand; `Client::ask` is the
-  only way one leaves, which is what makes a field name checkable at all.
-- `layout`, `app`, `keys`, `mouse`, `theme` and `ui` are the TUI. Clean
-  separation among them is valuable for tests, but does not make them a shared
-  GUI abstraction.
+  wire shapes, but must not depend on panes, columns, or terminal types. (Some
+  display helpers — descriptions, detail strings, facts, glyphs, sizes — still
+  live on model types; move them only when a second consumer needs a different
+  presentation.)
+- `command` describes intentions that cross a process boundary without knowing
+  which UI gesture produced them.
+- `wire` declares one type per RPC method (dispatch name, parameters, reply
+  shape), separate from `command` so protocol spelling stays isolated at the
+  wire layer. All requests leave through `Client::ask` so field names remain
+  verifiable.
+- `layout`, `app`, `keys`, `mouse`, `theme`, and `ui` are TUI-specific.
 - `core/client` owns transport mechanics, not application state.
-- `session` currently executes commands and mutates `App`. This is the main
-  remaining obstacle to direct reuse by a second Rust frontend.
+- `session` currently executes commands and mutates `App` directly, which is
+  the main remaining coupling before a second Rust frontend can share it.
 
-Some presentation helpers still live on model types: descriptions, detail
-strings, facts, glyphs and human-readable sizes. They do not encode merge
-semantics, so this is safe, but it makes `model` a display-shaped model rather
-than a clean wire DTO module. Moving them is useful only when another consumer
-needs a different presentation; doing it speculatively would create churn
-without changing behaviour.
+## Extraction seam when a second frontend starts
 
-## The extraction to make when a second frontend starts
-
-Do not begin by generalising panes or splitting the repository into crates.
-First introduce one headless controller seam:
+Do not begin by generalizing panes or splitting the workspace into more crates.
+Introduce one headless controller seam first:
 
 ```text
-Backend::execute(Command) -> Outcome
-
-Outcome {
-    state,
-    notices,
-    events,
-}
+Backend::execute(Command) -> Outcome { state, notices, events }
 ```
 
-`Backend` can be implemented by the current JSON-RPC client. `Outcome` should
-carry structured facts rather than status-line prose: a GUI may use a toast, a
-dialog or localized text where the TUI uses one line. The TUI then adopts the
-outcome into `App`; another frontend adopts it into its own state.
+`Backend` wraps the JSON-RPC client and `Outcome` returns structured facts so a
+GUI can show a toast or dialog while the TUI prints a status line. Making
+`session` return `Outcome` instead of taking `&mut App` should wait until a
+real second consumer reveals whether the interface needs synchronous calls,
+async completion, cancellation, or streaming.
 
-That change entails making `session` return state and events instead of taking
-`&mut App`. It should be done with a real second consumer in view, because that
-consumer will reveal whether the interface needs synchronous calls, async
-completion, cancellation or streaming.
-
-After that, and only where it pays for itself:
-
+After that, and only where needed:
 1. Separate raw wire DTOs from presentation projections.
-2. Move shared formatting behind an explicit product-level formatting module,
-   leaving terminal-only glyphs and cell measurements in the TUI.
-3. Split `app.rs` by TUI responsibility (`navigation`, `editing`, `encoding`,
-   `viewport`) without changing its public role.
+2. Move shared formatting into a product-level formatting module, keeping
+   terminal glyphs and cell widths in the TUI.
+3. Split `app.rs` by responsibility (`navigation`, `editing`, `encoding`,
+   `viewport`).
 4. Add language-neutral JSON command/state fixtures that both frontends run.
 
-## Rules for changes now
+### Rules for changes now
 
-Small changes should make the future seam clearer without inventing its API:
+- Keep dependency arrows pointing toward data and commands, never toward the
+  renderer.
+- Put new semantic requests in `command`, not in a key handler or widget.
+- Identify files and tracks by core ID across state replacement.
+- Keep visible-row projections in the TUI and test that rendering, navigation,
+  and hit-testing share the same projection.
+- Return structured core facts for new outcomes and format prose at the
+  presentation edge.
+- Avoid abstractions whose only caller is a hypothetical GUI.
 
-- keep dependency arrows pointing toward data and commands, never toward the
-  renderer;
-- put a new semantic request in `command`, not in a key handler or widget;
-- identify files and tracks by core id across state replacement;
-- keep visible-row projections in the TUI and test that rendering, navigation
-  and hit-testing use the same projection;
-- return structured core facts for new outcomes, and turn them into prose at
-  the presentation edge;
-- resist abstractions whose only caller is the hypothetical GUI.
+## UI design principles
 
-This leaves the inexpensive decisions reversible while preserving the one
-decision that is expensive to recover later: a single authoritative
-implementation of merge behaviour behind a language-neutral protocol.
+### Adaptive layout and elision
+
+- **Fit columns to the active file.** The language column sizes to the widest
+  tag present (4–5 cells; e.g., `zh-Hans-CN` elides to `zh-H…`), the type
+  column sizes to the longest stream type, and `chapters` flows into its empty
+  codec cell rather than widening every row.
+- **Match elision to value shape.** Basenames elide the middle (preserving
+  title and extension); full paths drop leading directories to keep the
+  basename; ordinary prose elides at the end.
+- **Degrade captions and hints gracefully.** Track captions shift into adjacent
+  space, abbreviate, or drop when narrow while cells remain interactive. On the
+  destination bar, hints yield first, then the path elides from the front, and
+  the size estimate drops whole rather than truncating digits.
+- **Keep dialog controls steady.** File dialogs reserve fixed space for lists
+  and inline errors so buttons do not jump while browsing or filtering;
+  rendering and hit-testing share geometry so blank rows have no click target.
+- **Sticky tags header.** The tags section caption pins to the top when
+  scrolled past and can still be toggled in place without jumping back to the
+  offscreen row.
+
+### Contrast and visual redundancy
+
+Test contrast on complete foreground/background pairs (individually readable
+colors can fail when paired on cursor or input text). Always pair color with
+position or glyphs for states users need to distinguish, because terminals can
+remap colors.
+
+### Interaction invariants
+
+- **Pointer cells act on mouse-up.** Button-down selects the row; a drag
+  reorders it (holding onto the item by core ID, constrained to band positions);
+  releasing on the same row and column without dragging triggers the cell edit.
+  Autoscrolling activates within a two-row plus border edge zone (`↑`/`↓` or
+  `×` on the held row, strengthened to `↑↑↑↑`/`↓↓↓↓`/`××××` on the overflow
+  indicator).
+- **Scrollbars take priority.** Scrollbar geometry sits inside pane borders, so
+  hit-testing checks scrollbars before panes. Grabbing the thumb preserves the
+  click offset rather than snapping, and drags continue until mouse-up even if
+  the pointer leaves the bar.
+- **Inline language cell.** The language list opens above the cell (or below on
+  a bare first row) and anchors to the cell’s tracks by ID. Leaving the cell —
+  whether by keyboard or by clicking elsewhere — commits the selection, while
+  unrelated global keys (such as `U` for redo) do not implicitly commit it. Key
+  handling over the cell uses an exhaustive match without a catch-all.
+- **Modals own input.** Dialogs capture keyboard and mouse events; clicking
+  outside a dialog does nothing, and a single click in Open selects an item
+  rather than immediately replacing the session.
+- **Clickable hints.** Status-bar hints report their rendered `Rect` bounds so
+  hit-testing never duplicates wrapping logic; dimmed or paired hints (`arrows`)
+  are not click targets.
+- **Activity indicator placement.** The per-file scan spinner `⣾` shares the
+  file-status lane with `≠` and `▲`, which take priority over the spinner so
+  error/incomplete warnings never blink away during a scan.
+
+### Screen vocabulary
+
+User-facing labels follow the reader’s vocabulary rather than internal code
+names (for example, `Action::Detach` is presented as `un-append`):
+
+| On screen | Avoided | Rationale |
+|---|---|---|
+| **selected** / **unselected** | ticked, checked, copied | “Tick” is regional, and there is no checkbox; `cp` and “copy” stay as column/key labels |
+| **un-append** | detach, un-parent | Matches the adjacent `append` action |
+| **row** | line, entry | Covers streams, chapters, tags, and attachments |
+| **track** | stream | A playable row (video, audio, subtitles, buttons) |
+| **file** | source, input | Listed in the Files pane (distinct from `destination`) |
+| **destination** | output, target | Output file written by the mux |
+| **open** | add, import | Matches the `o` key; core uses `addFiles` |
+
+Status messages follow a single-line pattern: what happened, followed by any
+side effect or cost (for example, `appended — its tracks take the selections of
+the ones they join`, versus `un-appended` when no state was lost).
+
+## Deliberate divergences from MKVToolNix GUI
+
+Documented here so they are not “corrected” back to GUI behavior accidentally:
+
+- **Forced flag availability.** `merge.trackSchema` permits `forced` on audio,
+  video, and subtitles, but `mtx-tui` offers it only on subtitle tracks and on
+  rows that already carry the flag. Offering it everywhere adds an unused
+  cursor stop to every audio/video row; keeping it editable when present lets
+  users clear an existing flag. (A second forced audio track can be set in
+  MKVToolNix GUI or via external row editing if needed.)
+- **Decimal-looking size labels (`KB`, `MB`, `GB`) over binary divisors.** Like
+  the rest of MKVToolNix (`format_file_size` in
+  `src/common/strings/formatting.cpp`), `mtx-tui` divides by 1024, but displays
+  `KB`/`MB`/`GB` instead of `KiB`/`MiB`/`GiB` for readability (an understatement
+  of ~2.4% at GB compared to decimal units, and identical numbers with different
+  unit labels next to the GUI).
+- **Band-local file reordering.** Both Files and Tracks reorder with `<`/`>` and
+  pointer drags, whereas file reordering stays within its parent band rather
+  than silently re-parenting an appended file onto a neighbor.
+- **`<` / `>` instead of `Ctrl+Arrow` for reordering.** Measured with `--keys`
+  on macOS Terminal.app, `Ctrl+Arrow` is intercepted by macOS, `Shift+Arrow`
+  loses its modifier, and `Alt+Arrow` arrives as raw escape bytes (`Esc`, `[`,
+  `A`). That also rules out `[` / `]` / `A`–`D` / `;` / `~` / digits as plain
+  hotkeys. `<` and `>` are safe and symmetrical; `src/keys.rs` documents the
+  eight keymap rules and four modal surface rules enforced by unit tests.
+
+## Future work
+
+- **Discover attachments in Open and change file roles.** Let users move a file
+  between source and attachment roles.
+- **Choose a character set.** Add a searchable selector backed by the core’s
+  supported character sets for text subtitles and chapters.
+- **Cancel a size scan while keeping the file open.** Show cancelled scan
+  state and allow re-triggering it.
+- **Reload a changed input.** Preserve edits where the core matches old and new
+  tracks reliably, and report any edits that cannot carry over.
+- **Pointer input for property options and re-encoding.** Allow clicking
+  editable options and encoder controls directly.
+- **Clearer action feedback.** Name successful Undo and Redo operations when the
+  changed row is offscreen, and distinguish non-mux command failures from
+  routine status notices.
+- **Preview the mux command.** Display the `mkvmerge` arguments returned by the
+  core before starting a mux.
+
+Revisit **multi-select** if concrete batch edits become awkward with `x` /
+`Ctrl+X`, and **queue UI** if terminal workflows need multi-job management.

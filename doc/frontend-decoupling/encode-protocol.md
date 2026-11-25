@@ -1,8 +1,10 @@
 # Encoder RPC reference
 
-`mtx-encode` uses JSON-RPC 2.0 and the [same framing as the core](protocol.md#framing).
+`mtx-encode` uses JSON-RPC 2.0 with the
+[same framing as the core](protocol.md#framing).
 [Shared Rust message types](../../encode-protocol/src/lib.rs) define the wire
-shapes. See [re-encoding decisions](transcoding.md) for the design and its limits.
+shapes. See [re-encoding decisions](decisions.md#re-encoding-ffmpeg-sidecar)
+for the design and its limits.
 
 ## Handshake
 
@@ -21,8 +23,9 @@ Capabilities are `encode`, `passthrough`, and `notifications`.
 | `encode.encoders` | `{encoders}` containing entries with `name`, `description`, `common`, and `lossless` |
 | `encode.source {source, track, audioIndex?}` | `{channels, bitrate, durationMs}`. Unknown values can be null. Bitrate is in bits per second. |
 
-The list comes from the local ffmpeg, excludes experimental encoders, and
-puts common encoders first. An unavailable ffmpeg is a valid probe result.
+The encoder list is queried from the local `ffmpeg`, excludes experimental
+encoders, and places common encoders first. An unavailable `ffmpeg` is a valid
+`encode.probe` result.
 
 ## Encoding
 
@@ -32,22 +35,23 @@ puts common encoders first. An unavailable ffmpeg is a valid probe result.
 | `encode.abort` | `{stopping}` |
 | `encode.state` | `{encoding}` |
 
-For both source inspection and encoding, `track` is the zero-based **ffmpeg
+For both source inspection and encoding, `track` is the zero-based **`ffmpeg`
 stream index** used as `-map 0:{track}` when `audioIndex` is omitted (legacy
 callers). When `audioIndex` is provided, it specifies the zero-based ordinal
-among audio streams in `source`, and the sidecar resolves the matching stream's
-ffmpeg global index from `ffmpeg -i` before probing or passing `-map`. This
-prevents track-number mismatches on non-Matroska containers (such as MP4 or
-MPEG-TS) where `mkvmerge`'s `trackId` diverges from ffmpeg's global stream
-index. See [stream identity](transcoding.md#identify-the-stream-before-converting).
+among audio streams in `source`, and the sidecar resolves the matching
+stream’s `ffmpeg` global index from `ffmpeg -i` before probing or passing
+`-map`. This prevents track-number mismatches on non-Matroska containers (such
+as MP4 or MPEG-TS) where `mkvmerge`’s `trackId` diverges from `ffmpeg`’s
+global stream index. See
+[stream identity](decisions.md#identify-the-stream-before-converting).
 
-Omit `codec` to copy the stream and omit `bitrate` for lossless encoders.
-A caller-supplied `durationMs` sets the basis for percentage progress. Otherwise
-the sidecar uses the duration reported by ffmpeg, when available.
+Omit `codec` to copy the stream, and omit `bitrate` for lossless encoders. A
+caller-supplied `durationMs` sets the basis for percentage progress; otherwise
+the sidecar uses the duration reported by `ffmpeg`, when available.
 
-Each sidecar runs one encode at a time. The output path must be new. A failed
-or aborted encode cleans up its own output. The merge project is updated
-separately through the [core](protocol.md#files-and-tracks).
+Each sidecar runs one encode at a time. The output path must not already exist,
+and a failed or aborted encode cleans up its output. The merge project is
+updated separately through the [core](protocol.md#files-and-tracks).
 
 ## Notifications
 
@@ -62,7 +66,7 @@ Use `encode.state` to refresh the running flag if a notification is missed.
 
 | code | meaning |
 |---|---|
-| `-32010` | ffmpeg is unavailable |
+| `-32010` | `ffmpeg` is unavailable |
 | `-32011` | there is no active encode to stop |
 | `-32012` | an encode is already running |
 | `-32013` | the sidecar could not reserve the output path |

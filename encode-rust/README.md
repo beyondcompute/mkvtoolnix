@@ -1,34 +1,24 @@
-# mtx-encode
+# `mtx-encode`
 
-Re-encodes a track through ffmpeg, for front-ends that already speak
-`mkvtoolnix-core`'s protocol.
+Audio re-encoding sidecar using `ffmpeg`, for frontends that already speak
+`mkvtoolnix-core`’s JSON-RPC protocol.
 
 ```sh
-cargo test
-cargo run -- serve      # the same framing mkvtoolnix-core uses, on stdio
+cargo test -p mtx-encode
+cargo run -p mtx-encode -- serve    # JSON-RPC over stdio (same framing as mkvtoolnix-core)
 ```
 
-## Why this is not part of either thing that already exists
+## Process boundary
 
-`mkvtoolnix-core` is worth what it is because it is **nothing but** mkvtoolnix:
-every line mirrors or reuses upstream, which is the only reason the differential
-check can say it agrees with the real Qt models. ffmpeg inside it would make it a
-media tool that happens to contain mkvtoolnix.
+`mtx-encode` runs as a separate process so `mkvtoolnix-core` stays strictly a
+wrapper around upstream MKVToolNix (keeping differential checks against the Qt
+GUI clean) while avoiding duplicated `ffmpeg` logic across frontends. See
+[re-encoding decisions](../doc/frontend-decoupling/decisions.md#re-encoding-ffmpeg-sidecar).
 
-A front-end is not the place either — not because running ffmpeg is a merge rule
-(it is not) but because the next front-end would write it again, differently, and
-nothing would detect the drift.
+## Scope
 
-So: a third process. The full argument is in
-`doc/frontend-decoupling/transcoding.md`.
-
-## What it does not do
-
-**It does not touch a configuration.** It reads one file and writes another. The
-front-end is what adds the result to a merge, unticks the original and puts the
-new track in its place — every one of those is an `mkvtoolnix-core` call, and
-none of them belong here.
-
-**It does not decide what a good encode is.** The encoder list comes from
-`ffmpeg -encoders`, so it is whatever the local build supports rather than
-whatever was true when this was written.
+- **Does not modify merge configurations.** It reads one input file and writes
+  an encoded output file; the frontend adds the output to the merge, deselects
+  the original track, and positions the replacement via `mkvtoolnix-core`.
+- **Queries the local `ffmpeg` build.** Supported encoders come from
+  `ffmpeg -encoders` at runtime rather than a hardcoded list.

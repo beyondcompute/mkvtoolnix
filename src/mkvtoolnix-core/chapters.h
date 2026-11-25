@@ -28,7 +28,7 @@
    express it -- but a chapter is not silently dropped.
 
    Facts rather than prose: what to *say* about a nested chapter is the
-   front-end's, in its own words. See "The words on screen" in tui-rust/README.md.
+   front-end's, in its own words. See "Screen vocabulary" in tui-rust/ARCHITECTURE.md.
 */
 
 #pragma once
