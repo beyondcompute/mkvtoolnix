@@ -135,7 +135,7 @@ impl App {
                 }
             }
             Focus::Destination if self.facts.destination().is_none() => {
-                if self.rows().is_empty() {
+                if self.rows().is_empty() && self.facts.open() {
                     Focus::Files
                 } else {
                     Focus::Tracks
@@ -599,22 +599,129 @@ impl App {
         self.files.follow(self.state.files.len(), file_rows);
     }
 
-    /// Track ID to move when another ordered stream exists in `direction`.
+    /// Track ID to move when another valid reorder position exists in `direction`.
+    ///
+    /// Top-level regular tracks move among top-level regular tracks; appended tracks
+    /// move among siblings under their parent or migrate to another top-level track of
+    /// the same kind.
     pub(super) fn track_step(&self, direction: Direction) -> Option<String> {
         let track = self.current_track()?;
+        if !track.has_a_place_in_the_order() {
+            return None;
+        }
+        let appended = track.stream().is_some_and(|s| s.appended());
+        if !appended {
+            let top_level: Vec<&crate::model::Track> = self
+                .state
+                .tracks
+                .iter()
+                .filter(|other| {
+                    other.has_a_place_in_the_order()
+                        && !other.stream().is_some_and(|s| s.appended())
+                })
+                .collect();
+            let at = top_level.iter().position(|other| other.id == track.id)?;
+            let room = match direction {
+                Direction::Up => at > 0,
+                Direction::Down => at + 1 < top_level.len(),
+            };
+            return room.then(|| track.id.clone());
+        }
+
+        // Appended track: can move in `direction` iff there is a sibling appended track
+        // of the same kind or another same-kind top-level parent in that direction.
         let ordered: Vec<&crate::model::Track> = self
             .state
             .tracks
             .iter()
-            .filter(|track| track.has_a_place_in_the_order())
+            .filter(|other| other.has_a_place_in_the_order())
             .collect();
         let at = ordered.iter().position(|other| other.id == track.id)?;
+        let parent_at = ordered[..at]
+            .iter()
+            .rposition(|other| !other.stream().is_some_and(|s| s.appended()))?;
 
-        match direction {
-            Direction::Up if at > 0 => Some(track.id.clone()),
-            Direction::Down if at + 1 < ordered.len() => Some(track.id.clone()),
-            Direction::Up | Direction::Down => None,
+        let room = match direction {
+            Direction::Up => {
+                // Earlier sibling under same parent, or an earlier same-kind top-level parent.
+                ordered[parent_at + 1..at]
+                    .iter()
+                    .any(|other| other.kind == track.kind)
+                    || ordered[..parent_at].iter().any(|other| {
+                        !other.stream().is_some_and(|s| s.appended()) && other.kind == track.kind
+                    })
+            }
+            Direction::Down => {
+                let next_top = ordered[at + 1..]
+                    .iter()
+                    .position(|other| !other.stream().is_some_and(|s| s.appended()))
+                    .map_or(ordered.len(), |offset| at + 1 + offset);
+                // Later sibling under same parent, or a later same-kind top-level parent.
+                ordered[at + 1..next_top]
+                    .iter()
+                    .any(|other| other.kind == track.kind)
+                    || ordered[next_top..].iter().any(|other| {
+                        !other.stream().is_some_and(|s| s.appended()) && other.kind == track.kind
+                    })
+            }
+        };
+        room.then(|| track.id.clone())
+    }
+
+    /// Reorder step rank of screen `row` within the current track's drag band,
+    /// skipping non-ordered rows (`chapters`, tags) and unrelated hierarchy levels.
+    pub fn track_drag_position(&self, row: usize) -> Option<usize> {
+        let track = self.current_track()?;
+        if !track.has_a_place_in_the_order() {
+            return None;
         }
+        let appended = track.stream().is_some_and(|s| s.appended());
+        let rows = self.rows();
+
+        if !appended {
+            let count = rows
+                .iter()
+                .enumerate()
+                .take_while(|(at, _)| *at <= row)
+                .filter(|(_, entry)| {
+                    entry
+                        .track()
+                        .and_then(|idx| self.state.track(idx))
+                        .is_some_and(|other| {
+                            other.has_a_place_in_the_order()
+                                && !other.stream().is_some_and(|s| s.appended())
+                        })
+                })
+                .count();
+            return Some(count.saturating_sub(1));
+        }
+
+        // For an appended track of kind K, each single step swaps with an appended track
+        // of kind K or crosses a non-first top-level parent of kind K.
+        let mut seen_first_parent = false;
+        let mut ranks: Vec<usize> = Vec::new();
+        for (at, entry) in rows.iter().enumerate() {
+            let Some(other) = entry.track().and_then(|idx| self.state.track(idx)) else {
+                continue;
+            };
+            if !other.has_a_place_in_the_order() || other.kind != track.kind {
+                continue;
+            }
+            if other.stream().is_some_and(|s| s.appended()) {
+                ranks.push(at);
+            } else if !seen_first_parent {
+                seen_first_parent = true;
+            } else {
+                ranks.push(at);
+            }
+        }
+        Some(
+            ranks
+                .into_iter()
+                .take_while(|at| *at <= row)
+                .count()
+                .saturating_sub(1),
+        )
     }
 
     /// File ID to move when a step in `direction` stays within the file's sibling band.

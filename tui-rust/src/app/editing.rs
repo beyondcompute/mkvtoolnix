@@ -173,35 +173,44 @@ impl Intent {
         use crossterm::event::KeyCode::*;
         use crossterm::event::KeyModifiers;
 
+        if key
+            .modifiers
+            .intersects(KeyModifiers::ALT | KeyModifiers::SUPER)
+        {
+            return Intent::Unrelated;
+        }
+
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let plain = key.modifiers.is_empty();
 
         match key.code {
-            Char('u') if open && control => Intent::Drop,
+            Char('u') if open && control && !shift => Intent::Drop,
 
             Char(letter)
-                if !control && !letter.is_uppercase() && takes_a_language_character(letter) =>
+                if !control
+                    && !(shift && (letter.is_lowercase() || letter == ' '))
+                    && !letter.is_uppercase()
+                    && takes_a_language_character(letter) =>
             {
                 Intent::Narrow(letter)
             }
 
-            Enter if !open => Intent::Open,
+            Enter if !open && plain => Intent::Open,
             _ if !open => Intent::Unrelated,
 
-            Enter => Intent::Store,
-            Esc => Intent::Drop,
-            Backspace => Intent::Widen,
+            Enter if plain => Intent::Store,
+            Esc if plain => Intent::Drop,
+            Backspace if plain => Intent::Widen,
 
-            Up | Down if shift => Intent::Unrelated,
-            Up => Intent::Deeper,
-            Down => Intent::Back,
+            Up if plain => Intent::Deeper,
+            Down if plain => Intent::Back,
 
-            Left | Right | Home | End | PageUp | PageDown | Tab | BackTab => Intent::Leave,
-
-            Char(_) | F(_) | Delete | Insert | Null | CapsLock | ScrollLock | NumLock
-            | PrintScreen | Pause | Menu | KeypadBegin | Media(_) | Modifier(_) => {
-                Intent::Unrelated
+            Left | Right | Home | End | PageUp | PageDown | Tab | BackTab if !control => {
+                Intent::Leave
             }
+
+            _ => Intent::Unrelated,
         }
     }
 }
@@ -486,7 +495,7 @@ impl App {
         }
 
         match action {
-            Action::Undo | Action::Redo => {
+            Action::Undo | Action::Redo | Action::ClearCell => {
                 self.stop_typing();
                 None
             }
@@ -513,8 +522,7 @@ impl App {
             | Action::EditColumn
             | Action::CoverArt
             | Action::Encode
-            | Action::Mux
-            | Action::ClearCell => self.commit_typing(),
+            | Action::Mux => self.commit_typing(),
             _ => None,
         }
     }

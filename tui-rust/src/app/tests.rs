@@ -4942,3 +4942,63 @@ use unicode_segmentation::UnicodeSegmentation;
         assert_eq!(app.settle_before(Action::Undo), None);
         assert!(app.typing().is_none());
     }
+
+    #[test]
+    fn intent_of_rejects_alt_super_and_modified_navigation_keys() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        assert_eq!(
+            Intent::of(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::ALT), true),
+            Intent::Unrelated
+        );
+        assert_eq!(
+            Intent::of(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::SUPER), true),
+            Intent::Unrelated
+        );
+        assert_eq!(
+            Intent::of(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL), true),
+            Intent::Unrelated
+        );
+        assert_eq!(
+            Intent::of(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT), true),
+            Intent::Unrelated
+        );
+        assert_eq!(
+            Intent::of(KeyEvent::new(KeyCode::Esc, KeyModifiers::CONTROL), true),
+            Intent::Unrelated
+        );
+        assert_eq!(
+            Intent::of(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), true),
+            Intent::Store
+        );
+    }
+
+    #[test]
+    fn track_step_and_drag_rank_respect_appended_hierarchy_and_chapters() {
+        let json = r#"{
+            "global": {},
+            "files": [
+                {"id": "f0", "fileName": "/a.mkv"},
+                {"id": "f1", "fileName": "/b.mkv", "appended": true}
+            ],
+            "tracks": [
+                {"id": "v0", "type": "video", "copy": true, "enabled": true, "file": "f0"},
+                {"id": "a0", "type": "audio", "copy": true, "enabled": true, "file": "f0"},
+                {"id": "a0_app", "type": "audio", "copy": true, "enabled": true, "file": "f1", "appended": true},
+                {"id": "c0", "type": "chapters", "copy": true, "file": "f0"},
+                {"id": "s0", "type": "subtitles", "copy": true, "enabled": true, "file": "f0"}
+            ]
+        }"#;
+        let mut app = App::new(serde_json::from_str(json).expect("fixture"));
+        // On appended `a0_app` (row 2): there is no other audio parent above or below,
+        // so both Up and Down reorder must be unavailable (no false-positive `< >`).
+        app.tracks.place(2, app.rows().len());
+        assert!(!app.is_available(Action::Reorder(Direction::Up)));
+        assert!(!app.is_available(Action::Reorder(Direction::Down)));
+
+        // On top-level `v0` (row 0): dragging across appended `a0_app` and chapters `c0`
+        // to `s0` (row 4) maps to top-level rank 2 (v0=0, a0=1, s0=2), not visual row 4.
+        app.tracks.place(0, app.rows().len());
+        assert_eq!(app.track_drag_position(0), Some(0));
+        assert_eq!(app.track_drag_position(4), Some(2));
+    }

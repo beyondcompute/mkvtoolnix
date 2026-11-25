@@ -19,6 +19,29 @@ const KIND_WIDTH: usize = 7;
 /// Fallback column for the keep-or-drop-all tick when the table above has no copy column.
 const TICK_FALLBACK: usize = 2;
 
+/// Keeps the trailing characters of a language query and its caret `▏` visible in a narrow column.
+fn tail_with_caret(query: &str, width: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    if width == 0 {
+        return String::new();
+    }
+    let budget = width.saturating_sub(1);
+    let mut kept: Vec<&str> = Vec::new();
+    let mut used = 0usize;
+    for grapheme in query.graphemes(true).rev() {
+        let cells = display_width(grapheme);
+        if used + cells > budget {
+            break;
+        }
+        used += cells;
+        kept.push(grapheme);
+    }
+    kept.reverse();
+    let mut shown: String = kept.into_iter().collect();
+    shown.push('▏');
+    shown
+}
+
 /// Renders one stream/chapters/attachment row cell by cell.
 fn row_for<'a>(
     track: &'a Track,
@@ -64,7 +87,7 @@ fn row_for<'a>(
                         .choosing()
                         .map(|field| field.query())
                         .unwrap_or_default();
-                    fit(&format!("{query}▏"), *width as usize)
+                    tail_with_caret(query, *width as usize)
                 }
                 Column::Language => match stream.map(|stream| stream.language()) {
                     Some(language)
@@ -1037,5 +1060,12 @@ mod tests {
         );
         let total_width: usize = line.spans.iter().map(|s| super::display_width(&s.content)).sum();
         assert!(total_width <= 60, "must not overflow 60 columns: got {total_width}");
+    }
+
+    #[test]
+    fn language_query_keeps_tail_and_caret_visible_in_narrow_column() {
+        assert_eq!(super::tail_with_caret("french", 5), "ench▏");
+        assert_eq!(super::tail_with_caret("fre", 5), "fre▏");
+        assert_eq!(super::tail_with_caret("", 4), "▏");
     }
 }

@@ -86,112 +86,123 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     let estimate = projected(view);
 
     // Reserve a minimum floor for the output destination and size projection on the last row.
-    let reserve = match view.facts.destination() {
-        Some(_) => 3 + LEAST_PATH + estimate.as_deref().map_or(0, display_width),
-        None => 0,
+    let has_output = view
+        .facts
+        .destination()
+        .is_some_and(|destination| !destination.is_empty() || view.focus == crate::app::Focus::Destination);
+    let reserve = match has_output {
+        true => 3 + LEAST_PATH + estimate.as_deref().map_or(0, display_width),
+        false => 0,
     };
 
-    let for_hints = rows;
-    let mut row: Vec<Span> = vec![Span::raw(" ")];
-    let mut used = 1usize;
-    let shown = arranged(&view.hints);
+    let for_hints = rows.saturating_sub(usize::from(message.is_some()));
     let mut spots: Vec<crate::ui::Spot> = Vec::new();
-    let mut cut = false;
 
-    for entry in &shown {
-        let (hint, label, available) = (&entry.key, entry.label, entry.available);
-        let cost = cost_of(entry);
+    if for_hints > 0 {
+        let mut row: Vec<Span> = vec![Span::raw(" ")];
+        let mut used = 1usize;
+        let shown = arranged(&view.hints);
+        let mut cut = false;
 
-        let room = match lines.len() + 1 == for_hints {
-            true => width.saturating_sub(reserve),
-            false => width,
-        };
+        for entry in &shown {
+            let (hint, label, available) = (&entry.key, entry.label, entry.available);
+            let cost = cost_of(entry);
 
-        if used + cost > room {
-            if lines.len() + 1 < for_hints {
-                lines.push(Line::from(std::mem::replace(
-                    &mut row,
-                    vec![Span::raw(" ")],
-                )));
-                used = 1;
-                let next_room = match lines.len() + 1 == for_hints {
-                    true => width.saturating_sub(reserve),
-                    false => width,
-                };
-                if used + cost > next_room {
+            let room = match lines.len() + 1 == for_hints {
+                true => width.saturating_sub(reserve),
+                false => width,
+            };
+
+            if used + cost > room {
+                if lines.len() + 1 < for_hints {
+                    lines.push(Line::from(std::mem::replace(
+                        &mut row,
+                        vec![Span::raw(" ")],
+                    )));
+                    used = 1;
+                    let next_room = match lines.len() + 1 == for_hints {
+                        true => width.saturating_sub(reserve),
+                        false => width,
+                    };
+                    if used + cost > next_room {
+                        cut = true;
+                        break;
+                    }
+                } else {
                     cut = true;
                     break;
                 }
-            } else {
-                cut = true;
-                break;
             }
-        }
 
-        let opens_a_surface = entry
-            .action
-            .is_some_and(crate::app::Action::opens_a_surface);
+            let opens_a_surface = entry
+                .action
+                .is_some_and(crate::app::Action::opens_a_surface);
 
-        let (key_style, label_style) = if available {
-            match opens_a_surface {
-                true => {
-                    let arriving = view.theme.handover_arriving(entry.age_ms);
-                    (arriving, arriving)
+            let (key_style, label_style) = if available {
+                match opens_a_surface {
+                    true => {
+                        let arriving = view.theme.handover_arriving(entry.age_ms);
+                        (arriving, arriving)
+                    }
+                    false => (view.theme.heading(), view.theme.normal()),
                 }
-                false => (view.theme.heading(), view.theme.normal()),
-            }
-        } else {
-            (view.theme.dim(), view.theme.dim())
-        };
-
-        if let Some(action) = available.then_some(entry.action).flatten() {
-            spots.push(crate::ui::Spot {
-                area: Rect {
-                    x: area.x + used as u16,
-                    y: area.y + lines.len() as u16,
-                    width: (cost - 2) as u16,
-                    height: 1,
-                },
-                action,
-            });
-        }
-
-        row.push(Span::styled(*hint, key_style));
-        row.push(Span::styled(format!(" {label}"), label_style));
-        row.push(Span::raw("  "));
-        used += cost;
-    }
-
-    if cut {
-        while used + 2 > width.saturating_sub(reserve) && row.len() > 1 {
-            used -= display_width(
-                &row.pop()
-                    .map(|span| span.content.into_owned())
-                    .unwrap_or_default(),
-            );
-        }
-        let current_y = area.y + lines.len() as u16;
-        spots.retain(|spot| {
-            if spot.area.y == current_y {
-                (spot.area.x + spot.area.width) <= area.x + used as u16
             } else {
-                true
-            }
-        });
-        row.push(Span::styled("\u{2026}", view.theme.dim()));
-    }
+                (view.theme.dim(), view.theme.dim())
+            };
 
-    lines.push(Line::from(row));
+            if let Some(action) = available.then_some(entry.action).flatten() {
+                spots.push(crate::ui::Spot {
+                    area: Rect {
+                        x: area.x + used as u16,
+                        y: area.y + lines.len() as u16,
+                        width: (cost - 2) as u16,
+                        height: 1,
+                    },
+                    action,
+                });
+            }
+
+            row.push(Span::styled(*hint, key_style));
+            row.push(Span::styled(format!(" {label}"), label_style));
+            row.push(Span::raw("  "));
+            used += cost;
+        }
+
+        if cut {
+            let room = width.saturating_sub(reserve);
+            // Pop complete 3-span hints so we never leave a half-hint or glue `…` onto a label.
+            while used + 1 > room && row.len() >= 4 {
+                for _ in 0..3 {
+                    used -= display_width(
+                        &row.pop()
+                            .map(|span| span.content.into_owned())
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+            let current_y = area.y + lines.len() as u16;
+            spots.retain(|spot| {
+                if spot.area.y == current_y {
+                    (spot.area.x + spot.area.width) <= area.x + used as u16
+                } else {
+                    true
+                }
+            });
+            row.push(Span::styled("\u{2026}", view.theme.dim()));
+        }
+
+        lines.push(Line::from(row));
+    }
 
     if let Some(message) = message {
         lines.insert(0, message);
-        lines.truncate(for_hints);
+        lines.truncate(rows);
 
         for spot in &mut spots {
             spot.area.y += 1;
         }
 
-        spots.retain(|spot| spot.area.y < area.y + for_hints as u16);
+        spots.retain(|spot| spot.area.y < area.y + rows as u16);
     }
 
     while lines.len() < rows {
@@ -927,5 +938,68 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn two_row_status_with_message_preserves_destination_and_ellipsis() {
+        let theme = crate::theme::Theme::dark();
+        let layout = crate::layout::Layout::default();
+        let state = bound_for("/media/archive/output.mkv", false, &[(true, Some(1_000_000))]);
+        let facts = crate::app::Facts::of(&state);
+        let hints = vec![
+            hint("m", Scope::Global, true),
+            hint("q", Scope::Global, true),
+            hint("o", Scope::Global, true),
+            hint("s", Scope::Global, true),
+            hint("u", Scope::Global, true),
+            hint("?", Scope::Global, true),
+            hint("space", Scope::Global, true),
+            hint("enter", Scope::Global, true),
+        ];
+        let view = super::super::View {
+            state: &state,
+            layout: &layout,
+            theme: &theme,
+            facts: &facts,
+            schema: &[],
+            focus: crate::ui::Focus::Tracks,
+            hints,
+            message: Some("saved configuration".to_owned()),
+            messages: &[],
+            progress: None,
+            mux_pace: None,
+            elapsed_ms: 0,
+            selected: Vec::new(),
+            cell_takes_text: false,
+            encoding: crate::app::Encoding::Idle,
+            log: crate::app::Log::Hidden,
+            row_cursor: 0,
+            file_cursor: 0,
+            properties_cursor: 0,
+            properties_offset: 0,
+            cell: None,
+            mode: &crate::app::Mode::Browsing,
+            track_offset: 0,
+            file_offset: 0,
+            dragging: None,
+            now_ms: 0,
+            measuring: Vec::new(),
+            source_file: None,
+        };
+
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 2)).unwrap();
+        terminal
+            .draw(|frame| {
+                render(frame, Rect::new(0, 0, 60, 2), &view);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let row0: String = (0..60).map(|x| buf[(x, 0)].symbol()).collect();
+        let row1: String = (0..60).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(row0.contains("saved configuration"), "row 0 lost message: {row0}");
+        assert!(row1.contains("→"), "row 1 squeezed out destination arrow: {row1}");
+        assert!(row1.contains(".mkv"), "row 1 squeezed out destination path: {row1}");
+        assert!(row1.contains("~977kB"), "row 1 squeezed out size projection: {row1}");
+        assert!(row1.contains('…'), "row 1 lost truncation ellipsis: {row1}");
     }
 }

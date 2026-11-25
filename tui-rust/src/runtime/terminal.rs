@@ -26,8 +26,17 @@ fn release_unambiguous_keys() {
 pub fn report_keys() -> Result<(), String> {
     use crossterm::event::{self, Event};
 
+    struct ReportKeysGuard;
+    impl Drop for ReportKeysGuard {
+        fn drop(&mut self) {
+            release_unambiguous_keys();
+            let _ = crossterm::terminal::disable_raw_mode();
+        }
+    }
+
     crossterm::terminal::enable_raw_mode()
         .map_err(|e| format!("--keys needs to run in a terminal, not a pipe ({e})"))?;
+    let _guard = ReportKeysGuard;
 
     let enhanced = request_unambiguous_keys();
 
@@ -51,28 +60,30 @@ pub fn report_keys() -> Result<(), String> {
     println!("\r");
 
     loop {
-        if let Ok(Event::Key(key)) = event::read() {
-            let modifiers = if key.modifiers.is_empty() {
-                "none".to_owned()
-            } else {
-                format!("{:?}", key.modifiers)
-                    .replace("KeyModifiers(", "")
-                    .replace(')', "")
-            };
+        match event::read() {
+            Ok(Event::Key(key)) => {
+                let modifiers = if key.modifiers.is_empty() {
+                    "none".to_owned()
+                } else {
+                    format!("{:?}", key.modifiers)
+                        .replace("KeyModifiers(", "")
+                        .replace(')', "")
+                };
 
-            println!(
-                "  code {:<12?} modifiers {:<20} kind {:?}\r",
-                key.code, modifiers, key.kind
-            );
+                println!(
+                    "  code {:<12?} modifiers {:<20} kind {:?}\r",
+                    key.code, modifiers, key.kind
+                );
 
-            if key.code == crossterm::event::KeyCode::Char('q') {
-                break;
+                if key.code == crossterm::event::KeyCode::Char('q') {
+                    break;
+                }
             }
+            Ok(_) => {}
+            Err(_) => break,
         }
     }
 
-    release_unambiguous_keys();
-    crossterm::terminal::disable_raw_mode().map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -291,7 +302,17 @@ pub fn interactive(
                     continue;
                 }
 
+                let focused_pane = match application.focus() {
+                    app::Focus::Tracks => Some(app::Pane::Tracks),
+                    app::Focus::Files => Some(app::Pane::Files),
+                    app::Focus::Properties => Some(app::Pane::Properties),
+                    app::Focus::Destination => None,
+                };
                 if !application.mode().owns_the_keyboard()
+                    && pointer.is_dragging()
+                    && pointer
+                        .drag_request()
+                        .is_some_and(|(pane, _)| Some(pane) == focused_pane)
                     && let Some(action) = pointer.autoscroll()
                     && application.is_available(action)
                     && let Some(request) = application.act(action)
@@ -332,6 +353,12 @@ pub fn interactive(
             Event::Key(key) => {
                 if key.kind == crossterm::event::KeyEventKind::Release {
                     continue;
+                }
+
+                // Clear any active pointer drag or stale autoscroll/reordering checkpoint on keyboard input.
+                if pointer.is_dragging() || pointer.on_the_bar() {
+                    pointer.reset();
+                    reordering = None;
                 }
 
                 if application.mode().owns_the_keyboard() {
@@ -560,7 +587,22 @@ pub fn interactive(
                         .iter()
                         .find(|spot| spot.holds(mouse.column, mouse.row))
                 {
-                    vec![spot.action]
+                    // Route clicking "enter change"/"enter choose" on the Language cell through language_key.
+                    if spot.action == Action::Edit && application.cell_takes_text() {
+                        language_key(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            crossterm::event::KeyEvent::new(
+                                crossterm::event::KeyCode::Enter,
+                                crossterm::event::KeyModifiers::NONE,
+                            ),
+                            &mut reordering,
+                        );
+                        Vec::new()
+                    } else {
+                        vec![spot.action]
+                    }
                 } else {
                     let offsets = mouse::Offsets {
                         tracks: application.tracks.offset(),
@@ -572,8 +614,10 @@ pub fn interactive(
 
                     let (cursor, target, movable) = match over {
                         Some((app::Pane::Tracks, row)) => (
-                            application.tracks.cursor(),
-                            Some(row),
+                            application
+                                .track_drag_position(application.tracks.cursor())
+                                .unwrap_or(0),
+                            application.track_drag_position(row),
                             application
                                 .track_at_row(row)
                                 .is_some_and(model::Track::has_a_place_in_the_order),
@@ -659,14 +703,18 @@ pub fn interactive(
     };
 
     release_unambiguous_keys();
-    let cleanup = disable_raw_mode().map_err(|e| e.to_string()).and_then(|_| {
-        crossterm::execute!(
-            terminal.backend_mut(),
-            DisableMouseCapture,
-            LeaveAlternateScreen
-        )
-        .map_err(|e| e.to_string())
-    });
+    let raw_err = disable_raw_mode().err().map(|e| e.to_string());
+    let screen_err = crossterm::execute!(
+        terminal.backend_mut(),
+        DisableMouseCapture,
+        LeaveAlternateScreen
+    )
+    .err()
+    .map(|e| e.to_string());
+    let cleanup = match (raw_err, screen_err) {
+        (None, None) => Ok(()),
+        (Some(e), _) | (None, Some(e)) => Err(e),
+    };
 
     if let Some(encoder) = encoder.as_mut() {
         encoder.shutdown();

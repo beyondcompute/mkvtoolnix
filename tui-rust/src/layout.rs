@@ -450,9 +450,9 @@ pub struct Panes {
 }
 
 impl Layout {
-    /// Divides `area` into panes, preserving the status bar and at least 3 rows for the track table.
+    /// Divides `area` into panes, preserving the status bar and at least 1 visible track row.
     pub fn split(&self, area: Rect) -> Panes {
-        const MINIMUM_TRACKS_HEIGHT: u16 = 3;
+        let minimum_tracks_height: u16 = 2 + self.tracks_header.height() + 1;
         let status_height = if area.height >= 12 { 2 } else { 1 };
 
         let (body, status) = if area.height > status_height {
@@ -469,15 +469,15 @@ impl Layout {
 
         const MINIMUM_LOG_HEIGHT: u16 = 3;
         let keep =
-            MINIMUM_TRACKS_HEIGHT + self.with_gutter(self.log_height.min(MINIMUM_LOG_HEIGHT));
+            minimum_tracks_height + self.with_gutter(self.log_height.min(MINIMUM_LOG_HEIGHT));
         let files = self.take_from_top(&mut remaining, self.files_height, keep);
         let log_height = self.log_height.min(
             remaining
                 .height
-                .saturating_sub(MINIMUM_TRACKS_HEIGHT + self.gutter),
+                .saturating_sub(minimum_tracks_height + self.gutter),
         );
         let log = if log_height >= MINIMUM_LOG_HEIGHT {
-            self.take_from_bottom(&mut remaining, log_height, MINIMUM_TRACKS_HEIGHT)
+            self.take_from_bottom(&mut remaining, log_height, minimum_tracks_height)
         } else {
             None
         };
@@ -491,8 +491,15 @@ impl Layout {
             (columns[0], Some(columns[1]))
         } else {
             // Narrow terminal fallback: stack the editor below the track table.
-            let stacked = self.stacked_editor_height(remaining.height);
-            let editor = self.take_from_bottom(&mut remaining, stacked, MINIMUM_TRACKS_HEIGHT);
+            const MINIMUM_STACKED_EDITOR_HEIGHT: u16 = 3;
+            let stacked = self
+                .stacked_editor_height(remaining.height)
+                .min(remaining.height.saturating_sub(minimum_tracks_height + self.gutter));
+            let editor = if stacked >= MINIMUM_STACKED_EDITOR_HEIGHT {
+                self.take_from_bottom(&mut remaining, stacked, minimum_tracks_height)
+            } else {
+                None
+            };
             (remaining, editor)
         };
 
@@ -860,11 +867,11 @@ mod tests {
     fn a_stacked_editor_never_takes_more_than_half() {
         let layout = Layout::default();
 
-        for height in [14, 20, 30, 50] {
+        for height in [15, 20, 30, 50] {
             let panes = layout.split(area(50, height));
             let editor = panes
                 .editor
-                .expect("the editor should appear at height {height}");
+                .unwrap_or_else(|| panic!("the editor should appear at height {height}"));
 
             assert!(
                 panes.tracks.height >= editor.height,
@@ -1105,5 +1112,26 @@ mod tests {
     fn splitting_is_pure() {
         let layout = Layout::default();
         assert_eq!(layout.split(area(100, 30)), layout.split(area(100, 30)));
+    }
+
+    #[test]
+    fn short_terminals_keep_at_least_one_visible_track_row_before_optional_panes() {
+        let layout = Layout::default();
+        for (w, h) in [(100, 9), (70, 13), (100, 17)] {
+            let mut l = layout.clone();
+            if h == 17 {
+                l.log_height = 12;
+            }
+            let panes = l.split(area(w, h));
+            let visible_rows = panes
+                .tracks
+                .height
+                .saturating_sub(2)
+                .saturating_sub(l.tracks_header.height());
+            assert!(
+                visible_rows >= 1,
+                "at {w}x{h}, tracks pane had 0 visible track rows (panes={panes:?})"
+            );
+        }
     }
 }

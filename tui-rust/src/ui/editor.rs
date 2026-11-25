@@ -215,12 +215,12 @@ fn editing_value(
         return line;
     };
     let room = display_width(&value.content);
-    line.spans.extend(super::caret_spans(
-        prompt.value(),
-        prompt.caret(),
-        room,
-        value.style.patch(theme.text_entry()),
-    ));
+    let style = value
+        .style
+        .patch(theme.text_entry())
+        .remove_modifier(Modifier::REVERSED);
+    line.spans
+        .extend(super::caret_spans(prompt.value(), prompt.caret(), room, style));
     line
 }
 
@@ -721,5 +721,28 @@ mod tests {
             .get(1)
             .expect("second span is the editable value");
         assert_eq!(value_span.style, expected_style);
+    }
+
+    #[test]
+    fn editing_value_in_plain_mode_keeps_caret_distinct_from_text() {
+        let theme = crate::theme::Theme::plain();
+        let line = Line::from(vec![
+            Span::raw("Label  "),
+            Span::styled("value     ", theme.active_control()),
+        ]);
+        let mut prompt = crate::app::Prompt::default();
+        for ch in "abc".chars() {
+            prompt.insert(ch);
+        }
+        let edited = super::editing_value(line, &prompt, &theme);
+        let value_spans = &edited.spans[1..];
+        let reversed_count = value_spans
+            .iter()
+            .filter(|s| s.style.add_modifier.contains(Modifier::REVERSED))
+            .count();
+        assert_eq!(
+            reversed_count, 1,
+            "only the caret cell should carry REVERSED in plain mode: {value_spans:?}"
+        );
     }
 }

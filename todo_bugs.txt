@@ -217,7 +217,7 @@ HIGH SEVERITY: DATA LOSS, WRONG TRACK, CRASHES & DESTRUCTIVE INPUT
 MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
 --------------------------------------------------------
 
-[ ] Mark `application.encoding = Running` immediately on `Request::Encode` and recover from sidecar crash / bad `encode.finished`.
+[x] Mark `application.encoding = Running` immediately on `Request::Encode` and recover from sidecar crash / bad `encode.finished`.
     Files: tui-rust/src/session.rs:103-128,449-495, tui-rust/src/app/mod.rs:595-597,
            tui-rust/src/app/encoding.rs:121,461-470,544-557
     Problem: (1) `Request::Encode` sets `pending_encode` without transitioning
@@ -249,7 +249,7 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
     holding output serialization before marking the worker idle (matching
     `src/mkvtoolnix-core/rpc.cpp:2200-2202`), and reap inside the start lock.
 
-[ ] Prevent timestamp-only scratch subdir collisions in `runtime/external.rs` that can self-truncate edited tags.
+[x] Prevent timestamp-only scratch subdir collisions in `runtime/external.rs` that can self-truncate edited tags.
     Files: tui-rust/src/runtime/external.rs:66-91,151-166
     Problem: `Target::Tags` and `Target::Chapters` derive per-edit scratch dir
     names solely from `SystemTime::now()` nanos with `unwrap_or_default()`. A
@@ -259,7 +259,7 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
     Fix: Include an atomic monotonic counter (or `create_dir` retry loop) in
     per-edit scratch directory names and guard against `path == active`.
 
-[ ] Fix `editor::split_command` dropping empty quoted args (`""`/`''`) and mishandling `\\` before whitespace.
+[x] Fix `editor::split_command` dropping empty quoted args (`""`/`''`) and mishandling `\\` before whitespace.
     Files: tui-rust/src/editor.rs:151-176
     Problem: `split_command` only pushes `current` when `!current.is_empty()`,
     so `EDITOR='vim -u ""'` drops the empty arg and invokes
@@ -268,7 +268,7 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
     Fix: Track `in_token: bool` (set on quotes too) so `""`/`''` emit an empty
     argument token, and consume `\\` as a single literal backslash outside quotes.
 
-[ ] Tighten `document.rs` chapter timestamp validation, preserve leading spaces, respect `skip_when_appended`, and strip UTF-8 BOM.
+[x] Tighten `document.rs` chapter timestamp validation, preserve leading spaces, respect `skip_when_appended`, and strip UTF-8 BOM.
     Files: tui-rust/src/document.rs:114-117,187-192,294,331-397,
            tui-rust/src/app/mod.rs:348-352
     Problem: (1) `looks_like_a_time` accepts fractionless `00:01:30`, minutes/
@@ -283,7 +283,7 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
     names, filter `skip_when_appended` on appended tracks, and strip leading
     `\u{feff}` on input.
 
-[ ] Fix Save/Open dialog dotfile hiding, invalid save names, and `Opening::upwards()` on `~/` and `/..`.
+[x] Fix Save/Open dialog dotfile hiding, invalid save names, and `Opening::upwards()` on `~/` and `/..`.
     Files: tui-rust/src/app/saving.rs:113-115,169-171,289-303,732-789,
            tui-rust/src/app/opening.rs:281-299, tui-rust/src/paths.rs:242-244
     Problem: (1) `Saving::relist()` passes `&directory` (ending in `'/'`), so
@@ -300,7 +300,7 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
     use `symlink_metadata().is_ok()` for overwrite confirmation, and route
     `Opening::upwards()` through `paths::parent_directory`.
 
-[ ] Make `Client::drop` give children a brief graceful stop before `SIGKILL`, and stop `ProbeSource` from swallowing errors or touching source dir.
+[x] Make `Client::drop` give children a brief graceful stop before `SIGKILL`, and stop `ProbeSource` from swallowing errors or touching source dir.
     Files: tui-rust/src/core/client.rs:328-334, tui-rust/src/session.rs:130-153,681-735
     Problem: (1) `Client::drop` immediately `SIGKILL`s children without giving
     them a short window to exit on stdin EOF, so any panic/early drop orphans
@@ -316,7 +316,7 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
     path selection/probing until `Request::Encode`, and fall back to a private
     `0o700` temp directory instead of shared `/tmp`.
 
-[ ] Fix Windows command injection in `viewer::show` and Windows path/CRLF/exe portability gaps.
+[x] Fix Windows command injection in `viewer::show` and Windows path/CRLF/exe portability gaps.
     Files: tui-rust/src/viewer.rs:36-46, encode-rust/src/ffmpeg.rs:251,
            tui-rust/src/encoder.rs:13,136-164, tui-rust/src/main.rs:172,295-302,
            tui-rust/src/paths.rs:125,157,170,179,187,285
@@ -331,7 +331,7 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
     escaping) on Windows, handle `\r\n` in `ffmpeg.rs`, append `EXE_SUFFIX` and
     check execute permissions on Unix, and support platform separators/`USERPROFILE`.
 
-[ ] Fix C++ core attachment/cover-art/reordering/macOS/Windows framing bugs found in cluster pass.
+[x] Fix C++ core attachment/cover-art/reordering/macOS/Windows framing bugs found in cluster pass.
     Files: src/input/r_flac.cpp:284, src/input/subtitles.cpp:596,
            src/mkvtoolnix-core/track_props.cpp:166-185,
            src/mkvtoolnix-core/track_mover.cpp:122-140,
@@ -356,7 +356,7 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
     track mover, add `SYS_APPLE` case-folding in `mux_output.cpp`, trim trailing
     incomplete UTF-8 sequence in `copyForViewing`, and set `_O_BINARY` on Windows.
 
-[ ] Fix Rust sibling border hit-testing, dead Language Enter click, track drag hierarchy, and XML chapter override editing.
+[x] Fix Rust sibling border hit-testing, dead Language Enter click, track drag hierarchy, and XML chapter override editing.
     Files: tui-rust/src/mouse.rs:40-90, tui-rust/src/hints.rs:74-83,
            tui-rust/src/app/navigation.rs:603-618,
            tui-rust/src/runtime/external.rs:119-149
@@ -376,7 +376,7 @@ MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
 MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
 ----------------------------------------------------
 
-[ ] Preserve destination path and `…` truncation when 2-row status bar shows a message.
+[x] Preserve destination path and `…` truncation when 2-row status bar shows a message.
     Files: tui-rust/src/ui/status.rs:89-195,203-231
     Problem: When `area.height == 2` and `message` is `Some(...)`, hint row 0 is
     laid out with full `width` (no `reserve` subtracted), then `lines.insert(0,
@@ -388,7 +388,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     Fix: Compute `for_hints = rows - usize::from(message.is_some())` (reserving
     `reserve` on the actual last hint row) and keep spacing before `"…"`.
 
-[ ] Keep caret/tail visible while typing in `Column::Language` and reject `Alt`/`Super`/modified keys in `Intent::of`.
+[x] Keep caret/tail visible while typing in `Column::Language` and reject `Alt`/`Super`/modified keys in `Intent::of`.
     Files: tui-rust/src/ui/tracks.rs:61-68, tui-rust/src/app/editing.rs:171-206
     Problem: (1) `row_for` renders `fit(&format!("{query}▏"), width)` using
     `elide_end` in a 4–5 cell column, hiding newly typed chars and `▏` after 3–4
@@ -400,7 +400,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     so the caret and latest characters stay visible, and reject `ALT`/`SUPER`
     and unexpected modifiers in `Intent::of`.
 
-[ ] Make Properties inline edit caret visible in `Mode::Plain`, and fix wide CJK/emoji output & height in `preview.rs`.
+[x] Make Properties inline edit caret visible in `Mode::Plain`, and fix wide CJK/emoji output & height in `preview.rs`.
     Files: tui-rust/src/ui/editor.rs:209-225, tui-rust/src/preview.rs:27-39,674,681
     Problem: (1) In `Mode::Plain`, `theme.text_entry()` already has
     `Modifier::REVERSED`, so `editing_value` patching `REVERSED` again in
@@ -415,7 +415,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     entry style, skip `display_width(symbol).saturating_sub(1)` cells in
     `render_buffer_to_text`, and fix `inspect` height + `display_width`.
 
-[ ] Ensure `Layout::split` preserves at least 1 visible track row before keeping secondary panes open.
+[x] Ensure `Layout::split` preserves at least 1 visible track row before keeping secondary panes open.
     Files: tui-rust/src/layout.rs:454-498
     Problem: `MINIMUM_TRACKS_HEIGHT = 3` does not account for 2 border rows plus
     `tracks_header.height()` (2 rows for `HeaderStyle::Rule`), so short/narrow
@@ -424,7 +424,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     Fix: Compute minimum tracks height from `2 + tracks_header.height() + 1`
     (5 rows with `Rule` header) before allocating space to optional panes.
 
-[ ] Harden OSC 11 background probe and parser in `theme.rs`.
+[x] Harden OSC 11 background probe and parser in `theme.rs`.
     Files: tui-rust/src/theme.rs:617-742
     Problem: `parse_background` searches for `"\x1b]11;"` instead of
     `"\x1b]11;rgb:"` (breaks if the query `"\x1b]11;?\x07"` is echoed), does not
@@ -438,7 +438,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     parameter bytes in `has_da1_reply`, and configure raw mode on the `/dev/tty`
     fd when stdin is redirected.
 
-[ ] Fix terminal cleanup chaining in `interactive()` and `report_keys()` error-spin / missing teardown guard.
+[x] Fix terminal cleanup chaining in `interactive()` and `report_keys()` error-spin / missing teardown guard.
     Files: tui-rust/src/runtime/terminal.rs:35-86,661-668
     Problem: (1) `interactive()` chains `disable_raw_mode().and_then(|_| execute!(...))`,
     skipping `DisableMouseCapture` and `LeaveAlternateScreen` if
@@ -450,7 +450,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     of `disable_raw_mode()`'s result; break on `event::read()` error in
     `report_keys()` and wrap terminal setup in a `Drop` guard.
 
-[ ] Fix focus, mouse drag/autoscroll, and language-mode hint desyncs.
+[x] Fix focus, mouse drag/autoscroll, and language-mode hint desyncs.
     Files: tui-rust/src/app/navigation.rs:137-143,
            tui-rust/src/runtime/terminal.rs:182-184,303-315,341-388,556-579,
            tui-rust/src/hints.rs:85-101, tui-rust/src/mouse.rs:181-183,289-301

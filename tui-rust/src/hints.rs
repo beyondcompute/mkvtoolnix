@@ -87,9 +87,13 @@ pub fn hint_state(
             .iter()
             .any(|action| matches!(action, Action::MoveCursor(_)))
         {
+            // Match list grows upward above the cell: Up walks deeper (`at + 1`),
+            // Down walks back toward `0` and leaves onto the next row when at `0`.
             let available = actions.iter().any(|action| match action {
-                Action::MoveCursor(Direction::Up) => field.at() > 0,
-                Action::MoveCursor(Direction::Down) => field.at() + 1 < field.matches().len(),
+                Action::MoveCursor(Direction::Up) => field.at() + 1 < field.matches().len(),
+                Action::MoveCursor(Direction::Down) => {
+                    field.at() > 0 || application.is_available(Action::MoveCursor(Direction::Down))
+                }
                 _ => false,
             });
             return ("choose", available);
@@ -477,5 +481,51 @@ mod tests {
                 .any(|(hint, actions)| hint_state(&application, &keymap, hint, actions).1),
             "nothing is lit while merely browsing"
         );
+    }
+
+    #[test]
+    fn language_typing_arrows_hint_uses_up_deeper_and_down_back() {
+        let mut application = app::App::new(preview::sample_state());
+        let keymap = keys::default_keymap();
+        let (hint, actions) = keys::hints(&keymap)
+            .into_iter()
+            .find(|(h, _)| h.contains("arrows"))
+            .expect("arrows hint");
+
+        // Single match at index 0 with tracks below: Down can still leave the cell, so arrows stays lit.
+        application.type_into_cell(
+            "fr".to_owned(),
+            vec![model::Language {
+                tag: "fre".to_owned(),
+                name: "French".to_owned(),
+                common: true,
+            }],
+        );
+        assert_eq!(hint_state(&application, &keymap, hint, &actions), ("choose", true));
+
+        // Multiple matches on the last track at index 0: Up walks deeper (`at + 1 < len`), so arrows is lit.
+        let mut single_track = app::App::new(
+            serde_json::from_str(
+                r#"{"files":[{"id":"f0","fileName":"/a.mkv"}],
+                    "tracks":[{"id":"t0","type":"audio","file":"f0","language":"und"}]}"#,
+            )
+            .expect("state"),
+        );
+        single_track.type_into_cell(
+            "f".to_owned(),
+            vec![
+                model::Language {
+                    tag: "fre".to_owned(),
+                    name: "French".to_owned(),
+                    common: true,
+                },
+                model::Language {
+                    tag: "fin".to_owned(),
+                    name: "Finnish".to_owned(),
+                    common: false,
+                },
+            ],
+        );
+        assert_eq!(hint_state(&single_track, &keymap, hint, &actions), ("choose", true));
     }
 }

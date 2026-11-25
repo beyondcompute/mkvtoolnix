@@ -29,8 +29,12 @@ fn render_buffer_to_text(buffer: &ratatui::buffer::Buffer) -> String {
 
     for y in 0..buffer.area.height {
         let mut row = String::new();
-        for x in 0..buffer.area.width {
-            row.push_str(buffer[(x, y)].symbol());
+        let mut x = 0u16;
+        while x < buffer.area.width {
+            let symbol = buffer[(x, y)].symbol();
+            row.push_str(symbol);
+            let advance = ui::display_width(symbol).max(1) as u16;
+            x = x.saturating_add(advance);
         }
         rows.push(row.trim_end().to_owned());
     }
@@ -667,18 +671,23 @@ fn render_view_full(
 pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::Mode) -> String {
     let theme = Theme::of(mode);
     let pane = layout.editor_width.saturating_sub(2).max(20);
-    let mut out = vec![render_to_text(
-        state,
-        layout,
-        width,
-        6 + crate::app::rows_of(state).len() as u16,
-    )];
+    let files_rows = if state.files.is_empty() {
+        0
+    } else {
+        layout.files_height.saturating_add(layout.gutter)
+    };
+    let frame_height = files_rows
+        .saturating_add(2)
+        .saturating_add(layout.tracks_header.height())
+        .saturating_add(crate::app::rows_of(state).len() as u16)
+        .saturating_add(2);
+    let mut out = vec![render_to_text(state, layout, width, frame_height)];
 
     for (index, track) in state.tracks.iter().enumerate() {
         let heading = format!("── {index}: {} ", state.describe_track(track));
         out.push(format!(
             "\n{heading}{}",
-            "─".repeat((pane as usize).saturating_sub(heading.chars().count()))
+            "─".repeat((pane as usize).saturating_sub(ui::display_width(&heading)))
         ));
 
         for line in

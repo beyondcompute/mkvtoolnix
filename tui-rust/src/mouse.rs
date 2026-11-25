@@ -43,7 +43,7 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
         let body = inner(layout, editor);
         return Some(Hit {
             pane: Pane::Properties,
-            row: row_in(body, y, 0, offsets.properties),
+            row: row_in(body, x, y, 0, offsets.properties),
             header: false,
             column: None,
             edge: None,
@@ -57,7 +57,7 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
 
         return Some(Hit {
             pane: Pane::Files,
-            row: row_in(body, y, 0, offsets.files),
+            row: row_in(body, x, y, 0, offsets.files),
             header: false,
             column: None,
             edge: edge_in(body, y, 0),
@@ -70,8 +70,12 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
 
         return Some(Hit {
             pane: Pane::Tracks,
-            row: row_in(body, y, header, offsets.tracks),
-            header: (header > 0) && (body.height > 0) && (y == body.y),
+            row: row_in(body, x, y, header, offsets.tracks),
+            header: (header > 0)
+                && (body.height > 0)
+                && (y == body.y)
+                && (x >= body.x)
+                && (x < body.x + body.width),
             column: column_in(layout, body, x),
             edge: edge_in(body, y, header),
         });
@@ -84,7 +88,10 @@ fn contains(area: Rect, x: u16, y: u16) -> bool {
     x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height
 }
 
-fn row_in(body: Rect, y: u16, header: u16, offset: usize) -> Option<usize> {
+fn row_in(body: Rect, x: u16, y: u16, header: u16, offset: usize) -> Option<usize> {
+    if x < body.x || x >= body.x + body.width {
+        return None;
+    }
     let first = body.y + header;
     (y >= first && y < body.y + body.height).then(|| (y - first) as usize + offset)
 }
@@ -1334,6 +1341,35 @@ mod tests {
                     "the gap after {column:?} belongs to no column"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn left_and_right_pane_borders_never_hit_a_row() {
+        let layout = Layout::default();
+        let panes = layout.split(area());
+        let tracks = panes.tracks;
+        let row_y = inner(&layout, tracks).y + layout.tracks_header.height();
+
+        let left = hit(&layout, area(), Offsets::default(), tracks.x, row_y).expect("tracks pane");
+        assert_eq!(left.row, None, "left border must not hit a track row");
+        let right = hit(
+            &layout,
+            area(),
+            Offsets::default(),
+            tracks.x + tracks.width - 1,
+            row_y,
+        )
+        .expect("tracks pane");
+        assert_eq!(right.row, None, "right border must not hit a track row");
+
+        if let Some(files) = panes.files {
+            let fy = inner(&layout, files).y;
+            assert_eq!(
+                hit(&layout, area(), Offsets::default(), files.x, fy).and_then(|h| h.row),
+                None,
+                "left border of files pane must not hit a row"
+            );
         }
     }
 }

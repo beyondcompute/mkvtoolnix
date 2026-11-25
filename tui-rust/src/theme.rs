@@ -602,30 +602,54 @@ impl Theme {
 
 /// Guard that ensures raw mode is disabled when dropped, even on panic or early return.
 #[cfg(unix)]
-struct RawModeGuard;
+#[cfg(unix)]
+struct TtyRawGuard {
+    fd: libc::c_int,
+    original: libc::termios,
+}
 
 #[cfg(unix)]
-impl Drop for RawModeGuard {
+impl TtyRawGuard {
+    fn enter(fd: libc::c_int) -> Option<Self> {
+        let mut original: libc::termios = unsafe { std::mem::zeroed() };
+        if unsafe { libc::tcgetattr(fd, &mut original) } != 0 {
+            return None;
+        }
+        let mut raw = original;
+        unsafe { libc::cfmakeraw(&mut raw) };
+        if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw) } != 0 {
+            return None;
+        }
+        Some(Self { fd, original })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for TtyRawGuard {
     fn drop(&mut self) {
-        let _ = crossterm::terminal::disable_raw_mode();
+        unsafe {
+            libc::tcsetattr(self.fd, libc::TCSANOW, &self.original);
+        }
     }
 }
 
 /// Returns true if `reply` contains a primary Device Attributes (DA1) response.
 ///
-/// DA1 responses start with `\x1b[` (or `\x1b[?`) followed by parameters and end with `c`.
+/// DA1 responses start with `\x1b[` (or `\x1b[?`) followed by at least one
+/// parameter byte and end with `c` (so an echoed bare `\x1b[c` query is ignored).
 pub fn has_da1_reply(reply: &[u8]) -> bool {
     let mut i = 0;
     while i < reply.len() {
         if reply[i..].starts_with(b"\x1b[") {
-            let mut j = i + 2;
+            let start = i + 2;
+            let mut j = start;
             if j < reply.len() && reply[j] == b'?' {
                 j += 1;
             }
             while j < reply.len() && (reply[j].is_ascii_digit() || reply[j] == b';') {
                 j += 1;
             }
-            if j < reply.len() && reply[j] == b'c' {
+            if j > start && j < reply.len() && reply[j] == b'c' {
                 return true;
             }
         }
@@ -650,14 +674,13 @@ pub fn query_background() -> Option<Mode> {
         .open("/dev/tty")
         .ok()?;
 
-    crossterm::terminal::enable_raw_mode().ok()?;
-    let _guard = RawModeGuard;
+    let fd = terminal.as_raw_fd();
+    let _guard = TtyRawGuard::enter(fd)?;
 
     // Send OSC 11 background query followed immediately by DA1 sentinel.
     terminal.write_all(b"\x1b]11;?\x07\x1b[c").ok()?;
     terminal.flush().ok()?;
 
-    let fd = terminal.as_raw_fd();
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
     let mut reply = Vec::new();
 
@@ -678,7 +701,7 @@ pub fn query_background() -> Option<Mode> {
             if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                 continue;
             }
-            return None;
+            return parse_background(&String::from_utf8_lossy(&reply));
         }
         if ready == 0 {
             return parse_background(&String::from_utf8_lossy(&reply));
@@ -686,9 +709,9 @@ pub fn query_background() -> Option<Mode> {
 
         let mut chunk = [0u8; 64];
         match terminal.read(&mut chunk) {
-            Ok(0) => return None,
+            Ok(0) => return parse_background(&String::from_utf8_lossy(&reply)),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return None,
+            Err(_) => return parse_background(&String::from_utf8_lossy(&reply)),
             Ok(read) => reply.extend_from_slice(&chunk[..read]),
         }
 
@@ -697,7 +720,7 @@ pub fn query_background() -> Option<Mode> {
         }
 
         if reply.len() > 4096 {
-            return None;
+            return parse_background(&String::from_utf8_lossy(&reply));
         }
     }
 }
@@ -707,29 +730,29 @@ pub fn query_background() -> Option<Mode> {
     None
 }
 
-/// Parses an OSC 11 reply (`\x1b]11;rgb:RRRR/GGGG/BBBB`) into `Mode::Light` or `Mode::Dark`.
+/// Parses a terminated OSC 11 reply (`\x1b]11;rgb:RRRR/GGGG/BBBB` ended by BEL or ST) into `Mode::Light` or `Mode::Dark`.
 pub fn parse_background(reply: &str) -> Option<Mode> {
-    let osc11_idx = reply.find("\x1b]11;")?;
-    let after_osc11 = &reply[osc11_idx + "\x1b]11;".len()..];
-    let body = after_osc11.strip_prefix("rgb:")?;
+    const PREFIX: &str = "\x1b]11;rgb:";
+    let osc11_idx = reply.find(PREFIX)?;
+    let rest = &reply[osc11_idx + PREFIX.len()..];
+    let bel = rest.find('\x07');
+    let st = rest.find("\x1b\\");
+    let end = match (bel, st) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => return None,
+    };
+    let body = &rest[..end];
     let mut components = body.split('/').map(str::trim);
 
     let mut channel = || -> Option<f64> {
-        let digits: String = components
-            .next()?
-            .chars()
-            .take_while(char::is_ascii_hexdigit)
-            .collect();
-        if digits.is_empty() {
+        let part = components.next()?;
+        if part.is_empty() || !part.chars().all(|c| c.is_ascii_hexdigit()) {
             return None;
         }
 
         // Parse up to 4 significant hex digits to prevent 16u64.pow overflow on >= 16 digits.
-        let s = if digits.len() > 4 {
-            &digits[..4]
-        } else {
-            &digits[..]
-        };
+        let s = if part.len() > 4 { &part[..4] } else { part };
 
         let value = u32::from_str_radix(s, 16).ok()? as f64;
         let full = (16u64.pow(s.len() as u32) - 1) as f64;
@@ -737,6 +760,9 @@ pub fn parse_background(reply: &str) -> Option<Mode> {
     };
 
     let (red, green, blue) = (channel()?, channel()?, channel()?);
+    if components.next().is_some() {
+        return None;
+    }
 
     Some(mode_for_rgb(red, green, blue))
 }
@@ -1330,9 +1356,16 @@ mod tests {
         assert!(has_da1_reply(b"\x1b[?62;1;2c"));
         assert!(has_da1_reply(b"\x1b[?1;0c"));
         assert!(has_da1_reply(b"\x1b[0c"));
-        assert!(has_da1_reply(b"\x1b[c"));
+        assert!(!has_da1_reply(b"\x1b[c"));
         assert!(!has_da1_reply(b"\x1b]11;rgb:ffff/ffff/ffff\x07"));
         assert!(!has_da1_reply(b"\x1b[?62;1;"));
+
+        // Echoed query before actual reply, and truncated unterminated reply.
+        assert_eq!(
+            parse_background("\x1b]11;?\x07\x1b]11;rgb:ffff/ffff/ffff\x07"),
+            Some(Mode::Light)
+        );
+        assert_eq!(parse_background("\x1b]11;rgb:ffff/ffff/0"), None);
 
         // OSC 11 response followed by DA1 response
         let combined = "\x1b]11;rgb:0000/0000/0000\x07\x1b[?62;1;2c";
