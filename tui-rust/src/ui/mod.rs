@@ -444,27 +444,48 @@ pub fn captions_in_border(
         return;
     }
 
-    let title_end = area.x + 2 + title.chars().count() as u16 + 1;
+    let title_width = display_width(title).min(u16::MAX as usize) as u16;
+    let title_end = area
+        .x
+        .saturating_add(2)
+        .saturating_add(title_width)
+        .saturating_add(1);
     let last = area.x + area.width - 1;
     let style = Style::default();
 
     for (offset, caption) in captions {
-        let start = area.x + 1 + offset;
+        let start = area.x.saturating_add(1).saturating_add(*offset);
         if start < title_end {
             continue;
         }
 
         let padded = format!(" {caption} ");
+        let padded_width = display_width(&padded).min(u16::MAX as usize) as u16;
         let start = start.saturating_sub(1).max(title_end);
+        // Skip captions that would be truncated against the right border rather than stamping a fragment.
+        if start.saturating_add(padded_width) > last {
+            continue;
+        }
 
-        for (index, character) in padded.chars().enumerate() {
-            let x = start + index as u16;
-            if x >= last {
+        let mut x = start;
+        for grapheme in unicode_segmentation::UnicodeSegmentation::graphemes(padded.as_str(), true)
+        {
+            let width = display_width(grapheme) as u16;
+            if width == 0 {
+                continue;
+            }
+            if x.saturating_add(width) > last {
                 break;
             }
-            frame.buffer_mut()[(x, area.y)]
-                .set_symbol(&character.to_string())
-                .set_style(style);
+            if let Some(cell) = frame.buffer_mut().cell_mut((x, area.y)) {
+                cell.set_symbol(grapheme).set_style(style);
+            }
+            for trail in 1..width {
+                if let Some(cell) = frame.buffer_mut().cell_mut((x + trail, area.y)) {
+                    cell.set_symbol(" ").set_style(style);
+                }
+            }
+            x += width;
         }
     }
 }

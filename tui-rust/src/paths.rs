@@ -85,19 +85,22 @@ pub fn create_private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
 /// Shared temporary directory for viewed attachments.
 ///
 /// Separate from the per-run scratch directory so viewed files outlive the TUI
-/// session while a desktop viewer is still opening or reading them.
+/// session while a desktop viewer is still opening or reading them. Recreates
+/// a fresh private `0o700` directory if the cached directory was deleted.
 pub fn viewing() -> PathBuf {
-    static VIEWING_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    VIEWING_DIR
-        .get_or_init(|| {
-            create_private_temp_dir("mkvtoolnix-tui-viewed-attachments").unwrap_or_else(|_| {
-                std::env::temp_dir().join(format!(
-                    "mkvtoolnix-tui-viewed-attachments-{}",
-                    std::process::id()
-                ))
-            })
-        })
-        .clone()
+    static VIEWING_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    let mut slot = VIEWING_DIR
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(dir) = slot.as_ref()
+        && dir.is_dir()
+    {
+        return dir.clone();
+    }
+    let fresh = create_private_temp_dir("mkvtoolnix-tui-viewed-attachments")
+        .expect("could not create private viewing temp directory");
+    *slot = Some(fresh.clone());
+    fresh
 }
 
 /// One candidate entry in the directory being completed.
@@ -161,8 +164,9 @@ pub fn parent_directory(typed: &str) -> Option<(String, String)> {
         split(typed).0
     };
     let directory = normalize_path(&std::path::absolute(path).ok()?);
-    let left = directory.file_name()?.to_string_lossy().into_owned();
+    let left = directory.file_name()?.to_str()?.to_owned();
     let parent = directory.parent()?;
+    parent.to_str()?;
     Some((with_separator(parent), left))
 }
 
@@ -220,7 +224,9 @@ fn expand_with_home(typed: &str, home: Option<&std::ffi::OsStr>) -> String {
         return typed.to_owned();
     }
 
-    let home_str = home.to_string_lossy();
+    let Some(home_str) = home.to_str() else {
+        return typed.to_owned();
+    };
     if home_str == "/" {
         match rest.is_empty() {
             true => "/".to_owned(),
@@ -258,7 +264,7 @@ pub(crate) fn matching_where(
     let mut found: Vec<Entry> = listing
         .filter_map(Result::ok)
         .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let name = entry.file_name().into_string().ok()?;
 
             if !name.to_lowercase().starts_with(&wanted) {
                 return None;
@@ -277,9 +283,8 @@ pub(crate) fn matching_where(
                 || is_configuration(&name)
                 || std::path::Path::new(&name)
                     .extension()
-                    .is_some_and(|extension| {
-                        media.contains(&extension.to_string_lossy().to_lowercase())
-                    });
+                    .and_then(std::ffi::OsStr::to_str)
+                    .is_some_and(|extension| media.contains(&extension.to_lowercase()));
 
             Some(Entry {
                 name,

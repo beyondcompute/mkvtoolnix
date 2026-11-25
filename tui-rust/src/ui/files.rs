@@ -61,12 +61,14 @@ pub fn render(
     let captions = vec![
         (GUTTER as u16, "file".to_owned()),
         (
-            (GUTTER + MARK_WIDTH + name_width + 1) as u16,
+            (GUTTER + MARK_WIDTH + name_width + 1).min(u16::MAX as usize) as u16,
             "container".to_owned(),
         ),
         (
-            (GUTTER + MARK_WIDTH + name_width + container_width + 2 + size_width - "size".len())
-                as u16,
+            (GUTTER + MARK_WIDTH + name_width + container_width + 2)
+                .saturating_add(size_width)
+                .saturating_sub("size".len())
+                .min(u16::MAX as usize) as u16,
             "size".to_owned(),
         ),
     ];

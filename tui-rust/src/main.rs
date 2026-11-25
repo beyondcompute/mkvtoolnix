@@ -140,23 +140,29 @@ impl Drop for Scratch {
 /// identification cache, and any explicit `MKVTOOLNIX_GUI_*` / `MTXCORE_TEST_MODE`
 /// environment variables. `--isolated`, `--once`, and `--inspect` isolate settings
 /// and cache inside the disposable per-run scratch directory.
-fn core_env(isolated: bool, scratch: &Path) -> Vec<(&'static str, String)> {
+fn core_env(isolated: bool, scratch: &Path) -> Result<Vec<(&'static str, String)>, String> {
     if !isolated {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let config = scratch.join("prefs.ini");
-    vec![
+    let scratch_str = scratch.to_str().ok_or_else(|| {
+        format!(
+            "non-UTF-8 scratch path is not supported: {}",
+            scratch.display()
+        )
+    })?;
+    let config_str = config.to_str().ok_or_else(|| {
+        format!(
+            "non-UTF-8 config path is not supported: {}",
+            config.display()
+        )
+    })?;
+    Ok(vec![
         ("MTXCORE_TEST_MODE", "1".to_owned()),
-        (
-            "MKVTOOLNIX_GUI_STATE_DIR",
-            scratch.to_string_lossy().into_owned(),
-        ),
-        (
-            "MKVTOOLNIX_GUI_CONFIG_FILE",
-            config.to_string_lossy().into_owned(),
-        ),
-    ]
+        ("MKVTOOLNIX_GUI_STATE_DIR", scratch_str.to_owned()),
+        ("MKVTOOLNIX_GUI_CONFIG_FILE", config_str.to_owned()),
+    ])
 }
 
 fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, String> {
@@ -182,7 +188,7 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
     let workspace = Scratch::made()?;
     let scratch = workspace.path();
 
-    let owned_env = core_env(options.isolated || !is_interactive, scratch);
+    let owned_env = core_env(options.isolated || !is_interactive, scratch)?;
     let env: Vec<(&str, &str)> = owned_env
         .iter()
         .map(|(key, value)| (*key, value.as_str()))
@@ -208,17 +214,14 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
             .map_err(|e| describe(&client, e))?;
         (state, None)
     } else {
-        let paths: Vec<String> = options
-            .files
-            .iter()
-            .map(|p| {
-                p.canonicalize()
-                    .or_else(|_| std::path::absolute(p))
-                    .unwrap_or_else(|_| p.clone())
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
+        let mut paths = Vec::with_capacity(options.files.len());
+        for p in &options.files {
+            let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+            let Some(utf8) = abs.to_str() else {
+                return Err(format!("non-UTF-8 path is not supported: {}", p.display()));
+            };
+            paths.push(mtx_tui::paths::absolutize(utf8));
+        }
 
         // Use `merge.new` so initial CLI files establish the baseline without entering the undo stack.
         let opening_directory = initial_opening_directory(&paths);
@@ -396,11 +399,13 @@ mod tests {
     fn normal_interactive_runs_do_not_force_test_mode_env() {
         let scratch = Path::new("/tmp/example-scratch");
         assert!(
-            core_env(false, scratch).is_empty(),
+            core_env(false, scratch)
+                .expect("non-isolated env")
+                .is_empty(),
             "normal interactive runs must inherit user settings/cache and caller env"
         );
 
-        let isolated = core_env(true, scratch);
+        let isolated = core_env(true, scratch).expect("isolated env");
         assert_eq!(
             isolated,
             vec![

@@ -475,7 +475,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
 LOW SEVERITY: EDGE CASES & CLEANUPS
 -----------------------------------
 
-[ ] Fix `encode-rust/src/ffmpeg.rs` MPEG-TS duplicate stream counting, error masking, 6.1 Opus upmixing, and `tta` lossless flag.
+[x] Fix `encode-rust/src/ffmpeg.rs` MPEG-TS duplicate stream counting, error masking, 6.1 Opus upmixing, and `tta` lossless flag.
     Files: encode-rust/src/ffmpeg.rs:176-190,310-315,415-421,627-665
     Problem: `streams_in` does not deduplicate by `global_index` across multiple
     MPEG-TS programs (double-counting shared audio streams); failed `ffmpeg -i`
@@ -486,7 +486,7 @@ LOW SEVERITY: EDGE CASES & CLEANUPS
     spawn/open failures before index lookup, add `6.1` to `CANONICAL`, and add
     `"tta"` to `is_lossless_codec`.
 
-[ ] Fix `Client::read_loop` missing `return;` after `Gone`, non-UTF-8 path mangling, and `paths::viewing()` `/tmp` fallback.
+[x] Fix `Client::read_loop` missing `return;` after `Gone`, non-UTF-8 path mangling, and `paths::viewing()` `/tmp` fallback.
     Files: tui-rust/src/core/client.rs:435-441, tui-rust/src/main.rs:153,157,217,
            tui-rust/src/paths.rs:88-100,163-286, tui-rust/src/runtime/external.rs:109,170
     Problem: (1) `Client::read_loop` falls through after emitting `Incoming::Gone`
@@ -501,7 +501,7 @@ LOW SEVERITY: EDGE CASES & CLEANUPS
     non-UTF-8 paths explicitly with `to_str()`, and recreate private `0o700`
     viewing directories safely if missing.
 
-[ ] Fix minor `session.rs` and `model.rs` edge cases (`ApplyCoverArt` resync, `merge.finished` cleanup, `percent` clamp, `detail()`/`flag_words()`).
+[x] Fix minor `session.rs` and `model.rs` edge cases (`ApplyCoverArt` resync, `merge.finished` cleanup, `percent` clamp, `detail()`/`flag_words()`).
     Files: tui-rust/src/session.rs:238-244,527-533,566, tui-rust/src/wire.rs:532,
            tui-rust/src/model.rs:667,1027-1066
     Problem: (1) `ApplyCoverArt` swallows `CallError::Protocol` as `Ok(None)`,
@@ -516,7 +516,7 @@ LOW SEVERITY: EDGE CASES & CLEANUPS
     `video_bit_depth.or(color_bits_per_channel)` in `detail()`, and use
     `self.stream().is_some_and(|s| !s.enabled())` in `flag_words()`.
 
-[ ] Fix minor app & UI polish items (`Action::View` focus, right-column vertical nav, grapheme caret merge, tiny buttons, `u16` overflow, border captions).
+[x] Fix minor app & UI polish items (`Action::View` focus, right-column vertical nav, grapheme caret merge, tiny buttons, `u16` overflow, border captions).
     Files: tui-rust/src/app/mod.rs:71-80,644-653, tui-rust/src/app/navigation.rs:310-356,
            tui-rust/src/app/text.rs:47-52,141-146, tui-rust/src/layout.rs:221-226,
            tui-rust/src/ui/path_box.rs:270-328, tui-rust/src/ui/mod.rs:236-242,436-470,
@@ -539,7 +539,7 @@ LOW SEVERITY: EDGE CASES & CLEANUPS
     slot width, use `.saturating_add(BAR)`, return `true` from `covers_the_panes`
     for `Confirming`, and use `display_width` / bounds checks in `captions_in_border`.
 
-[ ] Fix low-severity C++ & Rust cluster leftovers (`undo.cpp`, `chapters.cpp`, `file_extent.cpp`, `opening.rs`, `external.rs`, `terminal.rs`, `encoder.rs`, `main.rs`, `ffmpeg.rs`).
+[x] Fix low-severity C++ & Rust cluster leftovers (`undo.cpp`, `chapters.cpp`, `file_extent.cpp`, `opening.rs`, `external.rs`, `terminal.rs`, `encoder.rs`, `main.rs`, `ffmpeg.rs`).
     Files: src/mkvtoolnix-core/undo.cpp:244-271, src/mkvtoolnix-core/chapters.cpp:54,68-70,126-127,
            src/mkvtoolnix-core/rpc.cpp:330-347, src/mkvtoolnix-core/file_extent.cpp:175,
            tui-rust/src/app/opening.rs:439-440, tui-rust/src/runtime/external.rs:216-233,

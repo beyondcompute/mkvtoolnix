@@ -263,13 +263,14 @@ pub fn apply(
                         application.finish_cover_art();
                         Ok(Some(state))
                     }
-                    Err(error) => {
+                    Err(CallError::Rpc(error)) => {
                         preview_cover_art(client, application);
                         if let Some(editor) = application.cover_editor() {
-                            editor.error = Some(error.to_string());
+                            editor.error = Some(error.message);
                         }
                         Ok(None)
                     }
+                    Err(error) => Err(error),
                 }
             } else {
                 Ok(None)
@@ -562,13 +563,12 @@ fn apply_notifications(
 
             wire::Finished::NAME => {
                 refresh = true;
+                application.mux_pace = None;
+                application.progress = None;
                 let Some(finished) = wire::payload::<wire::Finished>(note) else {
                     application.message = Some("the core sent an unreadable mux completion".into());
                     continue;
                 };
-
-                application.mux_pace = None;
-                application.progress = None;
                 let summary = match finished.status {
                     wire::Outcome::Ok => "muxing finished".to_owned(),
                     wire::Outcome::Warnings => {
@@ -601,7 +601,7 @@ fn apply_notifications(
                     continue;
                 };
 
-                application.progress = progress.percent.map(|percent| percent as u8);
+                application.progress = progress.percent.map(|percent| percent.clamp(0, 100) as u8);
                 application
                     .mux_pace
                     .get_or_insert_with(crate::pace::Pace::started)

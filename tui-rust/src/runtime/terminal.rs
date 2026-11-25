@@ -536,6 +536,27 @@ pub fn interactive(
                     continue;
                 }
 
+                if matches!(application.mode(), app::Mode::CoverArt(_)) {
+                    use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
+                    let key = match mouse.kind {
+                        MouseEventKind::ScrollDown => Some(KeyCode::Down),
+                        MouseEventKind::ScrollUp => Some(KeyCode::Up),
+                        _ => None,
+                    };
+                    if let Some(code) = key
+                        && let Some(request) = application.key_in_modal(code, KeyModifiers::NONE)
+                    {
+                        apply(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            request,
+                            &mut reordering,
+                        );
+                    }
+                    continue;
+                }
+
                 if application.mode().owns_the_keyboard() {
                     continue;
                 }

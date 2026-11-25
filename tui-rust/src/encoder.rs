@@ -148,6 +148,21 @@ fn candidates_for(
     if let Some(named) = env_override
         && !named.as_os_str().to_string_lossy().trim().is_empty()
     {
+        // If MTX_ENCODE is a bare command name (no path separator), also search PATH.
+        if named.components().count() == 1
+            && let Some(path_str) = path_var
+        {
+            let mut found = Vec::new();
+            for dir in std::env::split_paths(&path_str) {
+                let candidate = dir.join(&named);
+                if is_executable_file(&candidate) && !found.contains(&candidate) {
+                    found.push(candidate);
+                }
+            }
+            if !found.is_empty() {
+                return found;
+            }
+        }
         return vec![named];
     }
 
@@ -393,5 +408,25 @@ while True:
             encoders,
             crate::app::Encoders::Unstartable(msg) if msg.contains("protocol 999")
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bare_mtx_encode_env_name_resolves_via_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let custom = dir.path().join("my-custom-encoder");
+        std::fs::write(&custom, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&custom, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let candidates = candidates_for(
+            Some(PathBuf::from("my-custom-encoder")),
+            None,
+            None,
+            None,
+            Some(dir.path().as_os_str().to_os_string()),
+        );
+        assert_eq!(candidates, vec![custom]);
     }
 }

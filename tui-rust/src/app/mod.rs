@@ -70,12 +70,13 @@ impl Mode {
     /// Whether a modal box is drawn over the main panes.
     pub fn covers_the_panes(&self) -> bool {
         match self {
-            Self::Encoding(_)
+            Self::Confirming(_)
+            | Self::Encoding(_)
             | Self::CoverArt(_)
             | Self::Opening(_)
             | Self::Saving(_)
             | Self::Help(_) => true,
-            Self::Browsing | Self::Choosing(_) | Self::Entering(_) | Self::Confirming(_) => false,
+            Self::Browsing | Self::Choosing(_) | Self::Entering(_) => false,
         }
     }
 
@@ -647,8 +648,7 @@ impl App {
                     Transition::Ask(Request::OpenCoverArt { track: track.id.clone() })
                 }),
 
-            Action::View => self
-                .desktop
+            Action::View => (self.desktop && self.focus() == Focus::Tracks)
                 .then(|| self.current_track())
                 .flatten()
                 .filter(|track| track.is_attachment())

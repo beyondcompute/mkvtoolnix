@@ -218,12 +218,13 @@ impl Layout {
         let mut columns = self.columns.clone();
 
         // Include the 1-cell seam bar before clamping so 5-character tags like `pt-BR` are not clipped.
-        columns.language = (widest(|track| {
+        columns.language = widest(|track| {
             track
                 .stream()
                 .map_or(0, |stream| display_width(stream.language()))
-        }) + BAR)
-            .clamp(MINIMUM_LANGUAGE, MAXIMUM_LANGUAGE);
+        })
+        .saturating_add(BAR)
+        .clamp(MINIMUM_LANGUAGE, MAXIMUM_LANGUAGE);
 
         // Measure only stream rows; non-stream rows spill their type word into the empty codec cell.
         let in_the_table = |track: &crate::model::Track| !track.is_tags_row();

@@ -312,6 +312,13 @@ impl App {
                         .is_some()
                         .then_some(Movement::PropertiesEdge(Direction::Up))
                         .or_else(|| {
+                            (!self.rows().is_empty()).then_some(Movement::To {
+                                focus: Focus::Tracks,
+                                index: 0,
+                                take_focus: true,
+                            })
+                        })
+                        .or_else(|| {
                             self.focus_has_content(Focus::Destination)
                                 .then_some(Movement::Focus(Focus::Destination))
                         }),
@@ -347,6 +354,13 @@ impl App {
                     .current_track()
                     .is_some()
                     .then_some(Movement::PropertiesEdge(Direction::Down))
+                    .or_else(|| {
+                        (!self.rows().is_empty()).then(|| Movement::To {
+                            focus: Focus::Tracks,
+                            index: self.rows().len() - 1,
+                            take_focus: true,
+                        })
+                    })
                     .or_else(|| {
                         self.facts.open().then(|| Movement::To {
                             focus: Focus::Files,

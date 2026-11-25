@@ -141,6 +141,6 @@ impl TextField {
 pub(super) fn graphemes_before(value: &str, byte: usize) -> usize {
     value
         .grapheme_indices(true)
-        .filter(|(from, grapheme)| from + grapheme.len() <= byte)
+        .filter(|(from, _)| *from < byte)
         .count()
 }

@@ -1259,12 +1259,20 @@ use unicode_segmentation::UnicodeSegmentation;
         // Marking changes what enter, space and esc are called, and drops the browsing keys the row no longer has room to be about.
         app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
         app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        // Cursor stepped onto unmarked `two.mkv`, so `space` marks it.
+        let row = agrees(app.opening().expect("an open box"));
+        assert_eq!(row, "1 marked  enter open it  space mark  esc clear");
+
+        // Stepping back onto marked `one.mkv` switches the hint to `unmark`.
+        app.key_in_opening(KeyCode::Up, KeyModifiers::NONE);
         let row = agrees(app.opening().expect("an open box"));
         assert_eq!(row, "1 marked  enter open it  space unmark  esc clear");
 
+        // Stepping down onto `two.mkv` and marking it leaves the cursor on marked `two.mkv` (last entry).
+        app.key_in_opening(KeyCode::Down, KeyModifiers::NONE);
         app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
         let row = agrees(app.opening().expect("an open box"));
-        assert_eq!(row, "2 marked  enter open them  space mark  esc clear");
+        assert_eq!(row, "2 marked  enter open them  space unmark  esc clear");
 
         // And a typed path with no completion under it opens what is typed.
         app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
@@ -5001,4 +5009,51 @@ use unicode_segmentation::UnicodeSegmentation;
         app.tracks.place(0, app.rows().len());
         assert_eq!(app.track_drag_position(0), Some(0));
         assert_eq!(app.track_drag_position(4), Some(2));
+    }
+
+    #[test]
+    fn text_field_insert_advances_past_merged_grapheme_cluster() {
+        let mut field = TextField::with_value("\u{0301}");
+        field.home();
+        field.insert('e');
+        assert_eq!(field.as_str(), "e\u{0301}");
+        assert_eq!(
+            field.caret(),
+            1,
+            "caret should move past the merged grapheme cluster"
+        );
+        field.insert('x');
+        assert_eq!(field.as_str(), "e\u{0301}x");
+    }
+
+    #[test]
+    fn action_view_requires_tracks_focus_and_confirming_covers_panes() {
+        let json = r#"{
+            "global": {"destination": "/tmp/out.mkv"},
+            "files": [{"id": "f0", "fileName": "/a.mkv"}],
+            "tracks": [{"id": "att0", "type": "attachment", "copy": true, "file": "f0"}]
+        }"#;
+        let mut app = App::new(serde_json::from_str(json).expect("fixture"));
+        app.learn_desktop(true);
+        assert_eq!(app.focus(), Focus::Tracks);
+        assert!(app.is_available(Action::View));
+
+        app.focus = Focus::Files;
+        assert!(
+            !app.is_available(Action::View),
+            "Action::View must be gated to Focus::Tracks"
+        );
+
+        app.mode = Mode::Confirming(Confirm {
+            question: "Overwrite?".to_owned(),
+            then: Request::Mux {
+                overwrite: true,
+                allow_incomplete: false,
+            },
+            chosen: None,
+        });
+        assert!(
+            app.mode().covers_the_panes(),
+            "Mode::Confirming must cover the background panes"
+        );
     }

@@ -144,9 +144,13 @@ pub fn externalize<B: ratatui::backend::Backend>(
                 return None;
             }
 
+            let Some(path_str) = path.to_str() else {
+                application.message = Some("non-UTF-8 tag path is not supported".to_owned());
+                return None;
+            };
             return Some(Request::ReplaceMetadata {
                 track: row.clone(),
-                path: path.to_string_lossy().into_owned(),
+                path: path_str.to_owned(),
             });
         }
 
@@ -183,9 +187,13 @@ pub fn externalize<B: ratatui::backend::Backend>(
                         application.message = Some("no changes".to_owned());
                         return None;
                     }
+                    let Some(path_str) = path.to_str() else {
+                        application.message = Some("non-UTF-8 chapters path is not supported".to_owned());
+                        return None;
+                    };
                     return Some(Request::ReplaceMetadata {
                         track: row_id,
-                        path: path.to_string_lossy().into_owned(),
+                        path: path_str.to_owned(),
                     });
                 }
                 content
@@ -226,9 +234,13 @@ pub fn externalize<B: ratatui::backend::Backend>(
                 return None;
             }
 
+            let Some(path_str) = path.to_str() else {
+                application.message = Some("non-UTF-8 chapters path is not supported".to_owned());
+                return None;
+            };
             return Some(Request::ReplaceMetadata {
                 track: row_id,
-                path: path.to_string_lossy().into_owned(),
+                path: path_str.to_owned(),
             });
         }
 
@@ -284,7 +296,10 @@ fn through_editor_in_place<B: ratatui::backend::Backend>(
     terminal.clear().ok();
 
     match saved {
-        Ok(true) => Some(std::fs::read(path).ok() != before),
+        Ok(true) => match std::fs::read(path) {
+            Ok(after) => Some(Some(after) != before),
+            Err(_) => Some(false),
+        },
         Ok(false) => Some(false),
         Err(error) => {
             application.message = Some(error);

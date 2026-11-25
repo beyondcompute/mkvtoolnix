@@ -446,9 +446,10 @@ pub(super) fn opening_label(action: OpeningAction, field: &Opening) -> Option<&'
         OpeningAction::Leave => "cancel",
 
         OpeningAction::Mark if cover_images => return None,
-        OpeningAction::Mark if marked == 1 => "unmark",
-        OpeningAction::Mark if marked > 0 => "mark",
         OpeningAction::Mark if field.chosen().is_none() => return None,
+        OpeningAction::Mark if field.chosen().is_some_and(|entry| field.is_marked(entry)) => {
+            "unmark"
+        }
         OpeningAction::Mark => "mark",
 
         OpeningAction::Upwards | OpeningAction::Complete if marked > 0 => return None,

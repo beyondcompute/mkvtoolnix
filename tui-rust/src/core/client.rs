@@ -457,8 +457,9 @@ fn read_loop<R: std::io::BufRead>(mut input: R, mut emit: impl FnMut(Incoming) -
             },
         };
 
-        if !emit(outgoing) {
-            return; // the client is gone
+        let gone = matches!(outgoing, Incoming::Gone(_));
+        if !emit(outgoing) || gone {
+            return; // the client is gone or the stream terminated
         }
     }
 }

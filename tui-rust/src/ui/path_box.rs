@@ -271,7 +271,14 @@ pub(super) fn action_line(width: usize, actions: &[Action], theme: &Theme) -> Li
     let mut spans = Vec::new();
     let mut used = 0;
     for ((from, to, _), action) in button_positions(width, actions).into_iter().zip(actions) {
-        spans.push(Span::raw(" ".repeat(from.saturating_sub(used))));
+        let slot = to.saturating_sub(from);
+        let label = button(action.shown, slot);
+        let drawn_width = super::display_width(&label);
+        let left_pad = slot.saturating_sub(drawn_width) / 2;
+        let leading = from.saturating_sub(used) + left_pad;
+        if leading > 0 {
+            spans.push(Span::raw(" ".repeat(leading)));
+        }
         let style = if action.chosen {
             theme.text_entry()
         } else if !action.available {
@@ -279,8 +286,8 @@ pub(super) fn action_line(width: usize, actions: &[Action], theme: &Theme) -> Li
         } else {
             theme.normal()
         };
-        spans.push(Span::styled(button(action.shown, to - from), style));
-        used = to;
+        spans.push(Span::styled(label, style));
+        used = from + left_pad + drawn_width;
     }
     Line::from(spans)
 }
@@ -320,11 +327,14 @@ pub(super) fn button(shown: &str, width: usize) -> String {
         return String::new();
     }
 
-    let label = super::elide_middle(shown, width.saturating_sub(4));
-    match super::display_width(&label) + 4 <= width {
-        true => format!("[ {label} ]"),
-        false => format!("[{}]", super::elide_middle(shown, width - 2)),
+    if width > 4 {
+        let label = super::elide_middle(shown, width - 4);
+        if super::display_width(&label) + 4 <= width {
+            return format!("[ {label} ]");
+        }
     }
+
+    format!("[{}]", super::elide_middle(shown, width - 2))
 }
 
 fn field_line(
@@ -501,5 +511,24 @@ mod tests {
         let file_line = &lines[0];
         let shown_span = &file_line.spans[1];
         assert_eq!(shown_span.content, "12345", "5-char name should fit in 8-cell width with 3-cell marks");
+    }
+
+    #[test]
+    fn width_four_button_uses_tight_brackets_and_action_line_matches_positions() {
+        assert_eq!(button("ok", 4), "[ok]");
+        assert_ne!(button("Save", 4), "[  ]");
+
+        let theme = Theme::dark();
+        let actions = buttons(&["a", "Cancel"]);
+        // Width 15 gives both buttons exact slots; force a narrow button narrower than its slot via width 12.
+        let positions = button_positions(12, &actions);
+        let line = action_line(12, &actions, &theme);
+        let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        let second_start = positions[1].0;
+        assert_eq!(
+            rendered.chars().nth(second_start),
+            Some('['),
+            "second button drifted from button_positions: {rendered:?} vs {positions:?}"
+        );
     }
 }

@@ -664,7 +664,7 @@ impl Track {
         if self.stream().is_some_and(|stream| stream.forced()) {
             flags.push("forced");
         }
-        if !self.stream().is_some_and(|stream| stream.enabled()) {
+        if self.stream().is_some_and(|stream| !stream.enabled()) {
             flags.push("disabled");
         }
         flags.join(", ")
@@ -1024,14 +1024,6 @@ impl Track {
             parts.push(dimensions.to_owned());
         }
 
-        if let Some(bits) = self
-            .properties
-            .get("color_bits_per_channel")
-            .and_then(serde_json::Value::as_u64)
-        {
-            parts.push(format!("{bits}b"));
-        }
-
         if let Some(channels) = self
             .properties
             .get("audio_channels")
@@ -1059,6 +1051,7 @@ impl Track {
             .get("audio_bits_per_sample")
             .filter(|_| self.has_a_real_bit_depth())
             .or_else(|| self.properties.get("video_bit_depth"))
+            .or_else(|| self.properties.get("color_bits_per_channel"))
             .and_then(serde_json::Value::as_u64);
 
         if let Some(bits) = bits {
@@ -2155,5 +2148,20 @@ mod tests {
             proptest::prop_assert!(!tidied.contains('.') || !tidied.ends_with('0'), "a zero survived: {tidied:?}");
             proptest::prop_assert!(!tidied.ends_with('.'), "a bare decimal point: {tidied:?}");
         }
+    }
+
+    #[test]
+    fn video_detail_reports_single_bit_depth_and_non_stream_flag_words_skip_disabled() {
+        let video = track_from(
+            r#"{"id":"v0","type":"video","properties":{"pixel_dimensions":"1920x1080","video_bit_depth":10,"color_bits_per_channel":8}}"#,
+        );
+        assert_eq!(video.detail(), "1920x1080 10b");
+
+        let attachment = track_from(r#"{"id":"a0","type":"attachment","copy":true}"#);
+        assert!(
+            !attachment.flag_words().contains("disabled"),
+            "non-stream rows must not report disabled: {:?}",
+            attachment.flag_words()
+        );
     }
 }

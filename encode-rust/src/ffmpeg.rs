@@ -173,15 +173,13 @@ impl Ffmpeg {
         track: u64,
         audio_index: Option<u64>,
     ) -> Result<(Source, u64), String> {
-        let Ok(output) = Command::new(&self.path)
+        let output = Command::new(&self.path)
             .args(["-hide_banner", "-i"])
             .arg(local_path(path))
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .output()
-        else {
-            return resolve_source_in("", track, audio_index);
-        };
+            .map_err(|error| format!("could not run ffmpeg: {error}"))?;
 
         // One run of ffmpeg, not two. The duration is in the very output already
         // in hand -- this used to call `duration_ms`, which ran `-i` again for
@@ -312,7 +310,7 @@ pub struct Job {
 pub fn is_lossless_codec(codec: &str) -> bool {
     matches!(
         codec,
-        "flac" | "alac" | "alac_at" | "wavpack" | "truehd" | "mlp" | "ape" | "shorten" | "tak"
+        "flac" | "alac" | "alac_at" | "wavpack" | "truehd" | "mlp" | "ape" | "shorten" | "tak" | "tta"
     ) || codec.starts_with("pcm_")
 }
 
@@ -415,7 +413,7 @@ impl Job {
                         format!("aformat=channel_layouts={}", self.layouts.join("|")).into(),
                     ]);
                 } else if !is_lossless_codec(codec) {
-                    const CANONICAL: &str = "7.1|5.1|5.0|quad|4.0|3.0|stereo|mono";
+                    const CANONICAL: &str = "7.1|6.1|5.1|5.0|quad|4.0|3.0|stereo|mono";
                     arguments.extend([
                         "-af".into(),
                         format!("aformat=channel_layouts={CANONICAL}").into(),
@@ -627,7 +625,13 @@ fn parse_stream_line(line: &str) -> Option<ParsedStream<'_>> {
 }
 
 fn streams_in(text: &str) -> Vec<ParsedStream<'_>> {
-    text.lines().filter_map(parse_stream_line).collect()
+    // MPEG-TS inputs with multiple programs can list the same Stream #0:N under
+    // more than one program; deduplicate by global_index while preserving order.
+    let mut seen = std::collections::HashSet::new();
+    text.lines()
+        .filter_map(parse_stream_line)
+        .filter(|stream| seen.insert(stream.global_index))
+        .collect()
 }
 
 /// What `ffmpeg -i` says about one stream of its input, and the input's length.
@@ -666,6 +670,18 @@ pub fn resolve_source_in(
                 }
             }
             let Some(stream) = matched else {
+                if streams.is_empty()
+                    && let Some(reason) = text
+                        .lines()
+                        .map(str::trim)
+                        .rev()
+                        .find(|line| {
+                            !line.is_empty()
+                                && !line.starts_with("At least one output file")
+                        })
+                {
+                    return Err(reason.to_owned());
+                }
                 return Err(format!(
                     "audio stream index {target_audio} is out of bounds (file has {audio_count} audio stream(s))"
                 ));
@@ -893,6 +909,17 @@ pub fn read_line_lossy<R: BufRead>(
     }
 }
 
+fn tail_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut start = text.len() - max_bytes;
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
 /// Reads a child's stderr to the end, retaining a bounded tail for the message when it fails.
 ///
 /// Non-UTF-8 bytes are converted lossily so reading never drops early and sends SIGPIPE
@@ -905,12 +932,7 @@ pub fn drain(reader: impl std::io::Read) -> String {
     let mut total_line_bytes = 0;
 
     while let Ok(Some(line)) = read_line_lossy(&mut reader, &mut buf, MAX_LINE_LEN) {
-        let line_len = line.len();
-        let line = if line_len > MAX_STDERR_BYTES {
-            line[line.len() - MAX_STDERR_BYTES..].to_string()
-        } else {
-            line
-        };
+        let line = tail_utf8(&line, MAX_STDERR_BYTES).to_owned();
         let line_len = line.len();
 
         while !queue.is_empty() && (total_line_bytes + line_len + queue.len()) > MAX_STDERR_BYTES {
@@ -1339,7 +1361,7 @@ Input #0, mpegts, from 'transport.ts':
         let opus = job(Some("libopus")).arguments();
         assert_eq!(
             value_of(&opus, "-af"),
-            Some(OsStr::new("aformat=channel_layouts=7.1|5.1|5.0|quad|4.0|3.0|stereo|mono")),
+            Some(OsStr::new("aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|4.0|3.0|stereo|mono")),
             "opus should use fallback canonical layout filter"
         );
 
@@ -1517,5 +1539,50 @@ Input #0, mpegts, from 'transport.ts':
         assert_eq!(second_idx, 1);
         assert_eq!(second.channels, Some(6));
         assert_eq!(second.bitrate_bps, Some(384_000));
+    }
+
+    #[test]
+    fn mpegts_shared_programs_deduplicate_streams_and_zero_streams_surfaces_ffmpeg_error() {
+        let ts = "\
+Input #0, mpegts, from 'multi.ts':
+  Program 1
+    Stream #0:1[0x101](eng): Audio: ac3, 48000 Hz, stereo, fltp, 192 kb/s
+  Program 2
+    Stream #0:1[0x101](eng): Audio: ac3, 48000 Hz, stereo, fltp, 192 kb/s
+    Stream #0:2[0x102](jpn): Audio: aac, 48000 Hz, 5.1, fltp, 384 kb/s
+";
+        let (second, second_idx) = super::resolve_source_in(ts, 99, Some(1)).unwrap();
+        assert_eq!(second_idx, 2, "duplicate #0:1 across programs must not shift audio index 1");
+        assert_eq!(second.channels, Some(6));
+
+        let err = super::resolve_source_in(
+            "Input error: No such file or directory\nAt least one output file must be specified\n",
+            0,
+            Some(0),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("No such file or directory"),
+            "zero-stream probe error should surface ffmpeg stderr, got: {err}"
+        );
+    }
+
+    #[test]
+    fn tta_is_lossless_6_1_is_canonical_and_drain_handles_multibyte_tail() {
+        assert!(super::is_lossless_codec("tta"));
+        let args = job(Some("libopus")).arguments();
+        let af = value_of(&args, "-af")
+            .and_then(OsStr::to_str)
+            .expect("libopus should have -af fallback");
+        assert!(af.contains("|6.1|"), "CANONICAL fallback missing 6.1: {af}");
+        assert!(
+            value_of(&job(Some("tta")).arguments(), "-af").is_none(),
+            "lossless tta should not inject channel-layout normalization"
+        );
+
+        let multi = "xééééé";
+        assert_eq!(super::tail_utf8(multi, 5), "éé");
+        assert_eq!(super::tail_utf8(multi, 4), "éé");
+        assert_eq!(super::tail_utf8(multi, 3), "é");
     }
 }
