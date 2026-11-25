@@ -603,10 +603,10 @@ impl App {
             }
 
             Action::EditRow => match self.current_track()? {
-                track if track.is_chapters() => Some(Transition::Ask(Request::Externalise(
+                track if track.is_chapters() => Some(Transition::Ask(Request::Externalize(
                     Target::Chapters(track.file.clone()?),
                 ))),
-                track if track.is_tags_row() => Some(Transition::Ask(Request::Externalise(
+                track if track.is_tags_row() => Some(Transition::Ask(Request::Externalize(
                     Target::Tags(track.id.clone()),
                 ))),
                 track
@@ -616,7 +616,7 @@ impl App {
                             .iter()
                             .any(|property| property.applies_to(&track.kind)) =>
                 {
-                    Some(Transition::Ask(Request::Externalise(Target::Row(
+                    Some(Transition::Ask(Request::Externalize(Target::Row(
                         track.id.clone(),
                     ))))
                 }
@@ -626,7 +626,7 @@ impl App {
             Action::EditColumn => self
                 .column_property()
                 .filter(|property| !self.rows_for(property).is_empty())
-                .map(|property| Transition::Ask(Request::Externalise(Target::Column(property)))),
+                .map(|property| Transition::Ask(Request::Externalize(Target::Column(property)))),
 
             Action::CoverArt => self
                 .current_track()

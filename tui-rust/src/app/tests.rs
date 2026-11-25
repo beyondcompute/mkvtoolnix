@@ -3103,7 +3103,7 @@ use unicode_segmentation::UnicodeSegmentation;
         // A stream: everything the schema says it can carry.
         assert_eq!(
             app.act(Action::EditRow),
-            Some(Request::Externalise(Target::Row("t0".to_owned()))),
+            Some(Request::Externalize(Target::Row("t0".to_owned()))),
             "a stream row was not offered"
         );
 
@@ -3111,7 +3111,7 @@ use unicode_segmentation::UnicodeSegmentation;
         app.tracks.move_to(1, 3, 6);
         assert_eq!(
             app.act(Action::EditRow),
-            Some(Request::Externalise(Target::Chapters("f0".to_owned()))),
+            Some(Request::Externalize(Target::Chapters("f0".to_owned()))),
             "a chapters row did not reach its chapters"
         );
 
@@ -3136,7 +3136,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
         assert_eq!(
             app.act(Action::EditRow),
-            Some(Request::Externalise(Target::Tags("t1".to_owned()))),
+            Some(Request::Externalize(Target::Tags("t1".to_owned()))),
             "a tags row did not reach its tags"
         );
     }
@@ -3192,7 +3192,7 @@ use unicode_segmentation::UnicodeSegmentation;
         );
         assert_eq!(
             app.act(Action::EditRow),
-            Some(Request::Externalise(Target::Row("added".to_owned())))
+            Some(Request::Externalize(Target::Row("added".to_owned())))
         );
         assert_eq!(app.rows_for("name").len(), 2);
 
@@ -3400,7 +3400,7 @@ use unicode_segmentation::UnicodeSegmentation;
         // Aimed by the cursor, so there is nothing to pick.
         assert_eq!(
             app.act(Action::EditColumn),
-            Some(Request::Externalise(Target::Column("copy".to_owned()))),
+            Some(Request::Externalize(Target::Column("copy".to_owned()))),
             "the copy column was not offered"
         );
 
@@ -3412,7 +3412,7 @@ use unicode_segmentation::UnicodeSegmentation;
         );
         assert_eq!(
             app.act(Action::EditColumn),
-            Some(Request::Externalise(Target::Column("name".to_owned()))),
+            Some(Request::Externalize(Target::Column("name".to_owned()))),
             "the name column was not offered"
         );
     }

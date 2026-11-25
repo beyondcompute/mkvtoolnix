@@ -61,7 +61,7 @@ pub enum Request {
         target: String,
     },
     /// Hand part of the configuration to `$EDITOR` (intercepted by the terminal event loop).
-    Externalise(Target),
+    Externalize(Target),
     /// Extract an attachment and open it with the desktop viewer (intercepted by the event loop).
     View {
         track: String,
@@ -143,7 +143,7 @@ impl Request {
             // Undo/redo can restore a closed file; `merge.measure` skips already-measured files.
             Self::Undo | Self::Redo => true,
 
-            Self::Externalise(_)
+            Self::Externalize(_)
             | Self::View { .. }
             | Self::AddAttachments { .. }
             | Self::OpenCoverArt { .. }

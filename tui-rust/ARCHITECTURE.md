@@ -48,7 +48,7 @@ reference constraints.
 model       command       wire
   ^            ^           ^
   |            |           |
-layout <----- app <----- keys / mouse / main
+layout <----- app <----- keys / mouse / hints / runtime <--- main
   ^            ^
   +----- ui ---+
 
@@ -66,7 +66,11 @@ core/client <----- session -----> app        (temporary coupling)
   shape), separate from `command` so protocol spelling stays isolated at the
   wire layer. All requests leave through `Client::ask` so field names remain
   verifiable.
-- `layout`, `app`, `keys`, `mouse`, `theme`, and `ui` are TUI-specific.
+- `layout`, `app` (split into flat submodules by concern: `actions`, `dialogs`,
+  `editing`, `encoding`, `log`, `navigation`, `opening`, `saving`, `surface`,
+  `text`, `viewport`), `keys`, `mouse`, `hints`, `runtime` (`dispatch`,
+  `external`, `terminal`), `theme`, and `ui` are TUI-specific; `main.rs` is a
+  thin CLI entrypoint.
 - `core/client` owns transport mechanics, not application state.
 - `session` currently executes commands and mutates `App` directly, which is
   the main remaining coupling before a second Rust frontend can share it.
@@ -90,9 +94,7 @@ After that, and only where needed:
 1. Separate raw wire DTOs from presentation projections.
 2. Move shared formatting into a product-level formatting module, keeping
    terminal glyphs and cell widths in the TUI.
-3. Split `app.rs` by responsibility (`navigation`, `editing`, `encoding`,
-   `viewport`).
-4. Add language-neutral JSON command/state fixtures that both frontends run.
+3. Add language-neutral JSON command/state fixtures that both frontends run.
 
 ### Rules for changes now
 

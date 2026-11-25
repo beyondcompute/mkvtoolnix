@@ -756,17 +756,22 @@ ARCHITECTURAL DEBT AND DESIGN GAPS
     cancellation) and avoid running slow probes synchronously on `mtx-encode`'s
     dispatch thread.
 
-[ ] Split `tui-rust/src/app.rs` (13,559 lines; 7,114 prod) and thin `main.rs`
-    (2,379 lines; 1,879 prod).
-    Files: tui-rust/src/app.rs, tui-rust/src/main.rs,
-           tui-rust/ARCHITECTURE.md:107-139
+[x] Split `tui-rust/src/app.rs` (11,865 lines) and thin `main.rs` (1,907 lines).
+    Files: tui-rust/src/app/, tui-rust/src/runtime/, tui-rust/src/hints.rs,
+           tui-rust/src/main.rs, tui-rust/src/lib.rs,
+           tui-rust/ARCHITECTURE.md
     Problem: `app.rs` bundles navigation, viewports, grapheme editing, 4 modal
     state machines (`Opening`, `Saving`, `Encode`, `Confirm`), log history, and
     encoder state in one file. Interactive routing in `main.rs` sits outside the
     library crate where unit/integration tests cannot reach it.
-    Fix: Split `app.rs` into submodules (`modals/`, `navigation`, `editing`,
-    `encoding`, `log`) and move testable interactive command dispatch into the
-    library crate.
+    Fix: Split `app.rs` into flat submodules under `tui-rust/src/app/`
+    (`actions`, `dialogs`, `editing`, `encoding`, `log`, `navigation`,
+    `opening`, `saving`, `surface`, `text`, `viewport`, `tests`, re-exported
+    from `app/mod.rs`), moved status-bar hints into `tui-rust/src/hints.rs`
+    (481 lines) and interactive dispatch/external editor/terminal loop into
+    `tui-rust/src/runtime/` (`dispatch`, `external`, `terminal`), renamed
+    internal `Externalise`/`externalise` to `Externalize`/`externalize`, and
+    thinned `tui-rust/src/main.rs` to 414 lines (~314 prod).
 
 
 TESTING, CONTRACT CHECKING AND MODEL-CHECKING GAPS

@@ -200,7 +200,7 @@ pub fn apply(
             }),
 
         // Handled directly by the terminal event loop in interactive runs.
-        Request::Externalise(_) => {
+        Request::Externalize(_) => {
             note = Some("the editor needs a terminal".to_owned());
             Ok(None)
         }
