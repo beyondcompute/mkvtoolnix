@@ -488,7 +488,7 @@ Track::loadSettings(MuxConfig::Loader &l) {
   m_fixBitstreamTimingInfo        = l.settings.value("fixBitstreamTimingInfo").toBool();
   m_codec                         = l.settings.value("codec").toString();
   m_language                      = mtx::bcp47::language_c::parse(to_utf8(l.settings.value("language").toString()));
-  m_tags                          = l.settings.value("tags").toString();
+  m_tags                          = QDir::toNativeSeparators(l.settings.value("tags").toString());
   m_delay                         = l.settings.value("delay").toString();
   m_stretchBy                     = l.settings.value("stretchBy").toString();
   m_defaultDuration               = l.settings.value("defaultDuration").toString();

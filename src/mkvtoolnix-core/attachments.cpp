@@ -109,6 +109,7 @@ attachmentIn(libmatroska::KaxAttachments &attachments,
              uint64_t uid,
              uint64_t ordinal) {
   uint64_t counted = 0;
+  libmatroska::KaxAttached *ordinalFallback{};
 
   for (auto const &element : attachments) {
     auto attached = dynamic_cast<libmatroska::KaxAttached *>(element);
@@ -117,18 +118,16 @@ attachmentIn(libmatroska::KaxAttachments &attachments,
 
     ++counted;
 
-    if (uid != 0) {
-      if (find_child_value<libmatroska::KaxFileUID>(*attached) == uid)
-        return attached;
+    auto storedUid = find_child_value<libmatroska::KaxFileUID>(*attached);
 
-      continue;
-    }
-
-    if (counted == ordinal)
+    if ((uid != 0) && (storedUid == uid))
       return attached;
+
+    if ((counted == ordinal) && ((uid == 0) || (storedUid == 0)))
+      ordinalFallback = attached;
   }
 
-  return nullptr;
+  return ordinalFallback;
 }
 
 bool

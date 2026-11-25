@@ -359,7 +359,7 @@ coverArtPlan(Session &session, QJsonArray const &choices, QJsonObject const *app
   for (qsizetype at = originalCount; at < images.size(); ++at)
     session.config->m_attachments << images[at].external;
 
-  session.undo.record(Q("editing cover art"), before, *session.config);
+  session.recordUndo(Q("editing cover art"), before, *session.config);
   return preview;
 }
 

@@ -110,6 +110,11 @@ public:
   // fact about this session, not about the mux.
   UndoStack undo;
 
+  // Records an undo step and immediately prunes IDs of objects that were freed
+  // when the redo branch was cleared, preventing heap-address ABA ID reuse.
+  bool recordUndo(QString const &label, Snapshot const &before, Merge::MuxConfig const &after, bool continues = false);
+  void pruneDeadIds();
+
   // ---- what identification saw --------------------------------------------
   //
   // A file can be replaced or rewritten while it is open, and everything the

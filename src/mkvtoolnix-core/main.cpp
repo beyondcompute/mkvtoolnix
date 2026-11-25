@@ -510,6 +510,18 @@ main(int argc,
         return 1;
       }
 
+      if (target->isAdditionalPart()) {
+        std::fprintf(stderr, "error: %s is an additional part and cannot be appended to\n", to_utf8(args[4]).c_str());
+        return 1;
+      }
+
+      auto hasRegularTrack = std::any_of(config->m_tracks.begin(), config->m_tracks.end(),
+                                         [](auto const *track) { return track->isRegular(); });
+      if (!hasRegularTrack) {
+        std::fprintf(stderr, "error: there are no regular tracks to append to\n");
+        return 1;
+      }
+
       QVector<Merge::SourceFilePtr> identified;
 
       for (auto idx = 5; idx < args.size(); ++idx) {

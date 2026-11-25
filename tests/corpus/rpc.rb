@@ -4507,6 +4507,138 @@ scenario "chaptersOf reads ChapLanguageIETF, preserves nameless-parent nesting, 
          "expected ChapLanguageIETF 'fr-CA', got #{child['alsoCalled'].inspect}")
 end
 
+scenario "additional-options +path and =path cannot bypass source overwrite protection" do |c, tmp_dir|
+  a = bare_mkv(tmp_dir, "a.mka", 1)
+  b = bare_mkv(tmp_dir, "b.mka", 1)
+  b_bytes = File.binread(b)
+
+  c.result("merge.new", "paths" => [ a ])
+  c.result("merge.set", "key" => "additional-options", "value" => "=#{b}")
+  save_reply = c.call("merge.save", "path" => b)
+  expect(save_reply["error"], "merge.save should refuse overwriting =#{b}")
+  expect(File.binread(b) == b_bytes, "merge.save clobbered =path source")
+
+  c.result("merge.set", "key" => "destination", "value" => b)
+  c.result("merge.run", "overwrite" => true)
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "failed", "merge.run should refuse overwriting =#{b}, got #{outcome.inspect}")
+  expect(File.binread(b) == b_bytes, "merge.run clobbered =path source")
+
+  c.result("merge.set", "key" => "additional-options", "value" => "+#{b}")
+  save_plus = c.call("merge.save", "path" => b)
+  expect(save_plus["error"], "merge.save should refuse overwriting +#{b}")
+  expect(File.binread(b) == b_bytes, "merge.save clobbered +path source")
+end
+
+scenario "removing the last file with regular tracks promotes surviving appended tracks cleanly" do |c, tmp_dir|
+  chapters = File.join(tmp_dir, "only-chapters.xml")
+  File.write(chapters, <<~XML)
+    <?xml version="1.0" encoding="UTF-8"?>
+    <Chapters>
+      <EditionEntry>
+        <ChapterAtom>
+          <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
+          <ChapterDisplay><ChapterString>Chapter 1</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
+        </ChapterAtom>
+      </EditionEntry>
+    </Chapters>
+  XML
+  f0 = bare_mkv(tmp_dir, "f0.mka", 1)
+  f2 = bare_mkv(tmp_dir, "f2.mka", 1)
+  chap_only = File.join(tmp_dir, "f1-chapters.mks")
+  expect(system(MKVMERGE, "-q", "-o", chap_only, "--no-audio", "--chapters", chapters, f0),
+         "could not create chapters-only fixture")
+
+  state = c.result("merge.new", "paths" => [ f0, chap_only ])
+  f0_id = state["files"].first["id"]
+  f1_id = state["files"][1]["id"]
+  state = c.result("merge.appendFiles", "target" => f1_id, "paths" => [ f2 ])
+  after = c.result("merge.removeFiles", "files" => [ f0_id ])
+
+  promoted = after["tracks"].find { |t| t["type"] == "audio" }
+  expect(promoted && !promoted["appended"], "surviving appended track was not promoted to top-level: #{after['tracks'].inspect}")
+
+  # Must not crash on moveTracks, and saved .mtxcfg must reload cleanly.
+  c.result("merge.moveTracks", "tracks" => [ promoted["id"] ], "direction" => "up")
+  saved = File.join(tmp_dir, "promoted.mtxcfg")
+  c.result("merge.save", "path" => saved)
+  reloaded = c.result("merge.open", "path" => saved)
+  expect(reloaded["tracks"].any? { |t| t["type"] == "audio" && !t["appended"] },
+         "reloaded mtxcfg lost promoted track")
+end
+
+scenario "multi-part additionalParts survive moveFiles and are rejected by appendFiles after merge.open" do |c, tmp_dir|
+  fixture = File.expand_path("tests/corpus/cases/a-argv/0025-additional-parts/input.mtxcfg", ROOT_DIR)
+  expect(File.exist?(fixture), "missing fixture #{fixture}")
+  case_dir = File.dirname(fixture)
+  materialized = File.join(tmp_dir, "multi.mtxcfg")
+  File.write(materialized, File.read(fixture).gsub("${CASE_DIR}", case_dir).gsub("${TMP}", tmp_dir))
+
+  state = c.result("merge.open", "path" => materialized)
+  regular = state["files"].first
+  expect(regular && regular["id"] == "f0", "expected f0 in fixture, got #{state['files'].inspect}")
+
+  # Session registers additionalParts immediately after their parent (`f1`, `f2`).
+  # Moving multiple loaded additionalParts must not crash with NULL m_appendedTo.
+  c.result("merge.moveFiles", "files" => [ "f1", "f2" ], "direction" => "up")
+
+  # Appending onto or with an additionalPart must be refused cleanly.
+  target_err = c.call("merge.appendFiles", "target" => "f1", "paths" => [ bare_mkv(tmp_dir, "extra.mka", 1) ])
+  expect(target_err["error"], "appending onto additionalPart should be refused")
+
+  src_err = c.call("merge.appendFiles", "target" => "f0", "files" => [ "f1" ])
+  expect(src_err["error"], "appending an additionalPart should be refused")
+end
+
+scenario "undo followed by a non-structural edit does not recycle freed file ids" do |c, tmp_dir|
+  a = bare_mkv(tmp_dir, "a.mka", 1)
+  b = bare_mkv(tmp_dir, "b.mka", 1)
+  d = bare_mkv(tmp_dir, "d.mka", 1)
+
+  state = c.result("merge.new", "paths" => [ a ])
+  a_track = state["tracks"].first["id"]
+  seen_ids = {}
+  # Loop enough iterations to encourage allocator address reuse while checking every new file gets a fresh ID.
+  10.times do |i|
+    added = c.result("merge.addFiles", "paths" => [ i.even? ? b : d ])
+    new_file = added["files"].last
+    expect(!seen_ids.key?(new_file["id"]), "recycled freed file id #{new_file['id']} on iteration #{i}")
+    seen_ids[new_file["id"]] = true
+    c.result("merge.undo")
+    c.result("merge.setCopy", "track" => a_track, "copy" => i.even?)
+  end
+end
+
+scenario "viewing a Matroska attachment without KaxFileUID succeeds via ordinal fallback" do |c, tmp_dir|
+  att_src = File.join(tmp_dir, "note.txt")
+  File.write(att_src, "hello without fileuid\n")
+  wav = tag_test_audio(tmp_dir)
+  with_uid = File.join(tmp_dir, "with_uid.mka")
+  expect(system(MKVMERGE, "-q", "-o", with_uid, "--attachment-mime-type", "text/plain", "--attach-file", att_src, wav),
+         "could not create fixture with attachment")
+
+  # Replace KaxFileUID (0x46 0xAE <vint n> <n bytes>) with same-length EbmlVoid (0xEC <vint n+1> <n+1 bytes>).
+  bytes = File.binread(with_uid).b
+  idx = bytes.index("\x46\xAE".b)
+  expect(idx, "expected KaxFileUID element in #{with_uid}")
+  size_byte = bytes.getbyte(idx + 2)
+  expect((size_byte & 0x80) != 0, "expected 1-byte VINT size for KaxFileUID")
+  payload_len = size_byte & 0x7F
+  void_elem = ("\xEC".b + [ 0x80 | (payload_len + 1) ].pack("C") + ("\x00".b * (payload_len + 1)))
+  bytes[idx, 3 + payload_len] = void_elem
+  no_uid = File.join(tmp_dir, "no_uid.mka")
+  File.binwrite(no_uid, bytes)
+
+  state = c.result("merge.new", "paths" => [ no_uid ])
+  att = state["tracks"].find { |t| t["type"] == "attachment" }
+  expect(att, "expected attachment row in #{no_uid}")
+  out_dir = File.join(tmp_dir, "viewed")
+  Dir.mkdir(out_dir)
+  res = c.result("merge.viewAttachment", "track" => att["id"], "into" => out_dir)
+  expect(File.exist?(res["path"]) && File.read(res["path"]) == "hello without fileuid\n",
+         "expected viewed attachment content from no-FileUID fixture, got #{res.inspect}")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.

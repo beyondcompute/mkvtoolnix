@@ -155,6 +155,9 @@ Layout::of(Merge::MuxConfig const &config) {
 
     for (auto const &child : file->m_appendedFiles)
       note(child);
+
+    for (auto const &part : file->m_additionalParts)
+      note(part);
   }
 
   return layout;

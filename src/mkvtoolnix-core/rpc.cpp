@@ -154,12 +154,20 @@ metadataReplacementTarget(Merge::MuxConfig const &config,
 }
 
 bool
+sameMetadataPath(QString const &a,
+                 QString const &b) {
+  return !a.isEmpty()
+      && !b.isEmpty()
+      && (QDir::fromNativeSeparators(QDir::cleanPath(a)) == QDir::fromNativeSeparators(QDir::cleanPath(b)));
+}
+
+bool
 metadataReplacementActive(Merge::MuxConfig const &config,
                           Merge::Track const &row) {
   auto replacement = metadataReplacementPath(row);
   return !replacement.isEmpty()
       && !row.m_muxThis
-      && (metadataReplacementTarget(config, row) == replacement);
+      && sameMetadataPath(metadataReplacementTarget(config, row), replacement);
 }
 
 std::optional<uint64_t>
@@ -597,7 +605,7 @@ applyCopy(Merge::MuxConfig &config,
     // the embedded row excluded. Deselecting parks the edit for later use.
     if (copy)
       *slot = track.m_tags;
-    else if (*slot == track.m_tags)
+    else if (sameMetadataPath(*slot, track.m_tags))
       slot->clear();
     setMuxThis(track, false);
     return;
@@ -1329,7 +1337,7 @@ Server::dispatch(Rpc::Request const &request) {
       return DispatchResult::error(RpcError::IdentifyFailed, error);
 
     openFiles(*m_session.config, *identified);
-    m_session.undo.record(identified->size() > 1 ? Q("opening files") : Q("opening a file"), before, *m_session.config);
+    m_session.recordUndo(identified->size() > 1 ? Q("opening files") : Q("opening a file"), before, *m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
@@ -1370,7 +1378,7 @@ Server::dispatch(Rpc::Request const &request) {
     setMuxThis(*original, false);
     setMuxThis(*replacement, true);
     refreshDestination(config);
-    m_session.undo.record(Q("adding an encoded track"), before, config);
+    m_session.recordUndo(Q("adding an encoded track"), before, config);
 
     m_session.refreshIds();
     result[Q("track")] = m_session.idFor(replacement);
@@ -1387,6 +1395,10 @@ Server::dispatch(Rpc::Request const &request) {
     if (!target)
       return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(targetId));
 
+    if (target->isAdditionalPart())
+      return DispatchResult::error(RpcError::InvalidParams,
+                                   Q("%1 is an additional part and cannot be appended to").arg(targetId));
+
     if (auto const *open = std::get_if<Rpc::AppendFiles::OpenFiles>(&command->sources)) {
       QList<Merge::SourceFile *> files;
 
@@ -1394,6 +1406,10 @@ Server::dispatch(Rpc::Request const &request) {
         auto file = m_session.file(id);
         if (!file)
           return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));
+
+        if (file->isAdditionalPart())
+          return DispatchResult::error(RpcError::InvalidParams,
+                                       Q("%1 is an additional part and cannot be appended").arg(id));
 
         // Only one level of appending exists, so a file with files appended to it
         // has nowhere to put them if it becomes appended itself. Refused here
@@ -1439,7 +1455,7 @@ Server::dispatch(Rpc::Request const &request) {
       // One call, so one step, and no `continues` for a front-end to remember.
       // This used to be a close and an open, which was two steps unless the
       // caller folded them, and cost the files their ids on the way through.
-      m_session.undo.record(Q("appending"), before, *m_session.config);
+      m_session.recordUndo(Q("appending"), before, *m_session.config);
       m_session.refreshIds();
       return DispatchResult::ok(stateObject(m_session));
     }
@@ -1466,7 +1482,7 @@ Server::dispatch(Rpc::Request const &request) {
     // gesture. It is no longer what makes un-appending one step -- that has its
     // own method now -- but a drag that drops four files is still one thing to
     // take back.
-    m_session.undo.record(Q("appending"), before, *m_session.config, command->continues);
+    m_session.recordUndo(Q("appending"), before, *m_session.config, command->continues);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
@@ -1547,7 +1563,7 @@ Server::dispatch(Rpc::Request const &request) {
     }
     auto before = Snapshot::of(*m_session.config);
     m_session.config->m_attachments << additions;
-    m_session.undo.record(Q("adding attachments"), before, *m_session.config);
+    m_session.recordUndo(Q("adding attachments"), before, *m_session.config);
     return DispatchResult::ok(stateObject(m_session));
   }
 
@@ -1567,7 +1583,7 @@ Server::dispatch(Rpc::Request const &request) {
                                      [&](auto const &attachment) { return wanted.contains(attachmentId(*attachment)); }),
                       attachments.end());
 
-    m_session.undo.record(wanted.size() > 1 ? Q("removing attachments") : Q("removing an attachment"),
+    m_session.recordUndo(wanted.size() > 1 ? Q("removing attachments") : Q("removing an attachment"),
                           before, *m_session.config, command->continues);
     return DispatchResult::ok(stateObject(m_session));
   }
@@ -1731,7 +1747,7 @@ Server::dispatch(Rpc::Request const &request) {
                      computeDestination(*m_session.config, m_session.config->m_destination, false,
                                         DestinationEnv::defaults()));
 
-    m_session.undo.record(files.size() > 1 ? Q("un-appending files") : Q("un-appending"), before, *m_session.config);
+    m_session.recordUndo(files.size() > 1 ? Q("un-appending files") : Q("un-appending"), before, *m_session.config);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
   }
@@ -1755,7 +1771,7 @@ Server::dispatch(Rpc::Request const &request) {
     // destroyed -- and an undo puts back the file that was closed rather than a
     // fresh reading of the same path. Its id, its ticks and what a scan learned
     // about it all come back with it.
-    m_session.undo.record(files.size() > 1 ? Q("closing files") : Q("closing a file"), before, *m_session.config,
+    m_session.recordUndo(files.size() > 1 ? Q("closing files") : Q("closing a file"), before, *m_session.config,
                           command->continues);
     m_session.refreshIds();
     return DispatchResult::ok(stateObject(m_session));
@@ -1785,7 +1801,7 @@ Server::dispatch(Rpc::Request const &request) {
       // Only the row that owns a shared global path may clear it. Restoring a
       // second, ordinarily excluded chapters/global-tags row must not discard
       // the edit associated with the first one.
-      if (row->m_tags == *slot)
+      if (sameMetadataPath(row->m_tags, *slot))
         slot->clear();
       row->m_tags.clear();
       setMuxThis(*row, true);
@@ -1801,7 +1817,7 @@ Server::dispatch(Rpc::Request const &request) {
     // then stop copying the embedded row. The invalid state between them was
     // observable, and every client had to know which global or track property
     // held which kind of metadata.
-    m_session.undo.record(path.isEmpty() ? Q("restoring metadata") : Q("editing metadata"), before,
+    m_session.recordUndo(path.isEmpty() ? Q("restoring metadata") : Q("editing metadata"), before,
                           *m_session.config);
 
     return DispatchResult::ok(stateObject(m_session));
@@ -1832,7 +1848,7 @@ Server::dispatch(Rpc::Request const &request) {
     refreshDestination(*m_session.config);
 
     // Keep the derived destination in the same undo step as the selection.
-    m_session.undo.record(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config,
+    m_session.recordUndo(tracks.size() > 1 ? Q("copying") : Q("copy"), before, *m_session.config,
                           command->continues);
 
     // A later track can change an earlier one through a shared slot or an
@@ -1916,7 +1932,7 @@ Server::dispatch(Rpc::Request const &request) {
     // reason every other property method has it: a saved document can contain
     // globals and track properties, and the front-end is the only thing that
     // knows those calls were one gesture.
-    m_session.undo.record(Q("edit"), before, *m_session.config, command->continues);
+    m_session.recordUndo(Q("edit"), before, *m_session.config, command->continues);
 
     result[Q("key")]   = key;
     // The stored value, which is not always the one sent: a language is
@@ -2028,7 +2044,7 @@ Server::dispatch(Rpc::Request const &request) {
     if (!outcome.error.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, outcome.error);
 
-    m_session.undo.record(Q("edit"), before, *m_session.config, command->continues);
+    m_session.recordUndo(Q("edit"), before, *m_session.config, command->continues);
     return trackEditsReply(m_session, outcome.outcomes);
   }
 
@@ -2072,7 +2088,7 @@ Server::dispatch(Rpc::Request const &request) {
         outcomes << *property++;
     }
 
-    m_session.undo.record(Q("editing tracks"), before, config);
+    m_session.recordUndo(Q("editing tracks"), before, config);
     return trackEditsReply(m_session, outcomes);
   }
 
@@ -2125,7 +2141,7 @@ Server::dispatch(Rpc::Request const &request) {
     // recorded like any other edit -- and `continues` folds a drag into one step,
     // as it does for tracks.
     auto continues = continuesMove(m_session.undo, command->continues, command->afterMove);
-    auto moved = m_session.undo.record(Q("moving a file"), before, *m_session.config, continues);
+    auto moved = m_session.recordUndo(Q("moving a file"), before, *m_session.config, continues);
     m_session.refreshIds();
     return moveReply(m_session, moved);
   }
@@ -2145,7 +2161,7 @@ Server::dispatch(Rpc::Request const &request) {
     auto before = Snapshot::of(*m_session.config);
     moveTracksUpOrDown(*m_session.config, tracks, command->direction == Rpc::Direction::Up);
     auto continues = continuesMove(m_session.undo, command->continues, command->afterMove);
-    auto moved = m_session.undo.record(Q("reorder"), before, *m_session.config, continues);
+    auto moved = m_session.recordUndo(Q("reorder"), before, *m_session.config, continues);
 
     m_session.refreshIds();
     return moveReply(m_session, moved);

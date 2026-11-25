@@ -193,8 +193,14 @@ collectInputPaths(MuxConfig const &config,
   collectSourcePaths(config.m_files, inputs);
   collectOptionInputs(options, inputs);
   for (auto const &token : collectAdditionalOptionTokens(config)) {
-    if (!token.isEmpty() && !token.startsWith(QLatin1Char{'-'}) && token != Q("(") && token != Q(")") && token != Q("+") && token != Q("="))
+    if (!token.isEmpty() && !token.startsWith(QLatin1Char{'-'}) && token != Q("(") && token != Q(")") && token != Q("+") && token != Q("=")) {
       inputs << token;
+      auto stripped = token;
+      while ((stripped.size() > 1) && (stripped.startsWith(QLatin1Char{'+'}) || stripped.startsWith(QLatin1Char{'='}))) {
+        stripped = stripped.mid(1);
+        inputs << stripped;
+      }
+    }
   }
   inputs.removeAll(QString{});
   inputs.removeDuplicates();

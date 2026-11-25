@@ -87,6 +87,54 @@ resolveTrackByIndex(Merge::MuxConfig &config,
 }
 
 void
+Session::pruneDeadIds() {
+  QSet<Merge::SourceFile const *> liveFiles;
+  QSet<Merge::Track const *>      liveTracks;
+
+  auto collectFile = [&liveFiles, &liveTracks](Merge::SourceFile const *file) {
+    liveFiles.insert(file);
+    for (auto const &track : file->m_tracks)
+      liveTracks.insert(track.get());
+    for (auto const &track : file->m_attachedFiles)
+      liveTracks.insert(track.get());
+  };
+
+  if (config) {
+    for (auto const &file : config->m_files) {
+      collectFile(file.get());
+      for (auto const &appended : file->m_appendedFiles)
+        collectFile(appended.get());
+      for (auto const &part : file->m_additionalParts)
+        collectFile(part.get());
+    }
+  }
+
+  for (auto it = m_fileIds.begin(); it != m_fileIds.end();) {
+    if (!liveFiles.contains(it.key()) && !undo.holds(it.key()))
+      it = m_fileIds.erase(it);
+    else
+      ++it;
+  }
+
+  for (auto it = m_trackIds.begin(); it != m_trackIds.end();) {
+    if (!liveTracks.contains(it.key()) && !undo.holds(it.key()))
+      it = m_trackIds.erase(it);
+    else
+      ++it;
+  }
+}
+
+bool
+Session::recordUndo(QString const &label,
+                    Snapshot const &before,
+                    Merge::MuxConfig const &after,
+                    bool continues) {
+  auto recorded = undo.record(label, before, after, continues);
+  pruneDeadIds();
+  return recorded;
+}
+
+void
 Session::reset() {
   config = std::make_shared<Merge::MuxConfig>();
   m_fileIds.clear();

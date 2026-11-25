@@ -9,12 +9,39 @@ namespace mtx::gui::Core {
 
 namespace {
 
+Merge::SourceFile *
+parentOf(Merge::MuxConfig const &config,
+         Merge::SourceFile const *file) {
+  if (!file || file->isRegular())
+    return nullptr;
+
+  if (file->isAdditionalPart()) {
+    for (auto const &candidate : config.m_files)
+      for (auto const &part : candidate->m_additionalParts)
+        if (part.get() == file)
+          return candidate.get();
+  }
+
+  if (file->m_appendedTo)
+    return file->m_appendedTo;
+
+  for (auto const &candidate : config.m_files)
+    for (auto const &appended : candidate->m_appendedFiles)
+      if (appended.get() == file)
+        return candidate.get();
+
+  return nullptr;
+}
+
 // The model addresses everything by row, so the mirror needs the same notion of
 // position: top-level files by their index in the configuration, appended files
 // and additional parts by their index within the parent's band.
 int
 rowOf(Merge::MuxConfig const &config,
       Merge::SourceFile *file) {
+  if (!file)
+    return -1;
+
   if (file->isRegular()) {
     for (int idx = 0, count = config.m_files.size(); idx < count; ++idx)
       if (config.m_files.at(idx).get() == file)
@@ -23,7 +50,7 @@ rowOf(Merge::MuxConfig const &config,
     return -1;
   }
 
-  auto parent = file->m_appendedTo;
+  auto parent = parentOf(config, file);
 
   if (!parent)
     return -1;
@@ -64,8 +91,8 @@ sortForMove(Merge::MuxConfig const &config,
     if ( a->isRegular() && !b->isRegular()) return true;
     if (!a->isRegular() &&  b->isRegular()) return false;
 
-    auto parentA = rowOf(config, a->m_appendedTo);
-    auto parentB = rowOf(config, b->m_appendedTo);
+    auto parentA = rowOf(config, parentOf(config, a));
+    auto parentB = rowOf(config, parentOf(config, b));
 
     return (parentA < parentB) || ((parentA == parentB) && (rowA < rowB));
   });
@@ -112,8 +139,10 @@ moveFilesUpOrDown(Merge::MuxConfig &config,
   for (auto const &file : files) {
     isSelected[file] = true;
 
+    auto parent = parentOf(config, file);
+
     // An appended file whose parent is also moving travels with it.
-    if (!file->isRegular() && isSelected[file->m_appendedTo])
+    if (!file->isRegular() && isSelected[parent])
       continue;
 
     auto row       = rowOf(config, file);
@@ -122,7 +151,7 @@ moveFilesUpOrDown(Merge::MuxConfig &config,
     if (row < 0)
       continue;
 
-    auto neighbour = fileAtRow(config, file->isRegular() ? nullptr : file->m_appendedTo, targetRow);
+    auto neighbour = fileAtRow(config, file->isRegular() ? nullptr : parent, targetRow);
 
     // Blocked behind something that already failed to move.
     if (neighbour && couldNotBeMoved[neighbour]) {
@@ -140,7 +169,9 @@ moveFilesUpOrDown(Merge::MuxConfig &config,
       continue;
     }
 
-    auto parent      = file->m_appendedTo;
+    if (!parent)
+      continue;
+
     auto additional  = parent->m_additionalParts.size();
     auto appended    = parent->m_appendedFiles.size();
     auto lowerLimit  = file->isAdditionalPart() ? 0 : additional;

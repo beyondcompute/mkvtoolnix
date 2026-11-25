@@ -75,23 +75,32 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
   if (!assets.isValid())
     throw Util::ProcessX{to_utf8(QY("Creating a directory for the project's metadata in '%1' failed: %2").arg(parent.path(), assets.errorString()))};
 
+  auto normalizeKey = [](QString const &path) {
+    return QDir::fromNativeSeparators(QDir::cleanPath(path));
+  };
+
   QHash<QString, QString> copies;
   for (auto const &path : editedPaths) {
+    auto key = normalizeKey(path);
+    if (copies.contains(key))
+      continue;
     auto source = QFile{path};
     auto suffix = QFileInfo{path}.suffix();
     auto name   = QString::number(copies.size() + 1);
     if (!suffix.isEmpty())
       name += Q(".") + suffix;
-    auto destination = assets.filePath(name);
+    auto destination = QDir::toNativeSeparators(assets.filePath(name));
     if (!source.copy(destination))
       throw Util::ProcessX{to_utf8(QY("Copying the metadata file '%1' failed: %2").arg(path, source.errorString()))};
-    copies.insert(path, destination);
+    copies.insert(key, destination);
   }
 
   // Rewrite both the row markers and the mux options on the saved snapshot.
   // The live session and its undo history keep their original paths.
-  auto relocate = [&copies](QString &path) {
-    path = copies.value(path, path);
+  auto relocate = [&copies, &normalizeKey](QString &path) {
+    auto key = normalizeKey(path);
+    if (copies.contains(key))
+      path = copies.value(key);
   };
   auto saved = std::make_shared<Merge::MuxConfig>(*config);
   relocate(saved->m_chapters);

@@ -1,5 +1,7 @@
 #include "common/common_pch.h"
 
+#include <QDir>
+
 #include "mkvtoolnix-core/file_adder.h"
 #include "mkvtoolnix-core/file_remover.h"
 #include "mkvtoolnix-gui/merge/track.h"
@@ -9,6 +11,14 @@ namespace mtx::gui::Core {
 namespace {
 
 bool
+sameMetadataPath(QString const &a,
+                 QString const &b) {
+  return !a.isEmpty()
+      && !b.isEmpty()
+      && (QDir::fromNativeSeparators(QDir::cleanPath(a)) == QDir::fromNativeSeparators(QDir::cleanPath(b)));
+}
+
+bool
 hasSharedMetadataOwner(Merge::MuxConfig const &config,
                        Merge::TrackType type,
                        QString const &path) {
@@ -16,7 +26,7 @@ hasSharedMetadataOwner(Merge::MuxConfig const &config,
     return false;
 
   auto ownsReplacement = [&](Merge::Track const *track) {
-    return track->isType(type) && !track->m_muxThis && (track->m_tags == path);
+    return track->isType(type) && !track->m_muxThis && sameMetadataPath(track->m_tags, path);
   };
   return std::any_of(config.m_tracks.begin(), config.m_tracks.end(), [&](auto const *track) {
     return ownsReplacement(track) || std::any_of(track->m_appendedTracks.begin(), track->m_appendedTracks.end(), ownsReplacement);
@@ -96,10 +106,41 @@ reDistributeAppendedTracks(Merge::MuxConfig &config,
       break;
     }
 
-  if (!targetFile)
+  if (targetFile) {
+    appendTracksTo(config, targetFile, toRedistribute);
     return;
+  }
 
-  appendTracksTo(config, targetFile, toRedistribute);
+  // No surviving regular tracks remain to append onto: promote each surviving
+  // appended file owning orphaned tracks to a top-level file so neither its
+  // append flag nor its tracks are left dangling.
+  QList<Merge::SourceFile *> orphanedFiles;
+  for (auto const &track : toRedistribute)
+    if (track->m_file && !orphanedFiles.contains(track->m_file))
+      orphanedFiles << track->m_file;
+
+  for (auto *file : orphanedFiles) {
+    if (file->isAppended() && file->m_appendedTo) {
+      auto &siblings = file->m_appendedTo->m_appendedFiles;
+      Merge::SourceFilePtr owned;
+      for (int idx = 0, count = siblings.size(); idx < count; ++idx)
+        if (siblings.at(idx).get() == file) {
+          owned = siblings.takeAt(idx);
+          break;
+        }
+      if (owned) {
+        owned->m_appended   = false;
+        owned->m_appendedTo = nullptr;
+        config.m_files << owned;
+      }
+    }
+
+    for (auto const &track : file->m_tracks) {
+      track->m_appendedTo = nullptr;
+      if (!config.m_tracks.contains(track.get()))
+        config.m_tracks << track.get();
+    }
+  }
 }
 
 void

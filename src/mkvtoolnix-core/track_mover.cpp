@@ -106,6 +106,10 @@ moveTracksUpOrDown(Merge::MuxConfig &config,
     }
 
     auto parent = track->m_appendedTo;
+    if (!parent) {
+      couldNotBeMoved[track] = true;
+      continue;
+    }
     auto index  = parent->m_appendedTracks.indexOf(track);
     auto target = index + direction;
 

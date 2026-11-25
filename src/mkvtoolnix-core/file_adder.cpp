@@ -135,7 +135,12 @@ void
 appendFilesTo(Merge::MuxConfig &config,
               Merge::SourceFile *appendTo,
               QVector<Merge::SourceFilePtr> const &files) {
-  if (!appendTo || files.isEmpty())
+  if (!appendTo || appendTo->isAdditionalPart() || files.isEmpty())
+    return;
+
+  auto hasRegularTrack = std::any_of(config.m_tracks.begin(), config.m_tracks.end(),
+                                     [](auto const *track) { return track->isRegular(); });
+  if (!hasRegularTrack)
     return;
 
   // Only top-level files can be appended to.
@@ -236,8 +241,9 @@ ownerOf(Merge::MuxConfig const &config,
 // a file that has been appended and un-appended against one freshly added.
 void
 detachLinks(Merge::SourceFile &file) {
-  file.m_appended   = false;
-  file.m_appendedTo = nullptr;
+  file.m_appended       = false;
+  file.m_additionalPart = false;
+  file.m_appendedTo     = nullptr;
 
   for (auto const &track : file.m_tracks) {
     track->m_appendedTo = nullptr;

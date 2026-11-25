@@ -13,6 +13,7 @@
 
 #include "common/common_pch.h"
 
+#include <mutex>
 #include <unordered_set>
 
 #include <ebml/EbmlDummy.h>
@@ -149,8 +150,10 @@ do_find_ebml_callbacks(libebml::EbmlCallbacks const &base,
 libebml::EbmlCallbacks const *
 find_ebml_callbacks(libebml::EbmlCallbacks const &base,
                     libebml::EbmlId const &id) {
+  static std::mutex s_mutex;
   static std::unordered_map<uint32_t, libebml::EbmlCallbacks const *> s_cache;
 
+  std::scoped_lock lock{s_mutex};
   auto itr = s_cache.find(id.GetValue());
   if (itr != s_cache.end())
     return itr->second;
@@ -194,8 +197,10 @@ do_find_ebml_callbacks(libebml::EbmlCallbacks const &base,
 libebml::EbmlCallbacks const *
 find_ebml_callbacks(libebml::EbmlCallbacks const &base,
                     char const *debug_name) {
+  static std::mutex s_mutex;
   static std::unordered_map<std::string, libebml::EbmlCallbacks const *> s_cache;
 
+  std::scoped_lock lock{s_mutex};
   auto itr = s_cache.find(debug_name);
   if (itr != s_cache.end())
     return itr->second;
@@ -236,8 +241,10 @@ do_find_ebml_parent_callbacks(libebml::EbmlCallbacks const &base,
 libebml::EbmlCallbacks const *
 find_ebml_parent_callbacks(libebml::EbmlCallbacks const &base,
                            libebml::EbmlId const &id) {
+  static std::mutex s_mutex;
   static std::unordered_map<uint32_t, libebml::EbmlCallbacks const *> s_cache;
 
+  std::scoped_lock lock{s_mutex};
   auto itr = s_cache.find(id.GetValue());
   if (itr != s_cache.end())
     return itr->second;
@@ -278,8 +285,10 @@ do_find_ebml_semantic(libebml::EbmlCallbacks const &base,
 libebml::EbmlSemantic const *
 find_ebml_semantic(libebml::EbmlCallbacks const &base,
                    libebml::EbmlId const &id) {
+  static std::mutex s_mutex;
   static std::unordered_map<uint32_t, libebml::EbmlSemantic const *> s_cache;
 
+  std::scoped_lock lock{s_mutex};
   auto itr = s_cache.find(id.GetValue());
   if (itr != s_cache.end())
     return itr->second;
@@ -436,56 +445,57 @@ find_element_in_master(libebml::EbmlMaster *master,
 
 static std::unordered_map<uint32_t, bool> const &
 get_deprecated_elements_by_id() {
-  static std::unordered_map<uint32_t, bool> s_elements;
+  static std::unordered_map<uint32_t, bool> const s_elements = []() {
+    std::unordered_map<uint32_t, bool> elements;
 
-  if (!s_elements.empty())
-    return s_elements;
+    elements[EBML_ID(libmatroska::KaxAudioPosition).GetValue()]              = true;
+    elements[EBML_ID(libmatroska::KaxBlockVirtual).GetValue()]               = true;
+    elements[EBML_ID(libmatroska::KaxClusterSilentTrackNumber).GetValue()]   = true;
+    elements[EBML_ID(libmatroska::KaxClusterSilentTracks).GetValue()]        = true;
+    elements[EBML_ID(libmatroska::KaxCodecDecodeAll).GetValue()]             = true;
+    elements[EBML_ID(libmatroska::KaxCodecDownloadURL).GetValue()]           = true;
+    elements[EBML_ID(libmatroska::KaxCodecInfoURL).GetValue()]               = true;
+    elements[EBML_ID(libmatroska::KaxCodecSettings).GetValue()]              = true;
+    elements[EBML_ID(libmatroska::KaxContentSigAlgo).GetValue()]             = true;
+    elements[EBML_ID(libmatroska::KaxContentSigHashAlgo).GetValue()]         = true;
+    elements[EBML_ID(libmatroska::KaxContentSigKeyID).GetValue()]            = true;
+    elements[EBML_ID(libmatroska::KaxContentSignature).GetValue()]           = true;
+    elements[EBML_ID(libmatroska::KaxCueRefCluster).GetValue()]              = true;
+    elements[EBML_ID(libmatroska::KaxCueRefCodecState).GetValue()]           = true;
+    elements[EBML_ID(libmatroska::KaxCueRefNumber).GetValue()]               = true;
+    elements[EBML_ID(libmatroska::KaxEncryptedBlock).GetValue()]             = true;
+    elements[EBML_ID(libmatroska::KaxFileReferral).GetValue()]               = true;
+    elements[EBML_ID(libmatroska::KaxFileUsedEndTime).GetValue()]            = true;
+    elements[EBML_ID(libmatroska::KaxFileUsedStartTime).GetValue()]          = true;
+    elements[EBML_ID(libmatroska::KaxOldStereoMode).GetValue()]              = true;
+    elements[EBML_ID(libmatroska::KaxReferenceFrame).GetValue()]             = true;
+    elements[EBML_ID(libmatroska::KaxReferenceOffset).GetValue()]            = true;
+    elements[EBML_ID(kax_reference_timestamp_c).GetValue()]                  = true;
+    elements[EBML_ID(libmatroska::KaxReferenceVirtual).GetValue()]           = true;
+    elements[EBML_ID(libmatroska::KaxSliceBlockAddID).GetValue()]            = true;
+    elements[EBML_ID(libmatroska::KaxSliceDelay).GetValue()]                 = true;
+    elements[EBML_ID(libmatroska::KaxSliceDuration).GetValue()]              = true;
+    elements[EBML_ID(libmatroska::KaxSliceFrameNumber).GetValue()]           = true;
+    elements[EBML_ID(libmatroska::KaxSliceLaceNumber).GetValue()]            = true;
+    elements[EBML_ID(libmatroska::KaxSlices).GetValue()]                     = true;
+    elements[EBML_ID(libmatroska::KaxTagDefaultBogus).GetValue()]            = true;
+    elements[EBML_ID(libmatroska::KaxTimeSlice).GetValue()]                  = true;
+    elements[EBML_ID(libmatroska::KaxTrackAttachmentLink).GetValue()]        = true;
+    elements[EBML_ID(libmatroska::KaxTrackMaxCache).GetValue()]              = true;
+    elements[EBML_ID(libmatroska::KaxTrackMinCache).GetValue()]              = true;
+    elements[EBML_ID(libmatroska::KaxTrackOffset).GetValue()]                = true;
+    elements[EBML_ID(kax_track_timestamp_scale_c).GetValue()]                = true;
+    elements[EBML_ID(libmatroska::KaxTrickMasterTrackSegmentUID).GetValue()] = true;
+    elements[EBML_ID(libmatroska::KaxTrickMasterTrackUID).GetValue()]        = true;
+    elements[EBML_ID(libmatroska::KaxTrickTrackFlag).GetValue()]             = true;
+    elements[EBML_ID(libmatroska::KaxTrickTrackSegmentUID).GetValue()]       = true;
+    elements[EBML_ID(libmatroska::KaxTrickTrackUID).GetValue()]              = true;
+    elements[EBML_ID(libmatroska::KaxVideoAspectRatio).GetValue()]           = true;
+    elements[EBML_ID(libmatroska::KaxVideoFrameRate).GetValue()]             = true;
+    elements[EBML_ID(libmatroska::KaxVideoGamma).GetValue()]                 = true;
 
-  s_elements[EBML_ID(libmatroska::KaxAudioPosition).GetValue()]              = true;
-  s_elements[EBML_ID(libmatroska::KaxBlockVirtual).GetValue()]               = true;
-  s_elements[EBML_ID(libmatroska::KaxClusterSilentTrackNumber).GetValue()]   = true;
-  s_elements[EBML_ID(libmatroska::KaxClusterSilentTracks).GetValue()]        = true;
-  s_elements[EBML_ID(libmatroska::KaxCodecDecodeAll).GetValue()]             = true;
-  s_elements[EBML_ID(libmatroska::KaxCodecDownloadURL).GetValue()]           = true;
-  s_elements[EBML_ID(libmatroska::KaxCodecInfoURL).GetValue()]               = true;
-  s_elements[EBML_ID(libmatroska::KaxCodecSettings).GetValue()]              = true;
-  s_elements[EBML_ID(libmatroska::KaxContentSigAlgo).GetValue()]             = true;
-  s_elements[EBML_ID(libmatroska::KaxContentSigHashAlgo).GetValue()]         = true;
-  s_elements[EBML_ID(libmatroska::KaxContentSigKeyID).GetValue()]            = true;
-  s_elements[EBML_ID(libmatroska::KaxContentSignature).GetValue()]           = true;
-  s_elements[EBML_ID(libmatroska::KaxCueRefCluster).GetValue()]              = true;
-  s_elements[EBML_ID(libmatroska::KaxCueRefCodecState).GetValue()]           = true;
-  s_elements[EBML_ID(libmatroska::KaxCueRefNumber).GetValue()]               = true;
-  s_elements[EBML_ID(libmatroska::KaxEncryptedBlock).GetValue()]             = true;
-  s_elements[EBML_ID(libmatroska::KaxFileReferral).GetValue()]               = true;
-  s_elements[EBML_ID(libmatroska::KaxFileUsedEndTime).GetValue()]            = true;
-  s_elements[EBML_ID(libmatroska::KaxFileUsedStartTime).GetValue()]          = true;
-  s_elements[EBML_ID(libmatroska::KaxOldStereoMode).GetValue()]              = true;
-  s_elements[EBML_ID(libmatroska::KaxReferenceFrame).GetValue()]             = true;
-  s_elements[EBML_ID(libmatroska::KaxReferenceOffset).GetValue()]            = true;
-  s_elements[EBML_ID(kax_reference_timestamp_c).GetValue()]                  = true;
-  s_elements[EBML_ID(libmatroska::KaxReferenceVirtual).GetValue()]           = true;
-  s_elements[EBML_ID(libmatroska::KaxSliceBlockAddID).GetValue()]            = true;
-  s_elements[EBML_ID(libmatroska::KaxSliceDelay).GetValue()]                 = true;
-  s_elements[EBML_ID(libmatroska::KaxSliceDuration).GetValue()]              = true;
-  s_elements[EBML_ID(libmatroska::KaxSliceFrameNumber).GetValue()]           = true;
-  s_elements[EBML_ID(libmatroska::KaxSliceLaceNumber).GetValue()]            = true;
-  s_elements[EBML_ID(libmatroska::KaxSlices).GetValue()]                     = true;
-  s_elements[EBML_ID(libmatroska::KaxTagDefaultBogus).GetValue()]            = true;
-  s_elements[EBML_ID(libmatroska::KaxTimeSlice).GetValue()]                  = true;
-  s_elements[EBML_ID(libmatroska::KaxTrackAttachmentLink).GetValue()]        = true;
-  s_elements[EBML_ID(libmatroska::KaxTrackMaxCache).GetValue()]              = true;
-  s_elements[EBML_ID(libmatroska::KaxTrackMinCache).GetValue()]              = true;
-  s_elements[EBML_ID(libmatroska::KaxTrackOffset).GetValue()]                = true;
-  s_elements[EBML_ID(kax_track_timestamp_scale_c).GetValue()]                = true;
-  s_elements[EBML_ID(libmatroska::KaxTrickMasterTrackSegmentUID).GetValue()] = true;
-  s_elements[EBML_ID(libmatroska::KaxTrickMasterTrackUID).GetValue()]        = true;
-  s_elements[EBML_ID(libmatroska::KaxTrickTrackFlag).GetValue()]             = true;
-  s_elements[EBML_ID(libmatroska::KaxTrickTrackSegmentUID).GetValue()]       = true;
-  s_elements[EBML_ID(libmatroska::KaxTrickTrackUID).GetValue()]              = true;
-  s_elements[EBML_ID(libmatroska::KaxVideoAspectRatio).GetValue()]           = true;
-  s_elements[EBML_ID(libmatroska::KaxVideoFrameRate).GetValue()]             = true;
-  s_elements[EBML_ID(libmatroska::KaxVideoGamma).GetValue()]                 = true;
+    return elements;
+  }();
 
   return s_elements;
 }
@@ -782,8 +792,10 @@ must_be_present_in_master_by_id(libebml::EbmlId const &id) {
 
 bool
 must_be_present_in_master(libebml::EbmlId const &id) {
+  static std::mutex s_mutex;
   static std::unordered_map<uint32_t, bool> s_must_be_present;
 
+  std::scoped_lock lock{s_mutex};
   auto itr = s_must_be_present.find(id.GetValue());
 
   if (itr != s_must_be_present.end())
