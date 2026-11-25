@@ -160,7 +160,21 @@ fn normalize_path(path: &Path) -> PathBuf {
         match component {
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
-                let _ = normalized.pop();
+                // Never collapse `prev/..` across a symlink or non-directory;
+                // lexically popping a symlink changes the resolved path.
+                let can_pop = normalized
+                    .components()
+                    .next_back()
+                    .is_some_and(|c| matches!(c, std::path::Component::Normal(_)))
+                    && match std::fs::symlink_metadata(&normalized) {
+                        Ok(meta) => meta.file_type().is_dir(),
+                        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+                    };
+                if can_pop {
+                    let _ = normalized.pop();
+                } else {
+                    normalized.push(component.as_os_str());
+                }
             }
             c => normalized.push(c.as_os_str()),
         }
@@ -171,12 +185,19 @@ fn normalize_path(path: &Path) -> PathBuf {
 /// Parent of the directory currently being listed and the name of the directory being left.
 /// Uses `std::path::absolute` without canonicalizing so symlinks are not rewritten.
 pub fn parent_directory(typed: &str) -> Option<(String, String)> {
-    let path = if typed == ".." || typed.ends_with("/..") {
+    let path = if typed == ".." || typed.ends_with("/..") || typed.ends_with("\\..") {
         PathBuf::from(expand(typed))
     } else {
         split(typed).0
     };
-    let directory = normalize_path(&std::path::absolute(path).ok()?);
+    let mut directory = normalize_path(&std::path::absolute(path).ok()?);
+    if matches!(
+        directory.components().next_back(),
+        Some(std::path::Component::ParentDir)
+    ) && let Ok(resolved) = std::fs::canonicalize(&directory)
+    {
+        directory = resolved;
+    }
     let left = directory.file_name()?.to_str()?.to_owned();
     let parent = directory.parent()?;
     parent.to_str()?;
@@ -697,5 +718,27 @@ mod tests {
         assert_eq!(results[0].name, "target.mkv");
 
         let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn absolutize_does_not_lexically_collapse_parent_across_symlink() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let real_a = root.path().join("nas/s1");
+        let real_b = root.path().join("nas/s2");
+        std::fs::create_dir_all(&real_a).expect("s1");
+        std::fs::create_dir_all(&real_b).expect("s2");
+        let target_file = real_b.join("ep.mkv");
+        std::fs::write(&target_file, b"ok").expect("ep.mkv");
+
+        let link = root.path().join("link_s1");
+        std::os::unix::fs::symlink(&real_a, &link).expect("symlink");
+
+        let input = format!("{}/../s2/ep.mkv", link.display());
+        let resolved = absolutize(&input);
+        assert!(
+            std::path::Path::new(&resolved).is_file(),
+            "absolutize collapsed symlink/.. to a nonexistent path: {resolved}"
+        );
     }
 }

@@ -407,16 +407,28 @@ impl Job {
                 // that libopus does accept. Lossless codecs (such as flac) are
                 // skipped when no layouts are declared so non-standard lossless
                 // layouts (2.1, 3.1, 4.1, 6.0, 6.1, 7.0) are not remixed.
+                const AAC_AT_RATES: &str =
+                    "48000|44100|32000|24000|22050|16000|12000|11025|8000";
+                let rates = (codec == "aac_at").then(|| format!(":sample_rates={AAC_AT_RATES}"));
                 if !self.layouts.is_empty() {
                     arguments.extend([
                         "-af".into(),
-                        format!("aformat=channel_layouts={}", self.layouts.join("|")).into(),
+                        format!(
+                            "aformat=channel_layouts={}{}",
+                            self.layouts.join("|"),
+                            rates.as_deref().unwrap_or("")
+                        )
+                        .into(),
                     ]);
                 } else if !is_lossless_codec(codec) {
                     const CANONICAL: &str = "7.1|6.1|5.1|5.0|quad|3.0|stereo|mono";
                     arguments.extend([
                         "-af".into(),
-                        format!("aformat=channel_layouts={CANONICAL}").into(),
+                        format!(
+                            "aformat=channel_layouts={CANONICAL}{}",
+                            rates.as_deref().unwrap_or("")
+                        )
+                        .into(),
                     ]);
                 }
                 arguments.extend(["-c:a".into(), codec.into()]);
@@ -1584,5 +1596,17 @@ Input #0, mpegts, from 'multi.ts':
         assert_eq!(super::tail_utf8(multi, 5), "éé");
         assert_eq!(super::tail_utf8(multi, 4), "éé");
         assert_eq!(super::tail_utf8(multi, 3), "é");
+    }
+
+    #[test]
+    fn aac_at_adds_audiotoolbox_sample_rate_filter() {
+        let args = job(Some("aac_at")).arguments();
+        let af = value_of(&args, "-af")
+            .and_then(OsStr::to_str)
+            .expect("aac_at should include -af");
+        assert!(
+            af.contains(":sample_rates=48000|44100|"),
+            "aac_at filter missing AudioToolbox sample rates: {af}"
+        );
     }
 }

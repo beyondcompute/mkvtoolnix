@@ -5057,3 +5057,39 @@ use unicode_segmentation::UnicodeSegmentation;
             "Mode::Confirming must cover the background panes"
         );
     }
+
+    #[test]
+    fn hidden_panes_cannot_receive_or_keep_focus_and_opening_accepts_space_without_match() {
+        let json = r#"{
+            "global": {"destination": "/tmp/out.mkv"},
+            "files": [{"id": "f0", "fileName": "/a.mkv"}],
+            "tracks": [{"id": "t0", "type": "audio", "copy": true, "file": "f0"}]
+        }"#;
+        let mut app = App::new(serde_json::from_str(json).expect("fixture"));
+        app.set_pane_visibility(false, false);
+
+        assert!(!app.is_available(Action::Focus(Pane::Files)));
+        assert!(!app.is_available(Action::Focus(Pane::Properties)));
+        assert_eq!(app.focus(), Focus::Tracks);
+        // Pressing Up at row 0 must not jump focus into hidden Files pane.
+        assert!(!app.is_available(Action::MoveCursor(Direction::Up)));
+
+        // If Files was focused and then disappears on resize, focus returns to Tracks.
+        app.set_pane_visibility(true, true);
+        app.act(Action::Focus(Pane::Files));
+        assert_eq!(app.focus(), Focus::Files);
+        app.set_pane_visibility(false, true);
+        assert_eq!(app.focus(), Focus::Tracks);
+
+        // Opening allows typing spaces when no completion row is chosen.
+        app.act(Action::Open);
+        for ch in "/nonexistent_dir_xyz/My Movie".chars() {
+            app.key_in_opening(KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+        let field = app.opening().expect("opening");
+        assert!(
+            field.query().ends_with("My Movie"),
+            "space was swallowed while typing unmatched path: {:?}",
+            field.query()
+        );
+    }

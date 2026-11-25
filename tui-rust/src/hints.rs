@@ -100,7 +100,7 @@ pub fn hint_state(
         }
 
         if actions.contains(&Action::ClearCell) {
-            return (label, true);
+            return ("cancel", true);
         }
     }
 

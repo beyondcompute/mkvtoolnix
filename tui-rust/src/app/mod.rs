@@ -185,6 +185,8 @@ pub struct App {
     editable: Vec<crate::layout::Column>,
     seen_measuring: std::collections::HashMap<String, std::time::Instant>,
     showing: (usize, usize),
+    files_visible: bool,
+    properties_visible: bool,
     measures: bool,
     pub message: Option<String>,
     pub running: bool,
@@ -292,6 +294,8 @@ impl App {
             supports_cover_art: false,
             opened_in: None,
             showing: (0, 0),
+            files_visible: true,
+            properties_visible: true,
         }
     }
 
@@ -519,7 +523,7 @@ impl App {
                 (Focus::Tracks, _) if let Some(column) = self.next_cell(side) => {
                     Some(Transition::SelectCell(column))
                 }
-                (Focus::Tracks, Side::Right) if self.current_track().is_some() => {
+                (Focus::Tracks, Side::Right) if self.has_content(Pane::Properties) => {
                     Some(Transition::Focus(Focus::Properties))
                 }
                 (Focus::Properties, Side::Left) => Some(Transition::Focus(Focus::Tracks)),

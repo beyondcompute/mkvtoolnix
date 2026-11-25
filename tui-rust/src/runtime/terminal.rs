@@ -219,6 +219,7 @@ pub fn interactive(
             .unwrap_or(0);
 
         application.set_viewport(track_rows, file_rows, properties_rows, properties_lines);
+        application.set_pane_visibility(panes.files.is_some(), panes.editor.is_some());
         let mut property_lines = vec![None; properties_lines];
         if let Some(body) = properties_body {
             for (line, property) in body.properties {
@@ -386,7 +387,10 @@ pub fn interactive(
                     continue;
                 }
 
-                if let Some(page) = drawn.log.filter(|_| key.modifiers.is_empty()) {
+                if let Some(page) = drawn
+                    .log
+                    .filter(|_| key.modifiers.is_empty() && application.focus() != app::Focus::Properties)
+                {
                     use app::Direction;
                     use crossterm::event::KeyCode;
 
@@ -583,6 +587,12 @@ pub fn interactive(
                 let dragged = pointer.on_a_bar(mouse.kind, &drawn.bars, mouse.column, mouse.row);
 
                 if holding || !dragged.is_empty() {
+                    if matches!(
+                        mouse.kind,
+                        event::MouseEventKind::Down(event::MouseButton::Left)
+                    ) {
+                        reordering = None;
+                    }
                     for action in dragged {
                         if application.is_available(action) {
                             application.act(action);
@@ -608,7 +618,10 @@ pub fn interactive(
                         .iter()
                         .find(|spot| spot.holds(mouse.column, mouse.row))
                 {
-                    // Route clicking "enter change"/"enter choose" on the Language cell through language_key.
+                    pointer.reset();
+                    reordering = None;
+                    // Route clicking "enter change"/"enter choose" and "ctrl+u cancel"
+                    // on the Language cell through language_key so mouse matches keyboard.
                     if spot.action == Action::Edit && application.cell_takes_text() {
                         language_key(
                             &mut client,
@@ -621,10 +634,28 @@ pub fn interactive(
                             &mut reordering,
                         );
                         Vec::new()
+                    } else if spot.action == Action::ClearCell && application.typing().is_some() {
+                        language_key(
+                            &mut client,
+                            &mut encoder,
+                            &mut application,
+                            crossterm::event::KeyEvent::new(
+                                crossterm::event::KeyCode::Char('u'),
+                                crossterm::event::KeyModifiers::CONTROL,
+                            ),
+                            &mut reordering,
+                        );
+                        Vec::new()
                     } else {
                         vec![spot.action]
                     }
                 } else {
+                    if matches!(
+                        mouse.kind,
+                        event::MouseEventKind::Down(event::MouseButton::Left)
+                    ) {
+                        reordering = None;
+                    }
                     let offsets = mouse::Offsets {
                         tracks: application.tracks.offset(),
                         files: application.files.offset(),

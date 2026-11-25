@@ -502,7 +502,13 @@ impl App {
         self.mode.opening()?;
         self.message = None;
 
-        let Some(action) = find_surface_action(OPENING_KEYS, key, modifiers, |_| true) else {
+        let has_choice = self
+            .mode
+            .opening()
+            .is_some_and(|field| field.chosen().is_some());
+        let Some(action) = find_surface_action(OPENING_KEYS, key, modifiers, |action| {
+            action != OpeningAction::Mark || has_choice
+        }) else {
             if let KeyCode::Char(character) = key
                 && !modifiers.intersects(
                     KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,

@@ -63,6 +63,26 @@ pub fn dispatch_actions<B: ratatui::backend::Backend>(
             continue;
         }
 
+        if matches!(
+            action,
+            app::Action::ActivateCell(_, crate::layout::Column::Language)
+        ) {
+            application.act(action);
+            if application.cell_takes_text() {
+                language_key(
+                    client,
+                    encoder,
+                    application,
+                    crossterm::event::KeyEvent::new(
+                        crossterm::event::KeyCode::Enter,
+                        crossterm::event::KeyModifiers::NONE,
+                    ),
+                    reordering,
+                );
+            }
+            continue;
+        }
+
         let Some(request) = application.act(action) else {
             continue;
         };

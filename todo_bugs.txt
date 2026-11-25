@@ -568,21 +568,21 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     click through `stop_typing` (or disable clickable `ctrl+u` during choosing),
     and fix Up/Down hint availability logic.
 
-[ ] Normalize NFC/NFD Unicode filenames in `existingMuxOutputs` on macOS APFS.
+[x] Normalize NFC/NFD Unicode filenames in `existingMuxOutputs` on macOS APFS.
     Files: src/mkvtoolnix-gui/merge/mux_output.cpp:389-422
     Problem: `mkvmerge` normalizes CLI output paths to NFD on macOS while
     `existingMuxOutputs` matches NFC regex against NFD `readdir` entries, missing
     existing split files and failing at `publish()`.
     Fix: Normalize both `name` and `existing` with `NormalizationForm_D` on `SYS_APPLE`.
 
-[ ] Preserve custom user destination when `m_destinationAuto` is empty in `computeDestination`.
+[x] Preserve custom user destination when `m_destinationAuto` is empty in `computeDestination`.
     Files: src/mkvtoolnix-core/destination.cpp:92-96
     Problem: `&& !config.m_destinationAuto.isEmpty()` disables the custom-destination
     guard whenever `m_destinationAuto` is empty, silently overwriting custom paths.
     Fix: Remove `&& !config.m_destinationAuto.isEmpty()` so any non-empty custom
     destination differing from `m_destinationAuto` is preserved unless `force`.
 
-[ ] Clear stale title/destination when `merge.removeFiles` closes the last file and refresh destination on partial removal.
+[x] Clear stale title/destination when `merge.removeFiles` closes the last file and refresh destination on partial removal.
     Files: src/mkvtoolnix-core/rpc.cpp:1739-1762, src/mkvtoolnix-core/file_remover.cpp:186-189
     Problem: Closing the last file leaves stale `m_title`/`m_destination` for the
     next added file; partial removal skips `refreshDestination` (leaving `.mkv`
@@ -590,7 +590,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     Fix: Clear title/destination per settings when `m_files` becomes empty, else
     call `refreshDestination` before recording undo.
 
-[ ] Fix CLI `candrop` NULL-deref SEGFAULT, silent index-0 misresolution on bad specs, and missed ID dedup / arg validation.
+[x] Fix CLI `candrop` NULL-deref SEGFAULT, silent index-0 misresolution on bad specs, and missed ID dedup / arg validation.
     Files: src/mkvtoolnix-core/main.cpp:483-608, src/mkvtoolnix-core/session.cpp:44-87
     Problem: Invalid track specs push `nullptr` into `canDropTracks` (SEGFAULT);
     `toInt()` without `ok` check resolves non-numeric specs to index 0; `move`/
@@ -598,7 +598,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     Fix: Validate `ok && parts.size() <= 2`, null-check resolved targets/tracks,
     deduplicate IDs, and validate direction/subcommand strictly.
 
-[ ] Support non-Matroska and Vorbis-comment `METADATA_BLOCK_PICTURE` embedded attachments in `viewAttachment`/`applyCoverArt` and harden `embeddedImage`'s `mkvmerge` call.
+[x] Support non-Matroska and Vorbis-comment `METADATA_BLOCK_PICTURE` embedded attachments in `viewAttachment`/`applyCoverArt` and harden `embeddedImage`'s `mkvmerge` call.
     Files: src/mkvtoolnix-core/rpc.cpp:1627-1647, src/mkvtoolnix-core/cover_art.cpp:118-148
     Problem: `viewAttachment` fails on MP4/FLAC/OGG/ASS attachments; Matroska
     Vorbis-comment cover art fails both `viewAttachment` and `applyCoverArt`;
@@ -606,59 +606,59 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     Fix: Share an extraction helper that tries Matroska `extractAttachment()` and
     falls back to `mkvmerge --quiet` with `(` `source` `)` and drained output.
 
-[ ] Stop `merge.save` (`persistMetadata: true`) from permanently orphaning a `mkvtoolnix-metadata-XXXXXX` directory on every reopen-and-resave cycle.
+[x] Stop `merge.save` (`persistMetadata: true`) from permanently orphaning a `mkvtoolnix-metadata-XXXXXX` directory on every reopen-and-resave cycle.
     Files: src/mkvtoolnix-core/rpc.cpp:1045-1068, src/mkvtoolnix-core/metadata_files.cpp:74-105
     Problem: Resaving a reopened `.mtxcfg` always copies into a fresh metadata dir
     while live config keeps referencing the old dir, preventing cleanup forever.
     Fix: Reuse existing metadata files already living under `parentDir/mkvtoolnix-metadata-*`
     when saving in place (or clean superseded session-owned dirs cleanly).
 
-[ ] Support `merge.editTags` on MP4/FLAC/OGG tags rows using `row->m_simpleTags` (or serialize to XML cleanly).
+[x] Support `merge.editTags` on MP4/FLAC/OGG tags rows using `row->m_simpleTags` (or serialize to XML cleanly).
     Files: src/mkvtoolnix-core/rpc.cpp:1650-1697, src/mkvtoolnix-core/tags.cpp
     Problem: `merge.editTags` opens the source with Matroska-only `kax_analyzer_c`,
     failing on MP4/FLAC/OGG even though `m_simpleTags` is populated and TUI offers `x`.
     Fix: Build a `KaxTags` XML from `row->m_simpleTags` for non-Matroska containers.
 
-[ ] Case-fold `coverSlot()` names (`Cover.jpg`/`COVER.PNG`) and stop `coverArtContext` from overwriting an earlier `small_cover.*` slot.
+[x] Case-fold `coverSlot()` names (`Cover.jpg`/`COVER.PNG`) and stop `coverArtContext` from overwriting an earlier `small_cover.*` slot.
     Files: src/mkvtoolnix-core/cover_art.cpp:41-47,201-208
     Problem: `coverSlot` is case-sensitive while `reserved`/`previousName` case-fold,
     and `slots[*slot + 1]` assignment overwrites an existing explicit `small_cover.*`.
     Fix: Case-fold inside `coverSlot()` and guard `slots[*slot + 1].isNull()`.
 
-[ ] Clear read-only attribute before replacing viewed embedded attachments on Windows.
+[x] Clear read-only attribute before replacing viewed embedded attachments on Windows.
     Files: src/mkvtoolnix-core/attachments.cpp:422-448
     Problem: Second `viewAttachment` of the same embedded Matroska attachment fails
     on Windows because `QFile::remove` fails on the `0444` read-only file.
     Fix: Restore write permission before `QFile::remove` (or use `QTemporaryFile`).
 
-[ ] Append AudioToolbox sample-rate filter for `aac_at` so 88.2 / 96 / 192 kHz tracks encode cleanly on macOS.
+[x] Append AudioToolbox sample-rate filter for `aac_at` so 88.2 / 96 / 192 kHz tracks encode cleanly on macOS.
     Files: encode-rust/src/ffmpeg.rs:219,410-421
     Problem: `ffmpeg -h encoder=aac_at` omits `Supported sample rates:`, so hi-res
     tracks (>48 kHz) fail with `AudioToolbox init error: 1718449215`.
     Fix: Include `sample_rates=48000|44100|32000|24000|22050|16000|12000|11025|8000`
     in `aformat` when `codec == "aac_at"`.
 
-[ ] Stop `paths::absolutize` from lexically collapsing `symlink/..`.
+[x] Stop `paths::absolutize` from lexically collapsing `symlink/..`.
     Files: tui-rust/src/paths.rs:144-209
     Problem: `normalize_path` pops `symlink` on `ParentDir`, rewriting valid
     `symlink/../sibling` paths to the wrong directory in CLI/Open/Save.
     Fix: Preserve `..` across symlinks (only collapse `prev/..` when `prev` is a
     non-symlink directory or rely on `std::path::absolute`).
 
-[ ] Normalize Windows `\\?\` canonical paths in `cover_session.rs` to match Qt's `C:/...` for duplicate-image detection.
+[x] Normalize Windows `\\?\` canonical paths in `cover_session.rs` to match Qt's `C:/...` for duplicate-image detection.
     Files: tui-rust/src/cover_session.rs:135-159, tui-rust/src/paths.rs:13-30
     Problem: `std::fs::canonicalize()` returns `\\?\C:\...` on Windows while core
     emits `C:/...`, causing duplicate candidates and `PreviewCoverArt` rejection.
     Fix: Normalize path comparison / strip safe Windows verbatim prefix in `cover_session.rs`.
 
-[ ] Reset `reordering` (`MoveCheckpoint`) and stale `pointer.held`/`pointer.edge` on fresh mouse-down, scrollbar grabs, and status-bar clicks.
+[x] Reset `reordering` (`MoveCheckpoint`) and stale `pointer.held`/`pointer.edge` on fresh mouse-down, scrollbar grabs, and status-bar clicks.
     Files: tui-rust/src/runtime/terminal.rs:184-186,582-627, tui-rust/src/mouse.rs:271-294
     Problem: A dropped `MouseEventKind::Up` leaks `reordering` across unrelated
     drags (corrupting Undo across Tracks/Files) and leaves phantom autoscroll active.
     Fix: Clear `reordering` and stale drag/edge state on every fresh left-down,
     scrollbar grab, and status-bar click.
 
-[ ] Call `settle_focus()` and reset `properties`/`property_lines` when `App::encoded()` moves `tracks.cursor`.
+[x] Call `settle_focus()` and reset `properties`/`property_lines` when `App::encoded()` moves `tracks.cursor`.
     Files: tui-rust/src/app/encoding.rs:429-447
     Problem: Background encode completion moves `tracks.cursor` without clearing
     `property_lines` or settling focus/cell, allowing stale property edits on the
@@ -666,14 +666,14 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     Fix: Reset `properties` / `property_lines` and call `settle_focus()` whenever
     `encoded()` changes the current track.
 
-[ ] Prevent hidden `Files` / `Properties` panes from holding or receiving focus on short/narrow terminals.
+[x] Prevent hidden `Files` / `Properties` panes from holding or receiving focus on short/narrow terminals.
     Files: tui-rust/src/app/navigation.rs:127-175, tui-rust/src/runtime/terminal.rs:197-228
     Problem: When `Layout::split` hides `Files` or `Properties`, focus can still
     move off-screen into the hidden pane where `Ctrl+U` closes an invisible file.
     Fix: Track pane visibility in `App` from `set_viewport()`, gate focus/navigation
     on visibility, and run `settle_focus()` when a focused pane disappears.
 
-[ ] Route Tracks `Language` cell clicks and fix status-bar `"ctrl+u"` click-vs-key divergence during `Mode::Choosing`.
+[x] Route Tracks `Language` cell clicks and fix status-bar `"ctrl+u"` click-vs-key divergence during `Mode::Choosing`.
     Files: tui-rust/src/runtime/dispatch.rs:57-79, tui-rust/src/runtime/terminal.rs:611-626,
            tui-rust/src/hints.rs:102-104
     Problem: Clicking a `Language` cell in Tracks does nothing; clicking `"ctrl+u clear"`
@@ -681,7 +681,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     Fix: Open language chooser on `ActivateCell(_, Column::Language)` in `dispatch_actions`,
     route `"ctrl+u"` click through `language_key` when typing, and label it `"cancel"`.
 
-[ ] Stop `Log::Viewer` from hijacking `PgUp`/`PgDn` when `Focus::Properties` is focused, and allow typing `Space` in `Opening` when `chosen().is_none()`.
+[x] Stop `Log::Viewer` from hijacking `PgUp`/`PgDn` when `Focus::Properties` is focused, and allow typing `Space` in `Opening` when `chosen().is_none()`.
     Files: tui-rust/src/runtime/terminal.rs:389-403, tui-rust/src/app/opening.rs:505-521
     Problem: `Log::Viewer` intercepts `PgUp`/`PgDn` even when `Properties` is focused;
     `Opening` matches `OpeningAction::Mark` on `Space` even with no completion entry,
@@ -689,7 +689,7 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     Fix: Let `Focus::Properties` keep `PgUp`/`PgDn`, and filter `OpeningAction::Mark`
     on `field.chosen().is_some()` in `key_in_opening`.
 
-[ ] Fix short-terminal layout bugs in `ui/cover_art.rs` (dropped Apply button, blank line hiding errors, empty `" Will rename (N):"` header).
+[x] Fix short-terminal layout bugs in `ui/cover_art.rs` (dropped Apply button, blank line hiding errors, empty `" Will rename (N):"` header).
     Files: tui-rust/src/ui/cover_art.rs:290-415,478
     Problem: Short heights clip the focused Apply button, hide error messages behind
     an empty spacer row at height 9, and render a solitary `" Will rename (N):"` header.

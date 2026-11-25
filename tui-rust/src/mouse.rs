@@ -206,6 +206,11 @@ impl Pointer {
                     return Vec::new();
                 };
 
+                self.held = None;
+                self.edge = None;
+                self.pressed = None;
+                self.moved = false;
+                self.last_drag_row = None;
                 self.bar = Some((bar.pane, bar.grab(y)));
 
                 vec![Action::ScrollTo(bar.pane, bar.offset_at(y, bar.grab(y)))]

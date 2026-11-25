@@ -54,7 +54,7 @@ pub(super) fn box_width(area: Rect) -> u16 {
     area.width.saturating_sub(8).clamp(20, 72).min(area.width)
 }
 
-fn window(at: usize, total: usize, most: usize) -> usize {
+pub(super) fn window(at: usize, total: usize, most: usize) -> usize {
     let listed = total.min(most);
     at.saturating_sub(listed.saturating_sub(1))
         .min(total.saturating_sub(listed))

@@ -134,14 +134,20 @@ impl Editing {
 
     fn stage(&mut self, path: &Path) -> Result<(), String> {
         let (canonical, _) = crate::paths::cover_image(path)?;
-        let canonical = canonical
-            .to_str()
-            .ok_or("The image path is not valid Unicode")?
-            .to_owned();
-        let existing = self
-            .candidates
-            .iter()
-            .position(|candidate| candidate.path.as_ref() == Some(&canonical));
+        let canonical = strip_verbatim_prefix(
+            canonical
+                .to_str()
+                .ok_or("The image path is not valid Unicode")?,
+        );
+        let comparable = comparable_cover_path(&canonical);
+        let existing = self.candidates.iter().position(|candidate| {
+            candidate
+                .path
+                .as_deref()
+                .map(comparable_cover_path)
+                .as_deref()
+                == Some(comparable.as_str())
+        });
         let name = path.file_name().ok_or("The image path has no filename")?;
         let id = ImageId(existing.unwrap_or(self.candidates.len()));
         if !self.dialog.assign_opened_image(id) {
@@ -156,5 +162,46 @@ impl Editing {
         }
         self.picker = None;
         Ok(())
+    }
+}
+
+fn strip_verbatim_prefix(path: &str) -> String {
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        path.to_owned()
+    }
+}
+
+fn comparable_cover_path(path: &str) -> String {
+    let stripped = strip_verbatim_prefix(path).replace('\\', "/");
+    #[cfg(windows)]
+    {
+        stripped.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        stripped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_verbatim_path_matches_qt_canonical_path() {
+        let rust_canonical = strip_verbatim_prefix(r"\\?\C:\art\poster.jpg");
+        assert_eq!(rust_canonical, r"C:\art\poster.jpg");
+        assert_eq!(
+            comparable_cover_path(&rust_canonical),
+            comparable_cover_path("C:/art/poster.jpg")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\UNC\server\share\cover.png"),
+            r"\\server\share\cover.png"
+        );
     }
 }

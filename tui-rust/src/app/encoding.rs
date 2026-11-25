@@ -440,9 +440,16 @@ impl App {
                 .map(|track| track.id.as_str())
                 == Some(made.as_str())
         }) {
+            let was_on = self.current_track().map(|track| track.id.clone());
             let rows = self.rows().len();
             self.tracks.place(at, rows);
             self.tracks.follow(rows, self.showing.0);
+            self.settle_focus();
+            if self.current_track().map(|track| track.id.as_str()) != was_on.as_deref() {
+                self.properties.scroll_to(0);
+                self.properties.place(0);
+                self.property_lines.clear();
+            }
         }
     }
 

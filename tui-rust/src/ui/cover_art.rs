@@ -287,7 +287,7 @@ fn rename_status(
     room: usize,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
-    if renames.is_empty() || room == 0 {
+    if renames.is_empty() || room < 2 {
         return Vec::new();
     }
     let listed = room - 1;
@@ -380,7 +380,7 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
                 }
                 lines.push(line);
             }
-            let room = body_room.saturating_sub(lines.len() + 2);
+            let room = body_room.saturating_sub(lines.len() + 1);
             let error_line = usize::from(error.is_some() && room > 0);
             let status_gap = usize::from(!renames.is_empty() && room >= error_line + 3);
             let rename_lines = rename_status(renames, cells, room - status_gap - error_line, theme);
@@ -412,6 +412,17 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
                 }],
                 theme,
             ));
+            if lines.len() > body_room {
+                let focused_row = match control {
+                    Control::Selector(slot) => Slot::ALL
+                        .iter()
+                        .position(|candidate| *candidate == slot)
+                        .unwrap_or(0),
+                    Control::Apply => lines.len().saturating_sub(1),
+                };
+                let start = path_box::window(focused_row, lines.len(), body_room);
+                lines = lines.into_iter().skip(start).take(body_room).collect();
+            }
             let hint = cover_keys_row(&dialog.focus, ready);
             (
                 " cover art ".to_string(),

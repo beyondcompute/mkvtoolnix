@@ -107,6 +107,13 @@ impl App {
         }
     }
 
+    /// Updates whether the optional `Files` and `Properties` panes are currently visible on screen.
+    pub fn set_pane_visibility(&mut self, files: bool, properties: bool) {
+        self.files_visible = files;
+        self.properties_visible = properties;
+        self.settle_focus();
+    }
+
     pub(super) fn settle_focus(&mut self) {
         let rows = self.rows();
         if let Some(row) = rows.get(self.tracks.cursor())
@@ -125,17 +132,19 @@ impl App {
         }
 
         self.focus = match self.focus {
-            Focus::Files if !self.facts.open() => Focus::Tracks,
-            Focus::Tracks if self.rows().is_empty() && self.facts.open() => Focus::Files,
-            Focus::Properties if self.current_track().is_none() => {
-                if self.rows().is_empty() && self.facts.open() {
+            Focus::Files if !self.has_content(Pane::Files) => Focus::Tracks,
+            Focus::Tracks if self.rows().is_empty() && self.has_content(Pane::Files) => {
+                Focus::Files
+            }
+            Focus::Properties if !self.has_content(Pane::Properties) => {
+                if self.rows().is_empty() && self.has_content(Pane::Files) {
                     Focus::Files
                 } else {
                     Focus::Tracks
                 }
             }
             Focus::Destination if self.facts.destination().is_none() => {
-                if self.rows().is_empty() && self.facts.open() {
+                if self.rows().is_empty() && self.has_content(Pane::Files) {
                     Focus::Files
                 } else {
                     Focus::Tracks
@@ -161,9 +170,9 @@ impl App {
 
     pub(super) fn has_content(&self, pane: Pane) -> bool {
         match pane {
-            Pane::Files => self.facts.open(),
+            Pane::Files => self.files_visible && self.facts.open(),
             Pane::Tracks => !self.rows().is_empty(),
-            Pane::Properties => self.current_track().is_some(),
+            Pane::Properties => self.properties_visible && self.current_track().is_some(),
         }
     }
 
@@ -213,7 +222,7 @@ impl App {
                         (self.properties.scroll() > 0).then_some(Movement::Scroll(direction, 1))
                     })
                     .or_else(|| {
-                        self.facts.open().then(|| Movement::To {
+                        self.has_content(Pane::Files).then(|| Movement::To {
                             focus: Focus::Files,
                             index: self.state.files.len() - 1,
                             take_focus: true,
@@ -246,11 +255,13 @@ impl App {
             (Focus::Properties, Direction::Up) if self.properties.scroll() > 0 => {
                 Some(Movement::Scroll(direction, 1))
             }
-            (Focus::Properties, Direction::Up) => self.facts.open().then(|| Movement::To {
-                focus: Focus::Files,
-                index: self.state.files.len() - 1,
-                take_focus: true,
-            }),
+            (Focus::Properties, Direction::Up) => {
+                self.has_content(Pane::Files).then(|| Movement::To {
+                    focus: Focus::Files,
+                    index: self.state.files.len() - 1,
+                    take_focus: true,
+                })
+            }
             (Focus::Properties, Direction::Down) => (self.properties.scroll()
                 < self.properties_limit())
             .then_some(Movement::Scroll(direction, 1))
@@ -270,7 +281,7 @@ impl App {
                         take_focus: true,
                     })
                     .or_else(|| {
-                        self.facts.open().then(|| Movement::To {
+                        self.has_content(Pane::Files).then(|| Movement::To {
                             focus: Focus::Files,
                             index: self.state.files.len() - 1,
                             take_focus: true,
@@ -308,8 +319,7 @@ impl App {
                                 .then_some(Movement::Focus(Focus::Destination))
                         }),
                     Side::Right => self
-                        .current_track()
-                        .is_some()
+                        .has_content(Pane::Properties)
                         .then_some(Movement::PropertiesEdge(Direction::Up))
                         .or_else(|| {
                             (!self.rows().is_empty()).then_some(Movement::To {
@@ -344,15 +354,14 @@ impl App {
                         take_focus: true,
                     })
                     .or_else(|| {
-                        self.facts.open().then(|| Movement::To {
+                        self.has_content(Pane::Files).then(|| Movement::To {
                             focus: Focus::Files,
                             index: self.state.files.len() - 1,
                             take_focus: true,
                         })
                     }),
                 Side::Right => self
-                    .current_track()
-                    .is_some()
+                    .has_content(Pane::Properties)
                     .then_some(Movement::PropertiesEdge(Direction::Down))
                     .or_else(|| {
                         (!self.rows().is_empty()).then(|| Movement::To {
@@ -362,7 +371,7 @@ impl App {
                         })
                     })
                     .or_else(|| {
-                        self.facts.open().then(|| Movement::To {
+                        self.has_content(Pane::Files).then(|| Movement::To {
                             focus: Focus::Files,
                             index: self.state.files.len() - 1,
                             take_focus: true,
