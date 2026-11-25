@@ -175,7 +175,7 @@ MuxJob::processFinished(int exitCode,
               :                                      Job::Failed;
 
   if (p->output && ((status == Job::DoneOk) || (status == Job::DoneWarnings))) {
-    if (!p->output->publish(false, p->approvedOutputFiles, [this, &status](QString const &message, bool warning) {
+    if (!p->output->publish(!Util::Settings::get().m_warnBeforeOverwriting, p->approvedOutputFiles, [this, &status](QString const &message, bool warning) {
           Q_EMIT lineRead(message, warning ? WarningLine : ErrorLine);
           if (warning)
             status = Job::DoneWarnings;

@@ -36,6 +36,7 @@
 #include "mkvtoolnix-gui/util/kax_info.h"
 #include "mkvtoolnix-gui/util/message_box.h"
 #include "mkvtoolnix-gui/util/model.h"
+#include "mkvtoolnix-gui/util/process_x.h"
 #include "mkvtoolnix-gui/util/serial_worker_queue.h"
 #include "mkvtoolnix-gui/util/tree.h"
 #include "mkvtoolnix-gui/watch_jobs/tool.h"
@@ -180,8 +181,13 @@ Tab::save() {
   job->setDateAdded(QDateTime::currentDateTime());
   job->setDescription(job->displayableDescription());
 
-  if (!MainWindow::jobTool()->addJob(std::static_pointer_cast<Jobs::Job>(job)))
+  try {
+    if (!MainWindow::jobTool()->addJob(std::static_pointer_cast<Jobs::Job>(job)))
+      return false;
+  } catch (Util::ProcessX const &ex) {
+    showError(Q(ex.what()));
     return false;
+  }
 
   if (Util::Settings::get().m_switchToJobOutputAfterStarting)
     MainWindow::get()->switchToTool(MainWindow::watchJobTool());

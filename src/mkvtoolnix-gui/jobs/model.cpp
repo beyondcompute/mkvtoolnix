@@ -786,6 +786,11 @@ Model::loadJobs() {
   }
 
   for (auto const &entry : loaded) {
+    auto canonical = QFileInfo{entry.job->queueFileName()}.fileName();
+    // A failed read of the canonical file must not hand control to an alias.
+    if ((QFileInfo{entry.paths.first()}.fileName() != canonical) && jobQueueFiles.contains(canonical))
+      continue;
+
     entry.job->setQueueFiles(entry.paths);
     if (entry.job->isModified())
       saveQueueFileWithLogging(*entry.job);
