@@ -76,3 +76,14 @@ existing metadata formats.
 The original source inventory, rejected designs, and experimental details
 are available in Git at
 `git show d933a1f3e:doc/frontend-decoupling/README.md`.
+
+## Identification schema versioning
+
+`ID_JSON_FORMAT_VERSION` in [id_result.h](../../src/merge/id_result.h) remains
+at upstream `21`. Fork additions to `mkvmerge -J` such as `simple_tags` on
+tags entries are purely additive JSON properties: bumping the upstream version
+number to `22` would collide with a future upstream v22 schema. To invalidate
+stale pre-fork identification caches without bumping the upstream version
+number, `FileIdentifier::cacheProperties()` records
+`identificationFormatVersion` in the cache metadata so entries created before
+that key existed miss automatically.

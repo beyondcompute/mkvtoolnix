@@ -3,7 +3,9 @@
 #if defined(SYS_WINDOWS)
 # include <windows.h>
 #else
+# include <fcntl.h>
 # include <sys/stat.h>
+# include <unistd.h>
 #endif
 
 #include <QDateTime>
@@ -23,6 +25,7 @@ namespace {
 // libmatroska's headers because this reads bytes rather than elements: the
 // point is to look at the first few dozen of them and stop.
 constexpr uint32_t s_ebmlHeadId = 0x1a45dfa3;
+constexpr uint32_t s_voidId     = 0xec;
 constexpr uint32_t s_segmentId  = 0x18538067;
 
 // What counts as a hole rather than as filesystem bookkeeping.
@@ -123,6 +126,19 @@ measureExtent(QString const &fileName) {
 
   extent.onDisk    = static_cast<uint64_t>(details.st_size);
   extent.allocated = static_cast<uint64_t>(details.st_blocks) * 512;
+# if defined(SEEK_HOLE) && defined(SEEK_DATA)
+  if (extent.allocated
+      && ((extent.allocated * s_holeDenominator) < (extent.onDisk * s_holeNumerator))
+      && ((extent.onDisk - extent.allocated) >= s_holeFloor)) {
+    auto fd = ::open(path.c_str(), O_RDONLY);
+    if (fd >= 0) {
+      auto holeOffset = ::lseek(fd, 0, SEEK_HOLE);
+      ::close(fd);
+      if (holeOffset == static_cast<off_t>(extent.onDisk))
+        extent.allocated = extent.onDisk;
+    }
+  }
+# endif
 # if defined(SYS_APPLE)
   auto modified = details.st_mtimespec;
 # else
@@ -172,8 +188,9 @@ measureExtent(QString const &fileName) {
 
       in.setFilePointer(static_cast<int64_t>(next));
 
-      // Not Matroska: an EBML head is the only thing worth walking past.
-      if (static_cast<uint32_t>(id.m_value) != s_ebmlHeadId)
+      // Not Matroska: only an EBML head or Void padding is worth walking past.
+      auto rawId = static_cast<uint32_t>(id.m_value);
+      if ((rawId != s_ebmlHeadId) && (rawId != s_voidId))
         break;
     }
 

@@ -261,6 +261,10 @@ bool
 JobQueue::remove(QUuid const &uuid) {
   for (int idx = 0, count = m_jobs.size(); idx < count; ++idx)
     if (m_jobs.at(idx)->uuid == uuid) {
+      QSet<QString> candidateMetadataDirs;
+      if (m_jobs.at(idx)->config)
+        candidateMetadataDirs = referencedMetadataDirs(*m_jobs.at(idx)->config, m_directory);
+
       auto const &files = m_jobs.at(idx)->queueFiles;
       // Remove aliases first so a failure cannot expose an older state.
       for (auto it = files.crbegin(); it != files.crend(); ++it) {
@@ -272,6 +276,15 @@ JobQueue::remove(QUuid const &uuid) {
       auto order = readQueueOrder();
       order.removeAll(uuid.toString());
       saveQueueOrder(order);
+
+      if (!candidateMetadataDirs.isEmpty()) {
+        QSet<QString> stillReferenced;
+        for (auto const &remaining : m_jobs)
+          if (remaining->config)
+            stillReferenced.unite(referencedMetadataDirs(*remaining->config, m_directory));
+        removeUnreferencedMetadataDirs(candidateMetadataDirs, stillReferenced);
+      }
+
       return true;
     }
 

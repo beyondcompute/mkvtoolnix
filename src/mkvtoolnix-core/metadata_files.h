@@ -2,6 +2,8 @@
 
 #include <functional>
 
+#include <QSet>
+
 #include "mkvtoolnix-gui/merge/mux_config.h"
 
 namespace mtx::gui::Core {
@@ -12,5 +14,8 @@ QString metadataReplacementPath(Merge::Track const &row);
 // the serializer. A failed save removes its copies and leaves the live paths.
 void saveWithMetadata(Merge::MuxConfigPtr const &config, QString const &target,
                       std::function<void(Merge::MuxConfigPtr const &)> const &save);
+
+QSet<QString> referencedMetadataDirs(Merge::MuxConfig const &config, QString const &parentDir);
+void removeUnreferencedMetadataDirs(QSet<QString> const &candidates, QSet<QString> const &stillReferenced);
 
 }

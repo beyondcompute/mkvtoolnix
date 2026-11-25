@@ -4105,6 +4105,106 @@ scenario "installing an encoded replacement is one undo step" do |c, tmp_dir|
          "one redo did not restore the replacement, its IDs, and the installed project")
 end
 
+scenario "a Matroska file with EBML Void before Segment is recognized with complete extent" do |c, tmp_dir|
+  whole = bare_mkv(tmp_dir, "Whole.mkv", 2, ["--cluster-length", "1000ms"])
+  bytes = File.binread(whole)
+  segment_offset = bytes.index("\x18\x53\x80\x67".b)
+  expect(segment_offset && segment_offset > 0, "could not locate Segment ID in bare Matroska fixture")
+
+  void_element = "\xec\x84\x00\x00\x00\x00".b
+  padded = File.join(tmp_dir, "VoidBeforeSegment.mkv")
+  File.binwrite(padded, bytes.byteslice(0, segment_offset) + void_element + bytes.byteslice(segment_offset..-1))
+
+  state = c.result("merge.addFiles", "paths" => [ padded ])
+  file = state["files"].first
+  expect(file["completeness"] == "complete", "expected complete, got #{file['completeness'].inspect}")
+  expect(file["declaredSize"] == file["size"],
+         "expected declaredSize (#{file['declaredSize']}) == size (#{file['size']})")
+end
+
+scenario "repeated persistMetadata saves and jobs.remove clean up obsolete metadata directories" do |c, tmp_dir|
+  source = bare_mkv(tmp_dir, "Source.mka", 4)
+  scratch = File.join(tmp_dir, "scratch")
+  FileUtils.mkdir_p(scratch)
+  chapters = File.join(scratch, "chapters.xml")
+  File.write(chapters, <<~XML)
+    <?xml version="1.0" encoding="UTF-8"?>
+    <Chapters>
+      <EditionEntry>
+        <ChapterAtom>
+          <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
+          <ChapterDisplay><ChapterString>Chapter 1</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
+        </ChapterAtom>
+      </EditionEntry>
+    </Chapters>
+  XML
+
+  state = c.result("merge.addFiles", "paths" => [ source ])
+  chap_row = state["tracks"].find { |t| t["type"] == "chapters" }
+  expect(chap_row, "expected chapters row")
+  c.result("merge.replaceMetadata", "track" => chap_row["id"], "path" => chapters)
+
+  saved = File.join(tmp_dir, "project.mtxcfg")
+  c.result("merge.save", "path" => saved, "persistMetadata" => true)
+  first_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
+  expect(first_dirs.size == 1, "expected 1 metadata dir after first save, got #{first_dirs.inspect}")
+
+  c.result("merge.save", "path" => saved, "persistMetadata" => true)
+  second_dirs = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
+  expect(second_dirs.size == 1, "expected 1 metadata dir after second save, got #{second_dirs.inspect}")
+  expect(second_dirs != first_dirs, "expected second save to replace obsolete metadata dir")
+
+  job1 = c.result("jobs.add")
+  job2 = c.result("jobs.add")
+  queue_dir = File.join(tmp_dir, "jobQueue")
+  queue_dirs = Dir.glob(File.join(queue_dir, "mkvtoolnix-metadata-*"))
+  expect(queue_dirs.size == 2, "expected 2 metadata dirs in jobQueue, got #{queue_dirs.inspect}")
+
+  c.result("jobs.remove", "uuid" => job1["uuid"])
+  remaining_queue_dirs = Dir.glob(File.join(queue_dir, "mkvtoolnix-metadata-*"))
+  expect(remaining_queue_dirs.size == 1, "expected 1 metadata dir after removing job1, got #{remaining_queue_dirs.inspect}")
+
+  job2_cfg = File.read(File.join(queue_dir, "#{job2['uuid']}.mtxcfg"))
+  expect(job2_cfg.include?(File.basename(remaining_queue_dirs.first)),
+         "remaining job's metadata dir was not preserved")
+end
+
+scenario "missing source file on reloaded mtxcfg surfaces metadataUnread on track tags rows" do |c, tmp_dir|
+  ffmpeg = system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
+  raise SkipScenario, "ffmpeg is unavailable" if ffmpeg.nil?
+  expect(ffmpeg, "ffmpeg -version failed")
+
+  extensions = c.result("prefs.fileTypes").fetch("types").flat_map { |entry| entry.fetch("extensions") }
+  raise SkipScenario, "this mkvmerge build lacks FLAC support" unless extensions.include?("flac")
+
+  wav = tag_test_audio(tmp_dir)
+  source = File.join(tmp_dir, "tagged.flac")
+  expect(system("ffmpeg", "-v", "error", "-i", wav, "-c:a", "flac", "-metadata", "artist=Test Artist", source),
+         "could not generate flac fixture")
+
+  c.result("merge.new", "paths" => [ source ])
+  config = File.join(tmp_dir, "flac.mtxcfg")
+  c.result("merge.save", "path" => config)
+
+  old_config = JSON.parse(File.read(config))
+  strip_tag_entries = ->(value) do
+    if value.is_a?(Hash)
+      value.delete("simpleTags")
+      value.each_value(&strip_tag_entries)
+    elsif value.is_a?(Array)
+      value.each(&strip_tag_entries)
+    end
+  end
+  strip_tag_entries.call(old_config)
+  File.write(config, JSON.generate(old_config))
+  File.delete(source)
+
+  reloaded = c.result("merge.open", "path" => config)
+  row = reloaded["tracks"].find { |track| track["type"] == "tags" }
+  expect(row && row["metadataUnread"] && !row["metadataUnread"].empty?,
+         "expected metadataUnread on track tags row when source is missing, got #{row.inspect}")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.

@@ -327,9 +327,10 @@ describeTrack(Session const &session,
 
     object[Q("metadataValues")] = values;
 
-  } else if (track.isGlobalTags() && track.m_file) {
+  } else if ((track.isGlobalTags() || track.isTags()) && track.m_file) {
     auto fileId = session.idFor(track.m_file);
-    object[Q("metadataValues")] = session.globalTagValues(fileId);
+    if (track.isGlobalTags())
+      object[Q("metadataValues")] = session.globalTagValues(fileId);
 
     auto why = session.globalTagError(fileId);
     if (!why.isEmpty()) {
@@ -1039,10 +1040,28 @@ Server::dispatch(Rpc::Request const &request) {
 
     try {
       if (command->persistMetadata) {
-        saveWithMetadata(m_session.config, path, [&path](auto const &snapshot) {
+        auto parentDir = QFileInfo{path}.absolutePath();
+        QSet<QString> oldMetadataDirs;
+        if (QFileInfo{path}.isFile()) {
+          try {
+            if (auto oldConfig = Merge::MuxConfig::loadSettings(path); oldConfig)
+              oldMetadataDirs = referencedMetadataDirs(*oldConfig, parentDir);
+          } catch (...) {
+          }
+        }
+
+        QSet<QString> savedMetadataDirs;
+        saveWithMetadata(m_session.config, path, [&path, &parentDir, &savedMetadataDirs](auto const &snapshot) {
           snapshot->save(path);
+          savedMetadataDirs = referencedMetadataDirs(*snapshot, parentDir);
         });
         m_session.config->m_configFileName = path;
+
+        if (!oldMetadataDirs.isEmpty()) {
+          auto stillReferenced = savedMetadataDirs;
+          stillReferenced.unite(referencedMetadataDirs(*m_session.config, parentDir));
+          removeUnreferencedMetadataDirs(oldMetadataDirs, stillReferenced);
+        }
       } else
         m_session.config->save(path);
     } catch (std::exception const &ex) {

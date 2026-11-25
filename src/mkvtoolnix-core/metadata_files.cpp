@@ -1,5 +1,6 @@
 #include "common/common_pch.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
@@ -101,6 +102,68 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
 
   save(saved);
   assets.setAutoRemove(false);
+}
+
+QSet<QString>
+referencedMetadataDirs(Merge::MuxConfig const &config,
+                       QString const &parentDir) {
+  auto normalizedParent = [](QString const &dirPath) {
+    auto dir       = QDir{dirPath};
+    auto canonical = dir.canonicalPath();
+    return canonical.isEmpty() ? QDir::cleanPath(dir.absolutePath()) : canonical;
+  };
+
+  auto expectedParent = normalizedParent(parentDir);
+  QSet<QString> dirs;
+
+  auto recordIfSibling = [&expectedParent, &normalizedParent, &dirs](QString const &path) {
+    if (path.isEmpty())
+      return;
+
+    auto dir = QFileInfo{path}.absoluteDir();
+    if (!dir.dirName().startsWith(Q("mkvtoolnix-metadata-")))
+      return;
+
+    auto parent = dir;
+    if (!parent.cdUp())
+      return;
+
+    if (normalizedParent(parent.absolutePath()) != expectedParent)
+      return;
+
+    dirs.insert(normalizedParent(dir.absolutePath()));
+  };
+
+  recordIfSibling(config.m_chapters);
+  recordIfSibling(config.m_globalTags);
+
+  auto walk = [&recordIfSibling](auto const &self, Merge::SourceFile const &file) -> void {
+    for (auto const &track : file.m_tracks)
+      recordIfSibling(track->m_tags);
+    for (auto const &child : file.m_appendedFiles)
+      self(self, *child);
+    for (auto const &part : file.m_additionalParts)
+      self(self, *part);
+  };
+  for (auto const &file : config.m_files)
+    walk(walk, *file);
+
+  return dirs;
+}
+
+void
+removeUnreferencedMetadataDirs(QSet<QString> const &candidates,
+                               QSet<QString> const &stillReferenced) {
+  for (auto const &dirPath : candidates) {
+    if (stillReferenced.contains(dirPath))
+      continue;
+
+    auto info = QFileInfo{dirPath};
+    if (!info.isDir() || !info.fileName().startsWith(Q("mkvtoolnix-metadata-")))
+      continue;
+
+    QDir{dirPath}.removeRecursively();
+  }
 }
 
 }
