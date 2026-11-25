@@ -275,8 +275,31 @@ safeStem(QString const &name) {
 
 static std::optional<Viewable>
 copyForViewing(QIODevice &source, QString const &into, QString &error) {
-  auto sample = source.peek(65536);
-  auto kind = kindOf(reinterpret_cast<unsigned char const *>(sample.constData()), sample.size());
+  constexpr qint64 kPeekLimit = 65536;
+  auto sample = source.peek(kPeekLimit + 1);
+  auto sampleLen = static_cast<std::size_t>(std::min<qint64>(sample.size(), kPeekLimit));
+  // If the attachment extends past the peek window, a valid multi-byte UTF-8
+  // code point can straddle the cut; trim only that trailing partial sequence.
+  if (sample.size() > kPeekLimit) {
+    auto const *bytes = reinterpret_cast<unsigned char const *>(sample.constData());
+    std::size_t continuations = 0;
+    while ((continuations < 3) && (sampleLen > continuations) && ((bytes[sampleLen - 1 - continuations] & 0xc0) == 0x80))
+      ++continuations;
+
+    if (sampleLen > continuations) {
+      auto leadPos = sampleLen - 1 - continuations;
+      auto lead    = bytes[leadPos];
+      std::size_t expected = 0;
+      if      ((lead & 0xe0) == 0xc0) expected = 2;
+      else if ((lead & 0xf0) == 0xe0) expected = 3;
+      else if ((lead & 0xf8) == 0xf0) expected = 4;
+
+      if ((expected > 0) && ((continuations + 1) < expected))
+        sampleLen = leadPos;
+    }
+  }
+
+  auto kind = kindOf(reinterpret_cast<unsigned char const *>(sample.constData()), sampleLen);
   auto extension = extensionFor(kind);
   if (extension.isEmpty()) {
     error = Q("not a kind of file this offers to open");

@@ -168,7 +168,11 @@ setAttachmentName(Merge::MuxConfig &config,
                   EditableRow const &row,
                   QString const &name) {
   if (auto track = std::get_if<Merge::Track *>(&row)) {
-    (*track)->m_attachmentOutputName = name == (*track)->m_name ? QString{} : name;
+    auto outputName = name == (*track)->m_name ? QString{} : name;
+    if ((*track)->m_attachmentOutputName != outputName) {
+      (*track)->m_attachmentOutputName = outputName;
+      (*track)->m_smallCoverData.clear();
+    }
     return (*track)->attachmentOutputName();
   }
 
@@ -179,6 +183,7 @@ setAttachmentName(Merge::MuxConfig &config,
   if (attachment->m_outputName != outputName) {
     attachment = std::make_shared<Merge::Attachment>(*attachment);
     attachment->m_outputName = outputName;
+    attachment->m_smallCoverData.clear();
     config.m_attachments[index] = attachment;
   }
   return attachment->outputName();

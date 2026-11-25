@@ -39,7 +39,7 @@ approvalPath(QString const &path) {
 #if defined(SYS_WINDOWS)
   return absolute.toCaseFolded();
 #elif defined(SYS_APPLE)
-  return absolute.normalized(QString::NormalizationForm_D);
+  return absolute.normalized(QString::NormalizationForm_D).toCaseFolded();
 #else
   return absolute;
 #endif
@@ -386,7 +386,7 @@ existingMuxOutputs(MuxConfig const &config) {
 
   // When splitting, mkvmerge writes <base>-001.<suffix> rather than <base>.<suffix>,
   // so the files at risk are not the configured destination.
-#if defined(SYS_WINDOWS)
+#if defined(SYS_WINDOWS) || defined(SYS_APPLE)
   auto options = QRegularExpression::CaseInsensitiveOption;
 #else
   auto options = QRegularExpression::NoPatternOption;

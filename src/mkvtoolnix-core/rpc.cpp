@@ -2113,7 +2113,8 @@ Server::dispatch(Rpc::Request const &request) {
       auto file = m_session.file(id);
       if (!file)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));
-      files << file;
+      if (!files.contains(file))
+        files << file;
     }
 
     moveFilesUpOrDown(*m_session.config, files, command->direction == Rpc::Direction::Up);
@@ -2134,7 +2135,8 @@ Server::dispatch(Rpc::Request const &request) {
       auto track = m_session.track(id);
       if (!track)
         return DispatchResult::error(RpcError::UnknownObject, Q("no such track: %1").arg(id));
-      tracks << track;
+      if (!tracks.contains(track))
+        tracks << track;
     }
 
 

@@ -4331,6 +4331,107 @@ scenario "empty ToPreviousDirectory falls back to input directory rather than co
   end
 end
 
+scenario "renaming a cover-art attachment clears its generated small cover" do |c, tmp_dir|
+  chunk = ->(type, data) do
+    [data.bytesize].pack("N") + type.b + data + [Zlib.crc32(type.b + data)].pack("N")
+  end
+  poster = File.join(tmp_dir, "poster.png")
+  scanlines = ("\0".b + [25, 160, 110].pack("C*") * 120) * 160
+  File.binwrite(poster, "\x89PNG\r\n\x1a\n".b +
+    chunk.call("IHDR", [120, 160, 8, 2, 0, 0, 0].pack("NNCCCCC")) +
+    chunk.call("IDAT", Zlib.deflate(scanlines)) + chunk.call("IEND", "".b))
+
+  source = bare_mkv(tmp_dir, "Film.mka", 1)
+  c.result("merge.new", "paths" => [ source ])
+  choices = [ { "path" => poster }, { "generate" => true }, nil, nil ]
+  plan = c.result("merge.previewCoverArt", "choices" => choices)
+  c.result("merge.applyCoverArt", "choices" => choices, "preview" => plan)
+
+  state = c.result("merge.state")
+  atts = state["tracks"].select { |t| t["type"] == "attachment" }
+  cover = atts.find { |a| a["name"] == "cover.png" }
+  expect(cover, "expected cover.png attachment in #{atts.inspect}")
+  expect(atts.any? { |a| a["name"] == "small_cover.png" }, "expected generated small_cover.png")
+
+  c.result("merge.setTrack", "tracks" => [ cover["id"] ], "props" => { "name" => "renamed.png" })
+  after = c.result("merge.state")
+  names = after["tracks"].select { |t| t["type"] == "attachment" }.map { |a| a["name"] }
+  expect(names == [ "renamed.png" ], "renaming cover.png left orphaned small cover: #{names.inspect}")
+
+  opts = c.result("merge.buildOptions")["options"]
+  expect(!opts.include?("--attach-file-base64") && !opts.include?("--attach-file-base64-once"),
+         "orphaned small cover still present in mkvmerge options: #{opts.inspect}")
+end
+
+scenario "moving appended tracks preserves boundary order, syncs copy on migration, and deduplicates ids" do |c, tmp_dir|
+  alpha = bare_mkv(tmp_dir, "Alpha.mka", 1)
+  beta  = bare_mkv(tmp_dir, "Beta.mka", 1)
+  gamma = bare_mkv(tmp_dir, "Gamma.mka", 1)
+  delta = bare_mkv(tmp_dir, "Delta.mka", 1)
+
+  state = c.result("merge.addFiles", "paths" => [ alpha, beta ])
+  alpha_f = state["files"][0]["id"]
+  beta_t  = state["tracks"].find { |t| t["file"] == state["files"][1]["id"] && t["type"] == "audio" }["id"]
+  c.result("merge.setCopy", "tracks" => [ beta_t ], "copy" => false)
+
+  state = c.result("merge.appendFiles", "target" => alpha_f, "paths" => [ gamma, delta ])
+  appended = state["tracks"].select { |t| t["appended"] && t["type"] == "audio" }.map { |t| t["id"] }
+  expect(appended.length == 2, "expected 2 appended audio tracks, got #{appended.inspect}")
+
+  # Moving both appended tracks up against the top boundary must not invert them.
+  state = c.result("merge.moveTracks", "tracks" => appended, "direction" => "up")
+  after_up = state["tracks"].select { |t| t["appended"] && t["type"] == "audio" }.map { |t| t["id"] }
+  expect(after_up == appended, "multi-selected appended tracks inverted at top boundary: #{after_up.inspect}")
+
+  # Moving with duplicate IDs moves only once, and migrating onto disabled Beta syncs copy=false.
+  state = c.result("merge.moveTracks", "tracks" => [ appended[1], appended[1] ], "direction" => "down")
+  migrated = state["tracks"].find { |t| t["id"] == appended[1] }
+  expect(migrated["copy"] == false, "migrated appended track did not inherit new parent copy=false: #{migrated.inspect}")
+end
+
+scenario "viewing a >64 KiB UTF-8 text attachment succeeds when a multi-byte character straddles the peek boundary" do |c, tmp_dir|
+  source = bare_mkv(tmp_dir, "Film.mka", 1)
+  text_path = File.join(tmp_dir, "notes.txt")
+  payload = ("a" * 65535) + "\u00e9" + " tail\n"
+  File.binwrite(text_path, payload.b)
+
+  c.result("merge.addFiles", "paths" => [ source ])
+  state = c.result("merge.addAttachments", "paths" => [ text_path ])
+  att = state["tracks"].find { |t| t["type"] == "attachment" }
+  expect(att, "expected added attachment row")
+
+  viewed = c.result("merge.viewAttachment", "track" => att["id"], "into" => File.join(tmp_dir, "view"))
+  expect(viewed["kind"] == "text/plain", "expected text/plain for >64 KiB UTF-8 attachment, got #{viewed.inspect}")
+  expect(viewed["bytes"] == payload.bytesize, "expected full size #{payload.bytesize}, got #{viewed['bytes']}")
+end
+
+scenario "attachment-name-override renames embedded ASS/SSA font attachments" do |_c, tmp_dir|
+  ass = File.join(tmp_dir, "sub.ass")
+  File.write(ass, <<~ASS)
+    [Script Info]
+    ScriptType: v4.00+
+
+    [V4+ Styles]
+    Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+    Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+    [Fonts]
+    fontname: OldFont.ttf
+    !!%!!!!!
+
+    [Events]
+    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+    Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hello
+  ASS
+  out = File.join(tmp_dir, "sub.mkv")
+  expect(system(MKVMERGE, "-q", "-o", out, "--attachment-name-override", "1:RenamedFont.ttf", ass),
+         "mkvmerge failed to mux ASS with attachment-name-override")
+  json, status = Open3.capture2(MKVMERGE, "-J", out)
+  expect(status.success?, "mkvmerge -J failed on #{out}")
+  att_names = JSON.parse(json).fetch("attachments", []).map { |a| a["file_name"] }
+  expect(att_names == [ "RenamedFont.ttf" ], "expected RenamedFont.ttf, got #{att_names.inspect}")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.

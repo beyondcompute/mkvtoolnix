@@ -24,7 +24,10 @@
 #include <QStringList>
 
 #include <cstdio>
-#if !defined(SYS_WINDOWS)
+#if defined(SYS_WINDOWS)
+# include <fcntl.h>
+# include <io.h>
+#else
 # include <csignal>
 #endif
 
@@ -167,7 +170,10 @@ main(int argc,
   // protocol -- so it has to be answered before the usage check that every
   // other command needs.
   if ((args.size() == 2) && (args[1] == Q("serve"))) {
-#if !defined(SYS_WINDOWS)
+#if defined(SYS_WINDOWS)
+    _setmode(_fileno(stdin),  _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#else
     std::signal(SIGPIPE, SIG_IGN);
 #endif
     // The protocol owns stdout. Everything mkvtoolnix's libraries say about

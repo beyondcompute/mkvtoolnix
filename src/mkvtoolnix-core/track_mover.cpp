@@ -123,6 +123,7 @@ moveTracksUpOrDown(Merge::MuxConfig &config,
     // direction that can hold it. Only a track of the same type can, which is
     // why this searches rather than taking the immediate neighbour.
     auto parentIndex = config.m_tracks.indexOf(parent);
+    auto migrated    = false;
 
     for (auto row = parentIndex + direction; (row >= 0) && (row < config.m_tracks.size()); row += direction) {
       auto otherParent = config.m_tracks[row];
@@ -135,8 +136,13 @@ moveTracksUpOrDown(Merge::MuxConfig &config,
       // of the one below. Either way it lands adjacent to where it came from.
       otherParent->m_appendedTracks.insert(up ? otherParent->m_appendedTracks.size() : 0, track);
       track->m_appendedTo = otherParent;
+      track->m_muxThis    = otherParent->m_muxThis;
+      migrated            = true;
       break;
     }
+
+    if (!migrated)
+      couldNotBeMoved[track] = true;
   }
 }
 

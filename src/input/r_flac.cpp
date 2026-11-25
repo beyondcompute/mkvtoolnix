@@ -281,7 +281,7 @@ flac_reader_c::handle_picture_metadata(FLAC__StreamMetadata const *metadata) {
   attachment->to_all_files   = ATTACH_MODE_TO_ALL_FILES == attach_mode;
   attachment->source_file    = m_ti.m_fname;
 
-  add_attachment(attachment);
+  add_input_attachment(attachment);
 }
 
 void
