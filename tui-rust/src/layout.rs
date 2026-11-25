@@ -192,6 +192,10 @@ impl Column {
                 || (self == Self::Name && track.attachment_original_name().is_some());
         }
 
+        if track.stream().is_some_and(|stream| stream.appended()) || track.kind == "buttons" {
+            return self == Self::Copy;
+        }
+
         // Offer forced display only on subtitles, or on other streams where it is already set so it can be cleared.
         if self == Self::Forced {
             return (track.kind == "subtitles")
@@ -1133,6 +1137,35 @@ mod tests {
                 visible_rows >= 1,
                 "at {w}x{h}, tracks pane had 0 visible track rows (panes={panes:?})"
             );
+        }
+    }
+
+    #[test]
+    fn appended_streams_and_buttons_only_allow_copy_column() {
+        let appended: crate::model::Track = serde_json::from_str(
+            r#"{"id":"t1","type":"audio","file":"f1","appended":true,"copy":true,"language":"en"}"#,
+        )
+        .expect("appended audio");
+        let buttons: crate::model::Track = serde_json::from_str(
+            r#"{"id":"t2","type":"buttons","file":"f0","copy":true}"#,
+        )
+        .expect("buttons track");
+
+        for track in [&appended, &buttons] {
+            assert!(Column::Copy.is_editable_for(track));
+            for col in [
+                Column::Default,
+                Column::Forced,
+                Column::Enabled,
+                Column::Language,
+                Column::Name,
+            ] {
+                assert!(
+                    !col.is_editable_for(track),
+                    "{col:?} must not be editable for {:?}",
+                    track.kind
+                );
+            }
         }
     }
 }

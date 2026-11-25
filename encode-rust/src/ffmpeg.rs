@@ -413,7 +413,7 @@ impl Job {
                         format!("aformat=channel_layouts={}", self.layouts.join("|")).into(),
                     ]);
                 } else if !is_lossless_codec(codec) {
-                    const CANONICAL: &str = "7.1|6.1|5.1|5.0|quad|4.0|3.0|stereo|mono";
+                    const CANONICAL: &str = "7.1|6.1|5.1|5.0|quad|3.0|stereo|mono";
                     arguments.extend([
                         "-af".into(),
                         format!("aformat=channel_layouts={CANONICAL}").into(),
@@ -1361,7 +1361,7 @@ Input #0, mpegts, from 'transport.ts':
         let opus = job(Some("libopus")).arguments();
         assert_eq!(
             value_of(&opus, "-af"),
-            Some(OsStr::new("aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|4.0|3.0|stereo|mono")),
+            Some(OsStr::new("aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|3.0|stereo|mono")),
             "opus should use fallback canonical layout filter"
         );
 

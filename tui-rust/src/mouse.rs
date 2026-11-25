@@ -164,6 +164,8 @@ pub struct Pointer {
     pressed: Option<Hit>,
     /// Whether a drag motion occurred since `pressed`.
     moved: bool,
+    /// Last screen row seen during an active row drag, used to prevent boundary oscillation across multi-row blocks.
+    last_drag_row: Option<usize>,
 }
 
 impl Pointer {
@@ -241,6 +243,7 @@ impl Pointer {
         self.edge = None;
         self.pressed = None;
         self.moved = false;
+        self.last_drag_row = None;
     }
 
     fn dragging(&self) -> bool {
@@ -279,6 +282,8 @@ impl Pointer {
             (MouseEventKind::Down(MouseButton::Left), Some(landed)) => {
                 let list = matches!(landed.pane, Pane::Tracks | Pane::Files);
                 self.held = (list && landed.row.is_some() && movable).then_some(landed.pane);
+                self.edge = None;
+                self.last_drag_row = self.held.and(landed.row);
 
                 let mut actions = vec![Action::Point(landed.pane, landed.row)];
 
@@ -296,11 +301,27 @@ impl Pointer {
             (MouseEventKind::Drag(MouseButton::Left), Some(landed)) if self.dragging() => {
                 match target {
                     Some(target) if Some(landed.pane) == self.held => {
+                        let moved_direction = match (self.last_drag_row, landed.row) {
+                            (Some(prev), Some(now)) if now == prev => return Vec::new(),
+                            (Some(prev), Some(now)) if now < prev => Some(Direction::Up),
+                            (Some(prev), Some(now)) if now > prev => Some(Direction::Down),
+                            _ => None,
+                        };
+                        self.last_drag_row = landed.row;
+
+                        if target == cursor {
+                            return Vec::new();
+                        }
                         let direction = if target > cursor {
                             Direction::Down
                         } else {
                             Direction::Up
                         };
+                        // Never emit a reorder opposite to the pointer's vertical drag direction
+                        // (prevents oscillation when dragging across multi-row appended blocks).
+                        if moved_direction.is_some_and(|dir| dir != direction) {
+                            return Vec::new();
+                        }
                         vec![Action::Reorder(direction); target.abs_diff(cursor)]
                     }
                     _ => Vec::new(),
@@ -324,6 +345,7 @@ impl Pointer {
                 self.edge = None;
                 self.pressed = None;
                 self.moved = false;
+                self.last_drag_row = None;
 
                 match clicked {
                     Some(landed)
@@ -1371,5 +1393,53 @@ mod tests {
                 "left border of files pane must not hit a row"
             );
         }
+    }
+
+    #[test]
+    fn dragging_across_appended_block_never_oscillates_on_jitter_or_continued_drag() {
+        let mut pointer = Pointer::default();
+        let at_row = |row| {
+            Some(Hit {
+                pane: Pane::Tracks,
+                row: Some(row),
+                column: Some(Column::Name),
+                header: false,
+                edge: None,
+            })
+        };
+        let under = |cursor, target| Under {
+            cursor,
+            target: Some(target),
+            movable: true,
+            sticky_tags: false,
+            covered: false,
+        };
+
+        // Start drag on row 3 (below a 3-row block [parent(0), app1(1), app2(2)]).
+        let _ = pointer.actions(MouseEventKind::Down(MouseButton::Left), at_row(3), under(1, 1));
+        // Drag up to row 2: moves above the block (cursor=1 -> target=0 => Up).
+        assert_eq!(
+            pointer.actions(MouseEventKind::Drag(MouseButton::Left), at_row(2), under(1, 0)),
+            vec![Action::Reorder(Direction::Up)]
+        );
+        // Horizontal jitter on row 2 after swap (where shifted ranks now read cursor=0, target=1) must not flip back.
+        assert!(
+            pointer
+                .actions(MouseEventKind::Drag(MouseButton::Left), at_row(2), under(0, 1))
+                .is_empty(),
+            "same-row drag jitter must not oscillate"
+        );
+        // Continuing to drag UP onto row 1 (even though shifted rank reads target=1 > cursor=0) must not reverse Down.
+        assert!(
+            pointer
+                .actions(MouseEventKind::Drag(MouseButton::Left), at_row(1), under(0, 1))
+                .is_empty(),
+            "continuing to drag upward must not emit Direction::Down"
+        );
+        // Explicitly dragging DOWN onto row 2 reverses cleanly.
+        assert_eq!(
+            pointer.actions(MouseEventKind::Drag(MouseButton::Left), at_row(2), under(0, 1)),
+            vec![Action::Reorder(Direction::Down)]
+        );
     }
 }

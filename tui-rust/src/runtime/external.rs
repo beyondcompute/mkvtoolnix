@@ -55,7 +55,13 @@ pub fn hand_to_the_desktop(
         return Some(request);
     };
 
-    let into = paths::viewing();
+    let into = match paths::viewing() {
+        Ok(dir) => dir,
+        Err(error) => {
+            application.message = Some(format!("could not create viewing directory: {error}"));
+            return None;
+        }
+    };
 
     application.message = Some(match session::view(client, track, &into) {
         Ok(viewable) => match viewer::show(Path::new(&viewable.path)) {

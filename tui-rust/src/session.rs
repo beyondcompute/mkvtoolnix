@@ -767,20 +767,8 @@ fn is_directory_writable(dir: &Path) -> bool {
     }
 }
 
-fn encoded_fallback_dir() -> PathBuf {
-    static FALLBACK_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    let dir = FALLBACK_DIR
-        .get_or_init(|| {
-            crate::paths::create_private_temp_dir("mtx-encode-output").unwrap_or_else(|_| {
-                let tmp = std::env::temp_dir();
-                std::path::absolute(&tmp).unwrap_or(tmp)
-            })
-        })
-        .clone();
-    if !dir.is_dir() {
-        let _ = std::fs::create_dir_all(&dir);
-    }
-    dir
+fn encoded_fallback_dir() -> Option<PathBuf> {
+    crate::paths::encoded_output_fallback().ok()
 }
 
 fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<PathBuf> {
@@ -795,7 +783,7 @@ fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<
     let target_dir = if is_directory_writable(parent) {
         std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf())
     } else {
-        encoded_fallback_dir()
+        encoded_fallback_dir()?
     };
 
     (1u64..)

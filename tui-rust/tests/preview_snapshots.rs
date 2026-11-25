@@ -5466,7 +5466,35 @@ fn the_language_cell_gives_up_its_leading_blank_first() {
     };
 
     assert_eq!(cell("Surround"), " en ", "two letters keep both blanks");
-    assert_eq!(cell("↳video"), "und ", "three give up the leading one");
+
+    // A regular editable track with a three-letter tag keeps its seam bar and
+    // gives up the leading blank so all three letters stay intact.
+    let three: mtx_tui::model::State = serde_json::from_str(
+        r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+            "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AAC","language":"und","name":"Track"}]}"#,
+    )
+    .expect("a state");
+    let three_buf = render_to_buffer(&three, &layout, 130, 14);
+    let three_body = mtx_tui::ui::inner(&layout, layout.split(three_buf.area).tracks);
+    let three_shown = layout.fitted(&three).columns_for(three_body.width);
+    let three_idx = three_shown
+        .iter()
+        .position(|(column, _)| *column == mtx_tui::layout::Column::Language)
+        .expect("a language column");
+    let three_start = three_body.x + mtx_tui::layout::starts_of(&three_shown)[three_idx];
+    let three_content = three_shown[three_idx].1 - 1;
+    let three_y = (0..three_buf.area.height)
+        .find(|&y| {
+            (0..three_buf.area.width)
+                .map(|x| three_buf[(x, y)].symbol())
+                .collect::<String>()
+                .contains("AAC")
+        })
+        .expect("the audio row");
+    let three_cell: String = (0..three_content)
+        .map(|offset| three_buf[(three_start + offset, three_y)].symbol())
+        .collect();
+    assert_eq!(three_cell, "und ", "three give up the leading one");
 
     // And a tag that fills its content keeps every character, with the seam beside
     // it rather than on top of it.

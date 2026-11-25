@@ -82,25 +82,38 @@ pub fn create_private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
     ))
 }
 
+fn cached_private_temp_dir(
+    cache: &std::sync::Mutex<Option<PathBuf>>,
+    prefix: &str,
+) -> std::io::Result<PathBuf> {
+    let mut slot = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(dir) = slot.as_ref()
+        && std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_dir())
+    {
+        return Ok(dir.clone());
+    }
+    let fresh = create_private_temp_dir(prefix)?;
+    *slot = Some(fresh.clone());
+    Ok(fresh)
+}
+
 /// Shared temporary directory for viewed attachments.
 ///
 /// Separate from the per-run scratch directory so viewed files outlive the TUI
 /// session while a desktop viewer is still opening or reading them. Recreates
 /// a fresh private `0o700` directory if the cached directory was deleted.
-pub fn viewing() -> PathBuf {
+pub fn viewing() -> std::io::Result<PathBuf> {
     static VIEWING_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-    let mut slot = VIEWING_DIR
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(dir) = slot.as_ref()
-        && dir.is_dir()
-    {
-        return dir.clone();
-    }
-    let fresh = create_private_temp_dir("mkvtoolnix-tui-viewed-attachments")
-        .expect("could not create private viewing temp directory");
-    *slot = Some(fresh.clone());
-    fresh
+    cached_private_temp_dir(&VIEWING_DIR, "mkvtoolnix-tui-viewed-attachments")
+}
+
+/// Shared private fallback directory for re-encoded `.mka` outputs when the
+/// source directory is not writable.
+pub fn encoded_output_fallback() -> std::io::Result<PathBuf> {
+    static FALLBACK_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    cached_private_temp_dir(&FALLBACK_DIR, "mtx-encode-output")
 }
 
 /// One candidate entry in the directory being completed.

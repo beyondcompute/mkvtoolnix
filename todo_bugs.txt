@@ -213,6 +213,103 @@ HIGH SEVERITY: DATA LOSS, WRONG TRACK, CRASHES & DESTRUCTIVE INPUT
     Fix: Moved `if (!m_tags.isEmpty())` `--tags` emission outside `if (!m_appendedTo)`
     and verified with a real mux RPC test.
 
+[x] Synchronize static EBML caches in `src/common/ebml.cpp` against concurrent `merge.measure` and dispatch-thread Matroska/XML reads.
+    Files: src/common/ebml.cpp:150-291,439,785, src/mkvtoolnix-core/rpc.cpp:1204
+    Problem: `m_scanMutex` only serializes scan workers against each other; while
+    `merge.measure` runs `kax_info_c`, dispatch-thread Matroska/XML readers
+    concurrently mutate/rehash unsynchronized `static std::unordered_map` caches
+    in `ebml.cpp` (data race / UB / SIGSEGV).
+    Fix: Protect all static caches in `src/common/ebml.cpp` with mutexes.
+
+[x] Prevent ABA pointer reuse in `Session::m_fileIds` / `m_trackIds` after Undo + non-structural edits.
+    Files: src/mkvtoolnix-core/session.h, src/mkvtoolnix-core/session.cpp:108-207,
+           src/mkvtoolnix-core/undo.cpp:414-423, src/mkvtoolnix-core/rpc.cpp
+    Problem: After `merge.undo`, `m_fileIds`/`m_trackIds` keep pointers held by
+    `undo.m_undone`. Any non-structural edit calling `undo.record()` frees
+    `m_undone` without pruning dead pointers from the maps; a subsequent
+    `addFiles` reusing address `P` recycles the old file/track ID, `stale: true`,
+    global tags, and cached measurements.
+    Fix: Prune dead ID entries whenever `undo.record()` clears `m_undone` (via a
+    centralized `Session::recordUndo()` helper or pruning on record/refresh).
+
+[x] Prevent orphaned appended tracks in `reDistributeAppendedTracks` and guard CLI `append` against chapters/tags-only configs.
+    Files: src/mkvtoolnix-core/file_remover.cpp:87-103, src/mkvtoolnix-core/track_mover.cpp:108-109,
+           src/mkvtoolnix-core/file_adder.cpp:135-147, src/mkvtoolnix-core/main.cpp:500-531
+    Problem: Removing the last file with regular tracks leaves surviving appended
+    tracks on a chapters-only file with `m_appendedTo == nullptr` (NULL-deref
+    SEGFAULT in `track_mover.cpp:108`, unloadable `.mtxcfg`). CLI `append` also
+    skips the `hasRegularTrack` guard.
+    Fix: Promote orphaned appended files to top-level when no regular track
+    remains, null-check `parent` in `track_mover.cpp`, and guard `appendFilesTo`
+    / CLI `append`.
+
+[x] Strip leading `+` / `=` in `collectInputPaths` so `additional-options` `+<path>` / `=<path>` cannot bypass source-file overwrite protection.
+    Files: src/mkvtoolnix-gui/merge/mux_output.cpp:195-198
+    Problem: `collectInputPaths` records `=/dir/b.mkv` and `+/dir/b.mkv` verbatim,
+    so `merge.save` and staged `merge.run(overwrite: true)` bypass `isSourcePath`
+    and overwrite the source media file.
+    Fix: Also add `token.mid(1)` for non-flag tokens starting with `+` or `=`.
+
+[x] Fix multi-part files (`m_additionalParts`) after `merge.open`: NULL-deref SEGFAULT in `file_mover.cpp`, crashes in `merge.appendFiles`, and Undo gap.
+    Files: src/mkvtoolnix-core/file_mover.cpp:18-68, src/mkvtoolnix-core/file_adder.cpp:141-146,238-250,
+           src/mkvtoolnix-core/rpc.cpp:1386-1445, src/mkvtoolnix-core/undo.cpp:153-158
+    Problem: Loaded `additionalPart`s have `m_appendedTo == nullptr`, causing
+    SEGFAULT in `sortForMove`/`rowOf`, `Q_ASSERT(!isAdditionalPart())` /
+    `verifyStructure()` → `mxexit(4)` in `merge.appendFiles`, and incomplete Undo
+    in `Layout::of`.
+    Fix: Resolve `additionalPart` parent by scanning `config.m_files` + null-check
+    `rowOf`, reject `additionalPart`s in `merge.appendFiles`, and snapshot
+    `m_additionalParts` in `Layout::of`.
+
+[x] Normalize Windows path separators for metadata replacement paths (`m_tags` vs `m_chapters`/`m_globalTags`).
+    Files: src/mkvtoolnix-core/metadata_files.cpp:85-101, src/mkvtoolnix-gui/merge/mux_config.cpp:482,488,
+           src/mkvtoolnix-gui/merge/track.cpp:491, src/mkvtoolnix-core/rpc.cpp:157-163
+    Problem: `MuxConfig::load()` converts `m_chapters`/`m_globalTags` to native
+    separators while `Track::loadSettings()` keeps forward-slash `m_tags`, breaking
+    `copy`, restore-embedded, file-close cleanup, and re-saving on Windows.
+    Fix: Normalize `m_tags` with `QDir::toNativeSeparators` on load/save and
+    compare metadata paths via a normalized path helper.
+
+[x] Fall back to ordinal lookup in `attachmentIn()` for Matroska attachments lacking `KaxFileUID`.
+    Files: src/mkvtoolnix-core/attachments.cpp:107-132
+    Problem: `mkvmerge -J` synthesizes a random non-zero `properties.uid` when
+    `KaxFileUID` is absent, causing `if (uid != 0)` in `attachmentIn()` to skip
+    the `counted == ordinal` fallback and fail `viewAttachment`/`applyCoverArt`.
+    Fix: Scan for exact `KaxFileUID == uid` first, then fall back to the
+    `ordinal`-th `KaxAttached` whose `KaxFileUID == 0`.
+
+[x] Remove `4.0` from `CANONICAL` fallback in `encode-rust/src/ffmpeg.rs` so default `libopus` succeeds on `4.0` tracks.
+    Files: encode-rust/src/ffmpeg.rs:410-421
+    Problem: `4.0` in `CANONICAL` passes `4.0` unchanged to `libopus`, which
+    aborts (`Invalid channel layout 4.0 for specified mapping family -1`).
+    Fix: Remove `4.0` from `CANONICAL` (`7.1|6.1|5.1|5.0|quad|3.0|stereo|mono`).
+
+[x] Stop drag-reordering oscillation across parent+appended-child blocks in `Pane::Tracks` and `Pane::Files`.
+    Files: tui-rust/src/app/navigation.rs:687-778, tui-rust/src/mouse.rs:296-308,
+           tui-rust/src/runtime/terminal.rs:636-654
+    Problem: After swapping past a multi-row appended block on row `r`, the next
+    drag event on row `r` sees the shifted block rank and flips the item back,
+    oscillating endlessly on every mouse motion event.
+    Fix: Track last drag screen row / hysteresis in `mouse::Pointer` so stationary
+    or horizontal drag motion on the same row never re-triggers or reverses a swap.
+
+[x] Disallow stream-column editing on appended stream tracks and `buttons` tracks in `Column::is_editable_for`.
+    Files: tui-rust/src/layout.rs:185-202
+    Problem: `Column::is_editable_for` paints editable lanes and opens inline
+    `Name`/`Language` editors on appended streams and `buttons` tracks that
+    `mkvtoolnix-core` unconditionally rejects.
+    Fix: Return `self == Self::Copy` when `track.stream().is_some_and(|s| s.appended()) || track.kind == "buttons"`.
+
+[x] Return `io::Result` from `paths::viewing()` (fix `.expect()` panic regression in `6333627cb`) and harden sibling `session::encoded_fallback_dir()`.
+    Files: tui-rust/src/paths.rs:90-104, tui-rust/src/runtime/external.rs:58-70,
+           tui-rust/src/session.rs:770-784
+    Problem: `paths::viewing()` panics on temp-dir creation failure instead of
+    surfacing an error in `application.message`; `encoded_fallback_dir()` still
+    caches forever in `OnceLock`, falls back to shared `/tmp`, and recreates stale
+    paths with `0o755` `create_dir_all`.
+    Fix: Return `std::io::Result<PathBuf>` from `paths::viewing()` and use the
+    same `Mutex<Option<PathBuf>>` + private `0o700` dir helper for both.
+
 
 MEDIUM SEVERITY: IPC, ENCODER, EDITOR, DIALOGS & PARSERS
 --------------------------------------------------------
@@ -471,6 +568,134 @@ MEDIUM SEVERITY: UI, LAYOUT, THEME, INPUT & TERMINAL
     click through `stop_typing` (or disable clickable `ctrl+u` during choosing),
     and fix Up/Down hint availability logic.
 
+[ ] Normalize NFC/NFD Unicode filenames in `existingMuxOutputs` on macOS APFS.
+    Files: src/mkvtoolnix-gui/merge/mux_output.cpp:389-422
+    Problem: `mkvmerge` normalizes CLI output paths to NFD on macOS while
+    `existingMuxOutputs` matches NFC regex against NFD `readdir` entries, missing
+    existing split files and failing at `publish()`.
+    Fix: Normalize both `name` and `existing` with `NormalizationForm_D` on `SYS_APPLE`.
+
+[ ] Preserve custom user destination when `m_destinationAuto` is empty in `computeDestination`.
+    Files: src/mkvtoolnix-core/destination.cpp:92-96
+    Problem: `&& !config.m_destinationAuto.isEmpty()` disables the custom-destination
+    guard whenever `m_destinationAuto` is empty, silently overwriting custom paths.
+    Fix: Remove `&& !config.m_destinationAuto.isEmpty()` so any non-empty custom
+    destination differing from `m_destinationAuto` is preserved unless `force`.
+
+[ ] Clear stale title/destination when `merge.removeFiles` closes the last file and refresh destination on partial removal.
+    Files: src/mkvtoolnix-core/rpc.cpp:1739-1762, src/mkvtoolnix-core/file_remover.cpp:186-189
+    Problem: Closing the last file leaves stale `m_title`/`m_destination` for the
+    next added file; partial removal skips `refreshDestination` (leaving `.mkv`
+    on audio-only remainder).
+    Fix: Clear title/destination per settings when `m_files` becomes empty, else
+    call `refreshDestination` before recording undo.
+
+[ ] Fix CLI `candrop` NULL-deref SEGFAULT, silent index-0 misresolution on bad specs, and missed ID dedup / arg validation.
+    Files: src/mkvtoolnix-core/main.cpp:483-608, src/mkvtoolnix-core/session.cpp:44-87
+    Problem: Invalid track specs push `nullptr` into `canDropTracks` (SEGFAULT);
+    `toInt()` without `ok` check resolves non-numeric specs to index 0; `move`/
+    `movetracks` don't deduplicate; bad direction/subcommand silently proceed.
+    Fix: Validate `ok && parts.size() <= 2`, null-check resolved targets/tracks,
+    deduplicate IDs, and validate direction/subcommand strictly.
+
+[ ] Support non-Matroska and Vorbis-comment `METADATA_BLOCK_PICTURE` embedded attachments in `viewAttachment`/`applyCoverArt` and harden `embeddedImage`'s `mkvmerge` call.
+    Files: src/mkvtoolnix-core/rpc.cpp:1627-1647, src/mkvtoolnix-core/cover_art.cpp:118-148
+    Problem: `viewAttachment` fails on MP4/FLAC/OGG/ASS attachments; Matroska
+    Vorbis-comment cover art fails both `viewAttachment` and `applyCoverArt`;
+    `embeddedImage` omits `(` `source` `)`, `scratch.isValid()`, and `--quiet`/pipe drain.
+    Fix: Share an extraction helper that tries Matroska `extractAttachment()` and
+    falls back to `mkvmerge --quiet` with `(` `source` `)` and drained output.
+
+[ ] Stop `merge.save` (`persistMetadata: true`) from permanently orphaning a `mkvtoolnix-metadata-XXXXXX` directory on every reopen-and-resave cycle.
+    Files: src/mkvtoolnix-core/rpc.cpp:1045-1068, src/mkvtoolnix-core/metadata_files.cpp:74-105
+    Problem: Resaving a reopened `.mtxcfg` always copies into a fresh metadata dir
+    while live config keeps referencing the old dir, preventing cleanup forever.
+    Fix: Reuse existing metadata files already living under `parentDir/mkvtoolnix-metadata-*`
+    when saving in place (or clean superseded session-owned dirs cleanly).
+
+[ ] Support `merge.editTags` on MP4/FLAC/OGG tags rows using `row->m_simpleTags` (or serialize to XML cleanly).
+    Files: src/mkvtoolnix-core/rpc.cpp:1650-1697, src/mkvtoolnix-core/tags.cpp
+    Problem: `merge.editTags` opens the source with Matroska-only `kax_analyzer_c`,
+    failing on MP4/FLAC/OGG even though `m_simpleTags` is populated and TUI offers `x`.
+    Fix: Build a `KaxTags` XML from `row->m_simpleTags` for non-Matroska containers.
+
+[ ] Case-fold `coverSlot()` names (`Cover.jpg`/`COVER.PNG`) and stop `coverArtContext` from overwriting an earlier `small_cover.*` slot.
+    Files: src/mkvtoolnix-core/cover_art.cpp:41-47,201-208
+    Problem: `coverSlot` is case-sensitive while `reserved`/`previousName` case-fold,
+    and `slots[*slot + 1]` assignment overwrites an existing explicit `small_cover.*`.
+    Fix: Case-fold inside `coverSlot()` and guard `slots[*slot + 1].isNull()`.
+
+[ ] Clear read-only attribute before replacing viewed embedded attachments on Windows.
+    Files: src/mkvtoolnix-core/attachments.cpp:422-448
+    Problem: Second `viewAttachment` of the same embedded Matroska attachment fails
+    on Windows because `QFile::remove` fails on the `0444` read-only file.
+    Fix: Restore write permission before `QFile::remove` (or use `QTemporaryFile`).
+
+[ ] Append AudioToolbox sample-rate filter for `aac_at` so 88.2 / 96 / 192 kHz tracks encode cleanly on macOS.
+    Files: encode-rust/src/ffmpeg.rs:219,410-421
+    Problem: `ffmpeg -h encoder=aac_at` omits `Supported sample rates:`, so hi-res
+    tracks (>48 kHz) fail with `AudioToolbox init error: 1718449215`.
+    Fix: Include `sample_rates=48000|44100|32000|24000|22050|16000|12000|11025|8000`
+    in `aformat` when `codec == "aac_at"`.
+
+[ ] Stop `paths::absolutize` from lexically collapsing `symlink/..`.
+    Files: tui-rust/src/paths.rs:144-209
+    Problem: `normalize_path` pops `symlink` on `ParentDir`, rewriting valid
+    `symlink/../sibling` paths to the wrong directory in CLI/Open/Save.
+    Fix: Preserve `..` across symlinks (only collapse `prev/..` when `prev` is a
+    non-symlink directory or rely on `std::path::absolute`).
+
+[ ] Normalize Windows `\\?\` canonical paths in `cover_session.rs` to match Qt's `C:/...` for duplicate-image detection.
+    Files: tui-rust/src/cover_session.rs:135-159, tui-rust/src/paths.rs:13-30
+    Problem: `std::fs::canonicalize()` returns `\\?\C:\...` on Windows while core
+    emits `C:/...`, causing duplicate candidates and `PreviewCoverArt` rejection.
+    Fix: Normalize path comparison / strip safe Windows verbatim prefix in `cover_session.rs`.
+
+[ ] Reset `reordering` (`MoveCheckpoint`) and stale `pointer.held`/`pointer.edge` on fresh mouse-down, scrollbar grabs, and status-bar clicks.
+    Files: tui-rust/src/runtime/terminal.rs:184-186,582-627, tui-rust/src/mouse.rs:271-294
+    Problem: A dropped `MouseEventKind::Up` leaks `reordering` across unrelated
+    drags (corrupting Undo across Tracks/Files) and leaves phantom autoscroll active.
+    Fix: Clear `reordering` and stale drag/edge state on every fresh left-down,
+    scrollbar grab, and status-bar click.
+
+[ ] Call `settle_focus()` and reset `properties`/`property_lines` when `App::encoded()` moves `tracks.cursor`.
+    Files: tui-rust/src/app/encoding.rs:429-447
+    Problem: Background encode completion moves `tracks.cursor` without clearing
+    `property_lines` or settling focus/cell, allowing stale property edits on the
+    newly installed track.
+    Fix: Reset `properties` / `property_lines` and call `settle_focus()` whenever
+    `encoded()` changes the current track.
+
+[ ] Prevent hidden `Files` / `Properties` panes from holding or receiving focus on short/narrow terminals.
+    Files: tui-rust/src/app/navigation.rs:127-175, tui-rust/src/runtime/terminal.rs:197-228
+    Problem: When `Layout::split` hides `Files` or `Properties`, focus can still
+    move off-screen into the hidden pane where `Ctrl+U` closes an invisible file.
+    Fix: Track pane visibility in `App` from `set_viewport()`, gate focus/navigation
+    on visibility, and run `settle_focus()` when a focused pane disappears.
+
+[ ] Route Tracks `Language` cell clicks and fix status-bar `"ctrl+u"` click-vs-key divergence during `Mode::Choosing`.
+    Files: tui-rust/src/runtime/dispatch.rs:57-79, tui-rust/src/runtime/terminal.rs:611-626,
+           tui-rust/src/hints.rs:102-104
+    Problem: Clicking a `Language` cell in Tracks does nothing; clicking `"ctrl+u clear"`
+    during `Mode::Choosing` clears language to `"und"` whereas keyboard `Ctrl+U` cancels.
+    Fix: Open language chooser on `ActivateCell(_, Column::Language)` in `dispatch_actions`,
+    route `"ctrl+u"` click through `language_key` when typing, and label it `"cancel"`.
+
+[ ] Stop `Log::Viewer` from hijacking `PgUp`/`PgDn` when `Focus::Properties` is focused, and allow typing `Space` in `Opening` when `chosen().is_none()`.
+    Files: tui-rust/src/runtime/terminal.rs:389-403, tui-rust/src/app/opening.rs:505-521
+    Problem: `Log::Viewer` intercepts `PgUp`/`PgDn` even when `Properties` is focused;
+    `Opening` matches `OpeningAction::Mark` on `Space` even with no completion entry,
+    preventing typing manual paths containing spaces.
+    Fix: Let `Focus::Properties` keep `PgUp`/`PgDn`, and filter `OpeningAction::Mark`
+    on `field.chosen().is_some()` in `key_in_opening`.
+
+[ ] Fix short-terminal layout bugs in `ui/cover_art.rs` (dropped Apply button, blank line hiding errors, empty `" Will rename (N):"` header).
+    Files: tui-rust/src/ui/cover_art.rs:290-415,478
+    Problem: Short heights clip the focused Apply button, hide error messages behind
+    an empty spacer row at height 9, and render a solitary `" Will rename (N):"` header.
+    Fix: Reserve only Apply before error/renames, require `room >= 2` in `rename_status`,
+    and keep the focused control inside the visible slice when `body_room < 5`.
+
 
 LOW SEVERITY: EDGE CASES & CLEANUPS
 -----------------------------------
@@ -557,6 +782,43 @@ LOW SEVERITY: EDGE CASES & CLEANUPS
     (8) `MTX_ENCODE=<bare-name>` does not resolve via `$PATH`.
     (9) CLI file args canonicalize symlinks instead of `std::path::absolute`.
     (10) `ffmpeg.rs:907-911` slices stderr at a raw byte offset without `is_char_boundary`.
+    Fix: Address each edge case cleanly.
+
+[ ] Fix second-pass low-severity C++ core & metadata cleanups (`mux_runner.cpp`, `languages.cpp`, `job_queue.cpp`, `mux_output.cpp`, `attachments.cpp`, `cover_preview.rs`).
+    Files: src/mkvtoolnix-core/mux_runner.cpp:305-312, src/mkvtoolnix-core/languages.cpp:85-106,
+           src/mkvtoolnix-core/job_queue.cpp:108, src/mkvtoolnix-gui/merge/mux_output.cpp:328-333,
+           src/mkvtoolnix-core/attachments.cpp:198-210, tui-rust/src/cover_preview.rs:173-189,360-369
+    Problem: (1) `runMux` leaves `exitCode == 0` when `publish()` or incomplete-input
+    check fails. (2) `languagesMatching` ignores ISO 639-2/T terminology codes (`deu`,
+    `fra`, `zho`, `ces`, `nld`). (3) `JobQueue::load` legacy `MuxJob` check uses
+    `childKeys()` instead of `childGroups()`. (4) `MuxOutput::prepare` accepts
+    existing dirs and `.`/`..`. (5) `attachments.cpp:kindOf` misclassifies plain text
+    starting with `"true"`/`"OTTO"`/`"ttcf"`/`"wOFF"`/`"wOF2"` as fonts.
+    (6) `cover_preview.rs` uses case-sensitive rename tracking unlike `cover_art.cpp`.
+    Fix: Address each edge case cleanly.
+
+[ ] Fix second-pass low-severity encoder, IPC & runtime cleanups (`ffmpeg.rs`, `server.rs`, `client.rs`, `session.rs`, `external.rs`, `document.rs`, Windows paths).
+    Files: encode-rust/src/ffmpeg.rs:579-597, encode-rust/src/server.rs:533-561,
+           tui-rust/src/core/client.rs:297-303, tui-rust/src/session.rs:786-811,
+           tui-rust/src/runtime/external.rs:163-222, tui-rust/src/document.rs:390-431,
+           tui-rust/src/paths.rs, tui-rust/src/main.rs, tui-rust/src/encoder.rs,
+           tui-rust/src/editor.rs, tui-rust/src/model.rs, tui-rust/src/ui/open.rs,
+           tui-rust/src/app/opening.rs, tui-rust/src/app/saving.rs
+    Problem: (1) `channels_in` omits Atmos/height & binaural layouts (`5.1.2`, `7.1.4`,
+    etc.). (2) `.cue` chapter overrides and comma-decimal OGM timestamps fail `$EDITOR`
+    save. (3) Remaining Windows `\` separator, `.exe` PATH lookup, and UNC `\\` gaps.
+    (4) `encode-rust` can emit `encode.finished` before `encode.run` `Started` reply.
+    (5) `Client::is_disconnected()` misses reader-thread termination while child stays
+    alive. (6) `available_encoded_path` treats `ENAMETOOLONG` as available.
+    Fix: Address each edge case cleanly.
+
+[ ] Fix second-pass low-severity TUI model, encoding & inspect cleanups (`model.rs`, `app/encoding.rs`, `preview.rs`).
+    Files: tui-rust/src/model.rs:796-812, tui-rust/src/app/encoding.rs:319-325,
+           tui-rust/src/preview.rs:671-685
+    Problem: (1) `Track::tags_filtered` checks `name.starts_with('_')` after `tag_label`
+    strips `'_'`, sorting `_statistics_*` tags ahead of user tags. (2) `EncodeAction::Widen`
+    shows dead `a shortlist` hint when only non-common encoders exist. (3) `preview::inspect`
+    clips bottom tracks when `width < 82` or `files` is empty.
     Fix: Address each edge case cleanly.
 
 
