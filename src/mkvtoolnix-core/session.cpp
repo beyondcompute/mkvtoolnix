@@ -95,6 +95,7 @@ Session::reset() {
   m_tracksById.clear();
   m_globalTagValues.clear();
   m_globalTagErrors.clear();
+  m_tagReadErrors.clear();
   // Counters are deliberately not reset: an id must not come to mean a
   // different object within one session, even across merge.new.
 }
@@ -144,7 +145,7 @@ Session::refreshIds() {
               track->m_simpleTags = (*matching)->m_simpleTags;
           }
         } else if (!why.isEmpty())
-          m_globalTagErrors[id] = why;
+          m_tagReadErrors[id] = why;
 
       } else if (!tagDetailsComeFromIdentification && std::any_of(file->m_tracks.begin(), file->m_tracks.end(), [](auto const &track) { return track->isGlobalTags(); })) {
         QString why;
@@ -301,6 +302,11 @@ Session::globalTagValues(QString const &fileId)
 QString
 Session::globalTagError(QString const &fileId) const {
   return m_globalTagErrors.value(fileId);
+}
+
+QString
+Session::tagReadError(QString const &fileId) const {
+  return m_tagReadErrors.value(fileId);
 }
 
 std::optional<uint64_t>

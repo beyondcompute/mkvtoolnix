@@ -257,6 +257,13 @@ void
 Globals::restore(Merge::MuxConfig &config)
   const {
   for (auto it = values.begin(); it != values.end(); ++it) {
+    // An initially unset chapter language serialises as "", which setGlobalProperty
+    // rejects as an invalid BCP-47 tag; clear it directly so Undo restores unset state.
+    if ((it.key() == Q("chapter-language")) && it.value().toString().isEmpty()) {
+      config.m_chapterLanguage = {};
+      continue;
+    }
+
     // Through the same setter merge.set uses, so restoring a value goes through
     // whatever normalising storing it did -- a language is round-tripped, a
     // destination is cleaned up. A restore that wrote the members directly would

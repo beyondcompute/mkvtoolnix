@@ -171,8 +171,11 @@ measureExtent(QString const &fileName) {
 
         // An unknown size is a real answer -- live and streamed files give it --
         // and it is not the same answer as "ends here".
-        if (!size.is_unknown())
-          extent.declared = dataStart + static_cast<uint64_t>(size.m_value);
+        if (!size.is_unknown()) {
+          auto payloadSize = static_cast<uint64_t>(size.m_value);
+          if (dataStart <= (std::numeric_limits<uint64_t>::max() - payloadSize))
+            extent.declared = dataStart + payloadSize;
+        }
 
         break;
       }

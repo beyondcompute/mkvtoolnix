@@ -143,6 +143,7 @@ public:
   /// MP4 reports a count and yields no values, and without this the front-end
   /// cannot tell that from a file whose tags are genuinely empty.
   QString globalTagError(QString const &fileId) const;
+  QString tagReadError(QString const &fileId) const;
 
   // ---- measurements -------------------------------------------------------
   //
@@ -249,6 +250,7 @@ private:
   QHash<QString, Identified> m_identified;
   QHash<QString, QJsonArray> m_globalTagValues;
   QHash<QString, QString>    m_globalTagErrors;
+  QHash<QString, QString>    m_tagReadErrors;
 
   QHash<Merge::SourceFile const *, QString> m_fileIds;
   QHash<Merge::Track const *, QString>      m_trackIds;

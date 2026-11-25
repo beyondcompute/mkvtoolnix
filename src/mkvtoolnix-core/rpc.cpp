@@ -332,7 +332,9 @@ describeTrack(Session const &session,
     if (track.isGlobalTags())
       object[Q("metadataValues")] = session.globalTagValues(fileId);
 
-    auto why = session.globalTagError(fileId);
+    auto why = session.tagReadError(fileId);
+    if (why.isEmpty() && track.isGlobalTags())
+      why = session.globalTagError(fileId);
     if (!why.isEmpty()) {
       // Without the file name it leads with. The reason is attached to one
       // file's row, which already says which file it is, and a path repeated

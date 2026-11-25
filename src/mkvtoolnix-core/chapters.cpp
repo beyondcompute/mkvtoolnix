@@ -25,6 +25,11 @@ formatted(timestamp_c const &at) {
   return Q(fmt::format("{0:02}:{1:02}:{2:02}.{3:03}", at.to_h(), at.to_m() % 60, at.to_s() % 60, at.to_ms() % 1000));
 }
 
+struct TimedChapter {
+  uint64_t startNs{};
+  Chapter chapter;
+};
+
 // One atom and everything inside it.
 //
 // Deliberately unlike handle_atom() in writer.cpp, which returns early on a
@@ -34,10 +39,11 @@ void
 collect(libmatroska::KaxChapterAtom const &atom,
         unsigned int edition,
         QString const &parent,
-        QList<Chapter> &into) {
+        QList<TimedChapter> &into) {
+  auto startNs = find_child_value<libmatroska::KaxChapterTimeStart>(atom);
   Chapter chapter;
 
-  chapter.at          = formatted(timestamp_c::ns(find_child_value<libmatroska::KaxChapterTimeStart>(atom)));
+  chapter.at          = formatted(timestamp_c::ns(startNs));
   chapter.edition     = edition;
   chapter.nestedUnder = parent;
   chapter.hidden      = find_child_value<libmatroska::KaxChapterFlagHidden>(atom) != 0;
@@ -51,7 +57,9 @@ collect(libmatroska::KaxChapterAtom const &atom,
     if (!display)
       continue;
 
-    auto language = mtx::bcp47::language_c::parse(find_child_value<libmatroska::KaxChapterLanguage>(*display, "eng"s));
+    auto ietf     = find_child_value<libmatroska::KaxChapLanguageIETF>(*display);
+    auto language = mtx::bcp47::language_c::parse(
+      !ietf.empty() ? ietf : find_child_value<libmatroska::KaxChapterLanguage>(*display, "eng"s));
     auto named    = Q(to_utf8(find_child_value<libmatroska::KaxChapterString>(*display)));
 
     if (chapter.name.isEmpty() && !named.isEmpty())
@@ -60,14 +68,19 @@ collect(libmatroska::KaxChapterAtom const &atom,
       chapter.alsoCalled << Chapter::Named{ Q(language.format()), named };
   }
 
-  into << chapter;
+  into << TimedChapter{ startNs, chapter };
 
   // Inside it, named after it: "was nested under X" is the only trace the
   // structure leaves once the list is flat, so the parent has to be the name
   // rather than an index into a list the front-end is about to re-order.
+  // Preserve nesting even through a nameless parent by falling back to its
+  // ancestor name or formatted start time.
+  auto nextParent = !chapter.name.isEmpty() ? chapter.name
+                  : !parent.isEmpty()       ? parent
+                  :                           chapter.at;
   for (auto const &child : atom)
     if (auto nested = dynamic_cast<libmatroska::KaxChapterAtom const *>(child); nested)
-      collect(*nested, edition, chapter.name, into);
+      collect(*nested, edition, nextParent, into);
 }
 
 }
@@ -107,6 +120,7 @@ readChapters(QString const &fileName,
     // first, for the same reason (extract/chapters.cpp:41).
     mtx::chapters::fix_country_codes(*chapters);
 
+    QList<TimedChapter> timed;
     for (auto const &child : *chapters) {
       auto edition = dynamic_cast<libmatroska::KaxEditionEntry const *>(child);
       if (!edition)
@@ -114,17 +128,21 @@ readChapters(QString const &fileName,
 
       for (auto const &entry : *edition)
         if (auto atom = dynamic_cast<libmatroska::KaxChapterAtom const *>(entry); atom)
-          collect(*atom, answer.editions, {}, answer.chapters);
+          collect(*atom, answer.editions, {}, timed);
 
       ++answer.editions;
     }
 
-    // In timestamp order, because a flat list is read as a sequence: a nested
-    // chapter starts between its parent and the next one, and leaving it after
-    // its parent's siblings would put it in the wrong place. The same sort
-    // write_simple does.
-    std::stable_sort(answer.chapters.begin(), answer.chapters.end(),
-                     [](Chapter const &left, Chapter const &right) { return left.at < right.at; });
+    // In numeric timestamp order (handling >= 100h cleanly), because a flat list
+    // is read as a sequence: a nested chapter starts between its parent and the
+    // next one, and leaving it after its parent's siblings would put it in the
+    // wrong place. The same sort write_simple does.
+    std::stable_sort(timed.begin(), timed.end(),
+                     [](TimedChapter const &left, TimedChapter const &right) { return left.startNs < right.startNs; });
+
+    answer.chapters.reserve(timed.size());
+    for (auto &entry : timed)
+      answer.chapters << std::move(entry.chapter);
 
     return answer;
 

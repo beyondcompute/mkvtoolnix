@@ -4432,6 +4432,81 @@ scenario "attachment-name-override renames embedded ASS/SSA font attachments" do
   expect(att_names == [ "RenamedFont.ttf" ], "expected RenamedFont.ttf, got #{att_names.inspect}")
 end
 
+scenario "undoing an edit to an initially unset chapter-language clears it back to empty" do |c, tmp_dir|
+  source = bare_mkv(tmp_dir, "Film.mka", 1)
+  c.result("merge.new", "paths" => [ source ])
+  cfg_path = File.join(tmp_dir, "unset_chapter_lang.mtxcfg")
+  c.result("merge.save", "path" => cfg_path)
+
+  cfg = JSON.parse(File.read(cfg_path))
+  cfg["global"]["chapterLanguage"] = ""
+  File.write(cfg_path, JSON.pretty_generate(cfg))
+
+  state = c.result("merge.open", "path" => cfg_path)
+  expect(state["global"]["chapter-language"] == "",
+         "expected empty initial chapter-language, got #{state['global']['chapter-language'].inspect}")
+
+  c.result("merge.set", "key" => "chapter-language", "value" => "fre")
+  state = c.result("merge.state")
+  expect(state["global"]["chapter-language"] == "fr",
+         "expected set chapter-language 'fr', got #{state['global']['chapter-language'].inspect}")
+
+  c.result("merge.undo")
+  state = c.result("merge.state")
+  expect(state["global"]["chapter-language"] == "",
+         "undo did not restore unset chapter-language back to empty: #{state['global']['chapter-language'].inspect}")
+end
+
+scenario "chaptersOf reads ChapLanguageIETF, preserves nameless-parent nesting, and sorts >=100h numerically" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir)
+  xml = File.join(tmp_dir, "chaps.xml")
+  File.write(xml, <<~XML)
+    <?xml version="1.0"?>
+    <Chapters>
+      <EditionEntry>
+        <ChapterAtom>
+          <ChapterTimeStart>100:00:00.000000000</ChapterTimeStart>
+          <ChapterDisplay>
+            <ChapterString>Hundred</ChapterString>
+            <ChapterLanguage>eng</ChapterLanguage>
+            <ChapLanguageIETF>en-GB</ChapLanguageIETF>
+          </ChapterDisplay>
+        </ChapterAtom>
+        <ChapterAtom>
+          <ChapterTimeStart>10:00:00.000000000</ChapterTimeStart>
+          <ChapterAtom>
+            <ChapterTimeStart>10:05:00.000000000</ChapterTimeStart>
+            <ChapterDisplay>
+              <ChapterString>Child</ChapterString>
+              <ChapterLanguage>eng</ChapterLanguage>
+            </ChapterDisplay>
+            <ChapterDisplay>
+              <ChapterString>Enfant</ChapterString>
+              <ChapterLanguage>fre</ChapterLanguage>
+              <ChapLanguageIETF>fr-CA</ChapLanguageIETF>
+            </ChapterDisplay>
+          </ChapterAtom>
+        </ChapterAtom>
+      </EditionEntry>
+    </Chapters>
+  XML
+  source = File.join(tmp_dir, "long_chapters.mka")
+  expect(system(MKVMERGE, "-q", "-o", source, "--chapters", xml, wav), "could not build chapter fixture")
+
+  state = c.result("merge.new", "paths" => [ source ])
+  file_id = state["files"].first["id"]
+  result = c.result("merge.chaptersOf", "file" => file_id)
+  times = result["chapters"].map { |ch| ch["at"] }
+  expect(times == [ "10:00:00.000", "10:05:00.000", "100:00:00.000" ],
+         "chapters >= 100h were not sorted numerically: #{times.inspect}")
+  child = result["chapters"][1]
+  expect(!child["nestedUnder"].to_s.empty?,
+         "nameless parent nesting was dropped: #{child.inspect}")
+  also = child["alsoCalled"].first
+  expect(also && also["language"] == "fr-CA",
+         "expected ChapLanguageIETF 'fr-CA', got #{child['alsoCalled'].inspect}")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.
