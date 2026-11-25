@@ -1,0 +1,1480 @@
+use crate::command::Request;
+
+use super::dialogs::Confirm;
+use super::surface::{SurfaceBinding, find_surface_action, surface_ctrl, surface_key, surface_keys_row, surface_plain};
+use super::text::TextField;
+use super::{App, Mode};
+
+/// Whether the Open browser adds files beside existing ones or appends onto a target file.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Opens {
+    Beside,
+    Attachments,
+    After(String),
+}
+
+/// State of the Open / Append file browser dialog.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opening {
+    pub(super) query: TextField,
+    pub(super) matches: Vec<crate::paths::Entry>,
+    pub(super) at: usize,
+    /// Whether `at` names an active list row rather than a typed path with no completion.
+    pub(super) row_chosen: bool,
+    pub(super) what: Opens,
+    pub(super) files: OpeningFiles,
+    /// Marked absolute file paths in selection order.
+    pub(super) marked: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum OpeningFiles {
+    Media(std::collections::HashSet<String>),
+    CoverImages,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OpeningTarget {
+    TypedPath,
+    Parent,
+    Directory,
+    File,
+}
+
+pub enum ImagePickerOutcome {
+    Continue,
+    Selected(std::path::PathBuf),
+    Cancel,
+}
+
+impl Opening {
+    pub(super) fn new(query: String, what: Opens, files: OpeningFiles) -> Self {
+        let mut field = Self {
+            query: TextField::with_value(query),
+            matches: Vec::new(),
+            at: 0,
+            row_chosen: false,
+            what,
+            files,
+            marked: Vec::new(),
+        };
+        field.relist();
+        field
+    }
+
+    pub fn cover_images() -> Self {
+        Self::new(
+            crate::paths::current_directory(),
+            Opens::Beside,
+            OpeningFiles::CoverImages,
+        )
+    }
+
+    pub fn query(&self) -> &str {
+        self.query.as_str()
+    }
+
+    pub fn marked(&self) -> usize {
+        self.marked.len()
+    }
+
+    pub fn is_marked(&self, entry: &crate::paths::Entry) -> bool {
+        self.mark_of(entry).is_some()
+    }
+
+    /// 1-based position of `entry` in the marked list.
+    pub fn mark_of(&self, entry: &crate::paths::Entry) -> Option<usize> {
+        let path = self.absolute(entry)?;
+
+        self.marked
+            .iter()
+            .position(|marked| *marked == path)
+            .map(|at| at + 1)
+    }
+
+    pub(super) fn absolute(&self, entry: &crate::paths::Entry) -> Option<String> {
+        (!entry.directory).then(|| crate::paths::taken(self.query.as_str(), entry))
+    }
+
+    pub fn matches(&self) -> &[crate::paths::Entry] {
+        &self.matches
+    }
+
+    pub fn at(&self) -> usize {
+        self.at
+    }
+
+    pub fn what(&self) -> &Opens {
+        &self.what
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self.what {
+            Opens::Beside => "open",
+            Opens::Attachments => "add attachments",
+            Opens::After(_) => "append to",
+        }
+    }
+
+    pub fn dims(&self, entry: &crate::paths::Entry) -> bool {
+        entry.directory || !entry.media
+    }
+
+    pub fn chosen(&self) -> Option<&crate::paths::Entry> {
+        match self.row_chosen {
+            true => self.matches.get(self.at),
+            false => None,
+        }
+    }
+
+    pub fn is_chosen(&self, at: usize) -> bool {
+        self.row_chosen && self.at == at
+    }
+
+    pub(super) fn target(&self) -> OpeningTarget {
+        match self.chosen() {
+            None => OpeningTarget::TypedPath,
+            Some(entry) if entry.directory && entry.name == ".." => OpeningTarget::Parent,
+            Some(entry) if entry.directory => OpeningTarget::Directory,
+            Some(_) => OpeningTarget::File,
+        }
+    }
+
+    /// Appends a character to the query, restarting at `/` or `~` when typed after a directory slash.
+    fn accept(&mut self, character: char) {
+        let restarting = self.query.as_str().ends_with('/') || self.query.is_empty();
+
+        match (character, restarting) {
+            ('/', true) => self.query.set("/"),
+            ('~', true) => self.query.set("~"),
+            _ => self.query.insert(character),
+        }
+
+        self.relist();
+    }
+
+    fn backspace(&mut self) {
+        self.query.backspace();
+        self.relist();
+    }
+
+    fn relist(&mut self) {
+        let query = self.query.as_str();
+        self.matches = match &self.files {
+            OpeningFiles::Media(media) => crate::paths::matching(query, 200, media),
+            OpeningFiles::CoverImages => {
+                crate::paths::matching_where(query, 200, &std::collections::HashSet::new(), |entry| {
+                    entry.directory
+                        || std::path::Path::new(&entry.name)
+                            .extension()
+                            .and_then(std::ffi::OsStr::to_str)
+                            .is_some_and(|suffix| {
+                                ["jpg", "jpeg", "png"]
+                                    .iter()
+                                    .any(|image| suffix.eq_ignore_ascii_case(image))
+                            })
+                })
+            }
+        };
+        let has_parent = crate::paths::parent_directory(query).is_some();
+        if has_parent {
+            self.matches.insert(
+                0,
+                crate::paths::Entry {
+                    name: "..".to_owned(),
+                    directory: true,
+                    media: false,
+                },
+            );
+        }
+
+        let browsing = query.is_empty() || query.ends_with('/');
+        let first_match = usize::from(has_parent);
+        if browsing && !self.matches.is_empty() {
+            self.at = 0;
+            self.row_chosen = true;
+        } else if first_match < self.matches.len() {
+            self.at = first_match;
+            self.row_chosen = true;
+        } else {
+            self.at = 0;
+            self.row_chosen = false;
+        }
+    }
+
+    fn step(&mut self, down: bool) {
+        if self.matches.is_empty() {
+            return;
+        }
+
+        if !self.row_chosen {
+            self.at = if down { 0 } else { self.matches.len() - 1 };
+            self.row_chosen = true;
+            return;
+        }
+
+        self.at = match down {
+            true => (self.at + 1).min(self.matches.len() - 1),
+            false => self.at.saturating_sub(1),
+        };
+    }
+
+    fn jump(&mut self, end: bool) {
+        if self.matches.is_empty() {
+            return;
+        }
+        self.at = if end { self.matches.len() - 1 } else { 0 };
+        self.row_chosen = true;
+    }
+
+    fn page(&mut self, down: bool) {
+        if self.matches.is_empty() {
+            return;
+        }
+        if !self.row_chosen {
+            self.at = if down { 0 } else { self.matches.len() - 1 };
+            self.row_chosen = true;
+            return;
+        }
+        const PAGE: usize = 10;
+        self.at = match down {
+            true => (self.at + PAGE).min(self.matches.len() - 1),
+            false => self.at.saturating_sub(PAGE),
+        };
+        self.row_chosen = true;
+    }
+
+    fn point(&mut self, entry: usize) -> bool {
+        if self.matches.is_empty() {
+            return false;
+        }
+        self.at = entry.min(self.matches.len() - 1);
+        self.row_chosen = true;
+        true
+    }
+
+    fn select_directory(&mut self, name: &str) -> bool {
+        let Some(at) = self
+            .matches
+            .iter()
+            .position(|entry| entry.directory && entry.name == name)
+        else {
+            return false;
+        };
+        self.at = at;
+        self.row_chosen = true;
+        true
+    }
+
+    fn navigate(&mut self, action: OpeningAction) {
+        match action {
+            OpeningAction::Step(down) => self.step(down),
+            OpeningAction::Jump(end) => self.jump(end),
+            OpeningAction::Page(down) => self.page(down),
+            OpeningAction::Backspace => self.backspace(),
+            OpeningAction::Complete => self.complete(),
+            OpeningAction::Upwards => self.upwards(),
+            OpeningAction::Commit | OpeningAction::Mark | OpeningAction::Leave => {}
+        }
+    }
+
+    fn upwards(&mut self) {
+        let current = self.query.as_str();
+        let trimmed = current.trim_end_matches('/');
+        let left = std::path::Path::new(trimmed)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        let Some(cut) = trimmed.rfind('/') else {
+            return;
+        };
+        let above = &current[..=cut];
+        if above == current {
+            return;
+        }
+        self.query.set(above.to_owned());
+        self.relist();
+        if let Some(left) = left {
+            self.select_directory(&left);
+        }
+    }
+
+    fn parent(&mut self) {
+        if let Some((parent, left)) = crate::paths::parent_directory(self.query.as_str()) {
+            self.query.set(parent);
+            self.relist();
+            self.select_directory(&left);
+        }
+    }
+
+    fn complete(&mut self) {
+        if self.target() == OpeningTarget::Parent {
+            self.parent();
+        } else if let Some(entry) = self.chosen() {
+            let taken = crate::paths::taken(self.query.as_str(), entry);
+            self.query.set(taken);
+            self.relist();
+        }
+    }
+
+    fn walk_if_directory(&mut self) -> bool {
+        match self.target() {
+            OpeningTarget::Parent | OpeningTarget::Directory => {
+                self.complete();
+                true
+            }
+            OpeningTarget::File | OpeningTarget::TypedPath => false,
+        }
+    }
+
+    fn chosen_path(&self) -> String {
+        match self.chosen() {
+            Some(entry) => crate::paths::taken(self.query.as_str(), entry),
+            None => crate::paths::expand(self.query.as_str()),
+        }
+    }
+
+    pub fn key_in_image_picker(
+        &mut self,
+        key: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) -> ImagePickerOutcome {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let action = find_surface_action(OPENING_KEYS, key, modifiers, |action| {
+            action != OpeningAction::Mark
+        });
+        match action {
+            Some(OpeningAction::Leave) => return ImagePickerOutcome::Cancel,
+            Some(OpeningAction::Commit) => {
+                if !self.walk_if_directory() {
+                    let path = self.chosen_path();
+                    if !path.is_empty() {
+                        return ImagePickerOutcome::Selected(path.into());
+                    }
+                }
+            }
+            Some(action) => self.navigate(action),
+            None => {
+                if let KeyCode::Char(character) = key
+                    && !modifiers.intersects(
+                        KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                    )
+                {
+                    self.accept(character);
+                }
+            }
+        }
+        ImagePickerOutcome::Continue
+    }
+}
+
+/// Actions inside the Open / Append file browser dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OpeningAction {
+    Leave,
+    Commit,
+    Mark,
+    Complete,
+    Step(bool),
+    Jump(bool),
+    Page(bool),
+    Upwards,
+    Backspace,
+}
+
+pub(super) const OPENING_KEYS: &[SurfaceBinding<OpeningAction>] = &[
+    surface_plain(
+        crossterm::event::KeyCode::Enter,
+        OpeningAction::Commit,
+        Some("enter"),
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::Char(' '),
+        OpeningAction::Mark,
+        Some("space"),
+    ),
+    surface_ctrl('u', OpeningAction::Upwards, Some("ctrl+u")),
+    surface_ctrl('w', OpeningAction::Upwards, None),
+    surface_key(
+        crossterm::event::KeyCode::Backspace,
+        crossterm::event::KeyModifiers::ALT,
+        OpeningAction::Upwards,
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::Tab,
+        OpeningAction::Complete,
+        Some("tab"),
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::Esc,
+        OpeningAction::Leave,
+        Some("esc"),
+    ),
+    surface_plain(crossterm::event::KeyCode::Up, OpeningAction::Step(false), None),
+    surface_plain(crossterm::event::KeyCode::Down, OpeningAction::Step(true), None),
+    surface_plain(crossterm::event::KeyCode::Home, OpeningAction::Jump(false), None),
+    surface_plain(crossterm::event::KeyCode::End, OpeningAction::Jump(true), None),
+    surface_plain(crossterm::event::KeyCode::PageUp, OpeningAction::Page(false), None),
+    surface_plain(crossterm::event::KeyCode::PageDown, OpeningAction::Page(true), None),
+    surface_plain(
+        crossterm::event::KeyCode::Backspace,
+        OpeningAction::Backspace,
+        None,
+    ),
+];
+
+pub(super) fn opening_label(action: OpeningAction, field: &Opening) -> Option<&'static str> {
+    let marked = field.marked();
+    let cover_images = matches!(field.files, OpeningFiles::CoverImages);
+    Some(match action {
+        OpeningAction::Commit if cover_images => "choose image",
+        OpeningAction::Commit if marked == 1 => "open it",
+        OpeningAction::Commit if marked > 1 => "open them",
+        OpeningAction::Commit if field.chosen().is_none() => "open what is typed",
+        OpeningAction::Commit => "open",
+
+        OpeningAction::Leave if marked > 0 => "clear",
+        OpeningAction::Leave => "cancel",
+
+        OpeningAction::Mark if cover_images => return None,
+        OpeningAction::Mark if marked == 1 => "unmark",
+        OpeningAction::Mark if marked > 0 => "mark",
+        OpeningAction::Mark if field.chosen().is_none() => return None,
+        OpeningAction::Mark => "mark",
+
+        OpeningAction::Upwards | OpeningAction::Complete if marked > 0 => return None,
+        OpeningAction::Upwards if field.chosen().is_none() => return None,
+        OpeningAction::Upwards => "up",
+        OpeningAction::Complete if field.chosen().is_none() => return None,
+        OpeningAction::Complete => "complete",
+
+        OpeningAction::Step(_)
+        | OpeningAction::Jump(_)
+        | OpeningAction::Page(_)
+        | OpeningAction::Backspace => return None,
+    })
+}
+
+pub fn opening_keys_row(field: &Opening) -> String {
+    let keys = surface_keys_row(OPENING_KEYS, |action| opening_label(action, field));
+    match field.marked() {
+        0 => keys,
+        many => format!("{many} marked  {keys}"),
+    }
+}
+
+impl App {
+    pub(super) fn begin_opening(&mut self, what: Opens) {
+        let query = self
+            .opened_in
+            .clone()
+            .unwrap_or_else(crate::paths::current_directory);
+
+        let media = if matches!(what, Opens::Attachments) {
+            std::collections::HashSet::new()
+        } else {
+            self.media.clone()
+        };
+        self.mode = Mode::Opening(Opening::new(query, what, OpeningFiles::Media(media)));
+    }
+
+    pub fn opening(&self) -> Option<&Opening> {
+        self.mode.opening()
+    }
+
+    pub fn key_in_opening(
+        &mut self,
+        key: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) -> Option<Request> {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        self.mode.opening()?;
+        self.message = None;
+
+        let Some(action) = find_surface_action(OPENING_KEYS, key, modifiers, |_| true) else {
+            if let KeyCode::Char(character) = key
+                && !modifiers.intersects(
+                    KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                )
+                && let Mode::Opening(field) = &mut self.mode
+            {
+                field.accept(character);
+            }
+            return None;
+        };
+
+        match action {
+            OpeningAction::Commit => return self.commit_opening(),
+            OpeningAction::Mark => {
+                self.mark_in_opening();
+            }
+            OpeningAction::Leave => {
+                if self.unmark_all_in_opening() {
+                    return None;
+                }
+
+                self.remember_opening();
+                self.mode = Mode::Browsing;
+            }
+            action => {
+                if let Mode::Opening(field) = &mut self.mode {
+                    field.navigate(action);
+                }
+            }
+        }
+
+        None
+    }
+
+    fn mark_in_opening(&mut self) -> bool {
+        let Mode::Opening(field) = &mut self.mode else {
+            return false;
+        };
+        let Some(entry) = field.chosen().cloned() else {
+            return false;
+        };
+
+        if let Some(path) = field.absolute(&entry) {
+            match field.marked.iter().position(|marked| *marked == path) {
+                Some(at) => {
+                    field.marked.remove(at);
+                }
+                None => field.marked.push(path),
+            }
+        }
+
+        field.step(true);
+
+        true
+    }
+
+    fn unmark_all_in_opening(&mut self) -> bool {
+        let Mode::Opening(field) = &mut self.mode else {
+            return false;
+        };
+
+        !std::mem::take(&mut field.marked).is_empty()
+    }
+
+    fn remember_opening(&mut self) {
+        let Some(field) = self.mode.opening() else {
+            return;
+        };
+
+        self.opened_in = field
+            .query()
+            .rfind('/')
+            .map(|cut| field.query()[..=cut].to_owned());
+    }
+
+    pub fn point_in_opening(&mut self, entry: usize) -> bool {
+        let Mode::Opening(field) = &mut self.mode else {
+            return false;
+        };
+
+        field.point(entry)
+    }
+
+    pub fn step_opening(&mut self, down: bool) -> bool {
+        match &mut self.mode {
+            Mode::Opening(field) => {
+                field.step(down);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn commit_opening(&mut self) -> Option<Request> {
+        let Mode::Opening(field) = &mut self.mode else {
+            return None;
+        };
+        if field.walk_if_directory() {
+            return None;
+        }
+
+        self.remember_opening();
+
+        let Mode::Opening(field) = std::mem::take(&mut self.mode) else {
+            return None;
+        };
+
+        let path = field.chosen_path();
+
+        if path.is_empty() {
+            return None;
+        }
+
+        if crate::paths::is_configuration(&path) && matches!(field.what, Opens::Beside) {
+            if !self.facts.open() {
+                return Some(Request::OpenConfig { path });
+            }
+
+            let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+            self.mode = Mode::Confirming(Confirm {
+                question: format!("{name} replaces everything open — continue?"),
+                then: Request::OpenConfig { path },
+                chosen: None,
+            });
+
+            return None;
+        }
+
+        let paths = match field.marked.is_empty() {
+            true => vec![path],
+            false => field.marked.clone(),
+        };
+
+        Some(match field.what {
+            Opens::Beside => Request::AddFiles { paths },
+            Opens::Attachments => Request::AddAttachments { paths },
+            Opens::After(target) => Request::AppendFiles { paths, target },
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::saving::{Saving, SavingPurpose, SavingTarget, Spot, DirectoryName};
+    use super::super::{Action, Effect, Focus};
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use proptest::prelude::*;
+
+    #[derive(Debug, Clone)]
+    enum Nav {
+        Up,
+        Down,
+        Point(usize),
+        Sideways(bool),
+        Cycle(bool),
+    }
+
+    fn nav() -> impl Strategy<Value = Nav> {
+        prop_oneof![
+            Just(Nav::Up),
+            Just(Nav::Down),
+            (0usize..40).prop_map(Nav::Point),
+            any::<bool>().prop_map(Nav::Sideways),
+            any::<bool>().prop_map(Nav::Cycle),
+        ]
+    }
+
+    fn entries(count: usize) -> Vec<crate::paths::Entry> {
+        (0..count)
+            .map(|at| crate::paths::Entry {
+                name: format!("entry-{at}"),
+                directory: at % 2 == 0,
+                media: at % 2 == 1,
+            })
+            .collect()
+    }
+
+    fn pure_opening(matches: Vec<crate::paths::Entry>) -> Opening {
+        Opening {
+            query: TextField::with_value("/synthetic/"),
+            matches,
+            at: 0,
+            row_chosen: false,
+            what: Opens::Beside,
+            files: OpeningFiles::Media(std::collections::HashSet::new()),
+            marked: Vec::new(),
+        }
+    }
+
+    fn pure_saving(matches: Vec<crate::paths::Entry>) -> Saving {
+        let mut field = Saving {
+            purpose: SavingPurpose::Configuration,
+            directory: "/synthetic/".to_owned(),
+            name: "job.mtxcfg".to_owned(),
+            field: TextField::with_value("job.mtxcfg"),
+            matches,
+            directory_error: None,
+            creating: None,
+            typed: false,
+            spot: Spot::Field,
+        };
+        field.spot = Spot::Button(0);
+        field
+    }
+
+    proptest! {
+        /// Pure cursor arithmetic over synthetic listings. Filesystem discovery
+        /// has separate examples; repeating read_dir for generated sequences
+        /// would make this property slow without testing another transition.
+        #[test]
+        fn dialog_navigation_never_points_outside_what_is_drawn(
+            count in 0usize..24,
+            has_parent in any::<bool>(),
+            actions in proptest::collection::vec(nav(), 0..80),
+        ) {
+            let mut open_entries = entries(count);
+            if has_parent {
+                open_entries.insert(0, crate::paths::Entry {
+                    name: "..".to_owned(),
+                    directory: true,
+                    media: false,
+                });
+            }
+            let mut opening = pure_opening(open_entries);
+            let mut saving = pure_saving(entries(count));
+
+            for action in actions {
+                match action {
+                    Nav::Up => {
+                        opening.step(false);
+                        saving.step(false);
+                    }
+                    Nav::Down => {
+                        opening.step(true);
+                        saving.step(true);
+                    }
+                    Nav::Point(at) => {
+                        opening.point(at);
+                        saving.point(at);
+                    }
+                    // Open has neither; its arrows are one axis and it has no buttons to move between.
+                    Nav::Sideways(right) => saving.sideways(right),
+                    Nav::Cycle(forwards) => saving.cycle(forwards),
+                }
+
+                let chosen_is_visible = opening
+                    .chosen()
+                    .is_none_or(|chosen| opening.matches.get(opening.at) == Some(chosen));
+                prop_assert!(chosen_is_visible);
+                prop_assert!(!opening.row_chosen || opening.at < opening.matches.len());
+                match opening.target() {
+                    OpeningTarget::TypedPath => prop_assert!(opening.chosen().is_none()),
+                    OpeningTarget::Parent => {
+                        let chosen = opening.chosen().expect("a parent target names a row");
+                        prop_assert!(chosen.directory && chosen.name == "..");
+                    }
+                    OpeningTarget::Directory => {
+                        let chosen = opening.chosen().expect("a directory target names a row");
+                        prop_assert!(chosen.directory && chosen.name != "..");
+                    }
+                    OpeningTarget::File => {
+                        prop_assert!(!opening.chosen().expect("a file target names a row").directory);
+                    }
+                }
+
+                // Every zone the selection can be in is one the box draws: a row within the listing, or a button within the set beside it.
+                prop_assert_eq!(saving.save_at(), saving.matches.len() + 1);
+                match saving.spot {
+                    Spot::Field => {}
+                    Spot::Row(row) => prop_assert!(row < saving.list_rows()),
+                    Spot::Button(button) => prop_assert!(button < saving.actions()),
+                }
+
+                match saving.target() {
+                    SavingTarget::Parent => prop_assert_eq!(saving.spot, Spot::Row(0)),
+                    SavingTarget::Save => prop_assert!(
+                        matches!(saving.spot, Spot::Field | Spot::Button(0))
+                    ),
+                    SavingTarget::Entry(entry) => {
+                        prop_assert_eq!(saving.spot, Spot::Row(entry + 1));
+                        prop_assert!(saving.matches.get(entry).is_some());
+                    }
+                    SavingTarget::NewDirectory | SavingTarget::CreateDirectory => {
+                        prop_assert!(false, "configuration saving grew a destination action")
+                    }
+                }
+            }
+        }
+
+        /// Ascending must select the directory just left in both dialogs. Open
+        /// stores `..` in its listing while Save draws it as a separate row, so
+        /// this property pins the easy-to-miss one-row difference.
+        #[test]
+        fn both_dialogs_select_the_directory_just_left(
+            count in 1usize..24,
+            left in 0usize..24,
+        ) {
+            let directories: Vec<crate::paths::Entry> = (0..count)
+                .map(|at| crate::paths::Entry {
+                    name: format!("dir-{at}"),
+                    directory: true,
+                    media: false,
+                })
+                .collect();
+            let left = left % count;
+            let name = directories[left].name.clone();
+
+            let mut open_entries = vec![crate::paths::Entry {
+                name: "..".to_owned(),
+                directory: true,
+                media: false,
+            }];
+            open_entries.extend(directories.clone());
+
+            let mut opening = pure_opening(open_entries);
+            let mut saving = pure_saving(directories);
+            prop_assert!(opening.select_directory(&name));
+            prop_assert!(saving.select_directory(&name));
+
+            prop_assert_eq!(opening.chosen().map(|entry| entry.name.as_str()), Some(name.as_str()));
+            prop_assert_eq!(saving.spot, Spot::Row(left + 1), "Save forgot its synthetic parent row");
+            prop_assert_eq!(saving.matches[saving.list_at() - 1].name.as_str(), name.as_str());
+        }
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("mtx-open-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a scratch directory");
+        path
+    }
+
+    fn typed(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+    }
+
+    fn saving_at(directory: &std::path::Path, stem: &str) -> App {
+        App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": directory.join("movie.mkv")}],
+                "tracks": [],
+                "global": {"destination": directory.join(format!("{stem}.mkv"))}
+            }))
+            .expect("a state"),
+            Some(format!("{}/", directory.display())),
+        )
+    }
+
+    fn clear_save_name(app: &mut App) {
+        let count = app.saving().expect("saving").name().chars().count();
+        for _ in 0..count {
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+    }
+
+    fn control(app: &mut App, key: char) {
+        app.key_in_opening(KeyCode::Char(key), KeyModifiers::CONTROL);
+    }
+
+    #[test]
+    fn alt_and_super_do_not_insert_characters_in_open_or_save() {
+        let root = scratch("alt_super_open");
+        let mut app = App::starting_from(
+            crate::preview::sample_state(),
+            Some(format!("{}/", root.display())),
+        );
+        app.act(Action::Open);
+        assert!(app.opening().is_some());
+        let initial_query = app.opening().unwrap().query().to_owned();
+
+        app.key_in_opening(KeyCode::Char('a'), KeyModifiers::ALT);
+        assert_eq!(app.opening().unwrap().query(), initial_query.as_str());
+
+        app.key_in_opening(KeyCode::Char('a'), KeyModifiers::SUPER);
+        assert_eq!(app.opening().unwrap().query(), initial_query.as_str());
+
+        app.key_in_opening(KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_ne!(app.opening().unwrap().query(), initial_query.as_str());
+
+        let _ = std::fs::remove_dir_all(&root);
+
+        let root = scratch("alt_super_save");
+        let mut app = saving_at(&root, "test");
+        app.act(Action::Save);
+        clear_save_name(&mut app);
+        assert_eq!(app.saving().unwrap().name(), "");
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::ALT);
+        assert_eq!(app.saving().unwrap().name(), "");
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::SUPER);
+        assert_eq!(app.saving().unwrap().name(), "");
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_eq!(app.saving().unwrap().name(), "a");
+
+        // New directory sub-field under destination
+        let mut app = saving_at(&root, "test");
+        app.act(Action::EditDestination);
+        app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        assert!(app.saving().and_then(Saving::creating_directory).is_some());
+        assert_eq!(
+            app.saving().and_then(Saving::creating_directory).map(DirectoryName::value),
+            Some("")
+        );
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::ALT);
+        assert_eq!(
+            app.saving().and_then(Saving::creating_directory).map(DirectoryName::value),
+            Some("")
+        );
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::SUPER);
+        assert_eq!(
+            app.saving().and_then(Saving::creating_directory).map(DirectoryName::value),
+            Some("")
+        );
+
+        app.key_in_saving(KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_eq!(
+            app.saving().and_then(Saving::creating_directory).map(DirectoryName::value),
+            Some("a")
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keyboard_navigation_in_open() {
+        let directory = scratch("nav_open");
+        for i in 0..25 {
+            std::fs::write(directory.join(format!("file_{i:02}.mkv")), []).expect("fixture file");
+        }
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/file", directory.display()));
+
+        let field = app.opening().expect("the open field");
+        assert_eq!(field.matches().len(), 26);
+        assert_eq!(field.at(), 1);
+
+        // PageDown steps by 10 rows
+        app.key_in_opening(KeyCode::PageDown, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().at(), 11);
+
+        app.key_in_opening(KeyCode::PageDown, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().at(), 21);
+
+        // End jumps to last match (25)
+        app.key_in_opening(KeyCode::End, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().at(), 25);
+
+        // PageUp steps back by 10 rows
+        app.key_in_opening(KeyCode::PageUp, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().at(), 15);
+
+        // Home jumps to first match (0)
+        app.key_in_opening(KeyCode::Home, KeyModifiers::NONE);
+        assert_eq!(app.opening().unwrap().at(), 0);
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn space_marks_several_files_and_enter_takes_all_of_them() {
+        // The Qt GUI asks whether several files are added or appended.
+        let directory = scratch("marked");
+        for name in ["Show.part1.mkv", "Show.part2.mkv", "Show.part3.mkv"] {
+            std::fs::write(directory.join(name), []).expect("a fixture file");
+        }
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/Show", directory.display()));
+
+        assert_eq!(
+            app.opening()
+                .expect("the field")
+                .matches()
+                .iter()
+                .filter(|entry| !entry.directory)
+                .count(),
+            3,
+            "the fixture should list three files"
+        );
+
+        // Space marks and steps, so a run of files is one press each.
+        for _ in 0..2 {
+            app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        }
+        assert_eq!(app.opening().expect("the field").marked(), 2);
+
+        // Order is the order they were marked in, because appending is ordered -- part two before part three is the whole point of appending.
+        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        let Some(Request::AddFiles { paths }) = request else {
+            panic!("expected an add, got {request:?}")
+        };
+        assert_eq!(paths.len(), 2, "enter took something other than the marks");
+        assert!(
+            paths[0].ends_with("Show.part1.mkv"),
+            "the first marked is not first: {paths:?}"
+        );
+        assert!(
+            paths[1].ends_with("Show.part2.mkv"),
+            "the second marked is not second: {paths:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_mark_survives_retyping_and_esc_clears_before_it_closes() {
+        // Marks are paths, not positions in the listing -- which is what makes them survive another keystroke, and what lets files from two directories go in together.
+        let directory = scratch("marks-survive");
+        std::fs::create_dir_all(directory.join("one")).expect("a subdirectory");
+        std::fs::create_dir_all(directory.join("two")).expect("another");
+        std::fs::write(directory.join("one/A.mkv"), []).expect("a fixture file");
+        std::fs::write(directory.join("two/B.mkv"), []).expect("a fixture file");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+
+        typed(&mut app, &format!("{}/one/A", directory.display()));
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.opening().expect("the field").marked(), 1);
+
+        // Walk to the other directory: the mark is still there.
+        typed(&mut app, "");
+        for _ in 0..2 {
+            app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        }
+        typed(&mut app, "two/B");
+        assert_eq!(
+            app.opening().expect("the field").marked(),
+            1,
+            "retyping lost the mark"
+        );
+
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        let Some(Request::AddFiles { paths }) = request else {
+            panic!("expected an add, got {request:?}")
+        };
+        assert_eq!(paths.len(), 2, "two directories, two files");
+        assert!(
+            paths[0].ends_with("one/A.mkv") && paths[1].ends_with("two/B.mkv"),
+            "{paths:?}"
+        );
+
+        // And esc clears the marks before it closes the box: shutting on the first press after eight marks is a box you stop marking in.
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/one/A", directory.display()));
+        app.key_in_opening(KeyCode::Char(' '), KeyModifiers::NONE);
+
+        app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(
+            app.opening().expect("still open").marked(),
+            0,
+            "esc should clear the marks first"
+        );
+
+        app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.opening().is_none(), "a second esc should close it");
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn ctrl_u_goes_up_one_component_at_a_time() {
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+
+        typed(&mut app, "/media/films/Show.2024/Sho");
+
+        // A half-typed name is a component like any other, so the first press finishes the thought rather than doing nothing visible.
+        control(&mut app, 'u');
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            "/media/films/Show.2024/"
+        );
+
+        control(&mut app, 'u');
+        assert_eq!(app.opening().expect("the field").query(), "/media/films/");
+
+        control(&mut app, 'u');
+        assert_eq!(app.opening().expect("the field").query(), "/media/");
+
+        control(&mut app, 'u');
+        assert_eq!(app.opening().expect("the field").query(), "/");
+
+        // The root has nothing above it, and says so by not moving rather than by emptying the field -- an empty field lists the working directory, which is somewhere else entirely.
+        control(&mut app, 'u');
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            "/",
+            "it went above the root"
+        );
+
+        // ctrl+w is the same thing, because a path component is a word and that is what every shell binds it to.
+        typed(&mut app, "etc/passwd");
+        control(&mut app, 'w');
+        assert_eq!(app.opening().expect("the field").query(), "/etc/");
+    }
+
+    #[test]
+    fn a_control_combination_is_not_a_letter() {
+        // The field takes every letter as text, and modifiers were not reaching it at all -- so ctrl+u typed a `u` into the path: a keystroke doing the one thing it certainly did not mean.
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, "/etc/");
+
+        control(&mut app, 'x');
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            "/etc/",
+            "a control key typed itself"
+        );
+    }
+
+    #[test]
+    fn the_second_open_starts_where_the_first_one_was_looking() {
+        // One launch, two presses of `o`.
+        let directory = scratch("remembered");
+        std::fs::write(directory.join("A.mkv"), []).expect("a fixture file");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/", directory.display()));
+
+        // Cancelled, not committed: changing your mind is still where you were looking.
+        app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.opening().is_none(), "esc should close it");
+
+        app.act(Action::Open);
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            format!("{}/", directory.display()),
+            "the second open forgot where the first one was"
+        );
+
+        // And a name typed after the directory is not carried over -- the next open lists the directory, not the inside of a half-typed file.
+        typed(&mut app, "A.mk");
+        app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
+        app.act(Action::Open);
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            format!("{}/", directory.display())
+        );
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_second_slash_starts_the_path_again() {
+        // The field opens prefilled from the command-line opening, so without this an absolute path cannot be typed at all: `/var/x` after `/media/incoming/` becomes `/media/incoming//var/x`.
+        let mut app = App::starting_from(
+            crate::preview::sample_state(),
+            Some("/media/incoming/".to_owned()),
+        );
+        app.act(Action::Open);
+
+        let prefilled = app.opening().expect("the field").query().to_owned();
+        assert!(
+            !prefilled.is_empty(),
+            "the field should start where the last file lives"
+        );
+
+        typed(&mut app, "/etc");
+        assert_eq!(
+            app.opening().expect("the field").query(),
+            "/etc",
+            "the prefill was not shaken off"
+        );
+
+        // And the same for home, which is the other way a path is written from its start.
+        app.act(Action::Open);
+        typed(&mut app, "~");
+        assert_eq!(app.opening().expect("the field").query(), "~");
+    }
+
+    #[test]
+    fn appending_is_offered_only_where_there_is_something_to_append_to() {
+        // The whole of how the two acts are told apart, and the reason it is not a rule anyone has to be taught.
+        let mut app = App::new(crate::preview::sample_state());
+
+        app.look_at(Focus::Tracks);
+        assert_eq!(
+            app.effect_of(Action::Append),
+            Effect::Nothing,
+            "a track is not something to append onto"
+        );
+        assert_ne!(
+            app.effect_of(Action::Open),
+            Effect::Nothing,
+            "but opening is always available"
+        );
+
+        app.look_at(Focus::Files);
+        assert_ne!(app.effect_of(Action::Append), Effect::Nothing, "a file is");
+    }
+
+    #[test]
+    fn the_two_acts_produce_different_requests() {
+        let at = scratch("acts");
+        std::fs::write(at.join("part2.mkv"), b"").expect("a file");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.look_at(Focus::Files);
+
+        // Beside.
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/part2", at.display()));
+
+        let beside = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            matches!(&beside, Some(Request::AddFiles { paths }) if paths[0].ends_with("part2.mkv")),
+            "opening did not add: {beside:?}"
+        );
+
+        // Onto.
+        let onto = app.state.files[app.files.cursor()].id.clone();
+        app.act(Action::Append);
+        typed(&mut app, &format!("{}/part2", at.display()));
+
+        let appended = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            matches!(&appended, Some(Request::AppendFiles { target, .. }) if *target == onto),
+            "appending did not name its target: {appended:?}"
+        );
+    }
+
+
+    #[test]
+    fn a_directory_is_walked_into_rather_than_opened() {
+        // One key that has to mean two things, decided by what is under the cursor rather than by a second key.
+        let at = scratch("descend");
+        std::fs::create_dir_all(at.join("season-1")).expect("a directory");
+        std::fs::write(at.join("season-1/ep1.mkv"), b"").expect("a file");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/sea", at.display()));
+
+        assert_eq!(
+            app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE),
+            None,
+            "a directory was opened as a file"
+        );
+
+        let field = app.opening().expect("the field is still open");
+        assert!(
+            field.query().ends_with('/'),
+            "the field did not descend: {}",
+            field.query()
+        );
+        assert!(
+            field.matches().iter().any(|entry| entry.name == "ep1.mkv"),
+            "it did not list what is inside"
+        );
+    }
+
+    #[test]
+    fn open_and_append_browsers_have_a_parent_row_that_returns_to_the_directory_left() {
+        let at = scratch("open-parent");
+        let child = at.join("season-1");
+        std::fs::create_dir_all(&child).expect("a directory");
+
+        for (action, key) in [
+            (Action::Open, KeyCode::Enter),
+            (Action::Open, KeyCode::Tab),
+            (Action::Append, KeyCode::Enter),
+            (Action::Append, KeyCode::Tab),
+        ] {
+            let mut app = App::starting_from(
+                crate::preview::sample_state(),
+                Some(format!("{}/", child.display())),
+            );
+            if action == Action::Append {
+                app.look_at(Focus::Files);
+            }
+            app.act(action);
+            let field = app.opening().expect("the open field");
+            assert_eq!(
+                field.matches().first().map(|entry| entry.shown()),
+                Some("../".to_owned()),
+                "{action:?} did not show a parent row"
+            );
+
+            // Either advertised activation on the visible parent row goes up rather than leaving a literal `/../` in the field, then leaves the directory we came from selected.
+            assert_eq!(app.key_in_opening(key, KeyModifiers::NONE), None);
+            let field = app.opening().expect("still opening");
+            assert_eq!(field.query(), format!("{}/", at.display()));
+            assert!(
+                !field.query().contains("/../"),
+                "{key:?} completed the parent row as a literal component"
+            );
+            assert_eq!(
+                field.matches()[field.at()].name,
+                "season-1",
+                "the parent list forgot which directory was just left"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn a_fresh_open_browser_can_leave_the_working_directory() {
+        let working = crate::paths::current_directory();
+        let (parent, left) = crate::paths::parent_directory(&working)
+            .expect("the test working directory should have a parent");
+        let mut app = App::new(crate::preview::sample_state());
+
+        app.act(Action::Open);
+        assert_eq!(app.opening().expect("the open field").query(), working);
+        assert_eq!(
+            app.opening()
+                .expect("the open field")
+                .chosen()
+                .map(|entry| entry.shown()),
+            Some("../".to_owned())
+        );
+
+        assert_eq!(app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE), None);
+        let field = app.opening().expect("still opening");
+        assert_eq!(field.query(), parent);
+        assert_eq!(
+            field.chosen().map(|entry| entry.name.as_str()),
+            Some(left.as_str()),
+            "the parent list forgot the working directory just left"
+        );
+    }
+
+    #[test]
+    fn the_parent_row_remains_while_a_new_name_is_typed_but_does_not_steal_enter() {
+        let at = scratch("open-typed-parent");
+        let mut app = App::starting_from(
+            crate::preview::sample_state(),
+            Some(format!("{}/", at.display())),
+        );
+        app.act(Action::Open);
+        typed(&mut app, "not-there.mkv");
+
+        let field = app.opening().expect("the open field");
+        assert_eq!(
+            field.matches().first().map(|entry| entry.shown()),
+            Some("../".to_owned()),
+            "typing made the parent row disappear"
+        );
+        assert_eq!(field.chosen(), None, "the parent row stole the typed path");
+
+        app.key_in_opening(KeyCode::Tab, KeyModifiers::NONE);
+        assert!(
+            app.opening()
+                .expect("the open field")
+                .query()
+                .ends_with("not-there.mkv"),
+            "tab completed the unselected parent row"
+        );
+
+        let request = app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            matches!(&request, Some(Request::AddFiles { paths }) if paths == &[at.join("not-there.mkv").to_string_lossy()]),
+            "enter did not take the typed path: {request:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn a_configuration_asks_before_it_replaces_everything() {
+        // `merge.open` discards the configuration *and* the undo stack -- those records name objects that stop existing when it is rebuilt -- so it is the one open that cannot be taken back.
+        let at = scratch("config");
+        std::fs::write(at.join("job.mtxcfg"), b"{}").expect("a file");
+
+        let mut app = App::new(crate::preview::sample_state());
+        app.act(Action::Open);
+        typed(&mut app, &format!("{}/job", at.display()));
+
+        assert_eq!(
+            app.key_in_opening(KeyCode::Enter, KeyModifiers::NONE),
+            None,
+            "it replaced without asking"
+        );
+        let question = app
+            .mode()
+            .confirming()
+            .expect("a confirmation")
+            .question()
+            .to_owned();
+        assert!(
+            question.contains("job.mtxcfg"),
+            "the question does not name it: {question}"
+        );
+
+        assert!(
+            app.key_in_confirm(KeyCode::Enter, KeyModifiers::NONE)
+                .is_none(),
+            "enter must not accept a destructive question"
+        );
+        assert!(
+            app.mode().confirming().is_some(),
+            "enter dismissed the destructive question"
+        );
+
+        assert!(
+            matches!(
+                app.key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE),
+                Some(Request::OpenConfig { .. })
+            ),
+            "answering yes did not open it"
+        );
+    }
+
+    #[test]
+    fn closing_reaches_the_file_and_only_from_the_files_pane() {
+        let mut app = App::new(crate::preview::sample_state());
+
+        app.look_at(Focus::Tracks);
+        assert!(
+            !matches!(
+                app.effect_of(Action::ClearCell),
+                Effect::Ask(Request::RemoveFiles { .. })
+            ),
+            "ctrl+u in the table closed a file"
+        );
+
+        app.look_at(Focus::Files);
+        let file = app.state.files[app.files.cursor()].id.clone();
+        assert_eq!(
+            app.effect_of(Action::ClearCell),
+            Effect::Ask(Request::RemoveFiles { files: vec![file] }),
+            "ctrl+u in the files pane did not close the file"
+        );
+    }
+
+    #[test]
+    fn closing_does_not_erase_the_initial_opening_directory() {
+        let state = serde_json::from_str(
+            r#"{"global":{},"files":[
+                {"id":"f0","fileName":"/one/First.mkv"},
+                {"id":"f1","fileName":"/two/Second.mkv"}
+            ],"tracks":[]}"#,
+        )
+        .expect("a state");
+        let mut app = App::starting_from(state, Some("/two/".to_owned()));
+
+        // Closing a different file must not replace the initial command-line directory with the directory of the file under the cursor.
+        assert!(matches!(
+            app.act(Action::ClearCell),
+            Some(Request::RemoveFiles { .. })
+        ));
+
+        app.act(Action::Open);
+        assert_eq!(
+            app.opening().expect("the open field").query(),
+            "/two/",
+            "closing erased the directory captured at startup"
+        );
+    }
+
+    #[test]
+    fn clear_on_an_override_restores_the_embedded_metadata() {
+        let state = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
+                "tracks":[{"id":"c0","type":"chapters","file":"f0","entries":2,
+                           "copy":false,"overridden":true,"replacement":"/x/edited.txt"}]}"#,
+        )
+        .expect("a state");
+        let mut app = App::new(state);
+        app.look_at(Focus::Tracks);
+
+        assert_eq!(app.reads_as(Action::ClearCell), ("restore embedded", true));
+        assert_eq!(
+            app.effect_of(Action::ClearCell),
+            Effect::Ask(Request::ReplaceMetadata {
+                track: "c0".to_owned(),
+                path: String::new(),
+            })
+        );
+    }
+}

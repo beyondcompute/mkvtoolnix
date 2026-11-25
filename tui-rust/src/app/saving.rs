@@ -1,0 +1,1001 @@
+use crate::command::Request;
+
+use super::dialogs::Confirm;
+use super::surface::{SurfaceBinding, find_surface_action, surface_ctrl, surface_key, surface_keys_row, surface_plain};
+use super::text::TextField;
+use super::{App, Mode};
+
+/// State of the Save configuration or output destination dialog.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Saving {
+    pub(super) purpose: SavingPurpose,
+    pub(super) directory: String,
+    pub(super) name: String,
+    pub(super) field: TextField,
+    pub(super) matches: Vec<crate::paths::Entry>,
+    pub(super) directory_error: Option<String>,
+    pub(super) creating: Option<DirectoryName>,
+    /// Whether the filename has been edited since entering the current directory.
+    pub(super) typed: bool,
+    pub(super) spot: Spot,
+}
+
+/// Focused zone within the Save dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Spot {
+    Field,
+    /// Listing row (`0` is `../`, `n` is `matches[n - 1]`).
+    Row(usize),
+    /// Action button below the listing.
+    Button(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DirectoryName {
+    field: TextField,
+    error: Option<String>,
+}
+
+impl DirectoryName {
+    pub fn value(&self) -> &str {
+        self.field.as_str()
+    }
+
+    pub fn caret(&self) -> usize {
+        self.field.caret()
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SavingPurpose {
+    Configuration,
+    Destination,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SavingTarget {
+    Parent,
+    Entry(usize),
+    Save,
+    NewDirectory,
+    CreateDirectory,
+}
+
+impl Saving {
+    pub fn is_destination(&self) -> bool {
+        self.purpose == SavingPurpose::Destination
+    }
+
+    pub fn directory(&self) -> &str {
+        &self.directory
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn value(&self) -> String {
+        self.field.as_str().to_owned()
+    }
+
+    pub fn caret(&self) -> usize {
+        self.field.caret()
+    }
+
+    pub fn matches(&self) -> &[crate::paths::Entry] {
+        &self.matches
+    }
+
+    pub fn directory_error(&self) -> Option<&str> {
+        self.directory_error.as_deref()
+    }
+
+    pub fn creating_directory(&self) -> Option<&DirectoryName> {
+        self.creating.as_ref()
+    }
+
+    pub fn rows(&self) -> usize {
+        self.list_rows() + self.actions()
+    }
+
+    pub fn save_at(&self) -> usize {
+        self.list_rows()
+    }
+
+    pub fn new_directory_at(&self) -> Option<usize> {
+        (self.is_destination() && self.creating.is_none()).then(|| self.save_at() + 1)
+    }
+
+    pub fn can_save(&self) -> bool {
+        self.directory_error.is_none() && !self.name.is_empty()
+    }
+
+    pub fn on_field(&self) -> bool {
+        self.spot == Spot::Field
+    }
+
+    pub fn list_at(&self) -> usize {
+        match self.spot {
+            Spot::Row(row) => row,
+            Spot::Field | Spot::Button(_) => 0,
+        }
+    }
+
+    pub fn is_chosen(&self, at: usize) -> bool {
+        self.spot == self.spot_of(at)
+    }
+
+    fn spot_of(&self, at: usize) -> Spot {
+        match at.checked_sub(self.list_rows()) {
+            Some(button) => Spot::Button(button),
+            None => Spot::Row(at),
+        }
+    }
+
+    pub(super) fn target(&self) -> SavingTarget {
+        if self.creating.is_some() {
+            return SavingTarget::CreateDirectory;
+        }
+
+        match self.spot {
+            Spot::Field | Spot::Button(0) => SavingTarget::Save,
+            Spot::Row(0) => SavingTarget::Parent,
+            Spot::Row(row) => SavingTarget::Entry(row - 1),
+            Spot::Button(_) => SavingTarget::NewDirectory,
+        }
+    }
+
+    fn active_field_mut(&mut self) -> &mut TextField {
+        match &mut self.creating {
+            Some(creating) => &mut creating.field,
+            None => &mut self.field,
+        }
+    }
+
+    fn accept(&mut self, character: char) {
+        if let Some(creating) = &mut self.creating {
+            if character != '/' {
+                creating.field.insert(character);
+                creating.error = None;
+            }
+            self.spot = Spot::Field;
+            return;
+        }
+
+        if self.purpose == SavingPurpose::Configuration && character == '/' {
+            return;
+        }
+
+        self.field.insert(character);
+        self.sync_from_field();
+    }
+
+    fn backspace(&mut self) {
+        if let Some(creating) = &mut self.creating {
+            creating.field.backspace();
+            creating.error = None;
+            self.spot = Spot::Field;
+            return;
+        }
+
+        self.field.backspace();
+        self.sync_from_field();
+    }
+
+    fn delete(&mut self) {
+        if let Some(creating) = &mut self.creating {
+            creating.field.delete();
+            creating.error = None;
+            self.spot = Spot::Field;
+            return;
+        }
+
+        self.field.delete();
+        self.sync_from_field();
+    }
+
+    fn clear(&mut self) {
+        if let Some(creating) = &mut self.creating {
+            creating.field.clear();
+            creating.error = None;
+            self.spot = Spot::Field;
+        }
+    }
+
+    fn sync_from_field(&mut self) {
+        let value = self.field.as_str().to_owned();
+        match self.purpose {
+            SavingPurpose::Configuration => self.name = value,
+            SavingPurpose::Destination => {
+                let (directory, name) = value.rfind('/').map_or_else(
+                    || (String::new(), value.clone()),
+                    |slash| (value[..=slash].to_owned(), value[slash + 1..].to_owned()),
+                );
+                self.directory = directory;
+                self.name = name;
+            }
+        }
+        self.typed = true;
+        self.relist();
+    }
+
+    fn sync_to_field(&mut self) {
+        let value = match self.purpose {
+            SavingPurpose::Configuration => self.name.clone(),
+            SavingPurpose::Destination => format!("{}{}", self.directory, self.name),
+        };
+        self.field.set(value);
+    }
+
+    fn walk_to(&mut self, directory: String) {
+        self.directory = directory;
+        self.typed = false;
+        self.relist();
+        self.sync_to_field();
+    }
+
+    pub(super) fn sideways(&mut self, right: bool) {
+        if let Spot::Button(button) = self.spot {
+            let last = self.actions().saturating_sub(1);
+            self.spot = Spot::Button(if right {
+                (button + 1).min(last)
+            } else {
+                button.saturating_sub(1)
+            });
+            return;
+        }
+
+        self.active_field_mut().step(right);
+    }
+
+    fn jump_caret(&mut self, end: bool) {
+        self.active_field_mut().jump(end);
+    }
+
+    fn listing(&self) -> &str {
+        match self.directory.is_empty() {
+            true => "./",
+            false => &self.directory,
+        }
+    }
+
+    pub(super) fn relist(&mut self) {
+        let directory = self.listing().to_owned();
+        let expanded = crate::paths::expand(&directory);
+        self.directory_error = std::fs::read_dir(&expanded).err().map(|error| {
+            use std::io::ErrorKind;
+            match error.kind() {
+                ErrorKind::NotFound => "directory does not exist".to_owned(),
+                ErrorKind::NotADirectory => "directory portion is not a directory".to_owned(),
+                ErrorKind::PermissionDenied => "directory cannot be read".to_owned(),
+                _ => format!("cannot read directory: {error}"),
+            }
+        });
+        if self.directory_error.is_some() {
+            self.matches.clear();
+            self.spot = Spot::Field;
+            return;
+        }
+
+        let prefix = match self.typed {
+            true => self.name.clone(),
+            false => String::new(),
+        };
+        let purpose = self.purpose;
+        self.matches = crate::paths::matching_where(
+            &directory,
+            200,
+            &std::collections::HashSet::new(),
+            |entry| {
+                if entry.directory {
+                    return true;
+                }
+                let worth_replacing = match purpose {
+                    SavingPurpose::Configuration => crate::paths::is_configuration(&entry.name),
+                    SavingPurpose::Destination => crate::paths::is_output_container(&entry.name),
+                };
+                worth_replacing && crate::paths::starts_with_prefix(&entry.name, &prefix)
+            },
+        );
+        self.spot = Spot::Field;
+    }
+
+    pub(super) fn step(&mut self, down: bool) {
+        let last_row = self.list_rows().saturating_sub(1);
+        self.spot = match (self.spot, down) {
+            (Spot::Field, true) => self.below_the_field(),
+            (Spot::Field, false) => Spot::Field,
+
+            (Spot::Row(row), true) if row < last_row => Spot::Row(row + 1),
+            (Spot::Row(_), true) => Spot::Button(0),
+            (Spot::Row(0), false) => Spot::Field,
+            (Spot::Row(row), false) => Spot::Row(row - 1),
+
+            (Spot::Button(button), true) => Spot::Button(button),
+            (Spot::Button(_), false) => self.above_the_buttons(),
+        };
+    }
+
+    fn below_the_field(&self) -> Spot {
+        match self.creating.is_some() {
+            true => Spot::Button(0),
+            false => Spot::Row(0),
+        }
+    }
+
+    fn above_the_buttons(&self) -> Spot {
+        match self.creating.is_some() {
+            true => Spot::Field,
+            false => Spot::Row(self.list_rows().saturating_sub(1)),
+        }
+    }
+
+    pub(super) fn cycle(&mut self, forwards: bool) {
+        if self.creating.is_some() {
+            self.spot = match self.spot {
+                Spot::Button(_) => Spot::Field,
+                Spot::Field | Spot::Row(_) => Spot::Button(0),
+            };
+            return;
+        }
+
+        self.spot = match (self.spot, forwards) {
+            (Spot::Field, true) => Spot::Row(0),
+            (Spot::Row(_), true) => Spot::Button(0),
+            (Spot::Button(_), true) => Spot::Field,
+            (Spot::Field, false) => Spot::Button(0),
+            (Spot::Row(_), false) => Spot::Field,
+            (Spot::Button(_), false) => Spot::Row(0),
+        };
+    }
+
+    pub(super) fn point(&mut self, row: usize) {
+        let spot = self.spot_of(row.min(self.rows().saturating_sub(1)));
+        if self.creating.is_some() && !matches!(spot, Spot::Button(_)) {
+            return;
+        }
+        self.spot = spot;
+    }
+
+    fn begin_creating_directory(&mut self) -> bool {
+        if self.creating.is_some() || !self.is_destination() || self.directory_error.is_some() {
+            return false;
+        }
+        self.creating = Some(DirectoryName {
+            field: TextField::new(),
+            error: None,
+        });
+        self.spot = Spot::Field;
+        true
+    }
+
+    fn confine(&mut self) {
+        if self.creating.is_some() && matches!(self.spot, Spot::Row(_)) {
+            self.spot = Spot::Field;
+        }
+    }
+
+    pub(super) fn actions(&self) -> usize {
+        if self.creating.is_some() {
+            1
+        } else if self.is_destination() {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub(super) fn list_rows(&self) -> usize {
+        self.matches.len() + 1
+    }
+
+    pub(super) fn select_directory(&mut self, name: &str) -> bool {
+        let Some(at) = self
+            .matches
+            .iter()
+            .position(|entry| entry.directory && entry.name == name)
+        else {
+            return false;
+        };
+        self.spot = Spot::Row(at + 1);
+        true
+    }
+}
+
+/// Actions inside the Save configuration or output destination dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SavingAction {
+    Leave,
+    Activate,
+    Step(bool),
+    Sideways(bool),
+    Cycle(bool),
+    Jump(bool),
+    Upwards,
+    NewDirectory,
+    Clear,
+    Backspace,
+    Delete,
+}
+
+impl SavingAction {
+    pub(super) fn available(self, field: &Saving) -> bool {
+        let creating = field.creating.is_some();
+        match self {
+            Self::NewDirectory => field.is_destination() && !creating,
+            Self::Upwards => !creating,
+            Self::Clear => creating,
+            _ => true,
+        }
+    }
+}
+
+pub(super) const SAVING_KEYS: &[SurfaceBinding<SavingAction>] = &[
+    surface_plain(
+        crossterm::event::KeyCode::Enter,
+        SavingAction::Activate,
+        Some("enter"),
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::Up,
+        SavingAction::Step(false),
+        Some("arrows, tab"),
+    ),
+    surface_plain(crossterm::event::KeyCode::Down, SavingAction::Step(true), None),
+    surface_plain(
+        crossterm::event::KeyCode::Left,
+        SavingAction::Sideways(false),
+        None,
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::Right,
+        SavingAction::Sideways(true),
+        None,
+    ),
+    surface_plain(crossterm::event::KeyCode::Tab, SavingAction::Cycle(true), None),
+    surface_plain(
+        crossterm::event::KeyCode::BackTab,
+        SavingAction::Cycle(false),
+        None,
+    ),
+    surface_plain(crossterm::event::KeyCode::Home, SavingAction::Jump(false), None),
+    surface_plain(crossterm::event::KeyCode::End, SavingAction::Jump(true), None),
+    surface_ctrl('n', SavingAction::NewDirectory, Some("ctrl+n")),
+    surface_plain(
+        crossterm::event::KeyCode::Backspace,
+        SavingAction::Backspace,
+        None,
+    ),
+    surface_plain(crossterm::event::KeyCode::Delete, SavingAction::Delete, None),
+    surface_ctrl('u', SavingAction::Upwards, Some("ctrl+u")),
+    surface_ctrl('w', SavingAction::Upwards, None),
+    surface_key(
+        crossterm::event::KeyCode::Backspace,
+        crossterm::event::KeyModifiers::ALT,
+        SavingAction::Upwards,
+    ),
+    surface_ctrl('u', SavingAction::Clear, Some("ctrl+u")),
+    surface_plain(
+        crossterm::event::KeyCode::Esc,
+        SavingAction::Leave,
+        Some("esc"),
+    ),
+];
+
+pub(super) fn saving_label(action: SavingAction, field: &Saving) -> Option<&'static str> {
+    let creating = field.creating.is_some();
+    Some(match action {
+        SavingAction::Leave if creating => "back",
+        SavingAction::Leave => "cancel",
+        SavingAction::Activate if creating => "create",
+        SavingAction::Activate => "choose",
+        SavingAction::Step(_) => "move",
+        SavingAction::NewDirectory => "new dir",
+        SavingAction::Clear => "clear",
+        SavingAction::Upwards => "up",
+        _ => return None,
+    })
+}
+
+pub fn saving_keys_row(field: &Saving) -> String {
+    surface_keys_row(SAVING_KEYS, |action| {
+        action
+            .available(field)
+            .then(|| saving_label(action, field))
+            .flatten()
+    })
+}
+
+impl App {
+    pub(super) fn begin_destination(&mut self) {
+        let shown = self.state.global.destination.clone();
+        let path = std::path::Path::new(&shown);
+        let directory = path
+            .parent()
+            .map_or_else(crate::paths::current_directory, |parent| {
+                let parent = parent.to_string_lossy();
+                match parent.as_ref() {
+                    "" | "." => crate::paths::current_directory(),
+                    "/" => "/".to_owned(),
+                    _ => format!("{parent}/"),
+                }
+            });
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "output.mkv".to_owned());
+        let field_value = format!("{directory}{name}");
+        let mut field = Saving {
+            purpose: SavingPurpose::Destination,
+            directory,
+            name,
+            field: TextField::with_value(field_value),
+            matches: Vec::new(),
+            directory_error: None,
+            creating: None,
+            typed: false,
+            spot: Spot::Field,
+        };
+        field.relist();
+        self.mode = Mode::Saving(field);
+    }
+
+    pub(super) fn begin_saving(&mut self) {
+        let directory = self
+            .opened_in
+            .clone()
+            .unwrap_or_else(crate::paths::current_directory);
+        let name = std::path::Path::new(&self.state.global.destination)
+            .file_stem()
+            .or_else(|| {
+                self.state
+                    .files
+                    .last()
+                    .and_then(|file| std::path::Path::new(&file.file_name).file_stem())
+            })
+            .map(|stem| format!("{}.mtxcfg", stem.to_string_lossy()))
+            .unwrap_or_else(|| "configuration.mtxcfg".to_owned());
+
+        let mut field = Saving {
+            purpose: SavingPurpose::Configuration,
+            directory,
+            field: TextField::with_value(name.clone()),
+            name,
+            matches: Vec::new(),
+            directory_error: None,
+            creating: None,
+            typed: false,
+            spot: Spot::Field,
+        };
+        field.relist();
+        self.mode = Mode::Saving(field);
+    }
+
+    pub fn saving(&self) -> Option<&Saving> {
+        self.mode.saving()
+    }
+
+    pub fn key_in_saving(
+        &mut self,
+        key: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) -> Option<Request> {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let field = self.mode.saving()?;
+        self.message = None;
+
+        let Some(action) = find_surface_action(SAVING_KEYS, key, modifiers, |action| {
+            action.available(field)
+        }) else {
+            if let KeyCode::Char(character) = key
+                && !modifiers.intersects(
+                    KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                )
+                && let Mode::Saving(field) = &mut self.mode
+            {
+                field.accept(character);
+            }
+            return None;
+        };
+
+        match action {
+            SavingAction::Activate => return self.activate_saving(),
+            SavingAction::Upwards => {
+                self.upwards_in_saving();
+            }
+            SavingAction::NewDirectory => self.open_new_directory(),
+            SavingAction::Leave => {
+                if let Mode::Saving(field) = &mut self.mode
+                    && field.creating.take().is_some()
+                {
+                    field.spot = Spot::Field;
+                    return None;
+                }
+                self.remember_saving();
+                self.mode = Mode::Browsing;
+            }
+            other => {
+                let Mode::Saving(field) = &mut self.mode else {
+                    return None;
+                };
+                match other {
+                    SavingAction::Step(down) => field.step(down),
+                    SavingAction::Sideways(right) => field.sideways(right),
+                    SavingAction::Cycle(forwards) => field.cycle(forwards),
+                    SavingAction::Jump(end) => field.jump_caret(end),
+                    SavingAction::Clear => field.clear(),
+                    SavingAction::Backspace => field.backspace(),
+                    SavingAction::Delete => field.delete(),
+                    SavingAction::Activate
+                    | SavingAction::Upwards
+                    | SavingAction::NewDirectory
+                    | SavingAction::Leave => unreachable!("handled above"),
+                }
+                field.confine();
+            }
+        }
+
+        None
+    }
+
+    fn open_new_directory(&mut self) {
+        let Mode::Saving(field) = &mut self.mode else {
+            return;
+        };
+        if field.begin_creating_directory() {
+            return;
+        }
+        if field.directory_error.is_some() {
+            self.message = Some("there is no directory here to create one in".to_owned());
+        }
+    }
+
+    fn upwards_in_saving(&mut self) -> bool {
+        let Mode::Saving(field) = &mut self.mode else {
+            return false;
+        };
+        let Some((above, left)) = crate::paths::parent_directory(field.listing()) else {
+            return false;
+        };
+        if above == field.directory {
+            return false;
+        }
+        field.walk_to(above);
+        field.select_directory(&left);
+        true
+    }
+
+    fn remember_saving(&mut self) {
+        let Some(field) = self.mode.saving() else {
+            return;
+        };
+        if field.directory_error().is_none() && !field.directory().is_empty() {
+            self.opened_in = Some(field.directory().to_owned());
+        }
+    }
+
+    pub fn point_in_saving(&mut self, entry: usize) -> bool {
+        let Mode::Saving(field) = &mut self.mode else {
+            return false;
+        };
+        field.point(entry);
+        true
+    }
+
+    pub fn step_saving(&mut self, down: bool) -> bool {
+        let Mode::Saving(field) = &mut self.mode else {
+            return false;
+        };
+        field.step(down);
+        true
+    }
+
+    fn activate_saving(&mut self) -> Option<Request> {
+        match self.mode.saving()?.target() {
+            SavingTarget::Save => self.commit_saving(),
+            SavingTarget::NewDirectory => {
+                self.open_new_directory();
+                None
+            }
+            SavingTarget::CreateDirectory => {
+                self.create_directory();
+                None
+            }
+            SavingTarget::Parent => {
+                self.upwards_in_saving();
+                None
+            }
+            SavingTarget::Entry(listed) => {
+                let Mode::Saving(field) = &mut self.mode else {
+                    return None;
+                };
+                let entry = field.matches.get(listed)?.clone();
+                if entry.directory {
+                    let into = crate::paths::taken(field.listing(), &entry);
+                    field.walk_to(into);
+                    return None;
+                }
+
+                field.name = entry.name;
+                field.sync_to_field();
+                field.spot = Spot::Field;
+                self.commit_saving()
+            }
+        }
+    }
+
+    fn commit_saving(&mut self) -> Option<Request> {
+        let field = self.mode.saving()?;
+
+        if let Some(error) = field.directory_error() {
+            self.message = Some(error.to_owned());
+            return None;
+        }
+        if !field.can_save() {
+            self.message = Some(match field.is_destination() {
+                true => "give the output a file name".to_owned(),
+                false => "give the configuration a file name".to_owned(),
+            });
+            return None;
+        }
+
+        let destination = field.is_destination();
+        let path = std::path::Path::new(&crate::paths::expand(field.listing()))
+            .join(field.name())
+            .to_string_lossy()
+            .into_owned();
+
+        self.remember_saving();
+        self.mode = Mode::Browsing;
+
+        let (then, path) = match destination {
+            true => {
+                if path == self.state.global.destination {
+                    return None;
+                }
+                (
+                    Request::SetGlobal {
+                        key: "destination".to_owned(),
+                        value: path.clone(),
+                    },
+                    path,
+                )
+            }
+            false => {
+                let path = crate::paths::configuration_name(&path);
+                (Request::SaveConfig { path: path.clone() }, path)
+            }
+        };
+
+        if std::path::Path::new(&path).exists() {
+            let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+            let question = match destination {
+                true => format!("{name} already exists — overwrite it when muxing?"),
+                false => format!("{name} already exists — replace it?"),
+            };
+            self.mode = Mode::Confirming(Confirm {
+                question,
+                then,
+                chosen: None,
+            });
+            return None;
+        }
+
+        Some(then)
+    }
+
+    fn create_directory(&mut self) -> bool {
+        let Mode::Saving(field) = &mut self.mode else {
+            return false;
+        };
+        let Some(creating) = &field.creating else {
+            return false;
+        };
+        let name = creating.value().trim().to_owned();
+
+        let refuse = |field: &mut Saving, why: &str| {
+            if let Some(creating) = &mut field.creating {
+                creating.error = Some(why.to_owned());
+            }
+            false
+        };
+
+        if name.is_empty() || matches!(name.as_str(), "." | "..") || name.contains('/') {
+            return refuse(field, "enter one directory name");
+        }
+
+        let target = std::path::Path::new(&crate::paths::expand(field.listing())).join(&name);
+        match std::fs::create_dir(&target) {
+            Ok(()) => {
+                let into = format!("{}{name}/", field.listing());
+                field.creating = None;
+                field.walk_to(into);
+                true
+            }
+            Err(error) => refuse(
+                field,
+                &match error.kind() {
+                    std::io::ErrorKind::AlreadyExists => "that name already exists".to_owned(),
+                    std::io::ErrorKind::PermissionDenied => {
+                        "cannot create a directory here".to_owned()
+                    }
+                    _ => format!("could not create directory: {error}"),
+                },
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::{Action, Effect};
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("mtx-open-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a scratch directory");
+        path
+    }
+
+    fn typed_save(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+    }
+
+    fn saving_at(directory: &std::path::Path, stem: &str) -> App {
+        App::starting_from(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": directory.join("movie.mkv")}],
+                "tracks": [],
+                "global": {"destination": directory.join(format!("{stem}.mkv"))}
+            }))
+            .expect("a state"),
+            Some(format!("{}/", directory.display())),
+        )
+    }
+
+    fn clear_save_name(app: &mut App) {
+        let count = app.saving().expect("saving").name().chars().count();
+        for _ in 0..count {
+            app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+    }
+
+
+    #[test]
+    fn save_uses_the_path_field_and_supplies_the_configuration_extension() {
+        let at = scratch("save");
+        let mut app = saving_at(&at, "suggested");
+
+        assert_ne!(app.effect_of(Action::Save), Effect::Nothing);
+        app.act(Action::Save);
+        assert!(app.saving().is_some(), "the save surface did not open");
+
+        clear_save_name(&mut app);
+        typed_save(&mut app, "new-job");
+        let request = app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            matches!(&request, Some(Request::SaveConfig { path }) if path == &format!("{}/new-job.mtxcfg", at.display())),
+            "saving produced the wrong request: {request:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn replacing_a_saved_configuration_is_confirmed() {
+        let at = scratch("save-replace");
+        let target = at.join("job.mtxcfg");
+        std::fs::write(&target, "the old configuration").expect("an existing configuration");
+
+        let mut app = saving_at(&at, "suggested");
+        app.act(Action::Save);
+        clear_save_name(&mut app);
+        typed_save(&mut app, "job");
+
+        assert_eq!(
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
+            None,
+            "an existing file was replaced without asking"
+        );
+        let request = app.key_in_confirm(KeyCode::Char('y'), KeyModifiers::NONE);
+        assert_eq!(
+            request,
+            Some(Request::SaveConfig {
+                path: target.to_string_lossy().into_owned(),
+            })
+        );
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn save_has_a_save_here_action_and_conventional_directory_rows() {
+        let at = scratch("save-list");
+        std::fs::write(at.join("movie.mkv"), "video").expect("a media file");
+        std::fs::write(at.join("old.mtxcfg"), "configuration").expect("a configuration");
+        std::fs::create_dir(at.join("elsewhere")).expect("a directory");
+
+        let mut app = saving_at(&at, "movie");
+        app.act(Action::Save);
+
+        let field = app.saving().expect("the save surface");
+        let names: Vec<&str> = field
+            .matches()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["elsewhere", "old.mtxcfg"]);
+        assert!(
+            field.on_field(),
+            "the box should open on the name, ready to be typed over"
+        );
+
+        // Save does not depend on where the list happens to start: the first, explicit row is the act and Enter on it saves in the shown directory.
+        assert_eq!(
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
+            Some(Request::SaveConfig {
+                path: at.join("movie.mtxcfg").to_string_lossy().into_owned(),
+            }),
+            "save here did not save in the current directory"
+        );
+
+        // The browser starts at `..`; the directory follows it.
+        let mut app = saving_at(&at, "movie");
+        app.act(Action::Save);
+        for _ in 0..2 {
+            app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        }
+        assert_eq!(app.saving().expect("still saving").list_at(), 1);
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(
+            app.saving()
+                .expect("the directory was entered")
+                .directory()
+                .ends_with("elsewhere/"),
+            "Enter did not activate the highlighted directory"
+        );
+        assert!(
+            app.saving().expect("still saving").on_field(),
+            "a new directory should return to the name, where Enter saves"
+        );
+
+        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            app.saving()
+                .expect("the parent directory was entered")
+                .directory(),
+            format!("{}/", at.display()),
+            "the visible `..` row did not go to the parent"
+        );
+        let field = app.saving().expect("still saving");
+        assert_eq!(
+            field.matches()[field.list_at() - 1].name,
+            "elsewhere",
+            "the parent listing did not keep the directory just left selected"
+        );
+
+        // An existing configuration is an action too: activating it names the target and follows the same replacement confirmation as typing it.
+        app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(
+            app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
+            None,
+            "an existing configuration was replaced without confirmation"
+        );
+        assert!(
+            app.mode().confirming().is_some(),
+            "activating an existing configuration did not ask to replace it"
+        );
+
+        let _ = std::fs::remove_dir_all(&at);
+    }
+}
