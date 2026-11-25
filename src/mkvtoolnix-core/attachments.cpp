@@ -8,6 +8,8 @@
 #include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 
 #include "common/ebml.h"
@@ -15,6 +17,9 @@
 #include "common/mm_io_x.h"
 #include "common/qt.h"
 #include "mkvtoolnix-core/attachments.h"
+#include "mkvtoolnix-gui/merge/source_file.h"
+#include "mkvtoolnix-gui/merge/track.h"
+#include "mkvtoolnix-gui/util/settings.h"
 
 namespace mtx::gui::Core {
 
@@ -360,7 +365,11 @@ extractAttachment(QString const &fileName,
                   uint64_t ordinal,
                   QString const &into,
                   QString const &namePrefix,
-                  QString &error) {
+                  QString &error,
+                  bool *notFoundInContainer) {
+  if (notFoundInContainer)
+    *notFoundInContainer = false;
+
   try {
     auto analyzer = std::make_shared<kax_analyzer_c>(to_utf8(fileName));
 
@@ -382,12 +391,16 @@ extractAttachment(QString const &fileName,
     auto holder  = dynamic_cast<libmatroska::KaxAttachments *>(element.get());
 
     if (!holder) {
+      if (notFoundInContainer)
+        *notFoundInContainer = true;
       error = Q("%1 has no attachments").arg(fileName);
       return {};
     }
 
     auto attached = attachmentIn(*holder, uid, ordinal);
     if (!attached) {
+      if (notFoundInContainer)
+        *notFoundInContainer = true;
       error = Q("that attachment is not in %1").arg(fileName);
       return {};
     }
@@ -423,7 +436,11 @@ extractAttachment(QString const &fileName,
 
     // Removed first, because what is written is read-only: viewing the same
     // attachment twice would otherwise fail to open it the second time.
-    QFile::remove(path);
+    // Restore write permission first so Windows QFile::remove does not fail with ERROR_ACCESS_DENIED.
+    if (QFile::exists(path)) {
+      QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+      QFile::remove(path);
+    }
 
     QFile out{path};
     if (!out.open(QIODevice::WriteOnly)) {
@@ -466,6 +483,55 @@ extractAttachment(QString const &fileName,
     error = Q("%1 could not be read").arg(fileName);
     return {};
   }
+}
+
+std::optional<Viewable>
+extractEmbeddedAttachment(Merge::Track const &track,
+                          QString const &into,
+                          QString const &namePrefix,
+                          QString &error) {
+  if (!track.m_file) {
+    error = Q("that attachment belongs to no file");
+    return {};
+  }
+
+  auto source  = track.m_file->m_fileName;
+  auto uid     = track.m_properties.value(Q("uid")).toULongLong();
+  auto ordinal = static_cast<uint64_t>(std::max<int64_t>(track.m_id, 0));
+
+  if (track.m_file->m_type == mtx::file_type_e::matroska) {
+    bool notFound{};
+    if (auto direct = extractAttachment(source, uid, ordinal, into, namePrefix, error, &notFound); direct)
+      return direct;
+    if (!notFound)
+      return {};
+    // Matroska files with Vorbis-comment METADATA_BLOCK_PICTURE cover art expose
+    // the attachment during identification without storing it in KaxAttachments;
+    // fall through to mkvmerge extraction below.
+  }
+
+  QTemporaryDir scratch;
+  if (!scratch.isValid()) {
+    error = Q("Could not create temporary directory to extract attachment: %1").arg(scratch.errorString());
+    return {};
+  }
+
+  auto target    = scratch.filePath(Q("attachment.mkv"));
+  auto absSource = QFileInfo{source}.absoluteFilePath();
+  QProcess process;
+  process.setStandardOutputFile(QProcess::nullDevice());
+  process.setStandardErrorFile(QProcess::nullDevice());
+  process.start(Util::Settings::get().actualMkvmergeExe(),
+                {Q("--quiet"), Q("-o"), target, Q("--no-video"), Q("--no-audio"), Q("--no-subtitles"),
+                 Q("--no-buttons"), Q("--no-chapters"), Q("--no-global-tags"), Q("--no-track-tags"),
+                 Q("--attachments"), QString::number(track.m_id), Q("("), absSource, Q(")")});
+  if (!process.waitForFinished(15000) || (process.exitStatus() != QProcess::NormalExit) || (process.exitCode() > 1)) {
+    error = Q("Could not extract attachment from %1").arg(source);
+    return {};
+  }
+
+  error.clear();
+  return extractAttachment(target, 0, 1, into, namePrefix, error);
 }
 
 }

@@ -86,4 +86,11 @@ std::optional<Tagged> writeTagsXml(QString const &fileName,
                                    QString const &leaf,
                                    QString &error);
 
+/// Serializes identification-supplied simple tags (for non-Matroska containers
+/// such as MP4, FLAC, and OGG) to an editable Matroska tags XML file.
+std::optional<Tagged> writeSimpleTagsXml(QList<std::pair<QString, QString>> const &entries,
+                                         QString const &into,
+                                         QString const &leaf,
+                                         QString &error);
+
 }

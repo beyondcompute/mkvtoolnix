@@ -52,6 +52,10 @@
 #include <QString>
 #include <QByteArray>
 
+namespace mtx::gui::Merge {
+class Track;
+}
+
 namespace mtx::gui::Core {
 
 /// An attachment written out: where it went, and what it turned out to be.
@@ -111,7 +115,16 @@ std::optional<Viewable> extractAttachment(QString const &fileName,
                                           uint64_t ordinal,
                                           QString const &into,
                                           QString const &namePrefix,
-                                          QString &error);
+                                          QString &error,
+                                          bool *notFoundInContainer = nullptr);
+
+/// Extracts an embedded attachment track from Matroska directly, falling back
+/// to `mkvmerge` remuxing for non-Matroska containers (MP4/FLAC/OGG/ASS) and
+/// Matroska Vorbis-comment `METADATA_BLOCK_PICTURE` attachments.
+std::optional<Viewable> extractEmbeddedAttachment(Merge::Track const &track,
+                                                  QString const &into,
+                                                  QString const &namePrefix,
+                                                  QString &error);
 
 std::optional<Viewable> viewAttachmentFile(QString const &fileName, QString const &into, QString &error);
 std::optional<Viewable> viewAttachmentData(QByteArray const &bytes, QString const &into, QString &error);

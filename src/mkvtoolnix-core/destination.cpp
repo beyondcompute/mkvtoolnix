@@ -88,10 +88,9 @@ computeDestination(Merge::MuxConfig const &config,
     return {};
 
   // Don't override a destination the user typed themselves: it differs from
-  // whatever was last generated automatically.
+  // whatever was last generated automatically (including when none was derived yet).
   if (   !force
       && !currentDestination.isEmpty()
-      && !config.m_destinationAuto.isEmpty()
       && (QDir::toNativeSeparators(currentDestination) != QDir::toNativeSeparators(config.m_destinationAuto)))
     return {};
 

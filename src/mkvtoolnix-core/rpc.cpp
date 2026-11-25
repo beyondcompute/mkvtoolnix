@@ -1651,14 +1651,8 @@ Server::dispatch(Rpc::Request const &request) {
     if (!file)
       return DispatchResult::error(RpcError::UnknownObject, Q("%1 belongs to no file").arg(id));
 
-    // The UID first, because it does not depend on iteration order; the ordinal
-    // is what identification counted, for the files that carry no UID -- see
-    // tests/test-0420matroska_attachment_no_fileuid.rb.
-    auto uid     = track->m_properties.value(Q("uid")).toULongLong();
-    auto ordinal = static_cast<uint64_t>(std::max<int64_t>(track->m_id, 0));
-
     QString error;
-    auto viewable = extractAttachment(file->m_fileName, uid, ordinal, into, Q("attachment-row-%1").arg(id), error);
+    auto viewable = extractEmbeddedAttachment(*track, into, Q("attachment-row-%1").arg(id), error);
 
     return respond(viewable, error);
   }
@@ -1681,29 +1675,35 @@ Server::dispatch(Rpc::Request const &request) {
     if (!file)
       return DispatchResult::error(RpcError::UnknownObject, Q("%1 belongs to no file").arg(id));
 
-    // A tags row is identified by the *track id* it belongs to, and a tag targets
-    // that track's KaxTrackUID. Both come from identification, so the mapping is a
-    // lookup among the file's own tracks rather than a second read of the file.
-    //
-    // Nothing for the global row: those tags are the ones no track claims.
-    std::optional<uint64_t> uid;
-
-    if (!global) {
-      for (auto const &track : file->m_tracks)
-        if (track->isRegular() && (track->m_id == row->m_id)) {
-          uid = track->m_properties.value(Q("uid")).toULongLong();
-          break;
-        }
-
-      if (!uid)
-        return DispatchResult::error(RpcError::UnknownObject,
-                                     Q("%1 names tags for a track that is not in the file").arg(id));
-    }
-
     auto leaf = global ? Q("tags-global-%1").arg(id) : Q("tags-%1").arg(id);
 
     QString error;
-    auto written = writeTagsXml(file->m_fileName, uid, into, leaf, error);
+    std::optional<Tagged> written;
+
+    if (file->m_type != mtx::file_type_e::matroska) {
+      written = writeSimpleTagsXml(row->m_simpleTags, into, leaf, error);
+    } else {
+      // A tags row is identified by the *track id* it belongs to, and a tag targets
+      // that track's KaxTrackUID. Both come from identification, so the mapping is a
+      // lookup among the file's own tracks rather than a second read of the file.
+      //
+      // Nothing for the global row: those tags are the ones no track claims.
+      std::optional<uint64_t> uid;
+
+      if (!global) {
+        for (auto const &track : file->m_tracks)
+          if (track->isRegular() && (track->m_id == row->m_id)) {
+            uid = track->m_properties.value(Q("uid")).toULongLong();
+            break;
+          }
+
+        if (!uid)
+          return DispatchResult::error(RpcError::UnknownObject,
+                                       Q("%1 names tags for a track that is not in the file").arg(id));
+      }
+
+      written = writeTagsXml(file->m_fileName, uid, into, leaf, error);
+    }
 
     if (!written)
       return DispatchResult::error(RpcError::IdentifyFailed, error);
@@ -1766,6 +1766,18 @@ Server::dispatch(Rpc::Request const &request) {
     }
 
     removeFiles(*m_session.config, files);
+
+    if (m_session.config->m_files.isEmpty()) {
+      auto const &settings = Util::Settings::get();
+      if (settings.m_autoClearFileTitle)
+        m_session.config->m_title.clear();
+      if (settings.m_autoClearOutputFileName) {
+        m_session.config->m_destination.clear();
+        m_session.config->m_destinationAuto.clear();
+        m_session.config->m_destinationUniquenessSuffix.clear();
+      }
+    } else
+      refreshDestination(*m_session.config);
 
     // The record owns what left, so the objects are still there -- closed, not
     // destroyed -- and an undo puts back the file that was closed rather than a

@@ -4639,6 +4639,101 @@ scenario "viewing a Matroska attachment without KaxFileUID succeeds via ordinal 
          "expected viewed attachment content from no-FileUID fixture, got #{res.inspect}")
 end
 
+scenario "custom user destination survives setCopy when destinationAuto is empty" do |c, tmp_dir|
+  source = bare_mkv(tmp_dir, "Source.mka", 1)
+  custom = File.join(tmp_dir, "my-custom.mkv")
+  c.result("merge.new")
+  c.result("merge.set", "key" => "destination", "value" => custom)
+  state = c.result("merge.addFiles", "paths" => [ source ])
+  expect(state["global"]["destination"] == custom,
+         "adding files overwrote custom destination when destinationAuto was empty: #{state['global']['destination'].inspect}")
+
+  track_id = state["tracks"].first["id"]
+  c.result("merge.setCopy", "track" => track_id, "copy" => false)
+  after = c.result("merge.state")
+  expect(after["global"]["destination"] == custom,
+         "setCopy overwrote custom destination: #{after['global']['destination'].inspect}")
+end
+
+scenario "closing the last file clears stale title and destination, and reopening-resaving does not orphan metadata dirs" do |c, tmp_dir|
+  chapters = File.join(tmp_dir, "chaps.xml")
+  File.write(chapters, <<~XML)
+    <?xml version="1.0" encoding="UTF-8"?>
+    <Chapters>
+      <EditionEntry>
+        <ChapterAtom>
+          <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
+          <ChapterDisplay><ChapterString>Intro</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay>
+        </ChapterAtom>
+      </EditionEntry>
+    </Chapters>
+  XML
+  first = bare_mkv(tmp_dir, "First.mka", 1, [ "--title", "Old Title", "--chapters", chapters ])
+  second = bare_mkv(tmp_dir, "Second.mka", 1)
+
+  state = c.result("merge.new", "paths" => [ first ])
+  chap_row = state["tracks"].find { |t| t["type"] == "chapters" }
+  c.result("merge.replaceMetadata", "track" => chap_row["id"], "path" => chapters)
+
+  proj = File.join(tmp_dir, "proj.mtxcfg")
+  c.result("merge.save", "path" => proj, "persistMetadata" => true)
+  dirs_after_first = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
+  expect(dirs_after_first.size == 1, "expected 1 metadata dir, got #{dirs_after_first.inspect}")
+
+  # Reopen and resave: must reuse existing metadata dir rather than orphaning a second one.
+  c.result("merge.open", "path" => proj)
+  c.result("merge.save", "path" => proj, "persistMetadata" => true)
+  dirs_after_resave = Dir.glob(File.join(tmp_dir, "mkvtoolnix-metadata-*"))
+  expect(dirs_after_resave == dirs_after_first,
+         "reopen+resave orphaned metadata dir: #{dirs_after_resave.inspect} vs #{dirs_after_first.inspect}")
+
+  # Close the last file: title and custom destination must clear so next file starts fresh.
+  c.result("merge.set", "key" => "destination", "value" => File.join(tmp_dir, "stale-custom.mkv"))
+  state = c.result("merge.state")
+  after_close = c.result("merge.removeFiles", "files" => [ state["files"].first["id"] ])
+  expect(after_close["global"]["title"] == "", "stale title survived closing last file: #{after_close['global']['title'].inspect}")
+  expect(after_close["global"]["destination"] == "", "stale destination survived closing last file: #{after_close['global']['destination'].inspect}")
+
+  next_state = c.result("merge.addFiles", "paths" => [ second ])
+  expect(File.basename(next_state["global"]["destination"]).start_with?("Second"),
+         "next file did not derive its own destination: #{next_state['global']['destination'].inspect}")
+end
+
+scenario "editTags works on FLAC tags rows and viewAttachment works on embedded FLAC cover art" do |c, tmp_dir|
+  ffmpeg = system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
+  raise SkipScenario, "ffmpeg is unavailable" if ffmpeg.nil?
+
+  extensions = c.result("prefs.fileTypes").fetch("types").flat_map { |entry| entry.fetch("extensions") }
+  raise SkipScenario, "this mkvmerge build lacks FLAC support" unless extensions.include?("flac")
+
+  wav = tag_test_audio(tmp_dir)
+  png = File.join(tmp_dir, "art.png")
+  # Generate a valid tiny 16x16 PNG via ffmpeg.
+  expect(system("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=16x16:d=0.1", "-frames:v", "1", png),
+         "could not generate tiny png")
+  flac = File.join(tmp_dir, "tagged_cover.flac")
+  expect(system("ffmpeg", "-v", "error", "-i", wav, "-i", png, "-map", "0:a", "-map", "1:v",
+                "-c:a", "flac", "-c:v", "png", "-disposition:v", "attached_pic",
+                "-metadata", "artist=FlacArtist", "-metadata", "title=FlacSong", flac),
+         "could not create tagged flac with cover")
+
+  state = c.result("merge.new", "paths" => [ flac ])
+  tags_row = state["tracks"].find { |t| t["type"] == "tags" || t["type"] == "global-tags" }
+  expect(tags_row, "expected tags row on FLAC: #{state['tracks'].inspect}")
+
+  out_dir = File.join(tmp_dir, "exports")
+  Dir.mkdir(out_dir)
+  edited = c.result("merge.editTags", "track" => tags_row["id"], "into" => out_dir)
+  xml = File.read(edited["path"])
+  expect(xml.include?("FlacArtist"), "expected FlacArtist in exported FLAC tags XML:\n#{xml}")
+
+  att_row = state["tracks"].find { |t| t["type"] == "attachment" }
+  expect(att_row, "expected embedded cover attachment on FLAC: #{state['tracks'].inspect}")
+  viewed = c.result("merge.viewAttachment", "track" => att_row["id"], "into" => out_dir)
+  expect(File.exist?(viewed["path"]) && viewed["kind"] == "image/png",
+         "expected viewable PNG from FLAC embedded cover, got #{viewed.inspect}")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.

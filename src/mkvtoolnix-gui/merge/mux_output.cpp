@@ -399,6 +399,9 @@ existingMuxOutputs(MuxConfig const &config) {
 #endif
 
   auto name = destinationInfo.fileName();
+#if defined(SYS_APPLE)
+  name = name.normalized(QString::NormalizationForm_D);
+#endif
   auto placeholders = QRegularExpression{Q("%([0-9]*d|c)")}.globalMatch(name);
   QString pattern;
   qsizetype offset{};
@@ -420,9 +423,15 @@ existingMuxOutputs(MuxConfig const &config) {
   auto re  = QRegularExpression{Q("^%1$").arg(pattern), options};
   auto dir = destinationInfo.dir();
 
-  for (auto const &existing : dir.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase))
-    if (re.match(existing).hasMatch())
+  for (auto const &existing : dir.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {
+#if defined(SYS_APPLE)
+    auto candidate = existing.normalized(QString::NormalizationForm_D);
+#else
+    auto const &candidate = existing;
+#endif
+    if (re.match(candidate).hasMatch())
       paths << dir.absoluteFilePath(existing);
+  }
 
   paths.removeDuplicates();
   return paths;

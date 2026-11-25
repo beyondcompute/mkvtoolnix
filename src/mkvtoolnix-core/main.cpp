@@ -486,12 +486,27 @@ main(int argc,
         return 2;
       }
 
+      Merge::Track *target{};
+      if (args[3] != Q("root")) {
+        target = resolveTrack(*config, args[3]);
+        if (!target) {
+          std::fprintf(stderr, "error: cannot resolve target track %s\n", to_utf8(args[3]).c_str());
+          return 1;
+        }
+      }
+
       QList<Merge::Track *> selected;
 
-      for (auto idx = 4; idx < args.size(); ++idx)
-        selected << resolveTrack(*config, args[idx]);
+      for (auto idx = 4; idx < args.size(); ++idx) {
+        auto track = resolveTrack(*config, args[idx]);
+        if (!track) {
+          std::fprintf(stderr, "error: cannot resolve track %s\n", to_utf8(args[idx]).c_str());
+          return 1;
+        }
+        selected << track;
+      }
 
-      auto verdict = Core::canDropTracks(selected, resolveTrack(*config, args[3]));
+      auto verdict = Core::canDropTracks(selected, target);
 
       std::printf("%s: %s\n", verdict.allowed() ? "allowed" : "denied", to_utf8(verdict.describe()).c_str());
       return 0;
@@ -548,6 +563,11 @@ main(int argc,
         return 2;
       }
 
+      if ((args[4] != Q("up")) && (args[4] != Q("down"))) {
+        std::fprintf(stderr, "error: direction must be up or down, got %s\n", to_utf8(args[4]).c_str());
+        return 2;
+      }
+
       auto up = args[4] == Q("up");
       QList<Merge::Track *> toMove;
 
@@ -559,7 +579,8 @@ main(int argc,
           return 1;
         }
 
-        toMove << track;
+        if (!toMove.contains(track))
+          toMove << track;
       }
 
       Core::moveTracksUpOrDown(*config, toMove, up);
@@ -575,6 +596,11 @@ main(int argc,
         return 2;
       }
 
+      if ((args[4] != Q("up")) && (args[4] != Q("down"))) {
+        std::fprintf(stderr, "error: direction must be up or down, got %s\n", to_utf8(args[4]).c_str());
+        return 2;
+      }
+
       auto up = args[4] == Q("up");
       QList<Merge::SourceFile *> toMove;
 
@@ -586,7 +612,8 @@ main(int argc,
           return 1;
         }
 
-        toMove << file;
+        if (!toMove.contains(file))
+          toMove << file;
       }
 
       Core::moveFilesUpOrDown(*config, toMove, up);
@@ -604,6 +631,11 @@ main(int argc,
       reloaded->save(second);
       std::printf("%s\n%s\n", to_utf8(first).c_str(), to_utf8(second).c_str());
       return 0;
+    }
+
+    if (command != Q("argv")) {
+      std::fprintf(stderr, "error: unknown command: %s\n", to_utf8(command).c_str());
+      return 2;
     }
 
     // Deliberately findErrorInStructure(), not verifyStructure(): the latter

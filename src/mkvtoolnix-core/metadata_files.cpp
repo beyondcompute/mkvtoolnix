@@ -70,6 +70,21 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
   }
 
   auto parent = QFileInfo{target}.absoluteDir();
+  auto parentDir = parent.absolutePath();
+
+  QSet<QString> pathsToCopy;
+  for (auto const &path : editedPaths) {
+    // Reuse edited metadata that already lives inside a persistent metadata
+    // directory next to this project file instead of cloning and orphaning it.
+    if (referencedMetadataDirs(QStringList{path}, parentDir).isEmpty())
+      pathsToCopy.insert(path);
+  }
+
+  if (pathsToCopy.isEmpty()) {
+    save(config);
+    return;
+  }
+
   parent.mkpath(Q("."));
   QTemporaryDir assets{parent.filePath(Q("mkvtoolnix-metadata-XXXXXX"))};
   if (!assets.isValid())
@@ -80,7 +95,7 @@ saveWithMetadata(Merge::MuxConfigPtr const &config,
   };
 
   QHash<QString, QString> copies;
-  for (auto const &path : editedPaths) {
+  for (auto const &path : pathsToCopy) {
     auto key = normalizeKey(path);
     if (copies.contains(key))
       continue;

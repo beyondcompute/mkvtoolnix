@@ -40,8 +40,9 @@ imageSuffix(QString const &mime) {
 
 std::optional<size_t>
 coverSlot(QString const &name) {
+  auto folded = name.toCaseFolded();
   for (size_t slot = 0; slot < s_stems.size(); ++slot)
-    if ((name == s_stems[slot] + Q(".jpg")) || (name == s_stems[slot] + Q(".png")))
+    if ((folded == s_stems[slot] + Q(".jpg")) || (folded == s_stems[slot] + Q(".png")))
       return slot;
   return {};
 }
@@ -117,28 +118,11 @@ imageFromPath(QString const &path, QString &error) {
 
 QString
 embeddedImage(Merge::Track const &track, QTemporaryDir const &scratch, QString &error) {
-  auto source = track.m_file->m_fileName;
-  auto uid = track.m_properties.value(Q("uid")).toULongLong();
-  auto ordinal = static_cast<uint64_t>(std::max<int64_t>(track.m_id, 0));
-  if (track.m_file->m_type != mtx::file_type_e::matroska) {
-    // The input reader already knows how to get e.g. MP4 cover art. Remux only
-    // that attachment into a scratch container, without reading media packets.
-    auto target = scratch.filePath(Q("cover.mkv"));
-    QProcess process;
-    process.start(Util::Settings::get().actualMkvmergeExe(),
-                  {Q("-o"), target, Q("--no-video"), Q("--no-audio"), Q("--no-subtitles"), Q("--no-buttons"),
-                   Q("--no-chapters"), Q("--no-global-tags"), Q("--no-track-tags"), Q("--attachments"),
-                   QString::number(track.m_id), source});
-    if (!process.waitForFinished(15000) || (process.exitStatus() != QProcess::NormalExit) || (process.exitCode() > 1)) {
-      error = Q("Could not read cover art from %1").arg(source);
-      return {};
-    }
-    source = target;
-    uid = 0;
-    ordinal = 1;
+  if (!scratch.isValid()) {
+    error = Q("Could not create temporary directory for cover art: %1").arg(scratch.errorString());
+    return {};
   }
-
-  auto data = extractAttachment(source, uid, ordinal, scratch.path(), Q("cover-attachment"), error);
+  auto data = extractEmbeddedAttachment(track, scratch.path(), Q("cover-attachment"), error);
   return data ? data->path : QString{};
 }
 
@@ -203,7 +187,7 @@ coverArtContext(Session const &session) {
       continue;
 
     slots[*slot] = QJsonObject{{Q("image"), image.id}};
-    if (((*slot % 2) == 0) && !image.small.isEmpty())
+    if (((*slot % 2) == 0) && !image.small.isEmpty() && slots[*slot + 1].isNull())
       slots[*slot + 1] = QJsonObject{{Q("generate"), true}};
   }
   QJsonArray choices;

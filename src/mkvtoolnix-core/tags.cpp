@@ -338,4 +338,52 @@ writeTagsXml(QString const &fileName,
   }
 }
 
+std::optional<Tagged>
+writeSimpleTagsXml(QList<std::pair<QString, QString>> const &entries,
+                   QString const &into,
+                   QString const &leaf,
+                   QString &error) {
+  if (entries.isEmpty()) {
+    error = Q("there are no tags for that row");
+    return {};
+  }
+
+  try {
+    libmatroska::KaxTags tags;
+    auto *tag = new libmatroska::KaxTag;
+    tag->PushElement(*new libmatroska::KaxTagTargets);
+    for (auto const &[name, value] : entries) {
+      auto *simple = new libmatroska::KaxTagSimple;
+      mtx::tags::set_simple(*simple, to_utf8(name), to_utf8(value));
+      tag->PushElement(*simple);
+    }
+    tags.PushElement(*tag);
+
+    if (!QDir{}.mkpath(into)) {
+      error = Q("could not make the directory %1").arg(into);
+      return {};
+    }
+
+    auto path = QDir{into}.filePath(leaf + Q(".xml"));
+    QFile::remove(path);
+
+    {
+      auto out = mm_write_buffer_io_c::open(to_utf8(path), 128 * 1024);
+      mtx::xml::ebml_tags_converter_c::write_xml(tags, *out);
+    }
+
+    if (!stripped(path, error))
+      return {};
+
+    return Tagged{path};
+
+  } catch (std::exception const &ex) {
+    error = Q("could not write tags: %1").arg(Q(ex.what()));
+    return {};
+  } catch (...) {
+    error = Q("could not write tags");
+    return {};
+  }
+}
+
 }

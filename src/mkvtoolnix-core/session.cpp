@@ -44,10 +44,14 @@ identifyFile(QString const &fileName,
 Merge::SourceFile *
 resolveFileByIndex(Merge::MuxConfig &config,
                    QString const &spec) {
-  auto parts   = spec.split(Q("."));
-  auto fileIdx = parts[0].toInt();
+  auto parts = spec.split(Q("."));
+  if (parts.isEmpty() || (parts.size() > 2))
+    return nullptr;
 
-  if ((fileIdx < 0) || (fileIdx >= config.m_files.size()))
+  bool ok{};
+  auto fileIdx = parts[0].toInt(&ok);
+
+  if (!ok || (fileIdx < 0) || (fileIdx >= config.m_files.size()))
     return nullptr;
 
   auto file = config.m_files.at(fileIdx).get();
@@ -55,9 +59,9 @@ resolveFileByIndex(Merge::MuxConfig &config,
   if (parts.size() == 1)
     return file;
 
-  auto appendedIdx = parts[1].toInt();
+  auto appendedIdx = parts[1].toInt(&ok);
 
-  return ((appendedIdx >= 0) && (appendedIdx < file->m_appendedFiles.size()))
+  return (ok && (appendedIdx >= 0) && (appendedIdx < file->m_appendedFiles.size()))
        ? file->m_appendedFiles.at(appendedIdx).get()
        : nullptr;
 }
@@ -68,10 +72,14 @@ resolveTrackByIndex(Merge::MuxConfig &config,
   if (spec == Q("root"))
     return nullptr;
 
-  auto parts    = spec.split(Q("."));
-  auto trackIdx = parts[0].toInt();
+  auto parts = spec.split(Q("."));
+  if (parts.isEmpty() || (parts.size() > 2))
+    return nullptr;
 
-  if ((trackIdx < 0) || (trackIdx >= config.m_tracks.size()))
+  bool ok{};
+  auto trackIdx = parts[0].toInt(&ok);
+
+  if (!ok || (trackIdx < 0) || (trackIdx >= config.m_tracks.size()))
     return nullptr;
 
   auto track = config.m_tracks.at(trackIdx);
@@ -79,9 +87,9 @@ resolveTrackByIndex(Merge::MuxConfig &config,
   if (parts.size() == 1)
     return track;
 
-  auto appendedIdx = parts[1].toInt();
+  auto appendedIdx = parts[1].toInt(&ok);
 
-  return ((appendedIdx >= 0) && (appendedIdx < track->m_appendedTracks.size()))
+  return (ok && (appendedIdx >= 0) && (appendedIdx < track->m_appendedTracks.size()))
        ? track->m_appendedTracks.at(appendedIdx)
        : nullptr;
 }
