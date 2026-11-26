@@ -63,7 +63,13 @@ if mux_script && !mux_script.empty? && ARGV.include?("--gui-mode")
   lines.each do |line|
     # "#sleep <seconds>" holds the process there, so a mux can be caught while
     # it is still running -- which is what aborting needs to have something to
-    # abort. Everything else is replayed verbatim.
+    # abort. "#pid <path>" records the child's OS PID before sleeping. Everything
+    # else is replayed verbatim.
+    if line.start_with?("#pid ")
+      File.write(line.split(" ", 2).last, Process.pid.to_s)
+      next
+    end
+
     if line.start_with?("#sleep ")
       sleep line.split.last.to_f
       next

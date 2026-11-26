@@ -5239,6 +5239,134 @@ scenario "documented reply keys match what the core returns" do |c, tmp_dir|
   has_keys.call("jobs.remove", c.result("jobs.remove", "uuid" => added_job["uuid"]), %w[removed])
 end
 
+scenario "abrupt client disconnect stops an active mux without orphaning mkvmerge" do |_c, tmp_dir|
+  pid_file = File.join(tmp_dir, "mux.pid")
+  with_fake_mux(tmp_dir, <<~SCRIPT)
+    #pid #{pid_file}
+    #exit 0
+    #GUI#progress 0%
+    #sleep 30
+    #GUI#progress 100%
+  SCRIPT
+
+  eof_client = start_client(tmp_dir)
+  begin
+    state = eof_client.result("merge.open", "path" => fixture(tmp_dir, "input.mtxcfg"))
+    destination = state.fetch("global").fetch("destination")
+    expect(eof_client.result("merge.run")["started"] == true, "expected merge.run to start")
+
+    eof_client.wait_for_notification("merge.progress")
+    mux_pid = Timeout.timeout(5) do
+      loop do
+        if File.file?(pid_file)
+          text = File.read(pid_file).strip
+          break Integer(text, 10) unless text.empty?
+        end
+        sleep 0.02
+      end
+    end
+
+    Process.kill(0, mux_pid)
+    # Closing stdin abruptly simulates client crash / SIGKILL (no core.shutdown).
+    eof_client.close
+
+    reaped = false
+    Timeout.timeout(5) do
+      loop do
+        begin
+          Process.kill(0, mux_pid)
+          sleep 0.02
+        rescue Errno::ESRCH
+          reaped = true
+          break
+        end
+      end
+    end
+    expect(reaped, "mkvmerge child (pid #{mux_pid}) was orphaned after core stdin EOF")
+    expect(!File.exist?(destination), "aborted mux left destination #{destination}")
+    litter = Dir.glob(File.join(File.dirname(destination), ".mkvtoolnix-core-*"))
+    expect(litter.empty?, "aborted mux leaked staging dir(s): #{litter.inspect}")
+  rescue Exception
+    eof_client.close rescue nil
+    raise
+  end
+end
+
+scenario "failed atomic save preserves existing project and cleans up metadata staging dirs" do |c, tmp_dir|
+  save_dir = File.join(tmp_dir, "save_target")
+  FileUtils.mkdir_p(save_dir, mode: 0o700)
+  project_path = File.join(save_dir, "project.mtxcfg")
+
+  chap_src = File.join(tmp_dir, "chap_src.txt")
+  File.write(chap_src, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Init\n")
+  chap_edit1 = File.join(tmp_dir, "chap_edit1.txt")
+  File.write(chap_edit1, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=A\n")
+  chap_edit2 = File.join(tmp_dir, "chap_edit2.txt")
+  File.write(chap_edit2, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=B\n")
+
+  mkv = bare_mkv(tmp_dir, "SaveSource.mkv", 1, [ "--chapters", chap_src ])
+  state = c.result("merge.new", "paths" => [ mkv ])
+  chap_row = state["tracks"].find { |t| t["type"] == "chapters" }
+  expect(chap_row, "expected chapters track in #{state.inspect}")
+
+  c.result("merge.replaceMetadata", "track" => chap_row["id"], "path" => chap_edit1)
+  c.result("merge.save", "path" => project_path, "persistMetadata" => true)
+  expect(File.file?(project_path), "initial merge.save did not create #{project_path}")
+  original_bytes = File.binread(project_path)
+  original_dirs = Dir.glob(File.join(save_dir, "mkvtoolnix-metadata-*")).sort
+  expect(!original_dirs.empty?, "expected persisted metadata dir beside #{project_path}")
+
+  # Check A: unwritable destination directory fails cleanly without clobbering or leaking.
+  unless Process.euid.zero?
+    c.result("merge.set", "key" => "title", "value" => "Should Not Overwrite")
+    c.result("merge.replaceMetadata", "track" => chap_row["id"], "path" => chap_edit2)
+    File.chmod(0o500, save_dir)
+    begin
+      reply = c.call("merge.save", "path" => project_path, "persistMetadata" => true)
+      expect(reply["error"], "expected merge.save to fail on read-only dir, got #{reply.inspect}")
+      expect(File.binread(project_path) == original_bytes, "project file mutated on read-only save failure")
+      expect(Dir.glob(File.join(save_dir, "mkvtoolnix-metadata-*")).sort == original_dirs,
+             "leaked metadata dir on read-only failure")
+    ensure
+      File.chmod(0o700, save_dir)
+    end
+  end
+
+  # Check B: mid-write EFBIG via RLIMIT_FSIZE=128 (metadata copy is 39 bytes < 128; .mtxcfg write exceeds 128).
+  unless Gem.win_platform?
+    rlimit_env = {
+      "MKVTOOLNIX_GUI_CONFIG_FILE" => File.join(tmp_dir, "prefs.ini"),
+      "MKVTOOLNIX_GUI_STATE_DIR"   => tmp_dir,
+      "MTXCORE_TEST_MODE"          => "1",
+      "MTXCORE_FAKE_MUX_SCRIPT"    => File.join(tmp_dir, "mux.script"),
+      "MTXCORE_FAKE_CASE_DIR"      => tmp_dir,
+      "PATH"                       => "#{tmp_dir}#{File::PATH_SEPARATOR}#{ENV['PATH']}",
+    }
+    py_exec = "import os, resource, signal, sys; " \
+              "signal.signal(signal.SIGXFSZ, signal.SIG_IGN); " \
+              "resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128)); " \
+              "os.execv(sys.argv[1], sys.argv[1:])"
+    limited = Client.new([ "python3", "-c", py_exec, CORE, "serve" ], tmp_dir, rlimit_env)
+    begin
+      reopened = limited.result("merge.open", "path" => project_path)
+      reopened_chap = reopened["tracks"].find { |t| t["type"] == "chapters" }
+      expect(reopened_chap, "expected chapters track after reopen")
+      limited.result("merge.set", "key" => "title", "value" => "Mid Write Failure")
+      limited.result("merge.replaceMetadata", "track" => reopened_chap["id"], "path" => chap_edit2)
+
+      reply = limited.call("merge.save", "path" => project_path, "persistMetadata" => true)
+      expect(reply["error"], "expected merge.save to fail under RLIMIT_FSIZE=128, got #{reply.inspect}")
+      expect(File.binread(project_path) == original_bytes, "project file corrupted after EFBIG failure")
+      expect(Dir.glob(File.join(save_dir, "project.mtxcfg.*")).empty?,
+             "stray QSaveFile temp file left behind after EFBIG")
+      expect(Dir.glob(File.join(save_dir, "mkvtoolnix-metadata-*")).sort == original_dirs,
+             "leaked metadata staging dir after EFBIG failure")
+    ensure
+      limited.close
+    end
+  end
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)
