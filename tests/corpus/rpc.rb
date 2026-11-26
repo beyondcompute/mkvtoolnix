@@ -4795,6 +4795,109 @@ scenario "muxing refuses an existing directory or dot destination before running
   end
 end
 
+scenario "appended track with mismatched parent type cannot be enabled directly or via parent toggle" do |c, tmp_dir|
+  sub = File.join(tmp_dir, "line.srt")
+  File.write(sub, "1\n00:00:00,000 --> 00:00:01,000\nHello\n")
+
+  parent = bare_mkv(tmp_dir, "ParentAudio.mkv", 1)
+  child  = bare_mkv(tmp_dir, "ChildAudioSub.mkv", 1, [ "--language", "0:eng", sub ])
+
+  s1 = c.result("merge.addFiles", "paths" => [ parent ])
+  parent_file_id = s1["files"].first.fetch("id")
+  s2 = c.result("merge.appendFiles", "paths" => [ child ], "target" => parent_file_id)
+
+  parent_audio   = s2["tracks"].find { |t| t["file"] == parent_file_id && t["type"] == "audio" }
+  appended_audio = s2["tracks"].find { |t| t["file"] != parent_file_id && t["type"] == "audio" }
+  appended_sub   = s2["tracks"].find { |t| t["file"] != parent_file_id && t["type"] == "subtitles" }
+  expect(parent_audio && appended_audio && appended_sub, "expected audio + appended audio/sub: #{s2["tracks"].inspect}")
+  expect(appended_sub["copy"] == false, "mismatched appended subtitle should start excluded")
+
+  # Direct enable of mismatched child via setCopy or editTracks must stay excluded.
+  c.result("merge.setCopy", "tracks" => [ appended_sub["id"] ], "copy" => true)
+  c.result("merge.editTracks", "edits" => [ { "kind" => "copy", "track" => appended_sub["id"], "copy" => true } ])
+  sub_after_direct = c.result("merge.state")["tracks"].find { |t| t["id"] == appended_sub["id"] }
+  expect(sub_after_direct["copy"] == false, "direct enable must not turn on mismatched appended track: #{sub_after_direct.inspect}")
+
+  # Toggling the parent audio off and back on must re-enable same-type audio child, not mismatched sub.
+  c.result("merge.setCopy", "tracks" => [ parent_audio["id"] ], "copy" => false)
+  c.result("merge.editTracks", "edits" => [ { "kind" => "copy", "track" => parent_audio["id"], "copy" => true } ])
+  s4 = c.result("merge.state")
+  audio_after = s4["tracks"].find { |t| t["id"] == appended_audio["id"] }
+  sub_after   = s4["tracks"].find { |t| t["id"] == appended_sub["id"] }
+  expect(audio_after["copy"] == true && sub_after["copy"] == false,
+         "parent re-enable should keep mismatched subtitle excluded: audio=#{audio_after.inspect} sub=#{sub_after.inspect}")
+
+  # Resulting command line must mux cleanly without invalid --append-to mapping.
+  out_path = File.join(tmp_dir, "out.mkv")
+  c.result("merge.set", "key" => "destination", "value" => out_path)
+  c.result("merge.run", "overwrite" => true)
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "ok" && File.exist?(out_path),
+         "expected mux after mismatched append toggle to succeed: #{outcome.inspect}")
+end
+
+scenario "concurrent measure scans overlap safely with EBML reads, removals, and undo" do |c, tmp_dir|
+  chapters = File.join(tmp_dir, "chapters.txt")
+  File.write(chapters, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Start\nCHAPTER02=00:00:01.000\nCHAPTER02NAME=Middle\n")
+  tags = File.join(tmp_dir, "tags.xml")
+  File.write(tags, "<Tags><Tag><Simple><Name>TITLE</Name><String>RaceTest</String></Simple></Tag></Tags>\n")
+  note = File.join(tmp_dir, "note.txt")
+  File.write(note, "concurrent attachment content\n")
+
+  inputs = (1..3).map do |i|
+    bare_mkv(tmp_dir, "Overlap#{i}.mkv", 2, [
+      "--chapters", chapters,
+      "--global-tags", tags,
+      "--attachment-name", "note#{i}.txt",
+      "--attach-file", note,
+    ])
+  end
+
+  exports = File.join(tmp_dir, "exports")
+  Dir.mkdir(exports)
+
+  state = c.result("merge.new", "paths" => inputs)
+  file_ids = state["files"].map { |f| f.fetch("id") }
+
+  3.times do |round|
+    started = c.result("merge.measure").fetch("started")
+    # Hammer main-thread EBML readers and structural edits while background scan workers run.
+    file_ids.each do |fid|
+      res = c.call("merge.chaptersOf", "file" => fid)
+      expect(res["result"] || res["error"], "chaptersOf returned malformed reply: #{res.inspect}")
+    end
+
+    cur = c.result("merge.state")
+    cur["tracks"].each do |track|
+      if track["type"] == "global-tags" || track["type"] == "tags"
+        res = c.call("merge.editTags", "track" => track["id"], "into" => exports)
+        expect(res["result"] || res["error"], "editTags returned malformed reply: #{res.inspect}")
+      elsif track["type"] == "attachment"
+        res = c.call("merge.viewAttachment", "track" => track["id"], "into" => exports)
+        expect(res["result"] || res["error"], "viewAttachment returned malformed reply: #{res.inspect}")
+      end
+    end
+
+    victim = file_ids[round % file_ids.size]
+    c.result("merge.removeFiles", "files" => [ victim ])
+    c.result("merge.buildOptions")
+    c.result("merge.undo")
+    c.result("merge.measure")
+
+    # Drain until measuring clears so each round exercises both cancellation and fresh completion.
+    deadline = Time.now + 30
+    loop do
+      break if c.result("merge.state").fetch("measuring").empty?
+      expect(Time.now < deadline, "timed out waiting for overlapping scans in round #{round}")
+      sleep 0.02
+    end
+  end
+
+  final = c.result("merge.state")
+  expect(final["files"].size == 3 && final["measuring"].empty?,
+         "unexpected final state after concurrent stress: #{final.inspect}")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.

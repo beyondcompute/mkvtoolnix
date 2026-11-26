@@ -203,17 +203,22 @@ prepareAttachment(Merge::MuxConfig const &config,
 bool
 setMuxThis(Merge::Track &track,
            bool muxThis) {
-  // An appended track can only be included if the track it is appended to is.
-  auto effective = muxThis && (!track.m_appendedTo || track.m_appendedTo->m_muxThis);
+  // An appended track can only be included if its parent is included and shares
+  // the same track type; unmatched-type fallback attachments (file_adder.cpp)
+  // must stay excluded so mkvmerge is never asked to append across track types.
+  auto effective = muxThis
+                && (!track.m_appendedTo
+                    || (track.m_appendedTo->m_muxThis && (track.m_appendedTo->m_type == track.m_type)));
 
   if (effective == track.m_muxThis)
     return effective;
 
   track.m_muxThis = effective;
 
-  // Everything appended to this track follows it.
+  // Same-type tracks appended to this track follow it; mismatched fallback
+  // children stay excluded.
   for (auto const &appended : track.m_appendedTracks)
-    appended->m_muxThis = effective;
+    appended->m_muxThis = effective && (appended->m_type == track.m_type);
 
   return effective;
 }
