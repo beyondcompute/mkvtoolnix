@@ -65,14 +65,18 @@ struct Fixtures {
     _dir: tempfile::TempDir,
     /// Openable media inputs:
     /// 0: Rich.mkv, 1: PartA.mkv, 2: PartB.mkv, 3: Solo.eng.wav,
-    /// 4: Sub.ger.srt, 5: @Odd Name.mkv, 6: ChaptersOnly.txt
+    /// 4: Sub.ger.srt, 5: @Odd Name.mkv, 6: ChaptersOnly.mks,
+    /// 7: bitdepth-avc-10.mp4, 8: NoStats.mkv, 9: NoFileUid.mkv
     media: Vec<String>,
+    /// Pre-built MultiPart configuration with `PartB.mkv` in `PartA.mkv`'s `m_additionalParts`.
+    multipart_cfg: String,
     /// Standalone WAV used only as an encoded replacement track.
     encoded_wav: String,
     /// Valid 1x1 PNG image for cover art slots.
     cover_png: String,
     /// Additional external attachment files (distinct basenames from embedded attachments).
     extra_att_png: String,
+    extra_att_jpg: String,
     extra_att_txt: String,
     /// Replacement OGM chapter text.
     alt_chapters: String,
@@ -108,8 +112,65 @@ const TINY_PNG: &[u8] = &[
     0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
 ];
 
+// Valid minimal 1x1 red baseline JFIF JPEG.
+const TINY_JPEG: &[u8] = &[
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00,
+    0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xe1, 0x00, 0x4c, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00,
+    0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x01, 0x87, 0x69, 0x00, 0x04, 0x00,
+    0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xa0, 0x01,
+    0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xa0, 0x02, 0x00, 0x04, 0x00,
+    0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0xa0, 0x03, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff, 0xed, 0x00, 0x38, 0x50, 0x68, 0x6f,
+    0x74, 0x6f, 0x73, 0x68, 0x6f, 0x70, 0x20, 0x33, 0x2e, 0x30, 0x00, 0x38, 0x42, 0x49, 0x4d,
+    0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x42, 0x49, 0x4d, 0x04, 0x25, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x10, 0xd4, 0x1d, 0x8c, 0xd9, 0x8f, 0x00, 0xb2, 0x04, 0xe9, 0x80,
+    0x09, 0x98, 0xec, 0xf8, 0x42, 0x7e, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01,
+    0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xc4, 0x00, 0x1f, 0x00,
+    0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0xff, 0xc4,
+    0x00, 0xb5, 0x10, 0x00, 0x02, 0x01, 0x03, 0x03, 0x02, 0x04, 0x03, 0x05, 0x05, 0x04, 0x04,
+    0x00, 0x00, 0x01, 0x7d, 0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41,
+    0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42,
+    0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17,
+    0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39,
+    0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58,
+    0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77,
+    0x78, 0x79, 0x7a, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95,
+    0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2,
+    0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8,
+    0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2, 0xe3, 0xe4,
+    0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9,
+    0xfa, 0xff, 0xc4, 0x00, 0x1f, 0x01, 0x00, 0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+    0x08, 0x09, 0x0a, 0x0b, 0xff, 0xc4, 0x00, 0xb5, 0x11, 0x00, 0x02, 0x01, 0x02, 0x04, 0x04,
+    0x03, 0x04, 0x07, 0x05, 0x04, 0x04, 0x00, 0x01, 0x02, 0x77, 0x00, 0x01, 0x02, 0x03, 0x11,
+    0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13, 0x22, 0x32, 0x81,
+    0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33, 0x52, 0xf0, 0x15, 0x62, 0x72,
+    0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26, 0x27, 0x28,
+    0x29, 0x2a, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
+    0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68,
+    0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x82, 0x83, 0x84, 0x85, 0x86,
+    0x87, 0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3,
+    0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9,
+    0xba, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6,
+    0xd7, 0xd8, 0xd9, 0xda, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3,
+    0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x02, 0x02, 0x02,
+    0x02, 0x02, 0x02, 0x03, 0x02, 0x02, 0x03, 0x05, 0x03, 0x03, 0x03, 0x05, 0x06, 0x05, 0x05,
+    0x05, 0x05, 0x06, 0x08, 0x06, 0x06, 0x06, 0x06, 0x06, 0x08, 0x0a, 0x08, 0x08, 0x08, 0x08,
+    0x08, 0x08, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c,
+    0x0c, 0x0e, 0x0e, 0x0e, 0x0e, 0x0e, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
+    0x0f, 0xff, 0xdb, 0x00, 0x43, 0x01, 0x02, 0x02, 0x02, 0x04, 0x04, 0x04, 0x07, 0x04, 0x04,
+    0x07, 0x10, 0x0b, 0x09, 0x0b, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10,
+    0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10,
+    0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10,
+    0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0xff, 0xdd, 0x00, 0x04, 0x00, 0x01,
+    0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00, 0xf8,
+    0xbe, 0x8a, 0x28, 0xaf, 0xe5, 0x33, 0xfd, 0xfc, 0x3f, 0xff, 0xd9,
+];
+
 fn build_fixtures() -> Option<Fixtures> {
     let mkvmerge = mkvmerge_binary()?;
+    core_binary()?;
     let dir = tempfile::tempdir().expect("fixtures tempdir");
     let root = dir.path();
 
@@ -161,8 +222,14 @@ fn build_fixtures() -> Option<Fixtures> {
     let cover_png = root.join("poster.png");
     std::fs::write(&cover_png, TINY_PNG).expect("write cover png");
 
+    let cover_jpg = root.join("Cover.JPG");
+    std::fs::write(&cover_jpg, TINY_JPEG).expect("write cover jpg");
+
     let extra_att_png = root.join("extra_cover.png");
     std::fs::write(&extra_att_png, TINY_PNG).expect("write extra png");
+
+    let extra_att_jpg = root.join("ExtraCover.JPG");
+    std::fs::write(&extra_att_jpg, TINY_JPEG).expect("write extra jpg");
 
     let note_txt = root.join("note.txt");
     std::fs::write(&note_txt, "attachment text\n").expect("write note");
@@ -187,6 +254,8 @@ fn build_fixtures() -> Option<Fixtures> {
         .arg(&global_tags)
         .args(["--attachment-name", "cover.png", "--attach-file"])
         .arg(&cover_png)
+        .args(["--attachment-name", "Cover.JPG", "--attach-file"])
+        .arg(&cover_jpg)
         .args(["--attachment-name", "note.txt", "--attach-file"])
         .arg(&note_txt)
         .status()
@@ -234,6 +303,106 @@ fn build_fixtures() -> Option<Fixtures> {
         .is_ok_and(|s| s.success());
     assert!(ok, "mkvmerge failed to build ChaptersOnly.mks");
 
+    let mp4_src = repo_root().join("tests/corpus/fixtures/bitdepth-avc-10.mp4");
+    let mp4_copy = root.join("bitdepth-avc-10.mp4");
+    std::fs::copy(&mp4_src, &mp4_copy).expect("copy mp4 fixture");
+
+    let no_stats_mkv = root.join("NoStats.mkv");
+    let ok = Command::new(&mkvmerge)
+        .args(["-q", "--disable-track-statistics-tags", "-o"])
+        .arg(&no_stats_mkv)
+        .arg(&h264)
+        .arg(&wav_a)
+        .status()
+        .is_ok_and(|s| s.success());
+    assert!(ok, "mkvmerge failed to build NoStats.mkv");
+
+    // Matroska file with an attachment whose KaxFileUID is blanked with EbmlVoid.
+    let no_uid_mkv = root.join("NoFileUid.mkv");
+    let ok = Command::new(&mkvmerge)
+        .args(["-q", "-o"])
+        .arg(&no_uid_mkv)
+        .args(["--attachment-name", "cover_nouid.png", "--attach-file"])
+        .arg(&cover_png)
+        .arg(&wav_a)
+        .status()
+        .is_ok_and(|s| s.success());
+    assert!(ok, "mkvmerge failed to build NoFileUid.mkv");
+    let mut uid_bytes = std::fs::read(&no_uid_mkv).expect("read NoFileUid.mkv");
+    if let Some(pos) = uid_bytes.windows(2).position(|w| w == [0x46, 0xAE]) {
+        let size_byte = uid_bytes[pos + 2];
+        assert_ne!(size_byte & 0x80, 0, "expected 1-byte VINT size for KaxFileUID");
+        let len = (size_byte & 0x7f) as usize;
+        assert!(len < 126, "unexpected KaxFileUID payload len {len}");
+        uid_bytes[pos] = 0xEC;
+        uid_bytes[pos + 1] = ((len + 1) as u8) | 0x80;
+        for b in &mut uid_bytes[pos + 2..pos + 3 + len] {
+            *b = 0;
+        }
+        std::fs::write(&no_uid_mkv, uid_bytes).expect("write patched NoFileUid.mkv");
+    } else {
+        panic!("expected KaxFileUID in NoFileUid.mkv");
+    }
+
+    // Generate MultiPart.mtxcfg with `mp_part2.h264` inside `mp_part1.h264`'s `m_additionalParts`.
+    let mp_part1 = root.join("mp_part1.h264");
+    let mp_part2 = root.join("mp_part2.h264");
+    std::fs::copy(&h264, &mp_part1).expect("copy mp_part1.h264");
+    std::fs::copy(&h264, &mp_part2).expect("copy mp_part2.h264");
+
+    let multipart_cfg = root.join("MultiPart.mtxcfg");
+    let setup_scratch = root.join(".setup_multipart");
+    std::fs::create_dir_all(&setup_scratch).expect("create multipart setup dir");
+    let mut setup_client = connect(&setup_scratch).expect("spawn core for multipart fixture");
+    setup_client
+        .call(
+            "merge.new",
+            json!({"paths": [mp_part1.to_string_lossy(), mp_part2.to_string_lossy()]}),
+        )
+        .expect("multipart merge.new");
+    setup_client
+        .call(
+            "merge.save",
+            json!({"path": multipart_cfg.to_string_lossy(), "persistMetadata": false}),
+        )
+        .expect("multipart merge.save");
+    let mut cfg: Value = serde_json::from_slice(
+        &std::fs::read(&multipart_cfg).expect("read multipart mtxcfg"),
+    )
+    .expect("parse multipart mtxcfg");
+    let mut f0_track_ids = Vec::new();
+    let f0_tracks = cfg["input"]["files"]["0"]["tracks"].as_object().unwrap();
+    let n_tracks = f0_tracks["numberOfEntries"].as_u64().unwrap_or(0);
+    for idx in 0..n_tracks {
+        if let Some(t) = f0_tracks.get(&idx.to_string()) {
+            f0_track_ids.push(t["objectID"].clone());
+        }
+    }
+    let mut f1 = cfg["input"]["files"]["1"].clone();
+    f1["additionalPart"] = json!(true);
+    f1["appended"] = json!(false);
+    f1["appendedTo"] = json!(0);
+    f1["tracks"] = json!({ "numberOfEntries": 0 });
+    f1["attachedFiles"] = json!({ "numberOfEntries": 0 });
+    let mut f0 = cfg["input"]["files"]["0"].clone();
+    f0["additionalParts"] = json!({ "0": f1, "numberOfEntries": 1 });
+    cfg["input"]["files"] = json!({ "0": f0, "numberOfEntries": 1 });
+    cfg["input"]["trackOrder"] = json!(f0_track_ids);
+    std::fs::write(
+        &multipart_cfg,
+        serde_json::to_vec(&cfg).expect("serialize multipart mtxcfg"),
+    )
+    .expect("write multipart mtxcfg");
+    setup_client
+        .call("merge.open", json!({"path": multipart_cfg.to_string_lossy()}))
+        .expect("multipart merge.open verify");
+    let mp_valid = setup_client
+        .call("merge.validate", json!({}))
+        .expect("multipart merge.validate");
+    assert_eq!(mp_valid["ok"].as_bool(), Some(true), "multipart fixture invalid: {mp_valid}");
+    setup_client.shutdown();
+    let _ = std::fs::remove_dir_all(&setup_scratch);
+
     let work_dir = root.join("work");
     std::fs::create_dir_all(&work_dir).expect("create work dir");
 
@@ -247,10 +416,15 @@ fn build_fixtures() -> Option<Fixtures> {
             sub_srt.to_string_lossy().into_owned(),
             odd_mkv.to_string_lossy().into_owned(),
             chapters_only_mks.to_string_lossy().into_owned(),
+            mp4_copy.to_string_lossy().into_owned(),
+            no_stats_mkv.to_string_lossy().into_owned(),
+            no_uid_mkv.to_string_lossy().into_owned(),
         ],
+        multipart_cfg: multipart_cfg.to_string_lossy().into_owned(),
         encoded_wav: encoded_wav.to_string_lossy().into_owned(),
         cover_png: cover_png.to_string_lossy().into_owned(),
         extra_att_png: extra_att_png.to_string_lossy().into_owned(),
+        extra_att_jpg: extra_att_jpg.to_string_lossy().into_owned(),
         extra_att_txt: extra_att_txt.to_string_lossy().into_owned(),
         alt_chapters: alt_chapters.to_string_lossy().into_owned(),
         work_dir,
@@ -337,9 +511,9 @@ fn core_action() -> impl Strategy<Value = CoreAction> {
     use CoreAction::*;
     let idx = 0usize..12;
     prop_oneof![
-        3 => (0usize..7).prop_map(AddFile),
+        3 => (0usize..10).prop_map(AddFile),
         3 => (idx.clone(), idx.clone()).prop_map(|(a, b)| AppendFile(a, b)),
-        2 => (0usize..7, idx.clone()).prop_map(|(m, to)| AppendPaths(m, to)),
+        2 => (0usize..10, idx.clone()).prop_map(|(m, to)| AppendPaths(m, to)),
         2 => (idx.clone(), any::<bool>()).prop_map(|(i, m)| UnappendFile(i, m)),
         3 => (idx.clone(), any::<bool>()).prop_map(|(i, m)| RemoveFile(i, m)),
         2 => (idx.clone(), proptest::collection::vec(any::<bool>(), 1..4), any::<bool>())
@@ -355,7 +529,7 @@ fn core_action() -> impl Strategy<Value = CoreAction> {
         1 => any::<bool>().prop_map(SetCustomDestination),
         1 => any::<bool>().prop_map(SetWebm),
         1 => (0u8..3).prop_map(SetChapterLanguage),
-        2 => (0u8..2).prop_map(AddAttachment),
+        2 => (0u8..3).prop_map(AddAttachment),
         2 => (idx.clone(), any::<bool>()).prop_map(|(i, m)| RemoveAttachments(i, m)),
         2 => idx.clone().prop_map(ReplaceTags),
         1 => idx.clone().prop_map(ReplaceChapters),
@@ -373,9 +547,13 @@ fn core_action() -> impl Strategy<Value = CoreAction> {
 struct Stats {
     actions: BTreeMap<&'static str, (usize, usize)>,
     mux_ok: usize,
+    merge_run_ok: usize,
+    track_tags_checked: usize,
     mux_self_append_err: usize,
+    mux_incompatible_append_err: usize,
     save_verify_persist: usize,
     save_verify_nopersist: usize,
+    resave_orphan_checked: usize,
     refused_atomic: usize,
 }
 
@@ -712,6 +890,51 @@ fn assert_postcondition(
                     );
                 }
             }
+            if !actual_files.is_empty() {
+                let before_dest = before["global"]["destination"].as_str().unwrap_or("");
+                let actual_dest = actual["global"]["destination"].as_str().unwrap_or("");
+                if before_dest.ends_with("custom_output.mkv") {
+                    prop_assert_eq!(
+                        actual_dest,
+                        before_dest,
+                        "{}: partial RemoveFile overwrote custom destination",
+                        ctx
+                    );
+                } else {
+                    let webm = actual["global"]["webm"].as_bool().unwrap_or(false);
+                    let mut has_tracks = false;
+                    let mut has_video = false;
+                    let mut has_audio = false;
+                    for t in actual_tracks {
+                        if !t["copy"].as_bool().unwrap_or(false)
+                            || t["type"].as_str() == Some("attachment")
+                        {
+                            continue;
+                        }
+                        has_tracks = true;
+                        match t["type"].as_str() {
+                            Some("video") => has_video = true,
+                            Some("audio") => has_audio = true,
+                            _ => {}
+                        }
+                    }
+                    let expected_ext = if webm {
+                        ".webm"
+                    } else if has_video {
+                        ".mkv"
+                    } else if has_audio {
+                        ".mka"
+                    } else if has_tracks {
+                        ".mks"
+                    } else {
+                        ".mkv"
+                    };
+                    prop_assert!(
+                        actual_dest.ends_with(expected_ext),
+                        "{ctx}: partial RemoveFile destination {actual_dest:?} missing expected extension {expected_ext}"
+                    );
+                }
+            }
         }
         AppliedPost::SetTrackName { targets, name } => {
             for (id, is_top_regular, is_attachment) in targets {
@@ -933,6 +1156,45 @@ fn has_same_file_overflow_append(tracks: &[Value]) -> bool {
     false
 }
 
+/// True when an active copied append chain mixes incompatible track codecs, types,
+/// or unframed elementary H.264 (`container == "AVC/H.264"`) with framed containers.
+fn has_incompatible_appended_track(files: &[Value], tracks: &[Value]) -> bool {
+    let file_map: HashMap<&str, &Value> = files
+        .iter()
+        .filter_map(|f| f["id"].as_str().map(|id| (id, f)))
+        .collect();
+    let is_unframed_avc = |f: &Value| f["container"].as_str() == Some("AVC/H.264");
+    let mut chain_prev: Option<(&Value, &Value)> = None;
+    for track in tracks {
+        let kind = track["type"].as_str().unwrap_or("");
+        if !is_regular_kind(kind) {
+            chain_prev = None;
+            continue;
+        }
+        let copied = track["copy"].as_bool().unwrap_or(false);
+        let appended = track["appended"].as_bool().unwrap_or(false);
+        let Some(f) = track["file"].as_str().and_then(|fid| file_map.get(fid)).copied() else {
+            chain_prev = None;
+            continue;
+        };
+        if !appended {
+            chain_prev = copied.then_some((track, f));
+            continue;
+        }
+        if copied {
+            if let Some((prev_t, prev_f)) = chain_prev
+                && (prev_t["type"] != track["type"]
+                    || prev_t["codec"] != track["codec"]
+                    || is_unframed_avc(prev_f) != is_unframed_avc(f))
+            {
+                return true;
+            }
+            chain_prev = Some((track, f));
+        }
+    }
+    false
+}
+
 struct TempFileGuard(PathBuf);
 
 impl Drop for TempFileGuard {
@@ -953,98 +1215,27 @@ fn expected_muxed_text(s: &str) -> String {
     }
 }
 
-/// Runs real `mkvmerge` on `snap.argv` (redirecting `-o`/`--output` to a temp file)
-/// whenever the configuration is muxable (non-empty, non-WebM, and >=1 copied regular track),
-/// and verifies container tracks, languages, names, attachments, chapters, and title via `mkvmerge -J`.
-fn verify_mkvmerge_mux(
+fn verify_muxed_container(
     mkvmerge: &Path,
+    out_path: &Path,
     snap: &Snapshot,
-    work_dir: &Path,
-    seq: &mut usize,
+    args: &[String],
     stats: &mut Stats,
     ctx: &str,
 ) -> Result<(), TestCaseError> {
     let files = snap.state["files"].as_array().unwrap();
     let tracks = snap.state["tracks"].as_array().unwrap();
-    let webm = snap.state["global"]["webm"].as_bool().unwrap_or(false);
-    let has_copied_regular = tracks.iter().any(|t| {
-        t["copy"].as_bool().unwrap_or(false)
-            && t["type"].as_str().is_some_and(is_regular_kind)
-    });
-    if files.is_empty() || webm || !has_copied_regular {
-        return Ok(());
-    }
-
-    let expect_self_append_err = has_same_file_overflow_append(tracks);
-
-    let options = snap.argv["options"].as_array().unwrap();
-    *seq += 1;
-    let out_path = work_dir.join(format!("mux_out_{seq}.mkv"));
-    let out_guard = TempFileGuard(out_path.clone());
-    let out_str = out_guard.0.to_str().unwrap();
-
-    let mut args: Vec<String> = options
-        .iter()
-        .map(|v| v.as_str().expect("argv string").to_owned())
-        .collect();
-    let mut replaced_output = false;
-    let mut i = 0;
-    while i < args.len() {
-        if (args[i] == "--output" || args[i] == "-o") && i + 1 < args.len() {
-            args[i + 1] = out_str.to_owned();
-            replaced_output = true;
-            break;
-        }
-        i += 1;
-    }
-    if !replaced_output {
-        args.insert(0, out_str.to_owned());
-        args.insert(0, "--output".to_owned());
-    }
-
-    let opts_guard = TempFileGuard(work_dir.join(format!("mux_opts_{seq}.json")));
-    std::fs::write(
-        &opts_guard.0,
-        serde_json::to_vec(&args).expect("serialize mkvmerge options"),
-    )
-    .expect("write mkvmerge options file");
-
-    let output = Command::new(mkvmerge)
-        .arg(format!("@{}", opts_guard.0.display()))
-        .output()
-        .expect("spawn mkvmerge");
-    let code = output.status.code().unwrap_or(-1);
-    let exists_nonempty = out_guard.0.metadata().is_ok_and(|m| m.len() > 0);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-
-    if expect_self_append_err {
-        prop_assert!(
-            code == 2
-                && (stdout.contains("Files cannot be appended to themselves")
-                    || stderr.contains("Files cannot be appended to themselves")),
-            "{ctx}: expected mkvmerge self-append error for overflow append, got exit={code}\nargv: {args:?}\nstdout: {stdout}\nstderr: {stderr}"
-        );
-        stats.mux_self_append_err += 1;
-        return Ok(());
-    }
-
-    // mkvmerge exits 0 (ok) or 1 (warnings); exit 2 means rejected options / fatal error.
-    prop_assert!(
-        (code == 0 || code == 1) && exists_nonempty,
-        "{ctx}: real mkvmerge failed (exit={code}, output_nonempty={exists_nonempty})\nargv: {args:?}\nstdout: {stdout}\nstderr: {stderr}"
-    );
 
     // End-to-end container inspection with `mkvmerge -J`.
     let probe = Command::new(mkvmerge)
         .arg("-J")
-        .arg(&out_guard.0)
+        .arg(out_path)
         .output()
         .expect("spawn mkvmerge -J");
     prop_assert!(
         probe.status.success(),
         "{ctx}: mkvmerge -J failed on muxed output {}: {}",
-        out_guard.0.display(),
+        out_path.display(),
         String::from_utf8_lossy(&probe.stderr)
     );
     let muxed: Value = serde_json::from_slice(&probe.stdout)
@@ -1099,6 +1290,43 @@ fn verify_mkvmerge_mux(
             ctx,
             idx
         );
+
+        // Verify track tags are emitted when a copied track has an active copied tags row.
+        if let (Some(fid), Some(tid), Some(out_tid)) = (
+            exp["file"].as_str(),
+            exp["trackId"].as_u64(),
+            got["id"].as_u64(),
+        ) {
+            let copied_tags = tracks.iter().find(|tr| {
+                tr["type"].as_str() == Some("tags")
+                    && tr["file"].as_str() == Some(fid)
+                    && tr["trackId"].as_u64() == Some(tid)
+                    && tr["copy"].as_bool() == Some(true)
+            });
+            if let Some(tr) = copied_tags {
+                let has_user_tags = tr["overridden"].as_bool() == Some(true)
+                    || exp["properties"]
+                        .as_object()
+                        .is_some_and(|p| p.keys().any(|k| k.starts_with("tag_") && !k.starts_with("tag__")));
+                if has_user_tags {
+                    let has_muxed_tags = muxed["track_tags"].as_array().is_some_and(|arr| {
+                        arr.iter().any(|entry| {
+                            entry["track_id"].as_u64() == Some(out_tid)
+                                && entry["num_entries"].as_u64().unwrap_or(0) >= 1
+                        })
+                    });
+                    prop_assert!(
+                        has_muxed_tags,
+                        "{}: missing track_tags entry for output track {} (source track {}): {:?}",
+                        ctx,
+                        out_tid,
+                        exp["id"],
+                        muxed["track_tags"]
+                    );
+                    stats.track_tags_checked += 1;
+                }
+            }
+        }
     }
 
     // 2. Attachments: unique name set agrees (mkvmerge deduplicates identical attachments
@@ -1125,9 +1353,6 @@ fn verify_mkvmerge_mux(
     prop_assert_eq!(got_atts, expected_atts, "{}: muxed attachment names mismatch", ctx);
 
     // 3. Chapters: presence agrees with `--chapters` or active chapters rows.
-    // Note: an appended file with zero copied regular tracks never runs in mkvmerge's
-    // append loop, so only non-appended files or appended files with >=1 copied regular
-    // track emit their chapters.
     let appended_files: HashSet<&str> = files
         .iter()
         .filter(|f| f["appended"].as_bool().unwrap_or(false))
@@ -1168,7 +1393,219 @@ fn verify_mkvmerge_mux(
         );
     }
 
+    Ok(())
+}
+
+/// Runs real `mkvmerge` on `snap.argv` (redirecting `-o`/`--output` to a temp file)
+/// whenever the configuration is muxable (non-empty, non-WebM, and >=1 copied regular track),
+/// and verifies container tracks, languages, names, track_tags, attachments, chapters, and title.
+fn verify_mkvmerge_mux(
+    mkvmerge: &Path,
+    snap: &Snapshot,
+    work_dir: &Path,
+    seq: &mut usize,
+    stats: &mut Stats,
+    ctx: &str,
+) -> Result<(), TestCaseError> {
+    let files = snap.state["files"].as_array().unwrap();
+    let tracks = snap.state["tracks"].as_array().unwrap();
+    let webm = snap.state["global"]["webm"].as_bool().unwrap_or(false);
+    let has_copied_regular = tracks.iter().any(|t| {
+        t["copy"].as_bool().unwrap_or(false)
+            && t["type"].as_str().is_some_and(is_regular_kind)
+    });
+    if files.is_empty() || webm || !has_copied_regular {
+        return Ok(());
+    }
+
+    let expect_self_append_err = has_same_file_overflow_append(tracks);
+    let expect_incompat_append_err = has_incompatible_appended_track(files, tracks);
+
+    let options = snap.argv["options"].as_array().unwrap();
+    *seq += 1;
+    let out_path = work_dir.join(format!("mux_out_{seq}.mkv"));
+    let out_guard = TempFileGuard(out_path.clone());
+    let out_str = out_guard.0.to_str().unwrap();
+
+    let mut args: Vec<String> = options
+        .iter()
+        .map(|v| v.as_str().expect("argv string").to_owned())
+        .collect();
+    let mut replaced_output = false;
+    let mut i = 0;
+    while i < args.len() {
+        if (args[i] == "--output" || args[i] == "-o") && i + 1 < args.len() {
+            args[i + 1] = out_str.to_owned();
+            replaced_output = true;
+            break;
+        }
+        i += 1;
+    }
+    if !replaced_output {
+        args.insert(0, out_str.to_owned());
+        args.insert(0, "--output".to_owned());
+    }
+
+    let opts_guard = TempFileGuard(work_dir.join(format!("mux_opts_{seq}.json")));
+    std::fs::write(
+        &opts_guard.0,
+        serde_json::to_vec(&args).expect("serialize mkvmerge options"),
+    )
+    .expect("write mkvmerge options file");
+
+    let output = Command::new(mkvmerge)
+        .arg(format!("@{}", opts_guard.0.display()))
+        .output()
+        .expect("spawn mkvmerge");
+    let code = output.status.code().unwrap_or(-1);
+    let exists_nonempty = out_guard.0.metadata().is_ok_and(|m| m.len() > 0);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    if expect_self_append_err {
+        prop_assert!(
+            code == 2
+                && (stdout.contains("Files cannot be appended to themselves")
+                    || stderr.contains("Files cannot be appended to themselves")),
+            "{ctx}: expected mkvmerge self-append error for overflow append, got exit={code}\nargv: {args:?}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+        stats.mux_self_append_err += 1;
+        return Ok(());
+    }
+
+    if expect_incompat_append_err {
+        prop_assert!(
+            code == 2
+                && (stdout.contains("formats do not match")
+                    || stdout.contains("codecs of the two tracks are different")
+                    || stderr.contains("formats do not match")),
+            "{ctx}: expected mkvmerge format/codec mismatch error, got exit={code}\nargv: {args:?}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+        stats.mux_incompatible_append_err += 1;
+        return Ok(());
+    }
+
+    // mkvmerge exits 0 (ok) or 1 (warnings); exit 2 means rejected options / fatal error.
+    prop_assert!(
+        (code == 0 || code == 1) && exists_nonempty,
+        "{ctx}: real mkvmerge failed (exit={code}, output_nonempty={exists_nonempty})\nargv: {args:?}\nstdout: {stdout}\nstderr: {stderr}"
+    );
+
+    verify_muxed_container(mkvmerge, &out_guard.0, snap, &args, stats, ctx)?;
     stats.mux_ok += 1;
+    Ok(())
+}
+
+/// Executes real `merge.run` RPC on the core session (exercising `MuxOutput::prepare`,
+/// `collectInputPaths`, `@`-title / option-safety, and atomic `publish()`), awaits
+/// `merge.finished` + `muxing == false`, and inspects the output via `mkvmerge -J`.
+fn verify_core_merge_run(
+    client: &mut Client,
+    mkvmerge: &Path,
+    snap: &Snapshot,
+    work_dir: &Path,
+    seq: &mut usize,
+    stats: &mut Stats,
+    ctx: &str,
+) -> Result<(), TestCaseError> {
+    let files = snap.state["files"].as_array().unwrap();
+    let tracks = snap.state["tracks"].as_array().unwrap();
+    let webm = snap.state["global"]["webm"].as_bool().unwrap_or(false);
+    let has_copied_regular = tracks.iter().any(|t| {
+        t["copy"].as_bool().unwrap_or(false)
+            && t["type"].as_str().is_some_and(is_regular_kind)
+    });
+    if files.is_empty() || webm || !has_copied_regular {
+        return Ok(());
+    }
+
+    let expect_self_append_err = has_same_file_overflow_append(tracks);
+    let expect_incompat_append_err = has_incompatible_appended_track(files, tracks);
+
+    *seq += 1;
+    let out_path = work_dir.join(format!("core_run_{seq}.mkv"));
+    let out_guard = TempFileGuard(out_path.clone());
+    let out_str = out_guard.0.to_str().unwrap();
+
+    client
+        .call("merge.set", json!({"key": "destination", "value": out_str}))
+        .map_err(|e| TestCaseError::fail(format!("{ctx}: set destination before merge.run: {e}")))?;
+
+    let argv_reply = client
+        .call("merge.buildOptions", json!({}))
+        .map_err(|e| TestCaseError::fail(format!("{ctx}: buildOptions before merge.run: {e}")))?;
+    let args: Vec<String> = argv_reply["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+
+    let _ = client.take_notifications();
+    let started = client
+        .call("merge.run", json!({"overwrite": true, "allowIncomplete": true}))
+        .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.run failed: {e}")))?;
+    prop_assert_eq!(started["started"].as_bool(), Some(true), "{}: merge.run started != true", ctx);
+
+    let mut finished = None;
+    for _ in 0..400 {
+        for note in client.take_notifications() {
+            if note.method == "merge.finished" {
+                finished = Some(note.params);
+            }
+        }
+        if finished.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let finished = finished.ok_or_else(|| {
+        TestCaseError::fail(format!("{ctx}: merge.run timed out waiting for merge.finished"))
+    })?;
+
+    let state = client
+        .call("merge.state", json!({}))
+        .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.state after merge.finished: {e}")))?;
+    prop_assert_eq!(
+        state["muxing"].as_bool(),
+        Some(false),
+        "{}: muxing remained true after merge.finished",
+        ctx
+    );
+
+    let status = finished["status"].as_str().unwrap_or("");
+    if expect_self_append_err {
+        prop_assert_eq!(
+            status,
+            "failed",
+            "{}: expected failed merge.run on overflow self-append: {}",
+            ctx,
+            finished
+        );
+        stats.mux_self_append_err += 1;
+        return Ok(());
+    }
+
+    if expect_incompat_append_err {
+        prop_assert_eq!(
+            status,
+            "failed",
+            "{}: expected failed merge.run on incompatible appended stream: {}",
+            ctx,
+            finished
+        );
+        stats.mux_incompatible_append_err += 1;
+        return Ok(());
+    }
+
+    let exists_nonempty = out_guard.0.metadata().is_ok_and(|m| m.len() > 0);
+    prop_assert!(
+        matches!(status, "ok" | "warnings") && exists_nonempty,
+        "{ctx}: merge.run failed (finished={finished}, output_nonempty={exists_nonempty})\nargv: {args:?}"
+    );
+
+    verify_muxed_container(mkvmerge, &out_guard.0, snap, &args, stats, ctx)?;
+    stats.merge_run_ok += 1;
     Ok(())
 }
 
@@ -1589,10 +2026,10 @@ fn apply_action(
             })
         }
         AddAttachment(which) => {
-            let path = if which % 2 == 0 {
-                &fixtures.extra_att_png
-            } else {
-                &fixtures.extra_att_txt
+            let path = match which % 3 {
+                0 => &fixtures.extra_att_png,
+                1 => &fixtures.extra_att_jpg,
+                _ => &fixtures.extra_att_txt,
             };
             let basename = Path::new(path)
                 .file_name()
@@ -1908,7 +2345,9 @@ fn apply_action(
                 return Ok(EditOutcome::NoChange);
             }
             *seq += 1;
-            let cfg_path = fixtures.work_dir.join(format!("fuzz_{seq}.mtxcfg"));
+            let save_dir = fixtures.work_dir.join(format!("save_{seq}"));
+            std::fs::create_dir_all(&save_dir).unwrap();
+            let cfg_path = save_dir.join(format!("fuzz_{seq}.mtxcfg"));
             let cfg_str = cfg_path.to_str().unwrap();
             client
                 .call(
@@ -1929,7 +2368,7 @@ fn apply_action(
                 orig_opts,
                 reload_opts,
                 *persist_metadata,
-                &fixtures.work_dir,
+                &save_dir,
                 "SaveAndVerify",
             )?;
 
@@ -1950,6 +2389,48 @@ fn apply_action(
                 }
             }
             if *persist_metadata {
+                let count_meta_dirs = |dir: &Path| -> usize {
+                    std::fs::read_dir(dir)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .filter(|e| {
+                            e.file_type().is_ok_and(|t| t.is_dir())
+                                && e.file_name()
+                                    .to_string_lossy()
+                                    .starts_with("mkvtoolnix-metadata-")
+                        })
+                        .count()
+                };
+                let dirs_before = count_meta_dirs(&save_dir);
+                let has_overridden = tracks
+                    .iter()
+                    .any(|t| t["overridden"].as_bool() == Some(true));
+                prop_assert!(dirs_before <= 1, "expected at most 1 metadata dir after save, found {dirs_before}");
+                if has_overridden {
+                    prop_assert_eq!(dirs_before, 1, "expected 1 persisted metadata dir when overridden metadata exists");
+                    verifier
+                        .call(
+                            "merge.save",
+                            json!({"path": cfg_str, "persistMetadata": true}),
+                        )
+                        .map_err(|e| TestCaseError::fail(format!("verifier resave 1 failed: {e}")))?;
+                    verifier
+                        .call(
+                            "merge.save",
+                            json!({"path": cfg_str, "persistMetadata": true}),
+                        )
+                        .map_err(|e| TestCaseError::fail(format!("verifier resave 2 failed: {e}")))?;
+                    let dirs_after = count_meta_dirs(&save_dir);
+                    prop_assert_eq!(
+                        dirs_after,
+                        dirs_before,
+                        "in-place reopen+resave accumulated orphan mkvtoolnix-metadata-* dirs ({} -> {})",
+                        dirs_before,
+                        dirs_after
+                    );
+                    stats.resave_orphan_checked += 1;
+                }
                 stats.save_verify_persist += 1;
             } else {
                 stats.save_verify_nopersist += 1;
@@ -1988,7 +2469,7 @@ fn core_stateful_invariant_fuzzer() {
     });
 
     let state = std::cell::RefCell::new((client, verifier, 0usize, Stats::default()));
-    let strategy = (0u8..4, proptest::collection::vec(core_action(), 6..28));
+    let strategy = (0u8..5, proptest::collection::vec(core_action(), 6..28));
 
     let result = runner.run(&strategy, |(initial_mode, actions)| {
         let mut guard = state.borrow_mut();
@@ -1996,16 +2477,24 @@ fn core_stateful_invariant_fuzzer() {
 
         clean_work_dir(&fixtures.work_dir);
 
-        let initial_paths: Vec<&str> = match initial_mode % 4 {
-            0 => vec![&fixtures.media[0], &fixtures.media[1]],
-            1 => Vec::new(),
-            2 => vec![&fixtures.media[0]],
-            _ => vec![&fixtures.media[1], &fixtures.media[4]],
-        };
-
-        client
-            .call("merge.new", json!({"paths": initial_paths}))
-            .expect("merge.new reset");
+        match initial_mode % 5 {
+            4 => {
+                client
+                    .call("merge.open", json!({"path": fixtures.multipart_cfg}))
+                    .expect("merge.open MultiPart.mtxcfg reset");
+            }
+            m => {
+                let initial_paths: Vec<&str> = match m {
+                    0 => vec![&fixtures.media[0], &fixtures.media[1]],
+                    1 => Vec::new(),
+                    2 => vec![&fixtures.media[0]],
+                    _ => vec![&fixtures.media[7], &fixtures.media[8], &fixtures.media[4]],
+                };
+                client
+                    .call("merge.new", json!({"paths": initial_paths}))
+                    .expect("merge.new reset");
+            }
+        }
 
         let (initial, available, validation) = observe(client);
         prop_assert_eq!(available, [false, false]);
@@ -2168,14 +2657,15 @@ fn core_stateful_invariant_fuzzer() {
             );
         }
 
-        // Also verify real mkvmerge accepts the final post-undo/redo state!
-        verify_mkvmerge_mux(
+        // Verify real `merge.run` RPC completes and produces a valid MKV after undo/redo!
+        verify_core_merge_run(
+            client,
             &mkvmerge,
             &history[at],
             &fixtures.work_dir,
             seq,
             stats,
-            "post-undo/redo mux",
+            "post-undo/redo merge.run",
         )?;
 
         Ok(())
@@ -2190,11 +2680,16 @@ fn core_stateful_invariant_fuzzer() {
     }
 
     eprintln!(
-        "core_fuzzer coverage ({cases} cases): mux_ok={}, mux_self_append_err={}, save_persist={}, save_nopersist={}, refused_atomic={}",
+        "core_fuzzer coverage ({cases} cases): mux_ok={}, merge_run_ok={}, track_tags_checked={}, \
+         mux_self_append_err={}, mux_incompat_err={}, save_persist={}, save_nopersist={}, resave_orphan_checked={}, refused_atomic={}",
         stats.mux_ok,
+        stats.merge_run_ok,
+        stats.track_tags_checked,
         stats.mux_self_append_err,
+        stats.mux_incompatible_append_err,
         stats.save_verify_persist,
         stats.save_verify_nopersist,
+        stats.resave_orphan_checked,
         stats.refused_atomic,
     );
     for (name, (att, com)) in &stats.actions {
@@ -2203,6 +2698,8 @@ fn core_stateful_invariant_fuzzer() {
 
     if cases >= 24 {
         assert!(stats.mux_ok > 0, "expected at least one successful mkvmerge -J mux");
+        assert!(stats.merge_run_ok > 0, "expected at least one successful merge.run RPC mux");
+        assert!(stats.track_tags_checked > 0, "expected verified track_tags entries");
         assert!(stats.save_verify_persist > 0, "expected SaveAndVerify(persist=true) hits");
         assert!(stats.save_verify_nopersist > 0, "expected SaveAndVerify(persist=false) hits");
         for required in [
@@ -2220,4 +2717,152 @@ fn core_stateful_invariant_fuzzer() {
             assert!(committed > 0, "starved action {required}: 0 committed hits in {cases} cases");
         }
     }
+}
+
+#[test]
+fn core_additional_options_refuses_source_overwrite() {
+    let Some(fixtures) = build_fixtures() else {
+        eprintln!("skipped: mkvtoolnix-core or mkvmerge is not built");
+        return;
+    };
+    let scratch = tempfile::tempdir().expect("overwrite scratch");
+    let Some(mut client) = connect(scratch.path()) else {
+        return;
+    };
+
+    let target_src = Path::new(&fixtures.media[0]);
+    let orig_bytes = std::fs::read(target_src).expect("read Rich.mkv");
+
+    for prefix in ['+', '='] {
+        client
+            .call("merge.new", json!({"paths": [&fixtures.media[1]]}))
+            .expect("merge.new");
+        client
+            .call(
+                "merge.set",
+                json!({
+                    "key": "additional-options",
+                    "value": format!("{prefix}{}", target_src.display())
+                }),
+            )
+            .expect("set additional-options");
+        client
+            .call(
+                "merge.set",
+                json!({
+                    "key": "destination",
+                    "value": target_src.to_str().unwrap()
+                }),
+            )
+            .expect("set destination to source");
+
+        let _ = client.take_notifications();
+        let reply = client
+            .call("merge.run", json!({"overwrite": true, "allowIncomplete": true}))
+            .expect("merge.run reply");
+        assert_eq!(reply["started"].as_bool(), Some(true));
+
+        let mut finished = None;
+        for _ in 0..300 {
+            for note in client.take_notifications() {
+                if note.method == "merge.finished" {
+                    finished = Some(note.params);
+                }
+            }
+            if finished.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let finished = finished.expect("merge.finished arrived");
+        assert_eq!(
+            finished["status"].as_str(),
+            Some("failed"),
+            "expected merge.run to refuse overwriting {prefix}-prefixed additional-options source: {finished}"
+        );
+        assert_eq!(
+            std::fs::read(target_src).expect("re-read Rich.mkv"),
+            orig_bytes,
+            "source file bytes modified despite overwrite refusal ({prefix})"
+        );
+    }
+
+    client.shutdown();
+}
+
+#[test]
+fn core_persist_metadata_resave_no_orphan_dirs() {
+    let Some(fixtures) = build_fixtures() else {
+        eprintln!("skipped: mkvtoolnix-core or mkvmerge is not built");
+        return;
+    };
+    let scratch_a = tempfile::tempdir().expect("resave scratch a");
+    let scratch_b = tempfile::tempdir().expect("resave scratch b");
+    let (Some(mut client), Some(mut verifier)) =
+        (connect(scratch_a.path()), connect(scratch_b.path()))
+    else {
+        return;
+    };
+
+    let state = client
+        .call("merge.new", json!({"paths": [&fixtures.media[0]]}))
+        .expect("merge.new");
+    let chap_id = state["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["type"].as_str() == Some("chapters"))
+        .expect("chapters row")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    client
+        .call(
+            "merge.replaceMetadata",
+            json!({"track": chap_id, "path": fixtures.alt_chapters}),
+        )
+        .expect("replaceMetadata chapters");
+
+    let save_dir = fixtures.work_dir.join("deterministic_resave");
+    std::fs::create_dir_all(&save_dir).expect("create save_dir");
+    let cfg_path = save_dir.join("project.mtxcfg");
+    let cfg_str = cfg_path.to_str().unwrap();
+
+    client
+        .call(
+            "merge.save",
+            json!({"path": cfg_str, "persistMetadata": true}),
+        )
+        .expect("initial persist save");
+    verifier
+        .call("merge.open", json!({"path": cfg_str}))
+        .expect("reopen project");
+    for _ in 0..3 {
+        verifier
+            .call(
+                "merge.save",
+                json!({"path": cfg_str, "persistMetadata": true}),
+            )
+            .expect("in-place resave");
+    }
+
+    let meta_dirs: Vec<_> = std::fs::read_dir(&save_dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_type().is_ok_and(|t| t.is_dir())
+                && e.file_name()
+                    .to_string_lossy()
+                    .starts_with("mkvtoolnix-metadata-")
+        })
+        .collect();
+    assert_eq!(
+        meta_dirs.len(),
+        1,
+        "expected exactly 1 persisted metadata dir after reopen + 3 in-place resaves, found {}",
+        meta_dirs.len()
+    );
+
+    client.shutdown();
+    verifier.shutdown();
 }

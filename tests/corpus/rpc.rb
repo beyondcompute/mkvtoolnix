@@ -4898,6 +4898,46 @@ scenario "concurrent measure scans overlap safely with EBML reads, removals, and
          "unexpected final state after concurrent stress: #{final.inspect}")
 end
 
+scenario "rapid merge.measure churn overlaps safely with moveTracks, append, remove, undo, redo, and merge.new" do |c, tmp_dir|
+  a = bare_mkv(tmp_dir, "ChurnA.mkv", 2)
+  b = bare_mkv(tmp_dir, "ChurnB.mkv", 3)
+  d = bare_mkv(tmp_dir, "ChurnD.mkv", 2)
+
+  6.times do |round|
+    s = c.result("merge.new", "paths" => [ a, b ])
+    fids = s["files"].map { |f| f.fetch("id") }
+    tids = s["tracks"].map { |t| t.fetch("id") }
+
+    c.result("merge.measure")
+    c.result("merge.moveTracks", "tracks" => [ tids.last ], "direction" => "up")
+    c.result("merge.measure")
+
+    appended = c.result("merge.appendFiles", "target" => fids.first, "files" => [ fids.last ])
+    app_id = appended["files"].find { |f| f["appended"] }.fetch("id")
+    c.result("merge.measure")
+
+    c.result("merge.unappendFiles", "files" => [ app_id ])
+    c.result("merge.removeFiles", "files" => [ fids.last ])
+    c.result("merge.measure")
+    c.result("merge.undo")
+    c.result("merge.redo")
+    c.result("merge.addFiles", "paths" => [ d ])
+    c.result("merge.measure")
+
+    valid = c.result("merge.validate")
+    expect(valid["ok"] == true, "round #{round}: merge.validate failed: #{valid.inspect}")
+  end
+
+  c.result("merge.new", "paths" => [ a ])
+  c.result("merge.measure")
+  Timeout.timeout(30) do
+    sleep(0.02) until c.result("merge.state").fetch("measuring").empty?
+  end
+  final = c.result("merge.state")
+  expect(final["files"].size == 1 && final["measuring"].empty?,
+         "unexpected final state after rapid churn: #{final.inspect}")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.
