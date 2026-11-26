@@ -13,6 +13,7 @@
 
 #include "common/common_pch.h"
 
+#include <mutex>
 #include <sstream>
 
 #include <ebml/EbmlDate.h>
@@ -32,12 +33,16 @@
 #include "common/strings/editing.h"
 #include "common/strings/formatting.h"
 
+namespace {
+std::mutex s_debugging_mutex;
+}
+
 std::unordered_map<std::string, std::string> debugging_c::ms_debugging_options;
-bool debugging_c::ms_send_to_logger = false;
+std::atomic<bool> debugging_c::ms_send_to_logger{false};
 
 bool
-debugging_c::requested(const char *option,
-                       std::string *arg) {
+debugging_c::requested_locked(const char *option,
+                              std::string *arg) {
   auto options = mtx::string::split(option, "|");
 
   for (auto &current_option : options) {
@@ -53,10 +58,19 @@ debugging_c::requested(const char *option,
   return false;
 }
 
+bool
+debugging_c::requested(const char *option,
+                       std::string *arg) {
+  std::scoped_lock lock{s_debugging_mutex};
+  return requested_locked(option, arg);
+}
+
 void
 debugging_c::request(const std::string &options,
                      bool enable) {
   auto all_options = mtx::string::split(options);
+
+  std::scoped_lock lock{s_debugging_mutex};
 
   for (auto &one_option : all_options) {
     auto parts = mtx::string::split(one_option, "=", 2);
@@ -72,7 +86,7 @@ debugging_c::request(const std::string &options,
       ms_debugging_options[parts[0]] = 1 == parts.size() ? ""s : parts[1];
   }
 
-  debugging_option_c::invalidate_cache();
+  debugging_option_c::invalidate_cache_locked();
 }
 
 void
@@ -92,12 +106,12 @@ debugging_c::init() {
 
 void
 debugging_c::send_to_logger(bool enable) {
-  ms_send_to_logger = enable;
+  ms_send_to_logger.store(enable, std::memory_order_relaxed);
 }
 
 void
 debugging_c::output(std::string const &msg) {
-  if (ms_send_to_logger)
+  if (ms_send_to_logger.load(std::memory_order_relaxed))
     log_it(msg);
   else
     mxmsg(MXMSG_INFO, msg);
@@ -157,9 +171,10 @@ debugging_c::hexdump(memory_c const &buffer_to_dump,
 // ------------------------------------------------------------
 
 std::vector<debugging_option_c::option_c> debugging_option_c::ms_registered_options;
+std::atomic<uint64_t> debugging_option_c::ms_cache_generation{1};
 
 size_t
-debugging_option_c::register_option(std::string const &option) {
+debugging_option_c::register_option_locked(std::string const &option) {
   auto itr = std::find_if(ms_registered_options.begin(), ms_registered_options.end(), [&option](option_c const &opt) { return opt.m_option == option; });
   if (itr != ms_registered_options.end())
     return std::distance(ms_registered_options.begin(), itr);
@@ -169,10 +184,52 @@ debugging_option_c::register_option(std::string const &option) {
   return ms_registered_options.size() - 1;
 }
 
+size_t
+debugging_option_c::register_option(std::string const &option) {
+  std::scoped_lock lock{s_debugging_mutex};
+  return register_option_locked(option);
+}
+
 void
-debugging_option_c::invalidate_cache() {
+debugging_option_c::invalidate_cache_locked() {
   for (auto &opt : ms_registered_options)
     opt.m_requested.reset();
+
+  ms_cache_generation.fetch_add(1, std::memory_order_release);
+}
+
+void
+debugging_option_c::invalidate_cache() {
+  std::scoped_lock lock{s_debugging_mutex};
+  invalidate_cache_locked();
+}
+
+std::size_t
+debugging_option_c::get_idx_locked() const {
+  if (m_registered_idx == std::numeric_limits<size_t>::max())
+    m_registered_idx = register_option_locked(m_option);
+
+  return m_registered_idx;
+}
+
+bool
+debugging_option_c::is_requested_slow() const {
+  std::scoped_lock lock{s_debugging_mutex};
+
+  auto gen   = ms_cache_generation.load(std::memory_order_relaxed);
+  auto value = ms_registered_options.at(get_idx_locked()).get_locked();
+  m_cached_value.store((gen << 1) | static_cast<uint64_t>(value ? 1u : 0u), std::memory_order_relaxed);
+
+  return value;
+}
+
+void
+debugging_option_c::set(std::optional<bool> requested) {
+  std::scoped_lock lock{s_debugging_mutex};
+
+  ms_registered_options.at(get_idx_locked()).m_requested = requested;
+  m_cached_value.store(0, std::memory_order_relaxed);
+  ms_cache_generation.fetch_add(1, std::memory_order_release);
 }
 
 // ------------------------------------------------------------

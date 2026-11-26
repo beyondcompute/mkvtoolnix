@@ -15,16 +15,23 @@
 
 #include "common/common_pch.h"
 
+#include <atomic>
 #include <sstream>
 #include <unordered_map>
 
 #include "common/memory.h"
 #include "common/mm_io_fwd.h"
 
+class debugging_option_c;
+
 class debugging_c {
 protected:
-  static bool ms_send_to_logger;
+  static std::atomic<bool> ms_send_to_logger;
   static std::unordered_map<std::string, std::string> ms_debugging_options;
+
+private:
+  friend class debugging_option_c;
+  static bool requested_locked(const char *option, std::string *arg = nullptr);
 
 public:
   static void send_to_logger(bool enable);
@@ -52,9 +59,9 @@ class debugging_option_c {
     {
     }
 
-    bool get() {
+    bool get_locked() {
       if (!m_requested.has_value())
-        m_requested = debugging_c::requested(m_option);
+        m_requested = debugging_c::requested_locked(m_option.c_str());
 
       return m_requested.value();
     }
@@ -62,33 +69,71 @@ class debugging_option_c {
 
 protected:
   mutable size_t m_registered_idx;
+  mutable std::atomic<uint64_t> m_cached_value;
   std::string m_option;
 
 private:
+  friend class debugging_c;
   static std::vector<option_c> ms_registered_options;
+  static std::atomic<uint64_t> ms_cache_generation;
+
+  static size_t register_option_locked(std::string const &option);
+  static void invalidate_cache_locked();
 
 public:
   debugging_option_c(std::string const &option)
     : m_registered_idx{std::numeric_limits<size_t>::max()}
+    , m_cached_value{0}
     , m_option{option}
   {
   }
 
-  operator bool() const {
-    return ms_registered_options.at(get_idx()).get();
+  debugging_option_c(debugging_option_c const &other)
+    : m_registered_idx{std::numeric_limits<size_t>::max()}
+    , m_cached_value{0}
+    , m_option{other.m_option}
+  {
   }
 
-  void set(std::optional<bool> requested) {
-    ms_registered_options.at(get_idx()).m_requested = requested;
+  debugging_option_c(debugging_option_c &&other) noexcept
+    : m_registered_idx{std::numeric_limits<size_t>::max()}
+    , m_cached_value{0}
+    , m_option{std::move(other.m_option)}
+  {
   }
+
+  debugging_option_c &operator =(debugging_option_c const &other) {
+    if (this != &other) {
+      m_registered_idx = std::numeric_limits<size_t>::max();
+      m_cached_value.store(0, std::memory_order_relaxed);
+      m_option = other.m_option;
+    }
+    return *this;
+  }
+
+  debugging_option_c &operator =(debugging_option_c &&other) noexcept {
+    if (this != &other) {
+      m_registered_idx = std::numeric_limits<size_t>::max();
+      m_cached_value.store(0, std::memory_order_relaxed);
+      m_option = std::move(other.m_option);
+    }
+    return *this;
+  }
+
+  operator bool() const {
+    auto gen    = ms_cache_generation.load(std::memory_order_acquire);
+    auto cached = m_cached_value.load(std::memory_order_relaxed);
+    if ((cached >> 1) == gen)
+      return static_cast<bool>(cached & 1u);
+
+    return is_requested_slow();
+  }
+
+  void set(std::optional<bool> requested);
 
 protected:
-  std::size_t get_idx() const {
-    if (m_registered_idx == std::numeric_limits<size_t>::max())
-      m_registered_idx = register_option(m_option);
-
-    return m_registered_idx;
-  }
+  std::size_t get_idx_locked() const;
+  bool is_requested_slow() const;
 
 public:
   static size_t register_option(std::string const &option);
