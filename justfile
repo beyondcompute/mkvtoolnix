@@ -90,10 +90,10 @@ tui-keys:
 
 # ---- test ------------------------------------------------------------------
 
-# Fast Rust TUI clippy + unit, snapshot, and protocol tests
+# Fast Rust TUI clippy + unit, snapshot, protocol, and parser property tests
 [group('test')]
 test-tui:
-    cd tui-rust && cargo clippy --all-targets && cargo test --lib --bin mtx-tui --test preview_snapshots --test documented_protocol
+    cd tui-rust && cargo clippy --all-targets && cargo test --lib --bin mtx-tui --test preview_snapshots --test documented_protocol --test parser_properties
 
 # Full Rust workspace clippy + tests (all 4 crates)
 [group('test')]
@@ -145,15 +145,12 @@ test-frontend: build-core
 test-interop:
     rake tests:interop
 
-# Run TUI golden frame tests
+# Run stateful fuzzers, property suites, and concurrency stress tests (builds core + harness first)
 [group('test')]
-test-frames:
-    cd tui-rust && cargo test --test frames
-
-# Regenerate TUI golden frame snapshots
-[group('test')]
-test-frames-update:
-    cd tui-rust && UPDATE_FRAMES=1 cargo test --test frames
+test-fuzz: build-core build-harness
+    cargo test -p mtx-tui --test tui_fuzzer --test parser_properties --test core_fuzzer --test core_measure_stress --test qt_differential_fuzzer
+    cargo test -p mtx-encode --bin mtx-encode ffmpeg::proptests
+    cargo test -p mtx-encode --test server_lifecycle
 
 # Record missing corpus goldens
 [group('test')]

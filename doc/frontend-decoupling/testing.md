@@ -13,8 +13,15 @@ underlying `rake` targets:
 - `just test-fork` (`rake tests:fork`) — builds the native tools and harness,
   then runs source, identification, RPC, corpus, Qt differential, and frontend
   checks. (Building prerequisites first avoids Rake concurrency races.)
-- `just test-tui` — runs fast TUI Clippy checks and unit, snapshot, and
-  protocol tests.
+- `just test-tui` — runs fast TUI Clippy checks and unit, snapshot, protocol, and
+  parser/framing property tests.
+- `just test-fuzz` — builds `mkvtoolnix-core` and the Qt model differential
+  harness, then runs the TUI `Stage` fuzzer (`tui_fuzzer`), parser/framing/ffmpeg
+  property suites (`parser_properties`, `ffmpeg::proptests`), stateful core RPC +
+  `mkvmerge` fuzzer (`core_fuzzer`), lockstep Qt differential fuzzer
+  (`qt_differential_fuzzer`), and concurrency stress suites (`core_measure_stress`,
+  which accepts `MTXCORE_BIN` for TSan runs, and `server_lifecycle`). Set
+  `PROPTEST_CASES` to scale case counts for longer runs.
 - `just test-rust` (`rake tests:tui`) — runs Clippy and tests across all four
   Rust crates.
 - `just kani` (`rake tests:kani`, requires `cargo-kani`) — model-checks
@@ -61,6 +68,7 @@ CFFIXED_USER_HOME="$qt_test_home" ruby tests/corpus/rpc.rb
 | Rust client and encoder integration | Whether client requests work across the process boundary, including full encodes and installation |
 | Qt job handoff | Whether the GUI can execute a job written by the core and honor its output protections |
 | Scan lifecycle model and replays | Whether a bounded model admits unsafe schedules, and whether key schedules reproduce against the C++ core |
+| Stateful fuzzers & stress suites | Randomized core RPC + `mkvmerge` invariants, lockstep Qt model parity, TUI `Stage` render/input/hit-geometry invariants, parser/framing/ffmpeg properties, and `merge.measure` + `mtx-encode` worker lifecycle concurrency |
 
 Note that `rake tests:interop` terminates the GUI via timeout rather than a
 clean close, so checks that depend on `MainWindow` shutdown hooks need a
