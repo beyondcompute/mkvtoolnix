@@ -1375,6 +1375,29 @@ Server::dispatch(Rpc::Request const &request) {
     auto const sourceIndex = config.m_tracks.indexOf(replacement);
     auto const originalIndex = config.m_tracks.indexOf(original);
     config.m_tracks.move(sourceIndex, originalIndex + (sourceIndex > originalIndex ? 1 : 0));
+
+    // Carry the user's track metadata and timing edits over to the newly
+    // encoded track while keeping its own *WasSet / m_nameWasPresent container
+    // baselines so mkvmerge emits any overrides that differ from the encoded file.
+    replacement->m_name                 = original->m_name;
+    replacement->m_language             = original->m_language;
+    replacement->m_defaultTrackFlag     = original->m_defaultTrackFlag;
+    replacement->m_forcedTrackFlag      = original->m_forcedTrackFlag;
+    replacement->m_trackEnabledFlag     = original->m_trackEnabledFlag;
+    replacement->m_hearingImpairedFlag  = original->m_hearingImpairedFlag;
+    replacement->m_visualImpairedFlag   = original->m_visualImpairedFlag;
+    replacement->m_textDescriptionsFlag = original->m_textDescriptionsFlag;
+    replacement->m_originalFlag         = original->m_originalFlag;
+    replacement->m_commentaryFlag       = original->m_commentaryFlag;
+    replacement->m_compression          = original->m_compression;
+    replacement->m_cues                 = original->m_cues;
+    replacement->m_audioEmphasis        = original->m_audioEmphasis;
+    replacement->m_delay                = original->m_delay;
+    replacement->m_stretchBy            = original->m_stretchBy;
+    replacement->m_timestamps           = original->m_timestamps;
+    replacement->m_tags                 = original->m_tags;
+    replacement->m_additionalOptions    = original->m_additionalOptions;
+
     setMuxThis(*original, false);
     setMuxThis(*replacement, true);
     refreshDestination(config);

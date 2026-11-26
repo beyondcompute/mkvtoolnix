@@ -49,6 +49,36 @@ suggestOutputFileNameExtension(Merge::MuxConfig const &config) {
 
 namespace {
 
+constexpr qsizetype kMaxFileNameBytes = 240;
+
+qsizetype
+encodedFileNameBytes(QString const &name) {
+#if defined(SYS_APPLE)
+  return name.normalized(QString::NormalizationForm_D).toUtf8().size();
+#else
+  return name.toUtf8().size();
+#endif
+}
+
+QString
+fitBaseNameToFileNameLimit(QString baseName,
+                           QString const &tail) {
+  baseName = Util::removeInvalidPathCharacters(std::move(baseName));
+  auto cleanTail = Util::removeInvalidPathCharacters(tail);
+
+  if (encodedFileNameBytes(baseName + cleanTail) <= kMaxFileNameBytes)
+    return baseName + cleanTail;
+
+  while (!baseName.isEmpty() && (encodedFileNameBytes(baseName + cleanTail) > kMaxFileNameBytes)) {
+    while (!baseName.isEmpty() && (baseName.back().isMark() || baseName.back().isLowSurrogate()))
+      baseName.chop(1);
+    if (!baseName.isEmpty())
+      baseName.chop(1);
+  }
+
+  return (baseName.isEmpty() ? Q("output") : baseName) + cleanTail;
+}
+
 // Mirrors Tab::generateUniqueOutputFileName().
 QString
 generateUniqueName(Merge::MuxConfig const &config,
@@ -62,7 +92,7 @@ generateUniqueName(Merge::MuxConfig const &config,
 
   for (auto idx = 0; ; ++idx) {
     auto candidateSuffix = idx ? Q(" (%1)").arg(idx) : QString{};
-    auto candidateName   = Util::removeInvalidPathCharacters(Q("%1%2.%3").arg(baseName).arg(candidateSuffix).arg(suffix));
+    auto candidateName   = fitBaseNameToFileNameLimit(baseName, Q("%1.%2").arg(candidateSuffix).arg(suffix));
     auto candidate       = QDir::toNativeSeparators(QFileInfo{outputDir, candidateName}.absoluteFilePath());
 
     if (!settings.m_uniqueOutputFileNames || (!env.fileExists(candidate) && !pending.contains(candidate))) {

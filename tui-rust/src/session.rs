@@ -771,13 +771,26 @@ fn encoded_fallback_dir() -> Option<PathBuf> {
     crate::paths::encoded_output_fallback().ok()
 }
 
-fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
+fn max_nfd_utf8_bytes(ch: char) -> usize {
+    if ch.is_ascii() {
+        1
+    } else {
+        // Conservative NFD upper bound covering precomposed Latin (2B -> 3B),
+        // Greek/Cyrillic, and Hangul Jamo decomposition (3B -> 9B).
+        ch.len_utf8() * 3
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
+}
+
+fn truncate_nfd_safe(text: &str, max_nfd_bytes: usize) -> &str {
+    let mut end = 0;
+    let mut used = 0usize;
+    for grapheme in unicode_segmentation::UnicodeSegmentation::graphemes(text, true) {
+        let cost: usize = grapheme.chars().map(max_nfd_utf8_bytes).sum();
+        if used.saturating_add(cost) > max_nfd_bytes {
+            break;
+        }
+        used += cost;
+        end += grapheme.len();
     }
     &text[..end]
 }
@@ -804,8 +817,9 @@ fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<
         } else {
             format!(".{language}.{number}.{sequence}.mka")
         };
-        let stem_budget = MAX_FILENAME_BYTES.saturating_sub(suffix.len());
-        let stem_part = truncate_utf8_bytes(&stem, stem_budget);
+        let suffix_budget: usize = suffix.chars().map(max_nfd_utf8_bytes).sum();
+        let stem_budget = MAX_FILENAME_BYTES.saturating_sub(suffix_budget);
+        let stem_part = truncate_nfd_safe(&stem, stem_budget);
         let name = if stem_part.is_empty() {
             format!("track{suffix}")
         } else {
@@ -1114,18 +1128,30 @@ mod tests {
     #[test]
     fn available_encoded_path_truncates_overlong_utf8_stems_within_name_max() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let long_stem = "é".repeat(130); // 260 UTF-8 bytes
+        let long_stem = "é".repeat(130); // 260 NFC bytes, 390 NFD bytes
         let source = temp.path().join(format!("{long_stem}.mkv"));
         let output = available_encoded_path(&source, "eng", 1).expect("truncated candidate");
         let file_name = output
             .file_name()
             .and_then(|n| n.to_str())
             .expect("valid UTF-8 file name");
+        let nfd_bound: usize = file_name.chars().map(super::max_nfd_utf8_bytes).sum();
         assert!(
-            file_name.len() <= 240,
-            "encoded file name exceeded 240 bytes: {}",
-            file_name.len()
+            nfd_bound <= 240 && file_name.len() <= 240,
+            "encoded file name exceeded 240 NFD/UTF-8 bytes: len={} nfd_bound={}",
+            file_name.len(),
+            nfd_bound
         );
         assert!(file_name.ends_with(".eng.1.mka"), "got {file_name}");
+
+        let nfd_stem = "e\u{0301}".repeat(90);
+        let nfd_source = temp.path().join(format!("{nfd_stem}.mkv"));
+        let nfd_out = available_encoded_path(&nfd_source, "eng", 1).expect("nfd truncated");
+        let nfd_name = nfd_out.file_name().and_then(|n| n.to_str()).unwrap();
+        let prefix = nfd_name.strip_suffix(".eng.1.mka").unwrap();
+        assert!(
+            !prefix.ends_with('e'),
+            "truncation orphaned base char before combining accent: {prefix}"
+        );
     }
 }

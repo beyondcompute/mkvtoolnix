@@ -537,7 +537,8 @@ fn core_action() -> impl Strategy<Value = CoreAction> {
         2 => (0u8..6).prop_map(ApplyCoverArt),
         1 => idx.clone().prop_map(InstallEncoded),
         1 => (idx.clone(), prop::option::of(idx)).prop_map(|(a, b)| CheckCanDrop(a, b)),
-        2 => any::<bool>().prop_map(SaveAndVerify),
+        2 => Just(SaveAndVerify(true)),
+        2 => Just(SaveAndVerify(false)),
         3 => Just(Undo),
         2 => Just(Redo),
     ]
@@ -2260,11 +2261,11 @@ fn apply_action(
             if audio.is_empty() {
                 return Ok(EditOutcome::NoChange);
             }
-            let (pos, track) = audio[*i % audio.len()];
+            let (_, track) = audio[*i % audio.len()];
             let orig_id = track["id"].as_str().unwrap().to_owned();
             let has_appended_children = tracks
-                .get(pos + 1)
-                .is_some_and(|next| next["appended"].as_bool().unwrap_or(false));
+                .iter()
+                .any(|cand| cand["appendedTo"].as_str() == Some(orig_id.as_str()));
             let res = client.call(
                 "merge.installEncodedTrack",
                 json!({"track": orig_id, "path": fixtures.encoded_wav}),

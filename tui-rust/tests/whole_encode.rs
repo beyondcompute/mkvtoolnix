@@ -103,18 +103,28 @@ struct Harness {
 
 impl Harness {
     fn start(name: &str) -> Option<(Self, std::path::PathBuf)> {
+        let scratch = scratch(name);
+        let source = a_file(&scratch)?;
+        let harness = Self::start_with_source(scratch.clone(), &source)?;
+        Some((harness, scratch))
+    }
+
+    fn start_with_source(
+        scratch: std::path::PathBuf,
+        source: &std::path::Path,
+    ) -> Option<Self> {
         let core_binary = root().join("src/mkvtoolnix-core/mkvtoolnix-core");
         if !core_binary.is_file() {
             eprintln!("skipping: mkvtoolnix-core is not built (rake apps:core)");
             return None;
         }
 
-        let scratch = scratch(name);
-        let source = a_file(&scratch)?;
-
+        let qt_home = scratch.join(".qttest");
+        let _ = std::fs::create_dir_all(&qt_home);
         let config = scratch.join("prefs.ini");
         let environment = [
             ("MTXCORE_TEST_MODE", "1"),
+            ("CFFIXED_USER_HOME", qt_home.to_str().unwrap_or("")),
             ("MKVTOOLNIX_GUI_STATE_DIR", scratch.to_str().unwrap_or("")),
             ("MKVTOOLNIX_GUI_CONFIG_FILE", config.to_str().unwrap_or("")),
         ];
@@ -140,15 +150,130 @@ impl Harness {
         let mut app = App::new(state);
         app.learn_encoders(encoders);
 
-        Some((
-            Self {
-                core,
-                encoder,
-                app,
-                reordering: None,
-            },
-            scratch,
-        ))
+        Some(Self {
+            core,
+            encoder,
+            app,
+            reordering: None,
+        })
+    }
+
+    /// Selects the preferred lossy encoder (`libopus` if available, else the first
+    /// encoder taking a bitrate), starts the encode on the currently focused
+    /// audio row, waits for completion + installation, and returns the installed
+    /// replacement track ID.
+    fn encode_focused_audio(&mut self, original: &str) -> String {
+        self.act(Action::Encode);
+        assert!(
+            self.app.encoding().is_some(),
+            "the encode box did not open: {:?}",
+            self.app.message
+        );
+
+        let mut target_index = None;
+        if let Some(setup) = self.app.encoding() {
+            target_index = setup
+                .choices()
+                .iter()
+                .position(|c| c.name.as_deref() == Some("libopus"))
+                .or_else(|| {
+                    setup
+                        .choices()
+                        .iter()
+                        .position(|c| c.name.is_some() && !c.lossless)
+                });
+        }
+        let target_index = target_index.expect("a lossy audio encoder");
+        while self.app.encoding().is_some_and(|s| s.at() < target_index) {
+            self.key(KeyCode::Down);
+        }
+        while self.app.encoding().is_some_and(|s| s.at() > target_index) {
+            self.key(KeyCode::Up);
+        }
+
+        self.key(KeyCode::Enter);
+        assert!(
+            self.app.encoding().is_none(),
+            "the encode box stayed open: {:?}",
+            self.app.message
+        );
+
+        self.settle();
+
+        self.app
+            .state
+            .tracks
+            .iter()
+            .find(|track| self.app.made_from(&track.id) == Some(original))
+            .map(|track| track.id.clone())
+            .unwrap_or_else(|| {
+                panic!(
+                    "no track is recorded as derived from {original}: {:?}",
+                    self.app.message
+                )
+            })
+    }
+
+    fn mux_and_reidentify(&mut self, dest: Option<&std::path::Path>) -> serde_json::Value {
+        if let Some(dest) = dest {
+            let reply = self
+                .core
+                .ask(mtx_tui::wire::SetGlobal {
+                    key: "destination".to_owned(),
+                    value: dest.to_string_lossy().into_owned(),
+                })
+                .expect("merge.set destination should succeed");
+            self.app.adopt(reply.state);
+        }
+
+        let actual_dest = self.app.state.global.destination.clone();
+        assert!(
+            !actual_dest.is_empty(),
+            "destination must be non-empty before merge.run"
+        );
+
+        self.app.message = None;
+        let started = self
+            .core
+            .ask(mtx_tui::wire::Run {
+                overwrite: false,
+                allow_incomplete: false,
+            })
+            .expect("merge.run should succeed");
+        self.app.adopt(started.state);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while self.app.state.muxing && std::time::Instant::now() < deadline {
+            mtx_tui::session::drain_notifications(&mut self.core, &mut self.app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        mtx_tui::session::drain_notifications(&mut self.core, &mut self.app);
+
+        assert!(
+            !self.app.state.muxing,
+            "mux timed out; message: {:?}",
+            self.app.message
+        );
+        assert!(
+            matches!(
+                self.app.message.as_deref(),
+                Some(msg) if msg == "muxing finished" || msg.contains("warning")
+            ),
+            "mux did not finish cleanly: {:?}",
+            self.app.message
+        );
+
+        let mkvmerge = root().join("src/mkvmerge");
+        let probed = std::process::Command::new(&mkvmerge)
+            .args(["-J", &actual_dest])
+            .output()
+            .expect("mkvmerge -J should execute");
+        assert!(
+            probed.status.success(),
+            "mkvmerge -J failed on {actual_dest}: {}",
+            String::from_utf8_lossy(&probed.stderr)
+        );
+        serde_json::from_slice(&probed.stdout).expect("mkvmerge -J json")
     }
 
     /// The cursor onto the nth audio track of the table.
@@ -502,6 +627,353 @@ fn a_refused_encode_leaves_the_configuration_alone() {
             .is_some_and(|text| text.contains("failed")),
         "a failed encode said: {:?}",
         harness.app.message
+    );
+
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn mp4_divergent_track_id_edit_reorder_encode_and_mux() {
+    let scratch = scratch("mp4-reorder-edit");
+    let srt = scratch.join("sub.srt");
+    std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:00,400\nHi\n").expect("write srt");
+    let source = scratch.join("divergent.mp4");
+    let made = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:d=0.5",
+            "-i",
+        ])
+        .arg(&srt)
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=mono",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-t",
+            "0.5",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:s:0",
+            "-map",
+            "2:a:0",
+            "-map",
+            "3:a:0",
+            "-c:v",
+            "mpeg4",
+            "-c:s",
+            "mov_text",
+            "-c:a",
+            "aac",
+            "-metadata:s:a:0",
+            "language=eng",
+            "-metadata:s:a:1",
+            "language=jpn",
+            "-timecode",
+            "01:00:00:00",
+        ])
+        .arg(&source)
+        .status();
+    let Ok(status) = made else {
+        eprintln!("skipping: no ffmpeg");
+        return;
+    };
+    if !status.success() {
+        eprintln!("skipping: ffmpeg could not create divergent mp4");
+        return;
+    }
+
+    let Some(mut harness) = Harness::start_with_source(scratch.clone(), &source) else {
+        return;
+    };
+
+    // Audio tracks sit after video + mov_text (`track_id`s 2 and 3 vs 0-based `audio_index` 0 and 1).
+    let eng_id = harness.onto_audio(0);
+    let jpn_id = harness.onto_audio(1);
+    assert!(
+        harness.track(&jpn_id).track_id().unwrap_or(0) >= 3,
+        "expected divergent track_id >= 3 on second audio stream"
+    );
+
+    // Reorder the second (stereo jpn) audio track above the first (mono eng),
+    // and edit metadata on it before encoding.
+    let moved = harness
+        .core
+        .ask(mtx_tui::wire::MoveTracks {
+            tracks: vec![jpn_id.clone()],
+            direction: mtx_tui::wire::Direction::Up,
+            after_move: None,
+        })
+        .expect("moveTracks up should succeed");
+    harness.app.adopt(moved.state);
+
+    let mut props = serde_json::Map::new();
+    props.insert(
+        "name".to_owned(),
+        serde_json::Value::String("Director Commentary".to_owned()),
+    );
+    props.insert(
+        "language".to_owned(),
+        serde_json::Value::String("de".to_owned()),
+    );
+    props.insert("commentary".to_owned(), serde_json::Value::Bool(true));
+    props.insert("default".to_owned(), serde_json::Value::Bool(true));
+    let edited = harness
+        .core
+        .ask(mtx_tui::wire::SetTrack {
+            tracks: vec![jpn_id.clone()],
+            props,
+        })
+        .expect("setTrack should succeed");
+    harness.app.adopt(edited.state);
+
+    // Focus the moved & edited `jpn_id` row (now audio 0 in table order) and encode it.
+    let focused = harness.onto_audio(0);
+    assert_eq!(focused, jpn_id);
+    let replacement = harness.encode_focused_audio(&jpn_id);
+
+    // Replacement must inherit the edited metadata/flags while keeping original untouched-copy=false.
+    let rep_track = harness.track(&replacement);
+    assert!(rep_track.copy, "replacement should be ticked");
+    assert!(!harness.track(&jpn_id).copy, "original should be unticked");
+    assert!(harness.track(&eng_id).copy, "other audio must stay ticked");
+    let rep_stream = rep_track.stream().expect("stream");
+    assert_eq!(rep_stream.name(), "Director Commentary");
+    assert_eq!(rep_stream.language(), "de");
+    assert!(rep_stream.default());
+    assert!(rep_track.settings.commentary);
+
+    // Run real mkvmerge via merge.run and inspect the muxed container.
+    let out_mkv = scratch.join("muxed.mkv");
+    let probed = harness.mux_and_reidentify(Some(&out_mkv));
+    let out_tracks = probed["tracks"].as_array().expect("tracks array");
+    let audio_tracks: Vec<&serde_json::Value> = out_tracks
+        .iter()
+        .filter(|t| t["type"].as_str() == Some("audio"))
+        .collect();
+    assert_eq!(
+        audio_tracks.len(),
+        2,
+        "expected exactly 2 audio tracks in output: {out_tracks:?}"
+    );
+    assert_eq!(
+        out_tracks
+            .iter()
+            .filter(|t| t["type"].as_str() == Some("video"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        out_tracks
+            .iter()
+            .filter(|t| t["type"].as_str() == Some("subtitles"))
+            .count(),
+        1
+    );
+
+    let first_audio = audio_tracks[0];
+    let second_audio = audio_tracks[1];
+    assert_eq!(
+        first_audio["properties"]["audio_channels"].as_u64(),
+        Some(2),
+        "reordered+encoded stereo stream should remain 2ch (not mono eng): {first_audio:?}"
+    );
+    assert!(
+        first_audio["codec"]
+            .as_str()
+            .is_some_and(|c| c != "AAC"),
+        "encoded track should no longer be AAC: {first_audio:?}"
+    );
+    assert_eq!(
+        first_audio["properties"]["track_name"].as_str(),
+        Some("Director Commentary")
+    );
+    assert_eq!(
+        first_audio["properties"]["language"].as_str(),
+        Some("ger")
+    );
+    assert_eq!(
+        first_audio["properties"]["flag_commentary"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        first_audio["properties"]["default_track"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        second_audio["properties"]["audio_channels"].as_u64(),
+        Some(1),
+        "untouched eng stream must remain mono: {second_audio:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[cfg(unix)]
+#[test]
+fn gnarly_readonly_symlink_path_encode_and_mux() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    struct RestorePerms(std::path::PathBuf);
+    impl Drop for RestorePerms {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let scratch = scratch("gnarly-ro-link");
+    let ro_dir = scratch.join("real/sub/ro");
+    let other_dir = scratch.join("real/sub/other");
+    std::fs::create_dir_all(&ro_dir).expect("ro dir");
+    std::fs::create_dir_all(&other_dir).expect("other dir");
+    let link = scratch.join("link");
+    symlink(&other_dir, &link).expect("symlink");
+
+    let real_source = ro_dir.join("-odd @name #1.mkv");
+    let made = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=mono",
+            "-t",
+            "0.4",
+            "-map",
+            "0:a",
+            "-map",
+            "1:a",
+            "-c:a",
+            "flac",
+        ])
+        .arg(&real_source)
+        .status();
+    let Ok(status) = made else {
+        eprintln!("skipping: no ffmpeg");
+        return;
+    };
+    if !status.success() {
+        eprintln!("skipping: ffmpeg could not create gnarly mkv");
+        return;
+    }
+
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).expect("chmod 0o555");
+    let _restore = RestorePerms(ro_dir.clone());
+
+    let symlink_source =
+        mtx_tui::paths::absolutize(&link.join("../ro/-odd @name #1.mkv").to_string_lossy());
+    let Some(mut harness) =
+        Harness::start_with_source(scratch.clone(), std::path::Path::new(&symlink_source))
+    else {
+        return;
+    };
+
+    let original = harness.onto_audio(0);
+    let replacement = harness.encode_focused_audio(&original);
+    let replacement_file = harness
+        .track(&replacement)
+        .file
+        .as_deref()
+        .and_then(|fid| harness.app.state.files.iter().find(|f| f.id == fid))
+        .map(|f| std::path::PathBuf::from(&f.file_name))
+        .expect("replacement file path");
+
+    // On non-root Unix, read-only source dir must route the encoded file into fallback dir.
+    assert_ne!(
+        replacement_file.parent(),
+        Some(ro_dir.as_path()),
+        "encoded output should not be written in read-only source dir"
+    );
+
+    let writable_dest = scratch.join("gnarly_out.mkv");
+    let probed = harness.mux_and_reidentify(Some(&writable_dest));
+    let audio_tracks: Vec<&serde_json::Value> = probed["tracks"]
+        .as_array()
+        .expect("tracks")
+        .iter()
+        .filter(|t| t["type"].as_str() == Some("audio"))
+        .collect();
+    assert_eq!(audio_tracks.len(), 2, "expected 2 audio tracks in gnarly mux");
+
+    let _ = std::fs::remove_file(&replacement_file);
+    drop(_restore);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn near_name_max_utf8_stem_encode_and_mux() {
+    let scratch = scratch("name-max-utf8");
+    // 82 * 'é' = 164 NFC bytes (246 NFD bytes on APFS) + ".mkv" (4B) = 250 NFD bytes <= 255.
+    let stem = "é".repeat(82);
+    let source = scratch.join(format!("{stem}.mkv"));
+    let made = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-t",
+            "0.3",
+            "-c:a",
+            "flac",
+        ])
+        .arg(&source)
+        .status();
+    let Ok(status) = made else {
+        eprintln!("skipping: no ffmpeg");
+        return;
+    };
+    if !status.success() {
+        eprintln!("skipping: ffmpeg could not create long utf8 mkv");
+        return;
+    }
+
+    let Some(mut harness) = Harness::start_with_source(scratch.clone(), &source) else {
+        return;
+    };
+
+    let original = harness.onto_audio(0);
+    let _replacement = harness.encode_focused_audio(&original);
+
+    // Let core choose the auto-derived unique destination and verify it fits NAME_MAX even on NFD APFS.
+    let auto_dest = harness.app.state.global.destination.clone();
+    let dest_name = std::path::Path::new(&auto_dest)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("valid UTF-8 destination name");
+    assert!(
+        dest_name.len() <= 240,
+        "auto destination exceeded 240 bytes: {}",
+        dest_name.len()
+    );
+
+    let probed = harness.mux_and_reidentify(None);
+    assert_eq!(
+        probed["tracks"].as_array().map_or(0, Vec::len),
+        1,
+        "expected 1 muxed audio track at {auto_dest}"
     );
 
     let _ = std::fs::remove_dir_all(&scratch);

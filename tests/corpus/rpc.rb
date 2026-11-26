@@ -4938,6 +4938,69 @@ scenario "rapid merge.measure churn overlaps safely with moveTracks, append, rem
          "unexpected final state after rapid churn: #{final.inspect}")
 end
 
+scenario "installEncodedTrack inherits edited metadata and flags while undo restores cleanly" do |c, tmp_dir|
+  source = tag_test_audio(tmp_dir)
+  encoded = File.join(tmp_dir, "Encoded.wav")
+  FileUtils.cp(source, encoded)
+
+  state = c.result("merge.new", "paths" => [ source ])
+  original = state.fetch("tracks").find { |t| t["type"] == "audio" }.fetch("id")
+
+  edited = c.result("merge.setTrack",
+                    "tracks" => [ original ],
+                    "props"  => {
+                      "name"       => "Director Commentary",
+                      "language"   => "de",
+                      "commentary" => true,
+                      "default"    => false,
+                      "delay"      => "-150",
+                    })
+  expect(edited.fetch("state").fetch("tracks").find { |t| t["id"] == original }["name"] == "Director Commentary",
+         "precondition: setTrack did not update original name")
+
+  reply = c.result("merge.installEncodedTrack", "track" => original, "path" => encoded)
+  replacement_id = reply.fetch("track")
+  installed_track = reply.fetch("state").fetch("tracks").find { |t| t["id"] == replacement_id }
+
+  expect(installed_track["name"] == "Director Commentary", "replacement lost name: #{installed_track.inspect}")
+  expect(installed_track["language"] == "de", "replacement lost language: #{installed_track.inspect}")
+  expect(installed_track["commentary"] == true, "replacement lost commentary flag: #{installed_track.inspect}")
+  expect(installed_track["default"] == false, "replacement lost default flag: #{installed_track.inspect}")
+  expect(installed_track["delay"] == "-150", "replacement lost delay: #{installed_track.inspect}")
+
+  opts = c.result("merge.buildOptions")["options"].join("\n")
+  expect(opts.include?("Director Commentary") && opts.include?(":de") && opts.include?("-150"),
+         "mkvmerge options omitted inherited track edits:\n#{opts}")
+
+  undone = c.result("merge.undo")
+  expect(undone["tracks"].none? { |t| t["id"] == replacement_id }, "undo left replacement track")
+  restored = undone["tracks"].find { |t| t["id"] == original }
+  expect(restored["copy"] == true && restored["name"] == "Director Commentary" && restored["language"] == "de",
+         "undo disturbed original edited track: #{restored.inspect}")
+end
+
+scenario "split destination overwrite check matches NFD and NFC forms on macOS" do |c, tmp_dir|
+  source = tag_test_audio(tmp_dir)
+  c.result("merge.new", "paths" => [ source ])
+
+  nfc_dest = File.join(tmp_dir, "Caf\u{00e9}.mka")
+  split_part_path = File.join(tmp_dir, RUBY_PLATFORM.include?("darwin") ? "Cafe\u{0301}-001.mka" : "Caf\u{00e9}-001.mka")
+  File.binwrite(split_part_path, "preexisting split part")
+
+  c.result("merge.set", "key" => "split-mode", "value" => "size")
+  c.result("merge.set", "key" => "split-options", "value" => "100M")
+  after_dest = c.result("merge.set", "key" => "destination", "value" => nfc_dest)
+
+  global = after_dest.fetch("state").fetch("global")
+  expect(global["destinationExists"] == true, "state missed existing split output: #{global.inspect}")
+
+  c.result("merge.run", "overwrite" => false, "allowIncomplete" => false)
+  outcome = c.wait_for_notification("merge.finished")["params"]
+  expect(outcome["status"] == "failed" && outcome["exitCode"] == 0,
+         "expected a refusal for NFD/NFC split conflict: #{outcome.inspect}")
+  expect(File.binread(split_part_path) == "preexisting split part", "existing split output was modified")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.

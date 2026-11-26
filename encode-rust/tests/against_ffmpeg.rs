@@ -124,25 +124,23 @@ impl Sidecar {
         serde_json::from_slice(&body).expect("JSON")
     }
 
-    /// Reads until the named notification arrives, or gives up.
+    /// Reads until the named notification arrives, consuming it once returned.
     fn wait_for(&mut self, method: &str) -> Value {
-        if let Some(found) = self
+        if let Some(index) = self
             .notifications
             .iter()
-            .find(|note| note["method"] == method)
+            .position(|note| note["method"] == method)
         {
-            return found.clone();
+            return self.notifications.remove(index);
         }
 
         for _ in 0..600 {
             let message = self.read();
-            let matched = message["method"] == method;
-
-            self.notifications.push(message.clone());
-
-            if matched {
+            if message["method"] == method {
                 return message;
             }
+
+            self.notifications.push(message);
         }
 
         panic!("no {method} arrived");
@@ -1050,6 +1048,189 @@ fn audio_index_selects_the_intended_audio_stream_even_when_track_diverges() {
     let finished = sidecar.wait_for("encode.finished");
     assert_eq!(finished["params"]["status"], "ok", "{finished}");
     assert!(output.exists(), "output file should be created");
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+fn ffprobe_audio_stream(path: &std::path::Path) -> (u64, String) {
+    let probed = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=channels,codec_name",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .expect("ffprobe should run");
+    assert!(probed.status.success(), "ffprobe failed on {path:?}");
+    let json: Value = serde_json::from_slice(&probed.stdout).expect("ffprobe json");
+    let stream = &json["streams"][0];
+    (
+        stream["channels"].as_u64().expect("channel count"),
+        stream["codec_name"]
+            .as_str()
+            .expect("codec name")
+            .to_owned(),
+    )
+}
+
+#[test]
+fn quad_and_high_rate_audio_encode_cleanly() {
+    let mut sidecar = Sidecar::start();
+    if !have_ffmpeg(&mut sidecar) {
+        eprintln!("skipping: no ffmpeg");
+        return;
+    }
+
+    let listing = sidecar.call("encode.encoders", json!({}));
+    let encoders = listing["result"]["encoders"]
+        .as_array()
+        .expect("encoders array");
+    let has_encoder = |name: &str| {
+        encoders
+            .iter()
+            .any(|enc| enc["name"].as_str() == Some(name))
+    };
+
+    let directory = scratch("quad-96k");
+    let source = directory.join("quad96k.mka");
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=96000:cl=quad",
+            "-t",
+            "0.2",
+            "-c:a",
+            "flac",
+        ])
+        .arg(&source)
+        .status()
+        .expect("ffmpeg should make 96 kHz 4.0 fixture");
+    assert!(status.success(), "ffmpeg failed to create 96 kHz 4.0 fixture");
+
+    if has_encoder("libopus") {
+        let out = directory.join("quad.opus.mka");
+        let started = sidecar.call(
+            "encode.run",
+            json!({
+                "source": source,
+                "track": 0,
+                "output": out.to_string_lossy(),
+                "codec": "libopus",
+                "bitrate": "192k"
+            }),
+        );
+        assert!(
+            started["result"]["started"].as_bool().unwrap_or(false),
+            "4.0 libopus should start: {started}"
+        );
+        let finished = sidecar.wait_for("encode.finished");
+        assert_eq!(finished["params"]["status"], "ok", "{finished}");
+        let (channels, codec) = ffprobe_audio_stream(&out);
+        assert_eq!(channels, 4, "4.0 quad channels must be preserved");
+        assert_eq!(codec, "opus");
+    }
+
+    if has_encoder("aac_at") {
+        let out = directory.join("quad.aac_at.mka");
+        let started = sidecar.call(
+            "encode.run",
+            json!({
+                "source": source,
+                "track": 0,
+                "output": out.to_string_lossy(),
+                "codec": "aac_at",
+                "bitrate": "256k"
+            }),
+        );
+        assert!(
+            started["result"]["started"].as_bool().unwrap_or(false),
+            "96 kHz aac_at should start: {started}"
+        );
+        let finished = sidecar.wait_for("encode.finished");
+        assert_eq!(finished["params"]["status"], "ok", "{finished}");
+        let (channels, codec) = ffprobe_audio_stream(&out);
+        assert_eq!(channels, 4, "aac_at output should preserve 4 channels");
+        assert_eq!(codec, "aac");
+    }
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn six_point_one_lossless_flac_skips_remix() {
+    let mut sidecar = Sidecar::start();
+    if !have_ffmpeg(&mut sidecar) {
+        eprintln!("skipping: no ffmpeg");
+        return;
+    }
+
+    let listing = sidecar.call("encode.encoders", json!({}));
+    let has_flac = listing["result"]["encoders"]
+        .as_array()
+        .is_some_and(|encoders| encoders.iter().any(|enc| enc["name"].as_str() == Some("flac")));
+    if !has_flac {
+        eprintln!("skipping: no flac encoder in ffmpeg build");
+        return;
+    }
+
+    let directory = scratch("6-1-flac");
+    let source = directory.join("src61.wav");
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=6.1",
+            "-t",
+            "0.2",
+        ])
+        .arg(&source)
+        .status()
+        .expect("ffmpeg should make 6.1 fixture");
+    assert!(status.success(), "ffmpeg failed to create 6.1 fixture");
+
+    let out = directory.join("out61.mka");
+    let started = sidecar.call(
+        "encode.run",
+        json!({
+            "source": source,
+            "track": 0,
+            "output": out.to_string_lossy(),
+            "codec": "flac"
+        }),
+    );
+    assert!(
+        started["result"]["started"].as_bool().unwrap_or(false),
+        "6.1 flac should start: {started}"
+    );
+    let args: Vec<String> = serde_json::from_value(started["result"]["arguments"].clone())
+        .expect("arguments array");
+    assert!(
+        !args.iter().any(|arg| arg == "-af"),
+        "lossless 6.1 flac must skip -af channel remix: {args:?}"
+    );
+
+    let finished = sidecar.wait_for("encode.finished");
+    assert_eq!(finished["params"]["status"], "ok", "{finished}");
+    let (channels, codec) = ffprobe_audio_stream(&out);
+    assert_eq!(channels, 7, "6.1 channels must be preserved losslessly");
+    assert_eq!(codec, "flac");
 
     let _ = std::fs::remove_dir_all(&directory);
 }
