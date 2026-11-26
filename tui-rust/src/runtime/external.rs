@@ -34,15 +34,21 @@ fn unique_edit_dir(scratch: &Path, prefix: &str) -> std::io::Result<PathBuf> {
     ))
 }
 
-fn looks_like_xml_chapters(path: &str, content: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
+fn in_place_chapters_extension(path: &str, content: &str) -> Option<&'static str> {
+    let ext = Path::new(path).extension();
+    if ext.is_some_and(|e| e.eq_ignore_ascii_case("cue")) {
+        return Some("cue");
+    }
+    if ext.is_some_and(|e| e.eq_ignore_ascii_case("xml"))
         || content
             .strip_prefix('\u{feff}')
             .unwrap_or(content)
             .trim_start()
             .starts_with('<')
+    {
+        return Some("xml");
+    }
+    None
 }
 
 /// Extracts an attachment via the core and hands it to the system desktop viewer.
@@ -175,8 +181,8 @@ pub fn externalize<B: ratatui::backend::Backend>(
                         return None;
                     }
                 };
-                // XML chapters cannot be parsed as simple OGM text; edit a fresh copy in place.
-                if looks_like_xml_chapters(&replacement, &content) {
+                // XML and CUE chapters cannot be parsed as simple OGM text; edit a fresh copy in place.
+                if let Some(ext) = in_place_chapters_extension(&replacement, &content) {
                     let into = match unique_edit_dir(scratch, "chapters") {
                         Ok(into) => into,
                         Err(error) => {
@@ -184,7 +190,7 @@ pub fn externalize<B: ratatui::backend::Backend>(
                             return None;
                         }
                     };
-                    let path = into.join("edited.xml");
+                    let path = into.join(format!("edited.{ext}"));
                     if let Err(error) = std::fs::copy(&replacement, &path) {
                         application.message = Some(format!("{replacement}: {error}"));
                         return None;

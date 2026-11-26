@@ -131,6 +131,7 @@ pub struct Client {
     notifications: Receiver<Notification>,
     #[allow(dead_code)]
     stderr: Arc<Mutex<Vec<String>>>,
+    io_gone: Arc<std::sync::atomic::AtomicBool>,
     next_id: u64,
 }
 
@@ -163,17 +164,21 @@ impl Client {
         let (note_sender, notifications) = channel();
         let (outgoing, outgoing_frames) = channel::<Vec<u8>>();
 
+        let io_gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let write_gone = Arc::clone(&io_gone);
         let write_errors = reply_sender.clone();
         thread::spawn(move || {
             let mut stdin = BufWriter::new(stdin);
             for body in outgoing_frames {
                 if let Err(error) = write_frame(&mut stdin, &body) {
+                    write_gone.store(true, std::sync::atomic::Ordering::Release);
                     let _ = write_errors.send(Reply::Gone(error.to_string()));
                     break;
                 }
             }
         });
 
+        let read_gone = Arc::clone(&io_gone);
         thread::spawn(move || {
             read_loop(BufReader::new(stdout), |incoming| match incoming {
                 Incoming::Note(note) => note_sender.send(note).is_ok(),
@@ -181,7 +186,8 @@ impl Client {
                     reply_sender.send(Reply::Answer { id, outcome }).is_ok()
                 }
                 Incoming::Gone(why) => reply_sender.send(Reply::Gone(why)).is_ok(),
-            })
+            });
+            read_gone.store(true, std::sync::atomic::Ordering::Release);
         });
 
         let stderr = Arc::new(Mutex::new(Vec::new()));
@@ -196,6 +202,7 @@ impl Client {
             replies,
             notifications,
             stderr,
+            io_gone,
             next_id: 0,
         })
     }
@@ -294,9 +301,9 @@ impl Client {
         self.notifications.try_iter().collect()
     }
 
-    /// Returns whether the child process has exited or the outgoing pipe is closed.
+    /// Returns whether the child process has exited, its reader/writer stopped, or the outgoing pipe is closed.
     pub fn is_disconnected(&mut self) -> bool {
-        if self.outgoing.is_none() {
+        if self.outgoing.is_none() || self.io_gone.load(std::sync::atomic::Ordering::Acquire) {
             return true;
         }
         matches!(self.child.try_wait(), Ok(Some(_)) | Err(_))

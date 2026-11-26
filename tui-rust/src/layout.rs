@@ -523,7 +523,7 @@ impl Layout {
     }
 
     /// Narrowest track table width worth keeping beside a side-by-side editor.
-    fn minimum_tracks_width(&self) -> u16 {
+    pub(crate) fn minimum_tracks_width(&self) -> u16 {
         const NAME_MINIMUM: u16 = 6;
         let mandatory_with_codec = [
             Column::Grip,

@@ -593,7 +593,7 @@ fn channels_in(field: &str) -> Option<u16> {
     // the count is the whole of what a bitrate needs.
     match field.split('(').next().unwrap_or(field).trim() {
         "mono" => Some(1),
-        "stereo" | "downmix" => Some(2),
+        "stereo" | "downmix" | "binaural" => Some(2),
         "3.0" | "2.1" => Some(3),
         "quad" | "4.0" | "3.1" => Some(4),
         "5.0" | "4.1" => Some(5),
@@ -604,8 +604,24 @@ fn channels_in(field: &str) -> Option<u16> {
         "22.2" => Some(24),
         other => other
             .strip_suffix(" channels")
-            .and_then(|count| count.parse().ok()),
+            .and_then(|count| count.parse().ok())
+            .or_else(|| dotted_channels(other)),
     }
+}
+
+/// Parses `A.B` or `A.B.C` speaker layouts (such as Atmos/height `5.1.2`, `7.1.4`, `9.1.6`).
+fn dotted_channels(layout: &str) -> Option<u16> {
+    let mut parts = layout.split('.');
+    let bed: u16 = parts.next()?.parse().ok()?;
+    let lfe: u16 = parts.next()?.parse().ok()?;
+    let height: u16 = match parts.next() {
+        Some(part) => part.parse().ok()?,
+        None => 0,
+    };
+    if parts.next().is_some() || bed == 0 {
+        return None;
+    }
+    bed.checked_add(lfe)?.checked_add(height)
 }
 
 /// One parsed stream line from `ffmpeg -i` output.
@@ -1608,5 +1624,16 @@ Input #0, mpegts, from 'multi.ts':
             af.contains(":sample_rates=48000|44100|"),
             "aac_at filter missing AudioToolbox sample rates: {af}"
         );
+    }
+
+    #[test]
+    fn channels_in_handles_binaural_and_atmos_height_layouts() {
+        assert_eq!(super::channels_in("binaural"), Some(2));
+        assert_eq!(super::channels_in("3.1.2"), Some(6));
+        assert_eq!(super::channels_in("5.1.2(side)"), Some(8));
+        assert_eq!(super::channels_in("5.1.4"), Some(10));
+        assert_eq!(super::channels_in("7.1.4"), Some(12));
+        assert_eq!(super::channels_in("9.1.6"), Some(16));
+        assert_eq!(super::channels_in("0.0"), None);
     }
 }

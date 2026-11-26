@@ -127,9 +127,13 @@ pub fn split_command(cmd: &str) -> Vec<String> {
                 in_token = true;
             }
             '\\' if in_double => {
+                let starting_unc = current.is_empty() && (tokens.is_empty() || cfg!(windows));
                 in_token = true;
                 if let Some(&next) = chars.peek() {
-                    if next == '"' || next == '\\' {
+                    if starting_unc && next == '\\' {
+                        chars.next();
+                        current.push_str("\\\\");
+                    } else if next == '"' || next == '\\' {
                         chars.next();
                         current.push(next);
                     } else {
@@ -140,9 +144,13 @@ pub fn split_command(cmd: &str) -> Vec<String> {
                 }
             }
             '\\' if !in_single => {
+                let starting_unc = !in_token && current.is_empty();
                 in_token = true;
                 if let Some(&next) = chars.peek() {
-                    if next.is_whitespace() || next == '"' || next == '\'' || next == '\\' {
+                    if starting_unc && next == '\\' {
+                        chars.next();
+                        current.push_str("\\\\");
+                    } else if next.is_whitespace() || next == '"' || next == '\'' || next == '\\' {
                         chars.next();
                         current.push(next);
                     } else {
@@ -401,6 +409,14 @@ mod tests {
         assert_eq!(
             split_command(r#"editor a\\ b"#),
             vec!["editor", r#"a\"#, "b"]
+        );
+        assert_eq!(
+            split_command(r#"\\server\share\editor.exe --wait"#),
+            vec![r#"\\server\share\editor.exe"#, "--wait"]
+        );
+        assert_eq!(
+            split_command(r#""\\server\share\My Editor\ed.exe" -w"#),
+            vec![r#"\\server\share\My Editor\ed.exe"#, "-w"]
         );
     }
 }

@@ -784,23 +784,25 @@ LOW SEVERITY: EDGE CASES & CLEANUPS
     (10) `ffmpeg.rs:907-911` slices stderr at a raw byte offset without `is_char_boundary`.
     Fix: Address each edge case cleanly.
 
-[ ] Fix second-pass low-severity C++ core & metadata cleanups (`mux_runner.cpp`, `languages.cpp`, `job_queue.cpp`, `mux_output.cpp`, `attachments.cpp`, `cover_preview.rs`).
-    Files: src/mkvtoolnix-core/mux_runner.cpp:305-312, src/mkvtoolnix-core/languages.cpp:85-106,
-           src/mkvtoolnix-core/job_queue.cpp:108, src/mkvtoolnix-gui/merge/mux_output.cpp:328-333,
-           src/mkvtoolnix-core/attachments.cpp:198-210, tui-rust/src/cover_preview.rs:173-189,360-369
-    Problem: (1) `runMux` leaves `exitCode == 0` when `publish()` or incomplete-input
-    check fails. (2) `languagesMatching` ignores ISO 639-2/T terminology codes (`deu`,
-    `fra`, `zho`, `ces`, `nld`). (3) `JobQueue::load` legacy `MuxJob` check uses
-    `childKeys()` instead of `childGroups()`. (4) `MuxOutput::prepare` accepts
-    existing dirs and `.`/`..`. (5) `attachments.cpp:kindOf` misclassifies plain text
+[x] Fix second-pass low-severity C++ core & metadata cleanups (`languages.cpp`, `job_queue.cpp`, `mux_output.cpp`, `attachments.cpp`, `cover_preview.rs`).
+    Files: src/mkvtoolnix-core/languages.cpp:38-106, src/mkvtoolnix-core/job_queue.cpp:108,
+           src/mkvtoolnix-gui/merge/mux_output.cpp:337, src/mkvtoolnix-core/attachments.cpp:193-270,
+           tui-rust/src/cover_preview.rs:173-189,360-369
+    Problem: (1) `languagesMatching` ignores ISO 639-2/T terminology codes (`deu`,
+    `fra`, `zho`, `ces`, `nld`). (2) `JobQueue::load` legacy `MuxJob` check uses
+    `childKeys()` instead of `childGroups()`. (3) `MuxOutput::prepare` accepts
+    existing dirs and `.`/`..`. (4) `attachments.cpp:kindOf` misclassifies plain text
     starting with `"true"`/`"OTTO"`/`"ttcf"`/`"wOFF"`/`"wOF2"` as fonts.
-    (6) `cover_preview.rs` uses case-sensitive rename tracking unlike `cover_art.cpp`.
+    (5) `cover_preview.rs` uses case-sensitive rename tracking unlike `cover_art.cpp`.
+    (Note: `mux_runner.cpp` leaving `exitCode == 0` when `publish()` fails with
+    `status == "failed"` is intentional — `exitCode` records `mkvmerge`'s process
+    exit code, explicitly asserted by `tests/corpus/rpc.rb:2949`.)
     Fix: Address each edge case cleanly.
 
-[ ] Fix second-pass low-severity encoder, IPC & runtime cleanups (`ffmpeg.rs`, `server.rs`, `client.rs`, `session.rs`, `external.rs`, `document.rs`, Windows paths).
-    Files: encode-rust/src/ffmpeg.rs:579-597, encode-rust/src/server.rs:533-561,
-           tui-rust/src/core/client.rs:297-303, tui-rust/src/session.rs:786-811,
-           tui-rust/src/runtime/external.rs:163-222, tui-rust/src/document.rs:390-431,
+[x] Fix second-pass low-severity encoder, IPC & runtime cleanups (`ffmpeg.rs`, `server.rs`, `client.rs`, `session.rs`, `external.rs`, `document.rs`, Windows paths).
+    Files: encode-rust/src/ffmpeg.rs:590-625, encode-rust/src/server.rs:260-270,545-565,
+           tui-rust/src/core/client.rs:127-190,303-310, tui-rust/src/session.rs:774-820,
+           tui-rust/src/runtime/external.rs:37-55,184-206, tui-rust/src/document.rs:388-435,
            tui-rust/src/paths.rs, tui-rust/src/main.rs, tui-rust/src/encoder.rs,
            tui-rust/src/editor.rs, tui-rust/src/model.rs, tui-rust/src/ui/open.rs,
            tui-rust/src/app/opening.rs, tui-rust/src/app/saving.rs
@@ -812,9 +814,9 @@ LOW SEVERITY: EDGE CASES & CLEANUPS
     alive. (6) `available_encoded_path` treats `ENAMETOOLONG` as available.
     Fix: Address each edge case cleanly.
 
-[ ] Fix second-pass low-severity TUI model, encoding & inspect cleanups (`model.rs`, `app/encoding.rs`, `preview.rs`).
-    Files: tui-rust/src/model.rs:796-812, tui-rust/src/app/encoding.rs:319-325,
-           tui-rust/src/preview.rs:671-685
+[x] Fix second-pass low-severity TUI model, encoding & inspect cleanups (`model.rs`, `app/encoding.rs`, `preview.rs`).
+    Files: tui-rust/src/model.rs:775-815, tui-rust/src/app/encoding.rs:318-330,
+           tui-rust/src/preview.rs:670-700
     Problem: (1) `Track::tags_filtered` checks `name.starts_with('_')` after `tag_label`
     strips `'_'`, sorting `_statistics_*` tags ahead of user tags. (2) `EncodeAction::Widen`
     shows dead `a shortlist` hint when only non-common encoders exist. (3) `preview::inspect`

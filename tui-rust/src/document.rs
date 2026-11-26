@@ -385,10 +385,11 @@ pub fn chapters_changed(handed_over: &str, saved: &str) -> Result<Option<String>
     Ok((clean != was).then_some(clean))
 }
 
-/// Validates `HH:MM:SS` or `HH:MM:SS.fff...` (1..=9 fractional digits, `MM < 60`, `SS < 60`),
-/// normalizing fractionless timestamps to `.000` so `mkvmerge` accepts them.
+/// Validates `HH:MM:SS`, `HH:MM:SS.fff...`, or `HH:MM:SS,fff...` (1..=9 fractional digits,
+/// `MM < 60`, `SS < 60`), normalizing fractionless timestamps to `.000` and `,` to `.` so
+/// `mkvmerge` accepts them.
 fn normalize_chapter_time(value: &str) -> Option<String> {
-    let (rest, fraction) = match value.split_once('.') {
+    let (rest, fraction) = match value.split_once('.').or_else(|| value.split_once(',')) {
         Some((rest, frac)) => (rest, Some(frac)),
         None => (value, None),
     };
@@ -424,9 +425,9 @@ fn normalize_chapter_time(value: &str) -> Option<String> {
             if frac.is_empty() || frac.len() > 9 || !frac.chars().all(|c| c.is_ascii_digit()) {
                 return None;
             }
-            Some(value.to_owned())
+            Some(format!("{rest}.{frac}"))
         }
-        None => Some(format!("{value}.000")),
+        None => Some(format!("{rest}.000")),
     }
 }
 
@@ -1135,6 +1136,13 @@ mod tests {
         assert_eq!(
             clean,
             "CHAPTER01=00:01:30.000\nCHAPTER01NAME=  Indented  \n"
+        );
+
+        // Comma decimal separators in OGM timestamps are normalized to `.`.
+        let comma = "CHAPTER01=00:01:30,500\nCHAPTER01NAME=Intro\n";
+        assert_eq!(
+            read_chapters(comma).expect("comma timestamp should parse"),
+            "CHAPTER01=00:01:30.500\nCHAPTER01NAME=Intro\n"
         );
 
         // Minutes >= 60, seconds >= 60, and >9 fractional digits are rejected.

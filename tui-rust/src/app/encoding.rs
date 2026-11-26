@@ -319,7 +319,13 @@ impl EncodeAction {
     fn available(self, setup: &Encode) -> bool {
         match self {
             Self::Rate(_) => setup.takes_bitrate(),
-            Self::Widen => setup.has_more(),
+            Self::Widen => {
+                setup.has_more()
+                    && setup
+                        .every
+                        .iter()
+                        .any(|choice| choice.common || choice.name.is_none())
+            }
             _ => true,
         }
     }
@@ -1186,6 +1192,11 @@ mod tests {
         }]);
         let mut app = at_audio(uncommon_only);
         app.open_encode(zero);
+        let setup = app.encoding().expect("encode dialog");
+        assert!(
+            !EncodeAction::Widen.available(setup),
+            "Widen must not be advertised when no common/copy shortlist exists"
+        );
         let setup = app.encoding().expect("encode box open");
         assert!(setup.showing_all(), "empty shortlist must auto-widen");
         assert_eq!(setup.choices().len(), 1);

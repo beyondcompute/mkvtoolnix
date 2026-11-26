@@ -670,18 +670,33 @@ fn render_view_full(
 /// Renders the full frame and every track's unclipped properties for `--inspect`.
 pub fn inspect(state: &State, layout: &Layout, width: u16, mode: crate::theme::Mode) -> String {
     let theme = Theme::of(mode);
-    let pane = layout.editor_width.saturating_sub(2).max(20);
-    let files_rows = if state.files.is_empty() {
+    let fitted = layout.fitted(state);
+    let mut frame_layout = layout.clone();
+    if state.files.is_empty() {
+        frame_layout.files_height = 0;
+    }
+    let pane = frame_layout.editor_width.saturating_sub(2).max(20);
+    let files_rows = if frame_layout.files_height == 0 {
         0
     } else {
-        layout.files_height.saturating_add(layout.gutter)
+        frame_layout
+            .files_height
+            .saturating_add(frame_layout.gutter)
+    };
+    let stacked_editor = if width < fitted.editor_width + fitted.minimum_tracks_width() {
+        frame_layout
+            .editor_height
+            .saturating_add(frame_layout.gutter)
+    } else {
+        0
     };
     let frame_height = files_rows
+        .saturating_add(stacked_editor)
         .saturating_add(2)
-        .saturating_add(layout.tracks_header.height())
+        .saturating_add(frame_layout.tracks_header.height())
         .saturating_add(crate::app::rows_of(state).len() as u16)
         .saturating_add(2);
-    let mut out = vec![render_to_text(state, layout, width, frame_height)];
+    let mut out = vec![render_to_text(state, &frame_layout, width, frame_height)];
 
     for (index, track) in state.tracks.iter().enumerate() {
         let heading = format!("── {index}: {} ", state.describe_track(track));

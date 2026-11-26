@@ -172,20 +172,21 @@ impl Preview {
 
         let mut used: HashSet<_> = attachments
             .iter()
-            .map(|image| image.output_name.clone())
+            .map(|image| image.output_name.to_lowercase())
             .collect();
         used.extend(Slot::ALL.into_iter().flat_map(|slot| {
-            ["jpg", "png"].map(|suffix| format!("{}.{suffix}", slot.output_stem()))
+            ["jpg", "png"].map(|suffix| format!("{}.{suffix}", slot.output_stem()).to_lowercase())
         }));
         let mut renames = Vec::new();
         for (index, old) in displaced {
             let attachment = &mut attachments[index];
             let original = &attachment.original_name;
-            let resolved = if original != &old && used.insert(original.clone()) {
-                original.clone()
-            } else {
-                previous_name(&old, &mut used)
-            };
+            let resolved =
+                if !original.eq_ignore_ascii_case(&old) && used.insert(original.to_lowercase()) {
+                    original.clone()
+                } else {
+                    previous_name(&old, &mut used)
+                };
             renames.push((old, resolved.clone()));
             attachment.output_name = resolved;
         }
@@ -361,7 +362,7 @@ fn previous_name(old: &str, used: &mut HashSet<String>) -> String {
     let (stem, extension) = old.rsplit_once('.').expect("cover image extension");
     for number in 1.. {
         let name = format!("{stem}_prev_{number}.{extension}");
-        if used.insert(name.clone()) {
+        if used.insert(name.to_lowercase()) {
             return name;
         }
     }

@@ -257,13 +257,15 @@ pub fn serve() {
         // when it is wrong. That is what makes it a notification.
         let answering = !id.is_null();
 
-        match dispatch(&method, &params, &output, &state) {
+        let (reply_sent, wait_for_reply) = std::sync::mpsc::channel::<()>();
+        match dispatch_with_gate(&method, &params, &output, &state, Some(wait_for_reply)) {
             Ok(result) if answering => {
                 output.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
             }
             Err((code, message)) if answering => output.send(&error(id, code, &message)),
             _ => {}
         }
+        drop(reply_sent);
 
         if method == "core.shutdown" {
             break;
@@ -300,7 +302,18 @@ fn answered<T: serde::Serialize>(reply: T) -> Answer {
     serde_json::to_value(reply).map_err(|error| (-32603, error.to_string()))
 }
 
+#[cfg(test)]
 fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
+    dispatch_with_gate(method, params, output, state, None)
+}
+
+fn dispatch_with_gate(
+    method: &str,
+    params: &Value,
+    output: &Arc<Output>,
+    state: &Arc<State>,
+    reply_gate: Option<std::sync::mpsc::Receiver<()>>,
+) -> Answer {
     match method {
         wire::method::HELLO => answered(wire::Greeting {
             protocol: PROTOCOL,
@@ -403,7 +416,7 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
             })
         }
 
-        wire::method::RUN => start(params, output, state),
+        wire::method::RUN => start(params, output, state, reply_gate),
 
         wire::method::ABORT => {
             let stopping = state.request_abort()?;
@@ -418,7 +431,12 @@ fn dispatch(method: &str, params: &Value, output: &Arc<Output>, state: &Arc<Stat
     }
 }
 
-fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
+fn start(
+    params: &Value,
+    output: &Arc<Output>,
+    state: &Arc<State>,
+    reply_gate: Option<std::sync::mpsc::Receiver<()>>,
+) -> Answer {
     let Some(found) = Ffmpeg::find() else {
         return Err((-32010, "no ffmpeg".to_owned()));
     };
@@ -536,6 +554,12 @@ fn start(params: &Value, output: &Arc<Output>, state: &Arc<State>) -> Answer {
             Arc::clone(&output),
             staging_dir,
         );
+
+        // Wait until `serve()` has flushed the `encode.run` reply before emitting
+        // any `encode.progress` / `encode.finished` notifications.
+        if let Some(gate) = reply_gate {
+            let _ = gate.recv();
+        }
 
         let outcome = run(
             &found,

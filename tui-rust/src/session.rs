@@ -771,9 +771,21 @@ fn encoded_fallback_dir() -> Option<PathBuf> {
     crate::paths::encoded_output_fallback().ok()
 }
 
+fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<PathBuf> {
+    const MAX_FILENAME_BYTES: usize = 240;
+
     let stem = source.file_stem()?.to_string_lossy();
-    let base = format!("{stem}.{language}.{number}");
     let parent = source.parent().unwrap_or_else(|| Path::new("."));
     let parent = if parent.as_os_str().is_empty() {
         Path::new(".")
@@ -786,16 +798,27 @@ fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<
         encoded_fallback_dir()?
     };
 
-    (1u64..)
-        .map(|sequence| {
-            let name = if sequence == 1 {
-                format!("{base}.mka")
-            } else {
-                format!("{base}.{sequence}.mka")
-            };
-            target_dir.join(name)
-        })
-        .find(|candidate| candidate.symlink_metadata().is_err())
+    for sequence in 1u64.. {
+        let suffix = if sequence == 1 {
+            format!(".{language}.{number}.mka")
+        } else {
+            format!(".{language}.{number}.{sequence}.mka")
+        };
+        let stem_budget = MAX_FILENAME_BYTES.saturating_sub(suffix.len());
+        let stem_part = truncate_utf8_bytes(&stem, stem_budget);
+        let name = if stem_part.is_empty() {
+            format!("track{suffix}")
+        } else {
+            format!("{stem_part}{suffix}")
+        };
+        let candidate = target_dir.join(name);
+        match candidate.symlink_metadata() {
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(candidate),
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1086,5 +1109,23 @@ mod tests {
         let job_t3 = super::encode_job(&state, "t3").expect("t3 job");
         assert_eq!(job_t3.track, 3);
         assert_eq!(job_t3.audio_index, Some(1));
+    }
+
+    #[test]
+    fn available_encoded_path_truncates_overlong_utf8_stems_within_name_max() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let long_stem = "é".repeat(130); // 260 UTF-8 bytes
+        let source = temp.path().join(format!("{long_stem}.mkv"));
+        let output = available_encoded_path(&source, "eng", 1).expect("truncated candidate");
+        let file_name = output
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("valid UTF-8 file name");
+        assert!(
+            file_name.len() <= 240,
+            "encoded file name exceeded 240 bytes: {}",
+            file_name.len()
+        );
+        assert!(file_name.ends_with(".eng.1.mka"), "got {file_name}");
     }
 }

@@ -115,7 +115,7 @@ impl Saving {
         self.directory_error.is_none()
             && !trimmed.is_empty()
             && !matches!(trimmed, "." | ".." | "~")
-            && !self.name.contains('/')
+            && !self.name.contains(std::path::is_separator)
     }
 
     pub fn on_field(&self) -> bool {
@@ -162,7 +162,7 @@ impl Saving {
 
     fn accept(&mut self, character: char) {
         if let Some(creating) = &mut self.creating {
-            if character != '/' {
+            if !std::path::is_separator(character) {
                 creating.field.insert(character);
                 creating.error = None;
             }
@@ -170,7 +170,7 @@ impl Saving {
             return;
         }
 
-        if self.purpose == SavingPurpose::Configuration && character == '/' {
+        if self.purpose == SavingPurpose::Configuration && std::path::is_separator(character) {
             return;
         }
 
@@ -215,7 +215,7 @@ impl Saving {
         match self.purpose {
             SavingPurpose::Configuration => self.name = value,
             SavingPurpose::Destination => {
-                let (directory, name) = value.rfind('/').map_or_else(
+                let (directory, name) = value.rfind(std::path::is_separator).map_or_else(
                     || (String::new(), value.clone()),
                     |slash| (value[..=slash].to_owned(), value[slash + 1..].to_owned()),
                 );
@@ -527,11 +527,9 @@ impl App {
         let directory = path
             .parent()
             .map_or_else(crate::paths::current_directory, |parent| {
-                let parent = parent.to_string_lossy();
-                match parent.as_ref() {
+                match parent.to_string_lossy().as_ref() {
                     "" | "." => crate::paths::current_directory(),
-                    "/" => "/".to_owned(),
-                    _ => crate::paths::absolutize(&format!("{parent}/")),
+                    _ => crate::paths::absolutize(&crate::paths::with_separator(parent)),
                 }
             });
         let name = path
@@ -787,7 +785,7 @@ impl App {
         };
 
         if std::fs::symlink_metadata(&path).is_ok() {
-            let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
             let question = match destination {
                 true => format!("{name} already exists — overwrite it when muxing?"),
                 false => format!("{name} already exists — replace it?"),
@@ -819,7 +817,10 @@ impl App {
             false
         };
 
-        if name.is_empty() || matches!(name.as_str(), "." | "..") || name.contains('/') {
+        if name.is_empty()
+            || matches!(name.as_str(), "." | "..")
+            || name.contains(std::path::is_separator)
+        {
             return refuse(field, "enter one directory name");
         }
 

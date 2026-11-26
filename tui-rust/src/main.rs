@@ -268,11 +268,10 @@ fn run(options: &Options, width: u16, height: u16) -> Result<Option<String>, Str
 fn initial_opening_directory(paths: &[String]) -> Option<String> {
     paths.last().and_then(|path| {
         let parent = Path::new(path).parent()?;
-        let parent = parent.display().to_string();
-        Some(match parent.as_str() {
-            "" | "." => "./".to_owned(),
-            "/" => "/".to_owned(),
-            _ => format!("{parent}/"),
+        let shown = parent.to_str()?;
+        Some(match shown {
+            "" | "." => format!(".{}", std::path::MAIN_SEPARATOR),
+            _ => mtx_tui::paths::with_separator(parent),
         })
     })
 }

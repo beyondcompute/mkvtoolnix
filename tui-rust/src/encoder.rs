@@ -158,6 +158,18 @@ fn candidates_for(
                 if is_executable_file(&candidate) && !found.contains(&candidate) {
                     found.push(candidate);
                 }
+                #[cfg(windows)]
+                if named
+                    .extension()
+                    .is_none_or(|ext| !ext.eq_ignore_ascii_case("exe"))
+                {
+                    let mut with_exe = named.as_os_str().to_os_string();
+                    with_exe.push(".exe");
+                    let candidate = dir.join(with_exe);
+                    if is_executable_file(&candidate) && !found.contains(&candidate) {
+                        found.push(candidate);
+                    }
+                }
             }
             if !found.is_empty() {
                 return found;

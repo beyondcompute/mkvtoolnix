@@ -261,13 +261,16 @@ fn expand_with_home(typed: &str, home: Option<&std::ffi::OsStr>) -> String {
     let Some(home_str) = home.to_str() else {
         return typed.to_owned();
     };
-    if home_str == "/" {
+    let home_trimmed = home_str.trim_end_matches(std::path::is_separator);
+    if home_trimmed.is_empty() {
         match rest.is_empty() {
-            true => "/".to_owned(),
+            true => std::path::MAIN_SEPARATOR.to_string(),
             false => rest.to_owned(),
         }
+    } else if rest.is_empty() && home_trimmed.ends_with(':') {
+        // Preserve Windows drive root (`C:\`) rather than collapsing it to drive-relative `C:`.
+        home_str.to_owned()
     } else {
-        let home_trimmed = home_str.trim_end_matches(std::path::is_separator);
         format!("{home_trimmed}{rest}")
     }
 }

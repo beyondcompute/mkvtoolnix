@@ -589,7 +589,10 @@ impl<'a> Stream<'a> {
 
 impl File {
     pub fn base_name(&self) -> &str {
-        self.file_name.rsplit('/').next().unwrap_or(&self.file_name)
+        self.file_name
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&self.file_name)
     }
 
     /// Returns `(present_size, expected_size)` for the file size cell (`expected_size` is
@@ -772,7 +775,7 @@ impl Track {
     fn tags_filtered(&self, hide_facts: bool) -> Vec<(String, String)> {
         const ALREADY_SHOWN: [&str; 4] = ["bps", "duration", "number_of_bytes", "number_of_frames"];
 
-        let mut tags: Vec<(String, String)> = self
+        let mut tags: Vec<(u8, String, String)> = self
             .properties
             .iter()
             .filter_map(|(key, value)| {
@@ -793,24 +796,22 @@ impl Track {
                     text
                 };
 
-                Some((tag_label(name), text))
+                // Compute sort rank on raw `name` before `tag_label` strips leading `_`.
+                let rank = if name == "duration" {
+                    2
+                } else if name.starts_with('_') || ALREADY_SHOWN.contains(&name) {
+                    1
+                } else {
+                    0
+                };
+
+                Some((rank, tag_label(name), text))
             })
             .collect();
 
         // Sort user tags first, then statistics/facts, with duration last.
-        tags.sort_by_key(|(name, _)| {
-            let rank = if *name == tag_label("duration") {
-                2
-            } else if ALREADY_SHOWN.iter().any(|shown| tag_label(shown) == *name)
-                || name.starts_with('_')
-            {
-                1
-            } else {
-                0
-            };
-            (rank, name.clone())
-        });
-        tags
+        tags.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        tags.into_iter().map(|(_, label, text)| (label, text)).collect()
     }
 
     /// Single-column glyph identifying the row kind.

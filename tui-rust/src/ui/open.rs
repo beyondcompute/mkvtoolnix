@@ -66,13 +66,7 @@ fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
                 .files
                 .iter()
                 .find(|file| file.id == *id)
-                .map(|file| {
-                    file.file_name
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(&file.file_name)
-                        .to_owned()
-                })
+                .map(|file| file.base_name().to_owned())
                 .unwrap_or_else(|| "a file".to_owned());
             format!(" append to {onto} ")
         }

@@ -141,12 +141,13 @@ impl Opening {
         }
     }
 
-    /// Appends a character to the query, restarting at `/` or `~` when typed after a directory slash.
+    /// Appends a character to the query, restarting at a path separator or `~` when typed after a directory slash.
     fn accept(&mut self, character: char) {
-        let restarting = self.query.as_str().ends_with('/') || self.query.is_empty();
+        let restarting =
+            self.query.as_str().ends_with(std::path::is_separator) || self.query.is_empty();
 
         match (character, restarting) {
-            ('/', true) => self.query.set("/"),
+            (sep, true) if std::path::is_separator(sep) => self.query.set(sep.to_string()),
             ('~', true) => self.query.set("~"),
             _ => self.query.insert(character),
         }
@@ -189,7 +190,7 @@ impl Opening {
             );
         }
 
-        let browsing = query.is_empty() || query.ends_with('/');
+        let browsing = query.is_empty() || query.ends_with(std::path::is_separator);
         let first_match = usize::from(has_parent);
         if browsing && !self.matches.is_empty() {
             self.at = 0;
@@ -282,15 +283,16 @@ impl Opening {
     fn upwards(&mut self) {
         let current = self.query.as_str();
         if current.is_empty()
-            || current.ends_with('/')
+            || current.ends_with(std::path::is_separator)
             || current == ".."
             || current.ends_with("/..")
+            || current.ends_with("\\..")
             || current == "~"
         {
             self.parent();
             return;
         }
-        let Some(cut) = current.rfind('/') else {
+        let Some(cut) = current.rfind(std::path::is_separator) else {
             self.parent();
             return;
         };
@@ -580,7 +582,7 @@ impl App {
 
         self.opened_in = field
             .query()
-            .rfind('/')
+            .rfind(std::path::is_separator)
             .map(|cut| crate::paths::absolutize(&field.query()[..=cut]));
     }
 
@@ -645,7 +647,7 @@ impl App {
                 return Some(Request::OpenConfig { path });
             }
 
-            let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
             self.mode = Mode::Confirming(Confirm {
                 question: format!("{name} replaces everything open — continue?"),
                 then: Request::OpenConfig { path },
