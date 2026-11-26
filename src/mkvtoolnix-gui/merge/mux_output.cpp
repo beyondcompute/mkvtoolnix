@@ -334,7 +334,12 @@ MuxOutput::prepare(MuxConfig const &config,
   QFileInfo wanted{config.m_destination};
   m_parent = wanted.absoluteDir();
 
-  if (config.m_destination.isEmpty() || wanted.fileName().isEmpty() || !m_parent.exists())
+  if (config.m_destination.isEmpty()
+      || wanted.fileName().isEmpty()
+      || (wanted.fileName() == Q("."))
+      || (wanted.fileName() == Q(".."))
+      || wanted.isDir()
+      || !m_parent.exists())
     return QY("The destination must name a file in an existing directory: %1").arg(config.m_destination);
 
   m_inputs = collectInputPaths(config, options);

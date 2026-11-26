@@ -38,11 +38,12 @@ int
 rankOf(QString const &tag,
        QString const &name,
        QString const &alpha3,
+       QString const &term,
        QString const &needle) {
-  if ((tag == needle) || (alpha3 == needle))
+  if ((tag == needle) || (alpha3 == needle) || (!term.isEmpty() && (term == needle)))
     return 0;
 
-  if (tag.startsWith(needle) || alpha3.startsWith(needle))
+  if (tag.startsWith(needle) || alpha3.startsWith(needle) || (!term.isEmpty() && term.startsWith(needle)))
     return 1;
 
   if (name.startsWith(needle))
@@ -85,7 +86,8 @@ languagesMatching(QString const &query,
     auto tag    = tagFor(language);
     auto name   = Q(language.english_name);
     auto alpha3 = Q(language.alpha_3_code);
-    auto often  = common.contains(alpha3) || common.contains(tag);
+    auto term   = Q(language.terminology_abbrev);
+    auto often  = common.contains(alpha3) || common.contains(tag) || (!term.isEmpty() && common.contains(term));
 
     // Nothing typed means the shortlist and nothing else. Padding it out with
     // the first forty of eight thousand offers a page nobody was looking for,
@@ -98,8 +100,8 @@ languagesMatching(QString const &query,
     }
 
     // Matched against the code as well as the name: someone who knows "jpn"
-    // should not have to remember that it is spelled Japanese.
-    auto rank = rankOf(tag.toLower(), name.toLower(), alpha3.toLower(), needle);
+    // or ISO 639-2/T "deu" should not have to remember the English name.
+    auto rank = rankOf(tag.toLower(), name.toLower(), alpha3.toLower(), term.toLower(), needle);
     if (rank == 5)
       continue;
 

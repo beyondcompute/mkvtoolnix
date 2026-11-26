@@ -190,6 +190,75 @@ isoBmffImageKind(unsigned char const *data,
   return {};
 }
 
+uint16_t
+be16(unsigned char const *data,
+     std::size_t offset) {
+  return static_cast<uint16_t>((static_cast<uint16_t>(data[offset]) << 8)
+                               | static_cast<uint16_t>(data[offset + 1]));
+}
+
+uint32_t
+be32(unsigned char const *data,
+     std::size_t offset) {
+  return (static_cast<uint32_t>(data[offset]) << 24)
+       | (static_cast<uint32_t>(data[offset + 1]) << 16)
+       | (static_cast<uint32_t>(data[offset + 2]) << 8)
+       |  static_cast<uint32_t>(data[offset + 3]);
+}
+
+// Validate SFNT / TTC / WOFF / WOFF2 headers for ASCII-spelled font signatures
+// so plain UTF-8 text beginning with "true", "OTTO", "ttcf", "wOFF", or "wOF2"
+// falls through to utf8Text() instead of being misclassified as a font.
+bool
+hasValidSfntHeader(unsigned char const *data,
+                   std::size_t size) {
+  if (size < 12)
+    return false;
+
+  auto numTables     = be16(data, 4);
+  auto searchRange   = be16(data, 6);
+  auto entrySelector = be16(data, 8);
+  auto rangeShift    = be16(data, 10);
+
+  return (numTables > 0)
+      && (size >= 12 + static_cast<std::size_t>(numTables) * 16)
+      && (entrySelector < 16)
+      && ((16u << entrySelector) == searchRange)
+      && ((static_cast<uint32_t>(numTables) * 16u) == (static_cast<uint32_t>(searchRange) + rangeShift));
+}
+
+bool
+hasValidTtcHeader(unsigned char const *data,
+                  std::size_t size) {
+  if (size < 12)
+    return false;
+
+  auto majorVersion = be16(data, 4);
+  auto minorVersion = be16(data, 6);
+  auto numFonts     = be32(data, 8);
+
+  return ((majorVersion == 1) || (majorVersion == 2))
+      && (minorVersion == 0)
+      && (numFonts > 0)
+      && (static_cast<uint64_t>(numFonts) <= (size - 12) / 4);
+}
+
+bool
+hasValidWoffHeader(unsigned char const *data,
+                   std::size_t size,
+                   std::size_t minSize,
+                   std::size_t tableEntrySize) {
+  if (size < minSize)
+    return false;
+
+  auto numTables = be16(data, 12);
+  auto reserved  = be16(data, 14);
+
+  return (numTables > 0)
+      && (reserved == 0)
+      && ((tableEntrySize == 0) || (size >= minSize + static_cast<std::size_t>(numTables) * tableEntrySize));
+}
+
 }
 
 QString
@@ -201,15 +270,15 @@ kindOf(unsigned char const *data,
   // Fonts, which are what an MKV attachment nearly always is.
   if (starts(data, size, {0x00, 0x01, 0x00, 0x00}))
     return Q("font/ttf");
-  if (starts(data, size, {'t', 'r', 'u', 'e'}))
+  if (starts(data, size, {'t', 'r', 'u', 'e'}) && hasValidSfntHeader(data, size))
     return Q("font/ttf");
-  if (starts(data, size, {'t', 't', 'c', 'f'}))
+  if (starts(data, size, {'t', 't', 'c', 'f'}) && hasValidTtcHeader(data, size))
     return Q("font/collection");
-  if (starts(data, size, {'O', 'T', 'T', 'O'}))
+  if (starts(data, size, {'O', 'T', 'T', 'O'}) && hasValidSfntHeader(data, size))
     return Q("font/otf");
-  if (starts(data, size, {'w', 'O', 'F', 'F'}))
+  if (starts(data, size, {'w', 'O', 'F', 'F'}) && hasValidWoffHeader(data, size, 44, 20))
     return Q("font/woff");
-  if (starts(data, size, {'w', 'O', 'F', '2'}))
+  if (starts(data, size, {'w', 'O', 'F', '2'}) && hasValidWoffHeader(data, size, 48, 0))
     return Q("font/woff2");
 
   // Stills. No BMP: two bytes is not a signature, and nothing attaches one.

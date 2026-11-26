@@ -4734,6 +4734,67 @@ scenario "editTags works on FLAC tags rows and viewAttachment works on embedded 
          "expected viewable PNG from FLAC embedded cover, got #{viewed.inspect}")
 end
 
+scenario "prefs.languages matches ISO 639-2/T terminology codes" do |c|
+  { "deu" => "de", "fra" => "fr", "zho" => "zh", "ces" => "cs", "nld" => "nl" }.each do |term, expected|
+    langs = c.result("prefs.languages", "query" => term, "limit" => 5).fetch("languages")
+    expect(!langs.empty? && langs.first["tag"] == expected,
+           "expected #{term} to rank #{expected} first, got #{langs.inspect}")
+  end
+end
+
+scenario "plain text starting with ASCII font signatures sniffs as text/plain while valid SFNT sniffs as font" do |c, tmp_dir|
+  wav = tag_test_audio(tmp_dir)
+  samples = {
+    "true_text.txt" => "true\n",
+    "otto_text.txt" => "OTTO was here\n",
+    "ttcf_text.txt" => "ttcf notes\n",
+    "woff_text.txt" => "wOFF not a font\n",
+    "wof2_text.txt" => "wOF2 not a font\n",
+  }
+  attach_args = []
+  samples.each do |name, body|
+    p = File.join(tmp_dir, name)
+    File.write(p, body)
+    attach_args += [ "--attachment-name", name, "--attachment-mime-type", "font/otf", "--attach-file", p ]
+  end
+
+  otf_path = File.join(tmp_dir, "valid.otf")
+  # Minimal valid SFNT offset table (OTTO, numTables=1, searchRange=16, entrySelector=0, rangeShift=0) + 16-byte table record.
+  File.binwrite(otf_path, "OTTO".b + [ 1, 16, 0, 0 ].pack("n4") + ("head".b + [ 0, 28, 0 ].pack("N3")))
+  attach_args += [ "--attachment-name", "valid.otf", "--attachment-mime-type", "application/octet-stream", "--attach-file", otf_path ]
+
+  source = File.join(tmp_dir, "FontSniff.mkv")
+  expect(system(MKVMERGE, "-q", "-o", source, *attach_args, wav, out: File::NULL, err: File::NULL), "could not build FontSniff.mkv")
+
+  state = c.result("merge.addFiles", "paths" => [ source ])
+  by_name = state["tracks"].select { |t| t["type"] == "attachment" }.each_with_object({}) { |t, h| h[t["name"]] = t["id"] }
+  into = File.join(tmp_dir, "viewed")
+
+  samples.each_key do |name|
+    viewed = c.result("merge.viewAttachment", "track" => by_name.fetch(name), "into" => into)
+    expect(viewed["kind"] == "text/plain" && File.extname(viewed["path"]) == ".txt",
+           "expected #{name} to sniff as text/plain, got #{viewed.inspect}")
+  end
+
+  viewed_otf = c.result("merge.viewAttachment", "track" => by_name.fetch("valid.otf"), "into" => into)
+  expect(viewed_otf["kind"] == "font/otf" && File.extname(viewed_otf["path"]) == ".otf",
+         "expected valid.otf to sniff as font/otf, got #{viewed_otf.inspect}")
+end
+
+scenario "muxing refuses an existing directory or dot destination before running mkvmerge" do |c, tmp_dir|
+  c.result("merge.addFiles", "paths" => [ tag_test_audio(tmp_dir) ])
+  dest_dir = File.join(tmp_dir, "out_dir")
+  Dir.mkdir(dest_dir)
+
+  [ dest_dir, File.join(tmp_dir, ".") ].each do |bad_dest|
+    c.result("merge.set", "key" => "destination", "value" => bad_dest)
+    c.result("merge.run", "overwrite" => true)
+    outcome = c.wait_for_notification("merge.finished")["params"]
+    expect(outcome["status"] == "failed" && outcome["exitCode"] == -1,
+           "expected directory destination #{bad_dest.inspect} to fail before mkvmerge: #{outcome.inspect}")
+  end
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.

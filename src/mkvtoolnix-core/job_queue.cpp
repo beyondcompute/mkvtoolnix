@@ -105,7 +105,7 @@ loadJob(QString const &fileName) {
   // (Job::loadJob). Anything else -- an InfoJob -- is not ours to run.
   auto jobType = settings->value(Q("jobType")).toString();
 
-  if (jobType.isEmpty() && settings->childKeys().contains(Q("muxConfig")))
+  if (jobType.isEmpty() && settings->childGroups().contains(Q("muxConfig")))
     jobType = Q("MuxJob");
 
   if (jobType != Q("MuxJob"))
