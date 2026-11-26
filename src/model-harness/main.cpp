@@ -39,6 +39,12 @@
 #include <QVector>
 
 #include <cstdio>
+#include <iostream>
+#include <memory>
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonParseError>
 
 #include "common/list_utils.h"
 #include "common/qt.h"
@@ -81,6 +87,110 @@ QIcon       MainWindow::yesIcon()  { return {}; }
 QIcon       MainWindow::noIcon()   { return {}; }
 
 }
+
+namespace {
+
+QString
+identifySessionFiles(QStringList const &paths,
+                     QVector<Merge::SourceFilePtr> &identified) {
+  identified.clear();
+  identified.reserve(paths.size());
+
+  for (auto const &path : paths) {
+    Util::FileIdentifier identifier{path};
+
+    if (!identifier.identify())
+      return QString{"could not identify %1: %2"}.arg(path, identifier.errorText());
+
+    identified << identifier.file();
+  }
+
+  return {};
+}
+
+QStringList
+jsonStringList(QJsonValue const &value) {
+  QStringList out;
+  auto arr = value.toArray();
+  out.reserve(arr.size());
+  for (auto const &item : arr)
+    out << item.toString();
+  return out;
+}
+
+void
+writeSessionReply(QJsonObject const &obj) {
+  auto bytes = QJsonDocument{obj}.toJson(QJsonDocument::Compact);
+  std::fwrite(bytes.constData(), 1, static_cast<size_t>(bytes.size()), stdout);
+  std::fputc('\n', stdout);
+  std::fflush(stdout);
+}
+
+QJsonObject
+sessionError(QString const &message) {
+  return QJsonObject{
+    { Q("ok"),    false   },
+    { Q("error"), message },
+  };
+}
+
+QJsonObject
+sessionOk(QJsonObject extra = {}) {
+  extra.insert(Q("ok"), true);
+  return extra;
+}
+
+struct ModelSession {
+  // Declared first so config outlives models pointing into m_files / m_tracks.
+  std::shared_ptr<Merge::MuxConfig>         config;
+  std::unique_ptr<Merge::AttachedFileModel> attachedFiles;
+  std::unique_ptr<Merge::TrackModel>        tracks;
+  std::unique_ptr<Merge::SourceFileModel>   files;
+
+  QString reset(QStringList const &paths) {
+    QVector<Merge::SourceFilePtr> identified;
+    if (auto err = identifySessionFiles(paths, identified); !err.isEmpty())
+      return err;
+
+    files.reset();
+    tracks.reset();
+    attachedFiles.reset();
+
+    config        = std::make_shared<Merge::MuxConfig>();
+    attachedFiles = std::make_unique<Merge::AttachedFileModel>(nullptr);
+    tracks        = std::make_unique<Merge::TrackModel>(nullptr);
+    files         = std::make_unique<Merge::SourceFileModel>(nullptr);
+
+    files->setOtherModels(tracks.get(), attachedFiles.get());
+
+    QList<Merge::SourceFilePtr> noFiles;
+    QList<Merge::Track *>       noTracks;
+
+    files->setSourceFiles(noFiles);
+    tracks->setTracks(noTracks);
+    files->retranslateUi();
+    tracks->retranslateUi();
+
+    files->setSourceFiles(config->m_files);
+    tracks->setTracks(config->m_tracks);
+
+    if (!identified.isEmpty()) {
+      files->addOrAppendFilesAndTracks(identified, QModelIndex{}, false);
+      if (config->m_firstInputFileName.isEmpty())
+        config->m_firstInputFileName = config->determineFirstInputFileName(identified);
+    }
+
+    return {};
+  }
+
+  ~ModelSession() {
+    files.reset();
+    tracks.reset();
+    attachedFiles.reset();
+  }
+};
+
+} // namespace
 
 
 // Index syntax: "N" addresses top-level file N, "N.M" the Mth file appended to
@@ -161,6 +271,217 @@ main(int argc,
   if ((args.size() >= 3) && (args[1] == Q("approve-outputs"))) {
     auto approvals = QJsonDocument::fromVariant(Merge::identifyMuxOutputs(args.mid(2)));
     std::printf("%s\n", approvals.toJson(QJsonDocument::Compact).constData());
+    return 0;
+  }
+
+  if ((args.size() >= 2) && (args[1] == Q("session"))) {
+    Util::Settings::s_headless = true;
+    Util::Settings::get().load();
+
+    ModelSession session;
+    if (auto err = session.reset({}); !err.isEmpty()) {
+      writeSessionReply(sessionError(err));
+      return 1;
+    }
+
+    std::string line;
+    while (std::getline(std::cin, line)) {
+      if (line.empty())
+        continue;
+
+      QJsonParseError parseErr;
+      auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(line), &parseErr);
+      if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+        writeSessionReply(sessionError(QString{"invalid json: %1"}.arg(parseErr.errorString())));
+        continue;
+      }
+
+      auto req = doc.object();
+      auto op  = req.value(Q("op")).toString();
+
+      try {
+        if (op == Q("quit")) {
+          writeSessionReply(sessionOk());
+          break;
+        }
+
+        if (op == Q("new")) {
+          auto err = session.reset(jsonStringList(req.value(Q("paths"))));
+          writeSessionReply(err.isEmpty() ? sessionOk() : sessionError(err));
+          continue;
+        }
+
+        if (op == Q("add")) {
+          QVector<Merge::SourceFilePtr> identified;
+          if (auto err = identifySessionFiles(jsonStringList(req.value(Q("paths"))), identified); !err.isEmpty()) {
+            writeSessionReply(sessionError(err));
+            continue;
+          }
+
+          if (!identified.isEmpty()) {
+            session.files->addOrAppendFilesAndTracks(identified, QModelIndex{}, false);
+            if (session.config->m_firstInputFileName.isEmpty())
+              session.config->m_firstInputFileName = session.config->determineFirstInputFileName(identified);
+          }
+
+          writeSessionReply(sessionOk());
+          continue;
+        }
+
+        if (op == Q("append")) {
+          auto targetSpec = req.value(Q("target")).toString();
+          auto target     = resolveFile(*session.config, targetSpec);
+          if (!target) {
+            writeSessionReply(sessionError(QString{"cannot resolve file %1"}.arg(targetSpec)));
+            continue;
+          }
+
+          QVector<Merge::SourceFilePtr> identified;
+          if (auto err = identifySessionFiles(jsonStringList(req.value(Q("paths"))), identified); !err.isEmpty()) {
+            writeSessionReply(sessionError(err));
+            continue;
+          }
+
+          session.files->addOrAppendFilesAndTracks(identified, session.files->indexFromSourceFile(target), true);
+          writeSessionReply(sessionOk());
+          continue;
+        }
+
+        if (op == Q("remove")) {
+          QList<Merge::SourceFile *> toRemove;
+          QString badSpec;
+          for (auto const &spec : jsonStringList(req.value(Q("files")))) {
+            auto file = resolveFile(*session.config, spec);
+            if (!file) {
+              badSpec = spec;
+              break;
+            }
+            toRemove << file;
+          }
+          if (!badSpec.isEmpty()) {
+            writeSessionReply(sessionError(QString{"cannot resolve file %1"}.arg(badSpec)));
+            continue;
+          }
+
+          session.files->removeFiles(toRemove);
+          if (session.config->m_files.isEmpty())
+            session.config->m_firstInputFileName.clear();
+
+          writeSessionReply(sessionOk());
+          continue;
+        }
+
+        if (op == Q("moveFiles")) {
+          auto dir = req.value(Q("direction")).toString();
+          if (dir != Q("up") && dir != Q("down")) {
+            writeSessionReply(sessionError(QString{"invalid direction %1"}.arg(dir)));
+            continue;
+          }
+
+          QList<Merge::SourceFile *> toMove;
+          QString badSpec;
+          for (auto const &spec : jsonStringList(req.value(Q("files")))) {
+            auto file = resolveFile(*session.config, spec);
+            if (!file) {
+              badSpec = spec;
+              break;
+            }
+            toMove << file;
+          }
+          if (!badSpec.isEmpty()) {
+            writeSessionReply(sessionError(QString{"cannot resolve file %1"}.arg(badSpec)));
+            continue;
+          }
+
+          session.files->moveSourceFilesUpOrDown(toMove, dir == Q("up"));
+          writeSessionReply(sessionOk());
+          continue;
+        }
+
+        if (op == Q("moveTracks")) {
+          auto dir = req.value(Q("direction")).toString();
+          if (dir != Q("up") && dir != Q("down")) {
+            writeSessionReply(sessionError(QString{"invalid direction %1"}.arg(dir)));
+            continue;
+          }
+
+          QList<Merge::Track *> toMove;
+          QString badSpec;
+          for (auto const &spec : jsonStringList(req.value(Q("tracks")))) {
+            auto track = resolveTrack(*session.config, spec);
+            if (!track) {
+              badSpec = spec;
+              break;
+            }
+            toMove << track;
+          }
+          if (!badSpec.isEmpty()) {
+            writeSessionReply(sessionError(QString{"cannot resolve track %1"}.arg(badSpec)));
+            continue;
+          }
+
+          session.tracks->moveTracksUpOrDown(toMove, dir == Q("up"));
+          writeSessionReply(sessionOk());
+          continue;
+        }
+
+        if (op == Q("candrop")) {
+          QItemSelectionModel selection{session.tracks.get()};
+          QObject::connect(&selection, &QItemSelectionModel::selectionChanged,
+                           session.tracks.get(), &Merge::TrackModel::updateSelectionStatus);
+
+          QString badSpec;
+          for (auto const &spec : jsonStringList(req.value(Q("tracks")))) {
+            auto track = resolveTrack(*session.config, spec);
+            if (!track) {
+              badSpec = spec;
+              break;
+            }
+            auto index = session.tracks->indexFromTrack(track);
+            if (index.isValid())
+              selection.select(index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+          }
+          if (!badSpec.isEmpty()) {
+            writeSessionReply(sessionError(QString{"cannot resolve track %1"}.arg(badSpec)));
+            continue;
+          }
+
+          auto targetSpec = req.value(Q("target")).toString();
+          Merge::Track *target = nullptr;
+          if (targetSpec != Q("root")) {
+            target = resolveTrack(*session.config, targetSpec);
+            if (!target) {
+              writeSessionReply(sessionError(QString{"cannot resolve target track %1"}.arg(targetSpec)));
+              continue;
+            }
+          }
+          auto targetIndex = target ? session.tracks->indexFromTrack(target) : QModelIndex{};
+
+          QMimeData data;
+          data.setData(MimeTypes::MergeSourceFileModelItem, QByteArray{"x"});
+
+          auto allowed = session.tracks->canDropMimeData(&data, Qt::MoveAction, -1, -1, targetIndex);
+          writeSessionReply(sessionOk(QJsonObject{{ Q("allowed"), allowed }}));
+          continue;
+        }
+
+        if (op == Q("save")) {
+          auto path = req.value(Q("path")).toString();
+          if (path.isEmpty()) {
+            writeSessionReply(sessionError(Q("missing path")));
+            continue;
+          }
+          session.config->save(path);
+          writeSessionReply(sessionOk());
+          continue;
+        }
+
+        writeSessionReply(sessionError(QString{"unknown op: %1"}.arg(op)));
+      } catch (std::exception const &ex) {
+        writeSessionReply(sessionError(QString::fromUtf8(ex.what())));
+      }
+    }
+
     return 0;
   }
 

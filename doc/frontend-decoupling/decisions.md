@@ -186,3 +186,60 @@ scripted encoder to reproduce aborts during silence and late failures after an
 output file exists. Waiting for another progress line previously blocked an
 abort for the duration of the encoder’s silence. See the
 [testing guide](testing.md#tests-across-a-process-boundary).
+
+## Item model mirrors: intentional divergences from upstream Qt
+
+Lockstep differential fuzzing (`tui-rust/tests/qt_differential_fuzzer.rs`)
+against upstream Qt models (`model-harness session`) surfaced four bugs in
+upstream Qt's item models that `mkvtoolnix-core` intentionally does not copy,
+because upstream GUI files under `src/mkvtoolnix-gui/` are kept untouched for
+cheap rebases:
+
+1. **Blocked cross-parent migration propagates blockage**
+   ([`track_mover.cpp`](../../src/mkvtoolnix-core/track_mover.cpp#L148-L149) vs
+   [`track_model.cpp`](../../src/mkvtoolnix-gui/merge/track_model.cpp#L669-L686)):
+   When an appended track pushed off the edge of its parent finds no
+   same-type parent to migrate into, `mkvtoolnix-core` sets
+   `couldNotBeMoved[track] = true` (matching `SourceFileModel` at
+   [`source_file_model.cpp`](../../src/mkvtoolnix-gui/merge/source_file_model.cpp#L872-L877)),
+   whereas upstream `TrackModel` leaves `couldNotBeMoved` unset. Minimal
+   reproducer: loading `[Clip.001.wav, Clip.002.wav, Clip.003.wav, Show.ger.srt]`
+   and running `moveTracks down ["0.0", "0.1"]` preserves `[0.0, 0.1]` in
+   `mkvtoolnix-core` (`0.1` is blocked, so `0.0` stays put), while upstream Qt
+   inverts them to `[0.1, 0.0]`.
+2. **Cross-parent migration syncs `m_muxThis`**
+   ([`track_mover.cpp`](../../src/mkvtoolnix-core/track_mover.cpp#L143) vs
+   [`track_model.cpp`](../../src/mkvtoolnix-gui/merge/track_model.cpp#L682-L685)):
+   On migration onto another same-type parent, `mkvtoolnix-core` updates
+   `track->m_muxThis = otherParent->m_muxThis` so excluded type-mismatched
+   tracks adopt the compatible parent's copy flag (and enabled tracks do not
+   remain enabled under an unchecked parent); upstream `TrackModel` leaves
+   `m_muxThis` stale.
+3. **Parent row lookup in `sortTracks`**
+   ([`track_mover.cpp`](../../src/mkvtoolnix-core/track_mover.cpp#L34-L38) vs
+   [`track_model.cpp`](../../src/mkvtoolnix-gui/merge/track_model.cpp#L584-L605)):
+   `mkvtoolnix-core` records `rows[track->m_appendedTo]` before sorting,
+   whereas upstream `TrackModel::sortTracks` only populates `rows[track]` —
+   leaving unselected parents at `0` in `QHash` when sorting appended tracks
+   from multiple parents.
+4. **Removing a file that owns another file's redistributed appended track**
+   ([`file_remover.cpp`](../../src/mkvtoolnix-core/file_remover.cpp#L203-L205) vs
+   [`source_file_model.cpp`](../../src/mkvtoolnix-gui/merge/source_file_model.cpp#L460-L461) and
+   [`track_model.cpp`](../../src/mkvtoolnix-gui/merge/track_model.cpp#L556-L577)):
+   Upstream Qt calls `reDistributeAppendedTracksForFileRemoval(filesToRemove)`
+   *before* `removeTracks(tracksToRemove)`. Because a file about to be removed
+   is still in `m_tracks`, `appendTracks()` can re-attach a surviving appended
+   track onto the doomed `lastTrack` (or onto `m_tracks->at(0)`'s doomed file),
+   which lines 461 and 473 immediately destroy — leaving a dangling
+   `m_appendedTo` pointer and an unloadable `.mtxcfg`. Minimal reproducer:
+   `AddBatch(["Multi.mkv", "Sub.001.srt"])` ->
+   `AppendPaths(target=0, ["Sub.001.srt", "Multi.mkv"])` ->
+   `RemoveFiles(["1"])` leaves `harness` pointing `appendedTo` at the freed
+   subtitle track (`5075173912`), while `mkvtoolnix-core` removes tracks
+   before redistributing and re-attaches cleanly to a surviving track.
+
+Future maintainers should note that
+[`qt_differential_fuzzer.rs`](../../tui-rust/tests/qt_differential_fuzzer.rs)
+filters out only `MoveTracks` and `RemoveFiles` inputs that trigger these four
+documented upstream Qt bugs, while asserting exact byte-for-byte equivalence
+with `model-harness` across all other operations.
