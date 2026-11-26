@@ -14,6 +14,8 @@
 //! - On every `canDrop` query, `merge.canDrop` is compared against Qt
 //!   `TrackModel::canDropMimeData` (with real `QItemSelectionModel`).
 
+mod common;
+
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -21,10 +23,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::TestRunner;
 use serde_json::{Map, Value, json};
 
 use mtx_tui::core::client::Client;
@@ -37,30 +39,8 @@ const TAB_ONLY_KEYS: &[&str] = &[
 const SCALAR_ID_KEYS: &[&str] = &["objectID", "appendedTo"];
 const LIST_ID_KEYS: &[&str] = &["trackOrder", "appendedTracks"];
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace parent")
-        .to_path_buf()
-}
-
-fn core_binary() -> Option<PathBuf> {
-    let path = repo_root().join("src/mkvtoolnix-core/mkvtoolnix-core");
-    path.is_file().then_some(path)
-}
-
-fn harness_binary() -> Option<PathBuf> {
-    let path = repo_root().join("src/model-harness/model-harness");
-    path.is_file().then_some(path)
-}
-
-fn mkvmerge_binary() -> Option<PathBuf> {
-    let path = repo_root().join("src/mkvmerge");
-    path.is_file().then_some(path)
-}
-
 fn default_ini_path() -> PathBuf {
-    repo_root().join("tests/corpus/profiles/default.ini")
+    common::repo_root().join("tests/corpus/profiles/default.ini")
 }
 
 fn setup_profile_env(base_scratch: &Path, name: &str) -> (PathBuf, PathBuf, PathBuf) {
@@ -73,7 +53,7 @@ fn setup_profile_env(base_scratch: &Path, name: &str) -> (PathBuf, PathBuf, Path
 }
 
 fn connect_core(base_scratch: &Path) -> Option<Client> {
-    let binary = core_binary()?;
+    let binary = common::core_binary()?;
     let (scratch, qt_home, config) = setup_profile_env(base_scratch, "core");
     let scratch_str = scratch.to_str().unwrap();
     let qt_home_str = qt_home.to_str().unwrap();
@@ -93,11 +73,12 @@ struct HarnessSession {
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    dead: bool,
 }
 
 impl HarnessSession {
     fn spawn(base_scratch: &Path) -> Option<Self> {
-        let binary = harness_binary()?;
+        let binary = common::harness_binary()?;
         let (scratch, qt_home, config) = setup_profile_env(base_scratch, "harness");
         let mut child = Command::new(&binary)
             .arg("session")
@@ -133,10 +114,18 @@ impl HarnessSession {
             stdin,
             stdout,
             stderr_tail,
+            dead: false,
         })
     }
 
+    fn is_dead(&mut self) -> bool {
+        self.dead || matches!(self.child.try_wait(), Ok(Some(_)) | Err(_))
+    }
+
     fn format_stderr_tail(&self) -> String {
+        if self.dead {
+            thread::sleep(Duration::from_millis(50));
+        }
         let guard = self.stderr_tail.lock().expect("stderr tail lock");
         if guard.is_empty() {
             String::new()
@@ -149,25 +138,47 @@ impl HarnessSession {
     fn call(&mut self, req: Value) -> Result<Value, String> {
         let mut payload = serde_json::to_string(&req).expect("serialize harness request");
         payload.push('\n');
-        self.stdin
+        if let Err(e) = self
+            .stdin
             .write_all(payload.as_bytes())
             .and_then(|()| self.stdin.flush())
-            .map_err(|e| format!("failed to write to model-harness: {e}{}", self.format_stderr_tail()))?;
+        {
+            self.dead = true;
+            return Err(format!(
+                "failed to write to model-harness: {e}{}",
+                self.format_stderr_tail()
+            ));
+        }
 
         let mut line = String::new();
-        let n = self
-            .stdout
-            .read_line(&mut line)
-            .map_err(|e| format!("failed to read from model-harness: {e}{}", self.format_stderr_tail()))?;
+        let n = match self.stdout.read_line(&mut line) {
+            Ok(n) => n,
+            Err(e) => {
+                self.dead = true;
+                return Err(format!(
+                    "failed to read from model-harness: {e}{}",
+                    self.format_stderr_tail()
+                ));
+            }
+        };
         if n == 0 {
+            self.dead = true;
             return Err(format!(
                 "model-harness session closed stdout unexpectedly{}",
                 self.format_stderr_tail()
             ));
         }
 
-        let reply: Value = serde_json::from_str(line.trim())
-            .map_err(|e| format!("invalid JSON from model-harness ({line:?}): {e}"))?;
+        let reply: Value = match serde_json::from_str(line.trim()) {
+            Ok(v) => v,
+            Err(e) => {
+                self.dead = true;
+                return Err(format!(
+                    "invalid JSON from model-harness ({line:?}): {e}{}",
+                    self.format_stderr_tail()
+                ));
+            }
+        };
         if reply["ok"].as_bool() == Some(true) {
             Ok(reply)
         } else {
@@ -224,7 +235,7 @@ fn write_srt(path: &Path) {
 
 fn build_mkv_fixture(mkvmerge: &Path, dir: &Path, name: &str) -> String {
     let base = name.trim_end_matches(".mkv");
-    let video = repo_root().join("tests/corpus/fixtures/bitdepth-avc-8.h264");
+    let video = common::repo_root().join("tests/corpus/fixtures/bitdepth-avc-8.h264");
     assert!(
         video.is_file(),
         "missing corpus fixture {}",
@@ -279,7 +290,7 @@ fn build_mkv_fixture(mkvmerge: &Path, dir: &Path, name: &str) -> String {
 }
 
 fn build_fixtures() -> Option<Fixtures> {
-    let mkvmerge = mkvmerge_binary()?;
+    let mkvmerge = common::mkvmerge_binary()?;
     let dir = tempfile::tempdir().expect("fixtures tempdir");
     let fixtures_dir = dir.path().join("media");
     let work_dir = dir.path().join("work");
@@ -913,7 +924,13 @@ fn assert_configs_equal(
     let harness_path = harness_cfg.to_str().unwrap();
 
     core.call("merge.save", json!({ "path": core_path }))
-        .map_err(|e| TestCaseError::fail(format!("{ctx}: core merge.save failed: {e}")))?;
+        .map_err(|e| {
+            TestCaseError::fail(common::format_client_error(
+                &format!("{ctx}: core merge.save failed"),
+                core,
+                &e,
+            ))
+        })?;
     harness
         .call(json!({ "op": "save", "path": harness_path }))
         .map_err(|e| TestCaseError::fail(format!("{ctx}: harness save failed: {e}")))?;
@@ -950,16 +967,26 @@ fn run_case(
     let mut history = vec![format!("0: Init({init:?}, paths={})", init_paths.len())];
 
     core.call("merge.new", json!({ "paths": init_paths }))
-        .map_err(|e| TestCaseError::fail(format!("init core merge.new failed: {e}")))?;
+        .map_err(|e| {
+            TestCaseError::fail(common::format_client_error(
+                "init core merge.new failed",
+                core,
+                &e,
+            ))
+        })?;
     harness
         .call(json!({ "op": "new", "paths": init_paths }))
         .map_err(|e| TestCaseError::fail(format!("init harness new failed: {e}")))?;
     assert_configs_equal(core, harness, fixtures, seq, "init", &history, cov)?;
 
     for (step, action) in actions.iter().enumerate() {
-        let state = core
-            .call("merge.state", json!({}))
-            .map_err(|e| TestCaseError::fail(format!("step {step}: merge.state failed: {e}")))?;
+        let state = core.call("merge.state", json!({})).map_err(|e| {
+            TestCaseError::fail(common::format_client_error(
+                &format!("step {step}: merge.state failed"),
+                core,
+                &e,
+            ))
+        })?;
         let maps = build_address_maps(&state);
         seq += 1;
         let ctx = format!("step {step} ({action:?})");
@@ -969,7 +996,13 @@ fn run_case(
                 let paths = init.paths(fixtures);
                 history.push(format!("{} : NewSession({init:?})", step + 1));
                 core.call("merge.new", json!({ "paths": paths }))
-                    .map_err(|e| TestCaseError::fail(format!("{ctx}: core failed: {e}")))?;
+                    .map_err(|e| {
+                        TestCaseError::fail(common::format_client_error(
+                            &format!("{ctx}: core failed"),
+                            core,
+                            &e,
+                        ))
+                    })?;
                 harness
                     .call(json!({ "op": "new", "paths": paths }))
                     .map_err(|e| TestCaseError::fail(format!("{ctx}: harness failed: {e}")))?;
@@ -988,7 +1021,13 @@ fn run_case(
                     .collect();
                 history.push(format!("{} : AddBatch({names:?})", step + 1));
                 core.call("merge.addFiles", json!({ "paths": paths }))
-                    .map_err(|e| TestCaseError::fail(format!("{ctx}: core failed: {e}")))?;
+                    .map_err(|e| {
+                        TestCaseError::fail(common::format_client_error(
+                            &format!("{ctx}: core failed"),
+                            core,
+                            &e,
+                        ))
+                    })?;
                 harness
                     .call(json!({ "op": "add", "paths": paths }))
                     .map_err(|e| TestCaseError::fail(format!("{ctx}: harness failed: {e}")))?;
@@ -1032,7 +1071,13 @@ fn run_case(
                     "merge.appendFiles",
                     json!({ "target": target.id, "paths": paths }),
                 )
-                .map_err(|e| TestCaseError::fail(format!("{ctx}: core failed: {e}")))?;
+                .map_err(|e| {
+                    TestCaseError::fail(common::format_client_error(
+                        &format!("{ctx}: core failed"),
+                        core,
+                        &e,
+                    ))
+                })?;
                 harness
                     .call(json!({ "op": "append", "target": target.spec, "paths": paths }))
                     .map_err(|e| TestCaseError::fail(format!("{ctx}: harness failed: {e}")))?;
@@ -1055,7 +1100,13 @@ fn run_case(
                 let specs: Vec<&str> = chosen.iter().map(|&i| maps.files[i].spec.as_str()).collect();
                 history.push(format!("{} : RemoveFiles(specs={specs:?})", step + 1));
                 core.call("merge.removeFiles", json!({ "files": ids }))
-                    .map_err(|e| TestCaseError::fail(format!("{ctx}: core failed: {e}")))?;
+                    .map_err(|e| {
+                        TestCaseError::fail(common::format_client_error(
+                            &format!("{ctx}: core failed"),
+                            core,
+                            &e,
+                        ))
+                    })?;
                 harness
                     .call(json!({ "op": "remove", "files": specs }))
                     .map_err(|e| TestCaseError::fail(format!("{ctx}: harness failed: {e}")))?;
@@ -1084,7 +1135,13 @@ fn run_case(
                     "merge.moveFiles",
                     json!({ "files": ids, "direction": dir }),
                 )
-                .map_err(|e| TestCaseError::fail(format!("{ctx}: core failed: {e}")))?;
+                .map_err(|e| {
+                    TestCaseError::fail(common::format_client_error(
+                        &format!("{ctx}: core failed"),
+                        core,
+                        &e,
+                    ))
+                })?;
                 harness
                     .call(json!({ "op": "moveFiles", "files": specs, "direction": dir }))
                     .map_err(|e| TestCaseError::fail(format!("{ctx}: harness failed: {e}")))?;
@@ -1120,7 +1177,13 @@ fn run_case(
                     "merge.moveTracks",
                     json!({ "tracks": ids, "direction": dir }),
                 )
-                .map_err(|e| TestCaseError::fail(format!("{ctx}: core failed: {e}")))?;
+                .map_err(|e| {
+                    TestCaseError::fail(common::format_client_error(
+                        &format!("{ctx}: core failed"),
+                        core,
+                        &e,
+                    ))
+                })?;
                 harness
                     .call(json!({ "op": "moveTracks", "tracks": specs, "direction": dir }))
                     .map_err(|e| TestCaseError::fail(format!("{ctx}: harness failed: {e}")))?;
@@ -1163,9 +1226,13 @@ fn run_case(
                     "{} : CanDrop(specs={specs:?}, target={target_spec})",
                     step + 1
                 ));
-                let core_reply = core
-                    .call("merge.canDrop", core_params)
-                    .map_err(|e| TestCaseError::fail(format!("{ctx}: core failed: {e}")))?;
+                let core_reply = core.call("merge.canDrop", core_params).map_err(|e| {
+                    TestCaseError::fail(common::format_client_error(
+                        &format!("{ctx}: core failed"),
+                        core,
+                        &e,
+                    ))
+                })?;
                 let harness_reply = harness
                     .call(json!({ "op": "candrop", "tracks": specs, "target": target_spec }))
                     .map_err(|e| TestCaseError::fail(format!("{ctx}: harness failed: {e}")))?;
@@ -1195,32 +1262,21 @@ fn run_case(
 }
 
 #[test]
+#[ignore = "slow differential fuzzer; run via `just test-fuzz` or `cargo test -- --include-ignored`"]
 fn fuzz_qt_model_differential() {
     let Some(fixtures) = build_fixtures() else {
-        eprintln!("skipping qt_differential_fuzzer: mkvmerge missing");
         return;
     };
     let scratch = tempfile::tempdir().expect("session scratch tempdir");
     let Some(core) = connect_core(scratch.path()) else {
-        eprintln!("skipping qt_differential_fuzzer: mkvtoolnix-core missing");
         return;
     };
     let Some(harness) = HarnessSession::spawn(scratch.path()) else {
-        eprintln!("skipping qt_differential_fuzzer: model-harness missing");
         return;
     };
 
-    let cases: u32 = std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(48);
-
-    let config = Config {
-        cases,
-        max_shrink_iters: 256,
-        failure_persistence: None,
-        ..Config::default()
-    };
+    let (config, seed) = common::fuzz_config(file!(), "fuzz_qt_model_differential", 48, 256);
+    let cases = config.cases;
     let mut runner = TestRunner::new(config);
     let strategy = (
         init_kind_strategy(),
@@ -1234,6 +1290,12 @@ fn fuzz_qt_model_differential() {
     let result = runner.run(&strategy, |(init, actions)| {
         let mut core_ref = core.borrow_mut();
         let mut harness_ref = harness.borrow_mut();
+        if core_ref.is_disconnected() {
+            *core_ref = connect_core(scratch.path()).expect("respawn core");
+        }
+        if harness_ref.is_dead() {
+            *harness_ref = HarnessSession::spawn(scratch.path()).expect("respawn model-harness");
+        }
         let mut cov_ref = cov.borrow_mut();
         cov_ref.cases += 1;
         run_case(
@@ -1252,10 +1314,11 @@ fn fuzz_qt_model_differential() {
 
     let elapsed = start.elapsed();
     eprintln!(
-        "qt_differential_fuzzer: cases={} elapsed={:.2}s comparisons={} \
+        "qt_differential_fuzzer: cases={} seed={} elapsed={:.2}s comparisons={} \
          ops(new={}, add={}, append={}, remove={}, move_files={}, move_tracks={}, can_drop={}) \
          branches(reversed={}, appended_targets={}, candrop_allowed={}, candrop_denied={}, skipped_qt_move={}, skipped_qt_remove={})",
         cov.cases,
+        seed,
         elapsed.as_secs_f64(),
         cov.comparisons,
         cov.new_session,
@@ -1274,7 +1337,9 @@ fn fuzz_qt_model_differential() {
     );
 
     if let Err(err) = result {
-        panic!("qt_differential_fuzzer failed:\n{err}");
+        panic!(
+            "qt_differential_fuzzer failed (reproduce with PROPTEST_RNG_SEED={seed} PROPTEST_CASES={cases}):\n{err}"
+        );
     }
 
     if cases >= 24 {

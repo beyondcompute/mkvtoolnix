@@ -2,33 +2,14 @@
 //! `merge.moveTracks`, `merge.appendFiles`/`unappendFiles`, `merge.removeFiles`,
 //! `merge.undo`/`redo`, `merge.validate`, and `merge.new`.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 use std::process::Command;
 
 use serde_json::{Value, json};
 
 use mtx_tui::core::client::Client;
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace parent")
-        .to_path_buf()
-}
-
-fn core_binary() -> Option<PathBuf> {
-    if let Ok(overridden) = std::env::var("MTXCORE_BIN") {
-        let p = PathBuf::from(overridden);
-        return p.is_file().then_some(p);
-    }
-    let p = repo_root().join("src/mkvtoolnix-core/mkvtoolnix-core");
-    p.is_file().then_some(p)
-}
-
-fn mkvmerge_binary() -> Option<PathBuf> {
-    let p = repo_root().join("src/mkvmerge");
-    p.is_file().then_some(p)
-}
 
 fn write_wav(path: &Path, samples: usize) {
     let data = vec![0u8; samples * 4];
@@ -50,13 +31,12 @@ fn write_wav(path: &Path, samples: usize) {
 }
 
 #[test]
+#[ignore = "concurrency stress test; run via `just test-fuzz` or `just tsan`"]
 fn concurrent_measure_churn_stress() {
-    let Some(core) = core_binary() else {
-        eprintln!("skipped: mkvtoolnix-core not found");
+    let Some(core) = common::core_binary() else {
         return;
     };
-    let Some(mkvmerge) = mkvmerge_binary() else {
-        eprintln!("skipped: mkvmerge not found");
+    let Some(mkvmerge) = common::mkvmerge_binary() else {
         return;
     };
 

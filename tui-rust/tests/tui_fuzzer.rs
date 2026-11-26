@@ -14,6 +14,8 @@
 //!    (asserting monotonic drag sweeps never oscillate), real `Languages`,
 //!    real `CoverArt` preview/apply, Undo/Redo, and `merge.validate`.
 
+mod common;
+
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,7 +25,7 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::TestRunner;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -35,7 +37,7 @@ use mtx_tui::app::{
     self, Anchor, App, Editing, Encoder, Encoders, Encoding, Focus, Mode, Row, Source,
 };
 use mtx_tui::command::Request;
-use mtx_tui::core::client::Client;
+use mtx_tui::core::client::{CallError, Client};
 use mtx_tui::layout::Column;
 use mtx_tui::model::{Language, State};
 use mtx_tui::mouse;
@@ -1418,6 +1420,7 @@ fn render_fresh(stage: &mut Stage, width: u16, height: u16) -> Result<(FrameInfo
 }
 
 #[test]
+#[ignore = "slow TUI fuzzer; run via `just test-fuzz` or `cargo test -- --include-ignored`"]
 fn tui_stage_stub_host_invariants() {
     let tmp = tempfile::tempdir().expect("stub fuzzer tempdir");
     let dir = tmp.path().to_path_buf();
@@ -1429,17 +1432,8 @@ fn tui_stage_stub_host_invariants() {
     std::fs::write(dir.join("cover.png"), b"png").expect("write cover.png");
     std::fs::write(dir.join("Cover.JPG"), b"jpg").expect("write Cover.JPG");
 
-    let cases: u32 = std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(120);
-
-    let config = Config {
-        cases,
-        max_shrink_iters: 256,
-        failure_persistence: None,
-        ..Config::default()
-    };
+    let (config, seed) = common::fuzz_config(file!(), "tui_stage_stub_host_invariants", 120, 256);
+    let cases = config.cases;
     let mut runner = TestRunner::new(config);
     let strategy = (
         0u8..4,
@@ -1726,10 +1720,11 @@ fn tui_stage_stub_host_invariants() {
 
     let c = cov.into_inner();
     eprintln!(
-        "tui_fuzzer(stub): cases={} elapsed={:.2}s steps={} \
+        "tui_fuzzer(stub): cases={} seed={} elapsed={:.2}s steps={} \
          modes(choose={}, enter={}, confirm={}, open={}, save={}, encode={}, cover={}, help={}, log={}) \
          events(plain={}, hints={}, bars={}, async_enc={}, ticks={})",
         c.cases,
+        seed,
         start.elapsed().as_secs_f64(),
         c.steps,
         c.choosing,
@@ -1749,7 +1744,9 @@ fn tui_stage_stub_host_invariants() {
     );
 
     if let Err(err) = result {
-        panic!("tui_stage_stub_host_invariants failed:\n{err}");
+        panic!(
+            "tui_stage_stub_host_invariants failed (reproduce with PROPTEST_RNG_SEED={seed} PROPTEST_CASES={cases}):\n{err}"
+        );
     }
 
     if cases >= 24 {
@@ -1772,25 +1769,8 @@ fn tui_stage_stub_host_invariants() {
 // Tier 2: Warm live mkvtoolnix-core Stage integration fuzzer
 // ---------------------------------------------------------------------------
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace parent")
-        .to_path_buf()
-}
-
-fn core_binary() -> Option<PathBuf> {
-    let p = repo_root().join("src/mkvtoolnix-core/mkvtoolnix-core");
-    p.is_file().then_some(p)
-}
-
-fn mkvmerge_binary() -> Option<PathBuf> {
-    let p = repo_root().join("src/mkvmerge");
-    p.is_file().then_some(p)
-}
-
 fn connect_core(scratch: &Path) -> Option<Client> {
-    let binary = core_binary()?;
+    let binary = common::core_binary()?;
     let qt_home = scratch.join(".qttest");
     std::fs::create_dir_all(&qt_home).expect("create isolated qt cache root");
     let config = scratch.join("prefs.ini");
@@ -1807,7 +1787,7 @@ fn connect_core(scratch: &Path) -> Option<Client> {
 }
 
 fn build_live_fixtures() -> Option<(tempfile::TempDir, Vec<String>)> {
-    let mkvmerge = mkvmerge_binary()?;
+    let mkvmerge = common::mkvmerge_binary()?;
     let dir = tempfile::tempdir().expect("live tui_fuzzer fixtures");
 
     let wav_for = |name: &str| {
@@ -1836,7 +1816,7 @@ fn build_live_fixtures() -> Option<(tempfile::TempDir, Vec<String>)> {
     let srt = dir.path().join("Sub.ger.srt");
     std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n").expect("write srt");
 
-    let video = repo_root().join("tests/corpus/fixtures/bitdepth-avc-8.h264");
+    let video = common::repo_root().join("tests/corpus/fixtures/bitdepth-avc-8.h264");
     let va = wav_for("multi-audio.wav");
     let mkv = dir.path().join("Multi.mkv");
     let out = Command::new(&mkvmerge)
@@ -1927,14 +1907,13 @@ fn live_step_strategy() -> impl Strategy<Value = LiveStep> {
 }
 
 #[test]
+#[ignore = "slow TUI fuzzer; run via `just test-fuzz` or `cargo test -- --include-ignored`"]
 fn tui_stage_live_core_invariants() {
     let Some((_fixture_dir, fixtures)) = build_live_fixtures() else {
-        eprintln!("skipping tui_stage_live_core_invariants: mkvmerge missing");
         return;
     };
     let scratch = tempfile::tempdir().expect("live scratch");
     let Some(mut client) = connect_core(scratch.path()) else {
-        eprintln!("skipping tui_stage_live_core_invariants: mkvtoolnix-core missing");
         return;
     };
 
@@ -1944,17 +1923,8 @@ fn tui_stage_live_core_invariants() {
         .unwrap_or_default();
     let media_exts = session::media_extensions(&mut client);
 
-    let cases: u32 = std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(24);
-
-    let config = Config {
-        cases,
-        max_shrink_iters: 128,
-        failure_persistence: None,
-        ..Config::default()
-    };
+    let (config, seed) = common::fuzz_config(file!(), "tui_stage_live_core_invariants", 24, 128);
+    let cases = config.cases;
     let mut runner = TestRunner::new(config);
     let strategy = (
         0u8..2,
@@ -1971,26 +1941,45 @@ fn tui_stage_live_core_invariants() {
     let result = runner.run(&strategy, |(variant, steps)| {
         let mut c_ref = client_cell.borrow_mut();
         let mut e_ref = enc_cell.borrow_mut();
-        // Ensure any background mux triggered in an earlier case is aborted & drained before merge.new.
-        for _ in 0..40 {
-            let st = c_ref
-                .ask(wire::WholeState {})
-                .map_err(|e| TestCaseError::fail(format!("merge.state before new failed: {e}")))?;
+        if c_ref.is_disconnected() {
+            *c_ref = connect_core(scratch.path()).expect("respawn mkvtoolnix-core");
+        }
+        // Ensure any background mux triggered in an earlier case is aborted & drained before merge.new
+        // (under ASan/TSan, mkvmerge + 200ms stop poll + teardown easily exceeds 400ms).
+        let mut aborted = false;
+        let mut drained = false;
+        for _ in 0..1200 {
+            let st = c_ref.ask(wire::WholeState {}).map_err(|e| {
+                TestCaseError::fail(common::format_client_error(
+                    "merge.state before new failed",
+                    &mut c_ref,
+                    &e,
+                ))
+            })?;
             if !st.muxing {
+                drained = true;
                 break;
             }
-            let _ = c_ref.ask(wire::Abort {});
+            if !aborted {
+                let _ = c_ref.ask(wire::Abort {});
+                aborted = true;
+            }
             std::thread::sleep(std::time::Duration::from_millis(10));
             let _ = c_ref.take_notifications();
         }
+        prop_assert!(drained, "background mux did not drain after merge.abort within 12s");
         let paths: Vec<String> = if variant == 0 {
             fixtures.clone()
         } else {
             vec![fixtures[0].clone(), fixtures[3].clone()]
         };
-        let state = c_ref
-            .ask(wire::NewConfig { paths })
-            .map_err(|e| TestCaseError::fail(format!("merge.new failed: {e}")))?;
+        let state = c_ref.ask(wire::NewConfig { paths }).map_err(|e| {
+            TestCaseError::fail(common::format_client_error(
+                "merge.new failed",
+                &mut c_ref,
+                &e,
+            ))
+        })?;
 
         let mut app = App::starting_from(state, Some(scratch.path().to_string_lossy().into_owned()));
         app.learn_schema(schema.clone());
@@ -2102,6 +2091,14 @@ fn tui_stage_live_core_invariants() {
                 }
             }
 
+            if host.inner.client.is_disconnected() {
+                return Err(TestCaseError::fail(common::format_client_error(
+                    &format!("{ctx}: mkvtoolnix-core crashed/disconnected"),
+                    host.inner.client,
+                    &CallError::Disconnected("child exited".into()),
+                )));
+            }
+
             let (info, buf) = render_fresh(&mut stage, w, h)
                 .map_err(|e| TestCaseError::fail(format!("{ctx}: render failed: {e}")))?;
             assert_tui_invariants(
@@ -2117,7 +2114,13 @@ fn tui_stage_live_core_invariants() {
             .inner
             .client
             .call("merge.validate", json!({}))
-            .map_err(|e| TestCaseError::fail(format!("merge.validate failed: {e}")))?;
+            .map_err(|e| {
+                TestCaseError::fail(common::format_client_error(
+                    "merge.validate failed",
+                    host.inner.client,
+                    &e,
+                ))
+            })?;
         prop_assert_eq!(valid["ok"].as_bool(), Some(true), "live session left invalid structure: {}", valid);
 
         Ok(())
@@ -2126,14 +2129,17 @@ fn tui_stage_live_core_invariants() {
     client_cell.into_inner().shutdown();
 
     eprintln!(
-        "tui_fuzzer(live_core): cases={} elapsed={:.2}s steps={} monotonic_drags={}",
+        "tui_fuzzer(live_core): cases={} seed={} elapsed={:.2}s steps={} monotonic_drags={}",
         cases,
+        seed,
         start.elapsed().as_secs_f64(),
         total_steps.get(),
         total_drags.get(),
     );
 
     if let Err(err) = result {
-        panic!("tui_stage_live_core_invariants failed:\n{err}");
+        panic!(
+            "tui_stage_live_core_invariants failed (reproduce with PROPTEST_RNG_SEED={seed} PROPTEST_CASES={cases}):\n{err}"
+        );
     }
 }

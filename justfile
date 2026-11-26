@@ -148,9 +148,10 @@ test-interop:
 # Run stateful fuzzers, property suites, and concurrency stress tests (builds core + harness first)
 [group('test')]
 test-fuzz: build-core build-harness
-    cargo test -p mtx-tui --test tui_fuzzer --test parser_properties --test core_fuzzer --test core_measure_stress --test qt_differential_fuzzer
-    cargo test -p mtx-encode --bin mtx-encode ffmpeg::proptests
-    cargo test -p mtx-encode --test server_lifecycle
+    MTX_STRICT_TESTS=1 cargo test -p mtx-tui --test tui_fuzzer --test core_fuzzer --test core_measure_stress --test qt_differential_fuzzer -- --include-ignored
+    MTX_STRICT_TESTS=1 cargo test -p mtx-tui --test parser_properties
+    MTX_STRICT_TESTS=1 cargo test -p mtx-encode --bin mtx-encode ffmpeg::proptests
+    MTX_STRICT_TESTS=1 cargo test -p mtx-encode --test server_lifecycle
 
 # Record missing corpus goldens
 [group('test')]
@@ -159,12 +160,12 @@ corpus-create: build-core
 
 # ---- verify ----------------------------------------------------------------
 
-# Run tests:fork with ASan + UBSan in cached git worktree
+# Run tests:fork and Rust C++-driving fuzzers with ASan + UBSan in cached git worktree
 [group('verify')]
 asan:
     rake tests:asan
 
-# Run tests:fork with TSan in cached git worktree
+# Run tests:fork and Rust C++-driving fuzzers with TSan in cached git worktree
 [group('verify')]
 tsan:
     rake tests:tsan

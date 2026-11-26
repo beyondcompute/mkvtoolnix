@@ -182,8 +182,11 @@ fn expected_theme_mode(r: u16, g: u16, b: u16, digits: usize) -> Mode {
 
 proptest! {
     #![proptest_config(ProptestConfig {
-        cases: 256,
-        failure_persistence: None,
+        failure_persistence: ProptestConfig::default().failure_persistence.map(|_| {
+            Box::new(proptest::test_runner::FileFailurePersistence::WithSource(
+                "proptest-regressions",
+            )) as Box<dyn proptest::test_runner::FailurePersistence>
+        }),
         ..ProptestConfig::default()
     })]
 

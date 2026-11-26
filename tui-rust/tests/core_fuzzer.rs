@@ -16,36 +16,21 @@
 //!   container inspection (tracks, order, names, languages, attachments, chapters, title),
 //! - action & branch coverage telemetry (non-zero hit assertions on >= 24 cases).
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::TestRunner;
 use serde_json::{Value, json};
 
 use mtx_tui::core::client::{CallError, Client};
 use mtx_tui::wire::{self, CoverCatalog, CoverSource, PreviewCoverArt};
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace parent")
-        .to_path_buf()
-}
-
-fn core_binary() -> Option<PathBuf> {
-    let path = repo_root().join("src/mkvtoolnix-core/mkvtoolnix-core");
-    path.is_file().then_some(path)
-}
-
-fn mkvmerge_binary() -> Option<PathBuf> {
-    let path = repo_root().join("src/mkvmerge");
-    path.is_file().then_some(path)
-}
-
 fn connect(scratch: &Path) -> Option<Client> {
-    let binary = core_binary()?;
+    let binary = common::core_binary()?;
     let config = scratch.join("prefs.ini");
     let qt_home = scratch.join(".qttest");
     std::fs::create_dir_all(&qt_home).expect("create isolated qt cache root");
@@ -169,12 +154,12 @@ const TINY_JPEG: &[u8] = &[
 ];
 
 fn build_fixtures() -> Option<Fixtures> {
-    let mkvmerge = mkvmerge_binary()?;
-    core_binary()?;
+    let mkvmerge = common::mkvmerge_binary()?;
+    common::core_binary()?;
     let dir = tempfile::tempdir().expect("fixtures tempdir");
     let root = dir.path();
 
-    let h264 = repo_root().join("tests/corpus/fixtures/bitdepth-avc-8.h264");
+    let h264 = common::repo_root().join("tests/corpus/fixtures/bitdepth-avc-8.h264");
     let wav_a = root.join("src_a.wav");
     let wav_b = root.join("src_b.wav");
     let solo_wav = root.join("Solo.eng.wav");
@@ -303,7 +288,7 @@ fn build_fixtures() -> Option<Fixtures> {
         .is_ok_and(|s| s.success());
     assert!(ok, "mkvmerge failed to build ChaptersOnly.mks");
 
-    let mp4_src = repo_root().join("tests/corpus/fixtures/bitdepth-avc-10.mp4");
+    let mp4_src = common::repo_root().join("tests/corpus/fixtures/bitdepth-avc-10.mp4");
     let mp4_copy = root.join("bitdepth-avc-10.mp4");
     std::fs::copy(&mp4_src, &mp4_copy).expect("copy mp4 fixture");
 
@@ -603,17 +588,27 @@ enum EditOutcome {
     },
 }
 
-fn observe(client: &mut Client) -> (Snapshot, [bool; 2], Value) {
-    let mut state = client.call("merge.state", json!({})).expect("merge.state");
+fn observe(client: &mut Client) -> Result<(Snapshot, [bool; 2], Value), TestCaseError> {
+    let mut state = client
+        .call("merge.state", json!({}))
+        .map_err(|e| TestCaseError::fail(common::format_client_error("merge.state", client, &e)))?;
     let obj = state.as_object_mut().expect("state object");
     let available = ["undo", "redo"].map(|k| obj.remove(k).unwrap()["can"].as_bool().unwrap());
     let argv = client
         .call("merge.buildOptions", json!({}))
-        .expect("merge.buildOptions");
+        .map_err(|e| {
+            TestCaseError::fail(common::format_client_error(
+                "merge.buildOptions",
+                client,
+                &e,
+            ))
+        })?;
     let validation = client
         .call("merge.validate", json!({}))
-        .expect("merge.validate");
-    (Snapshot { state, argv }, available, validation)
+        .map_err(|e| {
+            TestCaseError::fail(common::format_client_error("merge.validate", client, &e))
+        })?;
+    Ok((Snapshot { state, argv }, available, validation))
 }
 
 fn is_generated_cover(track: &Value) -> bool {
@@ -1530,11 +1525,23 @@ fn verify_core_merge_run(
 
     client
         .call("merge.set", json!({"key": "destination", "value": out_str}))
-        .map_err(|e| TestCaseError::fail(format!("{ctx}: set destination before merge.run: {e}")))?;
+        .map_err(|e| {
+            TestCaseError::fail(common::format_client_error(
+                &format!("{ctx}: set destination before merge.run"),
+                client,
+                &e,
+            ))
+        })?;
 
     let argv_reply = client
         .call("merge.buildOptions", json!({}))
-        .map_err(|e| TestCaseError::fail(format!("{ctx}: buildOptions before merge.run: {e}")))?;
+        .map_err(|e| {
+            TestCaseError::fail(common::format_client_error(
+                &format!("{ctx}: buildOptions before merge.run"),
+                client,
+                &e,
+            ))
+        })?;
     let args: Vec<String> = argv_reply["options"]
         .as_array()
         .unwrap()
@@ -1545,7 +1552,13 @@ fn verify_core_merge_run(
     let _ = client.take_notifications();
     let started = client
         .call("merge.run", json!({"overwrite": true, "allowIncomplete": true}))
-        .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.run failed: {e}")))?;
+        .map_err(|e| {
+            TestCaseError::fail(common::format_client_error(
+                &format!("{ctx}: merge.run failed"),
+                client,
+                &e,
+            ))
+        })?;
     prop_assert_eq!(started["started"].as_bool(), Some(true), "{}: merge.run started != true", ctx);
 
     let mut finished = None;
@@ -1566,7 +1579,13 @@ fn verify_core_merge_run(
 
     let state = client
         .call("merge.state", json!({}))
-        .map_err(|e| TestCaseError::fail(format!("{ctx}: merge.state after merge.finished: {e}")))?;
+        .map_err(|e| {
+            TestCaseError::fail(common::format_client_error(
+                &format!("{ctx}: merge.state after merge.finished"),
+                client,
+                &e,
+            ))
+        })?;
     prop_assert_eq!(
         state["muxing"].as_bool(),
         Some(false),
@@ -2443,12 +2462,12 @@ fn apply_action(
 }
 
 #[test]
+#[ignore = "slow stateful fuzzer; run via `just test-fuzz` or `cargo test -- --include-ignored`"]
 fn core_stateful_invariant_fuzzer() {
     let Some(fixtures) = build_fixtures() else {
-        eprintln!("skipped: mkvtoolnix-core or mkvmerge is not built");
         return;
     };
-    let mkvmerge = mkvmerge_binary().expect("mkvmerge exists");
+    let mkvmerge = common::mkvmerge_binary().expect("mkvmerge exists");
 
     let scratch_main = tempfile::tempdir().expect("main scratch");
     let scratch_verify = tempfile::tempdir().expect("verify scratch");
@@ -2459,15 +2478,14 @@ fn core_stateful_invariant_fuzzer() {
         return;
     };
 
-    let cases: u32 = std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(24);
-    let mut runner = TestRunner::new(Config {
-        cases,
-        failure_persistence: None,
-        ..Config::default()
-    });
+    let (config, seed) = common::fuzz_config(
+        file!(),
+        "core_stateful_invariant_fuzzer",
+        24,
+        256,
+    );
+    let cases = config.cases;
+    let mut runner = TestRunner::new(config);
 
     let state = std::cell::RefCell::new((client, verifier, 0usize, Stats::default()));
     let strategy = (0u8..5, proptest::collection::vec(core_action(), 6..28));
@@ -2476,13 +2494,26 @@ fn core_stateful_invariant_fuzzer() {
         let mut guard = state.borrow_mut();
         let (client, verifier, seq, stats) = &mut *guard;
 
+        if client.is_disconnected() {
+            *client = connect(scratch_main.path()).expect("respawn mkvtoolnix-core");
+        }
+        if verifier.is_disconnected() {
+            *verifier = connect(scratch_verify.path()).expect("respawn verifier mkvtoolnix-core");
+        }
+
         clean_work_dir(&fixtures.work_dir);
 
         match initial_mode % 5 {
             4 => {
                 client
                     .call("merge.open", json!({"path": fixtures.multipart_cfg}))
-                    .expect("merge.open MultiPart.mtxcfg reset");
+                    .map_err(|e| {
+                        TestCaseError::fail(common::format_client_error(
+                            "merge.open MultiPart.mtxcfg reset",
+                            client,
+                            &e,
+                        ))
+                    })?;
             }
             m => {
                 let initial_paths: Vec<&str> = match m {
@@ -2493,11 +2524,17 @@ fn core_stateful_invariant_fuzzer() {
                 };
                 client
                     .call("merge.new", json!({"paths": initial_paths}))
-                    .expect("merge.new reset");
+                    .map_err(|e| {
+                        TestCaseError::fail(common::format_client_error(
+                            "merge.new reset",
+                            client,
+                            &e,
+                        ))
+                    })?;
             }
         }
 
-        let (initial, available, validation) = observe(client);
+        let (initial, available, validation) = observe(client)?;
         prop_assert_eq!(available, [false, false]);
 
         let mut active_files: HashSet<String> = initial.state["files"]
@@ -2558,7 +2595,13 @@ fn core_stateful_invariant_fuzzer() {
                 CoreAction::Undo => {
                     client
                         .call("merge.undo", json!({}))
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: undo failed: {e}")))?;
+                        .map_err(|e| {
+                            TestCaseError::fail(common::format_client_error(
+                                &format!("{ctx}: undo failed"),
+                                client,
+                                &e,
+                            ))
+                        })?;
                     if at > 0 {
                         stats.record_commit(&action);
                     }
@@ -2568,7 +2611,13 @@ fn core_stateful_invariant_fuzzer() {
                 CoreAction::Redo => {
                     client
                         .call("merge.redo", json!({}))
-                        .map_err(|e| TestCaseError::fail(format!("{ctx}: redo failed: {e}")))?;
+                        .map_err(|e| {
+                            TestCaseError::fail(common::format_client_error(
+                                &format!("{ctx}: redo failed"),
+                                client,
+                                &e,
+                            ))
+                        })?;
                     if at + 1 < history.len() {
                         stats.record_commit(&action);
                     }
@@ -2581,7 +2630,7 @@ fn core_stateful_invariant_fuzzer() {
                 ),
             };
 
-            let (actual, available, validation) = observe(client);
+            let (actual, available, validation) = observe(client)?;
             assert_state_invariants(
                 &actual,
                 &validation,
@@ -2677,11 +2726,13 @@ fn core_stateful_invariant_fuzzer() {
     verifier.shutdown();
 
     if let Err(err) = result {
-        panic!("core_stateful_invariant_fuzzer failed: {err}");
+        panic!(
+            "core_stateful_invariant_fuzzer failed (reproduce with PROPTEST_RNG_SEED={seed} PROPTEST_CASES={cases}): {err}"
+        );
     }
 
     eprintln!(
-        "core_fuzzer coverage ({cases} cases): mux_ok={}, merge_run_ok={}, track_tags_checked={}, \
+        "core_fuzzer coverage ({cases} cases, seed={seed}): mux_ok={}, merge_run_ok={}, track_tags_checked={}, \
          mux_self_append_err={}, mux_incompat_err={}, save_persist={}, save_nopersist={}, resave_orphan_checked={}, refused_atomic={}",
         stats.mux_ok,
         stats.merge_run_ok,
@@ -2723,7 +2774,6 @@ fn core_stateful_invariant_fuzzer() {
 #[test]
 fn core_additional_options_refuses_source_overwrite() {
     let Some(fixtures) = build_fixtures() else {
-        eprintln!("skipped: mkvtoolnix-core or mkvmerge is not built");
         return;
     };
     let scratch = tempfile::tempdir().expect("overwrite scratch");
@@ -2794,7 +2844,6 @@ fn core_additional_options_refuses_source_overwrite() {
 #[test]
 fn core_persist_metadata_resave_no_orphan_dirs() {
     let Some(fixtures) = build_fixtures() else {
-        eprintln!("skipped: mkvtoolnix-core or mkvmerge is not built");
         return;
     };
     let scratch_a = tempfile::tempdir().expect("resave scratch a");

@@ -16,14 +16,16 @@ underlying `rake` targets:
 - `just test-tui` — runs fast TUI Clippy checks and unit, snapshot, protocol, and
   parser/framing property tests.
 - `just test-fuzz` — builds `mkvtoolnix-core` and the Qt model differential
-  harness, then runs the TUI `Stage` fuzzer (`tui_fuzzer`), parser/framing/ffmpeg
-  property suites (`parser_properties`, `ffmpeg::proptests`), stateful core RPC +
-  `mkvmerge` fuzzer (`core_fuzzer`), lockstep Qt differential fuzzer
-  (`qt_differential_fuzzer`), and concurrency stress suites (`core_measure_stress`,
-  which accepts `MTXCORE_BIN` for TSan runs, and `server_lifecycle`). Set
-  `PROPTEST_CASES` to scale case counts for longer runs.
-- `just test-rust` (`rake tests:tui`) — runs Clippy and tests across all four
-  Rust crates.
+  harness, then runs the slow `#[ignore]`d stateful fuzzers & stress suites
+  with `-- --include-ignored` and `MTX_STRICT_TESTS=1` (`tui_fuzzer`,
+  `core_fuzzer`, `qt_differential_fuzzer`, `core_measure_stress`), plus
+  `parser_properties`, `ffmpeg::proptests`, and `server_lifecycle`. Fuzzer
+  seeds are printed on each run and replayable via `PROPTEST_RNG_SEED`; failing
+  inputs persist to `*.proptest-regressions` (disable with
+  `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`). Set `PROPTEST_CASES` to scale case
+  counts for longer runs.
+- `just test-rust` (`rake tests:tui`) — runs Clippy and fast tests across all four
+  Rust crates (slow fuzzers remain `#[ignore]`d so `just test-rust` stays fast).
 - `just kani` (`rake tests:kani`, requires `cargo-kani`) — model-checks
   `rpc-framing` (length cap for every `usize`, and body reader for every byte
   value and short-read pattern up to 4 bytes, ~10 s) and the cover selector
@@ -38,14 +40,18 @@ underlying `rake` targets:
 - `just asan` (`rake tests:asan`) — builds and runs `tests:fork` under ASan +
   UBSan (with `-fno-sanitize=vptr` so headless targets do not need
   `ProgramRunner` RTTI) in a cached detached git worktree at
-  `.cache/sanitizers/asan`.
-- `just tsan` (`rake tests:tsan`) — runs `tests:fork` under TSan in
-  `.cache/sanitizers/tsan`.
+  `.cache/sanitizers/asan`, then runs the C++-driving Rust fuzzers
+  (`core_fuzzer`, `qt_differential_fuzzer`, `core_measure_stress`, and
+  `tui_stage_live_core_invariants`) against those sanitizer binaries with
+  `MTXCORE_BIN`, `MTXHARNESS_BIN`, `MKVMERGE_BIN`, and `MTX_STRICT_TESTS=1`.
+- `just tsan` (`rake tests:tsan`) — runs `tests:fork` and the C++-driving Rust
+  fuzzers under TSan in `.cache/sanitizers/tsan`.
 - `just sanitizers` (`rake tests:sanitizers`) — runs ASan/UBSan followed by
   TSan; `just sanitizers-clean` (`rake tests:sanitizers:clean`) removes both
   worktrees. Both copy `build-config` and `config.h` from the main checkout,
   sync uncommitted edits without disturbing the main `.o` files, and accept
-  `SANITIZER_TASKS` (default `tests:fork`) and `SANITIZER_JOBS`.
+  `SANITIZER_TASKS` (default `tests:fork`), `SANITIZER_JOBS`, `SANITIZER_FUZZ`
+  (`0|1`), and `SANITIZER_FUZZ_CASES` (or `PROPTEST_CASES`).
 - `just tla` — runs the TLC scan lifecycle model check (requires
   `TLA2TOOLS_JAR`).
 

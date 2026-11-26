@@ -1661,11 +1661,7 @@ mod proptests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig {
-            cases: 256,
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        })]
+        #![proptest_config(ProptestConfig::default())]
 
         #[test]
         fn resolve_source_in_handles_mpegts_duplicates_and_arbitrary_text(

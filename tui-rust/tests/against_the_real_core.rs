@@ -5,7 +5,9 @@
 //! than failed when the binary is not built, the same way `tests/corpus/*`
 //! behaves, so `cargo test` is useful in a tree that has not run `rake`.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 
 use proptest::prelude::*;
 use serde_json::{json, Value};
@@ -19,24 +21,21 @@ use mtx_tui::model::State;
 // same name, so the application's own code could not be called from here at all.
 use mtx_tui::core::client::{CallError, Client};
 
-fn core_binary() -> Option<PathBuf> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()?
-        .join("src/mkvtoolnix-core/mkvtoolnix-core");
-
-    path.is_file().then_some(path)
-}
-
 /// A client in its own scratch directory, isolated the way the corpus isolates
 /// itself. Note what is *not* set: `HOME`. Overriding it defeats Qt's test mode
 /// -- the identification cache lands back in the user's real one -- and the
 /// core now refuses to start when that happens.
 fn connect(scratch: &Path) -> Option<Client> {
-    let binary = core_binary()?;
+    let binary = common::core_binary()?;
+    let qt_home = scratch.join(".qttest");
+    std::fs::create_dir_all(&qt_home).expect("create isolated qt cache dir");
+    let qt_home_str = qt_home.to_str().unwrap();
     let config = scratch.join("prefs.ini");
 
     let env = [
         ("MTXCORE_TEST_MODE", "1"),
+        ("CFFIXED_USER_HOME", qt_home_str),
+        ("XDG_CACHE_HOME", qt_home_str),
         ("MKVTOOLNIX_GUI_STATE_DIR", scratch.to_str().unwrap()),
         ("MKVTOOLNIX_GUI_CONFIG_FILE", config.to_str().unwrap()),
     ];
@@ -48,13 +47,9 @@ macro_rules! with_core {
     ($client:ident, $scratch:ident, $body:block) => {{
         let dir = tempfile::tempdir().expect("a scratch directory");
         let $scratch = dir.path();
-        let connection = connect($scratch);
-        match connection {
-            None => eprintln!("skipped: mkvtoolnix-core is not built (rake apps:core)"),
-            Some(mut $client) => {
-                $body
-                $client.shutdown();
-            }
+        if let Some(mut $client) = connect($scratch) {
+            $body
+            $client.shutdown();
         }
     }};
 }

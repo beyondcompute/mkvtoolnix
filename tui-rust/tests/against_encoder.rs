@@ -18,6 +18,8 @@
 //! `cargo build` in `encode-rust` is not a failure, and a test that fails for
 //! that reason would be turned off.
 
+mod common;
+
 use mtx_tui::app::Encoders;
 
 /// Where the test's own scratch goes. The sidecar is given a working directory
@@ -54,7 +56,7 @@ fn built() -> bool {
 #[test]
 fn the_sidecar_is_found_where_it_is_built() {
     if !built() {
-        eprintln!("skipping: mtx-encode is not built — run `cargo build` at the repository root");
+        common::skip_or_fail("mtx-encode is not built — run `cargo build` at the repository root");
         return;
     }
 
@@ -78,7 +80,7 @@ fn the_sidecar_is_found_where_it_is_built() {
 #[test]
 fn what_it_offers_is_worth_offering() {
     if !built() {
-        eprintln!("skipping: mtx-encode is not built — run `cargo build` at the repository root");
+        common::skip_or_fail("mtx-encode is not built — run `cargo build` at the repository root");
         return;
     }
 
@@ -88,7 +90,7 @@ fn what_it_offers_is_worth_offering() {
         // A machine without ffmpeg is a supported machine, and the rest of this
         // test is about ffmpeg's answer. Said out loud rather than passed
         // quietly, because "no ffmpeg" was also what a typo looked like.
-        eprintln!("skipping the rest: {:?}", encoders.why());
+        common::skip_or_fail(&format!("{:?}", encoders.why()));
         return;
     };
 
@@ -198,7 +200,7 @@ fn a_running_encode_reports_that_it_is_running() {
     // This one drives the front-end's own startup path into the real sidecar
     // into real ffmpeg, and asserts the one thing a user looks for.
     if !built() {
-        eprintln!("skipping: mtx-encode is not built — run `cargo build` at the repository root");
+        common::skip_or_fail("mtx-encode is not built — run `cargo build` at the repository root");
         return;
     }
 
@@ -206,12 +208,12 @@ fn a_running_encode_reports_that_it_is_running() {
     let (client, encoders) = mtx_tui::encoder::start(&scratch);
 
     let (Some(mut client), true) = (client, encoders.ready().is_some()) else {
-        eprintln!("skipping: {:?}", encoders.why());
+        common::skip_or_fail(&format!("{:?}", encoders.why()));
         return;
     };
 
     let Some(source) = a_source(&scratch) else {
-        eprintln!("skipping: ffmpeg would not make a source file");
+        common::skip_or_fail("ffmpeg would not make a source file");
         return;
     };
 

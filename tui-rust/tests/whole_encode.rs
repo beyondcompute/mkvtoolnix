@@ -16,6 +16,8 @@
 //! So this test asks the question a user asks: press the keys, wait, and look
 //! at the table.
 
+mod common;
+
 use mtx_tui::app::{self, Action, App};
 use mtx_tui::core::client::Client;
 use mtx_tui::model::State;
@@ -104,7 +106,10 @@ struct Harness {
 impl Harness {
     fn start(name: &str) -> Option<(Self, std::path::PathBuf)> {
         let scratch = scratch(name);
-        let source = a_file(&scratch)?;
+        let Some(source) = a_file(&scratch) else {
+            common::skip_or_fail("ffmpeg could not create source fixture");
+            return None;
+        };
         let harness = Self::start_with_source(scratch.clone(), &source)?;
         Some((harness, scratch))
     }
@@ -113,11 +118,7 @@ impl Harness {
         scratch: std::path::PathBuf,
         source: &std::path::Path,
     ) -> Option<Self> {
-        let core_binary = root().join("src/mkvtoolnix-core/mkvtoolnix-core");
-        if !core_binary.is_file() {
-            eprintln!("skipping: mkvtoolnix-core is not built (rake apps:core)");
-            return None;
-        }
+        let core_binary = common::core_binary()?;
 
         let qt_home = scratch.join(".qttest");
         let _ = std::fs::create_dir_all(&qt_home);
@@ -133,7 +134,7 @@ impl Harness {
         let (encoder, encoders) = mtx_tui::encoder::start(&scratch);
 
         if encoders.ready().is_none() {
-            eprintln!("skipping: {:?}", encoders.why());
+            common::skip_or_fail(&format!("{:?}", encoders.why()));
             return None;
         }
 
@@ -686,11 +687,11 @@ fn mp4_divergent_track_id_edit_reorder_encode_and_mux() {
         .arg(&source)
         .status();
     let Ok(status) = made else {
-        eprintln!("skipping: no ffmpeg");
+        common::skip_or_fail("no ffmpeg");
         return;
     };
     if !status.success() {
-        eprintln!("skipping: ffmpeg could not create divergent mp4");
+        common::skip_or_fail("ffmpeg could not create divergent mp4");
         return;
     }
 
@@ -867,11 +868,11 @@ fn gnarly_readonly_symlink_path_encode_and_mux() {
         .arg(&real_source)
         .status();
     let Ok(status) = made else {
-        eprintln!("skipping: no ffmpeg");
+        common::skip_or_fail("no ffmpeg");
         return;
     };
     if !status.success() {
-        eprintln!("skipping: ffmpeg could not create gnarly mkv");
+        common::skip_or_fail("ffmpeg could not create gnarly mkv");
         return;
     }
 
@@ -942,11 +943,11 @@ fn near_name_max_utf8_stem_encode_and_mux() {
         .arg(&source)
         .status();
     let Ok(status) = made else {
-        eprintln!("skipping: no ffmpeg");
+        common::skip_or_fail("no ffmpeg");
         return;
     };
     if !status.success() {
-        eprintln!("skipping: ffmpeg could not create long utf8 mkv");
+        common::skip_or_fail("ffmpeg could not create long utf8 mkv");
         return;
     }
 

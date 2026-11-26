@@ -83,7 +83,59 @@ module Mtx
           end
           fail "[#{spec[:label]}] rake #{task_name} failed" unless ok
         end
+
+        run_fuzz =
+          if ENV.key?("SANITIZER_FUZZ") && !ENV["SANITIZER_FUZZ"].empty?
+            ENV["SANITIZER_FUZZ"] != "0"
+          else
+            ENV["SANITIZER_TASKS"].nil? || ENV["SANITIZER_TASKS"].empty?
+          end
+        run_rust_fuzzers(root, wt_dir, mode_name, spec, run_env) if run_fuzz
       end
+    end
+
+    def self.run_rust_fuzzers(root, wt_dir, mode_name, spec, run_env)
+      unless system("cargo", "--version", out: File::NULL, err: File::NULL)
+        fail "[#{spec[:label]}] cargo not found on PATH with SANITIZER_FUZZ=1" if ENV["SANITIZER_FUZZ"] == "1"
+
+        warn "==> [#{spec[:label]}] Skipping Rust C++-driving fuzzers (cargo not found on PATH)"
+        return
+      end
+
+      core_bin    = File.join(wt_dir, "src", "mkvtoolnix-core", "mkvtoolnix-core")
+      harness_bin = File.join(wt_dir, "src", "model-harness", "model-harness")
+      merge_bin   = File.join(wt_dir, "src", "mkvmerge")
+      [core_bin, harness_bin, merge_bin].each do |bin|
+        fail "[#{spec[:label]}] expected sanitizer binary missing: #{bin}" unless File.executable?(bin)
+      end
+
+      fuzz_cases = ENV["PROPTEST_CASES"]
+      fuzz_cases = ENV["SANITIZER_FUZZ_CASES"] if fuzz_cases.nil? || fuzz_cases.empty?
+      fuzz_cases = (mode_name == "tsan" ? "8" : "12") if fuzz_cases.nil? || fuzz_cases.empty?
+
+      fuzz_env = run_env.merge(
+        "MTXCORE_BIN"      => core_bin,
+        "MTXHARNESS_BIN"   => harness_bin,
+        "MKVMERGE_BIN"     => merge_bin,
+        "MTX_STRICT_TESTS" => "1",
+        "PROPTEST_CASES"   => fuzz_cases,
+      )
+
+      puts "==> [#{spec[:label]}] Running Rust C++-driving fuzzers & stress suites (PROPTEST_CASES=#{fuzz_cases})"
+      ok = Dir.chdir(root) do
+        system(fuzz_env,
+               "cargo", "test", "-p", "mtx-tui",
+               "--test", "core_fuzzer",
+               "--test", "qt_differential_fuzzer",
+               "--test", "core_measure_stress",
+               "--", "--include-ignored") &&
+          system(fuzz_env,
+                 "cargo", "test", "-p", "mtx-tui",
+                 "--test", "tui_fuzzer",
+                 "tui_stage_live_core_invariants",
+                 "--", "--include-ignored")
+      end
+      fail "[#{spec[:label]}] Rust C++-driving fuzzers failed" unless ok
     end
 
     def self.clean

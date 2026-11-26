@@ -9,6 +9,16 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{json, Value};
 
+fn skip_or_fail(reason: &str) {
+    if matches!(
+        std::env::var("MTX_STRICT_TESTS").as_deref(),
+        Ok("1" | "true" | "TRUE" | "yes" | "YES")
+    ) {
+        panic!("MTX_STRICT_TESTS=1 refused silent skip: {reason}");
+    }
+    eprintln!("skipped: {reason}");
+}
+
 struct Sidecar {
     child: Child,
     input: ChildStdin,
@@ -729,7 +739,7 @@ fn a_side_surround_source_encodes_rather_than_being_refused() {
     let mut sidecar = Sidecar::start();
 
     if !have_ffmpeg(&mut sidecar) {
-        eprintln!("skipping: no ffmpeg");
+        skip_or_fail("no ffmpeg");
         return;
     }
 
@@ -756,7 +766,7 @@ fn a_side_surround_source_encodes_rather_than_being_refused() {
         .status();
 
     if !made.map(|status| status.success()).unwrap_or(false) {
-        eprintln!("skipping: ffmpeg would not make a 5.1(side) source");
+        skip_or_fail("ffmpeg would not make a 5.1(side) source");
         return;
     }
 
@@ -815,7 +825,7 @@ fn an_encoded_track_does_not_inherit_the_sources_size() {
     let mut sidecar = Sidecar::start();
 
     if !have_ffmpeg(&mut sidecar) {
-        eprintln!("skipping: no ffmpeg");
+        skip_or_fail("no ffmpeg");
         return;
     }
 
@@ -848,7 +858,7 @@ fn an_encoded_track_does_not_inherit_the_sources_size() {
         .status();
 
     if !made.map(|status| status.success()).unwrap_or(false) {
-        eprintln!("skipping: ffmpeg would not make the source");
+        skip_or_fail("ffmpeg would not make the source");
         return;
     }
 
@@ -901,7 +911,7 @@ fn an_index_that_names_a_video_stream_is_refused() {
     // ffmpeg -- or, worse, to succeed at the wrong thing.
     let mut sidecar = Sidecar::start();
     if !have_ffmpeg(&mut sidecar) {
-        eprintln!("skipping: no ffmpeg");
+        skip_or_fail("no ffmpeg");
         return;
     }
 
@@ -959,7 +969,7 @@ fn an_index_that_names_a_video_stream_is_refused() {
 fn audio_index_selects_the_intended_audio_stream_even_when_track_diverges() {
     let mut sidecar = Sidecar::start();
     if !have_ffmpeg(&mut sidecar) {
-        eprintln!("skipping: no ffmpeg");
+        skip_or_fail("no ffmpeg");
         return;
     }
 
@@ -1083,7 +1093,7 @@ fn ffprobe_audio_stream(path: &std::path::Path) -> (u64, String) {
 fn quad_and_high_rate_audio_encode_cleanly() {
     let mut sidecar = Sidecar::start();
     if !have_ffmpeg(&mut sidecar) {
-        eprintln!("skipping: no ffmpeg");
+        skip_or_fail("no ffmpeg");
         return;
     }
 
@@ -1172,7 +1182,7 @@ fn quad_and_high_rate_audio_encode_cleanly() {
 fn six_point_one_lossless_flac_skips_remix() {
     let mut sidecar = Sidecar::start();
     if !have_ffmpeg(&mut sidecar) {
-        eprintln!("skipping: no ffmpeg");
+        skip_or_fail("no ffmpeg");
         return;
     }
 
@@ -1181,7 +1191,7 @@ fn six_point_one_lossless_flac_skips_remix() {
         .as_array()
         .is_some_and(|encoders| encoders.iter().any(|enc| enc["name"].as_str() == Some("flac")));
     if !has_flac {
-        eprintln!("skipping: no flac encoder in ffmpeg build");
+        skip_or_fail("no flac encoder in ffmpeg build");
         return;
     }
 

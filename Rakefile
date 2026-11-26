@@ -1293,12 +1293,12 @@ namespace :tests do
     run "./tests/corpus/coverage.sh"
   end
 
-  desc "Build and run tests:fork with ASan + UBSan in a cached git worktree"
+  desc "Build and run tests:fork and Rust C++-driving fuzzers with ASan + UBSan in a cached git worktree"
   task :asan do
     Mtx::Sanitizers.run_mode("asan")
   end
 
-  desc "Build and run tests:fork with TSan in a cached git worktree"
+  desc "Build and run tests:fork and Rust C++-driving fuzzers with TSan in a cached git worktree"
   task :tsan do
     Mtx::Sanitizers.run_mode("tsan")
   end
