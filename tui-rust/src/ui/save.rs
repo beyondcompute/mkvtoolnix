@@ -43,12 +43,16 @@ fn actions(field: &Saving) -> Vec<path_box::Action> {
     actions
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) {
-    let Some(field) = view.mode.saving() else {
-        return;
-    };
+pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<path_box::Rendered> {
+    let field = view.mode.saving()?;
 
-    path_box::render(frame, area, view.layout, view.theme, surface(field));
+    Some(path_box::render(
+        frame,
+        area,
+        view.layout,
+        view.theme,
+        surface(field),
+    ))
 }
 
 fn surface(field: &Saving) -> path_box::Surface {

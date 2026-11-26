@@ -26,7 +26,7 @@ pub fn render(
     frame: &mut Frame,
     area: Rect,
     view: &View,
-) -> (Vec<super::Spot>, Option<super::Bar>) {
+) -> (Vec<super::Spot>, Option<super::Bar>, super::PaneBox) {
     let focused = view.focus == Focus::Files;
     let body = inner(view.layout, area);
 
@@ -181,5 +181,15 @@ pub fn render(
         view.dragging
             .filter(|drag| drag.pane() == crate::app::Pane::Files),
     );
-    (Vec::new(), bar)
+    (
+        Vec::new(),
+        bar,
+        super::PaneBox {
+            area,
+            body,
+            header: 0,
+            offset,
+            total,
+        },
+    )
 }

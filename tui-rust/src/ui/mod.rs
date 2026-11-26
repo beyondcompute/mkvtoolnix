@@ -161,13 +161,48 @@ impl Bar {
     }
 }
 
+/// Rendered geometry and scroll window of a scrollable pane, emitted directly by `render`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PaneBox {
+    pub area: Rect,
+    pub body: Rect,
+    pub header: u16,
+    pub offset: usize,
+    pub total: usize,
+}
+
+impl PaneBox {
+    pub fn visible_rows(&self) -> usize {
+        self.body.height.saturating_sub(self.header) as usize
+    }
+}
+
+/// Rendered geometry of the track table, including exact column spans and sticky-tags state.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TracksDrawn {
+    pub pane: PaneBox,
+    pub columns: Vec<(u16, u16, crate::layout::Column)>,
+    pub sticky_tags: bool,
+}
+
+/// Rendered main-pane geometry emitted directly by `ui::render`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PanesDrawn {
+    pub files: Option<PaneBox>,
+    pub tracks: Option<TracksDrawn>,
+    pub editor: Option<PaneBox>,
+}
+
 /// Interactive pointer targets produced while drawing a frame.
 #[derive(Debug, Default, Clone)]
 pub struct Drawn {
+    pub panes: PanesDrawn,
     pub hints: Vec<Spot>,
     pub bars: Vec<Bar>,
     pub log: Option<log::Page>,
     pub help: Option<help::Page>,
+    pub confirm: Option<confirm::Rendered>,
+    pub path_box: Option<path_box::Rendered>,
 }
 
 /// Draws a frame and returns its clickable and draggable regions.
@@ -176,15 +211,20 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
     let mut drawn = Drawn::default();
 
     if let Some(area) = panes.files {
-        let (spots, bar) = files::render(frame, area, view);
+        let (spots, bar, pane) = files::render(frame, area, view);
         drawn.hints.extend(spots);
         drawn.bars.extend(bar);
+        drawn.panes.files = Some(pane);
     }
 
-    drawn.bars.extend(tracks::render(frame, panes.tracks, view));
+    let (tracks_bar, tracks_drawn) = tracks::render(frame, panes.tracks, view);
+    drawn.bars.extend(tracks_bar);
+    drawn.panes.tracks = Some(tracks_drawn);
 
     if let Some(area) = panes.editor {
-        drawn.bars.extend(editor::render(frame, area, view));
+        let (bar, pane) = editor::render(frame, area, view);
+        drawn.bars.extend(bar);
+        drawn.panes.editor = Some(pane);
     }
 
     if let (Some(area), crate::app::Log::Viewer { position }) = (panes.log, view.log) {
@@ -197,19 +237,19 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
 
     // Render modal overlays last so they sit above pane borders.
     encode::render(frame, frame.area(), view);
-    open::render(frame, frame.area(), view);
-    save::render(frame, frame.area(), view);
-    confirm::render(frame, frame.area(), view);
+    drawn.path_box = open::render(frame, frame.area(), view)
+        .or_else(|| save::render(frame, frame.area(), view));
+    drawn.confirm = confirm::render(frame, frame.area(), view);
     drawn.help = help::render(frame, frame.area(), view);
     if let crate::app::Mode::CoverArt(editor) = view.mode {
         if let Some(picker) = &editor.picker {
-            open::render_image_picker(
+            drawn.path_box = Some(open::render_image_picker(
                 frame,
                 view.layout,
                 view.theme,
                 picker,
                 editor.error.as_deref(),
-            );
+            ));
         } else {
             let plan = editor.plan.clone().unwrap_or_default();
             let renames: Vec<_> = plan
@@ -236,6 +276,8 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
     match view.mode.covers_the_panes() {
         true => Drawn {
             help: drawn.help,
+            confirm: drawn.confirm,
+            path_box: drawn.path_box,
             ..Drawn::default()
         },
         false => drawn,

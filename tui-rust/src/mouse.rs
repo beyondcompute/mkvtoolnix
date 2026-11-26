@@ -33,17 +33,14 @@ pub struct Hit {
     pub edge: Option<Direction>,
 }
 
-/// Resolves screen coordinates `(x, y)` to a [`Hit`], or `None` outside the three main panes.
-pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Option<Hit> {
-    let panes = layout.split(area);
-
+/// Resolves screen coordinates `(x, y)` against the exact pane geometry emitted by [`crate::ui::render`].
+pub fn hit_drawn(panes: &crate::ui::PanesDrawn, x: u16, y: u16) -> Option<Hit> {
     if let Some(editor) = panes.editor
-        && contains(editor, x, y)
+        && contains(editor.area, x, y)
     {
-        let body = inner(layout, editor);
         return Some(Hit {
             pane: Pane::Properties,
-            row: row_in(body, x, y, 0, offsets.properties),
+            row: row_in(editor.body, x, y, editor.header, editor.offset),
             header: false,
             column: None,
             edge: None,
@@ -51,37 +48,79 @@ pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Opt
     }
 
     if let Some(files) = panes.files
-        && contains(files, x, y)
+        && contains(files.area, x, y)
     {
-        let body = inner(layout, files);
-
         return Some(Hit {
             pane: Pane::Files,
-            row: row_in(body, x, y, 0, offsets.files),
+            row: row_in(files.body, x, y, files.header, files.offset),
             header: false,
             column: None,
-            edge: edge_in(body, y, 0),
+            edge: edge_in(files.body, y, files.header),
         });
     }
 
-    if contains(panes.tracks, x, y) {
-        let body = inner(layout, panes.tracks);
-        let header = layout.tracks_header.height();
+    if let Some(tracks) = &panes.tracks
+        && contains(tracks.pane.area, x, y)
+    {
+        let body = tracks.pane.body;
+        let header = tracks.pane.header;
 
         return Some(Hit {
             pane: Pane::Tracks,
-            row: row_in(body, x, y, header, offsets.tracks),
+            row: row_in(body, x, y, header, tracks.pane.offset),
             header: (header > 0)
                 && (body.height > 0)
                 && (y == body.y)
                 && (x >= body.x)
                 && (x < body.x + body.width),
-            column: column_in(layout, body, x),
+            column: column_in_drawn(body, &tracks.columns, x),
             edge: edge_in(body, y, header),
         });
     }
 
     None
+}
+
+/// Resolves screen coordinates `(x, y)` to a [`Hit`], or `None` outside the three main panes.
+pub fn hit(layout: &Layout, area: Rect, offsets: Offsets, x: u16, y: u16) -> Option<Hit> {
+    let split = layout.split(area);
+    let tracks_body = inner(layout, split.tracks);
+    let shown = layout.columns_for(tracks_body.width);
+    let columns = crate::layout::starts_of(&shown)
+        .into_iter()
+        .zip(shown)
+        .map(|(start, (column, width))| (tracks_body.x.saturating_add(start), width, column))
+        .collect();
+
+    let panes = crate::ui::PanesDrawn {
+        files: split.files.map(|area| crate::ui::PaneBox {
+            area,
+            body: inner(layout, area),
+            header: 0,
+            offset: offsets.files,
+            total: 0,
+        }),
+        tracks: Some(crate::ui::TracksDrawn {
+            pane: crate::ui::PaneBox {
+                area: split.tracks,
+                body: tracks_body,
+                header: layout.tracks_header.height(),
+                offset: offsets.tracks,
+                total: 0,
+            },
+            columns,
+            sticky_tags: false,
+        }),
+        editor: split.editor.map(|area| crate::ui::PaneBox {
+            area,
+            body: inner(layout, area),
+            header: 0,
+            offset: offsets.properties,
+            total: 0,
+        }),
+    };
+
+    hit_drawn(&panes, x, y)
 }
 
 fn contains(area: Rect, x: u16, y: u16) -> bool {
@@ -117,23 +156,15 @@ fn edge_in(body: Rect, y: u16, header: u16) -> Option<Direction> {
     }
 }
 
-/// Resolves screen column `x` to a track table [`Column`] (`None` in inter-column gaps).
-fn column_in(layout: &Layout, body: Rect, x: u16) -> Option<Column> {
+/// Resolves screen column `x` to a track table [`Column`] from rendered column spans (`None` in inter-column gaps).
+fn column_in_drawn(body: Rect, columns: &[(u16, u16, Column)], x: u16) -> Option<Column> {
     if x < body.x || x >= body.x + body.width {
         return None;
     }
-    let shown = layout.columns_for(body.width);
 
-    for (index, start) in crate::layout::starts_of(&shown).into_iter().enumerate() {
-        let (column, width) = shown[index];
-        let left = body.x + start;
-
-        if x >= left && x < left + width {
-            return Some(column);
-        }
-    }
-
-    None
+    columns.iter().find_map(|&(left, width, column)| {
+        (x >= left && x < left.saturating_add(width)).then_some(column)
+    })
 }
 
 /// Application state about the target under the pointer needed to interpret a mouse event.
@@ -512,8 +543,14 @@ mod tests {
                 }
             }
 
-            let seen: Vec<Option<Column>> =
-                (body.x..body.x + body.width).map(|x| column_in(&layout, body, x)).collect();
+            let columns: Vec<_> = crate::layout::starts_of(&shown)
+                .into_iter()
+                .zip(shown.iter().copied())
+                .map(|(start, (column, width))| (body.x.saturating_add(start), width, column))
+                .collect();
+            let seen: Vec<Option<Column>> = (body.x..body.x + body.width)
+                .map(|x| column_in_drawn(body, &columns, x))
+                .collect();
 
             expected.resize(seen.len(), None);
             prop_assert_eq!(seen, expected);

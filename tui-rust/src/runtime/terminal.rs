@@ -410,8 +410,6 @@ pub fn interactive(
             }
 
             Event::Mouse(mouse) => {
-                let area = terminal.get_frame().area();
-
                 if application.mode().owns_the_keyboard() {
                     pointer.reset();
                 }
@@ -441,15 +439,14 @@ pub fn interactive(
                     continue;
                 }
 
-                if let Some(question) = application
-                    .mode()
-                    .confirming()
-                    .map(|c| c.question().to_owned())
-                {
+                if application.mode().confirming().is_some() {
                     use crossterm::event::{MouseButton, MouseEventKind};
                     if let (MouseEventKind::Down(MouseButton::Left), Some(Some(answer))) = (
                         mouse.kind,
-                        ui::confirm::hit(area, &question, mouse.column, mouse.row),
+                        drawn
+                            .confirm
+                            .as_ref()
+                            .and_then(|box_| box_.hit(mouse.column, mouse.row)),
                     ) && let Some(request) = application.answer(answer)
                     {
                         apply(
@@ -464,14 +461,11 @@ pub fn interactive(
                     continue;
                 }
 
-                if let Some(field) = application.mode().opening() {
-                    let landed = ui::open::hit(
-                        area,
-                        field,
-                        &application.state,
-                        mouse.column,
-                        mouse.row,
-                    );
+                if application.mode().opening().is_some() {
+                    let landed = drawn
+                        .path_box
+                        .as_ref()
+                        .and_then(|box_| box_.hit(mouse.column, mouse.row));
 
                     use crossterm::event::{MouseButton, MouseEventKind};
 
@@ -492,7 +486,10 @@ pub fn interactive(
                 }
 
                 if let Some(field) = application.mode().saving() {
-                    let landed = ui::save::hit(area, field, mouse.column, mouse.row);
+                    let landed = drawn
+                        .path_box
+                        .as_ref()
+                        .and_then(|box_| box_.hit(mouse.column, mouse.row));
 
                     use crossterm::event::{MouseButton, MouseEventKind};
                     match (mouse.kind, landed) {
@@ -656,12 +653,7 @@ pub fn interactive(
                     ) {
                         reordering = None;
                     }
-                    let offsets = mouse::Offsets {
-                        tracks: application.tracks.offset(),
-                        files: application.files.offset(),
-                        properties: application.properties.scroll(),
-                    };
-                    let landed = mouse::hit(&settings, area, offsets, mouse.column, mouse.row);
+                    let landed = mouse::hit_drawn(&drawn.panes, mouse.column, mouse.row);
                     let over = landed.and_then(|landed| landed.row.map(|row| (landed.pane, row)));
 
                     let (cursor, target, movable) = match over {
@@ -684,25 +676,32 @@ pub fn interactive(
                         _ => (0, None, false),
                     };
 
-                    let sticky_tags =
-                        app::tags_captions_stuck(&application.rows(), application.tracks.offset());
+                    let sticky_tags = drawn
+                        .panes
+                        .tracks
+                        .as_ref()
+                        .is_some_and(|tracks| tracks.sticky_tags);
                     let covered = application.mode().covers_the_panes();
 
                     let edge = landed.and_then(|landed| match landed.pane {
-                        app::Pane::Tracks => mouse::drag_edge(
-                            landed.pane,
-                            landed.edge,
-                            application.tracks.offset(),
-                            track_rows,
-                            application.rows().len(),
-                        ),
-                        app::Pane::Files => mouse::drag_edge(
-                            landed.pane,
-                            landed.edge,
-                            application.files.offset(),
-                            file_rows,
-                            application.state.files.len(),
-                        ),
+                        app::Pane::Tracks => drawn.panes.tracks.as_ref().and_then(|tracks| {
+                            mouse::drag_edge(
+                                landed.pane,
+                                landed.edge,
+                                tracks.pane.offset,
+                                tracks.pane.visible_rows(),
+                                tracks.pane.total,
+                            )
+                        }),
+                        app::Pane::Files => drawn.panes.files.and_then(|files| {
+                            mouse::drag_edge(
+                                landed.pane,
+                                landed.edge,
+                                files.offset,
+                                files.visible_rows(),
+                                files.total,
+                            )
+                        }),
                         app::Pane::Properties => None,
                     });
 

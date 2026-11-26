@@ -5573,3 +5573,67 @@ fn a_toggle_is_a_padded_cell_and_a_flag_names_itself() {
         "a track that is neither says nothing:\n{text}"
     );
 }
+
+#[test]
+fn rendered_drawn_hit_targets_match_visible_buffer_across_sizes() {
+    let state = sample_state();
+    let layout = Layout::default();
+
+    let mut confirm_app = mtx_tui::app::App::new(state.clone());
+    confirm_app.confirm_incomplete_mux(false);
+    let confirm_mode = confirm_app.mode().clone();
+
+    let mut save_app = mtx_tui::app::App::new(state.clone());
+    save_app.set_viewport(20, 20, 20, 20);
+    save_app.act(mtx_tui::app::Action::EditDestination);
+    let save_mode = save_app.mode().clone();
+
+    for (width, height) in [(4, 4), (10, 4), (19, 10), (20, 6), (40, 12), (80, 24), (120, 35)] {
+        // Confirm modal: every emitted button rect must sit inside inner bounds and draw `[`..`]`.
+        let (buf, drawn) = render_in_mode(&state, &layout, width, height, &confirm_mode);
+        let confirm = drawn.confirm.as_ref().expect("confirm rendered geometry");
+        assert!(drawn.hints.is_empty() && drawn.bars.is_empty() && drawn.panes.tracks.is_none());
+        for &(rect, answer) in &confirm.buttons {
+            assert!(rect.width >= 2 && rect.height == 1);
+            assert!(rect.x > confirm.area.x && rect.x + rect.width < confirm.area.x + confirm.area.width);
+            assert!(rect.y > confirm.area.y && rect.y < confirm.area.y + confirm.area.height - 1);
+            assert_eq!(buf[(rect.x, rect.y)].symbol(), "[");
+            assert_eq!(buf[(rect.x + rect.width - 1, rect.y)].symbol(), "]");
+            assert_eq!(confirm.hit(rect.x, rect.y), Some(Some(answer)));
+            assert_eq!(confirm.hit(rect.x + rect.width - 1, rect.y), Some(Some(answer)));
+        }
+
+        // Save modal: every emitted row & button rect must sit inside inner bounds; buttons draw `[`..`]`.
+        let (buf, drawn) = render_in_mode(&state, &layout, width, height, &save_mode);
+        let path_box = drawn.path_box.as_ref().expect("save rendered geometry");
+        assert!(drawn.hints.is_empty() && drawn.bars.is_empty() && drawn.panes.tracks.is_none());
+        for &(rect, row_idx) in &path_box.rows {
+            assert!(rect.width > 0 && rect.height == 1);
+            assert!(rect.x > path_box.area.x && rect.x + rect.width < path_box.area.x + path_box.area.width);
+            assert!(rect.y > path_box.area.y && rect.y < path_box.area.y + path_box.area.height - 1);
+            assert_eq!(path_box.hit(rect.x, rect.y), Some(Some(row_idx)));
+        }
+        for &(rect, action_idx) in &path_box.buttons {
+            assert!(rect.width >= 2 && rect.height == 1);
+            assert!(rect.x > path_box.area.x && rect.x + rect.width < path_box.area.x + path_box.area.width);
+            assert!(rect.y > path_box.area.y && rect.y < path_box.area.y + path_box.area.height - 1);
+            assert_eq!(buf[(rect.x, rect.y)].symbol(), "[");
+            assert_eq!(buf[(rect.x + rect.width - 1, rect.y)].symbol(), "]");
+            assert_eq!(path_box.hit(rect.x, rect.y), Some(Some(action_idx)));
+        }
+
+        // Main browsing panes: `hit_drawn` must agree with `panes` and never report out-of-bounds hits.
+        let (_, drawn) = render_with_spots(&state, &layout, width, height);
+        assert!(drawn.confirm.is_none() && drawn.path_box.is_none());
+        if let Some(tracks) = &drawn.panes.tracks
+            && tracks.pane.visible_rows() > 0
+            && tracks.pane.body.width > 0
+        {
+            let first_y = tracks.pane.body.y + tracks.pane.header;
+            let hit = mtx_tui::mouse::hit_drawn(&drawn.panes, tracks.pane.body.x, first_y)
+                .expect("first track row hit");
+            assert_eq!(hit.pane, mtx_tui::app::Pane::Tracks);
+            assert_eq!(hit.row, Some(tracks.pane.offset));
+        }
+    }
+}

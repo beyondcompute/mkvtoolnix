@@ -20,18 +20,16 @@ pub fn hit(
     path_box::hit(area, &surface(field, state), x, y)
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) {
-    let Some(field) = view.mode.opening() else {
-        return;
-    };
+pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<path_box::Rendered> {
+    let field = view.mode.opening()?;
 
-    path_box::render(
+    Some(path_box::render(
         frame,
         area,
         view.layout,
         view.theme,
         surface(field, view.state),
-    );
+    ))
 }
 
 pub fn render_image_picker(
@@ -40,14 +38,14 @@ pub fn render_image_picker(
     theme: &Theme,
     field: &Opening,
     error: Option<&str>,
-) {
+) -> path_box::Rendered {
     path_box::render(
         frame,
         frame.area(),
         layout,
         theme,
         listing(field, " open image ".to_owned(), error),
-    );
+    )
 }
 
 /// Superscript mark position when more than one file is marked.

@@ -24,9 +24,34 @@ fn answers(chosen: Option<bool>) -> Vec<path_box::Action> {
     ]
 }
 
+/// Rendered interactive geometry of a confirmation dialog, emitted directly by `render`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rendered {
+    pub area: Rect,
+    pub buttons: Vec<(Rect, bool)>,
+}
+
+impl Rendered {
+    /// Hit-tests `(x, y)`: `None` outside the box, `Some(None)` inside off buttons,
+    /// `Some(Some(answer))` on a visible button.
+    pub fn hit(&self, x: u16, y: u16) -> Option<Option<bool>> {
+        let point = (x, y).into();
+        if !self.area.contains(point) {
+            return None;
+        }
+        Some(
+            self.buttons
+                .iter()
+                .find_map(|(rect, answer)| rect.contains(point).then_some(*answer)),
+        )
+    }
+}
+
 struct Placement {
     area: Rect,
+    inner: Rect,
     lines: Vec<String>,
+    #[cfg(test)]
     buttons_y: u16,
 }
 
@@ -42,83 +67,87 @@ impl Placement {
             width,
             height,
         };
+        let inner = Rect {
+            x: area.x + 1.min(width),
+            y: area.y + 1.min(height),
+            width: width.saturating_sub(2),
+            height: height.saturating_sub(2),
+        };
 
         Self {
+            #[cfg(test)]
             buttons_y: area.y + 1 + lines.len() as u16 + 1,
             area,
+            inner,
             lines,
         }
     }
-
-    fn holds(&self, x: u16, y: u16) -> bool {
-        x >= self.area.x
-            && x < self.area.x + self.area.width
-            && y >= self.area.y
-            && y < self.area.y + self.area.height
-    }
-
-    fn inner(&self) -> usize {
-        self.area.width.saturating_sub(2) as usize
-    }
 }
 
-/// Hit-tests a click at `(x, y)`: `None` outside the box, `Some(None)` inside off buttons, `Some(Some(answer))` on a button.
-pub fn hit(area: Rect, question: &str, x: u16, y: u16) -> Option<Option<bool>> {
+fn build(
+    area: Rect,
+    question: &str,
+    chosen: Option<bool>,
+    theme: &crate::theme::Theme,
+) -> (Vec<Line<'static>>, Rendered) {
     let placement = Placement::of(area, question);
-    if !placement.holds(x, y) {
-        return None;
-    }
-
-    let inner_right = placement.area.x + placement.area.width.saturating_sub(1);
-    let inner_bottom = placement.area.y + placement.area.height.saturating_sub(1);
-    if x <= placement.area.x
-        || x >= inner_right
-        || y <= placement.area.y
-        || y >= inner_bottom
-        || y != placement.buttons_y
-    {
-        return Some(None);
-    }
-
-    let relative = (x - (placement.area.x + 1)) as usize;
-    Some(
-        path_box::button_positions(placement.inner(), &answers(None))
-            .into_iter()
-            .find_map(|(from, to, at)| {
-                (to.saturating_sub(from) >= 2 && relative >= from && relative < to)
-                    .then_some(at == 1)
-            }),
-    )
-}
-
-pub fn render(frame: &mut Frame, area: Rect, view: &View) {
-    let Some(confirm) = view.mode.confirming() else {
-        return;
-    };
-
-    let placement = Placement::of(area, confirm.question());
-    let width = placement.inner();
+    let width = usize::from(placement.inner.width);
 
     let mut lines: Vec<Line<'static>> = placement
         .lines
         .iter()
-        .map(|line| Line::from(Span::styled(format!(" {line}"), view.theme.notice())))
+        .map(|line| Line::from(Span::styled(format!(" {line}"), theme.notice())))
         .collect();
     lines.push(Line::from(""));
 
-    lines.push(path_box::action_line(
+    let buttons_row = lines.len();
+    let (action_line, raw_buttons) = path_box::action_line_with_rects(
+        placement.inner.x,
+        placement.inner.y.saturating_add(buttons_row as u16),
         width,
-        &answers(confirm.chosen()),
-        view.theme,
-    ));
+        &answers(chosen),
+        theme,
+    );
+    lines.push(action_line);
 
-    let footer = format!(" {}", crate::app::confirm_keys_row(confirm.chosen().is_some()));
+    let footer = format!(" {}", crate::app::confirm_keys_row(chosen.is_some()));
     lines.push(Line::from(Span::styled(
         fit(&footer, width),
-        view.theme.footer(),
+        theme.footer(),
     )));
 
-    frame.render_widget(Clear, placement.area);
+    let buttons = if placement.inner.width > 0 && buttons_row < usize::from(placement.inner.height)
+    {
+        raw_buttons
+            .into_iter()
+            .map(|(rect, at)| (rect, at == 1))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    (
+        lines,
+        Rendered {
+            area: placement.area,
+            buttons,
+        },
+    )
+}
+
+/// Hit-tests a click at `(x, y)`: `None` outside the box, `Some(None)` inside off buttons, `Some(Some(answer))` on a button.
+pub fn hit(area: Rect, question: &str, x: u16, y: u16) -> Option<Option<bool>> {
+    build(area, question, None, &crate::theme::Theme::dark())
+        .1
+        .hit(x, y)
+}
+
+pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<Rendered> {
+    let confirm = view.mode.confirming()?;
+
+    let (lines, rendered) = build(area, confirm.question(), confirm.chosen(), view.theme);
+
+    frame.render_widget(Clear, rendered.area);
     frame.render_widget(
         Paragraph::new(lines).block(super::titled_block(
             view.layout,
@@ -126,8 +155,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) {
             Line::from(Span::styled(" confirm ", view.theme.heading())),
             true,
         )),
-        placement.area,
+        rendered.area,
     );
+    Some(rendered)
 }
 
 #[cfg(test)]
@@ -175,7 +205,7 @@ mod tests {
         // Normal terminal: clicking inside yes/no buttons still works.
         let normal = Rect::new(0, 0, 80, 24);
         let placement = Placement::of(normal, "Replace?");
-        let buttons = path_box::button_positions(placement.inner(), &answers(None));
+        let buttons = path_box::button_positions(usize::from(placement.inner.width), &answers(None));
         let (yes_from, _, _) = buttons.iter().find(|(_, _, at)| *at == 1).copied().unwrap();
         let (no_from, _, _) = buttons.iter().find(|(_, _, at)| *at == 0).copied().unwrap();
         assert_eq!(

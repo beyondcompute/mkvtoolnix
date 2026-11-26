@@ -602,7 +602,7 @@ fn glyph_at(view: &View, width: u16) -> usize {
         .unwrap_or(TICK_FALLBACK + 2)
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> {
+pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>, super::TracksDrawn) {
     let focused = view.focus == Focus::Tracks;
     let body = inner(view.layout, area);
 
@@ -751,7 +751,26 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
         language_hints(frame, area, view, row);
     }
 
-    bar
+    let columns = crate::layout::starts_of(&shown)
+        .into_iter()
+        .zip(shown.iter())
+        .map(|(start, &(column, width))| (body.x.saturating_add(start), width, column))
+        .collect();
+
+    (
+        bar,
+        super::TracksDrawn {
+            pane: super::PaneBox {
+                area,
+                body,
+                header: header_height,
+                offset,
+                total: listed.len(),
+            },
+            columns,
+            sticky_tags: scrolled_past,
+        },
+    )
 }
 
 /// Captions for the stacked tags table, including the tri-state toggle-all tick (`✓`, `–`, or ` `).

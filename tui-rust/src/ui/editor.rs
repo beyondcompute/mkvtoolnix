@@ -102,7 +102,7 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> {
+pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>, super::PaneBox) {
     let focused = view.focus == Focus::Properties;
     let body = inner(view.layout, area);
 
@@ -179,7 +179,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<super::Bar> 
     );
     tee_headings(frame, area, &pane.headings, offset, rows);
 
-    bar
+    (
+        bar,
+        super::PaneBox {
+            area,
+            body,
+            header: 0,
+            offset,
+            total: pane.lines.len(),
+        },
+    )
 }
 
 /// Stamps `├` into the left border beside visible section headings.

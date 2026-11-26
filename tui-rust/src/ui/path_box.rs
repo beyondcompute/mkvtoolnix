@@ -70,9 +70,8 @@ struct Placement {
     capacity: usize,
     shown: usize,
     from: usize,
-    rows_y: u16,
     status: bool,
-    actions_y: Option<u16>,
+    actions: bool,
 }
 
 impl Placement {
@@ -121,7 +120,6 @@ impl Placement {
             width: width.saturating_sub(2 * BORDER),
             height: height.saturating_sub(FRAME),
         };
-        let rows_y = inner.y + fields as u16 + u16::from(gap);
 
         Self {
             area,
@@ -131,44 +129,59 @@ impl Placement {
             capacity,
             shown,
             from: window(surface.at, surface.rows.len(), capacity),
-            rows_y,
             status,
-            actions_y: actions.then_some(rows_y + capacity as u16 + u16::from(status)),
+            actions,
         }
+    }
+}
+
+/// Rendered interactive geometry of a path dialog, emitted directly by `render`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rendered {
+    pub area: Rect,
+    pub rows: Vec<(Rect, usize)>,
+    pub buttons: Vec<(Rect, usize)>,
+}
+
+impl Rendered {
+    /// Hit-tests `(x, y)`: `None` outside the dialog, `Some(None)` inside off controls,
+    /// `Some(Some(index))` on a visible list row or action button.
+    pub fn hit(&self, x: u16, y: u16) -> Option<Option<usize>> {
+        let point = (x, y).into();
+        if !self.area.contains(point) {
+            return None;
+        }
+        if let Some(entry) = self
+            .rows
+            .iter()
+            .find_map(|(rect, at)| rect.contains(point).then_some(*at))
+        {
+            return Some(Some(entry));
+        }
+        Some(
+            self.buttons
+                .iter()
+                .find_map(|(rect, at)| rect.contains(point).then_some(*at)),
+        )
     }
 }
 
 pub fn hit(area: Rect, surface: &Surface, x: u16, y: u16) -> Option<Option<usize>> {
     let placement = Placement::of(area, surface);
-    let point = (x, y).into();
-    if !placement.area.contains(point) {
-        return None;
-    }
-    if !placement.inner.contains(point) {
-        return Some(None);
-    }
-
-    if y >= placement.rows_y && y < placement.rows_y + placement.shown as u16 {
-        return Some(Some(placement.from + (y - placement.rows_y) as usize));
-    }
-
-    if Some(y) != placement.actions_y {
-        return Some(None);
-    }
-    let width = usize::from(placement.inner.width);
-    let relative = usize::from(x - placement.inner.x);
-    Some(
-        button_positions(width, &surface.actions)
-            .into_iter()
-            .find_map(|(from, to, at)| {
-                (to - from >= 2 && (from..to).contains(&relative)).then_some(at)
-            }),
-    )
+    build_body(surface, &Theme::dark(), &placement)
+        .1
+        .hit(x, y)
 }
 
-pub fn render(frame: &mut Frame, area: Rect, layout: &Layout, theme: &Theme, surface: Surface) {
+pub fn render(
+    frame: &mut Frame,
+    area: Rect,
+    layout: &Layout,
+    theme: &Theme,
+    surface: Surface,
+) -> Rendered {
     let placement = Placement::of(area, &surface);
-    let lines = body(&surface, theme, &placement);
+    let (lines, rendered) = build_body(&surface, theme, &placement);
 
     frame.render_widget(Clear, placement.area);
     frame.render_widget(
@@ -180,11 +193,21 @@ pub fn render(frame: &mut Frame, area: Rect, layout: &Layout, theme: &Theme, sur
         )),
         placement.area,
     );
+    rendered
 }
 
-fn body(surface: &Surface, theme: &Theme, placement: &Placement) -> Vec<Line<'static>> {
+fn build_body(
+    surface: &Surface,
+    theme: &Theme,
+    placement: &Placement,
+) -> (Vec<Line<'static>>, Rendered) {
+    let mut rendered = Rendered {
+        area: placement.area,
+        rows: Vec::new(),
+        buttons: Vec::new(),
+    };
     if placement.inner.height == 0 {
-        return Vec::new();
+        return (Vec::new(), rendered);
     }
     let width = placement.inner.width;
     let path = theme.destination();
@@ -213,12 +236,25 @@ fn body(surface: &Surface, theme: &Theme, placement: &Placement) -> Vec<Line<'st
             theme.read_only(),
         )));
     } else {
-        for row in surface
+        for (offset, row) in surface
             .rows
             .iter()
             .skip(placement.from)
             .take(placement.shown)
+            .enumerate()
         {
+            let row_line = lines.len();
+            if width > 0 && row_line < placement.inner.height as usize {
+                rendered.rows.push((
+                    Rect::new(
+                        placement.inner.x,
+                        placement.inner.y + row_line as u16,
+                        width,
+                        1,
+                    ),
+                    placement.from + offset,
+                ));
+            }
             let style = if row.chosen {
                 theme.text_entry()
             } else if row.dim {
@@ -256,19 +292,41 @@ fn body(surface: &Surface, theme: &Theme, placement: &Placement) -> Vec<Line<'st
         });
         lines.push(status);
     }
-    if placement.actions_y.is_some() {
-        lines.push(action_line(width as usize, &surface.actions, theme));
+    if placement.actions {
+        let action_row = lines.len();
+        let (line, buttons) = action_line_with_rects(
+            placement.inner.x,
+            placement.inner.y.saturating_add(action_row as u16),
+            width as usize,
+            &surface.actions,
+            theme,
+        );
+        if width > 0 && action_row < placement.inner.height as usize {
+            rendered.buttons = buttons;
+        }
+        lines.push(line);
     }
     let footer = match (&surface.error, placement.status) {
         (Some(error), false) => fit(&format!(" {error} ·{}", surface.footer), width as usize),
         _ => fit(&surface.footer, width as usize),
     };
     lines.push(Line::from(Span::styled(footer, theme.footer())));
-    lines
+    (lines, rendered)
 }
 
 pub(super) fn action_line(width: usize, actions: &[Action], theme: &Theme) -> Line<'static> {
+    action_line_with_rects(0, 0, width, actions, theme).0
+}
+
+pub(super) fn action_line_with_rects(
+    x: u16,
+    y: u16,
+    width: usize,
+    actions: &[Action],
+    theme: &Theme,
+) -> (Line<'static>, Vec<(Rect, usize)>) {
     let mut spans = Vec::new();
+    let mut rects = Vec::new();
     let mut used = 0;
     for ((from, to, _), action) in button_positions(width, actions).into_iter().zip(actions) {
         let slot = to.saturating_sub(from);
@@ -286,10 +344,17 @@ pub(super) fn action_line(width: usize, actions: &[Action], theme: &Theme) -> Li
         } else {
             theme.normal()
         };
+        let start = from + left_pad;
+        if drawn_width >= 2 && start + drawn_width <= width {
+            rects.push((
+                Rect::new(x.saturating_add(start as u16), y, drawn_width as u16, 1),
+                action.at,
+            ));
+        }
         spans.push(Span::styled(label, style));
-        used = from + left_pad + drawn_width;
+        used = start + drawn_width;
     }
-    Line::from(spans)
+    (Line::from(spans), rects)
 }
 
 /// Horizontal `(start, end, action_index)` spans for centred action buttons within `width`.
@@ -438,7 +503,7 @@ mod tests {
             footer: "esc cancel".into(),
         };
         let placement = Placement::of(Rect::new(0, 0, 30, 20), &surface);
-        let lines = body(&surface, &theme, &placement);
+        let (lines, _) = build_body(&surface, &theme, &placement);
         // Ensure no line exceeds placement.inner.width
         for line in &lines {
             let width: usize = line.spans.iter().map(|s| super::super::display_width(&s.content)).sum();
@@ -468,7 +533,7 @@ mod tests {
         };
         let placement = Placement::of(Rect::new(0, 0, 50, 20), &surface);
         assert!(placement.status, "status line should be allocated when there is an error and actions is empty");
-        let lines = body(&surface, &theme, &placement);
+        let (lines, _) = build_body(&surface, &theme, &placement);
         let last_line = lines.last().expect("footer line");
         let rendered: String = last_line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(rendered.contains("enter open  esc cancel"), "footer must retain key hints without clipping: {rendered}");
@@ -503,11 +568,10 @@ mod tests {
             capacity: 1,
             shown: 1,
             gap: false,
-            rows_y: 1,
             status: false,
-            actions_y: None,
+            actions: false,
         };
-        let lines = body(&surface, &theme, &placement);
+        let (lines, _) = build_body(&surface, &theme, &placement);
         let file_line = &lines[0];
         let shown_span = &file_line.spans[1];
         assert_eq!(shown_span.content, "12345", "5-char name should fit in 8-cell width with 3-cell marks");
