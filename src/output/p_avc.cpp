@@ -22,6 +22,7 @@
 #include "common/list_utils.h"
 #include "common/mpeg.h"
 #include "common/strings/formatting.h"
+#include "merge/connection_checks.h"
 #include "merge/output_control.h"
 #include "output/p_avc.h"
 
@@ -124,10 +125,7 @@ avc_video_packetizer_c::can_connect_to(generic_packetizer_c *src,
   if (!vsrc)
     return CAN_CONNECT_NO_FORMAT;
 
-  if (m_ti.m_private_data && vsrc->m_ti.m_private_data && memcmp(m_ti.m_private_data->get_buffer(), vsrc->m_ti.m_private_data->get_buffer(), m_ti.m_private_data->get_size())) {
-    error_message = fmt::format(FY("The codec's private data does not match. Both have the same length ({0}) but different content."), m_ti.m_private_data->get_size());
-    return CAN_CONNECT_MAYBE_CODECPRIVATE;
-  }
+  connect_check_codec_private(vsrc);
 
   return CAN_CONNECT_YES;
 }
