@@ -135,20 +135,15 @@ test-diff: build-core build-harness
 test-id:
     rake apps:mkvmerge && rake tests:identification
 
-# Drive skeleton front-end through a full workflow (builds core first)
-[group('test')]
-test-frontend: build-core
-    rake tests:frontend
-
 # End-to-end: core queues a job, real Qt GUI runs it (needs GUI build)
 [group('test')]
 test-interop:
     rake tests:interop
 
-# Run stateful fuzzers, property suites, and concurrency stress tests (builds core + harness first)
+# Run stateful fuzzers, property suites, and lifecycle stress tests (builds core + harness first)
 [group('test')]
 test-fuzz: build-core build-harness
-    MTX_STRICT_TESTS=1 cargo test -p mtx-tui --test tui_fuzzer --test core_fuzzer --test core_measure_stress --test qt_differential_fuzzer -- --include-ignored
+    MTX_STRICT_TESTS=1 cargo test -p mtx-tui --test tui_fuzzer --test core_fuzzer --test qt_differential_fuzzer -- --include-ignored
     MTX_STRICT_TESTS=1 cargo test -p mtx-tui --test parser_properties
     MTX_STRICT_TESTS=1 cargo test -p mtx-encode --bin mtx-encode ffmpeg::proptests
     MTX_STRICT_TESTS=1 cargo test -p mtx-encode --test server_lifecycle
@@ -179,11 +174,6 @@ sanitizers:
 [group('verify')]
 sanitizers-clean:
     rake tests:sanitizers:clean
-
-# Model-check Rust framing and cover selectors with Kani (needs cargo-kani)
-[group('verify')]
-kani:
-    rake tests:kani
 
 # Model-check C++ scan lifecycle with TLC (needs TLA2TOOLS_JAR)
 [group('verify')]

@@ -208,31 +208,36 @@ impl CoverArt {
     }
 }
 
-#[cfg(kani)]
-mod proofs {
+#[cfg(test)]
+mod tests {
     use super::*;
 
-    fn image() -> ImageId {
-        ImageId(kani::any())
-    }
+    const POOL: [ImageId; 5] = [ImageId(0), ImageId(1), ImageId(2), ImageId(3), ImageId(4)];
 
-    fn pair() -> CoverPair {
-        if kani::any() {
-            CoverPair::WithoutFull(match kani::any::<u8>() % 3 {
-                0 => SmallWithoutFull::DefaultOnFirstFill,
-                1 => SmallWithoutFull::None,
-                _ => SmallWithoutFull::Attached(image()),
-            })
-        } else {
-            CoverPair::WithFull {
-                full: image(),
-                small: match kani::any::<u8>() % 3 {
-                    0 => SmallWithFull::Generate,
-                    1 => SmallWithFull::None,
-                    _ => SmallWithFull::Attached(image()),
-                },
+    fn all_pairs(pool: &[ImageId]) -> Vec<CoverPair> {
+        let mut pairs = Vec::with_capacity(2 + pool.len() * (3 + pool.len()));
+        pairs.push(CoverPair::WithoutFull(SmallWithoutFull::DefaultOnFirstFill));
+        pairs.push(CoverPair::WithoutFull(SmallWithoutFull::None));
+        for &img in pool {
+            pairs.push(CoverPair::WithoutFull(SmallWithoutFull::Attached(img)));
+        }
+        for &full in pool {
+            pairs.push(CoverPair::WithFull {
+                full,
+                small: SmallWithFull::None,
+            });
+            pairs.push(CoverPair::WithFull {
+                full,
+                small: SmallWithFull::Generate,
+            });
+            for &small in pool {
+                pairs.push(CoverPair::WithFull {
+                    full,
+                    small: SmallWithFull::Attached(small),
+                });
             }
         }
+        pairs
     }
 
     fn unique(art: CoverArt) -> bool {
@@ -249,53 +254,91 @@ mod proofs {
         true
     }
 
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn cover_selector_transition_preserves_invariants() {
-        let before = CoverArt {
-            poster: pair(),
-            landscape: pair(),
-        };
-        kani::assume(unique(before));
-        let slot = Slot::ALL[kani::any::<usize>() % 4];
-        let choice = match kani::any::<u8>() % 3 {
-            0 => Choice::None,
-            1 => Choice::Generate,
-            _ => Choice::Attached(image()),
-        };
-        let Some(after) = before.choose(slot, choice) else {
-            return;
-        };
+    #[test]
+    fn cover_selector_transition_preserves_invariants_exhaustively() {
+        let pairs = all_pairs(&POOL);
+        let mut choices = vec![Choice::None, Choice::Generate];
+        choices.extend(POOL.into_iter().map(Choice::Attached));
 
-        assert!(unique(after));
-        for row in Slot::ALL {
-            if after.choice(row) == Choice::Generate {
-                assert!(matches!(
-                    after.choice(row.parent().unwrap()),
-                    Choice::Attached(_)
-                ));
-            }
-            if row.is_landscape() != slot.is_landscape() {
-                assert_eq!(after.choice(row), before.choice(row));
+        for &poster in &pairs {
+            for &landscape in &pairs {
+                let before = CoverArt { poster, landscape };
+                if !unique(before) {
+                    continue;
+                }
+                for slot in Slot::ALL {
+                    for &choice in &choices {
+                        let invalid_dup = matches!(choice, Choice::Attached(id)
+                            if before.slot_of(id).is_some_and(|occ| occ != slot));
+                        let invalid_gen = choice == Choice::Generate
+                            && slot
+                                .parent()
+                                .is_none_or(|p| before.choice(p) == Choice::None);
+                        let res = before.choose(slot, choice);
+                        if invalid_dup || invalid_gen {
+                            assert_eq!(res, None, "{before:?} -> ({slot:?}, {choice:?})");
+                            continue;
+                        }
+                        let after = res.expect("valid transition should succeed");
+                        assert!(unique(after), "duplicate image after {slot:?} = {choice:?}");
+                        assert_eq!(after.choice(slot), choice);
+                        for row in Slot::ALL {
+                            if after.choice(row) == Choice::Generate {
+                                assert!(matches!(
+                                    after.choice(row.parent().unwrap()),
+                                    Choice::Attached(_)
+                                ));
+                            }
+                            if row.is_landscape() != slot.is_landscape() {
+                                assert_eq!(after.choice(row), before.choice(row));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn full_cover_selection_preserves_an_explicit_small_choice() {
-        let before = CoverArt {
-            poster: pair(),
-            landscape: CoverPair::default(),
-        };
-        kani::assume(unique(before));
-        let Some(after) = before.choose(Slot::Poster, Choice::Attached(image())) else {
-            return;
-        };
-        let expected = match before.poster {
-            CoverPair::WithoutFull(SmallWithoutFull::DefaultOnFirstFill) => Choice::Generate,
-            _ => before.choice(Slot::SmallPoster),
-        };
-        assert_eq!(after.choice(Slot::SmallPoster), expected);
+    #[test]
+    fn full_cover_selection_preserves_an_explicit_small_choice_exhaustively() {
+        let pairs = all_pairs(&POOL[..3]);
+        for (full_slot, small_slot) in [
+            (Slot::Poster, Slot::SmallPoster),
+            (Slot::Landscape, Slot::SmallLandscape),
+        ] {
+            for &pair in &pairs {
+                let before = match full_slot {
+                    Slot::Poster => CoverArt {
+                        poster: pair,
+                        landscape: CoverPair::default(),
+                    },
+                    _ => CoverArt {
+                        poster: CoverPair::default(),
+                        landscape: pair,
+                    },
+                };
+                if !unique(before) {
+                    continue;
+                }
+                for &img in &POOL[..3] {
+                    if before.slot_of(img).is_some_and(|occ| occ != full_slot) {
+                        continue;
+                    }
+                    let after = before
+                        .choose(full_slot, Choice::Attached(img))
+                        .expect("valid full-slot replacement");
+                    let was_default = matches!(
+                        pair,
+                        CoverPair::WithoutFull(SmallWithoutFull::DefaultOnFirstFill)
+                    );
+                    let expected = if was_default {
+                        Choice::Generate
+                    } else {
+                        before.choice(small_slot)
+                    };
+                    assert_eq!(after.choice(small_slot), expected);
+                }
+            }
+        }
     }
 }

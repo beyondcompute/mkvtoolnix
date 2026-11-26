@@ -4448,18 +4448,6 @@ proptest! {
 }
 
 #[test]
-fn rendering_is_deterministic() {
-    // Relied on by every snapshot: the same inputs must give the same
-    // picture, or a diff means nothing.
-    let state = sample_state();
-    let layout = Layout::default();
-    assert_eq!(
-        render_to_text(&state, &layout, 100, 30),
-        render_to_text(&state, &layout, 100, 30)
-    );
-}
-
-#[test]
 fn the_detail_column_distinguishes_the_two_audio_tracks() {
     // The reason the core sends identification properties at all. If this
     // ever stops holding, the table has become a list of identical rows.

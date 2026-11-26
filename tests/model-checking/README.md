@@ -1,4 +1,10 @@
-# Scan lifecycle model
+# Scan lifecycle model (historical design-time model)
+
+> **Historical model:** This TLA+ specification was written at design time to
+> check the scan-reservation and shutdown protocol before implementation and is
+> kept as an architectural reference. Live concurrency and regression checking
+> runs in [tests/corpus/rpc.rb](../corpus/rpc.rb) (`merge.measure` stress &
+> schedule tests) and `just tsan`.
 
 The TLA+ model covers scan reservation, worker launch and cleanup, file removal
 and Undo, and shutdown in [Session](../../src/mkvtoolnix-core/session.cpp)

@@ -73,6 +73,42 @@ pub fn mkvmerge_binary() -> Option<PathBuf> {
     resolve_binary("MKVMERGE_BIN", "src/mkvmerge", "mkvmerge")
 }
 
+pub fn connect_core(scratch: &Path) -> Option<Client> {
+    let binary = core_binary()?;
+    let qt_home = scratch.join(".qttest");
+    std::fs::create_dir_all(&qt_home).expect("create isolated qt cache dir");
+    let config = scratch.join("prefs.ini");
+    let scratch_str = scratch.to_str().unwrap();
+    let qt_home_str = qt_home.to_str().unwrap();
+    let env = [
+        ("MTXCORE_TEST_MODE", "1"),
+        ("CFFIXED_USER_HOME", qt_home_str),
+        ("XDG_CACHE_HOME", qt_home_str),
+        ("MKVTOOLNIX_GUI_STATE_DIR", scratch_str),
+        ("MKVTOOLNIX_GUI_CONFIG_FILE", config.to_str().unwrap()),
+    ];
+    Some(Client::spawn(&binary, &env, scratch).expect("mkvtoolnix-core should start"))
+}
+
+pub fn write_wav(path: &Path, samples: usize) {
+    let data = vec![0u8; samples * 4];
+    let mut wav = Vec::with_capacity(44 + data.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&48_000u32.to_le_bytes());
+    wav.extend_from_slice(&192_000u32.to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&data);
+    std::fs::write(path, wav).expect("write wav");
+}
+
 pub fn format_client_error(label: &str, client: &mut Client, err: &CallError) -> String {
     if !matches!(err, CallError::Rpc(_)) {
         std::thread::sleep(Duration::from_millis(50));

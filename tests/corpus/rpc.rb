@@ -1655,6 +1655,10 @@ scenario "the documented protocol is the one that answers" do |c, _tmp_dir|
   invented = documented - dispatched - notifications
   expect(invented.empty?, "these are documented but nothing answers them: #{invented.inspect}")
 
+  undocumented_notes = notifications.reject { |n| n.start_with?("test.") } - documented
+  expect(undocumented_notes.empty?,
+         "these notifications are emitted by rpc.cpp but missing from protocol.md: #{undocumented_notes.inspect}")
+
   # And the capabilities it announces are the ones the handshake sends.
   announced = c.result("core.hello", {})["capabilities"].sort
   listed    = doc[/Capabilities are strings.*?\n\n/m].to_s.scan(/`([a-zA-Z]+)`/).flatten.sort
@@ -5089,6 +5093,150 @@ scenario "the RPC layer and the CLI agree on every corpus configuration" do
   expect(checked.positive?, "no eligible corpus configurations were compared")
   expect(differing.empty?, "these differ between the two front doors: #{differing.inspect}")
   puts "             (#{checked} configurations compared)"
+end
+
+scenario "muxed audio extracts back byte-identical through mkvextract with title and BCP 47 language preserved" do |c, tmp_dir|
+  wav_path = File.join(tmp_dir, "Clip.eng.wav")
+  srt_path = File.join(tmp_dir, "Clip.ger.srt")
+  out_path = File.join(tmp_dir, "OUT.mka")
+  back_wav = File.join(tmp_dir, "back.wav")
+
+  pcm_in = ("\x12\x34\x56\x78".b * 4_800)
+  File.binwrite(
+    wav_path,
+    [ "RIFF", 36 + pcm_in.bytesize, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", pcm_in.bytesize ]
+      .pack("a4Va8VvvVVvva4V") + pcm_in
+  )
+  File.write(srt_path, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n")
+
+  state = c.result("merge.new", "paths" => [ wav_path, srt_path ])
+  sub_track = state["tracks"].find { |t| t["type"] == "subtitles" }
+  expect(sub_track, "expected subtitle track in #{state.inspect}")
+
+  c.result("merge.set", "key" => "title", "value" => "Frontend Smoke Test")
+  c.result("merge.setCopy", "track" => sub_track.fetch("id"), "copy" => false)
+  c.result("merge.set", "key" => "destination", "value" => out_path)
+
+  valid = c.result("merge.validate")
+  expect(valid["ok"] == true, "expected valid config before mux: #{valid.inspect}")
+
+  started = c.result("merge.run", "overwrite" => true)
+  expect(started["started"] == true, "merge.run did not start: #{started.inspect}")
+
+  finished = Timeout.timeout(30) { c.wait_for_notification("merge.finished").fetch("params") }
+  expect(finished["status"] == "ok", "mux failed: #{finished.inspect}")
+  expect(File.file?(out_path), "missing output #{out_path}")
+
+  info_out, info_err, info_status = Open3.capture3(MKVMERGE, "-J", out_path)
+  expect(info_status.success?, "mkvmerge -J failed (#{info_status}): #{info_err}")
+  info = JSON.parse(info_out)
+  expect(info.dig("container", "recognized") && info.dig("container", "supported"),
+         "output container unrecognized: #{info["container"].inspect}")
+  expect(info.dig("container", "type") == "Matroska", "expected Matroska container")
+  expect(info.dig("container", "properties", "title") == "Frontend Smoke Test",
+         "title missing in muxed container: #{info.dig("container", "properties").inspect}")
+  expect(info["tracks"].size == 1 && info["tracks"][0]["type"] == "audio",
+         "expected only audio track in mux: #{info["tracks"].inspect}")
+  expect(info["tracks"][0].dig("properties", "language_ietf") == "en",
+         "expected BCP 47 en language: #{info["tracks"][0]["properties"].inspect}")
+
+  mkvextract = File.expand_path(ENV["MKVEXTRACT_BIN"] || File.join(File.dirname(MKVMERGE), "mkvextract"))
+  expect(File.executable?(mkvextract), "mkvextract not executable at #{mkvextract}")
+  ext_out, ext_err, ext_status = Open3.capture3(mkvextract, out_path, "tracks", "0:#{back_wav}")
+  expect(ext_status.success?, "mkvextract failed (#{ext_status}): #{ext_out}\n#{ext_err}")
+
+  parse_wav = lambda do |bytes|
+    expect(bytes[0, 4] == "RIFF" && bytes[8, 4] == "WAVE", "invalid RIFF/WAVE output")
+    offset = 12
+    fmt = nil
+    pcm = nil
+    while offset + 8 <= bytes.bytesize
+      chunk_id, chunk_len = bytes.byteslice(offset, 8).unpack("a4V")
+      offset += 8
+      payload = bytes.byteslice(offset, chunk_len)
+      fmt = payload.unpack("vvVVvv") if chunk_id == "fmt "
+      pcm = payload if chunk_id == "data"
+      offset += chunk_len + (chunk_len & 1)
+    end
+    expect(fmt && pcm, "missing fmt/data chunk in WAV")
+    { format: fmt[0], channels: fmt[1], sample_rate: fmt[2], bits_per_sample: fmt[5], pcm: pcm }
+  end
+
+  before_wav = parse_wav.call(File.binread(wav_path))
+  after_wav  = parse_wav.call(File.binread(back_wav))
+  expect(before_wav == after_wav,
+         "extracted WAV differs (before: #{before_wav.except(:pcm)}, len=#{before_wav[:pcm].bytesize}; " \
+         "after: #{after_wav.except(:pcm)}, len=#{after_wav[:pcm].bytesize})")
+end
+
+scenario "documented reply keys match what the core returns" do |c, tmp_dir|
+  chapters_txt = File.join(tmp_dir, "ch.txt")
+  File.write(chapters_txt, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=One\n")
+  tags_xml = File.join(tmp_dir, "tags.xml")
+  File.write(tags_xml, "<Tags><Tag><Simple><Name>TITLE</Name><String>Demo</String></Simple></Tag></Tags>\n")
+  att_txt = File.join(tmp_dir, "note.txt")
+  File.write(att_txt, "hello\n")
+  img_png = File.join(tmp_dir, "poster.png")
+  File.binwrite(
+    img_png,
+    "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde" \
+    "\x00\x00\x00\x0cIDAT\x08\xd7c\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0" \
+    "\x00\x00\x00\x00IEND\xaeB`\x82".b
+  )
+  encoded_wav = File.join(tmp_dir, "Encoded.wav")
+  File.binwrite(
+    encoded_wav,
+    [ "RIFF", 36 + 19_200, "WAVEfmt ", 16, 1, 2, 48_000, 192_000, 4, 16, "data", 19_200 ]
+      .pack("a4Va8VvvVVvva4V") + ("\0" * 19_200)
+  )
+
+  mkv = bare_mkv(tmp_dir, "ReplyCheck.mkv", 1, [
+    "--chapters", chapters_txt,
+    "--global-tags", tags_xml,
+    "--attachment-name", "note.txt",
+    "--attach-file", att_txt,
+  ])
+
+  has_keys = lambda do |label, obj, keys|
+    missing = keys - obj.keys
+    expect(missing.empty?, "#{label}: reply missing documented keys #{missing.inspect} in #{obj.keys.inspect}")
+  end
+
+  has_keys.call("core.hello", c.result("core.hello"), %w[protocol version capabilities])
+  has_keys.call("prefs.languages", c.result("prefs.languages", "query" => "eng"), %w[languages])
+  has_keys.call("prefs.fileTypes", c.result("prefs.fileTypes"), %w[types])
+
+  state = c.result("merge.new", "paths" => [ mkv ])
+  has_keys.call("merge.new", state, %w[global files tracks measuring muxing undo redo])
+
+  audio = state["tracks"].find { |t| t["type"] == "audio" }
+  tags  = state["tracks"].find { |t| t["type"] == "global-tags" }
+  att   = state["tracks"].find { |t| t["type"] == "attachment" }
+
+  has_keys.call("merge.setCopy", c.result("merge.setCopy", "track" => audio["id"], "copy" => false), %w[applied state])
+  has_keys.call("merge.setTrack", c.result("merge.setTrack", "tracks" => [ audio["id"] ], "props" => { "language" => "eng" }), %w[applied skipped state])
+  has_keys.call("merge.editTracks", c.result("merge.editTracks", "edits" => [{ "kind" => "copy", "track" => audio["id"], "copy" => true }]), %w[applied skipped state])
+  has_keys.call("merge.set", c.result("merge.set", "key" => "title", "value" => "Replies"), %w[key value state])
+  has_keys.call("merge.moveFiles", c.result("merge.moveFiles", "files" => [ state["files"][0]["id"] ], "direction" => "up"), %w[moved files tracks])
+  has_keys.call("merge.moveTracks", c.result("merge.moveTracks", "tracks" => [ audio["id"] ], "direction" => "down"), %w[moved tracks])
+  has_keys.call("merge.measure", c.result("merge.measure"), %w[started])
+  Timeout.timeout(30) { sleep(0.02) until c.result("merge.state")["measuring"].empty? }
+
+  exports = File.join(tmp_dir, "exports")
+  Dir.mkdir(exports)
+  has_keys.call("merge.viewAttachment", c.result("merge.viewAttachment", "track" => att["id"], "into" => exports), %w[path kind bytes])
+  has_keys.call("merge.editTags", c.result("merge.editTags", "track" => tags["id"], "into" => exports), %w[path])
+  has_keys.call("merge.coverArt", c.result("merge.coverArt"), %w[images slots])
+  has_keys.call("merge.previewCoverArt", c.result("merge.previewCoverArt", "choices" => [{ "path" => img_png }, nil, nil, nil]), %w[names renames])
+  has_keys.call("merge.installEncodedTrack", c.result("merge.installEncodedTrack", "track" => audio["id"], "path" => encoded_wav), %w[track state])
+
+  added_job = c.result("jobs.add", "description" => "Reply check job")
+  job_keys = %w[uuid status description progress exitCode warnings errors]
+  has_keys.call("jobs.add", added_job, job_keys)
+  listed = c.result("jobs.list")
+  has_keys.call("jobs.list", listed, %w[jobs])
+  has_keys.call("jobs.list[0]", listed["jobs"].first, job_keys)
+  has_keys.call("jobs.remove", c.result("jobs.remove", "uuid" => added_job["uuid"]), %w[removed])
 end
 
 puts

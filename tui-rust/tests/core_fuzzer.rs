@@ -29,23 +29,6 @@ use serde_json::{Value, json};
 use mtx_tui::core::client::{CallError, Client};
 use mtx_tui::wire::{self, CoverCatalog, CoverSource, PreviewCoverArt};
 
-fn connect(scratch: &Path) -> Option<Client> {
-    let binary = common::core_binary()?;
-    let config = scratch.join("prefs.ini");
-    let qt_home = scratch.join(".qttest");
-    std::fs::create_dir_all(&qt_home).expect("create isolated qt cache root");
-    let scratch_str = scratch.to_str().unwrap();
-    let qt_home_str = qt_home.to_str().unwrap();
-    let env = [
-        ("MTXCORE_TEST_MODE", "1"),
-        ("CFFIXED_USER_HOME", qt_home_str),
-        ("XDG_CACHE_HOME", qt_home_str),
-        ("MKVTOOLNIX_GUI_STATE_DIR", scratch_str),
-        ("MKVTOOLNIX_GUI_CONFIG_FILE", config.to_str().unwrap()),
-    ];
-    Some(Client::spawn(&binary, &env, scratch).expect("mkvtoolnix-core should start"))
-}
-
 struct Fixtures {
     _dir: tempfile::TempDir,
     /// Openable media inputs:
@@ -67,25 +50,6 @@ struct Fixtures {
     alt_chapters: String,
     /// Scratch directory for per-case temporary exports / saves / muxes (cleaned each case).
     work_dir: PathBuf,
-}
-
-fn write_wav(path: &Path, samples: usize) {
-    let data = vec![0u8; samples * 4];
-    let mut wav = Vec::with_capacity(44 + data.len());
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&48_000u32.to_le_bytes());
-    wav.extend_from_slice(&192_000u32.to_le_bytes());
-    wav.extend_from_slice(&4u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    wav.extend_from_slice(&data);
-    std::fs::write(path, wav).expect("write wav");
 }
 
 // Valid minimal 1x1 red RGB PNG.
@@ -164,10 +128,10 @@ fn build_fixtures() -> Option<Fixtures> {
     let wav_b = root.join("src_b.wav");
     let solo_wav = root.join("Solo.eng.wav");
     let encoded_wav = root.join("Encoded.wav");
-    write_wav(&wav_a, 2_400);
-    write_wav(&wav_b, 2_400);
-    write_wav(&solo_wav, 2_400);
-    write_wav(&encoded_wav, 2_400);
+    common::write_wav(&wav_a, 2_400);
+    common::write_wav(&wav_b, 2_400);
+    common::write_wav(&solo_wav, 2_400);
+    common::write_wav(&encoded_wav, 2_400);
 
     let sub_srt = root.join("Sub.ger.srt");
     std::fs::write(&sub_srt, "1\n00:00:00,100 --> 00:00:00,500\nLine\n\n").expect("write srt");
@@ -338,7 +302,7 @@ fn build_fixtures() -> Option<Fixtures> {
     let multipart_cfg = root.join("MultiPart.mtxcfg");
     let setup_scratch = root.join(".setup_multipart");
     std::fs::create_dir_all(&setup_scratch).expect("create multipart setup dir");
-    let mut setup_client = connect(&setup_scratch).expect("spawn core for multipart fixture");
+    let mut setup_client = common::connect_core(&setup_scratch).expect("spawn core for multipart fixture");
     setup_client
         .call(
             "merge.new",
@@ -902,7 +866,11 @@ fn assert_postcondition(
                     let mut has_video = false;
                     let mut has_audio = false;
                     for t in actual_tracks {
+                        // Mirror C++ `suggestOutputFileNameExtension`: overridden metadata rows
+                        // have `m_muxThis == false` even while `copy` reports their active
+                        // replacement, and attachments live in `m_attachments` rather than `m_tracks`.
                         if !t["copy"].as_bool().unwrap_or(false)
+                            || t["overridden"].as_bool().unwrap_or(false)
                             || t["type"].as_str() == Some("attachment")
                         {
                             continue;
@@ -2471,10 +2439,10 @@ fn core_stateful_invariant_fuzzer() {
 
     let scratch_main = tempfile::tempdir().expect("main scratch");
     let scratch_verify = tempfile::tempdir().expect("verify scratch");
-    let Some(client) = connect(scratch_main.path()) else {
+    let Some(client) = common::connect_core(scratch_main.path()) else {
         return;
     };
-    let Some(verifier) = connect(scratch_verify.path()) else {
+    let Some(verifier) = common::connect_core(scratch_verify.path()) else {
         return;
     };
 
@@ -2495,10 +2463,10 @@ fn core_stateful_invariant_fuzzer() {
         let (client, verifier, seq, stats) = &mut *guard;
 
         if client.is_disconnected() {
-            *client = connect(scratch_main.path()).expect("respawn mkvtoolnix-core");
+            *client = common::connect_core(scratch_main.path()).expect("respawn mkvtoolnix-core");
         }
         if verifier.is_disconnected() {
-            *verifier = connect(scratch_verify.path()).expect("respawn verifier mkvtoolnix-core");
+            *verifier = common::connect_core(scratch_verify.path()).expect("respawn verifier mkvtoolnix-core");
         }
 
         clean_work_dir(&fixtures.work_dir);
@@ -2777,7 +2745,7 @@ fn core_additional_options_refuses_source_overwrite() {
         return;
     };
     let scratch = tempfile::tempdir().expect("overwrite scratch");
-    let Some(mut client) = connect(scratch.path()) else {
+    let Some(mut client) = common::connect_core(scratch.path()) else {
         return;
     };
 
@@ -2849,7 +2817,7 @@ fn core_persist_metadata_resave_no_orphan_dirs() {
     let scratch_a = tempfile::tempdir().expect("resave scratch a");
     let scratch_b = tempfile::tempdir().expect("resave scratch b");
     let (Some(mut client), Some(mut verifier)) =
-        (connect(scratch_a.path()), connect(scratch_b.path()))
+        (common::connect_core(scratch_a.path()), common::connect_core(scratch_b.path()))
     else {
         return;
     };

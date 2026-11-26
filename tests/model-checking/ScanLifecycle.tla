@@ -1,4 +1,6 @@
 --------------------------- MODULE ScanLifecycle ---------------------------
+\* Historical design-time TLA+ model of the core scan/shutdown protocol.
+\* Live concurrency and regression checks live in tests/corpus/rpc.rb and `just tsan`.
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS FileCount, WorkerCount, AtomicFinish, WaitForWorkers, AtomicRetire

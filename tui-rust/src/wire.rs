@@ -611,6 +611,9 @@ macro_rules! notes {
         $(impl Note for $payload {
             const NAME: &'static str = $name;
         })*
+
+        /// Every notification name handled by this frontend, verified by `tests/documented_protocol.rs`.
+        pub const RECEIVED_NOTES: &[&str] = &[$($name),*];
     };
 }
 
@@ -665,9 +668,6 @@ notes! {
     Line     => "merge.line";
     Finished => "merge.finished";
     Measured => "merge.measured";
-}
-
-notes! {
     EncodeProgress => "encode.progress";
     EncodeFinished => "encode.finished";
 }

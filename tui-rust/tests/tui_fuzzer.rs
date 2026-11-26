@@ -1769,45 +1769,13 @@ fn tui_stage_stub_host_invariants() {
 // Tier 2: Warm live mkvtoolnix-core Stage integration fuzzer
 // ---------------------------------------------------------------------------
 
-fn connect_core(scratch: &Path) -> Option<Client> {
-    let binary = common::core_binary()?;
-    let qt_home = scratch.join(".qttest");
-    std::fs::create_dir_all(&qt_home).expect("create isolated qt cache root");
-    let config = scratch.join("prefs.ini");
-    let scratch_str = scratch.to_str().unwrap();
-    let qt_home_str = qt_home.to_str().unwrap();
-    let env = [
-        ("MTXCORE_TEST_MODE", "1"),
-        ("CFFIXED_USER_HOME", qt_home_str),
-        ("XDG_CACHE_HOME", qt_home_str),
-        ("MKVTOOLNIX_GUI_STATE_DIR", scratch_str),
-        ("MKVTOOLNIX_GUI_CONFIG_FILE", config.to_str().unwrap()),
-    ];
-    Some(Client::spawn(&binary, &env, scratch).expect("mkvtoolnix-core should start"))
-}
-
 fn build_live_fixtures() -> Option<(tempfile::TempDir, Vec<String>)> {
     let mkvmerge = common::mkvmerge_binary()?;
     let dir = tempfile::tempdir().expect("live tui_fuzzer fixtures");
 
     let wav_for = |name: &str| {
         let p = dir.path().join(name);
-        let data = vec![0u8; 4800 * 4];
-        let mut wav = Vec::with_capacity(44 + data.len());
-        wav.extend_from_slice(b"RIFF");
-        wav.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
-        wav.extend_from_slice(b"WAVEfmt ");
-        wav.extend_from_slice(&16u32.to_le_bytes());
-        wav.extend_from_slice(&1u16.to_le_bytes());
-        wav.extend_from_slice(&2u16.to_le_bytes());
-        wav.extend_from_slice(&48_000u32.to_le_bytes());
-        wav.extend_from_slice(&192_000u32.to_le_bytes());
-        wav.extend_from_slice(&4u16.to_le_bytes());
-        wav.extend_from_slice(&16u16.to_le_bytes());
-        wav.extend_from_slice(b"data");
-        wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        wav.extend_from_slice(&data);
-        std::fs::write(&p, wav).expect("write wav");
+        common::write_wav(&p, 4800);
         p
     };
 
@@ -1913,7 +1881,7 @@ fn tui_stage_live_core_invariants() {
         return;
     };
     let scratch = tempfile::tempdir().expect("live scratch");
-    let Some(mut client) = connect_core(scratch.path()) else {
+    let Some(mut client) = common::connect_core(scratch.path()) else {
         return;
     };
 
@@ -1942,7 +1910,7 @@ fn tui_stage_live_core_invariants() {
         let mut c_ref = client_cell.borrow_mut();
         let mut e_ref = enc_cell.borrow_mut();
         if c_ref.is_disconnected() {
-            *c_ref = connect_core(scratch.path()).expect("respawn mkvtoolnix-core");
+            *c_ref = common::connect_core(scratch.path()).expect("respawn mkvtoolnix-core");
         }
         // Ensure any background mux triggered in an earlier case is aborted & drained before merge.new
         // (under ASan/TSan, mkvmerge + 200ms stop poll + teardown easily exceeds 400ms).

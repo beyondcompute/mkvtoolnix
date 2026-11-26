@@ -11,29 +11,20 @@ Most checks have matching `just` recipes (run `just` to list all tasks) and
 underlying `rake` targets:
 
 - `just test-fork` (`rake tests:fork`) — builds the native tools and harness,
-  then runs source, identification, RPC, corpus, Qt differential, and frontend
-  checks. (Building prerequisites first avoids Rake concurrency races.)
+  then runs source, identification, RPC, corpus, and Qt differential checks.
+  (Building prerequisites first avoids Rake concurrency races.)
 - `just test-tui` — runs fast TUI Clippy checks and unit, snapshot, protocol, and
   parser/framing property tests.
 - `just test-fuzz` — builds `mkvtoolnix-core` and the Qt model differential
-  harness, then runs the slow `#[ignore]`d stateful fuzzers & stress suites
-  with `-- --include-ignored` and `MTX_STRICT_TESTS=1` (`tui_fuzzer`,
-  `core_fuzzer`, `qt_differential_fuzzer`, `core_measure_stress`), plus
-  `parser_properties`, `ffmpeg::proptests`, and `server_lifecycle`. Fuzzer
-  seeds are printed on each run and replayable via `PROPTEST_RNG_SEED`; failing
-  inputs persist to `*.proptest-regressions` (disable with
-  `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`). Set `PROPTEST_CASES` to scale case
-  counts for longer runs.
+  harness, then runs the slow `#[ignore]`d stateful fuzzers with
+  `-- --include-ignored` and `MTX_STRICT_TESTS=1` (`tui_fuzzer`, `core_fuzzer`,
+  `qt_differential_fuzzer`), plus `parser_properties`, `ffmpeg::proptests`, and
+  `server_lifecycle`. Fuzzer seeds are printed on each run and replayable via
+  `PROPTEST_RNG_SEED`; failing inputs persist to `*.proptest-regressions`
+  (disable with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`). Set `PROPTEST_CASES`
+  to scale case counts for longer runs.
 - `just test-rust` (`rake tests:tui`) — runs Clippy and fast tests across all four
   Rust crates (slow fuzzers remain `#[ignore]`d so `just test-rust` stays fast).
-- `just kani` (`rake tests:kani`, requires `cargo-kani`) — model-checks
-  `rpc-framing` (length cap for every `usize`, and body reader for every byte
-  value and short-read pattern up to 4 bytes, ~10 s) and the cover selector
-  transitions (unique image assignment, generation only with a parent, and
-  preserving explicit small-slot choices across full-size replacements).
-  `read_frame` and `write_frame` stay covered by unit tests because CBMC does
-  not terminate quickly on `read_line`, `str` parsing, or `format!`;
-  `encode-protocol` is serde-only and has no proofs.
 - `just test-interop` (`rake tests:interop`) — exercises the real Qt GUI job
   handoff. Run this when changing queue persistence, ownership, or output
   publication.
@@ -41,7 +32,7 @@ underlying `rake` targets:
   UBSan (with `-fno-sanitize=vptr` so headless targets do not need
   `ProgramRunner` RTTI) in a cached detached git worktree at
   `.cache/sanitizers/asan`, then runs the C++-driving Rust fuzzers
-  (`core_fuzzer`, `qt_differential_fuzzer`, `core_measure_stress`, and
+  (`core_fuzzer`, `qt_differential_fuzzer`, and
   `tui_stage_live_core_invariants`) against those sanitizer binaries with
   `MTXCORE_BIN`, `MTXHARNESS_BIN`, `MKVMERGE_BIN`, and `MTX_STRICT_TESTS=1`.
 - `just tsan` (`rake tests:tsan`) — runs `tests:fork` and the C++-driving Rust

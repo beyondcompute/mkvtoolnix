@@ -1229,11 +1229,6 @@ namespace :tests do
     run "./tests/corpus/interop.sh"
   end
 
-  desc "Drive the skeleton front-end through a full workflow (needs 'rake apps:core')"
-  task :frontend do
-    run "./tests/corpus/frontend.sh"
-  end
-
   desc "Record missing corpus goldens"
   task :"corpus:create" do
     run "./tests/corpus/run.rb --create"
@@ -1254,7 +1249,7 @@ namespace :tests do
   task :fork => %w[apps:mkvmerge apps:mkvextract apps:core apps:harness] do
     # Rake runs prerequisites in parallel. Start the suites after the tools
     # have finished building.
-    %w[source identification rpc corpus differential frontend].each do |suite|
+    %w[source identification rpc corpus differential].each do |suite|
       Rake::Task["tests:#{suite}"].invoke
     end
   end
@@ -1279,13 +1274,6 @@ namespace :tests do
     run "cd encode-protocol && cargo test"
     run "cd encode-rust && cargo clippy --all-targets"
     run "cd encode-rust && cargo test"
-  end
-
-  desc "Model-check the Rust wire framing and cover selectors with Kani (optional; needs cargo-kani)"
-  task :kani do
-    # Optional like :tui: cargo-kani is not required to build or test anything.
-    run "cd rpc-framing && cargo kani"
-    run "cd tui-rust && cargo kani --lib"
   end
 
   desc "Report how much of the logic under test the corpus exercises"

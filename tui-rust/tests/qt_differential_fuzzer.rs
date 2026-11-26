@@ -210,25 +210,6 @@ struct Fixtures {
     work_dir: PathBuf,
 }
 
-fn write_wav(path: &Path, samples: usize) {
-    let data = vec![0u8; samples * 4];
-    let mut wav = Vec::with_capacity(44 + data.len());
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&48_000u32.to_le_bytes());
-    wav.extend_from_slice(&192_000u32.to_le_bytes());
-    wav.extend_from_slice(&4u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    wav.extend_from_slice(&data);
-    std::fs::write(path, wav).expect("write wav");
-}
-
 fn write_srt(path: &Path) {
     std::fs::write(path, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n").expect("write srt");
 }
@@ -243,7 +224,7 @@ fn build_mkv_fixture(mkvmerge: &Path, dir: &Path, name: &str) -> String {
     );
 
     let wav_path = dir.join(format!("{base}-audio.wav"));
-    write_wav(&wav_path, 4800);
+    common::write_wav(&wav_path, 4800);
 
     let chap_path = dir.join(format!("{base}-chapters.txt"));
     std::fs::write(
@@ -303,7 +284,7 @@ fn build_fixtures() -> Option<Fixtures> {
 
     for wav_name in ["Clip.001.wav", "Clip.002.wav", "Clip.003.wav", "Show.eng.wav"] {
         let p = fixtures_dir.join(wav_name);
-        write_wav(&p, 4800);
+        common::write_wav(&p, 4800);
         media.push(p.to_string_lossy().into_owned());
     }
     // Reorder so indexes match doc comment cleanly:

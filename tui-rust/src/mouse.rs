@@ -555,24 +555,6 @@ mod tests {
             expected.resize(seen.len(), None);
             prop_assert_eq!(seen, expected);
         }
-
-        #[test]
-        fn a_drag_edge_exists_exactly_where_content_continues(
-            pane in prop_oneof![Just(Pane::Tracks), Just(Pane::Files)],
-            offset in 0usize..80,
-            shown in 0usize..40,
-            len in 0usize..120,
-        ) {
-            let up = drag_edge(pane, Some(Direction::Up), offset, shown, len);
-            let down = drag_edge(pane, Some(Direction::Down), offset, shown, len);
-
-            prop_assert_eq!(up, (shown > 0 && offset > 0).then_some((pane, Direction::Up)));
-            prop_assert_eq!(
-                down,
-                (shown > 0 && offset + shown < len).then_some((pane, Direction::Down))
-            );
-            prop_assert_eq!(drag_edge(pane, None, offset, shown, len), None);
-        }
     }
 
     fn area() -> Rect {

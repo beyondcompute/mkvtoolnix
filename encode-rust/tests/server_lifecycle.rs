@@ -4,13 +4,14 @@
 //! back-to-back runs, worker crashes/failures, busy rejection, `core.shutdown`,
 //! and abrupt stdin EOF) are deterministic and fast.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+use rpc_framing::FramingError;
 use serde_json::{Value, json};
 
 static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -54,30 +55,11 @@ fn staging_dirs(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn read_frame(reader: &mut BufReader<impl Read>) -> Result<Value, String> {
-    let mut length = 0usize;
-    loop {
-        let mut line = String::new();
-        let n = reader
-            .read_line(&mut line)
-            .map_err(|e| format!("header read error: {e}"))?;
-        if n == 0 {
-            return Err("EOF".to_owned());
-        }
-        if line == "\r\n" {
-            break;
-        }
-        if let Some(val) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-            length = val
-                .trim()
-                .parse::<usize>()
-                .map_err(|e| format!("bad Content-Length: {e}"))?;
-        }
-    }
-    let mut body = vec![0u8; length];
-    reader
-        .read_exact(&mut body)
-        .map_err(|e| format!("body read error: {e}"))?;
+fn read_frame(reader: &mut BufReader<impl std::io::Read>) -> Result<Value, String> {
+    let body = rpc_framing::read_frame(reader).map_err(|e| match e {
+        FramingError::Closed => "EOF".to_owned(),
+        other => other.to_string(),
+    })?;
     serde_json::from_slice(&body).map_err(|e| format!("JSON decode error: {e}"))
 }
 

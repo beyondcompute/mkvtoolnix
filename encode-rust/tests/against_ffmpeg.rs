@@ -4,7 +4,7 @@
 //! Everything here is skipped when there is no ffmpeg, because the point of
 //! `encode.probe` is that a machine without one is a supported machine.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{json, Value};
@@ -112,25 +112,7 @@ impl Sidecar {
     }
 
     fn read(&mut self) -> Value {
-        let mut length = 0usize;
-
-        loop {
-            let mut line = String::new();
-            let read = self.output.read_line(&mut line).expect("reading a header");
-            assert!(read > 0, "the sidecar closed its stream");
-
-            if line == "\r\n" {
-                break;
-            }
-
-            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                length = value.trim().parse().expect("a length");
-            }
-        }
-
-        let mut body = vec![0u8; length];
-        std::io::Read::read_exact(&mut self.output, &mut body).expect("a body");
-
+        let body = rpc_framing::read_frame(&mut self.output).expect("reading frame");
         serde_json::from_slice(&body).expect("JSON")
     }
 

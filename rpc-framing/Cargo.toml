@@ -8,6 +8,3 @@ edition = "2024"
 # the one that cannot be changed to match.
 
 [dependencies]
-
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

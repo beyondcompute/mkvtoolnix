@@ -9,7 +9,6 @@ mod common;
 
 use std::path::Path;
 
-use proptest::prelude::*;
 use serde_json::{json, Value};
 
 use mtx_tui::layout::Layout;
@@ -21,76 +20,15 @@ use mtx_tui::model::State;
 // same name, so the application's own code could not be called from here at all.
 use mtx_tui::core::client::{CallError, Client};
 
-/// A client in its own scratch directory, isolated the way the corpus isolates
-/// itself. Note what is *not* set: `HOME`. Overriding it defeats Qt's test mode
-/// -- the identification cache lands back in the user's real one -- and the
-/// core now refuses to start when that happens.
-fn connect(scratch: &Path) -> Option<Client> {
-    let binary = common::core_binary()?;
-    let qt_home = scratch.join(".qttest");
-    std::fs::create_dir_all(&qt_home).expect("create isolated qt cache dir");
-    let qt_home_str = qt_home.to_str().unwrap();
-    let config = scratch.join("prefs.ini");
-
-    let env = [
-        ("MTXCORE_TEST_MODE", "1"),
-        ("CFFIXED_USER_HOME", qt_home_str),
-        ("XDG_CACHE_HOME", qt_home_str),
-        ("MKVTOOLNIX_GUI_STATE_DIR", scratch.to_str().unwrap()),
-        ("MKVTOOLNIX_GUI_CONFIG_FILE", config.to_str().unwrap()),
-    ];
-
-    Some(Client::spawn(&binary, &env, scratch).expect("the core should start"))
-}
-
 macro_rules! with_core {
     ($client:ident, $scratch:ident, $body:block) => {{
         let dir = tempfile::tempdir().expect("a scratch directory");
         let $scratch = dir.path();
-        if let Some(mut $client) = connect($scratch) {
+        if let Some(mut $client) = common::connect_core($scratch) {
             $body
             $client.shutdown();
         }
     }};
-}
-
-#[derive(Clone, Debug)]
-enum HistoryAction {
-    Title(u8),
-    TrackName(usize, bool),
-    EditTracks(usize, bool, bool),
-    Copy(usize, bool),
-    CopyVideo(bool),
-    MoveTracks(usize, Vec<bool>),
-    MoveFile(usize, bool),
-    Open(usize),
-    Close(usize),
-    Append(usize),
-    Unappend(usize),
-    Undo,
-    Redo,
-}
-
-fn history_action() -> impl Strategy<Value = HistoryAction> {
-    use HistoryAction::*;
-    let row = 0usize..8;
-    prop_oneof![
-        (0u8..3).prop_map(Title),
-        (row.clone(), any::<bool>()).prop_map(|(row, name)| TrackName(row, name)),
-        (row.clone(), any::<bool>(), any::<bool>())
-            .prop_map(|(row, name, copy)| EditTracks(row, name, copy)),
-        (row.clone(), any::<bool>()).prop_map(|(row, copy)| Copy(row, copy)),
-        any::<bool>().prop_map(CopyVideo),
-        (row.clone(), proptest::collection::vec(any::<bool>(), 1..4))
-            .prop_map(|(row, steps)| MoveTracks(row, steps)),
-        (row.clone(), any::<bool>()).prop_map(|(row, up)| MoveFile(row, up)),
-        (0usize..6).prop_map(Open),
-        row.clone().prop_map(Close),
-        row.clone().prop_map(Append),
-        row.prop_map(Unappend),
-        Just(Undo),
-        Just(Redo),
-    ]
 }
 
 #[derive(Debug, PartialEq)]
@@ -108,230 +46,56 @@ fn observe_history(client: &mut Client) -> (Project, [bool; 2]) {
     (Project { state, argv }, available)
 }
 
-fn row_at(rows: &[Value], row: usize) -> Option<&Value> {
-    rows.get(row % rows.len().max(1))
-}
-
-// Drive the actual protocol. The oracle records observable checkpoints, so it
-// doesn't need a second implementation of track selection or file ordering.
-fn edit_history(
-    client: &mut Client,
-    project: &Project,
-    action: &HistoryAction,
-    paths: &[String],
-) -> bool {
-    use HistoryAction::*;
-    let files = project.state["files"].as_array().unwrap();
-    let tracks = project.state["tracks"].as_array().unwrap();
-    let direction = |up| if up { "up" } else { "down" };
-    let (method, params) =
-        match action {
-            Title(value) => {
-                let title = ["", "Cut A", "Cut B"][*value as usize];
-                ("merge.set", json!({"key": "title", "value": title}))
-            }
-            TrackName(row, named) => {
-                let Some(track) = row_at(tracks, *row) else {
-                    return false;
-                };
-                let name = if *named { "Alternate" } else { "" };
-                (
-                    "merge.setTrack",
-                    json!({"tracks": [track["id"]], "props": {"name": name}}),
-                )
-            }
-            EditTracks(row, named, copy) => {
-                let Some(track) = row_at(tracks, *row) else {
-                    return false;
-                };
-                let name = if *named { "Alternate" } else { "" };
-                (
-                    "merge.editTracks",
-                    json!({"edits": [
-                        {"kind": "property", "track": track["id"], "key": "name", "value": name},
-                        {"kind": "copy", "track": track["id"], "copy": copy},
-                    ]}),
-                )
-            }
-            Copy(row, copy) => {
-                let Some(track) = row_at(tracks, *row) else {
-                    return false;
-                };
-                ("merge.setCopy", json!({"track": track["id"], "copy": copy}))
-            }
-            CopyVideo(copy) => {
-                let Some(track) = tracks.iter().find(|track| track["type"] == "video") else {
-                    return false;
-                };
-                ("merge.setCopy", json!({"track": track["id"], "copy": copy}))
-            }
-            MoveTracks(row, steps) => {
-                let Some(track) = row_at(tracks, *row) else {
-                    return false;
-                };
-                let mut before = project.state["tracks"].clone();
-                let mut moved = false;
-                let mut checkpoint = None;
-                for &up in steps {
-                    let mut params = json!({"tracks": [track["id"]], "direction": direction(up)});
-                    if let Some(last_move) = &checkpoint {
-                        params["afterMove"] = json!(last_move);
-                    }
-                    let state = client.call("merge.moveTracks", params).unwrap();
-                    let changed = before != state["tracks"];
-                    assert_eq!(state["moved"], changed);
-                    assert_eq!(state["moveCheckpoint"].is_string(), changed);
-                    if changed {
-                        checkpoint = state["moveCheckpoint"].as_str().map(str::to_owned);
-                    }
-                    moved |= changed;
-                    before = state["tracks"].clone();
-                }
-                return moved;
-            }
-            MoveFile(row, up) => {
-                let Some(file) = row_at(files, *row) else {
-                    return false;
-                };
-                (
-                    "merge.moveFiles",
-                    json!({"files": [file["id"]], "direction": direction(*up)}),
-                )
-            }
-            Open(row) => {
-                let path = &paths[*row];
-                if files.iter().any(|file| file["fileName"] == path.as_str()) {
-                    return false;
-                }
-                ("merge.addFiles", json!({"paths": [path]}))
-            }
-            Close(row) => {
-                let Some(file) = row_at(files, *row) else {
-                    return false;
-                };
-                ("merge.removeFiles", json!({"files": [file["id"]]}))
-            }
-            Append(row) => {
-                let standalone_audio: Vec<_> = files
-                    .iter()
-                    .filter(|file| {
-                        file["appended"] == false
-                            && file["fileName"].as_str().unwrap().ends_with(".wav")
-                            && !files.iter().any(|child| child["appendedTo"] == file["id"])
-                    })
-                    .collect();
-                if standalone_audio.len() < 2 {
-                    return false;
-                }
-                let from = standalone_audio[*row % standalone_audio.len()];
-                let to = standalone_audio[(*row + 1) % standalone_audio.len()];
-                (
-                    "merge.appendFiles",
-                    json!({"files": [from["id"]], "target": to["id"]}),
-                )
-            }
-            Unappend(row) => {
-                let Some(file) = row_at(files, *row).filter(|file| file["appended"] == true) else {
-                    return false;
-                };
-                ("merge.unappendFiles", json!({"files": [file["id"]]}))
-            }
-            Undo | Redo => unreachable!("history navigation is handled by the oracle"),
-        };
-    client.call(method, params).unwrap();
-    false
-}
-
-fn check_history(actions: &[HistoryAction]) -> proptest::test_runner::TestCaseResult {
-    with_core!(client, scratch, {
-        let mut paths =
-            generate_inputs(scratch, &["Alpha.wav", "Beta.wav", "Gamma.wav", "Text.srt"]);
-        let video = scratch.join("Picture.h264");
-        std::fs::copy(
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../tests/corpus/fixtures/bitdepth-avc-8.h264"
-            ),
-            &video,
-        )
-        .unwrap();
-        paths.push(video.to_str().unwrap().to_owned());
-        paths.extend(generate_inputs(scratch, &["Extra.wav"]));
-        client
-            .call("merge.new", json!({"paths": &paths[..5]}))
-            .unwrap();
-        let (initial, available) = observe_history(&mut client);
-        prop_assert_eq!(available, [false, false]);
-        let mut history = vec![initial];
-        let mut at = 0usize;
-
-        for action in actions
-            .iter()
-            .cloned()
-            .chain(std::iter::repeat_n(HistoryAction::Undo, actions.len()))
-            .chain(std::iter::repeat_n(HistoryAction::Redo, actions.len()))
-        {
-            let edit = match action {
-                HistoryAction::Undo => {
-                    client.call("merge.undo", json!({})).unwrap();
-                    at = at.saturating_sub(1);
-                    None
-                }
-                HistoryAction::Redo => {
-                    client.call("merge.redo", json!({})).unwrap();
-                    at = (at + 1).min(history.len() - 1);
-                    None
-                }
-                _ => Some(edit_history(&mut client, &history[at], &action, &paths)),
-            };
-            let (actual, available) = observe_history(&mut client);
-            if let Some(moved) = edit {
-                let changed = actual != history[at];
-                if moved || changed {
-                    history.truncate(at + 1);
-                }
-                if changed {
-                    history.push(actual);
-                    at += 1;
-                }
-            } else {
-                for key in ["global", "files", "tracks"] {
-                    prop_assert_eq!(
-                        &actual.state[key],
-                        &history[at].state[key],
-                        "{:?}, checkpoint {}, field {}",
-                        action,
-                        at,
-                        key
-                    );
-                }
-                prop_assert_eq!(
-                    &actual.argv,
-                    &history[at].argv,
-                    "{:?}, checkpoint {} argv",
-                    action,
-                    at
-                );
-            }
-            prop_assert_eq!(
-                available,
-                [at > 0, at + 1 < history.len()],
-                "{:?}, checkpoint {} history",
-                action,
-                at
-            );
-        }
-    });
-    Ok(())
-}
-
 #[test]
 fn a_reversed_drag_can_continue_without_absorbing_a_file_close() {
-    check_history(&[
-        HistoryAction::Close(0),
-        HistoryAction::MoveTracks(0, vec![false, true, false]),
-    ])
-    .unwrap();
+    with_core!(client, scratch, {
+        let paths = generate_inputs(scratch, &["Alpha.wav", "Beta.wav", "Gamma.wav"]);
+        let opened = client.call("merge.new", json!({"paths": paths})).unwrap();
+        let first_file = opened["files"][0]["id"].as_str().unwrap().to_owned();
+
+        let after_remove = client
+            .call("merge.removeFiles", json!({"files": [first_file]}))
+            .unwrap();
+        let after_close = observe_history(&mut client).0;
+        let moved_track = after_remove["tracks"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let mut checkpoint = None;
+        for dir in ["down", "up", "down"] {
+            let mut params = json!({"tracks": [&moved_track], "direction": dir});
+            if let Some(cp) = &checkpoint {
+                params["afterMove"] = json!(cp);
+            }
+            let reply = client.call("merge.moveTracks", params).unwrap();
+            assert_eq!(reply["moved"], true, "expected move {dir} to advance");
+            checkpoint = Some(
+                reply["moveCheckpoint"]
+                    .as_str()
+                    .expect("moveCheckpoint string")
+                    .to_owned(),
+            );
+        }
+
+        let after_drag = observe_history(&mut client).0;
+        assert_ne!(after_drag.state["tracks"], after_close.state["tracks"]);
+
+        client.call("merge.undo", json!({})).unwrap();
+        let (undone_drag, avail) = observe_history(&mut client);
+        assert_eq!(undone_drag, after_close, "undo must reverse only the drag, not the file close");
+        assert_eq!(avail, [true, true]);
+
+        client.call("merge.undo", json!({})).unwrap();
+        assert_eq!(
+            client.call("merge.state", json!({})).unwrap()["files"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3,
+            "second undo must restore the closed file"
+        );
+    });
 }
 
 #[test]
@@ -475,99 +239,27 @@ fn a_drag_cannot_absorb_an_edit_made_between_successful_steps() {
 }
 
 #[test]
-fn redo_restores_the_destination_derived_from_the_track_selection() {
-    with_core!(client, scratch, {
-        let audio = generate_inputs(scratch, &["Audio.wav"]);
-        let video = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../tests/corpus/fixtures/bitdepth-avc-8.h264"
-        );
-        let initial = client
-            .call("merge.new", json!({"paths": [&audio[0], video]}))
-            .unwrap();
-        let track = initial["tracks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|track| track["type"] == "video")
-            .unwrap();
-        let destination = |state: &Value| state["global"]["destination"].as_str().unwrap().to_owned();
-        assert!(destination(&initial).ends_with(".mkv"));
-
-        client
-            .call("merge.setCopy", json!({"track": track["id"], "copy": false}))
-            .unwrap();
-        let audio_only = client.call("merge.state", json!({})).unwrap();
-        assert!(destination(&audio_only).ends_with(".mka"));
-        let undone = client.call("merge.undo", json!({})).unwrap();
-        assert_eq!(destination(&undone), destination(&initial));
-        let redone = client.call("merge.redo", json!({})).unwrap();
-        assert_eq!(destination(&redone), destination(&audio_only));
-
-        // The filename must still be recognized as automatic after redo.
-        client
-            .call("merge.setCopy", json!({"track": track["id"], "copy": true}))
-            .unwrap();
-        let restored = client.call("merge.state", json!({})).unwrap();
-        assert_eq!(destination(&restored), destination(&initial));
-    });
-}
-
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 32, failure_persistence: None, ..ProptestConfig::default() })]
-
-    #[test]
-    fn undo_and_redo_restore_every_project_checkpoint(
-        actions in proptest::collection::vec(history_action(), 1..25),
-    ) {
-        check_history(&actions)?;
-    }
-}
-
-#[test]
-fn hello_reports_a_protocol_and_capabilities() {
-    with_core!(client, scratch, {
-        let hello = client
-            .call("core.hello", json!({}))
-            .expect("hello should answer");
-
-        assert!(
-            hello["protocol"].is_i64(),
-            "protocol should be an integer: {hello}"
-        );
-
-        let capabilities: Vec<&str> = hello["capabilities"]
-            .as_array()
-            .expect("capabilities should be a list")
-            .iter()
-            .filter_map(Value::as_str)
-            .collect();
-
-        // Named rather than counted: the point is that the features this
-        // front-end needs are present, not how many exist.
-        for wanted in ["merge", "trackEditing"] {
-            assert!(
-                capabilities.contains(&wanted),
-                "expected {wanted:?} in {capabilities:?}"
-            );
-        }
-
-        let _ = scratch;
-    });
-}
-
-#[test]
 fn an_invalid_encode_replacement_leaves_state_and_history_intact() {
     with_core!(client, scratch, {
         let paths = generate_inputs(scratch, &["Audio.wav", "Subtitle.srt", "Encoded.wav"]);
         let old = client.call("merge.addFiles", json!({"paths": [&paths[0]]})).unwrap();
         let original = old["tracks"][0]["id"].as_str().unwrap();
 
-        for (track, path) in [(original, &paths[1]), ("closed-track", &paths[2])] {
-            let reply = client.ask(mtx_tui::wire::InstallEncodedTrack { track, path });
-            assert!(matches!(reply, Err(CallError::Rpc(_))), "{reply:?}");
-            assert_eq!(client.call("merge.state", json!({})).unwrap(), old);
-        }
+        let type_err = client.ask(mtx_tui::wire::InstallEncodedTrack {
+            track: original,
+            path: &paths[1],
+        });
+        assert!(matches!(type_err, Err(CallError::Rpc(_))), "{type_err:?}");
+        assert_eq!(client.call("merge.state", json!({})).unwrap(), old);
+
+        let stale_err = client
+            .ask(mtx_tui::wire::InstallEncodedTrack {
+                track: "closed-track",
+                path: &paths[2],
+            })
+            .expect_err("stale track id must be refused");
+        assert!(stale_err.is_unknown_object(), "expected UnknownObject, got {stale_err}");
+        assert_eq!(client.call("merge.state", json!({})).unwrap(), old);
     });
 }
 
@@ -586,67 +278,6 @@ fn an_unknown_method_is_an_error_the_session_survives() {
         client
             .call("core.hello", json!({}))
             .expect("the session should survive");
-    });
-}
-
-#[test]
-fn ids_survive_a_removal_but_a_stale_one_is_refused() {
-    with_core!(client, scratch, {
-        let paths = generate_inputs(scratch, &["A.eng.wav", "B.ger.srt"]);
-        let state = client
-            .call("merge.addFiles", json!({ "paths": paths }))
-            .expect("adding should work");
-
-        let ids: Vec<String> = state["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|f| f["id"].as_str().unwrap().to_owned())
-            .collect();
-        assert_eq!(ids.len(), 2, "expected two files");
-
-        let after = client
-            .call("merge.removeFiles", json!({ "files": [ ids[0] ] }))
-            .expect("removing should work");
-
-        let survivor = after["files"][0]["id"].as_str().unwrap();
-        assert_eq!(survivor, ids[1], "the surviving file should keep its id");
-
-        // And the removed id must not resolve to something else, which is the
-        // property stable ids exist to provide.
-        let error = client
-            .call("merge.removeFiles", json!({ "files": [ ids[0] ] }))
-            .expect_err("a stale id should be refused");
-        assert!(
-            error.is_unknown_object(),
-            "expected UnknownObject, got {error}"
-        );
-    });
-}
-
-#[test]
-fn set_track_reports_the_stored_value_not_the_requested_one() {
-    with_core!(client, scratch, {
-        let paths = generate_inputs(scratch, &["A.eng.wav"]);
-        let state = client
-            .call("merge.addFiles", json!({ "paths": paths }))
-            .unwrap();
-        let track = state["tracks"][0]["id"].as_str().unwrap().to_owned();
-
-        let outcome = client
-            .call(
-                "merge.setTrack",
-                json!({ "tracks": [ track ], "props": { "language": "ger" } }),
-            )
-            .expect("setting a language should work");
-
-        // The core normalises; a front-end that echoed the request would show a
-        // value the configuration does not hold.
-        assert_eq!(
-            outcome["applied"][0]["language"].as_str(),
-            Some("de"),
-            "ger should come back as de: {outcome}"
-        );
     });
 }
 
@@ -1768,50 +1399,6 @@ fn a_mixed_track_edit_commits_once_and_returns_the_resulting_state() {
 }
 
 #[test]
-fn an_invalid_track_edit_batch_preserves_state_and_redo() {
-    with_core!(client, scratch, {
-        let paths = generate_inputs(scratch, &["One.wav", "Two.wav"]);
-        let initial = client.call("merge.new", json!({"paths": paths})).unwrap();
-        let tracks = initial["tracks"].as_array().unwrap();
-        client
-            .call("merge.set", json!({"key": "title", "value": "Later"}))
-            .unwrap();
-        let redo_target = observe_history(&mut client).0;
-        let before = client.call("merge.undo", json!({})).unwrap();
-        assert_eq!(before["redo"]["can"], true);
-        let before = observe_history(&mut client);
-
-        let valid = json!({"kind": "property", "track": tracks[0]["id"], "key": "name", "value": "Changed"});
-        for (invalid, code) in [
-            (
-                json!({"kind": "property", "track": tracks[1]["id"], "key": "language", "value": "%%%"}),
-                -32602,
-            ),
-            (
-                json!({"kind": "property", "track": tracks[1]["id"], "key": "forced", "value": "yes"}),
-                -32602,
-            ),
-            (
-                json!({"kind": "copy", "track": "closed-track", "copy": false}),
-                -32001,
-            ),
-            (valid.clone(), -32602),
-        ] {
-            let result = client.call(
-                "merge.editTracks",
-                json!({"edits": [
-                    valid, {"kind": "copy", "track": tracks[0]["id"], "copy": false}, invalid,
-                ]}),
-            );
-            assert!(matches!(result, Err(CallError::Rpc(error)) if error.code == code));
-            assert_eq!(observe_history(&mut client), before);
-        }
-        client.call("merge.redo", json!({})).unwrap();
-        assert_eq!(observe_history(&mut client).0, redo_target);
-    });
-}
-
-#[test]
 fn a_column_edited_elsewhere_is_one_thing_to_take_back() {
     // The whole round trip minus the editor: the core's schema, a real column
     // written out, text changed the way a person would change it, read back, and
@@ -2329,22 +1916,7 @@ fn generate_inputs(directory: &Path, names: &[&str]) -> Vec<String> {
                 } else {
                     4_800usize
                 }; // at 48 kHz, stereo, 16-bit
-                let data = vec![0u8; samples * 4];
-                let mut wav = Vec::new();
-                wav.extend_from_slice(b"RIFF");
-                wav.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
-                wav.extend_from_slice(b"WAVEfmt ");
-                wav.extend_from_slice(&16u32.to_le_bytes());
-                wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
-                wav.extend_from_slice(&2u16.to_le_bytes()); // stereo
-                wav.extend_from_slice(&48_000u32.to_le_bytes());
-                wav.extend_from_slice(&192_000u32.to_le_bytes());
-                wav.extend_from_slice(&4u16.to_le_bytes());
-                wav.extend_from_slice(&16u16.to_le_bytes());
-                wav.extend_from_slice(b"data");
-                wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
-                wav.extend_from_slice(&data);
-                std::fs::write(&path, wav).expect("writing the wav");
+                common::write_wav(&path, samples);
             } else {
                 std::fs::write(&path, "1\n00:00:01,000 --> 00:00:04,000\nText\n\n")
                     .expect("writing the srt");

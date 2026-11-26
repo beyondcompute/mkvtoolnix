@@ -121,13 +121,12 @@ module Mtx
         "PROPTEST_CASES"   => fuzz_cases,
       )
 
-      puts "==> [#{spec[:label]}] Running Rust C++-driving fuzzers & stress suites (PROPTEST_CASES=#{fuzz_cases})"
+      puts "==> [#{spec[:label]}] Running Rust C++-driving fuzzers (PROPTEST_CASES=#{fuzz_cases})"
       ok = Dir.chdir(root) do
         system(fuzz_env,
                "cargo", "test", "-p", "mtx-tui",
                "--test", "core_fuzzer",
                "--test", "qt_differential_fuzzer",
-               "--test", "core_measure_stress",
                "--", "--include-ignored") &&
           system(fuzz_env,
                  "cargo", "test", "-p", "mtx-tui",

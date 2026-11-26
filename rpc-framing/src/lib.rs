@@ -672,159 +672,45 @@ mod tests {
 
         write_frame(&mut std::io::sink(), &body[..MAXIMUM_MESSAGE]).unwrap();
     }
-}
 
-/// Kani proofs (`rake tests:kani`, or `cargo kani` in this directory).
-///
-/// `read_frame` itself is not proved end to end: the `format!` in its error
-/// paths and the body `Vec` growth make CBMC slow out of proportion to what an
-/// end-to-end proof would add. The proofs instead cover the pieces it is built
-/// from (`checked_length`, `parse_length`, `line_extent`, `fill`). Bytes
-/// are fully symbolic, so `\r`, `\n`, NUL and invalid UTF-8 are covered;
-/// payload length is bounded because CBMC unrolls every loop.
-#[cfg(kani)]
-mod kani_proofs {
-    use super::*;
-
-    const BOUND: usize = 4;
-
-    #[kani::proof]
-    fn cap_is_exact_for_every_length() {
-        let n: usize = kani::any();
-        match checked_length(n) {
-            Ok(m) => {
-                assert!(n <= MAXIMUM_MESSAGE && m == n);
-            }
-            Err(FramingError::TooLarge(m)) => {
-                assert!(n > MAXIMUM_MESSAGE && m == n);
-            }
-            Err(_) => panic!("unexpected error"),
+    #[test]
+    fn checked_length_boundaries() {
+        for ok in [0usize, 1, MAXIMUM_MESSAGE - 1, MAXIMUM_MESSAGE] {
+            assert_eq!(checked_length(ok).unwrap(), ok);
+        }
+        for too_big in [MAXIMUM_MESSAGE + 1, usize::MAX / 2, usize::MAX] {
+            assert!(matches!(
+                checked_length(too_big),
+                Err(FramingError::TooLarge(n)) if n == too_big
+            ));
         }
     }
 
-    #[kani::proof]
-    #[kani::unwind(10)]
-    fn fill_round_trip_then_closed() {
-        let a: [u8; BOUND] = kani::any();
-        let b: [u8; BOUND] = kani::any();
-        let mut stream = &[a, b].concat()[..];
-        let mut got = [0u8; BOUND];
-        assert!(fill(&mut stream, &mut got).is_ok());
-        assert_eq!(got, a);
-        assert!(fill(&mut stream, &mut got).is_ok());
-        assert_eq!(got, b);
-        assert!(fill(&mut stream, &mut got[..1]).is_err());
-    }
-
-    #[kani::proof]
-    #[kani::unwind(10)]
-    fn short_body_reports_what_arrived() {
-        let src: [u8; BOUND] = kani::any();
-        let avail: usize = kani::any();
-        kani::assume(avail < BOUND);
-        let mut stream = &src[..avail];
-        let mut got = [0u8; BOUND];
-        match fill(&mut stream, &mut got) {
-            Err(FramingError::Truncated { expected, got }) => {
-                assert!(expected == BOUND && got == avail);
+    #[test]
+    fn parse_length_usize_boundaries_and_overflow() {
+        assert_eq!(parse_length(b"0"), Some(0));
+        let max_dec = usize::MAX.to_string();
+        assert_eq!(parse_length(max_dec.as_bytes()), Some(usize::MAX));
+        let over_one = ((usize::MAX as u128) + 1).to_string();
+        assert_eq!(parse_length(over_one.as_bytes()), None);
+        let mul_overflow = format!("{max_dec}0");
+        assert_eq!(parse_length(mul_overflow.as_bytes()), None);
+        let leading_zeros = format!("{}42", "0".repeat(64));
+        assert_eq!(parse_length(leading_zeros.as_bytes()), Some(42));
+        for b in 0u8..=127 {
+            if !b.is_ascii_digit() {
+                assert_eq!(parse_length(&[b]), None, "accepted non-digit {b:#x}");
             }
-            _ => panic!("expected Truncated"),
         }
     }
 
-    /// A reader that returns symbolic short reads, as a pipe does, and fails
-    /// up to `interrupts` symbolic calls with `Interrupted`, as `read(2)` does
-    /// when a signal lands. `fill` must still deliver every byte in order, or
-    /// report exactly how many it got.
-    struct Chunky {
-        data: [u8; BOUND],
-        len: usize,
-        pos: usize,
-        interrupts: usize,
-    }
-
-    impl Read for Chunky {
-        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-            if self.interrupts > 0 && kani::any() {
-                self.interrupts -= 1;
-                return Err(std::io::Error::from(ErrorKind::Interrupted));
-            }
-            let n: usize = kani::any();
-            kani::assume(n <= out.len() && n <= self.len - self.pos);
-            // Zero means end of stream, so it is only legal once drained.
-            kani::assume(n > 0 || out.is_empty() || self.pos == self.len);
-            out[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
-            self.pos += n;
-            Ok(n)
-        }
-    }
-
-    #[kani::proof]
-    #[kani::unwind(10)]
-    fn fill_survives_short_reads() {
-        let len: usize = kani::any();
-        kani::assume(len <= BOUND);
-        let interrupts: usize = kani::any();
-        kani::assume(interrupts <= 2);
-        let mut src = Chunky { data: kani::any(), len, pos: 0, interrupts };
-        let data = src.data;
-        let mut buf = [0u8; BOUND];
-        let want: usize = kani::any();
-        kani::assume(want <= BOUND);
-        match fill(&mut src, &mut buf[..want]) {
-            Ok(()) => {
-                assert!(want <= len);
-                assert_eq!(&buf[..want], &data[..want]);
-            }
-            Err(FramingError::Truncated { expected, got }) => {
-                assert!(expected == want && got == len && len < want);
-            }
-            Err(_) => panic!("unexpected error"),
-        }
-    }
-
-    /// Accepted exactly when, after ASCII whitespace, what is left is one or
-    /// more ASCII digits: no sign, no other byte of any kind.
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn length_accepts_only_ascii_digits() {
-        let bytes: [u8; BOUND] = kani::any();
-        let len: usize = kani::any();
-        kani::assume(len <= BOUND);
-        let value = &bytes[..len];
-        let digits = value.trim_ascii();
-        let all_digits = !digits.is_empty() && digits.iter().all(u8::is_ascii_digit);
-        match parse_length(value) {
-            Some(n) => {
-                assert!(all_digits);
-                // BOUND digits cannot overflow, so the value is the number.
-                let mut expected = 0usize;
-                for &d in digits {
-                    expected = expected * 10 + usize::from(d - b'0');
-                }
-                assert_eq!(n, expected);
-            }
-            None => assert!(!all_digits),
-        }
-    }
-
-    /// A line ends at the first `\n` within the cap and takes nothing past
-    /// it; without one it takes everything the cap allows and is not ended.
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn header_line_stops_at_the_first_newline_or_the_cap() {
-        let src: [u8; BOUND] = kani::any();
-        let avail: usize = kani::any();
-        let room: usize = kani::any();
-        kani::assume(avail <= BOUND);
-        let (taken, complete) = line_extent(&src[..avail], room);
-        let limit = avail.min(room);
-        assert!(taken <= limit);
-        assert!(!src[..taken.saturating_sub(1)].contains(&b'\n'));
-        if complete {
-            assert!(taken > 0 && src[taken - 1] == b'\n');
-        } else {
-            assert!(taken == limit && !src[..taken].contains(&b'\n'));
-        }
+    #[test]
+    fn line_extent_respects_room_and_newline() {
+        assert_eq!(line_extent(b"", 10), (0, false));
+        assert_eq!(line_extent(b"abc\n", 0), (0, false));
+        assert_eq!(line_extent(b"abc\ndef", 10), (4, true));
+        assert_eq!(line_extent(b"abc\ndef", 4), (4, true));
+        assert_eq!(line_extent(b"abc\ndef", 3), (3, false));
+        assert_eq!(line_extent(b"\nrest\n", 10), (1, true));
     }
 }

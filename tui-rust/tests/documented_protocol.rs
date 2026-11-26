@@ -12,8 +12,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mtx_tui::wire::{self, Method};
-use serde_json::Value;
+use mtx_tui::core::client::{CallError, Notification};
+use mtx_tui::wire::{self, Method, Note};
+use serde_json::{Value, json};
 
 /// What a document promises each method takes: every name, and the required ones.
 ///
@@ -407,5 +408,248 @@ fn every_method_declared_is_a_method_checked() {
         sampled.len(),
         wire::SENT_REQUESTS.len(),
         "sent() contains requests not in wire::SENT_REQUESTS"
+    );
+}
+
+fn documented_notifications(markdown: &str) -> BTreeSet<String> {
+    let mut notes = BTreeSet::new();
+    let mut in_section = false;
+    for line in markdown.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            in_section = heading.trim() == "Notifications";
+            continue;
+        }
+        if !in_section || !line.starts_with("| `") {
+            continue;
+        }
+        if let Some(name) = line.split('`').nth(1).map(str::trim)
+            && name.contains('.')
+        {
+            notes.insert(name.to_owned());
+        }
+    }
+    notes
+}
+
+#[test]
+fn every_handled_notification_is_documented_and_typed() {
+    let mut documented = documented_notifications(&document("protocol.md"));
+    documented.extend(documented_notifications(&document("encode-protocol.md")));
+
+    for &name in wire::RECEIVED_NOTES {
+        assert!(
+            documented.contains(name),
+            "handled notification {name:?} is missing from protocol docs ({documented:?})"
+        );
+    }
+
+    let note = |method: &str, params: Value| Notification {
+        method: method.to_owned(),
+        params,
+    };
+
+    let progress: wire::Progress =
+        wire::payload(&note(wire::Progress::NAME, json!({ "percent": 42 }))).expect("progress");
+    assert_eq!(progress.percent, Some(42));
+    assert_eq!(
+        wire::payload::<wire::Progress>(&note(wire::Progress::NAME, json!({})))
+            .expect("progress without percent")
+            .percent,
+        None
+    );
+
+    let line: wire::Line = wire::payload(&note(
+        wire::Line::NAME,
+        json!({ "text": "Muxing", "kind": "info" }),
+    ))
+    .expect("line");
+    assert_eq!((line.text.as_str(), line.kind.as_str()), ("Muxing", "info"));
+    assert!(wire::payload::<wire::Line>(&note(wire::Line::NAME, json!({ "kind": "info" }))).is_none());
+
+    let finished: wire::Finished = wire::payload(&note(
+        wire::Finished::NAME,
+        json!({
+            "status": "warnings",
+            "exitCode": 1,
+            "warnings": 2,
+            "errors": 0,
+            "recoveredIncompleteInput": true
+        }),
+    ))
+    .expect("finished");
+    assert_eq!(finished.status, wire::Outcome::Warnings);
+    assert_eq!(finished.warnings, 2);
+    assert!(finished.recovered_incomplete_input);
+
+    let measured: wire::Measured =
+        wire::payload(&note(wire::Measured::NAME, json!({ "file": "f0" }))).expect("measured");
+    assert_eq!(measured.file, "f0");
+    assert!(wire::payload::<wire::Measured>(&note(wire::Measured::NAME, json!({}))).is_none());
+
+    let enc_progress: wire::EncodeProgress = wire::payload(&note(
+        wire::EncodeProgress::NAME,
+        json!({ "percent": 50, "outTimeMs": 1200 }),
+    ))
+    .expect("encode.progress");
+    assert_eq!((enc_progress.percent, enc_progress.out_time_ms), (Some(50), Some(1200)));
+
+    let enc_done: wire::EncodeFinished = wire::payload(&note(
+        wire::EncodeFinished::NAME,
+        json!({ "status": "ok", "output": "out.mka", "bytes": 123 }),
+    ))
+    .expect("encode.finished ok");
+    assert_eq!((enc_done.status, enc_done.bytes), (wire::EncodeOutcome::Ok, Some(123)));
+    assert!(wire::payload::<wire::EncodeFinished>(&note(wire::EncodeFinished::NAME, json!({}))).is_none());
+}
+
+fn minimal_state_json() -> Value {
+    json!({
+        "global": {},
+        "files": [],
+        "tracks": [],
+        "measuring": [],
+        "muxing": false,
+        "undo": { "can": false, "label": "" },
+        "redo": { "can": false, "label": "" }
+    })
+}
+
+fn assert_protocol_err<T: std::fmt::Debug>(res: Result<T, CallError>, label: &str) {
+    assert!(
+        matches!(res, Err(CallError::Protocol(_))),
+        "{label}: expected CallError::Protocol, got {res:?}"
+    );
+}
+
+#[test]
+fn every_documented_reply_shape_decodes_in_wire_types() {
+    let state = minimal_state_json();
+
+    let hello = wire::Hello::decode_reply(
+        json!({ "protocol": 1, "version": "104.0", "capabilities": ["merge"] }),
+    )
+    .expect("core.hello");
+    assert_eq!(hello.protocol, 1);
+    assert_protocol_err(
+        wire::Hello::decode_reply(json!({ "version": "104.0", "capabilities": [] })),
+        "core.hello missing protocol",
+    );
+
+    assert!(wire::WholeState::decode_reply(state.clone()).is_ok());
+    let mut bad_state = state.clone();
+    bad_state.as_object_mut().unwrap().remove("measuring");
+    assert_protocol_err(wire::WholeState::decode_reply(bad_state), "state missing measuring");
+
+    let repl = wire::InstallEncodedTrack::decode_reply(json!({ "track": "t1", "state": state }))
+        .expect("merge.installEncodedTrack");
+    assert_eq!(repl.details.track, "t1");
+    assert_protocol_err(
+        wire::InstallEncodedTrack::decode_reply(json!({ "state": state })),
+        "installEncodedTrack missing track",
+    );
+
+    assert!(wire::MoveFiles::decode_reply({
+        let mut s = state.clone();
+        s["moved"] = json!(true);
+        s["moveCheckpoint"] = json!("cp1");
+        s
+    })
+    .is_ok());
+
+    let edit_reply = wire::SetTrack::decode_reply(json!({
+        "applied": [{ "id": "t0", "language": "de" }],
+        "skipped": [{ "id": "t1", "reason": "type-mismatch" }],
+        "state": state
+    }))
+    .expect("merge.setTrack");
+    assert_eq!(edit_reply.details.skipped[0].reason, "type-mismatch");
+    assert_protocol_err(
+        wire::SetTrack::decode_reply(json!({ "applied": [], "state": state })),
+        "setTrack missing skipped",
+    );
+
+    assert!(wire::SetCopy::decode_reply(json!({ "applied": true, "state": state })).is_ok());
+    assert!(wire::SetGlobal::decode_reply(json!({ "key": "title", "value": "x", "state": state })).is_ok());
+    assert!(wire::Run::decode_reply(json!({ "started": true, "state": state })).is_ok());
+    assert!(wire::Abort::decode_reply(json!({ "stopping": true, "state": state })).is_ok());
+
+    assert!(wire::Languages::decode_reply(json!({
+        "languages": [{ "tag": "en", "name": "English", "common": true }]
+    }))
+    .is_ok());
+    assert_protocol_err(wire::Languages::decode_reply(json!({})), "prefs.languages missing list");
+
+    assert!(wire::FileTypes::decode_reply(json!({
+        "types": [{ "title": "Matroska", "extensions": ["mkv"] }]
+    }))
+    .is_ok());
+    assert_protocol_err(wire::FileTypes::decode_reply(json!({})), "prefs.fileTypes missing list");
+
+    assert!(wire::TrackSchema::decode_reply(json!({
+        "properties": [{ "key": "name", "label": "Track name", "kind": "string", "appliesTo": ["audio"] }]
+    }))
+    .is_ok());
+    assert_protocol_err(wire::TrackSchema::decode_reply(json!({})), "trackSchema missing properties");
+
+    assert!(wire::ChaptersOf::decode_reply(json!({
+        "chapters": [{ "at": "00:00:00.000", "name": "Intro", "edition": 1 }],
+        "editions": 1
+    }))
+    .is_ok());
+    assert_protocol_err(
+        wire::ChaptersOf::decode_reply(json!({ "chapters": [] })),
+        "chaptersOf missing editions",
+    );
+
+    assert!(wire::ViewAttachment::decode_reply(json!({
+        "path": "/tmp/a.txt",
+        "kind": "text/plain",
+        "bytes": 12
+    }))
+    .is_ok());
+    assert_protocol_err(
+        wire::ViewAttachment::decode_reply(json!({ "path": "/tmp/a.txt", "bytes": 12 })),
+        "viewAttachment missing kind",
+    );
+
+    assert!(wire::CoverArtContext::decode_reply(json!({
+        "images": [{ "id": "i0", "name": "cover.png", "path": "/tmp/cover.png" }],
+        "slots": [null, null, null, null]
+    }))
+    .is_ok());
+    assert_protocol_err(
+        wire::CoverArtContext::decode_reply(json!({ "images": [] })),
+        "coverArt missing slots",
+    );
+
+    assert!(wire::PreviewCoverArt::decode_reply(json!({
+        "names": ["cover.png", null, null, null],
+        "renames": [{ "from": "a.png", "to": "b.png" }]
+    }))
+    .is_ok());
+    assert_protocol_err(
+        wire::PreviewCoverArt::decode_reply(json!({ "names": [null, null, null, null] })),
+        "previewCoverArt missing renames",
+    );
+
+    assert!(wire::EditTags::decode_reply(json!({ "path": "/tmp/tags.xml" })).is_ok());
+    assert_protocol_err(wire::EditTags::decode_reply(json!({})), "editTags missing path");
+
+    assert!(wire::Probe::decode_reply(json!({ "available": true, "version": "7.0", "path": "/usr/bin/ffmpeg" })).is_ok());
+    assert!(wire::Probe::decode_reply(json!({ "available": false })).is_ok());
+    assert_protocol_err(wire::Probe::decode_reply(json!({})), "encode.probe missing available");
+
+    assert!(wire::Encoders::decode_reply(json!({
+        "encoders": [{ "name": "flac", "description": "FLAC", "common": true, "lossless": true }]
+    }))
+    .is_ok());
+    assert_protocol_err(wire::Encoders::decode_reply(json!({})), "encode.encoders missing list");
+
+    let bare = wire::Source::decode_reply(json!({ "channels": 2, "bitrate": 128000 }))
+        .expect("optional encode.source fields default to None");
+    assert_eq!((bare.channels, bare.bitrate, bare.duration_ms), (Some(2), Some(128000), None));
+    assert_protocol_err(
+        wire::Source::decode_reply(json!({ "channels": "stereo" })),
+        "encode.source wrong channel type",
     );
 }
