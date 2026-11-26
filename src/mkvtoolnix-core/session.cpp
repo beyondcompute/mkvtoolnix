@@ -118,9 +118,10 @@ Session::pruneDeadIds() {
   }
 
   for (auto it = m_fileIds.begin(); it != m_fileIds.end();) {
-    if (!liveFiles.contains(it.key()) && !undo.holds(it.key()))
+    if (!liveFiles.contains(it.key()) && !undo.holds(it.key())) {
+      m_extents.remove(it.value());
       it = m_fileIds.erase(it);
-    else
+    } else
       ++it;
   }
 
@@ -149,6 +150,7 @@ Session::reset() {
   m_trackIds.clear();
   m_filesById.clear();
   m_tracksById.clear();
+  m_extents.clear();
   m_globalTagValues.clear();
   m_globalTagErrors.clear();
   m_tagReadErrors.clear();
@@ -177,6 +179,7 @@ Session::refreshIds() {
       // moment to record what it looked like when we identified it.
       auto extent      = measureExtent(file->m_fileName);
       m_identified[id] = Identified{extent.onDisk, extent.modified};
+      m_extents[id]    = extent;
 
       auto tagDetailsComeFromIdentification = (file->m_type == mtx::file_type_e::flac)
                                               || (file->m_type == mtx::file_type_e::ogm)
@@ -347,6 +350,22 @@ Session::identifiedAs(QString const &fileId)
     return {};
 
   return *found;
+}
+
+FileExtent
+Session::extentFor(QString const &fileId,
+                   QString const &fileName,
+                   bool refresh)
+  const {
+  if (!refresh) {
+    auto found = m_extents.constFind(fileId);
+    if (found != m_extents.cend())
+      return *found;
+  }
+
+  auto extent       = measureExtent(fileName);
+  m_extents[fileId] = extent;
+  return extent;
 }
 
 QJsonArray

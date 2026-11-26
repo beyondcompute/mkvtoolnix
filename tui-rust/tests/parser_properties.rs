@@ -15,7 +15,7 @@ use mtx_tui::document::{
 };
 use mtx_tui::editor::split_command;
 use mtx_tui::model::State;
-use mtx_tui::theme::{has_da1_reply, parse_background};
+use mtx_tui::theme::{Mode, has_da1_reply, parse_background};
 use mtx_tui::wire::{Chapter, Property};
 use rpc_framing::{FramingError, read_frame, write_frame};
 
@@ -73,12 +73,14 @@ struct ChaosReader {
     split_idx: usize,
     eintr_every: usize,
     calls: usize,
+    eintr_injected: usize,
 }
 
 impl Read for ChaosReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.calls += 1;
         if self.eintr_every > 0 && self.calls.is_multiple_of(self.eintr_every) {
+            self.eintr_injected += 1;
             return Err(io::Error::new(io::ErrorKind::Interrupted, "injected EINTR"));
         }
         if self.pos >= self.data.len() {
@@ -110,6 +112,7 @@ impl ChaosBufReader {
                 split_idx: 0,
                 eintr_every,
                 calls: 0,
+                eintr_injected: 0,
             },
             buf: vec![0u8; 16],
             filled: 0,
@@ -131,14 +134,11 @@ impl Read for ChaosBufReader {
 impl BufRead for ChaosBufReader {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         if self.pos >= self.filled {
+            // Propagate Interrupted directly to rpc_framing so its EINTR retry
+            // loops in read_header_line() and fill() are genuinely exercised.
+            let n = self.inner.read(&mut self.buf)?;
             self.pos = 0;
-            self.filled = loop {
-                match self.inner.read(&mut self.buf) {
-                    Ok(n) => break n,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(e),
-                }
-            };
+            self.filled = n;
         }
         Ok(&self.buf[self.pos..self.filled])
     }
@@ -153,7 +153,13 @@ fn clean_single_line() -> impl Strategy<Value = String> {
         .expect("regex")
 }
 
-fn posix_quote(tok: &str) -> String {
+fn format_shell_token(tok: &str, style: u8) -> String {
+    if style == 0 && !tok.is_empty() && tok.chars().all(|c| c.is_ascii_alphanumeric() || "_./-".contains(c)) {
+        return tok.to_owned();
+    }
+    if style == 1 && !tok.contains('\'') {
+        return format!("'{tok}'");
+    }
     let mut out = String::from("\"");
     for ch in tok.chars() {
         if ch == '"' || ch == '\\' {
@@ -163,6 +169,15 @@ fn posix_quote(tok: &str) -> String {
     }
     out.push('"');
     out
+}
+
+fn expected_theme_mode(r: u16, g: u16, b: u16, digits: usize) -> Mode {
+    let mask = (1u32 << (digits * 4)) - 1;
+    let full = ((1u64 << (digits * 4)) - 1) as f64;
+    let norm = |v: u16| (f64::from(u32::from(v) & mask)) / full;
+    let linear = |c: f64| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    let lum = 0.2126 * linear(norm(r)) + 0.7152 * linear(norm(g)) + 0.0722 * linear(norm(b));
+    if lum > 0.179 { Mode::Light } else { Mode::Dark }
 }
 
 proptest! {
@@ -182,23 +197,35 @@ proptest! {
         bom in any::<bool>(),
         crlf in any::<bool>(),
     ) {
-        let chapters: Vec<Chapter> = chapters_spec.iter().map(|(h, m, s, sep, frac, digits, name)| {
+        let chapters_expected: Vec<(String, String)> = chapters_spec.iter().map(|(h, m, s, sep, frac, digits, _name)| {
             let at = if sep.is_empty() {
                 format!("{h:02}:{m:02}:{s:02}")
             } else {
                 let frac_str = format!("{:0width$}", frac % 10u32.pow(*digits as u32), width = *digits);
                 format!("{h:02}:{m:02}:{s:02}{sep}{frac_str}")
             };
-            Chapter {
-                at,
+            let normalized_at = if sep.is_empty() {
+                format!("{h:02}:{m:02}:{s:02}.000")
+            } else {
+                let frac_str = format!("{:0width$}", frac % 10u32.pow(*digits as u32), width = *digits);
+                format!("{h:02}:{m:02}:{s:02}.{frac_str}")
+            };
+            (at, normalized_at)
+        }).collect();
+
+        let chapters: Vec<Chapter> = chapters_expected
+            .iter()
+            .zip(chapters_spec.iter())
+            .map(|((at, _), (_, _, _, _, _, _, name))| Chapter {
+                at: at.clone(),
                 name: name.clone(),
                 edition: 1,
                 nested_under: None,
                 hidden: false,
                 disabled: false,
                 also_called: Vec::new(),
-            }
-        }).collect();
+            })
+            .collect();
 
         let mut text = write_chapters(&chapters, editions);
         if bom {
@@ -211,7 +238,14 @@ proptest! {
         let parsed = read_chapters(&text).expect("valid chapters must parse");
         prop_assert_eq!(chapters_changed(&text, &text).expect("unchanged compare"), None);
 
-        // Preserve leading spaces in CHAPTERnnNAME and normalize fractional separators.
+        // Preserve exact count, leading spaces in CHAPTERnnNAME, and normalized timestamps.
+        let parsed_lines: Vec<&str> = parsed.lines().collect();
+        prop_assert_eq!(parsed_lines.len(), chapters.len() * 2);
+        for (i, ((_, norm_at), ch)) in chapters_expected.iter().zip(chapters.iter()).enumerate() {
+            prop_assert_eq!(parsed_lines[i * 2], format!("CHAPTER{:02}={norm_at}", i + 1));
+            prop_assert_eq!(parsed_lines[i * 2 + 1], format!("CHAPTER{:02}NAME={}", i + 1, ch.name));
+        }
+
         let reparsed = read_chapters(&parsed).expect("normalized chapters reparse cleanly");
         prop_assert_eq!(parsed, reparsed);
     }
@@ -267,16 +301,20 @@ proptest! {
 
     #[test]
     fn editor_split_command_roundtrips_and_never_panics(
-        tokens in prop::collection::vec("[A-Za-z0-9 _./'\"\\-]{0,16}", 0..=6),
+        tokens in prop::collection::vec(
+            ("([A-Za-z0-9 _./'\"-][A-Za-z0-9 _./'\"\\\\-]{0,15})?", 0u8..3),
+            0..=6
+        ),
         raw in ".*",
     ) {
-        // Note: intentional UNC rule at token start treats leading "\\\\" specially;
-        // exclude tokens starting with '\\' when asserting exact POSIX round-trip.
-        if tokens.iter().all(|t| !t.starts_with('\\')) {
-            let cmd = tokens.iter().map(|t| posix_quote(t)).collect::<Vec<_>>().join(" ");
-            let split = split_command(&cmd);
-            prop_assert_eq!(split, tokens);
-        }
+        let cmd = tokens
+            .iter()
+            .map(|(t, style)| format_shell_token(t, *style))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let split = split_command(&cmd);
+        let expected: Vec<String> = tokens.into_iter().map(|(t, _)| t).collect();
+        prop_assert_eq!(split, expected);
         let _ = split_command(&raw);
     }
 
@@ -288,6 +326,8 @@ proptest! {
         digits in 1usize..=4,
         st_term in any::<bool>(),
         echo_prefix in any::<bool>(),
+        da1_private in any::<bool>(),
+        da1_params in "[0-9;]{1,12}",
         raw_bytes in prop::collection::vec(any::<u8>(), 0..=128),
     ) {
         let mask = (1u32 << (digits * 4)) - 1;
@@ -295,13 +335,17 @@ proptest! {
         let term = if st_term { "\x1b\\" } else { "\x07" };
         let prefix = if echo_prefix { "\x1b]11;?\x07" } else { "" };
         let valid = format!("{prefix}\x1b]11;rgb:{}/{}/{}{term}", fmt_chan(r), fmt_chan(g), fmt_chan(b));
-        prop_assert!(parse_background(&valid).is_some(), "expected valid OSC11: {valid:?}");
+        prop_assert_eq!(parse_background(&valid), Some(expected_theme_mode(r, g, b, digits)));
 
         let unterminated = format!("\x1b]11;rgb:{}/{}/{}", fmt_chan(r), fmt_chan(g), fmt_chan(b));
         prop_assert_eq!(parse_background(&unterminated), None);
 
+        let qmark = if da1_private { "?" } else { "" };
+        let da1 = format!("\x1b[{qmark}{da1_params}c");
+        prop_assert!(has_da1_reply(da1.as_bytes()), "expected DA1 match on {da1:?}");
         prop_assert!(!has_da1_reply(b"\x1b[c"));
-        prop_assert!(has_da1_reply(b"\x1b[?62;22c"));
+        let partial_da1 = format!("\x1b[{qmark}{da1_params}");
+        prop_assert!(!has_da1_reply(partial_da1.as_bytes()));
 
         let _ = has_da1_reply(&raw_bytes);
         let s = String::from_utf8_lossy(&raw_bytes);
@@ -325,6 +369,12 @@ proptest! {
             prop_assert_eq!(got, expected.as_slice());
         }
         prop_assert!(matches!(read_frame(&mut reader), Err(FramingError::Closed)));
+        if eintr_every > 0 {
+            prop_assert!(
+                reader.inner.eintr_injected > 0,
+                "expected EINTR to be delivered to read_frame"
+            );
+        }
 
         let mut bad_reader = ChaosBufReader::new(garbage, splits, 0);
         while let Ok(frame) = read_frame(&mut bad_reader) {

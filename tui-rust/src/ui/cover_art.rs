@@ -111,6 +111,10 @@ impl Dialog {
         self.draft
     }
 
+    pub fn at_apply(&self) -> bool {
+        matches!(self.focus, Focus::Form(Control::Apply))
+    }
+
     fn choices(&self, slot: Slot, images: &[Image<'_>]) -> Vec<Entry> {
         [Choice::None, Choice::Generate]
             .into_iter()

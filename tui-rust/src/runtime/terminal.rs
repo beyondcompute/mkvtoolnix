@@ -1,5 +1,6 @@
 //! Raw-mode terminal session, Kitty keyboard diagnostics, and the interactive event loop.
 
+use crossterm::event::{KeyCode, KeyModifiers};
 use std::path::Path;
 
 use crate::command::Request;
@@ -56,6 +57,81 @@ fn release_unambiguous_keys() {
     keys::pop_keyboard_enhancement();
 }
 
+#[cfg(unix)]
+mod signals {
+    use std::mem::MaybeUninit;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static TERMINATION_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+    extern "C" fn handle_termination_signal(_sig: libc::c_int) {
+        TERMINATION_REQUESTED.store(true, Ordering::SeqCst);
+    }
+
+    pub fn requested() -> bool {
+        TERMINATION_REQUESTED.load(Ordering::SeqCst)
+    }
+
+    pub struct Guard {
+        prev_term: Option<libc::sigaction>,
+        prev_hup: Option<libc::sigaction>,
+    }
+
+    impl Guard {
+        pub fn install() -> Self {
+            TERMINATION_REQUESTED.store(false, Ordering::SeqCst);
+            Self {
+                prev_term: install_handler(libc::SIGTERM),
+                prev_hup: install_handler(libc::SIGHUP),
+            }
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if let Some(prev) = self.prev_term {
+                // SAFETY: `prev` came verbatim from `libc::sigaction`.
+                unsafe { libc::sigaction(libc::SIGTERM, &prev, std::ptr::null_mut()) };
+            }
+            if let Some(prev) = self.prev_hup {
+                // SAFETY: `prev` came verbatim from `libc::sigaction`.
+                unsafe { libc::sigaction(libc::SIGHUP, &prev, std::ptr::null_mut()) };
+            }
+        }
+    }
+
+    fn install_handler(signal: libc::c_int) -> Option<libc::sigaction> {
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = handle_termination_signal as *const () as usize;
+        // Leave SA_RESTART clear so poll/read wakes up promptly on EINTR.
+        action.sa_flags = 0;
+        unsafe { libc::sigemptyset(&mut action.sa_mask) };
+
+        let mut prev = MaybeUninit::<libc::sigaction>::uninit();
+        // SAFETY: valid initialized `sigaction` struct and stack `prev` pointer.
+        if unsafe { libc::sigaction(signal, &action, prev.as_mut_ptr()) } == 0 {
+            Some(unsafe { prev.assume_init() })
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(unix))]
+mod signals {
+    pub fn requested() -> bool {
+        false
+    }
+
+    pub struct Guard;
+
+    impl Guard {
+        pub fn install() -> Self {
+            Self
+        }
+    }
+}
+
 /// Prints raw key events as delivered by the terminal (`--keys`).
 pub fn report_keys() -> Result<(), String> {
     use crossterm::event::{self, Event};
@@ -109,7 +185,9 @@ pub fn report_keys() -> Result<(), String> {
                     key.code, modifiers, key.kind
                 );
 
-                if key.code == crossterm::event::KeyCode::Char('q') {
+                if key.code == KeyCode::Char('q')
+                    || (key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL)
+                {
                     break;
                 }
             }
@@ -192,10 +270,16 @@ pub fn interactive(
         session::measure(&mut client, &mut stage.app);
     }
 
+    let _signal_guard = signals::Guard::install();
+
     const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
     let mut watched_at = std::time::Instant::now();
 
     let outcome = loop {
+        if signals::requested() {
+            break Ok(());
+        }
+
         stage.elapsed_ms = started_at.elapsed().as_millis();
         stage.now_ms = app::Message::now();
 
@@ -226,13 +310,29 @@ pub fn interactive(
 
                 continue;
             }
-            Err(error) => break Err(error.to_string()),
+            Err(error) => {
+                if signals::requested() {
+                    break Ok(());
+                }
+                if error.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break Err(error.to_string());
+            }
             Ok(true) => {}
         }
 
         let event = match event::read() {
             Ok(event) => event,
-            Err(error) => break Err(error.to_string()),
+            Err(error) => {
+                if signals::requested() {
+                    break Ok(());
+                }
+                if error.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break Err(error.to_string());
+            }
         };
 
         let mut host = LiveTerminalHost {

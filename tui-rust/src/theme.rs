@@ -658,11 +658,71 @@ pub fn has_da1_reply(reply: &[u8]) -> bool {
     false
 }
 
-/// Queries the terminal's background colour via OSC 11 (`\x1b]11;?\x07`) with a 120ms deadline.
+#[cfg(unix)]
+fn is_ssh_session() -> bool {
+    ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+}
+
+fn has_incomplete_escape_reply(reply: &[u8]) -> bool {
+    reply.windows(2).any(|w| w == b"\x1b]" || w == b"\x1b[") && !has_da1_reply(reply)
+}
+
+fn drain_background_reply_with<F>(
+    deadline: std::time::Duration,
+    grace: std::time::Duration,
+    mut wait_and_read: F,
+) -> Option<Mode>
+where
+    F: FnMut(&mut [u8], std::time::Duration) -> std::io::Result<usize>,
+{
+    let started = std::time::Instant::now();
+    let mut end = deadline;
+    let mut extended = false;
+    let mut reply = Vec::new();
+    let mut chunk = [0u8; 64];
+
+    loop {
+        let elapsed = started.elapsed();
+        if elapsed >= end {
+            if !extended && has_incomplete_escape_reply(&reply) && !grace.is_zero() {
+                extended = true;
+                end += grace;
+            } else {
+                return parse_background(&String::from_utf8_lossy(&reply));
+            }
+        }
+
+        let left = end.saturating_sub(elapsed);
+        match wait_and_read(&mut chunk, left) {
+            Ok(0) => return parse_background(&String::from_utf8_lossy(&reply)),
+            Ok(read) => {
+                reply.extend_from_slice(&chunk[..read]);
+                if has_da1_reply(&reply) || reply.len() > 4096 {
+                    return parse_background(&String::from_utf8_lossy(&reply));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                if !extended && has_incomplete_escape_reply(&reply) && !grace.is_zero() {
+                    extended = true;
+                    end += grace;
+                    continue;
+                }
+                return parse_background(&String::from_utf8_lossy(&reply));
+            }
+            Err(_) => return parse_background(&String::from_utf8_lossy(&reply)),
+        }
+    }
+}
+
+/// Queries the terminal's background colour via OSC 11 (`\x1b]11;?\x07`).
 ///
-/// A trailing DA1 (`\x1b[c`) sentinel is sent immediately after the OSC 11 query so reading
-/// can stop as soon as the terminal answers (avoiding the full 120ms timeout on terminals
-/// that do not support OSC 11, and ensuring escape replies are cleanly drained).
+/// Uses a longer deadline over SSH links (`400ms` vs `120ms` locally) and extends
+/// up to `150ms` when a partial escape response has started arriving without its
+/// trailing DA1 (`\x1b[c`) sentinel, preventing late reply bytes from leaking
+/// into `crossterm::event::read()`.
 #[cfg(unix)]
 pub fn query_background() -> Option<Mode> {
     use std::io::{Read, Write};
@@ -681,48 +741,30 @@ pub fn query_background() -> Option<Mode> {
     terminal.write_all(b"\x1b]11;?\x07\x1b[c").ok()?;
     terminal.flush().ok()?;
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
-    let mut reply = Vec::new();
+    let deadline = if is_ssh_session() {
+        std::time::Duration::from_millis(400)
+    } else {
+        std::time::Duration::from_millis(120)
+    };
+    let grace = std::time::Duration::from_millis(150);
 
-    loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            return parse_background(&String::from_utf8_lossy(&reply));
-        }
-
+    drain_background_reply_with(deadline, grace, |chunk, left| {
         let mut poller = libc::pollfd {
             fd,
             events: libc::POLLIN,
             revents: 0,
         };
+        let timeout_ms = left.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
         // SAFETY: one initialised pollfd, and a count that matches it.
-        let ready = unsafe { libc::poll(&mut poller, 1, left.as_millis() as libc::c_int) };
+        let ready = unsafe { libc::poll(&mut poller, 1, timeout_ms) };
         if ready < 0 {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return parse_background(&String::from_utf8_lossy(&reply));
+            return Err(std::io::Error::last_os_error());
         }
         if ready == 0 {
-            return parse_background(&String::from_utf8_lossy(&reply));
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
         }
-
-        let mut chunk = [0u8; 64];
-        match terminal.read(&mut chunk) {
-            Ok(0) => return parse_background(&String::from_utf8_lossy(&reply)),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return parse_background(&String::from_utf8_lossy(&reply)),
-            Ok(read) => reply.extend_from_slice(&chunk[..read]),
-        }
-
-        if has_da1_reply(&reply) {
-            return parse_background(&String::from_utf8_lossy(&reply));
-        }
-
-        if reply.len() > 4096 {
-            return parse_background(&String::from_utf8_lossy(&reply));
-        }
-    }
+        terminal.read(chunk)
+    })
 }
 
 #[cfg(not(unix))]
@@ -1763,5 +1805,33 @@ mod tests {
         let typing = theme.cursor_cell(row, true);
         assert!(typing.add_modifier.contains(Modifier::UNDERLINED));
         assert_ne!(typing, cell, "taking text looks like merely being there");
+    }
+
+    #[test]
+    fn background_probe_drains_late_escape_chunks_during_grace_period() {
+        let chunks: &[Result<&[u8], std::io::ErrorKind>] = &[
+            Ok(b"\x1b]11;rgb:ffff/"),
+            Err(std::io::ErrorKind::TimedOut),
+            Ok(b"ffff/ffff\x07\x1b[?62;22c"),
+        ];
+        let mut idx = 0usize;
+        let mode = drain_background_reply_with(
+            std::time::Duration::from_millis(5),
+            std::time::Duration::from_millis(50),
+            |buf, _left| {
+                let item = chunks.get(idx).copied().unwrap_or(Ok(&[]));
+                idx += 1;
+                match item {
+                    Ok(bytes) => {
+                        let n = bytes.len().min(buf.len());
+                        buf[..n].copy_from_slice(&bytes[..n]);
+                        Ok(n)
+                    }
+                    Err(kind) => Err(std::io::Error::from(kind)),
+                }
+            },
+        );
+        assert_eq!(mode, Some(Mode::Light));
+        assert_eq!(idx, 3, "trailing DA1 chunk should be drained before exit");
     }
 }

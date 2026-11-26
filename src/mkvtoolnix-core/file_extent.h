@@ -30,6 +30,9 @@
 namespace mtx::gui::Core {
 
 struct FileExtent {
+  /// True when the path currently names an existing regular file.
+  bool exists{};
+
   /// What the filesystem says the file's length is.
   uint64_t onDisk{};
 

@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 
+#include "mkvtoolnix-core/file_extent.h"
 #include "mkvtoolnix-core/undo.h"
 
 #include "common/common_pch.h"
@@ -136,6 +137,7 @@ public:
   };
 
   std::optional<Identified> identifiedAs(QString const &fileId) const;
+  FileExtent extentFor(QString const &fileId, QString const &fileName, bool refresh) const;
 
   // Embedded global tags are not part of identification's track properties;
   // only their count is. Read their values once when a source receives its
@@ -253,6 +255,7 @@ private:
   bool m_stoppingMux{};
 
   QHash<QString, Identified> m_identified;
+  mutable QHash<QString, FileExtent> m_extents;
   QHash<QString, QJsonArray> m_globalTagValues;
   QHash<QString, QString>    m_globalTagErrors;
   QHash<QString, QString>    m_tagReadErrors;

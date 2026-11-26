@@ -1115,27 +1115,30 @@ fn assert_tui_invariants(
         }
     }
 
-    // 13. CoverArt modal: no orphan "Will rename" header; "Apply" renders at width >= 11.
+    // 13. CoverArt modal: scan full frame for centered dialog; no orphan "Will rename" header; "Apply" renders at width >= 11.
     if let Mode::CoverArt(editor) = app.mode()
         && editor.picker.is_none()
         && width >= 11
         && height >= 6
     {
-        let mw = width.min(72);
-        let mx = 0;
-        let my = 0;
-        let lines: Vec<String> = (my + 1..my + height.saturating_sub(1))
-            .map(|y| {
-                (mx + 1..mx + mw - 1)
-                    .map(|x| buf[(x, y)].symbol())
-                    .collect::<String>()
-            })
+        let lines: Vec<String> = (0..height)
+            .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>())
             .collect();
         if let Some(pos) = lines.iter().position(|l| l.contains("Will rename")) {
             prop_assert!(
                 pos + 1 < lines.len() && lines[pos + 1].contains('→'),
                 "{}: orphan CoverArt 'Will rename' header without rename row: {:?}",
                 ctx,
+                lines
+            );
+        }
+        if editor.dialog.at_apply() {
+            prop_assert!(
+                lines.iter().any(|l| l.contains("Apply")),
+                "{}: CoverArt 'Apply' missing when focused on Apply at {}x{}: {:?}",
+                ctx,
+                width,
+                height,
                 lines
             );
         }
@@ -1944,7 +1947,6 @@ fn tui_stage_live_core_invariants() {
     let cases: u32 = std::env::var("PROPTEST_CASES")
         .ok()
         .and_then(|s| s.parse().ok())
-        .map(|n: u32| n.min(32))
         .unwrap_or(24);
 
     let config = Config {

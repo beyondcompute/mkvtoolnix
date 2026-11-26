@@ -5001,6 +5001,24 @@ scenario "split destination overwrite check matches NFD and NFC forms on macOS" 
   expect(File.binread(split_part_path) == "preexisting split part", "existing split output was modified")
 end
 
+scenario "pure in-memory edits reuse cached file extents until merge.state refreshes them" do |c, tmp_dir|
+  path = tag_test_audio(tmp_dir)
+  initial = c.result("merge.new", "paths" => [ path ])
+  track = initial.fetch("tracks").find { |t| t["type"] == "audio" }.fetch("id")
+  expect(initial["files"][0]["stale"] == false, "newly opened file should not be stale")
+
+  # Grow the file on disk while keeping it a valid size, then perform a pure
+  # in-memory edit (setCopy): cached extent should avoid re-statting on edit.
+  File.open(path, "ab") { |f| f.write("\x00" * 16) }
+  edited = c.result("merge.setCopy", "track" => track, "copy" => false)
+  expect(edited.dig("state", "files", 0, "stale") == false,
+         "pure in-memory edit unexpectedly refreshed file extent from disk: #{edited.dig('state', 'files', 0).inspect}")
+
+  refreshed = c.result("merge.state")
+  expect(refreshed.dig("files", 0, "stale") == true,
+         "merge.state should refresh file extent and detect on-disk growth: #{refreshed.dig('files', 0).inspect}")
+end
+
 scenario "shutdown ends the session" do |c|
   c.result("core.shutdown")
   # The server must stop reading; anything sent after this gets no answer.

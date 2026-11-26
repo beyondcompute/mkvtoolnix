@@ -344,7 +344,7 @@ impl Drop for Client {
     fn drop(&mut self) {
         // Close stdin first so the child sees EOF and can clean up its own children/staging dirs.
         drop(self.outgoing.take());
-        let deadline = Instant::now() + Duration::from_millis(200);
+        let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => return,

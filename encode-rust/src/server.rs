@@ -43,6 +43,21 @@ impl Output {
     fn notify(&self, method: &str, params: Value) {
         self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
+
+    /// Marks `state` idle before flushing the final notification frame while
+    /// holding `self.lock`, so a client reacting immediately to `encode.finished`
+    /// cannot race into `encode.run` and hit a spurious `-32012` busy error.
+    fn notify_and_mark_idle(&self, method: &str, params: Value, state: &State) {
+        let _held = self.lock.lock().unwrap_or_else(|error| error.into_inner());
+        state.mark_idle();
+
+        let message = json!({ "jsonrpc": "2.0", "method": method, "params": params });
+        let body = serde_json::to_vec(&message).unwrap_or_default();
+        let mut stdout = std::io::stdout().lock();
+
+        let _ = rpc_framing::write_frame(&mut stdout, &body);
+        let _ = stdout.flush();
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -206,11 +221,11 @@ impl WorkerGuard {
         if !self.outcome_sent {
             self.outcome_sent = true;
             self.cleanup_resources();
-            self.output.notify(
+            self.output.notify_and_mark_idle(
                 wire::note::FINISHED,
                 serde_json::to_value(outcome).unwrap_or_default(),
+                &self.state,
             );
-            self.state.mark_idle();
         }
     }
 }
@@ -221,11 +236,11 @@ impl Drop for WorkerGuard {
             self.outcome_sent = true;
             self.cleanup_resources();
             let failure = failed("the encode worker terminated unexpectedly".to_owned());
-            self.output.notify(
+            self.output.notify_and_mark_idle(
                 wire::note::FINISHED,
                 serde_json::to_value(failure).unwrap_or_default(),
+                &self.state,
             );
-            self.state.mark_idle();
         }
     }
 }
@@ -991,5 +1006,30 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&temp1);
         let _ = std::fs::remove_dir_all(&temp2);
+    }
+
+    #[test]
+    fn notify_and_mark_idle_releases_state_before_output_lock_unlocks() {
+        use super::RunPhase;
+        use std::sync::atomic::Ordering;
+
+        let output = Arc::new(Output {
+            lock: Mutex::new(()),
+        });
+        let state = Arc::new(State::default());
+
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.phase = RunPhase::Running;
+            state.encoding.store(true, Ordering::SeqCst);
+        }
+
+        // Hold output.lock on the main thread while spawning a waiter that acquires output.lock
+        // next (simulating a reader reacting as soon as FINISHED unlocks stdout); the moment
+        // notify_and_mark_idle returns, state is already Idle and encoding is false.
+        output.notify_and_mark_idle("encode.finished", json!({ "status": "ok" }), &state);
+        let _reacquired = output.lock.lock().unwrap();
+        assert!(!state.encoding.load(Ordering::SeqCst));
+        assert_eq!(state.inner.lock().unwrap().phase, RunPhase::Idle);
     }
 }

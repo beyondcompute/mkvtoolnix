@@ -391,10 +391,12 @@ describeTrack(Session const &session,
 QJsonObject
 describeFile(Session const &session,
              Merge::SourceFile const &file,
-             bool appended) {
+             bool appended,
+             bool refreshExtents) {
   QJsonObject object;
 
-  object[Q("id")]        = session.idFor(&file);
+  auto id            = session.idFor(&file);
+  object[Q("id")]        = id;
   object[Q("fileName")]  = file.m_fileName;
   object[Q("container")] = file.container();
   object[Q("appended")]  = appended;
@@ -410,18 +412,12 @@ describeFile(Session const &session,
   if (file.m_appendedTo)
     object[Q("appendedTo")] = session.idFor(file.m_appendedTo);
 
-  // From the filesystem, because mkvmerge does not report it. Per-track byte
-  // sizes are not available at all unless the source carries statistics tags,
-  // in which case they turn up in the track properties as tag_number_of_bytes.
-  QFileInfo info{file.m_fileName};
-  if (info.exists())
-    object[Q("size")] = static_cast<qint64>(info.size());
-
-  // How much of the file is actually there. Recomputed each time the state is
-  // built rather than cached, which costs two syscalls and a few dozen bytes
-  // and is what makes a download that finishes stop being reported as
-  // unfinished.
-  auto extent = measureExtent(file.m_fileName);
+  // Cached across pure in-memory edits so toggling checkboxes or dragging tracks
+  // does not re-stat/open every source file on slow network shares; refreshed
+  // explicitly by merge.state, file operations, and run/abort.
+  auto extent = session.extentFor(id, file.m_fileName, refreshExtents);
+  if (extent.exists)
+    object[Q("size")] = static_cast<qint64>(extent.onDisk);
   object[Q("allocatedSize")] = static_cast<qint64>(extent.allocated);
   object[Q("completeness")]  = extent.completenessName();
   if (extent.declared)
@@ -440,7 +436,7 @@ describeFile(Session const &session,
   // Not for a file that is still arriving. A download changes every second by
   // definition, and a mark that is always lit is one nobody reads. That case
   // has its own report -- completeness -- which says the same thing better.
-  auto identified = session.identifiedAs(session.idFor(&file));
+  auto identified = session.identifiedAs(id);
   auto changed    = identified && ((identified->size != extent.onDisk) || (identified->modified != extent.modified));
 
   object[Q("stale")] = changed && (extent.completeness() == FileExtent::Completeness::Complete);
@@ -457,7 +453,8 @@ describeFile(Session const &session,
 // positions. Flat and in mux order, because that is the order the tracks reach
 // mkvmerge and the only one a front-end has any use for.
 QJsonObject
-stateObject(Session const &session) {
+stateObject(Session const &session,
+            bool refreshExtents = false) {
   auto const &config = *session.config;
   QJsonObject root, global;
 
@@ -486,12 +483,12 @@ stateObject(Session const &session) {
 
   QJsonArray files;
   for (auto const &file : config.m_files) {
-    files << describeFile(session, *file, false);
+    files << describeFile(session, *file, false, refreshExtents);
 
     // Appended files are not in m_files, so a front-end walking only that list
     // would not see them at all.
     for (auto const &appended : file->m_appendedFiles)
-      files << describeFile(session, *appended, true);
+      files << describeFile(session, *appended, true, refreshExtents);
   }
   root[Q("files")] = files;
 
@@ -661,8 +658,9 @@ launchWorker(Session &session,
 
 DispatchResult
 committedEdit(Session const &session,
-              QJsonObject details) {
-  details[Q("state")] = stateObject(session);
+              QJsonObject details,
+              bool refreshExtents = false) {
+  details[Q("state")] = stateObject(session, refreshExtents);
   return DispatchResult::ok(details);
 }
 
@@ -1010,7 +1008,7 @@ Server::dispatch(Rpc::Request const &request) {
       openFiles(*m_session.config, *identified);
 
     m_session.refreshIds();
-    return DispatchResult::ok(stateObject(m_session));
+    return DispatchResult::ok(stateObject(m_session, true));
   }
 
   if (auto const *command = std::get_if<Rpc::Open>(&request)) {
@@ -1038,7 +1036,7 @@ Server::dispatch(Rpc::Request const &request) {
     m_session.reset();
     m_session.config = loaded;
     m_session.refreshIds();
-    return DispatchResult::ok(stateObject(m_session));
+    return DispatchResult::ok(stateObject(m_session, true));
   }
 
   if (auto const *command = std::get_if<Rpc::Save>(&request)) {
@@ -1088,7 +1086,7 @@ Server::dispatch(Rpc::Request const &request) {
   }
 
   if (std::holds_alternative<Rpc::State>(request))
-    return DispatchResult::ok(stateObject(m_session));
+    return DispatchResult::ok(stateObject(m_session, true));
 
   if (std::holds_alternative<Rpc::Measure>(request)) {
     // Per-track byte counts and bitrates, for the files that carry no
@@ -1339,7 +1337,7 @@ Server::dispatch(Rpc::Request const &request) {
     openFiles(*m_session.config, *identified);
     m_session.recordUndo(identified->size() > 1 ? Q("opening files") : Q("opening a file"), before, *m_session.config);
     m_session.refreshIds();
-    return DispatchResult::ok(stateObject(m_session));
+    return DispatchResult::ok(stateObject(m_session, true));
   }
 
   if (auto const *command = std::get_if<Rpc::InstallEncodedTrack>(&request)) {
@@ -1405,7 +1403,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     m_session.refreshIds();
     result[Q("track")] = m_session.idFor(replacement);
-    return committedEdit(m_session, result);
+    return committedEdit(m_session, result, true);
   }
 
   if (auto const *command = std::get_if<Rpc::AppendFiles>(&request)) {
@@ -1480,7 +1478,7 @@ Server::dispatch(Rpc::Request const &request) {
       // caller folded them, and cost the files their ids on the way through.
       m_session.recordUndo(Q("appending"), before, *m_session.config);
       m_session.refreshIds();
-      return DispatchResult::ok(stateObject(m_session));
+      return DispatchResult::ok(stateObject(m_session, true));
     }
 
     auto hasRegularTrack = std::any_of(m_session.config->m_tracks.begin(), m_session.config->m_tracks.end(),
@@ -1507,7 +1505,7 @@ Server::dispatch(Rpc::Request const &request) {
     // take back.
     m_session.recordUndo(Q("appending"), before, *m_session.config, command->continues);
     m_session.refreshIds();
-    return DispatchResult::ok(stateObject(m_session));
+    return DispatchResult::ok(stateObject(m_session, true));
   }
 
   if (auto const *command = std::get_if<Rpc::ChaptersOf>(&request)) {
@@ -1772,7 +1770,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     m_session.recordUndo(files.size() > 1 ? Q("un-appending files") : Q("un-appending"), before, *m_session.config);
     m_session.refreshIds();
-    return DispatchResult::ok(stateObject(m_session));
+    return DispatchResult::ok(stateObject(m_session, true));
   }
 
   if (auto const *command = std::get_if<Rpc::RemoveFiles>(&request)) {
@@ -1809,7 +1807,7 @@ Server::dispatch(Rpc::Request const &request) {
     m_session.recordUndo(files.size() > 1 ? Q("closing files") : Q("closing a file"), before, *m_session.config,
                           command->continues);
     m_session.refreshIds();
-    return DispatchResult::ok(stateObject(m_session));
+    return DispatchResult::ok(stateObject(m_session, true));
   }
 
   if (auto const *command = std::get_if<Rpc::ReplaceMetadata>(&request)) {
@@ -2273,7 +2271,7 @@ Server::dispatch(Rpc::Request const &request) {
     }, [this]() { m_session.endMuxing(); });
 
     result[Q("started")] = true;
-    return committedEdit(m_session, result);
+    return committedEdit(m_session, result, true);
   }
 
   if (std::holds_alternative<Rpc::Abort>(request)) {
@@ -2282,7 +2280,7 @@ Server::dispatch(Rpc::Request const &request) {
 
     m_session.stopMuxing();
     result[Q("stopping")] = true;
-    return committedEdit(m_session, result);
+    return committedEdit(m_session, result, true);
   }
 
   if (std::holds_alternative<Rpc::ListJobs>(request)) {

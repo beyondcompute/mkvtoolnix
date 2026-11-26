@@ -105,6 +105,7 @@ measureExtent(QString const &fileName) {
   if (!details.exists() || !details.isFile())
     return extent;
 
+  extent.exists   = true;
   extent.onDisk   = static_cast<uint64_t>(details.size());
   extent.modified = details.lastModified().toMSecsSinceEpoch();
 
@@ -124,6 +125,7 @@ measureExtent(QString const &fileName) {
   if ((::stat(path.c_str(), &details) != 0) || !S_ISREG(details.st_mode))
     return extent;
 
+  extent.exists    = true;
   extent.onDisk    = static_cast<uint64_t>(details.st_size);
   extent.allocated = static_cast<uint64_t>(details.st_blocks) * 512;
 # if defined(SEEK_HOLE) && defined(SEEK_DATA)

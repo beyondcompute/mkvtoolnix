@@ -38,6 +38,7 @@ pub struct Stage {
     pub reordering: Option<wire::MoveCheckpoint>,
     pub elapsed_ms: u128,
     pub now_ms: u128,
+    interrupt_armed: bool,
 }
 
 impl Stage {
@@ -53,6 +54,7 @@ impl Stage {
             reordering: None,
             elapsed_ms: 0,
             now_ms: 1_000,
+            interrupt_armed: false,
         }
     }
 
@@ -242,6 +244,25 @@ impl Stage {
                     self.reordering = None;
                 }
 
+                // Enable raw mode suppresses ISIG, so handle Ctrl+C explicitly:
+                // quit immediately when idle (even from inside a modal), or require
+                // a second Ctrl+C confirmation while a mux or encode is active.
+                if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
+                    if (self.app.state.muxing || self.app.encoding.running())
+                        && !self.interrupt_armed
+                    {
+                        self.interrupt_armed = true;
+                        self.app.message = Some(
+                            "operation in progress — press Ctrl+C again to stop and quit"
+                                .to_owned(),
+                        );
+                        return;
+                    }
+                    self.app.running = false;
+                    return;
+                }
+                self.interrupt_armed = false;
+
                 if self.app.mode().owns_the_keyboard() {
                     if let Some(request) = self.app.key_in_modal(key.code, key.modifiers) {
                         host.apply(&mut self.app, request, &mut self.reordering);
@@ -276,6 +297,9 @@ impl Stage {
             }
 
             Event::Mouse(mouse) => {
+                if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                    self.interrupt_armed = false;
+                }
                 if self.app.mode().owns_the_keyboard() {
                     self.pointer.reset();
                 }
@@ -589,5 +613,81 @@ impl Host for CoreHost<'_> {
     fn drain(&mut self, application: &mut app::App) -> bool {
         drain_encoder(self.client, self.encoder, application);
         drain_notifications(self.client, application)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::State;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    struct NoopHost;
+    impl Host for NoopHost {
+        fn apply(&mut self, _: &mut app::App, _: Request, _: &mut Option<wire::MoveCheckpoint>) {}
+        fn languages(&mut self, _: &str) -> Option<Vec<crate::model::Language>> {
+            None
+        }
+        fn externalize(&mut self, _: &mut app::App, _: Request) -> Option<Request> {
+            None
+        }
+        fn view(&mut self, _: &mut app::App, _: Request) -> Option<Request> {
+            None
+        }
+        fn drain(&mut self, _: &mut app::App) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn ctrl_c_quits_immediately_when_idle_even_in_modal() {
+        let mut stage = Stage::new(app::App::new(State::default()), theme::Theme::dark());
+        let mut host = NoopHost;
+        stage.app.act(app::Action::Help);
+        assert!(stage.app.mode().helping().is_some());
+
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            &mut host,
+        );
+        assert!(!stage.app.running);
+    }
+
+    #[test]
+    fn ctrl_c_requires_double_press_while_mux_or_encode_is_running() {
+        let mut stage = Stage::new(app::App::new(State::default()), theme::Theme::dark());
+        let mut host = NoopHost;
+        stage.app.state.muxing = true;
+
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            &mut host,
+        );
+        assert!(stage.app.running);
+        assert!(
+            stage
+                .app
+                .message
+                .as_deref()
+                .is_some_and(|m| m.contains("Ctrl+C again"))
+        );
+
+        // Another key disarms the pending confirmation.
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+            &mut host,
+        );
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            &mut host,
+        );
+        assert!(stage.app.running);
+
+        // Second consecutive Ctrl+C exits cleanly.
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            &mut host,
+        );
+        assert!(!stage.app.running);
     }
 }
