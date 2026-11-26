@@ -1637,3 +1637,146 @@ Input #0, mpegts, from 'multi.ts':
         assert_eq!(super::channels_in("0.0"), None);
     }
 }
+
+#[cfg(test)]
+mod proptests {
+    use std::ffi::OsStr;
+    use std::io::BufReader;
+    use std::path::PathBuf;
+
+    use proptest::prelude::*;
+
+    use super::{Job, out_time_of, percent_from, read_line_lossy, resolve_source_in, tail_utf8};
+
+    fn ts_stream_fixture(dup_id0: bool, target_layout: &str, bitrate: u32, target_idx: usize) -> String {
+        let mut out = String::from("Input #0, mpegts, from 'in.ts':\r\n  Duration: 00:01:00.00, bitrate: 1000 kb/s\r\n  Program 1\r\n    Stream #0:0[0x100]: Video: h264, 1920x1080\r\n    Stream #0:1[0x101](eng): Audio: aac, 48000 Hz, stereo, fltp, 128 kb/s\r\n");
+        if dup_id0 {
+            out.push_str("  Program 2\r\n    Stream #0:1[0x101](eng): Audio: aac, 48000 Hz, stereo, fltp, 128 kb/s\r\n");
+        }
+        out.push_str(&format!(
+            "    Stream #0:2[0x102](jpn): Audio: eac3, 48000 Hz, {target_layout}, fltp, {bitrate} kb/s\r\n"
+        ));
+        let _ = target_idx;
+        out
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 256,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn resolve_source_in_handles_mpegts_duplicates_and_arbitrary_text(
+            dup in any::<bool>(),
+            layout in prop_oneof![
+                Just("mono"),
+                Just("stereo"),
+                Just("4.0"),
+                Just("5.1(side)"),
+                Just("6.1"),
+                Just("5.1.2"),
+                Just("7.1.4"),
+                Just("binaural"),
+            ],
+            kb in 64u32..1536,
+            arbitrary in ".*",
+        ) {
+            let txt = ts_stream_fixture(dup, layout, kb, 1);
+            let (src, idx) = resolve_source_in(&txt, 999, Some(1)).expect("resolve audio index 1");
+            prop_assert_eq!(idx, 2);
+            prop_assert_eq!(src.bitrate_bps, Some(u64::from(kb) * 1000));
+            prop_assert!(src.channels.is_some());
+
+            let _ = resolve_source_in(&arbitrary, 0, Some(0));
+        }
+
+        #[test]
+        fn job_arguments_preserve_safety_across_codecs_and_layouts(
+            codec in prop_oneof![
+                Just(Some("libopus")),
+                Just(Some("aac_at")),
+                Just(Some("aac")),
+                Just(Some("flac")),
+                Just(Some("alac")),
+                Just(Some("tta")),
+                Just(None),
+            ],
+            layout in prop_oneof![
+                Just(vec![]),
+                Just(vec!["mono".to_owned()]),
+                Just(vec!["stereo".to_owned()]),
+                Just(vec!["4.0".to_owned()]),
+                Just(vec!["5.1(side)".to_owned()]),
+                Just(vec!["6.1".to_owned()]),
+                Just(vec!["5.1.2".to_owned()]),
+            ],
+            bitrate in prop_oneof![Just(None), Just(Some("128k")), Just(Some("640k"))],
+        ) {
+            let job = Job {
+                source: PathBuf::from("/tmp/in.mkv"),
+                layouts: layout.clone(),
+                track: 1,
+                output: PathBuf::from("/tmp/out.mka"),
+                codec: codec.map(str::to_owned),
+                bitrate: bitrate.map(str::to_owned),
+                duration_ms: Some(10_000),
+            };
+            let args = job.arguments();
+            prop_assert!(args.windows(2).any(|w| w[0] == "-map_metadata:g" && w[1] == "-1"));
+            let af = args
+                .windows(2)
+                .find(|w| w[0] == "-af")
+                .and_then(|w| w[1].to_str());
+
+            if layout.is_empty() && codec.is_some_and(super::is_lossless_codec) {
+                prop_assert!(af.is_none(), "lossless with empty layouts should skip -af: {af:?}");
+            }
+            if layout.is_empty() && codec == Some("libopus")
+                && let Some(af_val) = af
+            {
+                prop_assert!(!af_val.contains("|4.0|"));
+                prop_assert!(!af_val.contains("5.1(side)"));
+            }
+            if codec == Some("aac_at") {
+                prop_assert!(af.is_some_and(|v| v.contains(":sample_rates=48000|44100|")));
+            }
+            if codec.is_none() || bitrate.is_none() {
+                prop_assert!(!args.iter().any(|a| a == OsStr::new("-b:a")));
+            } else {
+                prop_assert!(args.iter().any(|a| a == OsStr::new("-b:a")));
+            }
+        }
+
+        #[test]
+        fn read_line_lossy_and_tail_utf8_never_panic_on_arbitrary_bytes(
+            raw in prop::collection::vec(any::<u8>(), 0..=256),
+            cap in 0usize..64,
+            s in ".*",
+        ) {
+            let mut reader = BufReader::new(raw.as_slice());
+            let mut buf = Vec::new();
+            let cap_line = cap.max(1);
+            while let Some(line) = read_line_lossy(&mut reader, &mut buf, cap_line).expect("in-memory read") {
+                prop_assert!(std::str::from_utf8(line.as_bytes()).is_ok());
+                // Each invalid byte expands to U+FFFD (3 UTF-8 bytes).
+                prop_assert!(line.chars().count() <= cap_line);
+                prop_assert!(line.len() <= cap_line * 3);
+            }
+            let tail = tail_utf8(&s, cap);
+            prop_assert!(tail.len() <= s.len());
+            prop_assert!(s.ends_with(tail));
+        }
+
+        #[test]
+        fn out_time_and_percent_never_overflow(
+            us in any::<u64>(),
+            dur in any::<u64>(),
+            raw in ".*",
+        ) {
+            prop_assert!(percent_from(us, dur) <= 100);
+            let _ = out_time_of(&raw);
+        }
+    }
+}
