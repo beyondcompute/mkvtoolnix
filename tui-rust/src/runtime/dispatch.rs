@@ -2,16 +2,79 @@
 
 use std::path::Path;
 
+use crate::command::Request;
 use crate::core::client::Client;
 use crate::session::{apply, languages};
 use crate::{app, wire};
 
 use super::external::{externalize, hand_to_the_desktop};
 
-/// Handles a keystroke on the language cell, querying the core when the search narrows or widens.
-pub fn language_key(
-    client: &mut Client,
-    encoder: &mut Option<Client>,
+/// Environment seam for driving [`super::Stage`] against either live child
+/// processes or in-memory test hosts.
+pub trait Host {
+    fn apply(
+        &mut self,
+        application: &mut app::App,
+        request: Request,
+        reordering: &mut Option<wire::MoveCheckpoint>,
+    );
+
+    fn languages(&mut self, query: &str) -> Option<Vec<crate::model::Language>>;
+
+    fn externalize(
+        &mut self,
+        _application: &mut app::App,
+        request: Request,
+    ) -> Option<Request> {
+        Some(request)
+    }
+
+    fn view(
+        &mut self,
+        _application: &mut app::App,
+        request: Request,
+    ) -> Option<Request> {
+        Some(request)
+    }
+
+    fn drain(&mut self, _application: &mut app::App) -> bool {
+        false
+    }
+}
+
+struct LiveDispatchHost<'a, B: ratatui::backend::Backend> {
+    terminal: &'a mut ratatui::Terminal<B>,
+    client: &'a mut Client,
+    encoder: &'a mut Option<Client>,
+    scratch: &'a Path,
+}
+
+impl<B: ratatui::backend::Backend> Host for LiveDispatchHost<'_, B> {
+    fn apply(
+        &mut self,
+        application: &mut app::App,
+        request: Request,
+        reordering: &mut Option<wire::MoveCheckpoint>,
+    ) {
+        apply(self.client, self.encoder, application, request, reordering);
+    }
+
+    fn languages(&mut self, query: &str) -> Option<Vec<crate::model::Language>> {
+        languages(self.client, query)
+    }
+
+    fn externalize(&mut self, application: &mut app::App, request: Request) -> Option<Request> {
+        externalize(self.terminal, self.client, self.scratch, application, request)
+    }
+
+    fn view(&mut self, application: &mut app::App, request: Request) -> Option<Request> {
+        hand_to_the_desktop(self.client, application, request)
+    }
+}
+
+/// Handles a keystroke on the language cell using a [`Host`].
+pub fn language_key_with<H: Host>(
+    host: &mut H,
     application: &mut app::App,
     key: crossterm::event::KeyEvent,
     reordering: &mut Option<wire::MoveCheckpoint>,
@@ -22,7 +85,7 @@ pub fn language_key(
 
     let (store, spent) = match application.follow(intent) {
         Next::Ask(query) => {
-            match languages(client, &query) {
+            match host.languages(&query) {
                 Some(matches) if !matches.is_empty() => {
                     application.type_into_cell(query, matches);
                 }
@@ -37,26 +100,54 @@ pub fn language_key(
     };
 
     if let Some(request) = store {
-        apply(client, encoder, application, request, reordering);
+        host.apply(application, request, reordering);
     }
 
     spent
 }
 
-/// Dispatches interactive actions through external editors, desktop viewers, and state updates,
-/// settling any open surface afterward.
-pub fn dispatch_actions<B: ratatui::backend::Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+struct CoreOnlyHost<'a> {
+    client: &'a mut Client,
+    encoder: &'a mut Option<Client>,
+}
+
+impl Host for CoreOnlyHost<'_> {
+    fn apply(
+        &mut self,
+        application: &mut app::App,
+        request: Request,
+        reordering: &mut Option<wire::MoveCheckpoint>,
+    ) {
+        apply(self.client, self.encoder, application, request, reordering);
+    }
+
+    fn languages(&mut self, query: &str) -> Option<Vec<crate::model::Language>> {
+        languages(self.client, query)
+    }
+}
+
+/// Handles a keystroke on the language cell, querying the core when the search narrows or widens.
+pub fn language_key(
     client: &mut Client,
     encoder: &mut Option<Client>,
-    scratch: &Path,
+    application: &mut app::App,
+    key: crossterm::event::KeyEvent,
+    reordering: &mut Option<wire::MoveCheckpoint>,
+) -> bool {
+    let mut host = CoreOnlyHost { client, encoder };
+    language_key_with(&mut host, application, key, reordering)
+}
+
+/// Dispatches interactive actions against a [`Host`], settling any open surface afterward.
+pub fn dispatch_actions_with<H: Host>(
+    host: &mut H,
     application: &mut app::App,
     reordering: &mut Option<wire::MoveCheckpoint>,
     actions: impl IntoIterator<Item = app::Action>,
 ) {
     for action in actions {
         if let Some(request) = application.settle_before(action) {
-            apply(client, encoder, application, request, reordering);
+            host.apply(application, request, reordering);
         }
 
         if !application.is_available(action) {
@@ -69,9 +160,8 @@ pub fn dispatch_actions<B: ratatui::backend::Backend>(
         ) {
             application.act(action);
             if application.cell_takes_text() {
-                language_key(
-                    client,
-                    encoder,
+                language_key_with(
+                    host,
                     application,
                     crossterm::event::KeyEvent::new(
                         crossterm::event::KeyCode::Enter,
@@ -87,20 +177,40 @@ pub fn dispatch_actions<B: ratatui::backend::Backend>(
             continue;
         };
 
-        let Some(request) = externalize(terminal, client, scratch, application, request) else {
+        let Some(request) = host.externalize(application, request) else {
             continue;
         };
 
-        let Some(request) = hand_to_the_desktop(client, application, request) else {
+        let Some(request) = host.view(application, request) else {
             continue;
         };
 
-        apply(client, encoder, application, request, reordering);
+        host.apply(application, request, reordering);
     }
 
     if let Some(request) = application.settle_the_surface() {
-        apply(client, encoder, application, request, reordering);
+        host.apply(application, request, reordering);
     }
+}
+
+/// Dispatches interactive actions through external editors, desktop viewers, and state updates,
+/// settling any open surface afterward.
+pub fn dispatch_actions<B: ratatui::backend::Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    client: &mut Client,
+    encoder: &mut Option<Client>,
+    scratch: &Path,
+    application: &mut app::App,
+    reordering: &mut Option<wire::MoveCheckpoint>,
+    actions: impl IntoIterator<Item = app::Action>,
+) {
+    let mut host = LiveDispatchHost {
+        terminal,
+        client,
+        encoder,
+        scratch,
+    };
+    dispatch_actions_with(&mut host, application, reordering, actions);
 }
 
 #[cfg(test)]

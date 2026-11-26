@@ -46,6 +46,7 @@ fn tail_with_caret(query: &str, width: usize) -> String {
 fn row_for<'a>(
     track: &'a Track,
     shown: &[(Column, u16)],
+    body_width: u16,
     view: &View,
     cursor: bool,
     dragging: Option<super::DragFeedback>,
@@ -55,6 +56,7 @@ fn row_for<'a>(
     let cursor_state = CursorState::for_row(cursor, view.focus == Focus::Tracks);
     let stream = track.stream();
     let kind = track.kind_cell();
+    let starts = crate::layout::starts_of(shown);
 
     let barred_at = |position: usize, column: Column| {
         column.is_editable_for(track)
@@ -87,7 +89,9 @@ fn row_for<'a>(
                         .choosing()
                         .map(|field| field.query())
                         .unwrap_or_default();
-                    tail_with_caret(query, *width as usize)
+                    let visible = (*width as usize)
+                        .min((body_width as usize).saturating_sub(starts[position] as usize));
+                    tail_with_caret(query, visible)
                 }
                 Column::Language => match stream.map(|stream| stream.language()) {
                     Some(language)
@@ -235,9 +239,11 @@ fn row_for<'a>(
             && cursor
             && let Some(prompt) = view.mode.entering_what(crate::app::Editing::Name)
         {
+            let visible = (*width as usize)
+                .min((body_width as usize).saturating_sub(starts[position] as usize));
             spans.extend(typed(
                 prompt,
-                *width as usize,
+                visible,
                 cell_style.remove_modifier(Modifier::REVERSED),
             ));
             continue;
@@ -651,6 +657,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>
                 row_for(
                     track,
                     &shown,
+                    body.width,
                     view,
                     cursor,
                     view.dragging
@@ -1020,12 +1027,12 @@ mod tests {
             source_file: None,
         };
 
-        let line = super::row_for(track, &shown, &view, true, Some(drag));
+        let line = super::row_for(track, &shown, 60, &view, true, Some(drag));
         let total_width: usize = line.spans.iter().map(|s| super::display_width(&s.content)).sum();
         let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(rendered.ends_with(drag.mark()), "must end with drag mark: {rendered}");
         // Check exact width against a non-dragged row
-        let regular_line = super::row_for(track, &shown, &view, false, None);
+        let regular_line = super::row_for(track, &shown, 60, &view, false, None);
         let regular_width: usize = regular_line.spans.iter().map(|s| super::display_width(&s.content)).sum();
         assert_eq!(total_width, regular_width, "drag row width must match regular row width exactly");
     }
@@ -1086,5 +1093,146 @@ mod tests {
         assert_eq!(super::tail_with_caret("french", 5), "ench▏");
         assert_eq!(super::tail_with_caret("fre", 5), "fre▏");
         assert_eq!(super::tail_with_caret("", 4), "▏");
+    }
+
+    #[test]
+    fn inline_name_and_language_carets_stay_visible_when_column_clips_right() {
+        let state: crate::model::State = serde_json::from_str(
+            r#"{"tracks":[{"id":"t0","type":"video","language":"eng","name":"Main Feature Film","codec":"AVC","copy":true,"enabled":true,"default":true,"forced":false,"trackId":0,"file":"f0"}],"files":[{"id":"f0","fileName":"/tmp/a.mkv","container":"Matroska"}]}"#,
+        )
+        .expect("state");
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::dark();
+        let track = &state.tracks[0];
+        let facts = crate::app::Facts::of(&state);
+
+        // Name column overflows past body_width = 28 (`Column::Name` starts around 26 with width >= 6).
+        let shown = layout.columns_for(28);
+        let name_pos = shown
+            .iter()
+            .position(|(col, _)| *col == Column::Name)
+            .expect("Name column shown at 28");
+        let name_start = crate::layout::starts_of(&shown)[name_pos] as usize;
+        assert!(
+            name_start + (shown[name_pos].1 as usize) > 28,
+            "expected Column::Name to overflow body_width=28 (start={name_start}, width={})",
+            shown[name_pos].1
+        );
+
+        let editable: Vec<Column> = shown
+            .iter()
+            .filter(|(c, _)| c.is_editable_for(track))
+            .map(|(c, _)| *c)
+            .collect();
+        let mut app = crate::app::App::new(state.clone());
+        app.set_viewport(40, 40, 40, 40);
+        app.set_editable_columns(editable.clone());
+        app.act(crate::app::Action::Focus(crate::app::Pane::Tracks));
+        for _ in 0..10 {
+            if app.cell().map(|cell| cell.column()) == Some(Column::Name) {
+                break;
+            }
+            app.act(crate::app::Action::CrossPane(crate::app::Side::Right));
+        }
+        assert_eq!(app.cell().map(|cell| cell.column()), Some(Column::Name));
+        app.act(crate::app::Action::Edit);
+        assert!(app.mode().entering_what(crate::app::Editing::Name).is_some());
+
+        let view = super::super::View {
+            state: &state,
+            layout: &layout,
+            theme: &theme,
+            facts: &facts,
+            schema: &[],
+            focus: crate::ui::Focus::Tracks,
+            hints: Vec::new(),
+            message: None,
+            messages: &[],
+            progress: None,
+            mux_pace: None,
+            elapsed_ms: 0,
+            selected: Vec::new(),
+            cell_takes_text: true,
+            encoding: crate::app::Encoding::Idle,
+            log: crate::app::Log::Hidden,
+            row_cursor: 0,
+            file_cursor: 0,
+            properties_cursor: 0,
+            properties_offset: 0,
+            cell: Some(Column::Name),
+            mode: app.mode(),
+            track_offset: 0,
+            file_offset: 0,
+            dragging: None,
+            now_ms: 0,
+            measuring: Vec::new(),
+            source_file: None,
+        };
+
+        let line = super::row_for(track, &shown, 28, &view, true, None);
+        let mut x = 0usize;
+        let mut rev_in_visible = false;
+        for span in &line.spans {
+            let w = super::display_width(&span.content);
+            if span.style.add_modifier.contains(super::Modifier::REVERSED) && x < 28 {
+                rev_in_visible = true;
+            }
+            x += w;
+        }
+        assert!(
+            rev_in_visible,
+            "REVERSED caret in Column::Name must land within body_width=28: {:?}",
+            line.spans
+        );
+
+        // Now force Language column overflow past a narrow body_width so only part of Language fits.
+        let lang_pos = shown
+            .iter()
+            .position(|(col, _)| *col == Column::Language)
+            .expect("Language column shown");
+        let lang_start = crate::layout::starts_of(&shown)[lang_pos] as usize;
+        let narrow_body = (lang_start + 2) as u16;
+        let mut app_lang = crate::app::App::new(state.clone());
+        app_lang.set_viewport(40, 40, 40, 40);
+        app_lang.set_editable_columns(editable);
+        app_lang.act(crate::app::Action::Focus(crate::app::Pane::Tracks));
+        for _ in 0..10 {
+            if app_lang.cell().map(|cell| cell.column()) == Some(Column::Language) {
+                break;
+            }
+            app_lang.act(crate::app::Action::CrossPane(crate::app::Side::Right));
+        }
+        assert_eq!(app_lang.cell().map(|cell| cell.column()), Some(Column::Language));
+        app_lang.type_into_cell(
+            "fre".to_owned(),
+            vec![crate::model::Language {
+                tag: "fre".to_owned(),
+                name: "French".to_owned(),
+                common: true,
+            }],
+        );
+        app_lang.act(crate::app::Action::Edit);
+        let view_lang = super::super::View {
+            cell: Some(Column::Language),
+            mode: app_lang.mode(),
+            ..view
+        };
+        let lang_line = super::row_for(track, &shown, narrow_body, &view_lang, true, None);
+        let mut visible_prefix = String::new();
+        let mut used = 0usize;
+        for span in &lang_line.spans {
+            for ch in span.content.chars() {
+                if used >= narrow_body as usize {
+                    break;
+                }
+                let mut buf = [0u8; 4];
+                used += super::display_width(ch.encode_utf8(&mut buf));
+                visible_prefix.push(ch);
+            }
+        }
+        assert!(
+            visible_prefix.contains('▏'),
+            "Language caret '▏' must stay within narrow body_width={narrow_body}: {visible_prefix:?}"
+        );
     }
 }

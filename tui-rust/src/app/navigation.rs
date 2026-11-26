@@ -605,7 +605,7 @@ impl App {
         self.properties.cursor()
     }
 
-    pub(super) fn property_here(&self) -> Option<&crate::wire::Property> {
+    pub fn property_here(&self) -> Option<&crate::wire::Property> {
         if !self.properties.shows(self.properties.cursor()) {
             return None;
         }
