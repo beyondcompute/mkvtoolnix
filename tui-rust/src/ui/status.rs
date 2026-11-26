@@ -61,7 +61,14 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
 
     let mut lines: Vec<Line> = Vec::new();
 
-    let message = if view.state.muxing {
+    let message = if view.interrupt_armed
+        && let Some(message) = &view.message
+    {
+        Some(Line::from(Span::styled(
+            format!(" {message} "),
+            view.theme.notice(),
+        )))
+    } else if view.state.muxing {
         Some(progress_row(view, area.width, rows == 1))
     } else if view.encoding.running() {
         Some(encoding_row(
@@ -860,6 +867,7 @@ mod tests {
             focus: crate::ui::Focus::Tracks,
             hints: vec![hint("q", Scope::Global, true)],
             message: None,
+            interrupt_armed: false,
             messages: &[],
             progress: None,
             mux_pace: None,
@@ -905,6 +913,7 @@ mod tests {
             focus: crate::ui::Focus::Tracks,
             hints: Vec::new(),
             message: None,
+            interrupt_armed: false,
             messages: &[],
             progress: None,
             mux_pace: None,
@@ -965,6 +974,7 @@ mod tests {
             focus: crate::ui::Focus::Tracks,
             hints,
             message: Some("saved configuration".to_owned()),
+            interrupt_armed: false,
             messages: &[],
             progress: None,
             mux_pace: None,
@@ -1001,5 +1011,72 @@ mod tests {
         assert!(row1.contains(".mkv"), "row 1 squeezed out destination path: {row1}");
         assert!(row1.contains("~977kB"), "row 1 squeezed out size projection: {row1}");
         assert!(row1.contains('…'), "row 1 lost truncation ellipsis: {row1}");
+    }
+
+    #[test]
+    fn armed_interrupt_warning_overrides_active_mux_or_encode_bar() {
+        let theme = crate::theme::Theme::dark();
+        let layout = crate::layout::Layout::default();
+        let mut state = bound_for("/media/out.mkv", false, &[(true, Some(1_000))]);
+        let facts = crate::app::Facts::of(&state);
+        let prompt = "operation in progress — press Ctrl+C again to stop and quit";
+
+        let render_row0 = |s: &crate::model::State, encoding, interrupt_armed| {
+            let view = super::super::View {
+                state: s,
+                layout: &layout,
+                theme: &theme,
+                facts: &facts,
+                schema: &[],
+                focus: crate::ui::Focus::Tracks,
+                hints: Vec::new(),
+                message: Some(prompt.to_owned()),
+                interrupt_armed,
+                messages: &[],
+                progress: Some(25),
+                mux_pace: None,
+                elapsed_ms: 0,
+                selected: Vec::new(),
+                cell_takes_text: false,
+                encoding,
+                log: crate::app::Log::Hidden,
+                row_cursor: 0,
+                file_cursor: 0,
+                properties_cursor: 0,
+                properties_offset: 0,
+                cell: None,
+                mode: &crate::app::Mode::Browsing,
+                track_offset: 0,
+                file_offset: 0,
+                dragging: None,
+                now_ms: 0,
+                measuring: Vec::new(),
+                source_file: None,
+            };
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(90, 2)).unwrap();
+            terminal
+                .draw(|frame| {
+                    render(frame, Rect::new(0, 0, 90, 2), &view);
+                })
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..90).map(|x| buf[(x, 0)].symbol()).collect::<String>()
+        };
+
+        let encoding = crate::app::Encoding::Running {
+            percent: Some(15),
+            pace: crate::pace::Pace::started(),
+        };
+        // Armed Ctrl+C prompt surfaces over encoding bar; unarmed stale message stays hidden.
+        assert!(render_row0(&state, encoding, true).contains("Ctrl+C again"));
+        let hidden = render_row0(&state, encoding, false);
+        assert!(!hidden.contains("Ctrl+C again") && hidden.contains("encoding"));
+
+        // Same while muxing.
+        state.muxing = true;
+        assert!(render_row0(&state, crate::app::Encoding::Idle, true).contains("Ctrl+C again"));
+        let hidden_mux = render_row0(&state, crate::app::Encoding::Idle, false);
+        assert!(!hidden_mux.contains("Ctrl+C again") && hidden_mux.contains("muxing"));
     }
 }

@@ -164,6 +164,7 @@ pub fn render_file_drag_feedback(
         selected: Vec::new(),
         source_file: None,
         message: None,
+        interrupt_armed: false,
         hints: Vec::new(),
     };
 
@@ -449,6 +450,7 @@ pub fn render_running(
         selected: Vec::new(),
         source_file: None,
         message: None,
+        interrupt_armed: false,
         hints: Vec::new(),
     };
 
@@ -644,6 +646,7 @@ fn render_view_full(
         selected,
         source_file: cursor_track.and_then(|track| track.file.as_deref()),
         message: said,
+        interrupt_armed: false,
         hints: crate::keys::hints(&crate::keys::default_keymap())
             .into_iter()
             .filter(|(_, actions)| actions != &[crate::app::Action::CycleLog])

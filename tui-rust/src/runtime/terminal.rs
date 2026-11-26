@@ -228,6 +228,8 @@ pub fn interactive(
         previous_hook(info);
     }));
 
+    let _signal_guard = signals::Guard::install();
+
     enable_raw_mode().map_err(|e| {
         format!("this needs a terminal; try --once to render a single frame instead ({e})")
     })?;
@@ -254,23 +256,23 @@ pub fn interactive(
 
     application.learn_cover_art(supports_cover_art);
     application.learn_encoders(encoders);
-    application.knows_media(session::media_extensions(&mut client));
-    application.learn_schema(
-        client
-            .ask(wire::TrackSchema {})
-            .map(|schema| schema.properties)
-            .unwrap_or_default(),
-    );
     application.learn_desktop(crate::viewer::desktop());
+    if !signals::requested() {
+        application.knows_media(session::media_extensions(&mut client));
+        application.learn_schema(
+            client
+                .ask(wire::TrackSchema {})
+                .map(|schema| schema.properties)
+                .unwrap_or_default(),
+        );
+    }
 
     let mut stage = Stage::new(application, theme::Theme::of(mode));
     let started_at = std::time::Instant::now();
     stage.app.measuring(measure);
-    if !stage.app.state.files.is_empty() {
+    if !signals::requested() && !stage.app.state.files.is_empty() {
         session::measure(&mut client, &mut stage.app);
     }
-
-    let _signal_guard = signals::Guard::install();
 
     const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
     let mut watched_at = std::time::Instant::now();

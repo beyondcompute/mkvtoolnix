@@ -93,6 +93,7 @@ pub struct View<'a> {
     pub selected: Vec<String>,
     pub source_file: Option<&'a str>,
     pub message: Option<String>,
+    pub interrupt_armed: bool,
     pub messages: &'a [crate::app::Message],
     pub log: crate::app::Log,
     pub now_ms: u128,

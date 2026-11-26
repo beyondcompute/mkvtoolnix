@@ -154,6 +154,15 @@ impl Client {
             command.env(key, value);
         }
 
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // Place RPC sidecars (`mkvtoolnix-core`, `mtx-encode`) in their own process
+            // group so terminal-generated SIGINT while `$EDITOR` holds cooked mode only
+            // reaches the foreground editor and never kills the backend session.
+            command.process_group(0);
+        }
+
         let mut child = command.spawn().map_err(|e| CallError::Io(e.to_string()))?;
 
         let stdout = child.stdout.take().expect("stdout was requested");

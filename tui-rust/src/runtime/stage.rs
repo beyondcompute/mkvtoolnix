@@ -173,6 +173,7 @@ impl Stage {
             selected: self.app.selected(),
             source_file: self.app.source_file(),
             message: self.app.message.clone(),
+            interrupt_armed: self.interrupt_armed,
             log: self.app.log(),
             hints,
         };
