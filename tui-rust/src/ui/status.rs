@@ -858,36 +858,10 @@ mod tests {
         let layout = crate::layout::Layout::default();
         let state = bound_for("/media/out.mkv", false, &[]);
         let facts = crate::app::Facts::of(&state);
+        let browsing = crate::app::Mode::Browsing;
         let view = super::super::View {
-            state: &state,
-            layout: &layout,
-            theme: &theme,
-            facts: &facts,
-            schema: &[],
-            focus: crate::ui::Focus::Tracks,
             hints: vec![hint("q", Scope::Global, true)],
-            message: None,
-            interrupt_armed: false,
-            messages: &[],
-            progress: None,
-            mux_pace: None,
-            elapsed_ms: 0,
-            selected: Vec::new(),
-            cell_takes_text: false,
-            encoding: crate::app::Encoding::Idle,
-            log: crate::app::Log::Hidden,
-            row_cursor: 0,
-            file_cursor: 0,
-            properties_cursor: 0,
-            properties_offset: 0,
-            cell: None,
-            mode: &crate::app::Mode::Browsing,
-            track_offset: 0,
-            file_offset: 0,
-            dragging: None,
-            now_ms: 0,
-            measuring: Vec::new(),
-            source_file: None,
+            ..super::super::View::test_default(&state, &facts, &layout, &theme, &browsing)
         };
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         terminal
@@ -904,36 +878,10 @@ mod tests {
         let layout = crate::layout::Layout::default();
         let state = bound_for("/media/out.mkv", false, &[]);
         let facts = crate::app::Facts::of(&state);
+        let browsing = crate::app::Mode::Browsing;
         let view = super::super::View {
-            state: &state,
-            layout: &layout,
-            theme: &theme,
-            facts: &facts,
-            schema: &[],
-            focus: crate::ui::Focus::Tracks,
-            hints: Vec::new(),
-            message: None,
-            interrupt_armed: false,
-            messages: &[],
-            progress: None,
-            mux_pace: None,
             elapsed_ms: 120,
-            selected: Vec::new(),
-            cell_takes_text: false,
-            encoding: crate::app::Encoding::Idle,
-            log: crate::app::Log::Hidden,
-            row_cursor: 0,
-            file_cursor: 0,
-            properties_cursor: 0,
-            properties_offset: 0,
-            cell: None,
-            mode: &crate::app::Mode::Browsing,
-            track_offset: 0,
-            file_offset: 0,
-            dragging: None,
-            now_ms: 0,
-            measuring: Vec::new(),
-            source_file: None,
+            ..super::super::View::test_default(&state, &facts, &layout, &theme, &browsing)
         };
 
         // Test widths where room <= 8 and room == 0 across different elapsed times
@@ -965,36 +913,11 @@ mod tests {
             hint("space", Scope::Global, true),
             hint("enter", Scope::Global, true),
         ];
+        let browsing = crate::app::Mode::Browsing;
         let view = super::super::View {
-            state: &state,
-            layout: &layout,
-            theme: &theme,
-            facts: &facts,
-            schema: &[],
-            focus: crate::ui::Focus::Tracks,
             hints,
             message: Some("saved configuration".to_owned()),
-            interrupt_armed: false,
-            messages: &[],
-            progress: None,
-            mux_pace: None,
-            elapsed_ms: 0,
-            selected: Vec::new(),
-            cell_takes_text: false,
-            encoding: crate::app::Encoding::Idle,
-            log: crate::app::Log::Hidden,
-            row_cursor: 0,
-            file_cursor: 0,
-            properties_cursor: 0,
-            properties_offset: 0,
-            cell: None,
-            mode: &crate::app::Mode::Browsing,
-            track_offset: 0,
-            file_offset: 0,
-            dragging: None,
-            now_ms: 0,
-            measuring: Vec::new(),
-            source_file: None,
+            ..super::super::View::test_default(&state, &facts, &layout, &theme, &browsing)
         };
 
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 2)).unwrap();
@@ -1022,36 +945,13 @@ mod tests {
         let prompt = "operation in progress — press Ctrl+C again to stop and quit";
 
         let render_row0 = |s: &crate::model::State, encoding, interrupt_armed| {
+            let browsing = crate::app::Mode::Browsing;
             let view = super::super::View {
-                state: s,
-                layout: &layout,
-                theme: &theme,
-                facts: &facts,
-                schema: &[],
-                focus: crate::ui::Focus::Tracks,
-                hints: Vec::new(),
                 message: Some(prompt.to_owned()),
                 interrupt_armed,
-                messages: &[],
                 progress: Some(25),
-                mux_pace: None,
-                elapsed_ms: 0,
-                selected: Vec::new(),
-                cell_takes_text: false,
                 encoding,
-                log: crate::app::Log::Hidden,
-                row_cursor: 0,
-                file_cursor: 0,
-                properties_cursor: 0,
-                properties_offset: 0,
-                cell: None,
-                mode: &crate::app::Mode::Browsing,
-                track_offset: 0,
-                file_offset: 0,
-                dragging: None,
-                now_ms: 0,
-                measuring: Vec::new(),
-                source_file: None,
+                ..super::super::View::test_default(s, &facts, &layout, &theme, &browsing)
             };
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(90, 2)).unwrap();

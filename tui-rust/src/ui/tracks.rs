@@ -996,36 +996,10 @@ mod tests {
         let drag = crate::ui::DragFeedback::Held(crate::app::Pane::Tracks);
 
         let facts = crate::app::Facts::of(&state);
+        let browsing = crate::app::Mode::Browsing;
         let view = super::super::View {
-            state: &state,
-            layout: &layout,
-            theme: &theme,
-            facts: &facts,
-            schema: &[],
-            focus: crate::ui::Focus::Tracks,
-            hints: Vec::new(),
-            message: None,
-            interrupt_armed: false,
-            messages: &[],
-            progress: None,
-            mux_pace: None,
-            elapsed_ms: 0,
-            selected: Vec::new(),
-            cell_takes_text: false,
-            encoding: crate::app::Encoding::Idle,
-            log: crate::app::Log::Hidden,
-            row_cursor: 0,
-            file_cursor: 0,
-            properties_cursor: 0,
-            properties_offset: 0,
-            cell: None,
-            mode: &crate::app::Mode::Browsing,
-            track_offset: 0,
-            file_offset: 0,
             dragging: Some(drag),
-            now_ms: 0,
-            measuring: Vec::new(),
-            source_file: None,
+            ..super::super::View::test_default(&state, &facts, &layout, &theme, &browsing)
         };
 
         let line = super::row_for(track, &shown, 60, &view, true, Some(drag));
@@ -1048,37 +1022,8 @@ mod tests {
         let theme = crate::theme::Theme::dark();
         let tags_row = &state.tracks[0];
         let facts = crate::app::Facts::of(&state);
-        let view = super::super::View {
-            state: &state,
-            layout: &layout,
-            theme: &theme,
-            facts: &facts,
-            schema: &[],
-            focus: crate::ui::Focus::Tracks,
-            hints: Vec::new(),
-            message: None,
-            interrupt_armed: false,
-            messages: &[],
-            progress: None,
-            mux_pace: None,
-            elapsed_ms: 0,
-            selected: Vec::new(),
-            cell_takes_text: false,
-            encoding: crate::app::Encoding::Idle,
-            log: crate::app::Log::Hidden,
-            row_cursor: 0,
-            file_cursor: 0,
-            properties_cursor: 0,
-            properties_offset: 0,
-            cell: None,
-            mode: &crate::app::Mode::Browsing,
-            track_offset: 0,
-            file_offset: 0,
-            dragging: None,
-            now_ms: 0,
-            measuring: Vec::new(),
-            source_file: None,
-        };
+        let browsing = crate::app::Mode::Browsing;
+        let view = super::super::View::test_default(&state, &facts, &layout, &theme, &browsing);
 
         let line = super::tags_line(tags_row, 60, &view, false);
         let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -1141,35 +1086,9 @@ mod tests {
         assert!(app.mode().entering_what(crate::app::Editing::Name).is_some());
 
         let view = super::super::View {
-            state: &state,
-            layout: &layout,
-            theme: &theme,
-            facts: &facts,
-            schema: &[],
-            focus: crate::ui::Focus::Tracks,
-            hints: Vec::new(),
-            message: None,
-            interrupt_armed: false,
-            messages: &[],
-            progress: None,
-            mux_pace: None,
-            elapsed_ms: 0,
-            selected: Vec::new(),
             cell_takes_text: true,
-            encoding: crate::app::Encoding::Idle,
-            log: crate::app::Log::Hidden,
-            row_cursor: 0,
-            file_cursor: 0,
-            properties_cursor: 0,
-            properties_offset: 0,
             cell: Some(Column::Name),
-            mode: app.mode(),
-            track_offset: 0,
-            file_offset: 0,
-            dragging: None,
-            now_ms: 0,
-            measuring: Vec::new(),
-            source_file: None,
+            ..super::super::View::test_default(&state, &facts, &layout, &theme, app.mode())
         };
 
         let line = super::row_for(track, &shown, 28, &view, true, None);

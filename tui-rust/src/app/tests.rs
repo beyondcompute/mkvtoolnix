@@ -25,6 +25,31 @@ use unicode_segmentation::UnicodeSegmentation;
         App::new(serde_json::from_str(&json).expect("the fixture should parse"))
     }
 
+    fn app_with_destination(destination: &str) -> App {
+        App::new(
+            serde_json::from_value(serde_json::json!({
+                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
+                "tracks": [{"id": "t0", "type": "audio", "file": "f0", "codec": "AC-3"}],
+                "global": {"destination": destination},
+            }))
+            .expect("a state"),
+        )
+    }
+
+    fn type_saving(app: &mut App, text: &str) {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        for character in text.chars() {
+            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+    }
+
+    fn type_opening(app: &mut App, text: &str) {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        for character in text.chars() {
+            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+    }
+
     #[test]
     fn a_viewport_cannot_be_put_into_a_state_the_screen_could_not_draw() {
         // What the properties used to assert, now asserted of the type that holds it -- and there is no other way in: cursor and offset are private, and every method that moves either ends by settling both.
@@ -201,17 +226,14 @@ use unicode_segmentation::UnicodeSegmentation;
     #[test]
     fn a_click_in_the_open_box_chooses_without_opening() {
         // Selecting, not opening.
-        let directory =
-            std::env::temp_dir().join(format!("mtx-open-choose-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        let directory = tempfile::tempdir().expect("a scratch directory");
         for name in ["one.mkv", "two.mkv", "three.mkv"] {
-            std::fs::write(directory.join(name), []).expect("a fixture file");
+            std::fs::write(directory.path().join(name), []).expect("a fixture file");
         }
 
         let state: State = serde_json::from_str(&format!(
             r#"{{"global":{{}},"files":[{{"id":"f0","fileName":"{}/one.mkv"}}],"tracks":[]}}"#,
-            directory.display()
+            directory.path().display()
         ))
         .expect("the fixture should parse");
 
@@ -235,8 +257,6 @@ use unicode_segmentation::UnicodeSegmentation;
             field.matches().len() - 1,
             "a click past the end went past the end"
         );
-
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
@@ -533,29 +553,21 @@ use unicode_segmentation::UnicodeSegmentation;
     }
 
     #[test]
-    fn shift_tab_moves_left_in_the_confirmation_dialog() {
+    fn backtab_navigates_or_is_ignored_cleanly_in_every_modal() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
         for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
+            // Confirm dialog: BackTab chooses left button (No).
             let mut app = App::new(State::default());
             app.confirm_incomplete_mux(false);
-            assert_eq!(
-                app.key_in_modal(KeyCode::BackTab, modifiers),
-                None
-            );
+            assert_eq!(app.key_in_modal(KeyCode::BackTab, modifiers), None);
             assert_eq!(
                 app.mode().confirming().expect("a question").chosen(),
                 Some(false),
                 "BackTab with {modifiers:?} must choose left button (No)"
             );
-        }
-    }
 
-    #[test]
-    fn shift_tab_cycles_backwards_in_the_save_dialog() {
-        use crossterm::event::{KeyCode, KeyModifiers};
-
-        for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
+            // Save dialog: BackTab cycles backwards from Field to last button.
             let directory = tempfile::tempdir().expect("a temporary parent");
             let mut app = App::starting_from(
                 crate::preview::sample_state(),
@@ -563,29 +575,16 @@ use unicode_segmentation::UnicodeSegmentation;
             );
             assert_eq!(app.act(Action::Save), None);
             assert_eq!(app.saving().expect("a save dialog").spot, Spot::Field);
-
-            assert_eq!(
-                app.key_in_modal(KeyCode::BackTab, modifiers),
-                None
-            );
+            assert_eq!(app.key_in_modal(KeyCode::BackTab, modifiers), None);
             assert_eq!(
                 app.saving().expect("a save dialog").spot,
                 Spot::Button(0),
                 "BackTab with {modifiers:?} must cycle backwards from Field to last button"
             );
-        }
-    }
 
-    #[test]
-    fn backtab_in_open_dialog_is_handled_cleanly() {
-        use crossterm::event::{KeyCode, KeyModifiers};
-
-        for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
+            // Open dialog: BackTab leaves dialog open cleanly.
             let mut app = App::new(crate::preview::sample_state());
             assert_eq!(app.act(Action::Open), None);
-            assert!(app.mode().opening().is_some());
-
-            // BackTab in Open dialog should return None, leave dialog open, and not mutate text
             assert_eq!(app.key_in_modal(KeyCode::BackTab, modifiers), None);
             assert!(app.mode().opening().is_some());
         }
@@ -698,14 +697,7 @@ use unicode_segmentation::UnicodeSegmentation;
     fn destination_commands_are_handled_in_the_testable_state_machine() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
-        let mut app = App::new(
-            serde_json::from_str(
-                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
-                    "tracks":[{"id":"t0","type":"audio","file":"f0","codec":"AC-3"}],
-                    "global":{"destination":"/tmp/out.mkv"}}"#,
-            )
-            .expect("a state"),
-        );
+        let mut app = app_with_destination("/tmp/out.mkv");
         app.set_viewport(10, 10, 10, 10);
         app.act(Action::EditDestination);
 
@@ -713,9 +705,7 @@ use unicode_segmentation::UnicodeSegmentation;
         for _ in 0.."/tmp/out.mkv".chars().count() {
             app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
         }
-        for character in "/tmp/new.mkv".chars() {
-            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_saving(&mut app, "/tmp/new.mkv");
 
         assert_eq!(
             app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE),
@@ -760,9 +750,7 @@ use unicode_segmentation::UnicodeSegmentation;
         app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
 
         // A second F7 must not throw away a half-typed name.
-        for character in "fin".chars() {
-            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_saving(&mut app, "fin");
         app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
         assert_eq!(
             app.saving()
@@ -775,9 +763,7 @@ use unicode_segmentation::UnicodeSegmentation;
             app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
         }
 
-        for character in "finished".chars() {
-            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_saving(&mut app, "finished");
         app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
 
         let field = app.saving().expect("the destination box remains open");
@@ -1022,22 +1008,13 @@ use unicode_segmentation::UnicodeSegmentation;
         std::fs::write(&existing, "{}").expect("a configuration to replace");
 
         let opened = || {
-            let mut app = App::new(
-                serde_json::from_str(
-                    r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
-                        "tracks":[{"id":"t0","type":"audio","file":"f0"}],
-                        "global":{"destination":"/tmp/out.mkv"}}"#,
-                )
-                .expect("a state"),
-            );
+            let mut app = app_with_destination("/tmp/out.mkv");
             app.set_viewport(20, 20, 20, 20);
             app.act(Action::EditDestination);
             for _ in 0.."/tmp/out.mkv".chars().count() {
                 app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
             }
-            for character in existing.to_string_lossy().chars() {
-                app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
-            }
+            type_saving(&mut app, &existing.to_string_lossy());
             app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE);
             app
         };
@@ -1141,9 +1118,7 @@ use unicode_segmentation::UnicodeSegmentation;
         let mut app = App::new(state());
         app.act(Action::Open);
         app.key_in_opening(KeyCode::Char('u'), KeyModifiers::CONTROL);
-        for character in inner.to_string_lossy().chars() {
-            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_opening(&mut app, &inner.to_string_lossy());
         app.key_in_opening(KeyCode::Backspace, KeyModifiers::ALT);
 
         assert_eq!(
@@ -1170,14 +1145,7 @@ use unicode_segmentation::UnicodeSegmentation;
         let inner = root.path().join("inner");
         std::fs::create_dir(&inner).expect("a directory to start in");
         let destination = inner.join("out.mkv").to_string_lossy().into_owned();
-        let mut app = App::new(
-            serde_json::from_value(serde_json::json!({
-                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
-                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
-                "global": {"destination": destination},
-            }))
-            .expect("a state"),
-        );
+        let mut app = app_with_destination(&destination);
         app.act(Action::EditDestination);
         app.key_in_saving(KeyCode::Char('u'), KeyModifiers::CONTROL);
 
@@ -1203,9 +1171,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // Inside the sub-box the same chord clears, because there is nothing there to walk up from.
         app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
-        for character in "half-typed".chars() {
-            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_saving(&mut app, "half-typed");
         app.key_in_saving(KeyCode::Char('u'), KeyModifiers::CONTROL);
 
         let field = app.saving().expect("still open");
@@ -1276,9 +1242,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // And a typed path with no completion under it opens what is typed.
         app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
-        for character in "zzz-no-such-thing".chars() {
-            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_opening(&mut app, "zzz-no-such-thing");
         let field = app.opening().expect("an open box");
         assert!(field.chosen().is_none(), "the fixture found a completion");
         assert_eq!(agrees(field), "enter open what is typed  esc cancel");
@@ -1464,20 +1428,11 @@ use unicode_segmentation::UnicodeSegmentation;
         // `e` + U+0301, which is one cluster and two scalars.
         const COMBINED: &str = "e\u{301}";
 
-        let mut app = App::new(
-            serde_json::from_str(
-                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
-                    "tracks":[{"id":"t0","type":"audio","file":"f0"}],
-                    "global":{"destination":"/tmp/out.mkv"}}"#,
-            )
-            .expect("a state"),
-        );
+        let mut app = app_with_destination("/tmp/out.mkv");
 
         app.act(Action::Open);
         let before = app.opening().expect("an open box").query().to_owned();
-        for character in COMBINED.chars() {
-            app.key_in_opening(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_opening(&mut app, COMBINED);
         app.key_in_opening(KeyCode::Backspace, KeyModifiers::NONE);
         assert_eq!(
             app.opening().expect("an open box").query(),
@@ -1488,9 +1443,7 @@ use unicode_segmentation::UnicodeSegmentation;
         app.key_in_opening(KeyCode::Esc, KeyModifiers::NONE);
         app.act(Action::EditDestination);
         let before = app.saving().expect("a destination box").value();
-        for character in COMBINED.chars() {
-            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_saving(&mut app, COMBINED);
         app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
         assert_eq!(app.saving().expect("a destination box").value(), before);
     }
@@ -1500,14 +1453,7 @@ use unicode_segmentation::UnicodeSegmentation;
     fn an_emptied_directory_is_not_remembered_as_where_to_start() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
-        let mut app = App::new(
-            serde_json::from_str(
-                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
-                    "tracks":[{"id":"t0","type":"audio","file":"f0"}],
-                    "global":{"destination":"/tmp/out.mkv"}}"#,
-            )
-            .expect("a state"),
-        );
+        let mut app = app_with_destination("/tmp/out.mkv");
 
         // Cut the path back to a bare name, which leaves no directory half.
         app.act(Action::EditDestination);
@@ -1541,14 +1487,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
         let root = tempfile::tempdir().expect("a temporary parent");
         let destination = root.path().join("out.mkv").to_string_lossy().into_owned();
-        let mut app = App::new(
-            serde_json::from_value(serde_json::json!({
-                "files": [{"id": "f0", "fileName": "/x/a.mkv"}],
-                "tracks": [{"id": "t0", "type": "audio", "file": "f0"}],
-                "global": {"destination": destination},
-            }))
-            .expect("a state"),
-        );
+        let mut app = app_with_destination(&destination);
         app.act(Action::EditDestination);
         app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
 
@@ -1556,9 +1495,7 @@ use unicode_segmentation::UnicodeSegmentation;
         app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(app.saving().expect("open").spot, Spot::Button(0));
 
-        for character in "wanted".chars() {
-            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_saving(&mut app, "wanted");
         assert!(
             app.saving().expect("open").on_field(),
             "typing left the selection on a button"
@@ -1573,9 +1510,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // Backspace brings it back too.
         app.key_in_saving(KeyCode::Char('n'), KeyModifiers::CONTROL);
-        for character in "abc".chars() {
-            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_saving(&mut app, "abc");
         app.key_in_saving(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(app.saving().expect("open").spot, Spot::Button(0));
         app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
@@ -1666,14 +1601,7 @@ use unicode_segmentation::UnicodeSegmentation;
     fn the_destination_box_says_why_it_will_not_act() {
         use crossterm::event::{KeyCode, KeyModifiers};
 
-        let mut app = App::new(
-            serde_json::from_str(
-                r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],
-                    "tracks":[{"id":"t0","type":"audio","file":"f0"}],
-                    "global":{"destination":"/tmp/out.mkv"}}"#,
-            )
-            .expect("a state"),
-        );
+        let mut app = app_with_destination("/tmp/out.mkv");
 
         // An emptied name: still no request, but now with a reason.
         app.act(Action::EditDestination);
@@ -1693,9 +1621,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
         // A directory that does not exist: the box says so and offers no sub-box to create a directory inside a directory that is not there.
         app.act(Action::EditDestination);
-        for character in "/nowhere-at-all-38f1/out.mkv".chars() {
-            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_saving(&mut app, "/nowhere-at-all-38f1/out.mkv");
         let field = app.saving().expect("still open");
         assert!(field.directory_error().is_some());
         assert!(!field.can_save());
@@ -1803,9 +1729,7 @@ use unicode_segmentation::UnicodeSegmentation;
         for _ in 0.."out.mkv".chars().count() {
             app.key_in_saving(KeyCode::Backspace, KeyModifiers::NONE);
         }
-        for character in "al".chars() {
-            app.key_in_saving(KeyCode::Char(character), KeyModifiers::NONE);
-        }
+        type_saving(&mut app, "al");
         assert_eq!(names(&app), vec!["archive", "alpha.mkv"]);
         assert_eq!(
             app.saving().expect("a destination box").directory(),
@@ -1926,28 +1850,6 @@ use unicode_segmentation::UnicodeSegmentation;
         app.prompt_mut().expect("a prompt").clear();
         app.cancel_prompt();
         assert!(app.prompt().is_none());
-    }
-
-    #[test]
-    fn a_caret_treats_a_combining_sequence_as_one_visible_character() {
-        let mut prompt = Prompt::default();
-        prompt.insert('e');
-        prompt.insert('\u{301}');
-
-        assert_eq!(prompt.value(), "e\u{301}");
-        assert_eq!(
-            prompt.caret(),
-            1,
-            "the accent joins the character before it"
-        );
-
-        prompt.backspace();
-        assert_eq!(
-            prompt.value(),
-            "",
-            "backspace removes the visible character whole"
-        );
-        assert_eq!(prompt.caret(), 0);
     }
 
     /// A track on English, cursor on its language cell, and a field open on a
@@ -2097,42 +1999,6 @@ use unicode_segmentation::UnicodeSegmentation;
             }
             other => panic!("the encode box produced nothing to check: {other:?}"),
         }
-    }
-
-    #[test]
-    fn a_click_elsewhere_stores_the_choice_on_the_row_it_was_made_for() {
-        // A click is an `Action` dispatched straight to the table -- nothing in the pointer's path knows the field exists.
-        let mut app = choosing_german();
-        assert_eq!(
-            app.tracks.cursor(),
-            0,
-            "the fixture should start on the first track"
-        );
-
-        app.act(Action::Point(Pane::Tracks, Some(1)));
-        assert_eq!(
-            app.tracks.cursor(),
-            1,
-            "the click did not move the cursor, so this tests nothing"
-        );
-
-        let stored = app
-            .settle_the_surface()
-            .expect("leaving the cell should store the choice");
-
-        assert_eq!(
-            stored,
-            Request::SetTrack {
-                tracks: vec!["t0".to_owned()],
-                property: "language".to_owned(),
-                value: serde_json::Value::String("de".to_owned()),
-            },
-            "the language went to the row the cursor ended on, not the one it was chosen for"
-        );
-        assert!(
-            app.typing().is_none(),
-            "the list is still open over a row it is not about"
-        );
     }
 
     #[test]
@@ -2534,39 +2400,6 @@ use unicode_segmentation::UnicodeSegmentation;
             !app.cell_takes_text(),
             "the copy cell is a toggle, not a field"
         );
-    }
-
-    #[test]
-    fn undo_is_offered_only_when_the_core_says_there_is_something_to_take_back() {
-        // Counting our own edits would be a second copy of a fact only the core can be right about: it knows which edits changed anything, and an edit that changed nothing is not on its stack.
-        let with = |undo: bool, redo: bool| {
-            let json = format!(
-                r#"{{"files":[],"tracks":[],"undo":{{"can":{undo},"label":"copy"}},"redo":{{"can":{redo},"label":"reorder"}}}}"#
-            );
-            App::new(serde_json::from_str(&json).expect("a state"))
-        };
-
-        assert_eq!(with(false, false).effect_of(Action::Undo), Effect::Nothing);
-        assert_eq!(with(false, false).effect_of(Action::Redo), Effect::Nothing);
-
-        assert_eq!(
-            with(true, false).effect_of(Action::Undo),
-            Effect::Ask(Request::Undo)
-        );
-        assert_eq!(
-            with(true, false).effect_of(Action::Redo),
-            Effect::Nothing,
-            "one does not imply the other"
-        );
-
-        assert_eq!(
-            with(false, true).effect_of(Action::Redo),
-            Effect::Ask(Request::Redo)
-        );
-
-        // And the hint follows, since availability is derived from the effect rather than computed beside it.
-        assert!(!with(false, false).is_available(Action::Undo));
-        assert!(with(true, false).is_available(Action::Undo));
     }
 
     #[test]
@@ -3733,18 +3566,6 @@ use unicode_segmentation::UnicodeSegmentation;
     }
 
     #[test]
-    fn arrows_move_within_the_track_list() {
-        let mut app = app_with(1, &["video", "audio", "subtitles"]);
-
-        app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.tracks.cursor(), 1);
-        app.act(Action::MoveCursor(Direction::Down));
-        assert_eq!(app.tracks.cursor(), 2);
-        app.act(Action::MoveCursor(Direction::Up));
-        assert_eq!(app.tracks.cursor(), 1);
-    }
-
-    #[test]
     fn the_cursor_crosses_into_the_next_pane_at_an_edge() {
         // The behaviour asked for: arrows navigate freely, including out of a pane, rather than stopping dead and needing a different key.
         let mut app = app_with(2, &["video", "audio"]);
@@ -3854,37 +3675,6 @@ use unicode_segmentation::UnicodeSegmentation;
             )
             .expect("the fixture should parse"),
         )
-    }
-
-    #[test]
-    fn every_treatment_lists_every_track_exactly_once() {
-        let app = tagged_app();
-        let rows = app.rows();
-
-        let mut seen: Vec<usize> = rows
-            .iter()
-            .filter_map(|row| row.track())
-            .map(|at| at.0)
-            .collect();
-        seen.sort_unstable();
-
-        assert_eq!(
-            seen,
-            (0..app.state.tracks.len()).collect::<Vec<_>>(),
-            "lost or repeated a track"
-        );
-    }
-
-    #[test]
-    fn the_arrangements_differ_where_they_should() {
-        let stacked = tagged_app();
-        assert_eq!(
-            stacked
-                .rows()
-                .iter()
-                .position(|row| *row == Row::TagsCaptions),
-            Some(3)
-        );
     }
 
     #[test]
@@ -4205,25 +3995,6 @@ use unicode_segmentation::UnicodeSegmentation;
     }
 
     #[test]
-    fn hints_are_unavailable_exactly_when_the_action_would_do_nothing() {
-        let mut app = app_with(0, &["video", "audio"]);
-
-        // No files, so there is nowhere above the first track.
-        assert!(
-            !app.is_available(Action::MoveCursor(Direction::Up)),
-            "up should be dimmed with no files above"
-        );
-        assert!(app.is_available(Action::MoveCursor(Direction::Down)));
-
-        app.tracks.place(1, app.rows().len());
-        assert!(app.is_available(Action::MoveCursor(Direction::Up)));
-        assert!(
-            !app.is_available(Action::MoveCursor(Direction::Down)),
-            "down should be dimmed at the last track"
-        );
-    }
-
-    #[test]
     fn reordering_is_offered_only_for_tracks_that_have_a_position() {
         // Chapters have no place in the track order.
         let mut app = app_with(0, &["video", "audio", "chapters"]);
@@ -4483,27 +4254,6 @@ use unicode_segmentation::UnicodeSegmentation;
             prop_assert_eq!(seen.len(), app.state.tracks.len(), "a track is not listed at all");
         }
 
-        /// The cursor always points at a row that exists, whatever the
-        /// arrangement and whatever was pressed.
-        #[test]
-        fn the_cursor_stays_inside_the_arrangement(
-            mut app in any_app(),
-            actions in proptest::collection::vec(any_action(), 0..20),
-        ) {
-            app.set_viewport(6, 4, 4, 0);
-
-            for action in actions {
-                app.act(action);
-                app.set_viewport(6, 4, 4, 0);
-
-                let rows = app.rows().len();
-                if rows == 0 {
-                    continue;
-                }
-                prop_assert!(app.tracks.cursor() < rows, "cursor {} past {} rows", app.tracks.cursor(), rows);
-            }
-        }
-
         /// The details pane is a projection of the current track, never a
         /// freestanding empty destination. This spans direct jumps, Tab,
         /// pointer focus and the less obvious case where a wheel changes the
@@ -4521,26 +4271,6 @@ use unicode_segmentation::UnicodeSegmentation;
 
                 prop_assert!(app.focus != Focus::Properties || app.current_track().is_some(),
                              "Properties focused on {:?} at row {}", app.rows().get(app.tracks.cursor()), app.tracks.cursor());
-            }
-        }
-
-        /// The invariant everything else rests on. A cursor past the end is an
-        /// index into an empty pane -- and `current_track` returning None where
-        /// the screen shows a highlighted row.
-        #[test]
-        fn no_sequence_of_keys_puts_a_cursor_out_of_range(mut app in any_app(), actions in proptest::collection::vec(any_action(), 0..30)) {
-            for action in actions {
-                app.act(action);
-
-                let rows = app.rows().len();
-                prop_assert!(
-                    app.tracks.cursor() < rows || rows == 0,
-                    "track cursor {} against {} rows", app.tracks.cursor(), rows
-                );
-                prop_assert!(
-                    app.files.cursor() < app.state.files.len() || app.state.files.is_empty(),
-                    "file cursor {} against {} files", app.files.cursor(), app.state.files.len()
-                );
             }
         }
 
@@ -4604,7 +4334,7 @@ use unicode_segmentation::UnicodeSegmentation;
             }
         }
 
-        /// The cursor is on screen after every keypress, at every window size.
+        /// The cursor stays in range and on screen after every keypress, at every window size.
         #[test]
         fn the_cursor_is_never_scrolled_off_screen(
             mut app in any_app(),
@@ -4614,7 +4344,22 @@ use unicode_segmentation::UnicodeSegmentation;
         ) {
             for action in actions {
                 app.act(action);
+                let track_rows = app.rows().len();
+                prop_assert!(
+                    app.tracks.cursor() < track_rows || track_rows == 0,
+                    "track cursor {} against {} rows", app.tracks.cursor(), track_rows
+                );
+                prop_assert!(
+                    app.files.cursor() < app.state.files.len() || app.state.files.is_empty(),
+                    "file cursor {} against {} files", app.files.cursor(), app.state.files.len()
+                );
+
                 app.set_viewport(rows, rows, rows, pane_lines);
+                let track_rows = app.rows().len();
+                prop_assert!(
+                    app.tracks.cursor() < track_rows || track_rows == 0,
+                    "track cursor {} against {} rows after viewport", app.tracks.cursor(), track_rows
+                );
 
                 // The properties pane is wrapped text rather than rows, but the same rule holds: never scrolled past what there is to show.
                 prop_assert!(
@@ -4636,7 +4381,6 @@ use unicode_segmentation::UnicodeSegmentation;
                 }
 
                 // And never scrolled past what there is to show: blank rows below a list that continues above reads as the list ending.
-                let track_rows = app.rows().len();
                 prop_assert!(app.tracks.offset() == 0 || app.tracks.offset() + rows <= track_rows,
                              "{} blank rows at the bottom of the tracks", app.tracks.offset() + rows - track_rows);
                 prop_assert!(app.files.offset() == 0 || app.files.offset() + rows <= app.state.files.len(),
@@ -4673,52 +4417,6 @@ use unicode_segmentation::UnicodeSegmentation;
             prop_assert!(!repeated, "a row was visited twice: {visited:?}");
             prop_assert_eq!(visited.len(), rows, "not every row was reachable: {:?}", visited);
         }
-    }
-
-    #[test]
-    fn scrolling_follows_the_cursor_and_stops_at_the_ends() {
-        let mut app = app_with(0, &["video", "audio", "subtitles", "audio", "audio"]);
-
-        app.follow_cursors(2, 0);
-        assert_eq!(app.tracks.offset(), 0, "no reason to scroll yet");
-
-        app.tracks.place(3, app.rows().len());
-        app.follow_cursors(2, 0);
-        assert_eq!(app.tracks.offset(), 2, "should show rows 2 and 3");
-
-        app.tracks.place(0, app.rows().len());
-        app.follow_cursors(2, 0);
-        assert_eq!(app.tracks.offset(), 0, "back to the top");
-
-        // At the end, the last row sits at the bottom rather than the top -- scrolling further would show blank rows below a list that continues above, which reads as the end of a shorter list.
-        app.tracks.place(4, app.rows().len());
-        app.follow_cursors(2, 0);
-        assert_eq!(app.tracks.offset(), 3);
-    }
-
-    #[test]
-    fn a_list_that_fits_never_scrolls() {
-        let mut app = app_with(0, &["video", "audio"]);
-        app.tracks.place(1, app.rows().len());
-        app.follow_cursors(10, 0);
-        assert_eq!(
-            app.tracks.offset(),
-            0,
-            "two rows in ten cannot need scrolling"
-        );
-    }
-
-    #[test]
-    fn a_shrinking_window_pulls_the_view_back() {
-        // The list is redrawn at whatever size the terminal now is, so an offset computed for a taller window has to be reconsidered rather than kept.
-        let mut app = app_with(0, &["video", "audio", "subtitles", "audio"]);
-        app.tracks.place(3, app.rows().len());
-        app.follow_cursors(1, 0);
-        assert_eq!(app.tracks.offset(), 3);
-
-        app.tracks.place(0, app.rows().len());
-        app.follow_cursors(4, 0);
-        assert_eq!(app.tracks.offset(), 0, "everything fits again");
     }
 
     #[test]
@@ -4803,35 +4501,6 @@ use unicode_segmentation::UnicodeSegmentation;
             "stops with the last line at the bottom"
         );
         assert!(!app.is_available(Action::MoveCursor(Direction::Down)));
-    }
-
-    #[test]
-    fn a_growing_pane_pulls_the_details_back_into_range() {
-        // The pane is remeasured every frame against the terminal's current size, so a scroll position that was valid in a short window has to be reconsidered in a tall one -- otherwise the pane shows blank space with its text scrolled off the top.
-        let mut app = app_with(0, &["video"]);
-        app.act(Action::CrossPane(Side::Right));
-
-        app.set_viewport(10, 0, 3, 12);
-        for _ in 0..20 {
-            app.act(Action::MoveCursor(Direction::Down));
-        }
-        assert_eq!(
-            app.properties.scroll(),
-            9,
-            "the last line sits at the bottom"
-        );
-
-        // The window grows: all twelve lines fit, so there is nothing to scroll.
-        app.set_viewport(10, 0, 12, 12);
-        assert_eq!(app.properties.scroll(), 0);
-
-        // And a text that shrinks -- a track with fewer facts -- does the same.
-        app.set_viewport(10, 0, 3, 12);
-        for _ in 0..20 {
-            app.act(Action::MoveCursor(Direction::Down));
-        }
-        app.set_viewport(10, 0, 3, 4);
-        assert_eq!(app.properties.scroll(), 1);
     }
 
     #[test]

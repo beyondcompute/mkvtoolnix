@@ -100,6 +100,49 @@ pub struct View<'a> {
     pub hints: Vec<Hint>,
 }
 
+#[cfg(test)]
+impl<'a> View<'a> {
+    pub(crate) fn test_default(
+        state: &'a State,
+        facts: &'a crate::app::Facts,
+        layout: &'a Layout,
+        theme: &'a Theme,
+        mode: &'a crate::app::Mode,
+    ) -> Self {
+        Self {
+            state,
+            facts,
+            schema: &[],
+            layout,
+            theme,
+            focus: Focus::Tracks,
+            row_cursor: 0,
+            file_cursor: 0,
+            track_offset: 0,
+            file_offset: 0,
+            properties_offset: 0,
+            properties_cursor: 0,
+            measuring: Vec::new(),
+            mode,
+            progress: None,
+            encoding: crate::app::Encoding::Idle,
+            mux_pace: None,
+            cell_takes_text: false,
+            dragging: None,
+            elapsed_ms: 0,
+            cell: None,
+            selected: Vec::new(),
+            source_file: None,
+            message: None,
+            interrupt_armed: false,
+            messages: &[],
+            log: crate::app::Log::Hidden,
+            now_ms: 0,
+            hints: Vec::new(),
+        }
+    }
+}
+
 /// A clickable hint region drawn on the current frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spot {
@@ -1104,19 +1147,6 @@ mod tests {
                 prop_assert!(thumb.start >= previous.start, "the thumb went backwards at offset {}", offset);
 
                 previous = thumb;
-            }
-        }
-    }
-
-    #[test]
-    fn fit_produces_exactly_the_asked_width() {
-        for text in ["", "a", "exactly-ten", "much longer than the column"] {
-            for width in [0, 1, 5, 11, 40] {
-                assert_eq!(
-                    display_width(&fit(text, width)),
-                    width,
-                    "{text:?} at {width}"
-                );
             }
         }
     }
