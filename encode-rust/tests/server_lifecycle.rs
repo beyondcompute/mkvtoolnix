@@ -131,6 +131,19 @@ impl Sidecar {
         std::fs::write(&self.script_path, contents).expect("update fake script");
     }
 
+    fn run_encode(&mut self, src: &Path, out: &Path, duration_ms: Option<u64>) -> (i64, usize, Value) {
+        let mut params = json!({
+            "source": src.to_string_lossy(),
+            "track": 0,
+            "output": out.to_string_lossy(),
+            "codec": "libopus",
+        });
+        if let Some(ms) = duration_ms {
+            params["durationMs"] = json!(ms);
+        }
+        self.call("encode.run", params)
+    }
+
     fn call(&mut self, method: &str, params: Value) -> (i64, usize, Value) {
         self.next_id += 1;
         let id = self.next_id;
@@ -227,16 +240,7 @@ fn rapid_run_abort_leaves_no_stage_or_output() {
 
         let out = dir.path().join(format!("out_{iter}.mka"));
         let since = sidecar.transcript.len();
-        let (_, start_idx, started) = sidecar.call(
-            "encode.run",
-            json!({
-                "source": src.to_string_lossy(),
-                "track": 0,
-                "output": out.to_string_lossy(),
-                "codec": "libopus",
-                "durationMs": 120_000,
-            }),
-        );
+        let (_, start_idx, started) = sidecar.run_encode(&src, &out, Some(120_000));
         assert_eq!(started["result"]["started"], true, "iter {iter}: {started}");
 
         // No notification for this run may precede the encode.run reply frame.
@@ -295,16 +299,7 @@ fn back_to_back_runs_preserve_ordering_and_never_kill_successor() {
     for iter in 0..10 {
         let out = dir.path().join(format!("seq_{iter}.mka"));
         let since = sidecar.transcript.len();
-        let (req_id, _, started) = sidecar.call(
-            "encode.run",
-            json!({
-                "source": src.to_string_lossy(),
-                "track": 0,
-                "output": out.to_string_lossy(),
-                "codec": "libopus",
-                "durationMs": 120_000,
-            }),
-        );
+        let (req_id, _, started) = sidecar.run_encode(&src, &out, Some(120_000));
         assert_eq!(started["result"]["started"], true, "iter {iter}: {started}");
         run_ids.push(req_id);
 
@@ -353,58 +348,44 @@ fn busy_rejection_and_failure_cleanup() {
     let out1 = dir.path().join("slow.mka");
     let out2 = dir.path().join("busy.mka");
     let since1 = sidecar.transcript.len();
-    let (_, _, start1) = sidecar.call(
-        "encode.run",
-        json!({
-            "source": src.to_string_lossy(),
-            "track": 0,
-            "output": out1.to_string_lossy(),
-            "codec": "libopus",
-            "durationMs": 120_000,
-        }),
-    );
+    let (_, _, start1) = sidecar.run_encode(&src, &out1, Some(120_000));
     assert_eq!(start1["result"]["started"], true);
     sidecar.wait_for_notification_since("encode.progress", since1);
+    assert_eq!(staging_dirs(dir.path()).len(), 1);
 
-    let (_, _, busy) = sidecar.call(
-        "encode.run",
-        json!({
-            "source": src.to_string_lossy(),
-            "track": 0,
-            "output": out2.to_string_lossy(),
-            "codec": "libopus",
-            "durationMs": 120_000,
-        }),
-    );
+    let (_, _, busy) = sidecar.run_encode(&src, &out2, Some(120_000));
     assert_eq!(busy["error"]["code"], -32012, "expected busy -32012: {busy}");
 
     let (_, _, abort_reply) = sidecar.call("encode.abort", json!({}));
     assert_eq!(abort_reply["result"]["stopping"], true);
-    sidecar.wait_for_notification_since("encode.finished", since1);
+    let (_, fin_abort) = sidecar.wait_for_notification_since("encode.finished", since1);
+    assert_eq!(fin_abort["params"]["status"], "aborted", "{fin_abort}");
     assert!(!out1.exists());
     assert!(!out2.exists());
     assert!(staging_dirs(dir.path()).is_empty());
 
-    // Now run a script that writes partial output then crashes/exits with status 1.
-    sidecar.set_script("write\nexit 1\n");
+    // Now run a script that writes partial output then crashes/exits with status 3.
+    sidecar.set_script("write\nprogress 500000\nexit 3\n");
     let out_fail = dir.path().join("fail.mka");
     let since_fail = sidecar.transcript.len();
-    let (_, _, start_fail) = sidecar.call(
-        "encode.run",
-        json!({
-            "source": src.to_string_lossy(),
-            "track": 0,
-            "output": out_fail.to_string_lossy(),
-            "codec": "libopus",
-            "durationMs": 120_000,
-        }),
-    );
+    let (_, _, start_fail) = sidecar.run_encode(&src, &out_fail, Some(120_000));
     assert_eq!(start_fail["result"]["started"], true);
     let (_, fin_fail) = sidecar.wait_for_notification_since("encode.finished", since_fail);
     assert_eq!(fin_fail["params"]["status"], "failed", "{fin_fail}");
+    assert_eq!(fin_fail["params"]["exitCode"], 3, "{fin_fail}");
     assert!(!out_fail.exists());
     assert!(staging_dirs(dir.path()).is_empty());
 
+    let (_, _, state) = sidecar.call("encode.state", json!({}));
+    assert_eq!(state["result"]["encoding"], false);
+
+    // Pre-existing destination is refused pre-flight without running ffmpeg or clobbering it.
+    sidecar.set_script("write\nexit 0\n");
+    let existing = dir.path().join("important.mka");
+    std::fs::write(&existing, "keep this").expect("write existing output");
+    let (_, _, refused) = sidecar.run_encode(&src, &existing, None);
+    assert_eq!(refused["error"]["code"], -32013, "{refused}");
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "keep this");
     let (_, _, state) = sidecar.call("encode.state", json!({}));
     assert_eq!(state["result"]["encoding"], false);
 }
@@ -419,16 +400,7 @@ fn shutdown_and_eof_reap_active_worker_and_cleanup_staging() {
         let out = dir.path().join("interrupted.mka");
 
         let since = sidecar.transcript.len();
-        let (_, _, started) = sidecar.call(
-            "encode.run",
-            json!({
-                "source": src.to_string_lossy(),
-                "track": 0,
-                "output": out.to_string_lossy(),
-                "codec": "libopus",
-                "durationMs": 120_000,
-            }),
-        );
+        let (_, _, started) = sidecar.run_encode(&src, &out, Some(120_000));
         assert_eq!(started["result"]["started"], true);
         sidecar.wait_for_notification_since("encode.progress", since);
         assert_eq!(staging_dirs(dir.path()).len(), 1);

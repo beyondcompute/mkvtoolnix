@@ -14,7 +14,7 @@ core and sends edits back over JSON-RPC.
 | What are the UI design rules and frontend boundaries? | [TUI architecture and design](../../tui-rust/ARCHITECTURE.md) |
 | What can a client rely on? | [Core RPC](protocol.md) and [encoder RPC](encode-protocol.md) |
 | Why do muxing, measurement, and encoding work this way? | [Design decisions](decisions.md) |
-| What does each test suite establish? | [Testing strategy](testing.md) and [scan lifecycle model](../../tests/model-checking/README.md) |
+| What does each test suite establish? | [Testing strategy](testing.md) |
 | Which engineering lessons apply to future work? | [Learnings](learnings.md) |
 
 ## Ownership and shared policy

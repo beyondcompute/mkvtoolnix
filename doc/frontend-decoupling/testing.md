@@ -1,9 +1,7 @@
 # Testing strategy
 
 Choose each check based on the claim being verified. See the
-[corpus guide](../../tests/corpus/README.md) for case layout and commands, and
-the [scan lifecycle notes](../../tests/model-checking/README.md) for TLA+ model
-checking.
+[corpus guide](../../tests/corpus/README.md) for case layout and commands.
 
 ## Run the checks
 
@@ -43,8 +41,6 @@ underlying `rake` targets:
   sync uncommitted edits without disturbing the main `.o` files, and accept
   `SANITIZER_TASKS` (default `tests:fork`), `SANITIZER_JOBS`, `SANITIZER_FUZZ`
   (`0|1`), and `SANITIZER_FUZZ_CASES` (or `PROPTEST_CASES`).
-- `just tla` — runs the TLC scan lifecycle model check (requires
-  `TLA2TOOLS_JAR`).
 
 On macOS, the RPC suite needs a writable Qt identification cache. In a
 restricted workspace, use a disposable Foundation test home (`.qttest` satisfies
@@ -64,7 +60,7 @@ CFFIXED_USER_HOME="$qt_test_home" ruby tests/corpus/rpc.rb
 | Identification and real-core RPC | Whether real media and the public RPC surface produce the expected state, replies, EOF orphan cleanup, and atomic save failure recovery |
 | Rust client, PTY & 3-way fault suites | Cross-process RPC/encoder integration, full encodes, 3-way `Stage`+core+sidecar fault injection, and real PTY raw/cooked, Ctrl+C/signal/`SIGKILL`, delayed SSH/grace OSC 11, and `$EDITOR` behavior |
 | Qt job handoff | Whether the GUI can execute a job written by the core and honor its output protections |
-| Scan lifecycle model and replays | Whether a bounded model admits unsafe schedules, and whether key schedules reproduce against the C++ core |
+| Scan lifecycle schedule replays | Deterministic `MTXCORE_TEST_SCAN_PAUSE` schedule replays and rapid measure churn against the C++ core (and under TSan) |
 | Stateful fuzzers & stress suites | Randomized core RPC + `mkvmerge` invariants, lockstep Qt model parity, TUI `Stage` render/input/hit-geometry invariants, parser/framing/ffmpeg properties, and `merge.measure` + `mtx-encode` worker lifecycle concurrency |
 
 Note that `rake tests:interop` terminates the GUI via timeout rather than a

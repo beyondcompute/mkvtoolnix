@@ -148,9 +148,9 @@ and a missed wake-up. Similarly, Undo move-grouping tests initially skipped
 intervening edits and blocked steps, missing a case where a blocked move
 preceded an unrelated edit and absorbed it into the drag’s Undo group. Model
 atomic steps at actual lock boundaries, test blocked/intervening steps in
-gestures, and replay counterexamples against the real core. See the
-[scan lifecycle model](../../tests/model-checking/README.md) and
-[move checkpoints](protocol.md#files-and-tracks).
+gestures, and replay counterexamples against the real core under TSan. See
+[move checkpoints](protocol.md#files-and-tracks) and
+[testing strategy](testing.md).
 
 ## 14. Enforce path, identity, and lifecycle invariants at boundaries
 

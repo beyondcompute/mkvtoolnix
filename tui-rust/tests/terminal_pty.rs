@@ -8,7 +8,6 @@ mod common;
 
 use std::ffi::OsStr;
 use std::os::fd::{FromRawFd, OwnedFd};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -26,13 +25,30 @@ struct PtySession {
 }
 
 impl PtySession {
-    fn spawn<I, K, V>(
-        args: &[&str],
-        env: I,
-        remove_env: &[&str],
-        cwd: &Path,
-        auto_reply_da1: bool,
-    ) -> Self
+    fn spawn_tui(
+        dir: &Path,
+        core: &Path,
+        extra_args: &[&str],
+        extra_env: &[(&str, &str)],
+    ) -> Self {
+        let qt_home = isolated_qt_home(dir);
+        let missing_enc = dir.join("no-such-encoder");
+        let core_str = core.to_str().unwrap();
+        let mut args = vec!["--isolated", "--no-measure", "--theme", "dark", "--core", core_str];
+        args.extend_from_slice(extra_args);
+        let qt_home_str = qt_home.to_str().unwrap();
+        let missing_enc_str = missing_enc.to_str().unwrap();
+        let mut env = vec![
+            ("CFFIXED_USER_HOME", qt_home_str),
+            ("MTX_ENCODE", missing_enc_str),
+        ];
+        env.extend_from_slice(extra_env);
+        let session = Self::spawn(&args, env, dir, true);
+        session.wait_for_raw(b"\x1b[?1049h", Duration::from_secs(10));
+        session
+    }
+
+    fn spawn<I, K, V>(args: &[&str], env: I, cwd: &Path, auto_reply_da1: bool) -> Self
     where
         I: IntoIterator<Item = (K, V)>,
         K: AsRef<OsStr>,
@@ -87,9 +103,6 @@ impl PtySession {
             cmd.env_remove(var);
         }
         cmd.env("TERM", "xterm-256color");
-        for var in remove_env {
-            cmd.env_remove(var);
-        }
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -382,44 +395,42 @@ fn pid_is_alive(pid: libc::pid_t) -> bool {
     std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
-fn wait_pid_dead(pid: libc::pid_t, label: &str, timeout: Duration) {
+fn poll_until<T>(label: &str, timeout: Duration, mut pred: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if !pid_is_alive(pid) {
-            return;
+        if let Some(val) = pred() {
+            return val;
         }
         thread::sleep(Duration::from_millis(20));
     }
-    panic!("process {label} (pid {pid}) remained alive after {timeout:?}");
+    panic!("timed out waiting for {label} after {timeout:?}");
+}
+
+fn wait_pid_dead(pid: libc::pid_t, label: &str, timeout: Duration) {
+    poll_until(&format!("process {label} (pid {pid}) exit"), timeout, || {
+        (!pid_is_alive(pid)).then_some(())
+    });
 }
 
 fn read_pid_file(path: &Path, timeout: Duration) -> libc::pid_t {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if let Ok(text) = std::fs::read_to_string(path)
-            && let Ok(pid) = text.trim().parse::<libc::pid_t>()
-        {
-            return pid;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    panic!("timed out reading pid file {}", path.display());
+    poll_until(&format!("pid file {}", path.display()), timeout, || {
+        std::fs::read_to_string(path).ok().and_then(|s| s.trim().parse().ok())
+    })
 }
 
 fn wait_for_file(path: &Path, timeout: Duration) {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if path.exists() {
-            return;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    panic!("timed out waiting for {}", path.display());
+    poll_until(&format!("file {}", path.display()), timeout, || {
+        path.exists().then_some(())
+    });
 }
 
-fn make_executable(path: &Path, content: &str) {
-    std::fs::write(path, content).expect("write script");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod +x");
+fn write_pid_wrapper(dir: &Path, name: &str, target: &Path, pid_file: &Path) -> PathBuf {
+    let path = dir.join(name);
+    common::make_executable(
+        &path,
+        &format!("#!/bin/sh\necho $$ > \"{}\"\nexec \"{}\" \"$@\"\n", pid_file.display(), target.display()),
+    );
+    path
 }
 
 fn staging_dirs(dir: &Path) -> Vec<PathBuf> {
@@ -442,105 +453,13 @@ fn isolated_qt_home(root: &Path) -> PathBuf {
     home
 }
 
-fn scripted_encoder_path(dir: &Path, pid_file: Option<&Path>, started_flag: Option<&Path>) -> PathBuf {
-    let script_path = dir.join("fake-mtx-encode");
-    let pid_line = pid_file
-        .map(|p| format!("open({:?}, 'w').write(str(os.getpid()))", p.to_string_lossy()))
-        .unwrap_or_default();
-    let started_line = started_flag
-        .map(|p| format!("open({:?}, 'w').write('1')", p.to_string_lossy()))
-        .unwrap_or_default();
-
-    let script = format!(
-        r#"#!/usr/bin/env python3
-import json, os, sys, threading, time
-
-{pid_line}
-
-def send(obj):
-    body = json.dumps(obj).encode("utf-8")
-    sys.stdout.buffer.write(f"Content-Length: {{len(body)}}\r\n\r\n".encode("ascii") + body)
-    sys.stdout.buffer.flush()
-
-stop_evt = threading.Event()
-worker_thread = None
-
-def run_job():
-    {started_line}
-    send({{"jsonrpc": "2.0", "method": "encode.progress", "params": {{"percent": 15}}}})
-    stop_evt.wait(30.0)
-
-while True:
-    headers = {{}}
-    while True:
-        line = sys.stdin.buffer.readline()
-        if not line:
-            stop_evt.set()
-            sys.exit(0)
-        line = line.strip()
-        if not line:
-            break
-        k, v = line.split(b":", 1)
-        headers[k.strip().lower()] = int(v.strip())
-    length = headers[b"content-length"]
-    body = json.loads(sys.stdin.buffer.read(length))
-    rid = body.get("id")
-    method = body.get("method")
-    if method == "core.hello":
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"protocol": 1, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications"]}}}})
-    elif method == "encode.probe":
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"available": True, "version": "fake", "path": "/usr/bin/ffmpeg"}}}})
-    elif method == "encode.encoders":
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"encoders": [{{"name": "libopus", "description": "Opus", "common": True, "lossless": False}}]}}}})
-    elif method == "encode.source":
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"channels": 2, "bitrate": 1536000, "durationMs": 2000}}}})
-    elif method == "encode.run":
-        stop_evt.clear()
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"started": True}}}})
-        worker_thread = threading.Thread(target=run_job, daemon=True)
-        worker_thread.start()
-    elif method == "encode.abort":
-        stop_evt.set()
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"stopping": True}}}})
-        send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "aborted"}}}})
-    elif method == "core.shutdown":
-        stop_evt.set()
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"stopping": True}}}})
-        break
-"#
-    );
-    make_executable(&script_path, &script);
-    script_path
-}
-
 #[test]
 fn pty_ctrl_c_idle_exits_cleanly_and_restores_terminal() {
     let Some(core) = common::core_binary() else {
         return;
     };
     let dir = tempfile::tempdir().expect("tempdir");
-    let qt_home = isolated_qt_home(dir.path());
-    let missing_enc = dir.path().join("no-such-encoder");
-
-    let mut session = PtySession::spawn(
-        &[
-            "--isolated",
-            "--no-measure",
-            "--theme",
-            "dark",
-            "--core",
-            core.to_str().unwrap(),
-        ],
-        [
-            ("CFFIXED_USER_HOME", qt_home.to_str().unwrap()),
-            ("MTX_ENCODE", missing_enc.to_str().unwrap()),
-        ],
-        &[],
-        dir.path(),
-        true,
-    );
-
-    session.wait_for_raw(b"\x1b[?1049h", Duration::from_secs(10));
+    let mut session = PtySession::spawn_tui(dir.path(), &core, &[], &[]);
     session.wait_until("raw mode active", Duration::from_secs(5), PtySession::term_is_raw);
 
     session.write_bytes(b"\x03");
@@ -559,40 +478,27 @@ fn pty_sigterm_and_sighup_exit_cleanly_restore_terminal_and_reap_children() {
 
     for sig in [libc::SIGTERM, libc::SIGHUP] {
         let dir = tempfile::tempdir().expect("tempdir");
-        let qt_home = isolated_qt_home(dir.path());
         let core_pid_file = dir.path().join("core.pid");
         let enc_pid_file = dir.path().join("enc.pid");
-
-        let core_wrap = dir.path().join("core-wrap");
-        make_executable(
-            &core_wrap,
-            &format!(
-                "#!/bin/sh\necho $$ > \"{}\"\nexec \"{}\" \"$@\"\n",
-                core_pid_file.display(),
-                core.display()
-            ),
-        );
-        let enc_script = scripted_encoder_path(dir.path(), Some(&enc_pid_file), None);
-
-        let mut session = PtySession::spawn(
-            &[
-                "--isolated",
-                "--no-measure",
-                "--theme",
-                "dark",
-                "--core",
-                core_wrap.to_str().unwrap(),
-            ],
-            [
-                ("CFFIXED_USER_HOME", qt_home.to_str().unwrap()),
-                ("MTX_ENCODE", enc_script.to_str().unwrap()),
-            ],
-            &[],
+        let core_wrap = write_pid_wrapper(dir.path(), "core-wrap", &core, &core_pid_file);
+        let enc_script = common::write_scripted_encoder(
             dir.path(),
-            true,
+            &common::ScriptedEncoderOpts {
+                pid_file: Some(&enc_pid_file),
+                started_flag: None,
+                mode_file: None,
+                template_wav: None,
+                release_flag: None,
+            },
         );
 
-        session.wait_for_raw(b"\x1b[?1049h", Duration::from_secs(10));
+        let mut session = PtySession::spawn_tui(
+            dir.path(),
+            &core_wrap,
+            &[],
+            &[("MTX_ENCODE", enc_script.to_str().unwrap())],
+        );
+
         session.wait_for_plain("Tracks", Duration::from_secs(10));
         session.wait_until("raw mode active", Duration::from_secs(5), PtySession::term_is_raw);
         let core_pid = read_pid_file(&core_pid_file, Duration::from_secs(5));
@@ -619,34 +525,29 @@ fn pty_two_step_ctrl_c_during_active_encode() {
         return;
     };
     let dir = tempfile::tempdir().expect("tempdir");
-    let qt_home = isolated_qt_home(dir.path());
     let wav = dir.path().join("Solo.wav");
     common::write_wav(&wav, 2_400);
 
     let enc_pid_file = dir.path().join("enc.pid");
     let started_flag = dir.path().join("encode.started");
-    let enc_script = scripted_encoder_path(dir.path(), Some(&enc_pid_file), Some(&started_flag));
-
-    let mut session = PtySession::spawn(
-        &[
-            "--isolated",
-            "--no-measure",
-            "--theme",
-            "dark",
-            "--core",
-            core.to_str().unwrap(),
-            wav.to_str().unwrap(),
-        ],
-        [
-            ("CFFIXED_USER_HOME", qt_home.to_str().unwrap()),
-            ("MTX_ENCODE", enc_script.to_str().unwrap()),
-        ],
-        &[],
+    let enc_script = common::write_scripted_encoder(
         dir.path(),
-        true,
+        &common::ScriptedEncoderOpts {
+            pid_file: Some(&enc_pid_file),
+            started_flag: Some(&started_flag),
+            mode_file: None,
+            template_wav: None,
+            release_flag: None,
+        },
     );
 
-    session.wait_for_raw(b"\x1b[?1049h", Duration::from_secs(10));
+    let mut session = PtySession::spawn_tui(
+        dir.path(),
+        &core,
+        &[wav.to_str().unwrap()],
+        &[("MTX_ENCODE", enc_script.to_str().unwrap())],
+    );
+
     session.wait_for_plain("Solo.wav", Duration::from_secs(10));
     let enc_pid = read_pid_file(&enc_pid_file, Duration::from_secs(5));
 
@@ -677,21 +578,11 @@ fn pty_sigkill_reaps_core_sidecar_ffmpeg_and_staging_dirs() {
     let Some(core) = common::core_binary() else {
         return;
     };
-    let Some(real_encode) = [
-        std::env::var_os("MTX_ENCODE").map(PathBuf::from),
-        Some(common::repo_root().join("target/debug/mtx-encode")),
-        Some(common::repo_root().join("target/release/mtx-encode")),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|p| p.is_file())
-    else {
-        common::skip_or_fail("mtx-encode binary not found for SIGKILL orphan test");
+    let Some(real_encode) = common::encode_binary() else {
         return;
     };
 
     let dir = tempfile::tempdir().expect("tempdir");
-    let qt_home = isolated_qt_home(dir.path());
     let media_dir = dir.path().join("media");
     std::fs::create_dir_all(&media_dir).expect("media dir");
     let wav = media_dir.join("Solo.wav");
@@ -701,29 +592,13 @@ fn pty_sigkill_reaps_core_sidecar_ffmpeg_and_staging_dirs() {
     let enc_pid_file = dir.path().join("enc.pid");
     let ffmpeg_pid_file = dir.path().join("ffmpeg.pid");
 
-    let core_wrap = dir.path().join("core-wrap");
-    make_executable(
-        &core_wrap,
-        &format!(
-            "#!/bin/sh\necho $$ > \"{}\"\nexec \"{}\" \"$@\"\n",
-            core_pid_file.display(),
-            core.display()
-        ),
-    );
-    let enc_wrap = dir.path().join("enc-wrap");
-    make_executable(
-        &enc_wrap,
-        &format!(
-            "#!/bin/sh\necho $$ > \"{}\"\nexec \"{}\" \"$@\"\n",
-            enc_pid_file.display(),
-            real_encode.display()
-        ),
-    );
+    let core_wrap = write_pid_wrapper(dir.path(), "core-wrap", &core, &core_pid_file);
+    let enc_wrap = write_pid_wrapper(dir.path(), "enc-wrap", &real_encode, &enc_pid_file);
 
     let bin_dir = dir.path().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("bin dir");
     let fake_ffmpeg = bin_dir.join("ffmpeg");
-    make_executable(
+    common::make_executable(
         &fake_ffmpeg,
         &format!(
             r#"#!/usr/bin/env python3
@@ -760,27 +635,16 @@ time.sleep(30)
         bin_dir.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let mut session = PtySession::spawn(
+    let mut session = PtySession::spawn_tui(
+        dir.path(),
+        &core_wrap,
+        &[wav.to_str().unwrap()],
         &[
-            "--isolated",
-            "--no-measure",
-            "--theme",
-            "dark",
-            "--core",
-            core_wrap.to_str().unwrap(),
-            wav.to_str().unwrap(),
-        ],
-        [
-            ("CFFIXED_USER_HOME", qt_home.to_str().unwrap()),
             ("MTX_ENCODE", enc_wrap.to_str().unwrap()),
             ("PATH", path_env.as_str()),
         ],
-        &[],
-        dir.path(),
-        true,
     );
 
-    session.wait_for_raw(b"\x1b[?1049h", Duration::from_secs(10));
     session.wait_for_plain("Solo.wav", Duration::from_secs(10));
     let core_pid = read_pid_file(&core_pid_file, Duration::from_secs(5));
     let enc_pid = read_pid_file(&enc_pid_file, Duration::from_secs(5));
@@ -790,15 +654,9 @@ time.sleep(30)
     session.write_bytes(b"\r");
 
     let ffmpeg_pid = read_pid_file(&ffmpeg_pid_file, Duration::from_secs(5));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while staging_dirs(&media_dir).is_empty() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(20));
-    }
-    assert!(
-        !staging_dirs(&media_dir).is_empty(),
-        "expected staging dir under {}",
-        media_dir.display()
-    );
+    poll_until("staging dir created", Duration::from_secs(5), || {
+        (!staging_dirs(&media_dir).is_empty()).then_some(())
+    });
 
     // Hard SIGKILL (unblockable): OS closes child stdin pipes; both children must reap & clean up.
     session.send_signal(libc::SIGKILL);
@@ -808,15 +666,9 @@ time.sleep(30)
     wait_pid_dead(enc_pid, "mtx-encode after SIGKILL", Duration::from_secs(5));
     wait_pid_dead(ffmpeg_pid, "ffmpeg after SIGKILL", Duration::from_secs(5));
 
-    let clean_deadline = Instant::now() + Duration::from_secs(5);
-    while !staging_dirs(&media_dir).is_empty() && Instant::now() < clean_deadline {
-        thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(
-        staging_dirs(&media_dir),
-        Vec::<PathBuf>::new(),
-        "staging directories leaked after SIGKILL"
-    );
+    poll_until("staging dirs cleaned after SIGKILL", Duration::from_secs(5), || {
+        staging_dirs(&media_dir).is_empty().then_some(())
+    });
 }
 
 #[test]
@@ -828,7 +680,6 @@ fn pty_theme_probe_delayed_ssh_and_grace_window() {
         let mut session = PtySession::spawn(
             &["--theme-probe"],
             [("SSH_CONNECTION", "127.0.0.1 12345 127.0.0.1 22")],
-            &[],
             dir.path(),
             false,
         );
@@ -851,7 +702,6 @@ fn pty_theme_probe_delayed_ssh_and_grace_window() {
         let mut session = PtySession::spawn(
             &["--theme-probe"],
             Vec::<(&str, &str)>::new(),
-            &[],
             dir.path(),
             false,
         );
@@ -880,7 +730,6 @@ fn pty_external_editor_row_chapters_tags_cancel_sigint_and_missing() {
         return;
     };
     let dir = tempfile::tempdir().expect("tempdir");
-    let qt_home = isolated_qt_home(dir.path());
 
     let wav = dir.path().join("src.wav");
     common::write_wav(&wav, 2_400);
@@ -895,17 +744,17 @@ fn pty_external_editor_row_chapters_tags_cancel_sigint_and_missing() {
     .expect("write tags");
 
     let rich_mkv = dir.path().join("Rich.mkv");
-    let built = Command::new(&mkvmerge)
-        .args(["-q", "-o"])
-        .arg(&rich_mkv)
-        .arg(&wav)
-        .args(["--chapters"])
-        .arg(&chapters)
-        .args(["--global-tags"])
-        .arg(&global_tags)
-        .status()
-        .is_ok_and(|s| s.success());
-    assert!(built, "mkvmerge failed to build Rich.mkv");
+    common::run_mkvmerge(
+        &mkvmerge,
+        &rich_mkv,
+        &[
+            wav.to_str().unwrap(),
+            "--chapters",
+            chapters.to_str().unwrap(),
+            "--global-tags",
+            global_tags.to_str().unwrap(),
+        ],
+    );
 
     let mode_file = dir.path().join("editor.mode");
     let log_file = dir.path().join("editor.log");
@@ -959,31 +808,16 @@ sys.exit(3)
         sigint_pid.to_string_lossy(),
         sigint_ready.to_string_lossy(),
     );
-    make_executable(&fake_editor, &editor_script);
+    common::make_executable(&fake_editor, &editor_script);
 
-    let missing_enc = dir.path().join("no-such-encoder");
     {
-        let mut session = PtySession::spawn(
-            &[
-                "--isolated",
-                "--no-measure",
-                "--theme",
-                "dark",
-                "--core",
-                core.to_str().unwrap(),
-                rich_mkv.to_str().unwrap(),
-            ],
-            [
-                ("CFFIXED_USER_HOME", qt_home.to_str().unwrap()),
-                ("EDITOR", fake_editor.to_str().unwrap()),
-                ("MTX_ENCODE", missing_enc.to_str().unwrap()),
-            ],
-            &[],
+        let mut session = PtySession::spawn_tui(
             dir.path(),
-            true,
+            &core,
+            &[rich_mkv.to_str().unwrap()],
+            &[("EDITOR", fake_editor.to_str().unwrap())],
         );
 
-        session.wait_for_raw(b"\x1b[?1049h", Duration::from_secs(10));
         session.wait_for_plain("Rich.mkv", Duration::from_secs(10));
         session.wait_until("initial raw mode", Duration::from_secs(5), PtySession::term_is_raw);
 
@@ -1009,14 +843,11 @@ sys.exit(3)
         session.write_bytes(b"\x1b[B");
         thread::sleep(Duration::from_millis(80));
         session.write_bytes(b"x");
-        session.wait_until(
-            "chapters log recorded",
-            Duration::from_secs(5),
-            |_| {
-                std::fs::read_to_string(&log_file)
-                    .is_ok_and(|s| s.lines().any(|l| l.starts_with("chapters|")))
-            },
-        );
+        poll_until("chapters log recorded", Duration::from_secs(5), || {
+            std::fs::read_to_string(&log_file)
+                .ok()
+                .filter(|s| s.lines().any(|l| l.starts_with("chapters|")))
+        });
         session.wait_until("raw mode reclaimed after chapters edit", Duration::from_secs(5), PtySession::term_is_raw);
 
         // (d) Tags edit on row 3 (skipping the `all tags` header row) + canceled second edit.
@@ -1024,14 +855,11 @@ sys.exit(3)
         session.wait_for_plain("edit tags", Duration::from_secs(5));
         std::fs::write(&mode_file, "tags").unwrap();
         session.write_bytes(b"x");
-        session.wait_until(
-            "tags log recorded",
-            Duration::from_secs(5),
-            |_| {
-                std::fs::read_to_string(&log_file)
-                    .is_ok_and(|s| s.lines().any(|l| l.starts_with("tags|")))
-            },
-        );
+        poll_until("tags log recorded", Duration::from_secs(5), || {
+            std::fs::read_to_string(&log_file)
+                .ok()
+                .filter(|s| s.lines().any(|l| l.starts_with("tags|")))
+        });
         session.wait_until("raw mode reclaimed after tags edit", Duration::from_secs(5), PtySession::term_is_raw);
 
         std::fs::write(&mode_file, "tags_cancel").unwrap();
@@ -1064,26 +892,12 @@ sys.exit(3)
 
     // (f) Missing $EDITOR binary reports clear error and reclaims terminal cleanly.
     let missing_ed = dir.path().join("mtx-missing-editor");
-    let mut session = PtySession::spawn(
-        &[
-            "--isolated",
-            "--no-measure",
-            "--theme",
-            "dark",
-            "--core",
-            core.to_str().unwrap(),
-            rich_mkv.to_str().unwrap(),
-        ],
-        [
-            ("CFFIXED_USER_HOME", qt_home.to_str().unwrap()),
-            ("EDITOR", missing_ed.to_str().unwrap()),
-            ("MTX_ENCODE", missing_enc.to_str().unwrap()),
-        ],
-        &[],
+    let mut session = PtySession::spawn_tui(
         dir.path(),
-        true,
+        &core,
+        &[rich_mkv.to_str().unwrap()],
+        &[("EDITOR", missing_ed.to_str().unwrap())],
     );
-    session.wait_for_raw(b"\x1b[?1049h", Duration::from_secs(10));
     session.wait_for_plain("Rich.mkv", Duration::from_secs(10));
     session.write_bytes(b"x");
     session.wait_for_plain("mtx-missing-editor", Duration::from_secs(5));

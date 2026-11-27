@@ -96,8 +96,8 @@ Running the reader inside the core makes the core responsible for its
 isolation: diagnostics once corrupted the protocol stream on stdout, and
 parallel scans crashed on shared reader state. Keep diagnostics off stdout,
 contain worker failures, and serialize scans unless the reader can safely run
-in parallel. The [scan lifecycle model](../../tests/model-checking/README.md)
-covers cancellation and shutdown.
+in parallel. The scan cancellation and shutdown replays in
+[`tests/corpus/rpc.rb`](../../tests/corpus/rpc.rb) cover those lock-boundary interleavings under TSan.
 
 ### Sampling trade-off
 

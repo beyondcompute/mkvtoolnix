@@ -1187,10 +1187,23 @@ mod tests {
             "read_row must reject skip_when_appended property on appended track"
         );
         assert_eq!(
-            read_row("\u{feff}# comment\ndelay: 100\n", &test_schema, &st.tracks[0])
-                .expect("BOM + allowed property should parse")
+            read_row("\u{feff}# comment\ndelay: 100\r\n", &test_schema, &st.tracks[0])
+                .expect("BOM + CRLF + allowed property should parse")
                 .len(),
             1
         );
+
+        let rendered = write_row(&st, &test_schema, &st.tracks[0]);
+        for (bom, crlf) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut text = if bom { format!("\u{feff}{rendered}") } else { rendered.clone() };
+            if crlf {
+                text = text.replace('\n', "\r\n");
+            }
+            assert!(
+                read_row(&text, &test_schema, &st.tracks[0])
+                    .expect("unchanged BOM/CRLF row")
+                    .is_empty()
+            );
+        }
     }
 }

@@ -3,6 +3,7 @@
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use proptest::test_runner::{Config, FileFailurePersistence, RngSeed};
@@ -73,11 +74,35 @@ pub fn mkvmerge_binary() -> Option<PathBuf> {
     resolve_binary("MKVMERGE_BIN", "src/mkvmerge", "mkvmerge")
 }
 
-pub fn connect_core(scratch: &Path) -> Option<Client> {
+pub fn encode_binary() -> Option<PathBuf> {
+    if let Some(overridden) = std::env::var_os("MTX_ENCODE")
+        && !overridden.is_empty()
+    {
+        let p = PathBuf::from(overridden);
+        if p.is_file() {
+            return Some(p);
+        }
+        panic!("MTX_ENCODE points to missing mtx-encode binary: {}", p.display());
+    }
+    let target = repo_root().join("target");
+    for rel in ["debug/mtx-encode", "release/mtx-encode"] {
+        let candidate = target.join(rel);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    skip_or_fail("mtx-encode binary not found — run `cargo build -p mtx-encode`");
+    None
+}
+
+pub fn connect_core_with_profile(scratch: &Path, profile_ini: Option<&Path>) -> Option<Client> {
     let binary = core_binary()?;
     let qt_home = scratch.join(".qttest");
     std::fs::create_dir_all(&qt_home).expect("create isolated qt cache dir");
     let config = scratch.join("prefs.ini");
+    if let Some(src) = profile_ini {
+        std::fs::copy(src, &config).expect("copy profile ini");
+    }
     let scratch_str = scratch.to_str().unwrap();
     let qt_home_str = qt_home.to_str().unwrap();
     let env = [
@@ -88,6 +113,142 @@ pub fn connect_core(scratch: &Path) -> Option<Client> {
         ("MKVTOOLNIX_GUI_CONFIG_FILE", config.to_str().unwrap()),
     ];
     Some(Client::spawn(&binary, &env, scratch).expect("mkvtoolnix-core should start"))
+}
+
+pub fn connect_core(scratch: &Path) -> Option<Client> {
+    connect_core_with_profile(scratch, None)
+}
+
+#[cfg(unix)]
+pub fn make_executable(path: &Path, content: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, content).expect("write executable script");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod +x");
+}
+
+pub fn write_srt(path: &Path) {
+    std::fs::write(path, "1\n00:00:00,100 --> 00:00:00,500\nLine\n\n").expect("write srt");
+}
+
+pub fn run_mkvmerge(mkvmerge: &Path, out: &Path, args: &[&str]) {
+    let ok = Command::new(mkvmerge)
+        .args(["-q", "-o"])
+        .arg(out)
+        .args(args)
+        .status()
+        .is_ok_and(|s| s.success());
+    assert!(ok, "mkvmerge failed to build {}", out.display());
+}
+
+#[cfg(unix)]
+pub struct ScriptedEncoderOpts<'a> {
+    pub pid_file: Option<&'a Path>,
+    pub started_flag: Option<&'a Path>,
+    pub mode_file: Option<&'a Path>,
+    pub template_wav: Option<&'a Path>,
+    pub release_flag: Option<&'a Path>,
+}
+
+#[cfg(unix)]
+pub fn write_scripted_encoder(dir: &Path, opts: &ScriptedEncoderOpts<'_>) -> PathBuf {
+    let cfg_path = dir.join("scripted-encoder.json");
+    let cfg = serde_json::json!({
+        "pid_file": opts.pid_file.map(|p| p.to_string_lossy().into_owned()),
+        "started_flag": opts.started_flag.map(|p| p.to_string_lossy().into_owned()),
+        "mode_file": opts.mode_file.map(|p| p.to_string_lossy().into_owned()),
+        "template_wav": opts.template_wav.map(|p| p.to_string_lossy().into_owned()),
+        "release_flag": opts.release_flag.map(|p| p.to_string_lossy().into_owned()),
+    });
+    std::fs::write(&cfg_path, serde_json::to_vec(&cfg).unwrap()).expect("write encoder cfg");
+
+    let script_path = dir.join("scripted-mtx-encode");
+    let body = format!(
+        r#"#!/usr/bin/env python3
+import json, os, shutil, sys, threading
+
+cfg = json.load(open({:?}))
+if cfg["pid_file"]:
+    open(cfg["pid_file"], "w").write(str(os.getpid()))
+
+def send(obj):
+    body = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {{len(body)}}\r\n\r\n".encode("ascii") + body)
+    sys.stdout.buffer.flush()
+
+abort_evt = threading.Event()
+
+def worker(output_path):
+    mode = open(cfg["mode_file"]).read().strip() if cfg["mode_file"] else "wait_eof"
+    if (mode.startswith("gate_") or mode == "immediate_ok") and mode != "gate_failed" and cfg["template_wav"]:
+        os.makedirs(os.path.dirname(output_path), exist_ok=True)
+        shutil.copyfile(cfg["template_wav"], output_path)
+    if cfg["started_flag"]:
+        open(cfg["started_flag"], "w").write("1")
+    send({{"jsonrpc": "2.0", "method": "encode.progress", "params": {{"percent": 15 if mode == "wait_eof" else 50}}}})
+    if mode == "wait_eof":
+        abort_evt.wait(30.0)
+        return
+    if mode.startswith("gate_") and cfg["release_flag"]:
+        while not os.path.exists(cfg["release_flag"]) and not abort_evt.is_set():
+            abort_evt.wait(0.02)
+    if abort_evt.is_set() and mode == "gate_abort":
+        send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "aborted"}}}})
+        return
+    if mode == "gate_crash":
+        os._exit(137)
+    if mode == "gate_malformed":
+        send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "bogus"}}}})
+        return
+    if mode == "gate_failed":
+        send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "failed", "error": "injected encode failure"}}}})
+        return
+    send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "ok"}}}})
+
+while True:
+    headers = {{}}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            abort_evt.set()
+            sys.exit(0)
+        line = line.strip()
+        if not line:
+            break
+        k, v = line.split(b":", 1)
+        headers[k.strip().lower()] = int(v.strip())
+    body = json.loads(sys.stdin.buffer.read(headers[b"content-length"]))
+    rid = body.get("id")
+    method = body.get("method")
+    params = body.get("params") or {{}}
+    if method == "core.hello":
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"protocol": 1, "version": "0.1.0", "capabilities": ["encode", "passthrough", "notifications"]}}}})
+    elif method == "encode.probe":
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"available": True, "version": "fake", "path": "/usr/bin/ffmpeg"}}}})
+    elif method == "encode.encoders":
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"encoders": [{{"name": "libopus", "description": "Opus", "common": True, "lossless": False}}]}}}})
+    elif method == "encode.source":
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"channels": 2, "bitrate": 1536000, "durationMs": 2000}}}})
+    elif method == "encode.run":
+        abort_evt.clear()
+        if cfg["started_flag"] and os.path.exists(cfg["started_flag"]):
+            os.remove(cfg["started_flag"])
+        output_path = params["output"]
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"started": True}}}})
+        threading.Thread(target=worker, args=(output_path,), daemon=True).start()
+    elif method == "encode.abort":
+        abort_evt.set()
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"stopping": True}}}})
+        if not cfg["mode_file"]:
+            send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "aborted"}}}})
+    elif method == "core.shutdown":
+        abort_evt.set()
+        send({{"jsonrpc": "2.0", "id": rid, "result": {{"stopping": True}}}})
+        break
+"#,
+        cfg_path.to_string_lossy()
+    );
+    make_executable(&script_path, &body);
+    script_path
 }
 
 pub fn write_wav(path: &Path, samples: usize) {

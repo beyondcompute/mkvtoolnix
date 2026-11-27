@@ -18,34 +18,33 @@
 
 mod common;
 
+use std::path::Path;
+use std::process::Command;
+
 use mtx_tui::app::{self, Action, App};
 use mtx_tui::core::client::Client;
 use mtx_tui::model::State;
 
 use crossterm::event::KeyCode;
 
-fn root() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("a repository root")
-        .to_path_buf()
+fn run_ffmpeg(args: &[&str], out: &Path, reason: &str) -> bool {
+    let ok = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(args)
+        .arg(out)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        common::skip_or_fail(reason);
+    }
+    ok
 }
 
-fn scratch(name: &str) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!("mtx-whole-encode-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).expect("a scratch directory");
-    path
+fn scratch() -> tempfile::TempDir {
+    tempfile::tempdir().expect("a scratch directory")
 }
 
-/// A file with two audio tracks, so that "the right one was replaced" is a
-/// question with a wrong answer available -- and with chapters, so that "only
-/// the track came back" is one too.
-///
-/// The chapters are what ffmpeg's defaults hand to anything reading the file:
-/// a re-encode of one audio track used to produce a file carrying the whole
-/// list, which then went into the mux beside the original that still had it.
-fn a_file(at: &std::path::Path) -> Option<std::path::PathBuf> {
+fn a_file(at: &Path) -> Option<std::path::PathBuf> {
     let path = at.join("source.mka");
 
     let chapters = at.join("chapters.txt");
@@ -56,44 +55,34 @@ fn a_file(at: &std::path::Path) -> Option<std::path::PathBuf> {
     )
     .ok()?;
 
-    let made = std::process::Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=48000:cl=stereo",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=48000:cl=stereo",
-        ])
-        .arg("-i")
-        .arg(&chapters)
-        .args([
-            "-t",
-            "2",
-            "-map",
-            "0:a",
-            "-map",
-            "1:a",
-            "-map_metadata",
-            "2",
-            "-c:a",
-            "flac",
-            "-metadata:s:a:0",
-            "language=eng",
-            "-metadata:s:a:1",
-            "language=jpn",
-        ])
-        .arg(&path)
-        .status()
-        .ok()?;
-
-    made.success().then_some(path)
+    let chapters_arg = chapters.to_str()?;
+    let args = [
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=48000:cl=stereo",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=48000:cl=stereo",
+        "-i",
+        chapters_arg,
+        "-t",
+        "2",
+        "-map",
+        "0:a",
+        "-map",
+        "1:a",
+        "-map_metadata",
+        "2",
+        "-c:a",
+        "flac",
+        "-metadata:s:a:0",
+        "language=eng",
+        "-metadata:s:a:1",
+        "language=jpn",
+    ];
+    run_ffmpeg(&args, &path, "ffmpeg could not create source fixture").then_some(path)
 }
 
 struct Harness {
@@ -104,34 +93,16 @@ struct Harness {
 }
 
 impl Harness {
-    fn start(name: &str) -> Option<(Self, std::path::PathBuf)> {
-        let scratch = scratch(name);
-        let Some(source) = a_file(&scratch) else {
-            common::skip_or_fail("ffmpeg could not create source fixture");
-            return None;
-        };
-        let harness = Self::start_with_source(scratch.clone(), &source)?;
+    fn start() -> Option<(Self, tempfile::TempDir)> {
+        let scratch = scratch();
+        let source = a_file(scratch.path())?;
+        let harness = Self::start_with_source(scratch.path(), &source)?;
         Some((harness, scratch))
     }
 
-    fn start_with_source(
-        scratch: std::path::PathBuf,
-        source: &std::path::Path,
-    ) -> Option<Self> {
-        let core_binary = common::core_binary()?;
-
-        let qt_home = scratch.join(".qttest");
-        let _ = std::fs::create_dir_all(&qt_home);
-        let config = scratch.join("prefs.ini");
-        let environment = [
-            ("MTXCORE_TEST_MODE", "1"),
-            ("CFFIXED_USER_HOME", qt_home.to_str().unwrap_or("")),
-            ("MKVTOOLNIX_GUI_STATE_DIR", scratch.to_str().unwrap_or("")),
-            ("MKVTOOLNIX_GUI_CONFIG_FILE", config.to_str().unwrap_or("")),
-        ];
-
-        let mut core = Client::spawn(&core_binary, &environment, &scratch).ok()?;
-        let (encoder, encoders) = mtx_tui::encoder::start(&scratch);
+    fn start_with_source(scratch: &Path, source: &Path) -> Option<Self> {
+        let mut core = common::connect_core(scratch)?;
+        let (encoder, encoders) = mtx_tui::encoder::start(scratch);
 
         if encoders.ready().is_none() {
             common::skip_or_fail(&format!("{:?}", encoders.why()));
@@ -264,8 +235,8 @@ impl Harness {
             self.app.message
         );
 
-        let mkvmerge = root().join("src/mkvmerge");
-        let probed = std::process::Command::new(&mkvmerge)
+        let mkvmerge = common::mkvmerge_binary().expect("mkvmerge binary");
+        let probed = Command::new(&mkvmerge)
             .args(["-J", &actual_dest])
             .output()
             .expect("mkvmerge -J should execute");
@@ -381,7 +352,7 @@ impl Harness {
 
 #[test]
 fn re_encoding_a_track_replaces_it_in_the_table() {
-    let Some((mut harness, scratch)) = Harness::start("replaces") else {
+    let Some((mut harness, _scratch)) = Harness::start() else {
         return;
     };
 
@@ -579,123 +550,31 @@ fn re_encoding_a_track_replaces_it_in_the_table() {
         harness.track(&other).copy,
         "undo disturbed a track it had nothing to do with"
     );
-
-    let _ = std::fs::remove_dir_all(&scratch);
-}
-
-#[test]
-fn a_refused_encode_leaves_the_configuration_alone() {
-    let Some((mut harness, scratch)) = Harness::start("refused") else {
-        return;
-    };
-    let source = scratch.join("source.mka");
-
-    let original = harness.onto_audio(0);
-    let before = harness.app.state.tracks.len();
-
-    harness.act(Action::Encode);
-    harness.key(KeyCode::Down);
-    harness.key(KeyCode::Enter);
-
-    // The source goes away between choosing and running, so ffmpeg starts and
-    // fails rather than being refused up front -- which is the case that would
-    // leave a half-applied configuration.
-    //
-    // This used to type a bitrate ffmpeg rejects. That is no longer reachable:
-    // the bitrate is a ladder built from the source's own channel count and
-    // capped at its own rate, so there is no bad value to type. A test losing
-    // its way of provoking a failure because the failure became impossible is
-    // the right kind of test breakage.
-    std::fs::remove_file(&source).expect("the source went away");
-
-    harness.key(KeyCode::Enter);
-    harness.settle();
-
-    assert_eq!(
-        harness.app.state.tracks.len(),
-        before,
-        "a failed encode added something"
-    );
-    assert!(
-        harness.track(&original).copy,
-        "a failed encode unticked the original"
-    );
-    assert!(
-        harness
-            .app
-            .message
-            .as_deref()
-            .is_some_and(|text| text.contains("failed")),
-        "a failed encode said: {:?}",
-        harness.app.message
-    );
-
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
 fn mp4_divergent_track_id_edit_reorder_encode_and_mux() {
-    let scratch = scratch("mp4-reorder-edit");
-    let srt = scratch.join("sub.srt");
-    std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:00,400\nHi\n").expect("write srt");
-    let source = scratch.join("divergent.mp4");
-    let made = std::process::Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=black:s=64x64:d=0.5",
-            "-i",
-        ])
-        .arg(&srt)
-        .args([
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=48000:cl=mono",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=48000:cl=stereo",
-            "-t",
-            "0.5",
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:s:0",
-            "-map",
-            "2:a:0",
-            "-map",
-            "3:a:0",
-            "-c:v",
-            "mpeg4",
-            "-c:s",
-            "mov_text",
-            "-c:a",
-            "aac",
-            "-metadata:s:a:0",
-            "language=eng",
-            "-metadata:s:a:1",
-            "language=jpn",
-            "-timecode",
-            "01:00:00:00",
-        ])
-        .arg(&source)
-        .status();
-    let Ok(status) = made else {
-        common::skip_or_fail("no ffmpeg");
-        return;
-    };
-    if !status.success() {
-        common::skip_or_fail("ffmpeg could not create divergent mp4");
+    let scratch = scratch();
+    let srt = scratch.path().join("sub.srt");
+    common::write_srt(&srt);
+    let source = scratch.path().join("divergent.mp4");
+    let srt_arg = srt.to_string_lossy().into_owned();
+    let args = [
+        "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.5",
+        "-i", &srt_arg,
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+        "-t", "0.5",
+        "-map", "0:v:0", "-map", "1:s:0", "-map", "2:a:0", "-map", "3:a:0",
+        "-c:v", "mpeg4", "-c:s", "mov_text", "-c:a", "aac",
+        "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn",
+        "-timecode", "01:00:00:00",
+    ];
+    if !run_ffmpeg(&args, &source, "ffmpeg could not create divergent mp4") {
         return;
     }
 
-    let Some(mut harness) = Harness::start_with_source(scratch.clone(), &source) else {
+    let Some(mut harness) = Harness::start_with_source(scratch.path(), &source) else {
         return;
     };
 
@@ -756,7 +635,7 @@ fn mp4_divergent_track_id_edit_reorder_encode_and_mux() {
     assert!(rep_track.settings.commentary);
 
     // Run real mkvmerge via merge.run and inspect the muxed container.
-    let out_mkv = scratch.join("muxed.mkv");
+    let out_mkv = scratch.path().join("muxed.mkv");
     let probed = harness.mux_and_reidentify(Some(&out_mkv));
     let out_tracks = probed["tracks"].as_array().expect("tracks array");
     let audio_tracks: Vec<&serde_json::Value> = out_tracks
@@ -817,8 +696,6 @@ fn mp4_divergent_track_id_edit_reorder_encode_and_mux() {
         Some(1),
         "untouched eng stream must remain mono: {second_audio:?}"
     );
-
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[cfg(unix)]
@@ -833,46 +710,24 @@ fn gnarly_readonly_symlink_path_encode_and_mux() {
         }
     }
 
-    let scratch = scratch("gnarly-ro-link");
-    let ro_dir = scratch.join("real/sub/ro");
-    let other_dir = scratch.join("real/sub/other");
+    let scratch = scratch();
+    let ro_dir = scratch.path().join("real/sub/ro");
+    let other_dir = scratch.path().join("real/sub/other");
     std::fs::create_dir_all(&ro_dir).expect("ro dir");
     std::fs::create_dir_all(&other_dir).expect("other dir");
-    let link = scratch.join("link");
+    let link = scratch.path().join("link");
     symlink(&other_dir, &link).expect("symlink");
 
     let real_source = ro_dir.join("-odd @name #1.mkv");
-    let made = std::process::Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=48000:cl=stereo",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=48000:cl=mono",
-            "-t",
-            "0.4",
-            "-map",
-            "0:a",
-            "-map",
-            "1:a",
-            "-c:a",
-            "flac",
-        ])
-        .arg(&real_source)
-        .status();
-    let Ok(status) = made else {
-        common::skip_or_fail("no ffmpeg");
-        return;
-    };
-    if !status.success() {
-        common::skip_or_fail("ffmpeg could not create gnarly mkv");
+    if !run_ffmpeg(
+        &[
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+            "-t", "0.4", "-map", "0:a", "-map", "1:a", "-c:a", "flac",
+        ],
+        &real_source,
+        "ffmpeg could not create gnarly mkv",
+    ) {
         return;
     }
 
@@ -881,8 +736,7 @@ fn gnarly_readonly_symlink_path_encode_and_mux() {
 
     let symlink_source =
         mtx_tui::paths::absolutize(&link.join("../ro/-odd @name #1.mkv").to_string_lossy());
-    let Some(mut harness) =
-        Harness::start_with_source(scratch.clone(), std::path::Path::new(&symlink_source))
+    let Some(mut harness) = Harness::start_with_source(scratch.path(), Path::new(&symlink_source))
     else {
         return;
     };
@@ -904,7 +758,7 @@ fn gnarly_readonly_symlink_path_encode_and_mux() {
         "encoded output should not be written in read-only source dir"
     );
 
-    let writable_dest = scratch.join("gnarly_out.mkv");
+    let writable_dest = scratch.path().join("gnarly_out.mkv");
     let probed = harness.mux_and_reidentify(Some(&writable_dest));
     let audio_tracks: Vec<&serde_json::Value> = probed["tracks"]
         .as_array()
@@ -915,43 +769,23 @@ fn gnarly_readonly_symlink_path_encode_and_mux() {
     assert_eq!(audio_tracks.len(), 2, "expected 2 audio tracks in gnarly mux");
 
     let _ = std::fs::remove_file(&replacement_file);
-    drop(_restore);
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
 fn near_name_max_utf8_stem_encode_and_mux() {
-    let scratch = scratch("name-max-utf8");
+    let scratch = scratch();
     // 82 * 'é' = 164 NFC bytes (246 NFD bytes on APFS) + ".mkv" (4B) = 250 NFD bytes <= 255.
     let stem = "é".repeat(82);
-    let source = scratch.join(format!("{stem}.mkv"));
-    let made = std::process::Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=48000:cl=stereo",
-            "-t",
-            "0.3",
-            "-c:a",
-            "flac",
-        ])
-        .arg(&source)
-        .status();
-    let Ok(status) = made else {
-        common::skip_or_fail("no ffmpeg");
-        return;
-    };
-    if !status.success() {
-        common::skip_or_fail("ffmpeg could not create long utf8 mkv");
+    let source = scratch.path().join(format!("{stem}.mkv"));
+    if !run_ffmpeg(
+        &["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "0.3", "-c:a", "flac"],
+        &source,
+        "ffmpeg could not create long utf8 mkv",
+    ) {
         return;
     }
 
-    let Some(mut harness) = Harness::start_with_source(scratch.clone(), &source) else {
+    let Some(mut harness) = Harness::start_with_source(scratch.path(), &source) else {
         return;
     };
 
@@ -960,7 +794,7 @@ fn near_name_max_utf8_stem_encode_and_mux() {
 
     // Let core choose the auto-derived unique destination and verify it fits NAME_MAX even on NFD APFS.
     let auto_dest = harness.app.state.global.destination.clone();
-    let dest_name = std::path::Path::new(&auto_dest)
+    let dest_name = Path::new(&auto_dest)
         .file_name()
         .and_then(|n| n.to_str())
         .expect("valid UTF-8 destination name");
@@ -976,6 +810,4 @@ fn near_name_max_utf8_stem_encode_and_mux() {
         1,
         "expected 1 muxed audio track at {auto_dest}"
     );
-
-    let _ = std::fs::remove_dir_all(&scratch);
 }

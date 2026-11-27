@@ -175,17 +175,6 @@ sanitizers:
 sanitizers-clean:
     rake tests:sanitizers:clean
 
-# Model-check C++ scan lifecycle with TLC (needs TLA2TOOLS_JAR)
-[group('verify')]
-tla:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    : "${TLA2TOOLS_JAR:?Set TLA2TOOLS_JAR to the path of tla2tools.jar}"
-    model_dir=$(mktemp -d)
-    trap 'rm -rf "$model_dir"' EXIT
-    cp tests/model-checking/ScanLifecycle.tla tests/model-checking/ScanLifecycle.cfg "$model_dir"
-    (cd "$model_dir" && java -jar "$TLA2TOOLS_JAR" -workers 2 ScanLifecycle)
-
 # Report corpus coverage over core logic
 [group('verify')]
 coverage:

@@ -24,8 +24,7 @@ must map IDs to rows rather than letting table indices act as object identity.
 The headless core reuses upstream’s mux engine, defaults, and project
 serializer. Any future Rust core experiments (such as project editing/Undo or
 scan orchestration) can sit behind the same protocol and C++ reader, with the
-corpus and [scan lifecycle model](../tests/model-checking/README.md) as
-reference constraints.
+corpus as reference constraints.
 
 ## What another frontend should reuse
 

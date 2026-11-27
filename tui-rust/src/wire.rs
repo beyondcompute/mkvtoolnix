@@ -688,16 +688,24 @@ mod tests {
         });
         assert!(WholeState::decode_reply(reply.clone()).is_ok());
 
-        let mut missing = reply;
+        let mut missing = reply.clone();
         missing.as_object_mut().unwrap().remove("muxing");
-        assert!(matches!(
+        for result in [
             AddFiles::decode_reply(missing.clone()),
-            Err(CallError::Protocol(error)) if error.contains("muxing")
-        ));
-        let nested = serde_json::json!({"track": "t1", "state": missing});
+            MoveFiles::decode_reply(missing.clone()).map(|r| r.state),
+            InstallEncodedTrack::decode_reply(serde_json::json!({"track": "t1", "state": missing.clone()}))
+                .map(|r| r.state),
+            SetTrack::decode_reply(serde_json::json!({"applied": [], "skipped": [], "state": missing}))
+                .map(|r| r.state),
+        ] {
+            assert!(matches!(
+                result,
+                Err(CallError::Protocol(error)) if error.contains("muxing")
+            ));
+        }
         assert!(matches!(
-            InstallEncodedTrack::decode_reply(nested),
-            Err(CallError::Protocol(error)) if error.contains("muxing")
+            SetTrack::decode_reply(serde_json::json!({"applied": [], "state": reply})),
+            Err(CallError::Protocol(error)) if error.contains("skipped")
         ));
     }
 
@@ -774,10 +782,11 @@ mod tests {
     #[test]
     fn a_finished_mux_carries_its_warnings_and_a_failed_one_its_reason() {
         let ran: Finished = serde_json::from_value(
-            serde_json::json!({ "status": "warnings", "exitCode": 1, "warnings": 3, "errors": 0 }),
+            serde_json::json!({ "status": "warnings", "exitCode": 1, "warnings": 3, "errors": 0, "recoveredIncompleteInput": true }),
         )
         .expect("the completed path should parse");
         assert_eq!((ran.status, ran.warnings), (Outcome::Warnings, 3));
+        assert!(ran.recovered_incomplete_input);
 
         let threw: Finished = serde_json::from_value(
             serde_json::json!({ "status": "failed", "error": "no such file" }),

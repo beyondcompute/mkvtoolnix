@@ -3,7 +3,6 @@
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,7 +11,7 @@ use crossterm::event::KeyCode;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-use mtx_tui::app::{Action, App, Encoder, Encoders, Encoding, Pane};
+use mtx_tui::app::{Action, App, Direction, Encoder, Encoders, Encoding, Pane};
 use mtx_tui::command::Request;
 use mtx_tui::core::client::Client;
 use mtx_tui::model::State;
@@ -33,16 +32,17 @@ struct Harness {
 
 impl Harness {
     fn setup(sources: &[&str]) -> Option<Self> {
-        common::core_binary()?;
         let dir = tempfile::tempdir().expect("tempdir");
         let core = common::connect_core(dir.path())?;
 
-        let mut source_paths = Vec::with_capacity(sources.len());
-        for name in sources {
-            let p = dir.path().join(name);
-            common::write_wav(&p, 2_400);
-            source_paths.push(p.to_string_lossy().into_owned());
-        }
+        let source_paths: Vec<String> = sources
+            .iter()
+            .map(|name| {
+                let p = dir.path().join(name);
+                common::write_wav(&p, 2_400);
+                p.to_string_lossy().into_owned()
+            })
+            .collect();
 
         let template_wav = dir.path().join("encoded_template.wav");
         common::write_wav(&template_wav, 2_400);
@@ -50,90 +50,21 @@ impl Harness {
         let mode_path = dir.path().join("run.mode");
         let started_flag = dir.path().join("encode.started");
         let release_flag = dir.path().join("encode.release");
-        let enc_script = dir.path().join("scripted-mtx-encode");
-        let script = format!(
-            r#"#!/usr/bin/env python3
-import json, os, shutil, sys, threading
-
-mode_path = {:?}
-template_wav = {:?}
-started_flag = {:?}
-release_flag = {:?}
-
-def send(obj):
-    body = json.dumps(obj).encode("utf-8")
-    sys.stdout.buffer.write(f"Content-Length: {{len(body)}}\r\n\r\n".encode("ascii") + body)
-    sys.stdout.buffer.flush()
-
-abort_evt = threading.Event()
-
-def worker(output_path):
-    mode = open(mode_path).read().strip()
-    if mode.startswith("gate_") or mode == "immediate_ok":
-        os.makedirs(os.path.dirname(output_path), exist_ok=True)
-        shutil.copyfile(template_wav, output_path)
-    send({{"jsonrpc": "2.0", "method": "encode.progress", "params": {{"percent": 50}}}})
-    if mode.startswith("gate_"):
-        open(started_flag, "w").write("1")
-        while not os.path.exists(release_flag) and not abort_evt.is_set():
-            abort_evt.wait(0.02)
-    if abort_evt.is_set() and mode == "gate_abort":
-        send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "aborted"}}}})
-        return
-    if mode == "gate_crash":
-        os._exit(137)
-    if mode == "gate_malformed":
-        send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "bogus"}}}})
-        return
-    send({{"jsonrpc": "2.0", "method": "encode.finished", "params": {{"status": "ok"}}}})
-
-while True:
-    headers = {{}}
-    while True:
-        line = sys.stdin.buffer.readline()
-        if not line:
-            sys.exit(0)
-        line = line.strip()
-        if not line:
-            break
-        k, v = line.split(b":", 1)
-        headers[k.strip().lower()] = int(v.strip())
-    body = json.loads(sys.stdin.buffer.read(headers[b"content-length"]))
-    rid = body.get("id")
-    method = body.get("method")
-    params = body.get("params") or {{}}
-    if method == "encode.source":
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"channels": 2, "bitrate": 1536000, "durationMs": 2000}}}})
-    elif method == "encode.run":
-        abort_evt.clear()
-        if os.path.exists(started_flag):
-            os.remove(started_flag)
-        output_path = params["output"]
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"started": True}}}})
-        threading.Thread(target=worker, args=(output_path,), daemon=True).start()
-    elif method == "encode.abort":
-        abort_evt.set()
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"stopping": True}}}})
-    elif method == "core.shutdown":
-        abort_evt.set()
-        send({{"jsonrpc": "2.0", "id": rid, "result": {{"stopping": True}}}})
-        break
-"#,
-            mode_path.to_string_lossy(),
-            template_wav.to_string_lossy(),
-            started_flag.to_string_lossy(),
-            release_flag.to_string_lossy(),
+        let enc_script = common::write_scripted_encoder(
+            dir.path(),
+            &common::ScriptedEncoderOpts {
+                pid_file: None,
+                started_flag: Some(&started_flag),
+                mode_file: Some(&mode_path),
+                template_wav: Some(&template_wav),
+                release_flag: Some(&release_flag),
+            },
         );
-        std::fs::write(&enc_script, script).expect("write scripted encoder");
-        std::fs::set_permissions(&enc_script, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod scripted encoder");
 
         let encoder = Client::spawn(&enc_script, &[], dir.path()).expect("spawn scripted encoder");
         let mut core = core;
         let state: State = core
-            .ask(wire::NewConfig {
-                paths: source_paths,
-            })
+            .ask(wire::NewConfig { paths: source_paths })
             .expect("merge.new initial sources");
         let mut app = App::new(state);
         app.learn_encoders(Encoders::Ready(vec![Encoder {
@@ -158,6 +89,23 @@ while True:
         })
     }
 
+    fn apply(&mut self, req: Request) {
+        let mut host = CoreHost {
+            client: &mut self.core,
+            encoder: &mut self.encoder,
+        };
+        host.apply(&mut self.stage.app, req, &mut self.stage.reordering);
+        self.stage.render(&mut self.terminal).expect("render");
+    }
+
+    fn tick(&mut self) {
+        let mut host = CoreHost {
+            client: &mut self.core,
+            encoder: &mut self.encoder,
+        };
+        self.stage.step_tick(&mut host);
+    }
+
     fn set_mode(&self, mode: &str) {
         let _ = std::fs::remove_file(&self.started_flag);
         let _ = std::fs::remove_file(&self.release_flag);
@@ -170,13 +118,10 @@ while True:
 
     fn act(&mut self, action: Action) {
         if let Some(req) = self.stage.app.act(action) {
-            let mut host = CoreHost {
-                client: &mut self.core,
-                encoder: &mut self.encoder,
-            };
-            host.apply(&mut self.stage.app, req, &mut self.stage.reordering);
+            self.apply(req);
+        } else {
+            self.stage.render(&mut self.terminal).expect("render");
         }
-        self.stage.render(&mut self.terminal).expect("render");
     }
 
     fn confirm_encode(&mut self) {
@@ -187,43 +132,30 @@ while True:
             .app
             .key_in_encode(KeyCode::Enter, crossterm::event::KeyModifiers::NONE)
         {
-            let mut host = CoreHost {
-                client: &mut self.core,
-                encoder: &mut self.encoder,
-            };
-            host.apply(&mut self.stage.app, req, &mut self.stage.reordering);
+            self.apply(req);
+        } else {
+            self.stage.render(&mut self.terminal).expect("render");
         }
-        self.stage.render(&mut self.terminal).expect("render");
     }
 
-    fn wait_started(&mut self) {
+    fn start_gated(&mut self, mode: &str) {
+        self.set_mode(mode);
+        self.confirm_encode();
+        self.pump_until("scripted encode started", |this| {
+            this.started_flag.exists() && this.stage.app.encoding.running()
+        });
+    }
+
+    fn settle(&mut self, label: &str) {
+        self.pump_until(label, |this| {
+            this.stage.app.pending_encode().is_none() && !this.stage.app.encoding.running()
+        });
+    }
+
+    fn pump_until(&mut self, label: &str, mut pred: impl FnMut(&Self) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
-            {
-                let mut host = CoreHost {
-                    client: &mut self.core,
-                    encoder: &mut self.encoder,
-                };
-                self.stage.step_tick(&mut host);
-            }
-            if self.started_flag.exists() && self.stage.app.encoding.running() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(15));
-        }
-        panic!("timed out waiting for scripted encode to enter active wait");
-    }
-
-    fn pump_until(&mut self, label: &str, timeout: Duration, mut pred: impl FnMut(&Self) -> bool) {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            {
-                let mut host = CoreHost {
-                    client: &mut self.core,
-                    encoder: &mut self.encoder,
-                };
-                self.stage.step_tick(&mut host);
-            }
+            self.tick();
             self.stage.render(&mut self.terminal).expect("render");
             if pred(self) {
                 return;
@@ -240,45 +172,7 @@ while True:
 }
 
 #[test]
-fn closing_source_file_during_inflight_encode_recovers_cleanly() {
-    let Some(mut h) = Harness::setup(&["Solo.wav"]) else {
-        return;
-    };
-    h.set_mode("gate_ok");
-    h.confirm_encode();
-    h.wait_started();
-
-    // Remove the sole source file while the encode worker is still running.
-    h.act(Action::Focus(Pane::Files));
-    h.act(Action::CloseFile);
-    assert!(h.stage.app.state.files.is_empty(), "file should be removed");
-    assert!(h.stage.app.pending_encode().is_some());
-
-    h.release();
-    h.pump_until("stale encode settled", Duration::from_secs(5), |this| {
-        this.stage.app.pending_encode().is_none() && !this.stage.app.encoding.running()
-    });
-
-    assert_eq!(h.stage.app.encoding, Encoding::Idle);
-    assert!(
-        h.stage
-            .app
-            .message
-            .as_deref()
-            .is_some_and(|m| m.contains("could not be confirmed")),
-        "expected installation refusal message, got {:?}",
-        h.stage.app.message
-    );
-    assert!(h.stage.app.state.tracks.is_empty());
-
-    // Core remains healthy after recovering from `-32001`.
-    h.act(Action::Undo);
-    assert_eq!(h.stage.app.state.files.len(), 1);
-    let _ = h.dir.path();
-}
-
-#[test]
-fn undo_removing_target_file_during_inflight_encode_recovers_cleanly() {
+fn removing_target_via_undo_or_close_during_inflight_encode_recovers_cleanly() {
     let Some(mut h) = Harness::setup(&["FileA.wav"]) else {
         return;
     };
@@ -293,27 +187,19 @@ fn undo_removing_target_file_during_inflight_encode_recovers_cleanly() {
     h.stage.app.adopt(added);
     h.stage.render(&mut h.terminal).expect("render");
 
-    // Move track cursor onto FileB's audio track (second track) and start encode.
-    h.act(Action::MoveCursor(mtx_tui::app::Direction::Down));
-    let target_track = h.stage.app.current_track().expect("FileB track").id.clone();
-    assert!(
-        h.stage.app.state.tracks[1].id == target_track,
+    // Encode FileB's track, then remove FileB via Undo while the encode is in flight.
+    h.act(Action::MoveCursor(Direction::Down));
+    assert_eq!(
+        h.stage.app.current_track().map(|t| t.id.as_str()),
+        Some(h.stage.app.state.tracks[1].id.as_str()),
         "expected cursor on FileB's audio track"
     );
-
-    h.set_mode("gate_ok");
-    h.confirm_encode();
-    h.wait_started();
-
-    // Undo removing FileB while its encode is still running.
+    h.start_gated("gate_ok");
     h.act(Action::Undo);
     assert_eq!(h.stage.app.state.files.len(), 1, "undo should remove FileB");
 
     h.release();
-    h.pump_until("undo-invalidated encode settled", Duration::from_secs(5), |this| {
-        this.stage.app.pending_encode().is_none() && !this.stage.app.encoding.running()
-    });
-
+    h.settle("undo-invalidated encode settled");
     assert_eq!(h.stage.app.encoding, Encoding::Idle);
     assert!(
         h.stage
@@ -324,8 +210,32 @@ fn undo_removing_target_file_during_inflight_encode_recovers_cleanly() {
         "expected installation failure message, got {:?}",
         h.stage.app.message
     );
-    assert_eq!(h.stage.app.state.files.len(), 1);
     assert!(h.stage.app.state.files[0].file_name.ends_with("FileA.wav"));
+
+    // Encode remaining FileA track, then close FileA directly while the encode is in flight.
+    h.start_gated("gate_ok");
+    h.act(Action::Focus(Pane::Files));
+    h.act(Action::CloseFile);
+    assert!(h.stage.app.state.files.is_empty(), "file should be removed");
+    assert!(h.stage.app.pending_encode().is_some());
+
+    h.release();
+    h.settle("close-invalidated encode settled");
+    assert_eq!(h.stage.app.encoding, Encoding::Idle);
+    assert!(
+        h.stage
+            .app
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("could not be confirmed")),
+        "expected installation refusal message, got {:?}",
+        h.stage.app.message
+    );
+    assert!(h.stage.app.state.tracks.is_empty());
+
+    // Core remains healthy after both stale `-32001` recoveries.
+    h.act(Action::Undo);
+    assert_eq!(h.stage.app.state.files.len(), 1);
 }
 
 #[test]
@@ -333,11 +243,9 @@ fn encoder_crash_mid_encode_resets_stage_and_preserves_core() {
     let Some(mut h) = Harness::setup(&["Solo.wav"]) else {
         return;
     };
-    h.set_mode("gate_crash");
-    h.confirm_encode();
-    h.wait_started();
-
+    h.start_gated("gate_crash");
     h.release();
+
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         if h.encoder.as_mut().is_some_and(Client::is_disconnected) {
@@ -350,10 +258,7 @@ fn encoder_crash_mid_encode_resets_stage_and_preserves_core() {
         "crashed encoder did not disconnect"
     );
 
-    h.pump_until("crash reset", Duration::from_secs(5), |this| {
-        this.stage.app.pending_encode().is_none() && !this.stage.app.encoding.running()
-    });
-
+    h.settle("crash reset");
     assert_eq!(h.stage.app.encoding, Encoding::Idle);
     assert!(
         h.stage
@@ -374,43 +279,25 @@ fn encoder_crash_mid_encode_resets_stage_and_preserves_core() {
 }
 
 #[test]
-fn busy_encode_guard_and_malformed_finish_leave_stage_usable() {
+fn busy_guard_failed_encode_and_malformed_finish_leave_stage_usable() {
     let Some(mut h) = Harness::setup(&["Solo.wav"]) else {
         return;
     };
-    h.set_mode("gate_malformed");
-    h.confirm_encode();
-    h.wait_started();
+    h.start_gated("gate_malformed");
 
     // Busy guard refuses a second concurrent Request::Encode without clobbering pending_encode.
     let track_id = h.stage.app.state.tracks[0].id.clone();
     let pending_before = h.stage.app.pending_encode().cloned();
-    {
-        let mut host = CoreHost {
-            client: &mut h.core,
-            encoder: &mut h.encoder,
-        };
-        host.apply(
-            &mut h.stage.app,
-            Request::Encode {
-                track: track_id,
-                codec: Some("libopus".to_owned()),
-                bitrate: None,
-            },
-            &mut h.stage.reordering,
-        );
-    }
-    assert_eq!(
-        h.stage.app.message.as_deref(),
-        Some("an encode is already running")
-    );
+    h.apply(Request::Encode {
+        track: track_id,
+        codec: Some("libopus".to_owned()),
+        bitrate: None,
+    });
+    assert_eq!(h.stage.app.message.as_deref(), Some("an encode is already running"));
     assert_eq!(h.stage.app.pending_encode().cloned(), pending_before);
 
     h.release();
-    h.pump_until("malformed completion handled", Duration::from_secs(5), |this| {
-        this.stage.app.pending_encode().is_none() && !this.stage.app.encoding.running()
-    });
-
+    h.settle("malformed completion handled");
     assert_eq!(h.stage.app.encoding, Encoding::Idle);
     assert!(
         h.stage
@@ -422,6 +309,24 @@ fn busy_encode_guard_and_malformed_finish_leave_stage_usable() {
         h.stage.app.message
     );
     assert!(h.stage.app.state.tracks[0].copy);
+
+    // Failed encode leaves configuration untouched and surfaces the encoder's failure reason.
+    let tracks_before = h.stage.app.state.tracks.len();
+    h.start_gated("gate_failed");
+    h.release();
+    h.settle("failed encode handled");
+    assert_eq!(h.stage.app.encoding, Encoding::Idle);
+    assert_eq!(h.stage.app.state.tracks.len(), tracks_before);
+    assert!(h.stage.app.state.tracks[0].copy);
+    assert!(
+        h.stage
+            .app
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("injected encode failure")),
+        "expected failure reason, got {:?}",
+        h.stage.app.message
+    );
 }
 
 #[test]
@@ -431,15 +336,10 @@ fn abort_inflight_encode_then_start_second_encode_succeeds() {
     };
     let orig_id = h.stage.app.state.tracks[0].id.clone();
 
-    h.set_mode("gate_abort");
-    h.confirm_encode();
-    h.wait_started();
-
+    h.start_gated("gate_abort");
     // Pressing Encode while active sends Request::AbortEncode.
     h.act(Action::Encode);
-    h.pump_until("encode aborted", Duration::from_secs(5), |this| {
-        this.stage.app.pending_encode().is_none() && !this.stage.app.encoding.running()
-    });
+    h.settle("encode aborted");
     assert_eq!(h.stage.app.encoding, Encoding::Idle);
     assert_eq!(h.stage.app.message.as_deref(), Some("re-encoding stopped"));
     assert!(
@@ -456,9 +356,7 @@ fn abort_inflight_encode_then_start_second_encode_succeeds() {
     // A second encode immediately afterward completes and installs cleanly.
     h.set_mode("immediate_ok");
     h.confirm_encode();
-    h.pump_until("second encode installed", Duration::from_secs(5), |this| {
-        this.stage.app.pending_encode().is_none() && !this.stage.app.encoding.running()
-    });
+    h.settle("second encode installed");
 
     let rep = h
         .stage
