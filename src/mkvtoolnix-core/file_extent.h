@@ -63,6 +63,8 @@ struct FileExtent {
     /// writing real zeros is indistinguishable from a finished one until
     /// something reads it.
     Complete,
+    /// The path does not currently name an existing regular file.
+    Missing,
     /// Shorter than the container says it is. Truncated, or still arriving.
     Short,
     /// The right length, but most of it has no blocks behind it. The shape a

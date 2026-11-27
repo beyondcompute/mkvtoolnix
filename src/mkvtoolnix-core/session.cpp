@@ -119,7 +119,16 @@ Session::pruneDeadIds() {
 
   for (auto it = m_fileIds.begin(); it != m_fileIds.end();) {
     if (!liveFiles.contains(it.key()) && !undo.holds(it.key())) {
-      m_extents.remove(it.value());
+      auto const id = it.value();
+      m_extents.remove(id);
+      m_identified.remove(id);
+      m_globalTagValues.remove(id);
+      m_globalTagErrors.remove(id);
+      m_tagReadErrors.remove(id);
+      {
+        std::lock_guard<std::mutex> lock{m_measurementsMutex};
+        m_measurements.remove(id);
+      }
       it = m_fileIds.erase(it);
     } else
       ++it;
@@ -151,9 +160,14 @@ Session::reset() {
   m_filesById.clear();
   m_tracksById.clear();
   m_extents.clear();
+  m_identified.clear();
   m_globalTagValues.clear();
   m_globalTagErrors.clear();
   m_tagReadErrors.clear();
+  {
+    std::lock_guard<std::mutex> lock{m_measurementsMutex};
+    m_measurements.clear();
+  }
   // Counters are deliberately not reset: an id must not come to mean a
   // different object within one session, even across merge.new.
 }

@@ -67,6 +67,7 @@ struct MuxCallbacks {
   std::function<bool()>                        stopping;
 };
 
+QString missingMuxInputMessage(Merge::MuxConfig const &config);
 QString incompleteMuxInputMessage(Merge::MuxConfig const &config);
 
 // Writes the configuration to a temporary options file and runs

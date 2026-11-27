@@ -16,6 +16,8 @@ class MuxConfig;
 class MuxOutput {
 public:
   QString prepare(MuxConfig const &config, QStringList &options);
+  static QString checkExistingDestinations(MuxConfig const &config, QStringList const &options,
+                                           bool overwrite, QVariantList const &approvedFiles);
   bool publish(bool overwrite, QVariantList const &approvedFiles,
                std::function<void(QString const &, bool warning)> const &report) const;
 

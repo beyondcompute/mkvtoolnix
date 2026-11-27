@@ -239,7 +239,7 @@ MuxOutput::publish(bool overwrite,
       return false;
     }
 
-    if (exists && ((!overwrite && !hasApproval(approvals, destination)) || !info.isFile())) {
+    if (exists && ((!overwrite && !hasApproval(approvals, destination)) || (!info.isFile() && !info.isSymLink()) || info.isDir())) {
       report(QY("The destination already exists: %1").arg(destination), false);
       return false;
     }
@@ -326,6 +326,37 @@ MuxOutput::publish(bool overwrite,
   }
 
   return true;
+}
+
+QString
+MuxOutput::checkExistingDestinations(MuxConfig const &config,
+                                     QStringList const &options,
+                                     bool overwrite,
+                                     QVariantList const &approvedFiles) {
+  if (overwrite || config.isSplittingEnabled())
+    return {};
+
+  QVariantMap approvals;
+  for (auto const &value : approvedFiles) {
+    auto approval = value.toMap();
+    approvals.insert(approval.value(Q("path")).toString(), approval.value(Q("identity")));
+  }
+
+  auto inputs = collectInputPaths(config, options);
+  for (auto const &existing : existingMuxOutputs(config)) {
+    QFileInfo info{existing};
+    auto present = info.exists() || info.isSymLink();
+    if (!present)
+      continue;
+
+    if (isSourcePath(existing, inputs))
+      return QY("The destination would overwrite a source file: %1").arg(existing);
+
+    if (!hasApproval(approvals, existing) || (!info.isFile() && !info.isSymLink()) || info.isDir())
+      return QY("The destination already exists: %1").arg(existing);
+  }
+
+  return {};
 }
 
 QString

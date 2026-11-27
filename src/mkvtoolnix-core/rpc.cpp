@@ -217,6 +217,12 @@ metadataEntries(Merge::Track const &row,
 
     return mtx::tags::count_simple(*tags);
 
+  } catch (mtx::exception const &ex) {
+    error = Q("%1: %2").arg(path, Q(ex.what()));
+    return {};
+  } catch (std::exception const &ex) {
+    error = Q("%1: %2").arg(path, Q(ex.what()));
+    return {};
   } catch (...) {
     error = row.isChapters() ? Q("%1 is not a valid chapters file").arg(path)
                              : Q("%1 is not a valid tags file").arg(path);
@@ -440,6 +446,11 @@ describeFile(Session const &session,
   auto changed    = identified && ((identified->size != extent.onDisk) || (identified->modified != extent.modified));
 
   object[Q("stale")] = changed && (extent.completeness() == FileExtent::Completeness::Complete);
+
+  if (!file.m_additionalParts.isEmpty())
+    object[Q("multiPart")] = true;
+  if (file.m_isPlaylist)
+    object[Q("playlist")] = true;
 
   QJsonObject properties;
   for (auto it = file.m_properties.begin(); it != file.m_properties.end(); ++it)
@@ -1014,6 +1025,12 @@ Server::dispatch(Rpc::Request const &request) {
   if (auto const *command = std::get_if<Rpc::Open>(&request)) {
     auto const &path = command->path;
 
+    QFileInfo openInfo{path};
+    if (!openInfo.exists())
+      return DispatchResult::error(RpcError::InvalidConfig, Q("cannot open %1: file does not exist").arg(path));
+    if (!openInfo.isReadable())
+      return DispatchResult::error(RpcError::InvalidConfig, Q("cannot open %1: file is not readable").arg(path));
+
     // Loaded into a temporary and only adopted on success. Resetting first
     // would mean a front-end that opens a corrupt file loses whatever it had
     // open, which is a bad trade for a mistyped path.
@@ -1070,6 +1087,7 @@ Server::dispatch(Rpc::Request const &request) {
           auto stillReferenced = savedMetadataDirs;
           stillReferenced.unite(referencedMetadataDirs(*m_session.config, parentDir));
           stillReferenced.unite(referencedMetadataDirs(m_session.undo.metadataPaths(), parentDir));
+          stillReferenced.unite(referencedBySiblingConfigs(oldMetadataDirs, parentDir, path));
           removeUnreferencedMetadataDirs(oldMetadataDirs, stillReferenced);
         }
       } else
@@ -1123,16 +1141,19 @@ Server::dispatch(Rpc::Request const &request) {
       if (!file)
         continue;
 
+      if (file->m_type != mtx::file_type_e::matroska || file->m_tracks.isEmpty())
+        continue;
+
       // Nothing to learn from a file that already says. mkvmerge writes
       // statistics tags into everything it produces, so its own output is the
       // common case, and reading five gigabytes to arrive at a number already
       // in the header is the one thing this must not do.
-      auto states_its_sizes = !file->m_tracks.isEmpty()
-        && std::all_of(file->m_tracks.begin(), file->m_tracks.end(), [](auto const &track) {
-             return !track->isRegular() || track->m_properties.contains(Q("tag_number_of_bytes"));
-           });
+      auto states_its_sizes = std::all_of(file->m_tracks.begin(), file->m_tracks.end(), [](auto const &track) {
+           return !track->isRegular() || track->m_properties.contains(Q("tag_number_of_bytes"));
+         });
 
-      if (states_its_sizes || measureExtent(file->m_fileName).isIncomplete())
+      auto extent = measureExtent(file->m_fileName);
+      if (states_its_sizes || !extent.exists || extent.isIncomplete())
         continue;
 
       auto id   = m_session.idFor(file.get());
@@ -1349,6 +1370,9 @@ Server::dispatch(Rpc::Request const &request) {
     if (!original->isAudio() || original->isAppended() || !original->m_appendedTracks.isEmpty())
       return DispatchResult::error(RpcError::InvalidParams, Q("the source must be a standalone audio track"));
 
+    if (!original->m_file || !original->m_file->m_additionalParts.isEmpty() || original->m_file->m_isPlaylist)
+      return DispatchResult::error(RpcError::InvalidParams, Q("multi-part and playlist sources cannot be re-encoded in place"));
+
     if (containsSource(config.m_files, mtx::fs::to_path(command->path)))
       return DispatchResult::error(RpcError::InvalidParams, Q("the encoded file is already open in the project"));
 
@@ -1518,6 +1542,9 @@ Server::dispatch(Rpc::Request const &request) {
     auto file = m_session.file(id);
     if (!file)
       return DispatchResult::error(RpcError::UnknownObject, Q("no such file: %1").arg(id));
+
+    if (file->m_type != mtx::file_type_e::matroska)
+      return DispatchResult::error(RpcError::IdentifyFailed, Q("editing embedded chapters is only supported for Matroska files"));
 
     QString error;
     auto chapters = readChapters(file->m_fileName, error);
@@ -1961,6 +1988,9 @@ Server::dispatch(Rpc::Request const &request) {
     if (!applied)
       return DispatchResult::error(RpcError::InvalidParams, error);
 
+    if ((key == Q("webm")) || (key == Q("title")))
+      refreshDestination(*m_session.config);
+
     // Recorded, which globals were not originally. `continues` for the same
     // reason every other property method has it: a saved document can contain
     // globals and track properties, and the front-end is the only thing that
@@ -2203,6 +2233,8 @@ Server::dispatch(Rpc::Request const &request) {
   if (auto const *command = std::get_if<Rpc::Run>(&request)) {
     auto overwrite = command->overwrite;
     auto allowIncomplete = command->allowIncomplete;
+    if (auto missing = missingMuxInputMessage(*m_session.config); !missing.isEmpty())
+      return DispatchResult::error(RpcError::IdentifyFailed, missing);
     if (!allowIncomplete)
       if (auto message = incompleteMuxInputMessage(*m_session.config); !message.isEmpty())
         return DispatchResult::error(RpcError::IncompleteInput, message);

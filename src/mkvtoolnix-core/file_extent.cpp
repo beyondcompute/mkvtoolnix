@@ -51,6 +51,9 @@ constexpr int s_maxTopLevelElements = 8;
 FileExtent::Completeness
 FileExtent::completeness()
   const {
+  if (!exists)
+    return Completeness::Missing;
+
   // Shortness first: it is the certain one. The container states a length and
   // the file does not reach it, which no filesystem detail explains.
   if (declared && (*declared > onDisk))
@@ -84,6 +87,7 @@ QString
 FileExtent::completenessName()
   const {
   switch (completeness()) {
+    case Completeness::Missing: return Q("missing");
     case Completeness::Short:   return Q("short");
     case Completeness::Sparse:  return Q("sparse");
     case Completeness::Unknown: return Q("unknown");

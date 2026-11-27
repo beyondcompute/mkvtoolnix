@@ -18,6 +18,8 @@ void saveWithMetadata(Merge::MuxConfigPtr const &config, QString const &target,
 
 QSet<QString> referencedMetadataDirs(QStringList const &paths, QString const &parentDir);
 QSet<QString> referencedMetadataDirs(Merge::MuxConfig const &config, QString const &parentDir);
+QSet<QString> referencedBySiblingConfigs(QSet<QString> const &candidates, QString const &parentDir,
+                                         QString const &excludingConfigPath);
 void removeUnreferencedMetadataDirs(QSet<QString> const &candidates, QSet<QString> const &stillReferenced);
 
 }

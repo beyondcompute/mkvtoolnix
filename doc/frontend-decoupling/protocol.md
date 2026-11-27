@@ -80,7 +80,8 @@ when present, `existingDestination` (which may name an existing split file).
 Mux diagnostics arrive via protocol notifications; `--redirect-output` and `-r`
 in additional options are rejected.
 
-When starting a mux, the core checks input extents. If a source is `short` or
+When starting a mux, the core checks input extents. If a source is `missing`,
+`merge.run` fails before launching `mkvmerge`. If a source is `short` or
 `sparse`, `merge.run` fails with `IncompleteInput` (`-32005`) unless
 `allowIncomplete: true` is set. An approved recovery reports the incomplete
 inputs as warnings; if output is published, `merge.finished` reports
@@ -88,7 +89,9 @@ inputs as warnings; if output is published, `merge.finished` reports
 `mkvmerge` exits with code 0. Staged output is discarded if an incomplete
 input changes during the run. The CLI equivalent is `run --allow-incomplete`.
 
-Files and tracks report both `appended` (whether they are appended) and
+Files report `completeness` as `"complete"`, `"missing"`, `"short"`, `"sparse"`,
+or `"unknown"`, along with optional `multiPart` and `playlist` booleans when
+a source spans linked parts or a playlist. Files and tracks report both `appended` (whether they are appended) and
 `appendedTo` (the parent ID, since removing a parent file removes everything
 appended to it).
 

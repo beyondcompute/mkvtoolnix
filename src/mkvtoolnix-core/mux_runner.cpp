@@ -61,6 +61,24 @@ incompleteInputs(Merge::MuxConfig const &config) {
   return inputs;
 }
 
+QStringList
+missingInputs(Merge::MuxConfig const &config) {
+  QStringList missing;
+  std::function<void(Merge::SourceFile const &)> inspect = [&](auto const &file) {
+    if (measureExtent(file.m_fileName).completeness() == FileExtent::Completeness::Missing)
+      missing.push_back(file.m_fileName);
+
+    for (auto const &part : file.m_additionalParts)
+      inspect(*part);
+    for (auto const &appended : file.m_appendedFiles)
+      inspect(*appended);
+  };
+  for (auto const &file : config.m_files)
+    inspect(*file);
+
+  return missing;
+}
+
 QString
 describeIncompleteInput(IncompleteInput const &input) {
   return input.extent.completeness() == FileExtent::Completeness::Short
@@ -124,6 +142,18 @@ processLine(QString const &rawLine,
 }
 
 QString
+missingMuxInputMessage(Merge::MuxConfig const &config) {
+  auto missing = missingInputs(config);
+  if (missing.isEmpty())
+    return {};
+
+  QStringList messages;
+  for (auto const &path : missing)
+    messages << QY("Input file '%1' does not exist.").arg(path);
+  return messages.join(u' ');
+}
+
+QString
 incompleteMuxInputMessage(Merge::MuxConfig const &config) {
   auto inputs = incompleteInputs(config);
   if (inputs.isEmpty())
@@ -170,6 +200,11 @@ runMux(Merge::MuxConfig const &config,
   for (auto const &input : inputs)
     report(describeIncompleteInput(input) + Q(" ") + QY("Recovering available data."), true);
 
+  if (auto error = Merge::MuxOutput::checkExistingDestinations(config, options, overwrite, approvedFiles); !error.isEmpty()) {
+    report(error, false);
+    return outcome;
+  }
+
   if (auto error = output.prepare(config, options); !error.isEmpty()) {
     report(error, false);
     return outcome;
@@ -201,9 +236,16 @@ runMux(Merge::MuxConfig const &config,
   // mkvmerge emits progress as it goes, so the output is consumed while the
   // process runs rather than collected at the end.
   QByteArray pending;
+  QByteArray stderrData;
+  constexpr qsizetype kMaxStderrBytes = 16 * 1024;
+  auto appendStderr = [&](QByteArray const &chunk) {
+    if (chunk.isEmpty() || (stderrData.size() >= kMaxStderrBytes))
+      return;
+    stderrData.append(chunk.left(kMaxStderrBytes - stderrData.size()));
+  };
 
   auto drain = [&](bool flush) {
-    process.readAllStandardError();
+    appendStderr(process.readAllStandardError());
     pending += process.readAllStandardOutput();
 
     while (true) {
@@ -222,8 +264,8 @@ runMux(Merge::MuxConfig const &config,
     }
   };
 
-  QObject::connect(&process, &QProcess::readyReadStandardError, &process, [&process]() {
-    process.readAllStandardError();
+  QObject::connect(&process, &QProcess::readyReadStandardError, &process, [&process, &appendStderr]() {
+    appendStderr(process.readAllStandardError());
   });
 
   // Woken periodically rather than waiting for output, so that a request to
@@ -291,6 +333,25 @@ runMux(Merge::MuxConfig const &config,
                  :                                                MuxOutcome::Status::Failed;
   if ((MuxOutcome::Status::DoneOk == outcome.status) && !inputs.isEmpty())
     outcome.status = MuxOutcome::Status::DoneWarnings;
+
+  if ((MuxOutcome::Status::Failed == outcome.status) && (0 == outcome.errors)) {
+    QStringList stderrLines;
+    for (auto const &raw : QString::fromUtf8(stderrData).split(QLatin1Char{'\n'})) {
+      auto trimmed = raw.trimmed();
+      if (!trimmed.isEmpty())
+        stderrLines << trimmed;
+    }
+    if (QProcess::NormalExit != exit_status) {
+      report(QY("mkvmerge terminated unexpectedly (crashed or killed by signal)."), false);
+      for (auto const &line : stderrLines)
+        report(line, false);
+    } else if (!stderrLines.isEmpty()) {
+      for (auto const &line : stderrLines)
+        report(line, false);
+    } else {
+      report(QY("mkvmerge exited with code %1.").arg(outcome.exitCode), false);
+    }
+  }
 
   // Into place, and only now. Everything mkvmerge produced is here: one file,
   // or the several that splitting names for itself. They move together, keeping

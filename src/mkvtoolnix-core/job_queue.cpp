@@ -314,7 +314,8 @@ JobQueue::runPending(MuxCallbacks const &callbacks) {
     job->warnings     = outcome.warningLines;
     job->errors       = outcome.errorLines;
     job->dateFinished = QDateTime::currentDateTime();
-    job->progress     = 100;
+    if ((outcome.status == MuxOutcome::Status::DoneOk) || (outcome.status == MuxOutcome::Status::DoneWarnings))
+      job->progress = 100;
     job->status       = outcome.status == MuxOutcome::Status::DoneOk       ? QueuedJob::Status::DoneOk
                       : outcome.status == MuxOutcome::Status::DoneWarnings ? QueuedJob::Status::DoneWarnings
                       : outcome.status == MuxOutcome::Status::Aborted      ? QueuedJob::Status::Aborted

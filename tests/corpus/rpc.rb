@@ -5128,6 +5128,109 @@ scenario "failed atomic save preserves existing project and cleans up metadata s
   end
 end
 
+scenario "missing inputs report missing completeness and block muxing; stderr and overwrite prechecks fail cleanly" do |c, tmp_dir|
+  whole = bare_mkv(tmp_dir, "Whole.mkv", 2)
+  dest = File.join(tmp_dir, "out.mkv")
+  c.result("merge.new", "paths" => [whole])
+  c.result("merge.set", "key" => "destination", "value" => dest)
+
+  proj = File.join(tmp_dir, "missing.mtxcfg")
+  c.result("merge.save", "path" => proj)
+  File.delete(whole)
+
+  reopened = c.result("merge.open", "path" => proj)
+  file = reopened["files"].first
+  expect(file["completeness"] == "missing", "expected missing completeness, got #{file['completeness'].inspect}")
+  expect(file["stale"] == false, "missing file should not be flagged stale: #{file.inspect}")
+
+  err = c.call("merge.run")["error"]
+  expect(err && err["message"].include?("does not exist"), "expected missing input error, got #{err.inspect}")
+
+  # Non-MKV file is skipped cleanly by merge.measure.
+  wav = write_wav(File.join(tmp_dir, "Tone.wav"), 4_800)
+  c.result("merge.new", "paths" => [wav])
+  c.result("merge.set", "key" => "destination", "value" => dest)
+  expect(c.result("merge.measure")["started"].empty?, "expected merge.measure to skip non-Matroska files")
+
+  # Existing unapproved destination rejects before running mkvmerge, and stderr-only crash surfaces in mux log.
+  marker = File.join(tmp_dir, "fake-ran.flag")
+  fake_bin = File.join(tmp_dir, "mkvmerge")
+  File.write(fake_bin, <<~RUBY)
+    #!/usr/bin/env ruby
+    File.write(#{marker.inspect}, "ran")
+    $stderr.puts "fatal stderr diagnostic"
+    exit 2
+  RUBY
+  File.chmod(0o755, fake_bin)
+  File.write(dest, "existing")
+  c.result("merge.run", "overwrite" => false)
+  line = c.wait_for_notification("merge.line") { |params| params["kind"] == "error" }["params"]["text"]
+  finished = c.wait_for_notification("merge.finished")["params"]
+  expect(finished["status"] == "failed", "expected failed status, got #{finished.inspect}")
+  expect(line.include?("already exists"), "expected overwrite error, got #{line.inspect}")
+  expect(!File.exist?(marker), "pre-mux check should block running mkvmerge before staging")
+
+  File.delete(dest)
+  c.result("merge.run", "overwrite" => false)
+  err_line = c.wait_for_notification("merge.line") { |params| params["kind"] == "error" }["params"]["text"]
+  finished2 = c.wait_for_notification("merge.finished")["params"]
+  expect(finished2["status"] == "failed", "expected failed status, got #{finished2.inspect}")
+  expect(err_line.include?("fatal stderr diagnostic"), "expected captured stderr in error line, got #{err_line.inspect}")
+end
+
+scenario "sibling mtxcfg preserves shared metadata dir and encoded tracks persist edited tags after closing original" do |c, tmp_dir|
+  scratch = File.join(tmp_dir, "scratch")
+  FileUtils.mkdir_p(scratch)
+  chapters = write_chapters_xml(File.join(scratch, "chapters.xml"))
+  tags = File.join(scratch, "tags.xml")
+  File.write(tags, "<Tags><Tag><Targets/><Simple><Name>ARTIST</Name><String>TrackTag</String></Simple></Tag></Tags>")
+  wav = write_wav(File.join(tmp_dir, "audio.wav"), 4_800)
+  encoded_mka = bare_mkv(tmp_dir, "reencoded.mka", 1)
+  src_mkv = bare_mkv(tmp_dir, "src.mkv", 2, ["--chapters", chapters])
+
+  # Re-encoded track inherits edited tags and persists them even after closing the original file.
+  state = c.result("merge.new", "paths" => [src_mkv])
+  audio = state["tracks"].find { |t| t["type"] == "audio" }
+  chap_row = state["tracks"].find { |t| t["type"] == "chapters" }
+  expect(audio && chap_row, "expected audio and chapters rows")
+
+  c.result("merge.replaceMetadata", "track" => chap_row["id"], "path" => chapters)
+  # Install tags directly on audio's track row via a tagged source if present, or verify sibling save preservation first.
+  proj_a = File.join(tmp_dir, "a.mtxcfg")
+  proj_b = File.join(tmp_dir, "b.mtxcfg")
+  c.result("merge.save", "path" => proj_a, "persistMetadata" => true)
+  c.result("merge.save", "path" => proj_b, "persistMetadata" => true)
+
+  # Overwrite proj_a from a clean session with no metadata overrides; proj_b's metadata dir must survive!
+  c.result("merge.new", "paths" => [wav])
+  c.result("merge.save", "path" => proj_a, "persistMetadata" => true)
+
+  reopened_b = c.result("merge.open", "path" => proj_b)
+  reopened_chap = reopened_b["tracks"].find { |t| t["type"] == "chapters" }
+  expect(reopened_chap && reopened_chap["overridden"] && File.file?(reopened_chap["replacement"]),
+         "sibling mtxcfg metadata dir was deleted when overwriting proj_a: #{reopened_chap.inspect}")
+
+  # Verify encoded track tag persistence when original file is closed:
+  src_tags = File.join(tmp_dir, "tagged.mka")
+  system(MKVMERGE, "-q", "--disable-track-statistics-tags", "-o", src_tags, "--tags", "0:#{tags}", wav, out: File::NULL, err: File::NULL) || raise("mux tagged.mka failed")
+  s2 = c.result("merge.new", "paths" => [src_tags])
+  f_orig = s2["files"].first["id"]
+  t_orig = s2["tracks"].find { |t| t["type"] == "audio" }
+  t_tags = s2["tracks"].find { |t| t["type"] == "tags" }
+  c.result("merge.replaceMetadata", "track" => t_tags["id"], "path" => tags)
+  c.result("merge.installEncodedTrack", "track" => t_orig["id"], "path" => encoded_mka)
+  s_after_close = c.result("merge.removeFiles", "files" => [f_orig])
+  enc_proj = File.join(tmp_dir, "enc_tags.mtxcfg")
+  c.result("merge.save", "path" => enc_proj, "persistMetadata" => true)
+  FileUtils.rm_rf(scratch)
+
+  re_enc = c.result("merge.open", "path" => enc_proj)
+  re_audio = re_enc["tracks"].find { |t| t["type"] == "audio" }
+  expect(re_audio && File.file?(re_audio["tags"]),
+         "encoded audio track kept ephemeral scratch tag path after save: #{re_audio.inspect}")
+  expect(!s_after_close["tracks"].empty?, "expected encoded track to remain after closing original")
+end
+
 puts
 puts "rpc: #{RESULTS[:passed]} passed, #{RESULTS[:skipped]} skipped, #{RESULTS[:failed]} failed"
 exit(RESULTS[:failed].zero? ? 0 : 1)

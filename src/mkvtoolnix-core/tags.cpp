@@ -173,8 +173,13 @@ readTagsRow(QString const &fileName,
       if (dynamic_cast<libmatroska::KaxTag *>(child))
         ++remainingTags;
 
-    if (kept == 0 || remainingTags == 0) {
+    if (kept == 0) {
       error = Q("there are no tags for that row in %1").arg(fileName);
+      return {};
+    }
+
+    if (remainingTags == 0) {
+      error = Q("this row only contains auto-generated statistics tags — there are no tags for that row to edit in %1").arg(fileName);
       return {};
     }
 

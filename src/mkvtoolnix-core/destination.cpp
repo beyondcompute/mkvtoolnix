@@ -14,7 +14,10 @@ namespace mtx::gui::Core {
 DestinationEnv
 DestinationEnv::defaults() {
   return {
-    [](QString const &fileName) { return QFileInfo{fileName}.exists(); },
+    [](QString const &fileName) {
+      QFileInfo info{fileName};
+      return info.exists() || info.isSymLink();
+    },
     []() { return QSet<QString>{}; },   // no job queue in the core yet
   };
 }
