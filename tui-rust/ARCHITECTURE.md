@@ -89,6 +89,11 @@ GUI can show a toast or dialog while the TUI prints a status line. Making
 real second consumer reveals whether the interface needs synchronous calls,
 async completion, cancellation, or streaming.
 
+See [synchronous client and event loop](../doc/frontend-decoupling/decisions.md#synchronous-client-and-event-loop)
+for why `mtx-tui` stays synchronous today, what still blocks on the UI thread,
+and the incremental path off it if slow storage or cancellation later requires
+one.
+
 After that, and only where needed:
 1. Separate raw wire DTOs from presentation projections.
 2. Move shared formatting into a product-level formatting module, keeping

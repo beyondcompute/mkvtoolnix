@@ -243,3 +243,110 @@ Future maintainers should note that
 filters out only `MoveTracks` and `RemoveFiles` inputs that trigger these four
 documented upstream Qt bugs, while asserting exact byte-for-byte equivalence
 with `model-harness` across all other operations.
+
+## Synchronous client and event loop
+
+Both `mtx-tui` and `mtx-encode` stay synchronous (`std::thread` +
+`std::sync::mpsc` over stdio JSON-RPC pipes) rather than using Rust `async` or
+Tokio.
+
+### Why synchronous execution works today
+
+- **Long-running work is already backgrounded.** Muxing runs in `mkvmerge`,
+  per-track size scans run on `mkvtoolnix-core`'s scan worker thread, and
+  re-encoding runs on `mtx-encode`'s worker thread driving `ffmpeg`. All three
+  stream notifications while returning control quickly.
+- **Pipe I/O is already isolated.** Each `Client`
+  ([`client.rs`](../../tui-rust/src/core/client.rs)) splits stdin writes, stdout
+  frame reading/routing (separating replies from notifications), and stderr
+  draining across three dedicated OS threads.
+- **Minimal runtime and clean TTY handoffs.** `mtx-tui` keeps a small
+  dependency footprint (9 direct Cargo dependencies in
+  [`tui-rust/Cargo.toml`](../../tui-rust/Cargo.toml)), keeps `App`, `Stage`,
+  unit/snapshot tests, and fuzzers deterministic without an async runtime, and
+  keeps terminal stdin owned by the main thread so `$EDITOR` sessions
+  ([`external.rs`](../../tui-rust/src/runtime/external.rs)) cannot race a
+  background reader.
+
+### Known limitations and blocking points
+
+- **Blocking UI RPCs.** Every `Client::ask` in
+  [`session.rs`](../../tui-rust/src/session.rs) and
+  [`external.rs`](../../tui-rust/src/runtime/external.rs) blocks rendering and
+  keyboard/mouse input until a reply arrives (up to `REQUEST_TIMEOUT = 60s`, or
+  `45s` for `merge.applyCoverArt`):
+  - *Startup waterfall* ([`main.rs`](../../tui-rust/src/main.rs),
+    [`encoder.rs`](../../tui-rust/src/encoder.rs)): `hello`, initial
+    `merge.new` (`mkvmerge -J`), and `mtx-encode` initialization (`hello`,
+    `encode.probe`, `encode.encoders` running `ffmpeg -encoders`) execute
+    sequentially before the first frame draws.
+  - *In-session subprocess/disk RPCs:* `merge.addFiles`, `merge.new`,
+    `merge.appendFiles`, and `merge.open` (`mkvmerge -J`); `merge.chaptersOf`,
+    `merge.editTags`, and `merge.viewAttachment` (`mkvextract`);
+    `merge.applyCoverArt`; `encode.source` (`ffmpeg -i`);
+    `merge.installEncodedTrack` inside `drain_encoder`; per-keystroke
+    `merge.languages` queries; and the 60 s `WATCH_EVERY` `merge.state`
+    staleness check in [`terminal.rs`](../../tui-rust/src/runtime/terminal.rs).
+  - While blocked in `Client::ask`, UI spinners freeze and `Ctrl+C` cannot be
+    read or cancel the in-flight request.
+- **Unrecoverable request timeouts.** In
+  [`client.rs`](../../tui-rust/src/core/client.rs), hitting `REQUEST_TIMEOUT`
+  (or a protocol error) drops `outgoing` and permanently closes that backend
+  session so subsequent calls cannot race an in-flight mutation.
+- **120 ms polling cadence.** [`terminal.rs`](../../tui-rust/src/runtime/terminal.rs)
+  polls `crossterm::event::poll(120ms)`, delaying background notification
+  redraws by up to 120 ms and waking an idle session roughly 8 times per second.
+- **Dispatch-thread pre-probes in `mtx-encode`.** In
+  [`encode-rust/src/server.rs`](../../encode-rust/src/server.rs), `start()` runs
+  `Ffmpeg::find()`, `audio_source()` (`ffmpeg -i`), and `channel_layouts()`
+  synchronously on the dispatch thread (`Ffmpeg::find()` and `audio_source()` run
+  before the `state.encoding` busy check), which can stall a concurrent
+  `encode.abort` if an overlapping `encode.run` arrives while an encode is
+  active.
+
+### Why we reject Tokio / full `async` for now
+
+- **State-machine concurrency hazards.** Stopping the UI thread from waiting for
+  one request at a time—whether via threads or Tokio—admits out-of-order and
+  stale replies (`merge.languages`, `encode.source`, or a 60 s `merge.state`
+  poll overwriting newer edits) and late responses arriving while a modal or
+  drag is active. That generalizes the async coordination boundary currently
+  limited to `merge.measured` and `encode.finished`.
+- **Tokio-specific costs.** Adding Tokio pulls roughly 30–50 transitive crates,
+  colors `Client`, `session`, `Host`, and integration tests `async`, introduces
+  `tokio::select!` cancel-safety hazards across `Content-Length`-framed pipes,
+  breaks synchronous `Drop` assumptions (`SHUTDOWN_TIMEOUT = 12s`), still needs
+  blocking wrappers for `std::fs::read_dir` in Open/Save dialogs, and creates
+  stdin contention between `crossterm::event::EventStream` and `$EDITOR`.
+- **Testing complexity.** Live integration tests and PTY suites would need
+  explicit completion synchronization and become more sensitive to timing.
+
+### When to revisit and how to escalate incrementally
+
+Revisit this trade-off if slow storage (NAS/SMB or slow external drives making
+`mkvmerge -J`/`mkvextract` stall for seconds) freezes the UI in practice, if
+users need to cancel slow identification/extraction commands interactively, if a
+rich multi-job queue UI demands concurrent workflows, or if Rust hosts a
+multi-client HTTP/WebSocket daemon for a browser UI.
+
+Before reaching for Tokio, keep `App` and `Stage` purely synchronous (sans-I/O)
+and offload slow paths incrementally using `std::thread` + `std::sync::mpsc`:
+
+1. Move `encoder::start` onto a one-shot background thread at startup
+   (`App::learn_encoders` already supports updating encoders after the first
+   frame).
+2. Route input, backend replies/notifications, and active-only animation ticks
+   through a unified `UiEvent` channel with a pauseable stdin reader parked cleanly
+   before spawning `$EDITOR`, and tag read-only probes (`merge.languages`,
+   `encode.source`, periodic `merge.state`) with monotonic generation numbers so
+   stale replies are dropped.
+3. Move blocking mutations onto a worker owning `Client` behind the
+   `Backend::execute(Command) -> Outcome` seam in
+   [`ARCHITECTURE.md`](../../tui-rust/ARCHITECTURE.md#extraction-seam-when-a-second-frontend-starts)
+   with an explicit in-flight busy/queue policy (and move `mtx-encode`'s
+   `state.encoding` check ahead of `audio_source()` if overlapping
+   `encode.run`/`encode.abort` requests must not block).
+
+Adopt Tokio only if an in-process network/multi-client server demands it; even
+then, keep `mtx-tui`'s state machine synchronous and avoid
+`crossterm::event::EventStream` across `$EDITOR` handoffs.
