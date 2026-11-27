@@ -559,7 +559,7 @@ use unicode_segmentation::UnicodeSegmentation;
         for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
             // Confirm dialog: BackTab chooses left button (No).
             let mut app = App::new(State::default());
-            app.confirm_incomplete_mux(false);
+            app.confirm_incomplete_mux(false, None);
             assert_eq!(app.key_in_modal(KeyCode::BackTab, modifiers), None);
             assert_eq!(
                 app.mode().confirming().expect("a question").chosen(),
@@ -615,12 +615,12 @@ use unicode_segmentation::UnicodeSegmentation;
     fn recovery_confirmation_preserves_overwrite_consent() {
         let mut app = App::new(State::default());
 
-        app.confirm_incomplete_mux(false);
+        app.confirm_incomplete_mux(false, None);
         assert!(app.answer(false).is_none());
         assert_eq!(app.mode(), &Mode::Browsing);
 
         for overwrite in [false, true] {
-            app.confirm_incomplete_mux(overwrite);
+            app.confirm_incomplete_mux(overwrite, None);
             assert_eq!(
                 app.answer(true),
                 Some(Request::Mux {
@@ -931,7 +931,9 @@ use unicode_segmentation::UnicodeSegmentation;
             name: String::new(),
             field: TextField::with_value(""),
             matches: Vec::new(),
+            truncated: false,
             directory_error: None,
+            validation_error: None,
             creating: None,
             typed: false,
             spot: Spot::Field,
@@ -1615,7 +1617,7 @@ use unicode_segmentation::UnicodeSegmentation;
         assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
         assert!(app.saving().is_some(), "a refusal closed the box");
         assert!(
-            app.message.is_some(),
+            app.saving().and_then(Saving::validation_error).is_some(),
             "an empty destination was refused in silence"
         );
 
@@ -1631,7 +1633,10 @@ use unicode_segmentation::UnicodeSegmentation;
             app.saving().and_then(Saving::creating_directory).is_none(),
             "a new directory was offered inside a directory that does not exist"
         );
-        assert!(app.message.is_some(), "F7 refused in silence");
+        assert!(
+            app.saving().and_then(Saving::validation_error).is_some(),
+            "F7 refused in silence"
+        );
     }
 
     /// Choosing an existing output asks first. It did not: the destination
@@ -4720,6 +4725,7 @@ use unicode_segmentation::UnicodeSegmentation;
                 allow_incomplete: false,
             },
             chosen: None,
+            on_cancel: None,
         });
         assert!(
             app.mode().covers_the_panes(),

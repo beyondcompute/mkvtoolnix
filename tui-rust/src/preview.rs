@@ -571,6 +571,7 @@ fn render_frame(
                 available: true,
                 scope: actions[0].scope(),
                 rank: actions[0].rank(),
+                handover: actions.len() == 1 && actions[0].opens_a_surface(),
                 action: (actions.len() == 1).then(|| actions[0]),
             })
             .collect();
@@ -609,6 +610,7 @@ fn render_frame(
         selected,
         source_file,
         message: frame.said,
+        message_alert: false,
         interrupt_armed: false,
         hints,
     };

@@ -864,7 +864,7 @@ sys.exit(3)
 
         std::fs::write(&mode_file, "tags_cancel").unwrap();
         session.write_bytes(b"x");
-        session.wait_for_plain("no changes", Duration::from_secs(5));
+        session.wait_for_plain("editor exited with status 1", Duration::from_secs(5));
         session.wait_until("raw mode reclaimed after canceled tags edit", Duration::from_secs(5), PtySession::term_is_raw);
 
         let lines: Vec<String> = std::fs::read_to_string(&log_file)

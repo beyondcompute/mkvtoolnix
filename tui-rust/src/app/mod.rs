@@ -164,6 +164,19 @@ impl Mode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    Idle,
+    Muxing,
+    Encoding,
+}
+
+impl Activity {
+    pub fn is_busy(self) -> bool {
+        self != Self::Idle
+    }
+}
+
 #[derive(Debug)]
 pub struct App {
     pub state: State,
@@ -189,6 +202,9 @@ pub struct App {
     properties_visible: bool,
     measures: bool,
     pub message: Option<String>,
+    pub message_alert: bool,
+    quit_armed: bool,
+    pointer_dragging: bool,
     pub running: bool,
     media: std::collections::HashSet<String>,
     schema: Vec<crate::wire::Property>,
@@ -284,6 +300,9 @@ impl App {
             seen_measuring: std::collections::HashMap::new(),
             measures: true,
             message: None,
+            message_alert: false,
+            quit_armed: false,
+            pointer_dragging: false,
             running: true,
             encoders: Encoders::default(),
             pending_encode: None,
@@ -487,6 +506,9 @@ impl App {
                 Log::Hidden | Log::Line => "show log",
             },
 
+            Action::Mux if self.activity() == Activity::Muxing => "stop mux",
+            Action::Encode if self.activity() == Activity::Encoding => "stop encode",
+
             Action::EditRow => match self.current_track() {
                 Some(track) if track.is_chapters() => "edit chapters",
                 Some(track) if track.is_tags_row() => "edit tags",
@@ -602,12 +624,23 @@ impl App {
                 _ => None,
             },
 
-            Action::Encode if self.encoding.running() => {
-                Some(Transition::Ask(Request::AbortEncode))
-            }
+            Action::Encode => match self.activity() {
+                Activity::Encoding => Some(Transition::Ask(Request::AbortEncode)),
+                Activity::Muxing => None,
+                Activity::Idle => {
+                    if self.focus() != Focus::Tracks {
+                        return None;
+                    }
+                    let track = self.encodable()?.id.clone();
+                    Some(match self.encoders.why() {
+                        None => Transition::Ask(Request::ProbeSource { track }),
+                        Some(why) => Transition::Message(why),
+                    })
+                }
+            },
 
-            Action::EditRow | Action::EditColumn | Action::Encode
-                if self.focus() != Focus::Tracks =>
+            Action::EditRow | Action::EditColumn
+                if self.activity() == Activity::Muxing || self.focus() != Focus::Tracks =>
             {
                 None
             }
@@ -662,14 +695,6 @@ impl App {
                     })
                 }),
 
-            Action::Encode => {
-                let track = self.encodable()?.id.clone();
-                Some(match self.encoders.why() {
-                    None => Transition::Ask(Request::ProbeSource { track }),
-                    Some(why) => Transition::Message(why),
-                })
-            }
-
             Action::ToggleAllTags => {
                 let rows: Vec<&crate::model::Track> = self
                     .rows()
@@ -689,20 +714,23 @@ impl App {
                 })
             }
 
-            Action::Mux if self.state.muxing => Some(Transition::Ask(Request::Abort)),
-            Action::Mux => {
-                if !self.facts.can_mux() {
-                    return None;
-                }
-                Some(if self.facts.overwrites() {
-                    Transition::ConfirmOverwrite
-                } else {
-                    Transition::Ask(Request::Mux {
-                        overwrite: false,
-                        allow_incomplete: false,
+            Action::Mux => match self.activity() {
+                Activity::Muxing => Some(Transition::Ask(Request::Abort)),
+                Activity::Encoding => None,
+                Activity::Idle => {
+                    if !self.facts.can_mux() {
+                        return None;
+                    }
+                    Some(if self.facts.overwrites() {
+                        Transition::ConfirmOverwrite
+                    } else {
+                        Transition::Ask(Request::Mux {
+                            overwrite: false,
+                            allow_incomplete: false,
+                        })
                     })
-                })
-            }
+                }
+            },
 
             Action::CycleLog => (!self.messages.is_empty()).then_some(Transition::CycleLog),
             Action::EditDestination => self.facts.open().then_some(Transition::BeginDestination),
@@ -884,13 +912,65 @@ impl App {
             .map_or(Effect::Nothing, Transition::into_effect)
     }
 
+    pub fn activity(&self) -> Activity {
+        if self.state.muxing {
+            Activity::Muxing
+        } else if self.encoding.running() || self.pending_encode.is_some() {
+            Activity::Encoding
+        } else {
+            Activity::Idle
+        }
+    }
+
+    pub fn set_error(&mut self, text: String) {
+        self.message = Some(text);
+        self.message_alert = true;
+    }
+
+    pub fn set_notice(&mut self, text: String) {
+        self.message = Some(text);
+        self.message_alert = false;
+    }
+
+    pub fn clear_message(&mut self) {
+        self.message = None;
+        self.message_alert = false;
+    }
+
+    pub fn quit_armed(&self) -> bool {
+        self.quit_armed
+    }
+
+    pub fn disarm_quit(&mut self) {
+        self.quit_armed = false;
+    }
+
+    pub fn set_pointer_dragging(&mut self, dragging: bool) {
+        self.pointer_dragging = dragging;
+    }
+
+    pub fn request_quit(&mut self, via_ctrl_c: bool) {
+        if self.activity().is_busy() && !self.quit_armed {
+            self.quit_armed = true;
+            let key = if via_ctrl_c { "Ctrl+C" } else { "q" };
+            self.set_error(format!(
+                "operation in progress — press {key} again to stop and quit"
+            ));
+        } else {
+            self.running = false;
+        }
+    }
+
     /// Executes `action` and returns any resulting core or sidecar [`Request`].
     pub fn act(&mut self, action: Action) -> Option<Request> {
-        self.message = None;
+        if action != Action::Quit {
+            self.disarm_quit();
+        }
+        self.clear_message();
 
         match self.plan(action)? {
             Transition::Quit => {
-                self.running = false;
+                self.request_quit(false);
                 None
             }
             Transition::Ask(request) => Some(request),
@@ -938,7 +1018,7 @@ impl App {
                 None
             }
             Transition::Message(why) => {
-                self.message = Some(why);
+                self.set_notice(why);
                 None
             }
             Transition::BeginOpening(what) => {
@@ -980,6 +1060,7 @@ impl App {
                         allow_incomplete: false,
                     },
                     chosen: None,
+                    on_cancel: None,
                 });
                 None
             }

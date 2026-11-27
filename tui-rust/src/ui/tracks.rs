@@ -455,19 +455,40 @@ fn cursor_screen_row(body: Rect, header: u16, cursor: usize, offset: usize) -> O
     (visible < rows).then(|| body.y + header + visible as u16)
 }
 
-fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u16) {
-    let Some(field) = view.mode.choosing() else {
-        return;
-    };
+/// Screen geometry and visible match indices of the inline language dropdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguagePopup {
+    pub area: Rect,
+    pub rows: Vec<(u16, usize)>,
+}
+
+impl LanguagePopup {
+    pub fn hit(&self, x: u16, y: u16) -> Option<usize> {
+        self.area
+            .contains((x, y).into())
+            .then(|| {
+                self.rows
+                    .iter()
+                    .find_map(|&(row_y, index)| (row_y == y).then_some(index))
+            })
+            .flatten()
+    }
+}
+
+fn language_hints(
+    frame: &mut Frame,
+    area: Rect,
+    view: &View,
+    row: u16,
+    header: u16,
+) -> Option<LanguagePopup> {
+    let field = view.mode.choosing()?;
     let body = inner(view.layout, area);
 
     let shown = view.layout.columns_for(body.width);
-    let Some(index) = shown
+    let index = shown
         .iter()
-        .position(|(column, _)| *column == Column::Language)
-    else {
-        return;
-    };
+        .position(|(column, _)| *column == Column::Language)?;
 
     const WIDTH: u16 = 28;
     const MOST: usize = 6;
@@ -478,15 +499,16 @@ fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u16) {
         .min(body.x + body.width.saturating_sub(width));
 
     let below = (body.y + body.height).saturating_sub(row + 1) as usize;
-    let above = row.saturating_sub(body.y) as usize;
+    let above = row.saturating_sub(body.y + header) as usize;
 
     let (rows, downwards) = hint_placement(below, above, field.matches().len().min(MOST));
 
     if rows == 0 {
-        return;
+        return None;
     }
 
     let from = match_window(field.at(), field.matches().len(), rows);
+    let mut drawn_rows = Vec::with_capacity(rows);
     for (index, entry) in field.matches().iter().enumerate().skip(from).take(rows) {
         let offset = index - from;
         let y = if downwards {
@@ -494,6 +516,7 @@ fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u16) {
         } else {
             row - 1 - offset as u16
         };
+        drawn_rows.push((y, index));
         let chosen = index == field.at();
 
         let style = if chosen {
@@ -507,6 +530,16 @@ fn language_hints(frame: &mut Frame, area: Rect, view: &View, row: u16) {
             .buffer_mut()
             .set_stringn(left, y, text, width as usize, style);
     }
+
+    let top = if downwards {
+        row + 1
+    } else {
+        row.saturating_sub(rows as u16)
+    };
+    Some(LanguagePopup {
+        area: Rect::new(left, top, width, rows as u16),
+        rows: drawn_rows,
+    })
 }
 
 fn tick(on: bool) -> String {
@@ -608,7 +641,11 @@ fn glyph_at(view: &View, width: u16) -> usize {
         .unwrap_or(TICK_FALLBACK + 2)
 }
 
-pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>, super::TracksDrawn) {
+pub fn render(
+    frame: &mut Frame,
+    area: Rect,
+    view: &View,
+) -> (Option<super::Bar>, super::TracksDrawn, Option<LanguagePopup>) {
     let focused = view.focus == Focus::Tracks;
     let body = inner(view.layout, area);
 
@@ -631,10 +668,22 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>
     let scrolled_past = crate::app::tags_captions_stuck(&listed, offset);
 
     let header = if scrolled_past {
-        Line::from(Span::styled(
-            tags_captions(body.width, &tags, view),
-            view.theme.heading(),
-        ))
+        let text = tags_captions(body.width, &tags, view);
+        let characters: Vec<char> = text.chars().collect();
+        let cell = tick_at(view, body.width)
+            .saturating_sub(1)
+            .min(characters.len());
+        let after = (cell + 3).min(characters.len());
+        let head = view.theme.heading();
+        let lane = head.patch(view.theme.editable_cell(CursorState::None));
+        Line::from(vec![
+            Span::styled(characters[..cell].iter().collect::<String>(), head),
+            Span::styled(
+                characters[cell..after].iter().collect::<String>(),
+                lane.add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(characters[after..].iter().collect::<String>(), head),
+        ])
     } else {
         captions(&shown, view)
     };
@@ -685,7 +734,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>
                 tags_line(track, body.width, view, cursor)
             }
             crate::app::Row::TagsCaptions => {
-                let style = view.theme.dim().add_modifier(Modifier::UNDERLINED);
+                let cursor_state = CursorState::for_row(cursor, focused);
+                let style = view
+                    .theme
+                    .row(cursor_state)
+                    .patch(view.theme.dim().add_modifier(Modifier::UNDERLINED));
                 let text = fit(&tags_captions(body.width, &tags, view), body.width as usize);
                 let characters: Vec<char> = text.chars().collect();
 
@@ -694,7 +747,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>
                     .min(characters.len());
                 let after = (cell + 3).min(characters.len());
 
-                let cursor_state = CursorState::for_row(cursor, focused);
                 let mut lane = style.patch(view.theme.editable_cell(cursor_state));
 
                 if cursor && focused && view.cell == Some(Column::Copy) {
@@ -752,11 +804,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>
             .filter(|drag| drag.pane() == crate::app::Pane::Tracks),
     );
 
-    if view.mode.choosing().is_some()
+    let language_popup = if view.mode.choosing().is_some()
         && let Some(row) = cursor_screen_row(body, header_height, view.row_cursor, offset)
     {
-        language_hints(frame, area, view, row);
-    }
+        language_hints(frame, area, view, row, header_height)
+    } else {
+        None
+    };
 
     let columns = crate::layout::starts_of(&shown)
         .into_iter()
@@ -777,6 +831,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> (Option<super::Bar>
             columns,
             sticky_tags: scrolled_past,
         },
+        language_popup,
     )
 }
 
@@ -826,15 +881,20 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
         .filter(|mark| !mark.is_empty());
 
     let cursor_state = CursorState::for_row(cursor, view.focus == Focus::Tracks);
-    let style = match tags_row.copy {
-        true => view.theme.row(cursor_state),
-        false => view.theme.excluded_row(cursor_state),
+    let row = view.theme.row(cursor_state);
+    let finalize = |style: ratatui::style::Style| -> ratatui::style::Style {
+        if tags_row.copy {
+            style
+        } else {
+            view.theme.excluded_cell(style, cursor_state)
+        }
     };
+    let row_style = finalize(row);
 
     let rest = (width as usize).saturating_sub(KIND_WIDTH + ABOUT_WIDTH + fixed(view, width));
     let about = fit(&elide_end(&about, ABOUT_WIDTH), ABOUT_WIDTH);
 
-    let lane = style.patch(view.theme.editable_cell(cursor_state));
+    let lane = finalize(row.patch(view.theme.editable_cell(cursor_state)));
     let lane = if cursor && view.focus == Focus::Tracks && view.cell == Some(Column::Copy) {
         view.theme.cursor_cell(lane, false)
     } else {
@@ -859,25 +919,28 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
     };
 
     let mut spans = vec![
-        Span::styled(before_tick, style),
+        Span::styled(before_tick, row_style),
         Span::styled(
             tick_str,
             lane.add_modifier(Modifier::BOLD),
         ),
-        Span::styled(after_tick, style),
+        Span::styled(after_tick, row_style),
         Span::styled(
             "⌗",
-            style.patch(view.theme.track_kind("tags", cursor_state)),
+            finalize(row.patch(view.theme.track_kind("tags", cursor_state))),
         ),
         Span::styled(
             mark.unwrap_or(" ").to_owned(),
-            style.patch(view.theme.secondary_cell(cursor_state)),
+            finalize(row.patch(view.theme.secondary_cell(cursor_state))),
         ),
         Span::styled(
             fit(kind, KIND_WIDTH),
-            style.patch(view.theme.read_only_cell(cursor_state)),
+            finalize(row.patch(view.theme.read_only_cell(cursor_state))),
         ),
-        Span::styled(about, style.patch(view.theme.read_only_cell(cursor_state))),
+        Span::styled(
+            about,
+            finalize(row.patch(view.theme.read_only_cell(cursor_state))),
+        ),
         Span::styled({
             let count = match tags_row.entries().unwrap_or(0) {
                 n if n > 999 => "\u{2317}".to_string(),
@@ -885,7 +948,7 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
             };
             format!("{:>3} ", count)
         }, {
-            let count = style.patch(view.theme.read_only_cell(cursor_state));
+            let count = finalize(row.patch(view.theme.read_only_cell(cursor_state)));
             match tags_row.is_overridden() {
                 true => view.theme.changed_value(count, cursor_state),
                 false => count,
@@ -899,7 +962,7 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
             break;
         }
         if index > 0 {
-            spans.push(Span::styled(fit("  ", room.min(2)), style));
+            spans.push(Span::styled(fit("  ", room.min(2)), row_style));
             room = room.saturating_sub(2);
         }
 
@@ -907,16 +970,16 @@ fn tags_line<'a>(tags_row: &'a Track, width: u16, view: &View, cursor: bool) -> 
         room = room.saturating_sub(display_width(&key));
         spans.push(Span::styled(
             key,
-            style.patch(view.theme.secondary_cell(cursor_state)),
+            finalize(row.patch(view.theme.secondary_cell(cursor_state))),
         ));
 
         let said = elide_end(&value, room);
         room = room.saturating_sub(display_width(&said));
-        spans.push(Span::styled(said, style));
+        spans.push(Span::styled(said, row_style));
     }
 
     if room > 0 {
-        spans.push(Span::styled(" ".repeat(room), style));
+        spans.push(Span::styled(" ".repeat(room), row_style));
     }
 
     Line::from(spans)
@@ -1169,5 +1232,26 @@ mod tests {
         assert_eq!(super::hint_placement(0, 8, 6), (6, false));
         assert_eq!(super::hint_placement(4, 0, 6), (4, true));
         assert_eq!(super::hint_placement(0, 0, 6).0, 0);
+    }
+
+    #[test]
+    fn language_popup_hit_matches_drawn_rows_and_respects_header_height() {
+        let popup = super::LanguagePopup {
+            area: ratatui::layout::Rect::new(10, 5, 28, 2),
+            rows: vec![(6, 0), (5, 1)],
+        };
+        assert_eq!(popup.hit(15, 6), Some(0));
+        assert_eq!(popup.hit(15, 5), Some(1));
+        assert_eq!(popup.hit(9, 6), None);
+        assert_eq!(popup.hit(15, 7), None);
+
+        // Header height = 2: row right below header (`y = body.y + 2`) has `above == 0`,
+        // so placement flips downwards instead of overwriting the table header.
+        let body_y = 2u16;
+        let header = 2u16;
+        let first_row = body_y + header;
+        let above = first_row.saturating_sub(body_y + header) as usize;
+        assert_eq!(above, 0);
+        assert_eq!(super::hint_placement(5, above, 4), (4, true));
     }
 }

@@ -38,7 +38,6 @@ pub struct Stage {
     pub reordering: Option<wire::MoveCheckpoint>,
     pub elapsed_ms: u128,
     pub now_ms: u128,
-    interrupt_armed: bool,
 }
 
 impl Stage {
@@ -54,7 +53,6 @@ impl Stage {
             reordering: None,
             elapsed_ms: 0,
             now_ms: 1_000,
-            interrupt_armed: false,
         }
     }
 
@@ -173,7 +171,8 @@ impl Stage {
             selected: self.app.selected(),
             source_file: self.app.source_file(),
             message: self.app.message.clone(),
-            interrupt_armed: self.interrupt_armed,
+            message_alert: self.app.message_alert,
+            interrupt_armed: self.app.quit_armed(),
             log: self.app.log(),
             hints,
         };
@@ -188,6 +187,7 @@ impl Stage {
 
         if self.app.mode().owns_the_keyboard() {
             self.pointer.reset();
+            self.app.set_pointer_dragging(false);
         }
 
         Ok(FrameInfo {
@@ -203,6 +203,7 @@ impl Stage {
     /// Drains async host notifications and drives drag-edge autoscroll when idle.
     /// Returns `true` if draining refreshed state (caller should immediately redraw).
     pub fn step_tick<H: Host>(&mut self, host: &mut H) -> bool {
+        self.app.set_pointer_dragging(self.pointer.is_dragging());
         if host.drain(&mut self.app) {
             return true;
         }
@@ -231,6 +232,7 @@ impl Stage {
 
     /// Routes one input event through production modal/hint/pane handlers and dispatches actions.
     pub fn step_event<H: Host>(&mut self, event: Event, host: &mut H) {
+        self.app.set_pointer_dragging(self.pointer.is_dragging());
         let _ = host.drain(&mut self.app);
 
         let actions: Vec<app::Action> = match event {
@@ -242,29 +244,23 @@ impl Stage {
                 // Clear any active pointer drag or stale autoscroll/reordering checkpoint on keyboard input.
                 if self.pointer.is_dragging() || self.pointer.on_the_bar() {
                     self.pointer.reset();
+                    self.app.set_pointer_dragging(false);
                     self.reordering = None;
                 }
 
                 // Enable raw mode suppresses ISIG, so handle Ctrl+C explicitly:
                 // quit immediately when idle (even from inside a modal), or require
-                // a second Ctrl+C confirmation while a mux or encode is active.
+                // a second Ctrl+C confirmation (ignoring key repeat) while active.
                 if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
-                    if (self.app.state.muxing || self.app.encoding.running())
-                        && !self.interrupt_armed
-                    {
-                        self.interrupt_armed = true;
-                        self.app.message = Some(
-                            "operation in progress — press Ctrl+C again to stop and quit"
-                                .to_owned(),
-                        );
+                    if key.kind == KeyEventKind::Repeat && self.app.quit_armed() {
                         return;
                     }
-                    self.app.running = false;
+                    self.app.request_quit(true);
                     return;
                 }
-                self.interrupt_armed = false;
 
                 if self.app.mode().owns_the_keyboard() {
+                    self.app.disarm_quit();
                     if let Some(request) = self.app.key_in_modal(key.code, key.modifiers) {
                         host.apply(&mut self.app, request, &mut self.reordering);
                     }
@@ -274,6 +270,7 @@ impl Stage {
                 if self.app.cell_takes_text()
                     && language_key_with(host, &mut self.app, key, &mut self.reordering)
                 {
+                    self.app.disarm_quit();
                     return;
                 }
 
@@ -289,20 +286,37 @@ impl Stage {
                         _ => None,
                     };
                     if let Some((direction, rows)) = scroll {
+                        self.app.disarm_quit();
                         self.app.scroll_log(direction, page.through, rows);
                         return;
                     }
                 }
 
-                keys::action_for(&self.keymap, key).into_iter().collect()
+                match keys::action_for(&self.keymap, key) {
+                    Some(app::Action::Quit)
+                        if key.kind == KeyEventKind::Repeat && self.app.quit_armed() =>
+                    {
+                        Vec::new()
+                    }
+                    Some(app::Action::Quit) => vec![app::Action::Quit],
+                    Some(action) => {
+                        self.app.disarm_quit();
+                        vec![action]
+                    }
+                    None => {
+                        self.app.disarm_quit();
+                        Vec::new()
+                    }
+                }
             }
 
             Event::Mouse(mouse) => {
                 if matches!(mouse.kind, MouseEventKind::Down(_)) {
-                    self.interrupt_armed = false;
+                    self.app.disarm_quit();
                 }
                 if self.app.mode().owns_the_keyboard() {
                     self.pointer.reset();
+                    self.app.set_pointer_dragging(false);
                 }
 
                 if self.app.mode().helping().is_some() {
@@ -412,13 +426,52 @@ impl Stage {
                 }
 
                 if matches!(self.app.mode(), app::Mode::CoverArt(_)) {
-                    let key = match mouse.kind {
-                        MouseEventKind::ScrollDown => Some(KeyCode::Down),
-                        MouseEventKind::ScrollUp => Some(KeyCode::Up),
-                        _ => None,
-                    };
-                    if let Some(code) = key
-                        && let Some(request) = self.app.key_in_modal(code, KeyModifiers::NONE)
+                    if self
+                        .app
+                        .cover_editor()
+                        .is_some_and(|editor| editor.picker.is_some())
+                    {
+                        let landed = self
+                            .drawn
+                            .path_box
+                            .as_ref()
+                            .and_then(|box_| box_.hit(mouse.column, mouse.row));
+                        if let Some(editor) = self.app.cover_editor() {
+                            match (mouse.kind, landed) {
+                                (MouseEventKind::Down(MouseButton::Left), Some(Some(entry))) => {
+                                    editor.point_in_picker(entry);
+                                }
+                                (MouseEventKind::ScrollDown, Some(_)) => {
+                                    editor.step_picker(true);
+                                }
+                                (MouseEventKind::ScrollUp, Some(_)) => {
+                                    editor.step_picker(false);
+                                }
+                                _ => {}
+                            }
+                        }
+                    } else if self
+                        .drawn
+                        .cover_art
+                        .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+                    {
+                        let key = match mouse.kind {
+                            MouseEventKind::ScrollDown => Some(KeyCode::Down),
+                            MouseEventKind::ScrollUp => Some(KeyCode::Up),
+                            _ => None,
+                        };
+                        if let Some(code) = key
+                            && let Some(request) = self.app.key_in_modal(code, KeyModifiers::NONE)
+                        {
+                            host.apply(&mut self.app, request, &mut self.reordering);
+                        }
+                    }
+                    return;
+                }
+
+                if matches!(self.app.mode(), app::Mode::Entering(_)) {
+                    if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                        && let Some(request) = self.app.commit_prompt()
                     {
                         host.apply(&mut self.app, request, &mut self.reordering);
                     }
@@ -427,6 +480,33 @@ impl Stage {
 
                 if self.app.mode().owns_the_keyboard() {
                     return;
+                }
+
+                if let Some(popup) = self
+                    .drawn
+                    .language_popup
+                    .as_ref()
+                    .filter(|popup| popup.area.contains((mouse.column, mouse.row).into()))
+                {
+                    match mouse.kind {
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            if let Some(index) = popup.hit(mouse.column, mouse.row)
+                                && let Some(request) = self.app.select_match(index)
+                            {
+                                host.apply(&mut self.app, request, &mut self.reordering);
+                            }
+                            return;
+                        }
+                        MouseEventKind::ScrollDown => {
+                            self.app.step_match(true);
+                            return;
+                        }
+                        MouseEventKind::ScrollUp => {
+                            self.app.step_match(false);
+                            return;
+                        }
+                        _ => {}
+                    }
                 }
 
                 if let Some(page) = self
@@ -574,6 +654,7 @@ impl Stage {
                             None
                         },
                     );
+                    self.app.set_pointer_dragging(self.pointer.is_dragging());
                     actions
                 }
             }
@@ -607,7 +688,7 @@ impl Host for CoreHost<'_> {
         apply(self.client, self.encoder, application, request, reordering);
     }
 
-    fn languages(&mut self, query: &str) -> Option<Vec<crate::model::Language>> {
+    fn languages(&mut self, query: &str) -> Result<Vec<crate::model::Language>, String> {
         languages(self.client, query)
     }
 
@@ -626,8 +707,8 @@ mod tests {
     struct NoopHost;
     impl Host for NoopHost {
         fn apply(&mut self, _: &mut app::App, _: Request, _: &mut Option<wire::MoveCheckpoint>) {}
-        fn languages(&mut self, _: &str) -> Option<Vec<crate::model::Language>> {
-            None
+        fn languages(&mut self, _: &str) -> Result<Vec<crate::model::Language>, String> {
+            Ok(Vec::new())
         }
         fn externalize(&mut self, _: &mut app::App, _: Request) -> Option<Request> {
             None
@@ -690,5 +771,48 @@ mod tests {
             &mut host,
         );
         assert!(!stage.app.running);
+    }
+
+    #[test]
+    fn quit_arming_ignores_key_repeat_for_ctrl_c_and_q() {
+        use crossterm::event::KeyEventKind;
+
+        let mut stage = Stage::new(app::App::new(State::default()), theme::Theme::dark());
+        let mut host = NoopHost;
+        stage.app.state.muxing = true;
+
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            &mut host,
+        );
+        assert!(stage.app.running && stage.app.quit_armed());
+
+        // Held repeat Ctrl+C must not confirm quit.
+        stage.step_event(
+            Event::Key(KeyEvent::new_with_kind(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL,
+                KeyEventKind::Repeat,
+            )),
+            &mut host,
+        );
+        assert!(stage.app.running && stage.app.quit_armed());
+
+        // Same for `q` repeat when armed.
+        stage.app.disarm_quit();
+        stage.step_event(
+            Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
+            &mut host,
+        );
+        assert!(stage.app.running && stage.app.quit_armed());
+        stage.step_event(
+            Event::Key(KeyEvent::new_with_kind(
+                KeyCode::Char('q'),
+                KeyModifiers::NONE,
+                KeyEventKind::Repeat,
+            )),
+            &mut host,
+        );
+        assert!(stage.app.running && stage.app.quit_armed());
     }
 }

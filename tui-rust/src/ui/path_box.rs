@@ -337,7 +337,9 @@ pub(super) fn action_line_with_rects(
         if leading > 0 {
             spans.push(Span::raw(" ".repeat(leading)));
         }
-        let style = if action.chosen {
+        let style = if action.chosen && !action.available {
+            theme.dim().add_modifier(ratatui::style::Modifier::REVERSED)
+        } else if action.chosen {
             theme.text_entry()
         } else if !action.available {
             theme.dim()

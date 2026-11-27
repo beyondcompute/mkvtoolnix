@@ -8,15 +8,18 @@ use crate::core::client::{CallError, Client};
 use crate::model::{self, State};
 use crate::wire::{self, Note};
 
-/// Formats skipped track edits for the status line.
-pub fn refused(skipped: &[wire::Skipped], property: &str) -> Option<String> {
-    let first = skipped.first()?;
-
-    let reason = match first.reason.as_str() {
+fn skip_reason(reason: &str) -> &str {
+    match reason {
         "appended" => "an appended track takes its identity from the one it follows",
         "type-mismatch" => "that property does not apply to this kind of track",
         other => other,
-    };
+    }
+}
+
+/// Formats skipped track edits for the status line.
+pub fn refused(skipped: &[wire::Skipped], property: &str) -> Option<String> {
+    let first = skipped.first()?;
+    let reason = skip_reason(&first.reason);
 
     Some(match skipped.len() {
         1 => format!("{property} not set: {reason}"),
@@ -32,9 +35,13 @@ pub fn measure(client: &mut Client, application: &mut app::App) {
         return;
     }
 
-    if client.ask(wire::Measure {}).is_ok()
-        && let Ok(state) = client.ask(wire::WholeState {})
-    {
+    if let Err(error) = client.ask(wire::Measure {}) {
+        if !error.is_unknown_object() {
+            application.set_error(error.user_message());
+        }
+        return;
+    }
+    if let Ok(state) = client.ask(wire::WholeState {}) {
         application.adopt(state);
     }
 }
@@ -47,16 +54,38 @@ pub fn apply(
     request: Request,
     reordering: &mut Option<wire::MoveCheckpoint>,
 ) {
-    let mut note: Option<String> = None;
+    let mut note: Option<(String, bool)> = None;
     let brings_files = request.brings_files();
 
     let reply = match request {
         Request::SetCopy { track, copy } => client
             .ask(wire::SetCopy { track, copy })
-            .map(|reply| Some(reply.state)),
+            .map(|reply| {
+                if let Some(effective) = reply.details.applied
+                    && effective != copy
+                {
+                    note = Some((
+                        "copy state did not change — an appended or linked track controls it"
+                            .to_owned(),
+                        false,
+                    ));
+                }
+                Some(reply.state)
+            }),
         Request::SetCopyMany { tracks, copy } => client
             .ask(wire::SetCopyMany { tracks, copy })
-            .map(|reply| Some(reply.state)),
+            .map(|reply| {
+                if let Some(applied) = reply.details.applied
+                    && applied.iter().any(|&effective| effective != copy)
+                {
+                    note = Some((
+                        "some tracks did not change — appended or linked tracks control them"
+                            .to_owned(),
+                        false,
+                    ));
+                }
+                Some(reply.state)
+            }),
 
         Request::SetTrack {
             tracks,
@@ -66,7 +95,7 @@ pub fn apply(
             let mut props = serde_json::Map::new();
             props.insert(property.clone(), value);
             client.ask(wire::SetTrack { tracks, props }).map(|reply| {
-                note = refused(&reply.details.skipped, &property);
+                note = refused(&reply.details.skipped, &property).map(|msg| (msg, false));
                 Some(reply.state)
             })
         }
@@ -83,7 +112,11 @@ pub fn apply(
         }) {
             Ok(reply) => Ok(Some(reply.state)),
             Err(error) if !allow_incomplete && error.is_incomplete_input() => {
-                application.confirm_incomplete_mux(overwrite);
+                let detail = Some(error.user_message());
+                if let Ok(state) = client.ask(wire::WholeState {}) {
+                    application.adopt(state);
+                }
+                application.confirm_incomplete_mux(overwrite, detail);
                 Ok(None)
             }
             Err(error) => Err(error),
@@ -96,16 +129,17 @@ pub fn apply(
             bitrate,
         } => {
             if application.encoding.running() || application.pending_encode().is_some() {
-                note = Some("an encode is already running".to_owned());
+                note = Some(("an encode is already running".to_owned(), false));
                 Ok(None)
-            } else {
-                match encoder.as_mut().zip(encode_job(&application.state, &track)) {
-                    None => {
-                        note = Some("nothing here can be encoded".to_owned());
+            } else if let Some(encoder) = encoder.as_mut() {
+                match encode_job(&application.state, &track) {
+                    Err(problem) => {
+                        note = Some((problem, true));
                         Ok(None)
                     }
-                    Some((encoder, job)) => {
+                    Ok(job) => {
                         let output = job.output.clone();
+                        let in_fallback_dir = job.in_fallback_dir;
                         encoder
                             .ask(wire::Encode {
                                 source: job.source,
@@ -117,30 +151,35 @@ pub fn apply(
                                 duration_ms: None,
                             })
                             .map(|_| {
-                                application.expect_encode(track.clone(), output);
+                                application.expect_encode(track.clone(), output, in_fallback_dir);
                                 application.encoding = application.encoding.at(None);
                                 None
                             })
-                            .map_err(|error| {
-                                if matches!(error, CallError::Disconnected(_)) {
-                                    application.encoding = app::Encoding::Idle;
-                                    application.took_encode();
-                                }
-                                note = Some(format!("the encoder refused: {error}"));
-                                error
+                            .inspect_err(|error| {
+                                application.encoding = app::Encoding::Idle;
+                                application.took_encode();
+                                note = Some((
+                                    format!("the encoder refused: {}", error.user_message()),
+                                    true,
+                                ));
                             })
                     }
                 }
+            } else {
+                note = Some((
+                    application
+                        .no_encoder()
+                        .unwrap_or_else(|| "the encoder sidecar is not running".to_owned()),
+                    true,
+                ));
+                Ok(None)
             }
         }
 
         Request::AbortEncode => match encoder.as_mut() {
-            Some(encoder) => encoder.ask(wire::AbortEncode {}).map(|_| None).map_err(|error| {
-                if matches!(error, CallError::Disconnected(_)) {
-                    application.encoding = app::Encoding::Idle;
-                    application.took_encode();
-                }
-                error
+            Some(encoder) => encoder.ask(wire::AbortEncode {}).map(|_| None).inspect_err(|_| {
+                application.encoding = app::Encoding::Idle;
+                application.took_encode();
             }),
             None => {
                 application.encoding = app::Encoding::Idle;
@@ -154,7 +193,16 @@ pub fn apply(
             .zip(encode_source(&application.state, &track))
         {
             None => {
-                note = Some("nothing here can be encoded".to_owned());
+                note = Some((
+                    if encoder.is_none() {
+                        application
+                            .no_encoder()
+                            .unwrap_or_else(|| "the encoder sidecar is not running".to_owned())
+                    } else {
+                        "nothing here can be encoded".to_owned()
+                    },
+                    encoder.is_none(),
+                ));
                 Ok(None)
             }
             Some((encoder, source_info)) => match encoder.ask(wire::Source {
@@ -163,18 +211,24 @@ pub fn apply(
                 audio_index: source_info.audio_index,
             }) {
                 Ok(about) => {
+                    let known = application.state.tracks.iter().find(|t| t.id == track);
                     application.open_encode(app::Source {
-                        channels: about.channels,
-                        bitrate_bps: about.bitrate,
+                        channels: about
+                            .channels
+                            .or_else(|| known.and_then(|t| t.known_audio_channels())),
+                        bitrate_bps: about
+                            .bitrate
+                            .or_else(|| known.and_then(|t| t.known_bitrate_bps())),
                     });
                     Ok(None)
                 }
                 Err(error) => {
-                    if matches!(error, CallError::Disconnected(_)) {
-                        application.encoding = app::Encoding::Idle;
-                        application.took_encode();
-                    }
-                    note = Some(format!("the encoder could not inspect that track: {error}"));
+                    application.encoding = app::Encoding::Idle;
+                    application.took_encode();
+                    note = Some((
+                        format!("the encoder could not inspect that track: {}", error.user_message()),
+                        true,
+                    ));
                     Err(error)
                 }
             },
@@ -196,7 +250,7 @@ pub fn apply(
                     persist_metadata: true,
                 })
                 .map(|_| {
-                    note = Some(format!("saved {shown}"));
+                    note = Some((format!("saved {shown}"), false));
                     None
                 })
         }
@@ -210,7 +264,7 @@ pub fn apply(
             client
                 .ask(wire::UnappendFiles { files: vec![file] })
                 .map(|state| {
-                    note = Some("un-appended".to_owned());
+                    note = Some(("un-appended".to_owned(), false));
                     Some(state)
                 })
         }
@@ -221,21 +275,22 @@ pub fn apply(
                 target,
             })
             .map(|state| {
-                note = Some(
+                note = Some((
                     "appended — its tracks take the selections of the ones they join".to_owned(),
-                );
+                    false,
+                ));
                 Some(state)
             }),
 
         // Handled directly by the terminal event loop in interactive runs.
         Request::Externalize(_) => {
-            note = Some("the editor needs a terminal".to_owned());
+            note = Some(("the editor needs a terminal".to_owned(), false));
             Ok(None)
         }
 
         // Handled directly by the terminal event loop so session tests never launch desktop apps.
         Request::View { .. } => {
-            note = Some("viewing needs a desktop".to_owned());
+            note = Some(("viewing needs a desktop".to_owned(), false));
             Ok(None)
         }
 
@@ -243,7 +298,7 @@ pub fn apply(
             if application.start_cover_art(catalog, &track) {
                 preview_cover_art(client, application);
             } else {
-                note = Some("That image is no longer available for cover art".to_owned());
+                note = Some(("That image is no longer available for cover art".to_owned(), false));
             }
             None
         }),
@@ -270,7 +325,12 @@ pub fn apply(
                         }
                         Ok(None)
                     }
-                    Err(error) => Err(error),
+                    Err(error) => {
+                        if let Some(editor) = application.cover_editor() {
+                            editor.error = Some(error.user_message());
+                        }
+                        Err(error)
+                    }
                 }
             } else {
                 Ok(None)
@@ -305,15 +365,18 @@ pub fn apply(
                 .and_then(|edits| client.ask(wire::EditTracks { edits }))
                 .map(|reply| {
                     let applied = reply.details.applied.len();
-                    note = Some(match reply.details.skipped.first() {
-                        Some(first) => format!(
-                            "{applied} applied, {} declined: {}",
-                            reply.details.skipped.len(),
-                            first.reason,
-                        ),
-                        None if applied == 1 => "1 track edit applied".to_owned(),
-                        None => format!("{applied} track edits applied"),
-                    });
+                    note = Some((
+                        match reply.details.skipped.first() {
+                            Some(first) => format!(
+                                "{applied} applied, {} declined: {}",
+                                reply.details.skipped.len(),
+                                skip_reason(&first.reason),
+                            ),
+                            None if applied == 1 => "1 track edit applied".to_owned(),
+                            None => format!("{applied} track edits applied"),
+                        },
+                        false,
+                    ));
                     Some(reply.state)
                 })
         }
@@ -373,7 +436,7 @@ pub fn apply(
             {
                 application.adopt(state);
             }
-            application.message = Some(error.to_string());
+            application.set_error(error.user_message());
         }
     }
 
@@ -381,15 +444,19 @@ pub fn apply(
         measure(client, application);
     }
 
-    if note.is_some() {
-        application.message = note;
+    if let Some((text, alert)) = note {
+        if alert {
+            application.set_error(text);
+        } else {
+            application.set_notice(text);
+        }
     }
 }
 
 fn preview_cover_art(client: &mut Client, application: &mut app::App) {
     if let Some(editor) = application.cover_editor() {
         let reply = client.ask(wire::PreviewCoverArt { choices: editor.choices() });
-        editor.error = reply.as_ref().err().map(ToString::to_string);
+        editor.error = reply.as_ref().err().map(CallError::user_message);
         editor.plan = reply.ok();
     }
 }
@@ -406,7 +473,7 @@ pub fn view(
 
     client
         .ask(wire::ViewAttachment { track, into })
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.user_message())
 }
 
 /// Writes a tags row's XML into `into` for editing via `merge.editTags`.
@@ -421,17 +488,15 @@ pub fn edit_tags(
 
     client
         .ask(wire::EditTags { track, into })
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.user_message())
 }
 
-/// Queries matching languages from the core (`None` if the RPC call fails).
-pub fn languages(client: &mut Client, query: &str) -> Option<Vec<model::Language>> {
-    Some(
-        client
-            .ask(wire::Languages { query, limit: 40 })
-            .ok()?
-            .languages,
-    )
+/// Queries matching languages from the core.
+pub fn languages(client: &mut Client, query: &str) -> Result<Vec<model::Language>, String> {
+    client
+        .ask(wire::Languages { query, limit: 40 })
+        .map(|vocab| vocab.languages)
+        .map_err(|error| error.user_message())
 }
 
 /// Queries the set of lowercase media file extensions supported by the core.
@@ -449,7 +514,12 @@ pub fn media_extensions(client: &mut Client) -> std::collections::HashSet<String
 }
 
 /// Installs a completed encode and adopts the core's resulting configuration.
-pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pending) -> String {
+pub fn substitute(
+    client: &mut Client,
+    application: &mut app::App,
+    job: &app::Pending,
+) -> Result<String, String> {
+    let now = app::Message::now();
     match client.ask(wire::InstallEncodedTrack {
         track: &job.track,
         path: &job.output,
@@ -458,7 +528,16 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
             application.adopt(installed.state);
             application.encoded(installed.details.track, job.track.clone());
             measure(client, application);
-            "re-encoded — the new track is in place, the original is unselected".to_owned()
+            if job.in_fallback_dir {
+                let message = format!(
+                    "re-encoded to temporary {} — move it before saving the project",
+                    job.output
+                );
+                application.post(app::Severity::Warning, message.clone(), now);
+                Ok(message)
+            } else {
+                Ok("re-encoded — the new track is in place, the original is unselected".to_owned())
+            }
         }
         Err(error) => {
             if (error.is_unknown_object() || matches!(error, CallError::Protocol(_)))
@@ -466,10 +545,13 @@ pub fn substitute(client: &mut Client, application: &mut app::App, job: &app::Pe
             {
                 application.adopt(state);
             }
-            format!(
-                "re-encoded to {}, but installation could not be confirmed: {error}",
-                job.output
-            )
+            let message = format!(
+                "re-encoded to {}, but installation could not be confirmed: {}",
+                job.output,
+                error.user_message()
+            );
+            application.post(app::Severity::Failed, message.clone(), now);
+            Err(message)
         }
     }
 }
@@ -483,6 +565,7 @@ pub fn drain_encoder(
     let Some(encoder) = encoder.as_mut() else {
         return;
     };
+    let now = app::Message::now();
 
     for note in &encoder.take_notifications() {
         match note.method.as_str() {
@@ -499,25 +582,35 @@ pub fn drain_encoder(
                 let job = application.took_encode();
 
                 let Some(finished) = wire::payload::<wire::EncodeFinished>(note) else {
-                    application.message =
-                        Some("the encoder sent an unreadable completion".to_owned());
+                    let message = "the encoder sent an unreadable completion".to_owned();
+                    application.post(app::Severity::Failed, message.clone(), now);
+                    application.set_error(message);
                     continue;
                 };
 
-                application.message = Some(match finished.status {
+                match finished.status {
                     wire::EncodeOutcome::Ok => match job {
-                        Some(job) => substitute(client, application, &job),
-                        None => "re-encoding finished".to_owned(),
+                        Some(job) => match substitute(client, application, &job) {
+                            Ok(message) => application.set_notice(message),
+                            Err(message) => application.set_error(message),
+                        },
+                        None => application.set_notice("re-encoding finished".to_owned()),
                     },
-                    wire::EncodeOutcome::Aborted => "re-encoding stopped".to_owned(),
-                    wire::EncodeOutcome::Failed => format!(
-                        "re-encoding failed: {}",
-                        finished
-                            .error
-                            .as_deref()
-                            .unwrap_or("ffmpeg reported an error")
-                    ),
-                });
+                    wire::EncodeOutcome::Aborted => {
+                        application.set_notice("re-encoding stopped".to_owned());
+                    }
+                    wire::EncodeOutcome::Failed => {
+                        let message = format!(
+                            "re-encoding failed: {}",
+                            finished
+                                .error
+                                .as_deref()
+                                .unwrap_or("ffmpeg reported an error")
+                        );
+                        application.post(app::Severity::Failed, message.clone(), now);
+                        application.set_error(message);
+                    }
+                }
             }
 
             _ => {}
@@ -529,7 +622,9 @@ pub fn drain_encoder(
     {
         application.encoding = app::Encoding::Idle;
         application.took_encode();
-        application.message = Some("re-encoding failed: the encoder sidecar exited unexpectedly".to_owned());
+        let message = "re-encoding failed: the encoder sidecar exited unexpectedly".to_owned();
+        application.post(app::Severity::Failed, message.clone(), now);
+        application.set_error(message);
     }
 }
 
@@ -544,7 +639,7 @@ pub fn drain_notifications(client: &mut Client, application: &mut app::App) -> b
 
     match client.ask(wire::WholeState {}) {
         Ok(state) => application.adopt(state),
-        Err(error) => application.message = Some(error.to_string()),
+        Err(error) => application.set_error(error.user_message()),
     }
     true
 }
@@ -566,7 +661,7 @@ fn apply_notifications(
                 application.mux_pace = None;
                 application.progress = None;
                 let Some(finished) = wire::payload::<wire::Finished>(note) else {
-                    application.message = Some("the core sent an unreadable mux completion".into());
+                    application.set_error("the core sent an unreadable mux completion".into());
                     continue;
                 };
                 let summary = match finished.status {
@@ -593,7 +688,11 @@ fn apply_notifications(
                 if finished.status == wire::Outcome::Failed && finished.error.is_some() {
                     application.post(app::Severity::Failed, summary.clone(), now);
                 }
-                application.message = Some(summary);
+                if finished.status == wire::Outcome::Failed {
+                    application.set_error(summary);
+                } else {
+                    application.set_notice(summary);
+                }
             }
 
             wire::Progress::NAME => {
@@ -670,6 +769,7 @@ pub struct EncodeJob {
     pub track: u64,
     pub audio_index: Option<u64>,
     pub output: String,
+    pub in_fallback_dir: bool,
 }
 
 /// Source file and stream identity for probing or encoding one audio track.
@@ -705,16 +805,20 @@ pub fn encode_source(state: &State, id: &str) -> Option<EncodeSource> {
     });
 
     Some(EncodeSource {
-        source: file.file_name.clone(),
+        source: crate::paths::absolutize(&file.file_name),
         track: number,
         audio_index,
     })
 }
 
 /// Resolves the source file path, `mkvmerge` track ID, 0-based audio index within that file, and next available `.mka` output path for encoding `id`.
-pub fn encode_job(state: &State, id: &str) -> Option<EncodeJob> {
-    let track = state.tracks.iter().find(|track| track.id == id)?;
-    let info = encode_source(state, id)?;
+pub fn encode_job(state: &State, id: &str) -> Result<EncodeJob, String> {
+    let track = state
+        .tracks
+        .iter()
+        .find(|track| track.id == id)
+        .ok_or_else(|| "nothing here can be encoded".to_owned())?;
+    let info = encode_source(state, id).ok_or_else(|| "nothing here can be encoded".to_owned())?;
 
     let source = PathBuf::from(&info.source);
     let language = track
@@ -727,13 +831,14 @@ pub fn encode_job(state: &State, id: &str) -> Option<EncodeJob> {
         language
     };
 
-    let output = available_encoded_path(&source, &language, info.track)?;
+    let (output, in_fallback_dir) = available_encoded_path_with_origin(&source, &language, info.track)?;
 
-    Some(EncodeJob {
+    Ok(EncodeJob {
         source: info.source,
         track: info.track,
         audio_index: info.audio_index,
         output: output.to_string_lossy().into_owned(),
+        in_fallback_dir,
     })
 }
 
@@ -767,8 +872,8 @@ fn is_directory_writable(dir: &Path) -> bool {
     }
 }
 
-fn encoded_fallback_dir() -> Option<PathBuf> {
-    crate::paths::encoded_output_fallback().ok()
+fn encoded_fallback_dir() -> Result<PathBuf, String> {
+    crate::paths::encoded_output_fallback().map_err(|error| error.to_string())
 }
 
 fn max_nfd_utf8_bytes(ch: char) -> usize {
@@ -795,20 +900,30 @@ fn truncate_nfd_safe(text: &str, max_nfd_bytes: usize) -> &str {
     &text[..end]
 }
 
-fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<PathBuf> {
+fn available_encoded_path_with_origin(
+    source: &Path,
+    language: &str,
+    number: u64,
+) -> Result<(PathBuf, bool), String> {
     const MAX_FILENAME_BYTES: usize = 240;
 
-    let stem = source.file_stem()?.to_string_lossy();
+    let stem = source
+        .file_stem()
+        .ok_or_else(|| "the source path has no file name".to_owned())?
+        .to_string_lossy();
     let parent = source.parent().unwrap_or_else(|| Path::new("."));
     let parent = if parent.as_os_str().is_empty() {
         Path::new(".")
     } else {
         parent
     };
-    let target_dir = if is_directory_writable(parent) {
-        std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf())
+    let (target_dir, in_fallback_dir) = if is_directory_writable(parent) {
+        (
+            std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf()),
+            false,
+        )
     } else {
-        encoded_fallback_dir()?
+        (encoded_fallback_dir()?, true)
     };
 
     for sequence in 1u64.. {
@@ -828,11 +943,20 @@ fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<
         let candidate = target_dir.join(name);
         match candidate.symlink_metadata() {
             Ok(_) => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(candidate),
-            Err(_) => return None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((candidate, in_fallback_dir));
+            }
+            Err(error) => return Err(format!("{}: {error}", candidate.display())),
         }
     }
-    None
+    Err("could not choose a unique output filename".to_owned())
+}
+
+#[cfg(test)]
+fn available_encoded_path(source: &Path, language: &str, number: u64) -> Option<PathBuf> {
+    available_encoded_path_with_origin(source, language, number)
+        .ok()
+        .map(|(path, _)| path)
 }
 
 #[cfg(test)]

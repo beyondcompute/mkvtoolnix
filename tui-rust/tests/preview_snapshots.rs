@@ -994,7 +994,7 @@ fn the_match_list_stands_above_the_cell_with_the_best_one_against_it() {
     assert!(typing.accept("fi".to_owned(), matches));
 
     let layout = Layout::default();
-    let cursor = row_for_track(&state, 2).expect("the track is on some row");
+    let cursor = row_for_track(&state, 4).expect("the track is on some row");
     let text = characters(&render_typing(&state, &layout, 110, 22, cursor, &typing));
 
     let at = |needle: &str| {
@@ -1148,7 +1148,7 @@ fn an_edited_tags_table_draws_the_active_values_and_marks_its_count() {
     let (row, line) = text
         .iter()
         .enumerate()
-        .find(|(_, line)| line.contains("Edited title"))
+        .find(|(_, line)| line.contains('⌗') && line.contains("Edited title"))
         .expect("the edited tags row");
     let tracks = layout.split(buffer.area).tracks;
     let table_line = (tracks.x..tracks.x + tracks.width)
@@ -2491,7 +2491,7 @@ fn a_click_in_the_open_box_lands_on_the_name_it_is_over() {
     let field = application.opening().expect("still open");
     assert_eq!(field.chosen().map(|entry| entry.name.as_str()), Some("take-29.mkv"));
     let chosen = field.matches()[field.at()].shown();
-    for (height, visible) in [(30, 18), (24, 17), (8, 4)] {
+    for (height, visible) in [(30, 18), (24, 15), (8, 4)] {
         let area = ratatui::layout::Rect::new(0, 0, 80, height);
         let text = characters(&render_opening(&state, &layout, area.width, area.height, field));
         assert_eq!(text.iter().filter(|line| line.contains("take-")).count(), visible);
@@ -3011,7 +3011,7 @@ fn the_grip_marks_only_rows_that_can_be_reordered() {
         .map(|x| buffer[(x, caption_y)].symbol().to_owned())
         .collect();
     for caption in [
-        "cp", "type", "codec", "detail", "size", "tag", "def", "frc", "lang", "name",
+        "cp", "type", "codec", "detail", "size", "def", "frc", "lang", "name",
     ] {
         let wanted: Vec<String> = caption.chars().map(|c| c.to_string()).collect();
         let at = symbols
@@ -3614,7 +3614,7 @@ fn rendered_drawn_hit_targets_match_visible_buffer_across_sizes() {
     let layout = Layout::default();
 
     let mut confirm_app = mtx_tui::app::App::new(state.clone());
-    confirm_app.confirm_incomplete_mux(false);
+    confirm_app.confirm_incomplete_mux(false, None);
     let confirm_mode = confirm_app.mode().clone();
 
     let mut save_app = mtx_tui::app::App::new(state.clone());

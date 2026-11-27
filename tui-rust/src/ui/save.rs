@@ -8,7 +8,7 @@ use crate::app::Saving;
 use super::{View, path_box};
 
 pub fn hit(area: Rect, field: &Saving, x: u16, y: u16) -> Option<Option<usize>> {
-    path_box::hit(area, &surface(field), x, y)
+    path_box::hit(super::modal_area(area), &surface(field), x, y)
 }
 
 fn actions(field: &Saving) -> Vec<path_box::Action> {
@@ -70,10 +70,15 @@ fn surface(field: &Saving) -> path_box::Surface {
     let caret = field.on_field().then(|| field.caret());
 
     let fields_before = if let Some(creating) = field.creating_directory() {
+        let dir_shown = if field.directory().is_empty() {
+            "./".to_owned()
+        } else {
+            field.directory().to_owned()
+        };
         vec![
             path_box::Field {
                 label: Some("in"),
-                value: field.directory().to_owned(),
+                value: dir_shown,
                 caret: None,
                 dim: true,
             },
@@ -92,10 +97,15 @@ fn surface(field: &Saving) -> path_box::Surface {
             dim: false,
         }]
     } else {
+        let dir_shown = if field.directory().is_empty() {
+            "./".to_owned()
+        } else {
+            field.directory().to_owned()
+        };
         vec![
             path_box::Field {
                 label: Some("directory"),
-                value: field.directory().to_owned(),
+                value: dir_shown,
                 caret: None,
                 dim: true,
             },
@@ -110,11 +120,13 @@ fn surface(field: &Saving) -> path_box::Surface {
     let error = field
         .creating_directory()
         .and_then(|creating| creating.error())
+        .or_else(|| field.validation_error())
         .or_else(|| field.directory_error());
 
-    path_box::Surface {
-        fields_before,
-        rows: std::iter::once(path_box::Row {
+    let parent_offset = usize::from(field.has_parent());
+    let rows = field
+        .has_parent()
+        .then(|| path_box::Row {
             shown: "../".to_owned(),
             chosen: field.is_chosen(0),
             marked: false,
@@ -122,6 +134,7 @@ fn surface(field: &Saving) -> path_box::Surface {
             order: None,
             dim: true,
         })
+        .into_iter()
         .chain(
             field
                 .matches()
@@ -129,19 +142,30 @@ fn surface(field: &Saving) -> path_box::Surface {
                 .enumerate()
                 .map(|(at, entry)| path_box::Row {
                     shown: entry.shown(),
-                    chosen: field.is_chosen(at + 1),
+                    chosen: field.is_chosen(at + parent_offset),
                     marked: false,
                     apart: false,
                     order: None,
                     dim: entry.directory,
                 }),
         )
-        .collect(),
+        .collect();
+    let footer = match field.is_truncated() {
+        true => format!(
+            " {} · first 200 (type to filter)",
+            crate::app::saving_keys_row(field)
+        ),
+        false => format!(" {}", crate::app::saving_keys_row(field)),
+    };
+
+    path_box::Surface {
+        fields_before,
+        rows,
         at: field.list_at(),
         error: error.map(str::to_owned),
         actions: actions(field),
         title: title.to_owned(),
         empty: empty.to_owned(),
-        footer: format!(" {}", crate::app::saving_keys_row(field)),
+        footer,
     }
 }

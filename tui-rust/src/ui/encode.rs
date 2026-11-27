@@ -207,7 +207,7 @@ fn body(
     }
 
     if headings {
-        lines.push(Line::from(Span::styled(" bitrate", view.theme.dim())));
+        lines.push(Line::from(Span::styled(" bitrate (kb/s)", view.theme.dim())));
     }
 
     if inner_height >= 3 {
@@ -260,30 +260,7 @@ fn bitrate_row(setup: &Encode, view: &View, width: u16) -> Line<'static> {
 }
 
 fn widest_bitrate_row(setup: &Encode) -> String {
-    let Some(rungs) = ladder_of(setup) else {
-        return " bitrate  \u{2014}".to_owned();
-    };
-
-    let ribbon: String = rungs
-        .iter()
-        .map(|rung| format!(" {rung} "))
-        .collect::<Vec<_>>()
-        .join("");
-
-    let note = rungs
-        .iter()
-        .map(|rung| setup.note_for(*rung))
-        .max_by_key(|note| display_width(note))
-        .unwrap_or_default();
-
-    format!(" {ribbon}   {note}")
-}
-
-fn ladder_of(setup: &Encode) -> Option<&[u32]> {
-    match setup.rungs().is_empty() {
-        true => None,
-        false => Some(setup.rungs()),
-    }
+    setup.widest_bitrate_row()
 }
 
 fn widest_keys(_setup: &Encode) -> String {

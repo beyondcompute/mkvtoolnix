@@ -30,7 +30,7 @@ impl<B: ratatui::backend::Backend> Host for LiveTerminalHost<'_, B> {
         apply(self.client, self.encoder, application, request, reordering);
     }
 
-    fn languages(&mut self, query: &str) -> Option<Vec<crate::model::Language>> {
+    fn languages(&mut self, query: &str) -> Result<Vec<crate::model::Language>, String> {
         languages(self.client, query)
     }
 
@@ -303,10 +303,28 @@ pub fn interactive(
 
                 if watched_at.elapsed() >= WATCH_EVERY {
                     watched_at = std::time::Instant::now();
+                    let incomplete: std::collections::HashSet<String> = stage
+                        .app
+                        .state
+                        .files
+                        .iter()
+                        .filter(|file| file.is_incomplete() || file.is_missing())
+                        .map(|file| file.id.clone())
+                        .collect();
 
                     match client.ask(wire::WholeState {}) {
-                        Ok(state) => stage.app.adopt(state),
-                        Err(error) => stage.app.message = Some(error.to_string()),
+                        Ok(state) => {
+                            let completed = !incomplete.is_empty()
+                                && state.files.iter().any(|file| {
+                                    file.completeness == "complete"
+                                        && incomplete.contains(&file.id)
+                                });
+                            stage.app.adopt(state);
+                            if completed {
+                                session::measure(&mut client, &mut stage.app);
+                            }
+                        }
+                        Err(error) => stage.app.set_error(error.user_message()),
                     }
                 }
 

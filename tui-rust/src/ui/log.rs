@@ -62,19 +62,31 @@ pub struct Page {
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View, position: Option<LogPosition>) -> Page {
     let count = view.messages.len();
-    let title = if position.is_some() {
-        format!(" Messages ({count}) · l close · PgUp/PgDn · End latest ")
-    } else {
-        format!(" Messages ({count}) · l close · PgUp/PgDn ")
-    };
-    let block = titled_block(view.layout, view.theme, title, false);
-    let body = block.inner(area);
-    let rows = body.height as usize;
-    let width = body.width as usize;
     let through = position.map_or(view.messages.len(), |position| {
         position.through.min(view.messages.len())
     });
     let offset = position.map_or(0, |position| position.offset);
+    let hidden_newer = view.messages.len().saturating_sub(through);
+    let newer = if hidden_newer > 0 {
+        format!(" · +{hidden_newer} newer")
+    } else {
+        String::new()
+    };
+    let paging = if view.focus == super::Focus::Properties {
+        ""
+    } else {
+        " · PgUp/PgDn"
+    };
+    let tail = if position.is_some() {
+        " · End latest"
+    } else {
+        ""
+    };
+    let title = format!(" Messages ({count}){newer} · l close{paging}{tail} ");
+    let block = titled_block(view.layout, view.theme, title, false);
+    let body = block.inner(area);
+    let rows = body.height as usize;
+    let width = body.width as usize;
     let messages = &view.messages[..through];
 
     // Walk backwards so following a busy mux wraps only messages near the viewport.
@@ -83,7 +95,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View, position: Option<LogPo
         .enumerate()
         .rev()
         .flat_map(|(index, message)| {
-            let newest = index + 1 == through;
+            let newest = index + 1 == view.messages.len();
             let age = Age::of(message.at, view.now_ms);
             let mut lines = Vec::new();
             if newest {
@@ -122,6 +134,21 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View, position: Option<LogPo
     shown.reverse();
 
     frame.render_widget(Paragraph::new(shown).block(block), area);
+
+    let top_mark = usize::from(older_rows > 0);
+    let bottom_mark = usize::from(offset > 0 || hidden_newer > 0);
+    if top_mark > 0 || bottom_mark > 0 {
+        super::overflow_marks(
+            frame,
+            view.layout,
+            area,
+            None,
+            top_mark,
+            1,
+            1 + top_mark + bottom_mark,
+            None,
+        );
+    }
 
     Page {
         area,

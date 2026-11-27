@@ -45,6 +45,7 @@ impl Encoders {
 pub struct Pending {
     pub track: String,
     pub output: String,
+    pub in_fallback_dir: bool,
 }
 
 /// Current encoder sidecar progress and pacing state.
@@ -99,6 +100,41 @@ pub struct Encoder {
     pub lossless: bool,
 }
 
+/// Known channel and bitrate ceiling for an audio encoder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CodecLimits {
+    pub max_channels: Option<u16>,
+    pub max_bitrate_kbps: Option<u32>,
+}
+
+impl CodecLimits {
+    pub fn of(codec: &str) -> Self {
+        match codec {
+            "libmp3lame" | "mp3" => Self {
+                max_channels: Some(2),
+                max_bitrate_kbps: Some(320),
+            },
+            "ac3" | "ac3_fixed" => Self {
+                max_channels: Some(6),
+                max_bitrate_kbps: Some(640),
+            },
+            "eac3" => Self {
+                max_channels: Some(6),
+                max_bitrate_kbps: None,
+            },
+            "aac_at" => Self {
+                max_channels: Some(8),
+                max_bitrate_kbps: None,
+            },
+            "libopus" => Self {
+                max_channels: Some(8),
+                max_bitrate_kbps: Some(510),
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
 /// Channel count and bitrate of the source audio stream being re-encoded.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Source {
@@ -111,18 +147,31 @@ impl Source {
         self.channels.unwrap_or(2).max(1)
     }
 
-    /// Bitrate ladder in kbps scaled by channel count and capped at the source bitrate.
-    pub fn ladder(&self) -> Vec<u32> {
+    pub fn effective_channels(&self, limits: CodecLimits) -> u16 {
+        limits
+            .max_channels
+            .map_or(self.channels(), |cap| self.channels().min(cap))
+            .max(1)
+    }
+
+    pub fn ladder_for(&self, limits: CodecLimits) -> Vec<u32> {
         const PER_CHANNEL: [u32; 6] = [32, 48, 64, 80, 96, 128];
 
-        let channels = u32::from(self.channels());
+        let channels = u32::from(self.effective_channels(limits));
         let mut values: Vec<u32> = PER_CHANNEL.iter().map(|each| each * channels).collect();
 
-        if let Some(cap) = self
+        let source_cap = self
             .bitrate_bps
             .filter(|bits| *bits > 0)
-            .map(|bits| u32::try_from(bits / 1000).unwrap_or(u32::MAX))
-        {
+            .map(|bits| u32::try_from(bits / 1000).unwrap_or(u32::MAX));
+        let cap = match (source_cap, limits.max_bitrate_kbps) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+
+        if let Some(cap) = cap {
             let kept: Vec<u32> = values
                 .iter()
                 .copied()
@@ -138,15 +187,24 @@ impl Source {
         values
     }
 
-    /// Default ladder index (64 kbps per channel, or the highest rung allowed by the source cap).
-    pub fn default_rung(&self) -> usize {
-        let wanted = 64 * u32::from(self.channels());
-        let ladder = self.ladder();
+    /// Bitrate ladder in kbps scaled by channel count and capped at the source bitrate.
+    pub fn ladder(&self) -> Vec<u32> {
+        self.ladder_for(CodecLimits::default())
+    }
+
+    pub fn default_rung_for(&self, limits: CodecLimits) -> usize {
+        let wanted = 64 * u32::from(self.effective_channels(limits));
+        let ladder = self.ladder_for(limits);
 
         ladder
             .iter()
             .position(|value| *value == wanted)
             .unwrap_or(ladder.len().saturating_sub(1))
+    }
+
+    /// Default ladder index (64 kbps per channel, or the highest rung allowed by the source cap).
+    pub fn default_rung(&self) -> usize {
+        self.default_rung_for(CodecLimits::default())
     }
 }
 
@@ -189,6 +247,30 @@ impl Encode {
         self.all
     }
 
+    fn codec_limits(&self) -> CodecLimits {
+        self.choices()
+            .get(self.at)
+            .and_then(|choice| choice.name.as_deref())
+            .map(CodecLimits::of)
+            .unwrap_or_default()
+    }
+
+    fn refresh_ladder(&mut self) {
+        let lossy = self
+            .choices()
+            .get(self.at)
+            .is_some_and(|choice| choice.name.is_some() && !choice.lossless);
+        if !lossy {
+            return;
+        }
+        let limits = self.codec_limits();
+        let next = self.source.ladder_for(limits);
+        if next != self.bitrates {
+            self.bitrates = next;
+            self.bitrate_at = self.source.default_rung_for(limits);
+        }
+    }
+
     /// Toggles between the common shortlist and all encoders, preserving the selected codec by name.
     fn widen(&mut self) {
         if !self.all && !self.has_more() {
@@ -211,6 +293,7 @@ impl Encode {
                     .position(|choice| choice.name.as_deref() == Some(name.as_str()))
             })
             .unwrap_or(0);
+        self.refresh_ladder();
     }
 
     pub fn at(&self) -> usize {
@@ -230,23 +313,80 @@ impl Encode {
     }
 
     pub fn note_for(&self, rung: u32) -> String {
-        let channels = self.source.channels();
-        let each = rung / u32::from(channels).max(1);
+        self.note_for_limits(rung, self.codec_limits(), &self.bitrates)
+    }
 
-        match self.source.bitrate_bps.filter(|bits| *bits > 0) {
-            Some(bits) if self.capped() => format!(
-                "{channels} ch, {each}k each (capped at source {}k)",
-                bits / 1000
-            ),
-            Some(bits) => format!("{channels} ch, {each}k each (source {}k)", bits / 1000),
-            None => format!("{channels} ch, {each}k each"),
+    fn note_for_limits(&self, rung: u32, limits: CodecLimits, rungs: &[u32]) -> String {
+        let source_channels = self.source.channels();
+        let channels = self.source.effective_channels(limits);
+        let each = rung / u32::from(channels).max(1);
+        let downmix = (channels < source_channels)
+            .then(|| format!("downmixed from {source_channels} ch"));
+
+        let source_note = match self.source.bitrate_bps.filter(|bits| *bits > 0) {
+            Some(bits) => {
+                let src_kbps = u32::try_from(bits / 1000).unwrap_or(u32::MAX);
+                if Self::rungs_capped_at_source(rungs, channels, src_kbps) {
+                    Some(format!("capped at source {src_kbps}k"))
+                } else {
+                    Some(format!("source {src_kbps}k"))
+                }
+            }
+            None => None,
+        };
+
+        match (downmix, source_note) {
+            (Some(dm), Some(src)) => format!("{channels} ch, {each}k each ({dm}; {src})"),
+            (Some(dm), None) => format!("{channels} ch, {each}k each ({dm})"),
+            (None, Some(src)) => format!("{channels} ch, {each}k each ({src})"),
+            (None, None) => format!("{channels} ch, {each}k each"),
         }
     }
 
-    fn capped(&self) -> bool {
+    /// Returns the widest bitrate ribbon + note across all available encoders so the
+    /// dialog width stays constant regardless of which codec row is highlighted.
+    pub fn widest_bitrate_row(&self) -> String {
+        let mut widest = " bitrate (kb/s)  \u{2014}".to_owned();
+        let mut best_len = crate::layout::display_width(&widest);
+
+        for choice in &self.every {
+            let Some(name) = choice.name.as_deref() else {
+                continue;
+            };
+            if choice.lossless {
+                continue;
+            }
+            let limits = CodecLimits::of(name);
+            let rungs = self.source.ladder_for(limits);
+            if rungs.is_empty() {
+                continue;
+            }
+            let ribbon: String = rungs
+                .iter()
+                .map(|rung| format!(" {rung} "))
+                .collect::<Vec<_>>()
+                .join("");
+            let note = rungs
+                .iter()
+                .map(|rung| self.note_for_limits(*rung, limits, &rungs))
+                .max_by_key(|note| crate::layout::display_width(note))
+                .unwrap_or_default();
+            let candidate = format!(" {ribbon}   {note}");
+            let len = crate::layout::display_width(&candidate);
+            if len > best_len {
+                best_len = len;
+                widest = candidate;
+            }
+        }
+        widest
+    }
+
+    fn rungs_capped_at_source(rungs: &[u32], channels: u16, source_kbps: u32) -> bool {
         const TOP_PER_CHANNEL: u32 = 128;
-        let full = TOP_PER_CHANNEL * u32::from(self.source.channels()).max(1);
-        self.bitrates.last().is_some_and(|top| *top < full)
+        let full = TOP_PER_CHANNEL * u32::from(channels).max(1);
+        rungs
+            .last()
+            .is_some_and(|top| *top <= source_kbps && *top < full)
     }
 
     pub fn rungs(&self) -> &[u32] {
@@ -275,11 +415,13 @@ impl Encode {
             true => (self.at + 1).min(shown.saturating_sub(1)),
             false => self.at.saturating_sub(1),
         };
+        self.refresh_ladder();
     }
 
     fn jump(&mut self, end: bool) {
         let shown = self.choices().len();
         self.at = if end { shown.saturating_sub(1) } else { 0 };
+        self.refresh_ladder();
     }
 
     fn page(&mut self, down: bool) {
@@ -289,6 +431,7 @@ impl Encode {
             true => (self.at + PAGE).min(shown.saturating_sub(1)),
             false => self.at.saturating_sub(PAGE),
         };
+        self.refresh_ladder();
     }
 
     pub(crate) fn step_rate(&mut self, right: bool) {
@@ -410,6 +553,10 @@ impl App {
         match self.rows().get(self.tracks.cursor()) {
             Some(Row::Stream(at)) => self.state.track(*at).filter(|track| {
                 track.kind == "audio"
+                    && !self
+                        .state
+                        .source_of(track)
+                        .is_some_and(|file| file.multi_part || file.playlist)
                     && track.stream().is_some_and(|stream| !stream.appended())
                     && !self.state.tracks.iter().any(|other| {
                         other.stream().and_then(|stream| stream.appended_to())
@@ -424,8 +571,12 @@ impl App {
         self.pending_encode.as_ref()
     }
 
-    pub fn expect_encode(&mut self, track: String, output: String) {
-        self.pending_encode = Some(Pending { track, output });
+    pub fn expect_encode(&mut self, track: String, output: String, in_fallback_dir: bool) {
+        self.pending_encode = Some(Pending {
+            track,
+            output,
+            in_fallback_dir,
+        });
     }
 
     pub fn took_encode(&mut self) -> Option<Pending> {
@@ -435,8 +586,8 @@ impl App {
     pub fn encoded(&mut self, made: String, from: String) {
         self.encoded_from.insert(made.clone(), from);
 
-        // Do not hijack the track cursor while the user is editing a cell or modal.
-        if !matches!(self.mode, Mode::Browsing) {
+        // Do not hijack the track cursor while the user is editing a cell, modal, or dragging.
+        if self.pointer_dragging || !matches!(self.mode, Mode::Browsing) {
             return;
         }
 
@@ -487,7 +638,7 @@ impl App {
         let every = self.encoders.ready().unwrap_or_default().to_vec();
         let all = !every.iter().any(|choice| choice.common || choice.name.is_none());
 
-        self.mode = Mode::Encoding(Encode {
+        let mut encode = Encode {
             track: track.id.clone(),
             subject,
             every,
@@ -496,7 +647,9 @@ impl App {
             bitrates: source.ladder(),
             bitrate_at: source.default_rung(),
             source,
-        });
+        };
+        encode.refresh_ladder();
+        self.mode = Mode::Encoding(encode);
     }
 
     pub fn step_encode(&mut self, down: bool) -> bool {
@@ -1200,6 +1353,69 @@ mod tests {
         let setup = app.encoding().expect("encode box open");
         assert!(setup.showing_all(), "empty shortlist must auto-widen");
         assert_eq!(setup.choices().len(), 1);
+    }
+
+    #[test]
+    fn multipart_and_playlist_sources_are_not_encodable() {
+        for flag in ["multiPart", "playlist"] {
+            let state: crate::model::State = serde_json::from_value(serde_json::json!({
+                "files": [{ "id": "f0", "fileName": "/tmp/DISC/00001.mpls", flag: true }],
+                "tracks": [{ "id": "t0", "type": "audio", "file": "f0", "trackId": 1, "copy": true }]
+            }))
+            .expect("state");
+            let mut app = App::new(state);
+            app.learn_encoders(ffmpeg());
+            assert!(app.encodable().is_none(), "{flag} must not be encodable");
+        }
+    }
+
+    #[test]
+    fn codec_limits_cap_surround_and_low_bitrate_note_does_not_claim_capped() {
+        let low = Source {
+            channels: Some(2),
+            bitrate_bps: Some(48_000),
+        };
+        let enc = Encode {
+            track: "t0".into(),
+            subject: "aud".into(),
+            every: vec![Encoder {
+                name: Some("libopus".into()),
+                description: "Opus".into(),
+                common: true,
+                lossless: false,
+            }],
+            all: false,
+            at: 0,
+            bitrates: low.ladder(),
+            bitrate_at: low.default_rung(),
+            source: low,
+        };
+        assert_eq!(enc.bitrate(), 64);
+        assert_eq!(enc.bitrate_note(), "2 ch, 32k each (source 48k)");
+
+        let mut app = at_audio(Encoders::Ready(vec![
+            Encoder {
+                name: Some("libopus".into()),
+                description: "Opus".into(),
+                common: true,
+                lossless: false,
+            },
+            Encoder {
+                name: Some("libmp3lame".into()),
+                description: "MP3".into(),
+                common: true,
+                lossless: false,
+            },
+        ]));
+        app.open_encode(five_one());
+        app.step_encode(true);
+        let mp3 = app.encoding().expect("mp3 encode dialog");
+        assert!(mp3.bitrate() <= 320, "mp3 capped at 320: {}", mp3.bitrate());
+        assert!(
+            mp3.bitrate_note().contains("downmixed from 6 ch"),
+            "expected downmix notice, got {}",
+            mp3.bitrate_note()
+        );
     }
 }
 

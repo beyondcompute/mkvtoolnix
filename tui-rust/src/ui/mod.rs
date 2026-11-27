@@ -62,6 +62,7 @@ pub struct Hint {
     pub age_ms: u128,
     pub scope: crate::app::Scope,
     pub rank: crate::app::Rank,
+    pub handover: bool,
     /// Action triggered by clicking this hint (`None` for paired navigation legends).
     pub action: Option<crate::app::Action>,
 }
@@ -93,6 +94,7 @@ pub struct View<'a> {
     pub selected: Vec<String>,
     pub source_file: Option<&'a str>,
     pub message: Option<String>,
+    pub message_alert: bool,
     pub interrupt_armed: bool,
     pub messages: &'a [crate::app::Message],
     pub log: crate::app::Log,
@@ -134,6 +136,7 @@ impl<'a> View<'a> {
             selected: Vec::new(),
             source_file: None,
             message: None,
+            message_alert: false,
             interrupt_armed: false,
             messages: &[],
             log: crate::app::Log::Hidden,
@@ -247,6 +250,20 @@ pub struct Drawn {
     pub help: Option<help::Page>,
     pub confirm: Option<confirm::Rendered>,
     pub path_box: Option<path_box::Rendered>,
+    pub cover_art: Option<Rect>,
+    pub language_popup: Option<tracks::LanguagePopup>,
+}
+
+/// Modal overlay area: reserves the 2-row status bar on normal terminals (`height >= 12`).
+pub(crate) fn modal_area(area: Rect) -> Rect {
+    if area.height >= 12 {
+        Rect {
+            height: area.height.saturating_sub(2),
+            ..area
+        }
+    } else {
+        area
+    }
 }
 
 /// Draws a frame and returns its clickable and draggable regions.
@@ -261,9 +278,10 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
         drawn.panes.files = Some(pane);
     }
 
-    let (tracks_bar, tracks_drawn) = tracks::render(frame, panes.tracks, view);
+    let (tracks_bar, tracks_drawn, language_popup) = tracks::render(frame, panes.tracks, view);
     drawn.bars.extend(tracks_bar);
     drawn.panes.tracks = Some(tracks_drawn);
+    drawn.language_popup = language_popup;
 
     if let Some(area) = panes.editor {
         let (bar, pane) = editor::render(frame, area, view);
@@ -279,16 +297,19 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
         .hints
         .extend(status::render(frame, panes.status, view));
 
-    // Render modal overlays last so they sit above pane borders.
-    encode::render(frame, frame.area(), view);
-    drawn.path_box = open::render(frame, frame.area(), view)
-        .or_else(|| save::render(frame, frame.area(), view));
-    drawn.confirm = confirm::render(frame, frame.area(), view);
-    drawn.help = help::render(frame, frame.area(), view);
+    // Render modal overlays last so they sit above pane borders, while reserving
+    // the status bar on normal terminals so active progress and alerts stay visible.
+    let modal_area = modal_area(frame.area());
+    encode::render(frame, modal_area, view);
+    drawn.path_box = open::render(frame, modal_area, view)
+        .or_else(|| save::render(frame, modal_area, view));
+    drawn.confirm = confirm::render(frame, modal_area, view);
+    drawn.help = help::render(frame, modal_area, view);
     if let crate::app::Mode::CoverArt(editor) = view.mode {
         if let Some(picker) = &editor.picker {
             drawn.path_box = Some(open::render_image_picker(
                 frame,
+                modal_area,
                 view.layout,
                 view.theme,
                 picker,
@@ -301,8 +322,9 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
                 .into_iter()
                 .map(|rename| (rename.from, rename.to))
                 .collect();
-            cover_art::render(
+            drawn.cover_art = cover_art::render(
                 frame,
+                modal_area,
                 cover_art::View {
                     dialog: &editor.dialog,
                     images: &editor.images(),
@@ -322,6 +344,7 @@ pub fn render(frame: &mut Frame, view: &View) -> Drawn {
             help: drawn.help,
             confirm: drawn.confirm,
             path_box: drawn.path_box,
+            cover_art: drawn.cover_art,
             ..Drawn::default()
         },
         false => drawn,
@@ -357,24 +380,39 @@ pub fn titled_block(
         }))
 }
 
+/// Replaces ASCII control characters (`\n`, `\r`, `\t`, etc.) with spaces so
+/// `unicode-width` display counts always match rendered cells.
+pub(crate) fn single_line(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.bytes().any(|b| b.is_ascii_control()) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let clean: String = text
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    std::borrow::Cow::Owned(clean)
+}
+
 /// Shortens `text` to `width` cells by eliding from the start (preserving basenames).
 pub fn elide_start(text: &str, width: usize) -> String {
-    if display_width(text) <= width {
-        return text.to_owned();
+    let text = single_line(text);
+    if display_width(&text) <= width {
+        return text.into_owned();
     }
 
     if width <= 1 {
         return "…".repeat(width);
     }
 
-    let kept = suffix_within(text, width - 1);
+    let kept = suffix_within(&text, width - 1);
     format!("…{kept}")
 }
 
 /// Shortens `text` to `width` cells by keeping two-thirds at the front and one-third at the end.
 pub fn elide_middle(text: &str, width: usize) -> String {
-    if display_width(text) <= width {
-        return text.to_owned();
+    let text = single_line(text);
+    if display_width(&text) <= width {
+        return text.into_owned();
     }
 
     if width <= 2 {
@@ -383,24 +421,25 @@ pub fn elide_middle(text: &str, width: usize) -> String {
 
     let keep = width - 1;
     let head = (keep * 2).div_ceil(3);
-    let start = prefix_within(text, head);
-    let end = suffix_within(text, keep - display_width(start));
-    let start = prefix_within(text, keep - display_width(end));
+    let start = prefix_within(&text, head);
+    let end = suffix_within(&text, keep - display_width(start));
+    let start = prefix_within(&text, keep - display_width(end));
 
     format!("{start}…{end}")
 }
 
 /// Shortens `text` to `width` cells by eliding at the end.
 pub fn elide_end(text: &str, width: usize) -> String {
-    if display_width(text) <= width {
-        return text.to_owned();
+    let text = single_line(text);
+    if display_width(&text) <= width {
+        return text.into_owned();
     }
 
     if width <= 1 {
         return "…".repeat(width);
     }
 
-    let kept = prefix_within(text, width - 1);
+    let kept = prefix_within(&text, width - 1);
     format!("{kept}…")
 }
 

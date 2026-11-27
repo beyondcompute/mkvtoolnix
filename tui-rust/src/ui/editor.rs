@@ -41,6 +41,15 @@ fn segments(text: &str) -> Vec<String> {
 
 /// Wraps `text` into lines of at most `width` display cells, preferring spaces and token separators.
 pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+    if !text.contains('\n') {
+        return wrap_line(text, width);
+    }
+    text.split('\n')
+        .flat_map(|line| wrap_line(line, width))
+        .collect()
+}
+
+fn wrap_line(text: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return vec![String::new()];
     }
@@ -320,17 +329,20 @@ pub fn lines_for(
                 ]));
             }
 
-            if let Some(name) = track
-                .stream()
-                .map(|stream| stream.name())
-                .filter(|name| !name.is_empty())
-            {
-                fact(&mut lines, "Name", name);
+            let name = track.name_display();
+            if !name.is_empty() {
+                fact(&mut lines, "Name", &name);
             }
 
-            match track.entries() {
-                Some(count) => fact(&mut lines, "Entries", &count.to_string()),
-                None => fact(&mut lines, "Codec", &track.codec_display()),
+            if let Some(count) = track.entries() {
+                fact(&mut lines, "Entries", &count.to_string());
+            } else if track.kind == "attachment" {
+                fact(&mut lines, "MIME type", &track.detail());
+                if track.generated_cover() {
+                    fact(&mut lines, "Cover art", "Generated cover");
+                }
+            } else {
+                fact(&mut lines, "Codec", &track.codec_display());
             }
 
             if let Some(path) = track.attachment_path() {
@@ -346,21 +358,36 @@ pub fn lines_for(
                 );
             }
 
+            if track.is_overridden() {
+                let replacement = track.replacement();
+                if replacement.is_empty() {
+                    fact(&mut lines, "Override", "replaced");
+                } else {
+                    let room = (body.width as usize).saturating_sub(label_width);
+                    fact(
+                        &mut lines,
+                        "Override",
+                        &super::elide_middle(replacement, room),
+                    );
+                }
+            }
+
             for (label, value) in track.facts() {
                 fact(&mut lines, label, &value);
             }
 
-            let table = ["name", "language", "default", "forced", "enabled", "tags"];
+            let table = ["name", "language", "default", "forced", "tags"];
             let order = |key: &str| match key {
                 "delay" => 0,
                 "stretchBy" => 1,
                 "defaultDuration" => 2,
                 "compression" => 3,
-                "original" => 4,
-                "commentary" => 5,
-                "hearingImpaired" => 6,
-                "visualImpaired" => 7,
-                "textDescriptions" => 8,
+                "enabled" => 4,
+                "original" => 5,
+                "commentary" => 6,
+                "hearingImpaired" => 7,
+                "visualImpaired" => 8,
+                "textDescriptions" => 9,
                 _ => usize::MAX,
             };
             let appended = track.stream().is_some_and(|stream| stream.appended());

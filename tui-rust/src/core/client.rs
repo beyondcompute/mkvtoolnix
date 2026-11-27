@@ -100,6 +100,16 @@ impl CallError {
     pub fn is_incomplete_input(&self) -> bool {
         matches!(self, Self::Rpc(e) if e.code == -32005)
     }
+
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::Rpc(e) => e.message.clone(),
+            Self::Disconnected(m) => format!("lost connection to the backend: {m}"),
+            Self::Timeout(method) => format!("timed out waiting for {method}"),
+            Self::Io(m) => m.clone(),
+            Self::Protocol(m) => format!("unexpected backend response: {m}"),
+        }
+    }
 }
 
 /// Classified frame emitted by the reader loop before routing to reply or notification channels.
@@ -324,6 +334,22 @@ impl Client {
         self.stderr.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
+    fn force_kill_group(&mut self) {
+        #[cfg(unix)]
+        {
+            let pid = self.child.id();
+            if pid > 0 {
+                // Kill the sidecar's entire process group (`process_group(0)` in `spawn`)
+                // so child `mkvmerge` / `ffmpeg` processes cannot outlive the sidecar.
+                unsafe {
+                    libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+                }
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
     /// Requests graceful shutdown, killing the child if it does not exit before `SHUTDOWN_TIMEOUT`.
     pub fn shutdown(&mut self) {
         self.shutdown_before(Instant::now() + SHUTDOWN_TIMEOUT);
@@ -340,8 +366,7 @@ impl Client {
                     thread::sleep(Duration::from_millis(10));
                 }
                 _ => {
-                    let _ = self.child.kill();
-                    let _ = self.child.wait();
+                    self.force_kill_group();
                     break;
                 }
             }
@@ -361,8 +386,7 @@ impl Drop for Client {
                     thread::sleep(Duration::from_millis(10));
                 }
                 _ => {
-                    let _ = self.child.kill();
-                    let _ = self.child.wait();
+                    self.force_kill_group();
                     return;
                 }
             }

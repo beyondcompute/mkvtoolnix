@@ -31,6 +31,11 @@ pub fn bar_hints(
                 }
             };
 
+            let opens_surface = actions.len() == 1
+                && actions[0].opens_a_surface()
+                && !(actions[0] == app::Action::Encode
+                    && application.activity() == app::Activity::Encoding);
+
             ui::Hint {
                 key: hint,
                 label,
@@ -38,6 +43,7 @@ pub fn bar_hints(
                 age_ms,
                 scope,
                 rank,
+                handover: opens_surface,
                 action: (actions.len() == 1).then(|| actions[0]),
             }
         })

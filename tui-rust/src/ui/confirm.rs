@@ -228,7 +228,7 @@ mod tests {
         );
 
         let mut app = crate::app::App::new(crate::preview::sample_state());
-        app.confirm_incomplete_mux(false);
+        app.confirm_incomplete_mux(false, None);
         let confirm = app.mode().confirming().expect("a confirmation dialog");
         let tiny_question = confirm.question();
         let layout = crate::layout::Layout::default();

@@ -13,7 +13,9 @@ pub struct Saving {
     pub(super) name: String,
     pub(super) field: TextField,
     pub(super) matches: Vec<crate::paths::Entry>,
+    pub(super) truncated: bool,
     pub(super) directory_error: Option<String>,
+    pub(super) validation_error: Option<String>,
     pub(super) creating: Option<DirectoryName>,
     /// Whether the filename has been edited since entering the current directory.
     pub(super) typed: bool,
@@ -98,6 +100,18 @@ impl Saving {
         self.creating.as_ref()
     }
 
+    pub fn is_truncated(&self) -> bool {
+        self.truncated
+    }
+
+    pub fn validation_error(&self) -> Option<&str> {
+        self.validation_error.as_deref()
+    }
+
+    pub fn has_parent(&self) -> bool {
+        crate::paths::parent_directory(self.listing()).is_some()
+    }
+
     pub fn rows(&self) -> usize {
         self.list_rows() + self.actions()
     }
@@ -147,8 +161,10 @@ impl Saving {
 
         match self.spot {
             Spot::Field | Spot::Button(0) => SavingTarget::Save,
-            Spot::Row(0) => SavingTarget::Parent,
-            Spot::Row(row) => SavingTarget::Entry(row - 1),
+            Spot::Row(row) => match row.checked_sub(usize::from(self.has_parent())) {
+                None => SavingTarget::Parent,
+                Some(listed) => SavingTarget::Entry(listed),
+            },
             Spot::Button(_) => SavingTarget::NewDirectory,
         }
     }
@@ -161,6 +177,7 @@ impl Saving {
     }
 
     fn accept(&mut self, character: char) {
+        self.validation_error = None;
         if let Some(creating) = &mut self.creating {
             if !std::path::is_separator(character) {
                 creating.field.insert(character);
@@ -171,6 +188,7 @@ impl Saving {
         }
 
         if self.purpose == SavingPurpose::Configuration && std::path::is_separator(character) {
+            self.spot = Spot::Field;
             return;
         }
 
@@ -179,6 +197,7 @@ impl Saving {
     }
 
     fn backspace(&mut self) {
+        self.validation_error = None;
         if let Some(creating) = &mut self.creating {
             creating.field.backspace();
             creating.error = None;
@@ -191,6 +210,7 @@ impl Saving {
     }
 
     fn delete(&mut self) {
+        self.validation_error = None;
         if let Some(creating) = &mut self.creating {
             creating.field.delete();
             creating.error = None;
@@ -203,6 +223,7 @@ impl Saving {
     }
 
     fn clear(&mut self) {
+        self.validation_error = None;
         if let Some(creating) = &mut self.creating {
             creating.field.clear();
             creating.error = None;
@@ -243,6 +264,7 @@ impl Saving {
     }
 
     pub(super) fn sideways(&mut self, right: bool) {
+        self.validation_error = None;
         if let Spot::Button(button) = self.spot {
             let last = self.actions().saturating_sub(1);
             self.spot = Spot::Button(if right {
@@ -253,10 +275,18 @@ impl Saving {
             return;
         }
 
+        if matches!(self.spot, Spot::Row(_)) {
+            self.spot = Spot::Field;
+        }
         self.active_field_mut().step(right);
     }
 
     fn jump_caret(&mut self, end: bool) {
+        self.validation_error = None;
+        if matches!(self.spot, Spot::Row(_)) && self.creating.is_none() && self.list_rows() > 0 {
+            self.spot = Spot::Row(if end { self.list_rows() - 1 } else { 0 });
+            return;
+        }
         self.active_field_mut().jump(end);
     }
 
@@ -268,6 +298,7 @@ impl Saving {
     }
 
     pub(super) fn relist(&mut self) {
+        self.validation_error = None;
         let directory = self.listing().to_owned();
         let expanded = crate::paths::expand(&directory);
         self.directory_error = std::fs::read_dir(&expanded).err().map(|error| {
@@ -281,6 +312,7 @@ impl Saving {
         });
         if self.directory_error.is_some() {
             self.matches.clear();
+            self.truncated = false;
             self.spot = Spot::Field;
             return;
         }
@@ -297,7 +329,7 @@ impl Saving {
         };
         self.matches = crate::paths::matching_where(
             &query,
-            200,
+            201,
             &std::collections::HashSet::new(),
             |entry| {
                 if entry.directory {
@@ -311,10 +343,13 @@ impl Saving {
                 worth_replacing && crate::paths::starts_with_prefix(&entry.name, &prefix)
             },
         );
+        self.truncated = self.matches.len() > 200;
+        self.matches.truncate(200);
         self.spot = Spot::Field;
     }
 
     pub(super) fn step(&mut self, down: bool) {
+        self.validation_error = None;
         let last_row = self.list_rows().saturating_sub(1);
         self.spot = match (self.spot, down) {
             (Spot::Field, true) => self.below_the_field(),
@@ -330,21 +365,39 @@ impl Saving {
         };
     }
 
+    pub(super) fn page(&mut self, down: bool) {
+        self.validation_error = None;
+        if self.creating.is_some() || self.list_rows() == 0 {
+            return;
+        }
+        let last = self.list_rows() - 1;
+        const PAGE: usize = 10;
+        self.spot = match self.spot {
+            Spot::Row(row) => Spot::Row(if down {
+                (row + PAGE).min(last)
+            } else {
+                row.saturating_sub(PAGE)
+            }),
+            _ => Spot::Row(if down { 0 } else { last }),
+        };
+    }
+
     fn below_the_field(&self) -> Spot {
-        match self.creating.is_some() {
+        match self.creating.is_some() || self.list_rows() == 0 {
             true => Spot::Button(0),
             false => Spot::Row(0),
         }
     }
 
     fn above_the_buttons(&self) -> Spot {
-        match self.creating.is_some() {
+        match self.creating.is_some() || self.list_rows() == 0 {
             true => Spot::Field,
             false => Spot::Row(self.list_rows().saturating_sub(1)),
         }
     }
 
     pub(super) fn cycle(&mut self, forwards: bool) {
+        self.validation_error = None;
         if self.creating.is_some() {
             self.spot = match self.spot {
                 Spot::Button(_) => Spot::Field,
@@ -353,17 +406,21 @@ impl Saving {
             return;
         }
 
+        let has_rows = self.list_rows() > 0;
         self.spot = match (self.spot, forwards) {
-            (Spot::Field, true) => Spot::Row(0),
+            (Spot::Field, true) if has_rows => Spot::Row(0),
+            (Spot::Field, true) => Spot::Button(0),
             (Spot::Row(_), true) => Spot::Button(0),
             (Spot::Button(_), true) => Spot::Field,
             (Spot::Field, false) => Spot::Button(0),
             (Spot::Row(_), false) => Spot::Field,
-            (Spot::Button(_), false) => Spot::Row(0),
+            (Spot::Button(_), false) if has_rows => Spot::Row(0),
+            (Spot::Button(_), false) => Spot::Field,
         };
     }
 
     pub(super) fn point(&mut self, row: usize) {
+        self.validation_error = None;
         let spot = self.spot_of(row.min(self.rows().saturating_sub(1)));
         if self.creating.is_some() && !matches!(spot, Spot::Button(_)) {
             return;
@@ -372,6 +429,7 @@ impl Saving {
     }
 
     fn begin_creating_directory(&mut self) -> bool {
+        self.validation_error = None;
         if self.creating.is_some() || !self.is_destination() || self.directory_error.is_some() {
             return false;
         }
@@ -400,7 +458,7 @@ impl Saving {
     }
 
     pub(super) fn list_rows(&self) -> usize {
-        self.matches.len() + 1
+        self.matches.len() + usize::from(self.has_parent())
     }
 
     pub(super) fn select_directory(&mut self, name: &str) -> bool {
@@ -411,7 +469,7 @@ impl Saving {
         else {
             return false;
         };
-        self.spot = Spot::Row(at + 1);
+        self.spot = Spot::Row(at + usize::from(self.has_parent()));
         true
     }
 }
@@ -422,6 +480,7 @@ pub(super) enum SavingAction {
     Leave,
     Activate,
     Step(bool),
+    Page(bool),
     Sideways(bool),
     Cycle(bool),
     Jump(bool),
@@ -437,7 +496,7 @@ impl SavingAction {
         let creating = field.creating.is_some();
         match self {
             Self::NewDirectory => field.is_destination() && !creating,
-            Self::Upwards => !creating,
+            Self::Page(_) | Self::Upwards => !creating,
             Self::Clear => creating,
             _ => true,
         }
@@ -456,6 +515,16 @@ pub(super) const SAVING_KEYS: &[SurfaceBinding<SavingAction>] = &[
         Some("arrows, tab"),
     ),
     surface_plain(crossterm::event::KeyCode::Down, SavingAction::Step(true), None),
+    surface_plain(
+        crossterm::event::KeyCode::PageUp,
+        SavingAction::Page(false),
+        None,
+    ),
+    surface_plain(
+        crossterm::event::KeyCode::PageDown,
+        SavingAction::Page(true),
+        None,
+    ),
     surface_plain(
         crossterm::event::KeyCode::Left,
         SavingAction::Sideways(false),
@@ -543,7 +612,9 @@ impl App {
             name,
             field: TextField::with_value(field_value),
             matches: Vec::new(),
+            truncated: false,
             directory_error: None,
+            validation_error: None,
             creating: None,
             typed: false,
             spot: Spot::Field,
@@ -574,7 +645,9 @@ impl App {
             field: TextField::with_value(name.clone()),
             name,
             matches: Vec::new(),
+            truncated: false,
             directory_error: None,
+            validation_error: None,
             creating: None,
             typed: false,
             spot: Spot::Field,
@@ -633,6 +706,7 @@ impl App {
                 };
                 match other {
                     SavingAction::Step(down) => field.step(down),
+                    SavingAction::Page(down) => field.page(down),
                     SavingAction::Sideways(right) => field.sideways(right),
                     SavingAction::Cycle(forwards) => field.cycle(forwards),
                     SavingAction::Jump(end) => field.jump_caret(end),
@@ -659,7 +733,7 @@ impl App {
             return;
         }
         if field.directory_error.is_some() {
-            self.message = Some("there is no directory here to create one in".to_owned());
+            field.validation_error = Some("there is no directory here to create one in".to_owned());
         }
     }
 
@@ -667,6 +741,7 @@ impl App {
         let Mode::Saving(field) = &mut self.mode else {
             return false;
         };
+        field.validation_error = None;
         let Some((above, left)) = crate::paths::parent_directory(field.listing()) else {
             return false;
         };
@@ -738,38 +813,46 @@ impl App {
     }
 
     fn commit_saving(&mut self) -> Option<Request> {
-        let field = self.mode.saving()?;
+        let (destination, path) = {
+            let Mode::Saving(field) = &mut self.mode else {
+                return None;
+            };
 
-        if let Some(error) = field.directory_error() {
-            self.message = Some(error.to_owned());
-            return None;
-        }
-        if !field.can_save() {
-            self.message = Some(match field.is_destination() {
-                true => "give the output a file name".to_owned(),
-                false => "give the configuration a file name".to_owned(),
-            });
-            return None;
-        }
+            if let Some(error) = field.directory_error() {
+                field.validation_error = Some(error.to_owned());
+                return None;
+            }
+            if !field.can_save() {
+                field.validation_error = Some(match field.is_destination() {
+                    true => "give the output a file name".to_owned(),
+                    false => "give the configuration a file name".to_owned(),
+                });
+                return None;
+            }
 
-        let destination = field.is_destination();
-        let directory = crate::paths::absolutize(field.listing());
-        let raw_path = std::path::Path::new(&directory)
-            .join(field.name().trim())
-            .to_string_lossy()
-            .into_owned();
-        let path = match destination {
-            true => raw_path,
-            false => crate::paths::configuration_name(&raw_path),
+            let destination = field.is_destination();
+            let directory = crate::paths::absolutize(field.listing());
+            let raw_path = std::path::Path::new(&directory)
+                .join(field.name().trim())
+                .to_string_lossy()
+                .into_owned();
+            let path = match destination {
+                true => raw_path,
+                false => crate::paths::configuration_name(&raw_path),
+            };
+
+            if std::path::Path::new(&path).is_dir() {
+                field.validation_error = Some("that name is a directory".to_owned());
+                return None;
+            }
+            (destination, path)
         };
 
-        if std::path::Path::new(&path).is_dir() {
-            self.message = Some("that name is a directory".to_owned());
-            return None;
-        }
-
         self.remember_saving();
-        self.mode = Mode::Browsing;
+        let previous = match std::mem::replace(&mut self.mode, Mode::Browsing) {
+            Mode::Saving(saving) => saving,
+            _ => unreachable!(),
+        };
 
         let then = match destination {
             true => {
@@ -794,6 +877,7 @@ impl App {
                 question,
                 then,
                 chosen: None,
+                on_cancel: Some(Box::new(Mode::Saving(previous))),
             });
             return None;
         }
@@ -1081,11 +1165,11 @@ mod tests {
         typed_save(&mut app, "existing_dir");
         assert_eq!(app.key_in_saving(KeyCode::Enter, KeyModifiers::NONE), None);
         assert!(
-            app.message
-                .as_deref()
+            app.saving()
+                .and_then(Saving::validation_error)
                 .is_some_and(|m| m.contains("directory")),
             "expected directory refusal message, got {:?}",
-            app.message
+            app.saving().and_then(Saving::validation_error)
         );
 
         let _ = std::fs::remove_dir_all(&at);

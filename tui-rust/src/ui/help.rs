@@ -54,8 +54,20 @@ fn sections_for() -> (Section, Section, Section, Section) {
         (Action::ToggleCopy, None),
         (Action::Edit, None),
         (Action::Reorder(Direction::Up), None),
-        (Action::EditRow, None),
-        (Action::EditColumn, None),
+    ] {
+        push(&mut tracks, action, label);
+    }
+    match (key_for(Action::EditRow), key_for(Action::EditColumn)) {
+        (Some(row), Some(column)) => tracks.push(Entry {
+            key: format!("{row} / {column}"),
+            label: "edit track / column".to_owned(),
+        }),
+        _ => {
+            push(&mut tracks, Action::EditRow, None);
+            push(&mut tracks, Action::EditColumn, None);
+        }
+    }
+    for (action, label) in [
         (Action::View, None),
         (Action::CoverArt, None),
         (Action::Encode, None),
@@ -67,16 +79,28 @@ fn sections_for() -> (Section, Section, Section, Section) {
     let mut files = Vec::new();
     for (action, label) in [
         (Action::Append, None),
-        (Action::ToggleAppended, None),
+        (Action::ToggleAppended, Some("append / un-append")),
         (Action::ClearCell, Some(Action::CloseFile.label())),
         (Action::Reorder(Direction::Up), None),
     ] {
         push(&mut files, action, label);
     }
+    files.push(Entry {
+        key: "≠ ▲ ×".to_owned(),
+        label: "changed / short / missing".to_owned(),
+    });
 
     let mut session = Vec::new();
-    push(&mut session, Action::Open, None);
-    push(&mut session, Action::OpenAttachments, None);
+    match (key_for(Action::Open), key_for(Action::OpenAttachments)) {
+        (Some(open), Some(attach)) => session.push(Entry {
+            key: format!("{open} / {attach}"),
+            label: "open / attach".to_owned(),
+        }),
+        _ => {
+            push(&mut session, Action::Open, None);
+            push(&mut session, Action::OpenAttachments, None);
+        }
+    }
     push(&mut session, Action::Save, None);
     match (key_for(Action::Undo), key_for(Action::Redo)) {
         (Some(undo), Some(redo)) => session.push(Entry {
@@ -88,6 +112,10 @@ fn sections_for() -> (Section, Section, Section, Section) {
             push(&mut session, Action::Redo, None);
         }
     }
+    session.push(Entry {
+        key: "d, enter".to_owned(),
+        label: "edit destination".to_owned(),
+    });
     push(&mut session, Action::Mux, None);
     push(&mut session, Action::CycleLog, None);
     push(&mut session, Action::Quit, None);

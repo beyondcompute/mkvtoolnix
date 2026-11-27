@@ -210,6 +210,9 @@ impl App {
             (Focus::Properties, Direction::Up)
                 if self.property_lines.iter().any(Option::is_some) =>
             {
+                if self.properties.is_above(self.properties.cursor()) {
+                    return Some(Movement::Scroll(direction, 1));
+                }
                 self.property_lines[..self.properties.cursor()]
                     .iter()
                     .rposition(Option::is_some)
@@ -232,6 +235,9 @@ impl App {
             (Focus::Properties, Direction::Down)
                 if self.property_lines.iter().any(Option::is_some) =>
             {
+                if self.properties.is_below(self.properties.cursor()) {
+                    return Some(Movement::Scroll(direction, 1));
+                }
                 self.property_lines
                     .iter()
                     .enumerate()

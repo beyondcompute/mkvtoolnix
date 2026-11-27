@@ -87,6 +87,10 @@ pub struct File {
     /// True when the on-disk file's size or mtime changed since identification.
     #[serde(default)]
     pub stale: bool,
+    #[serde(rename = "multiPart", default)]
+    pub multi_part: bool,
+    #[serde(default)]
+    pub playlist: bool,
     #[serde(default)]
     pub properties: serde_json::Map<String, serde_json::Value>,
 }
@@ -182,6 +186,16 @@ impl State {
 
         if row.is_overridden() {
             return Vec::new();
+        }
+
+        if let Some(tags_row) = self.tags_row_for(row) {
+            if let Some(values) = &tags_row.metadata_values {
+                return values.clone();
+            }
+            if tags_row.is_overridden() {
+                return Vec::new();
+            }
+            return self.tagged_track(tags_row).unwrap_or(row).all_tags();
         }
 
         self.tagged_track(row).unwrap_or(row).all_tags()
@@ -595,6 +609,14 @@ impl File {
             .unwrap_or(&self.file_name)
     }
 
+    pub fn is_missing(&self) -> bool {
+        self.completeness == "missing"
+    }
+
+    pub fn is_incomplete(&self) -> bool {
+        matches!(self.completeness.as_str(), "short" | "sparse")
+    }
+
     /// Returns `(present_size, expected_size)` for the file size cell (`expected_size` is
     /// `Some` only when `completeness` is `"short"` or `"sparse"`).
     pub fn size_and_expected(&self) -> (String, Option<String>) {
@@ -754,6 +776,35 @@ impl Track {
     /// Formatted size for display, or empty string when unknown.
     pub fn human_size(&self) -> String {
         self.size_in_bytes().map(human_bytes).unwrap_or_default()
+    }
+
+    /// Best known audio bitrate in bps from measured stream info or identification `tag_bps`.
+    pub fn known_bitrate_bps(&self) -> Option<u64> {
+        self.stream()
+            .and_then(|stream| stream.measured_bitrate())
+            .filter(|bps| *bps > 0)
+            .or_else(|| {
+                self.properties
+                    .get("tag_bps")
+                    .and_then(|value| match value {
+                        serde_json::Value::Number(num) => num.as_u64(),
+                        serde_json::Value::String(text) => text.trim().parse().ok(),
+                        _ => None,
+                    })
+                    .filter(|bps| *bps > 0)
+            })
+    }
+
+    /// Best known audio channel count from identification `audio_channels`.
+    pub fn known_audio_channels(&self) -> Option<u16> {
+        self.properties
+            .get("audio_channels")
+            .and_then(|value| match value {
+                serde_json::Value::Number(num) => num.as_u64().and_then(|n| u16::try_from(n).ok()),
+                serde_json::Value::String(text) => text.trim().parse().ok(),
+                _ => None,
+            })
+            .filter(|ch| *ch > 0)
     }
 
     /// User-facing track tags from identification properties, excluding `_statistics_*`
@@ -2163,6 +2214,24 @@ mod tests {
             !attachment.flag_words().contains("disabled"),
             "non-stream rows must not report disabled: {:?}",
             attachment.flag_words()
+        );
+    }
+
+    #[test]
+    fn tags_of_stream_falls_back_to_associated_tags_row() {
+        let state: State = serde_json::from_str(
+            r#"{"files":[{"id":"f0","fileName":"/x/a.mkv"}],"tracks":[
+                {"id":"a0","type":"audio","file":"f0","trackId":1,"codec":"FLAC","copy":true,
+                 "properties":{"tag_title":"Source Title"}},
+                {"id":"x0","type":"tags","file":"f0","trackId":1,"entries":1,"copy":true,
+                 "overridden":true,"replacement":"/x/edited.xml",
+                 "metadataValues":[{"name":"TITLE","value":"Edited Title"}]}]}"#,
+        )
+        .expect("state");
+
+        assert_eq!(
+            state.tags_of(&state.tracks[0]),
+            vec![("Title".to_owned(), "Edited Title".to_owned())]
         );
     }
 }

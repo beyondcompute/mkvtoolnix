@@ -10,6 +10,8 @@ use crate::theme::CursorState;
 
 use super::{Focus, View, display_width, elide_middle, fit, inner, titled_block};
 
+/// Mark for a missing file.
+const MISSING: &str = "×";
 /// Mark for a short or sparse file.
 const MARK: &str = "▲";
 /// Mark for a file modified on disk since identification (`CHANGED` takes precedence over `MARK`).
@@ -17,6 +19,31 @@ const CHANGED: &str = "≠";
 const MARK_WIDTH: usize = 2;
 /// Left-gutter pointer marking the source file of the row under the track cursor.
 const SOURCE: &str = "▸";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileBadge {
+    Missing,
+    Changed,
+    Incomplete,
+    Scanning,
+    None,
+}
+
+impl FileBadge {
+    fn of(file: &crate::model::File, scanning: bool) -> Self {
+        if file.is_missing() {
+            Self::Missing
+        } else if file.stale {
+            Self::Changed
+        } else if file.is_incomplete() {
+            Self::Incomplete
+        } else if scanning {
+            Self::Scanning
+        } else {
+            Self::None
+        }
+    }
+}
 
 fn scanning(view: &View, file: &crate::model::File) -> bool {
     view.measuring.iter().any(|scanning| scanning == &file.id)
@@ -41,9 +68,15 @@ pub fn render(
         .state
         .files
         .iter()
-        .map(|file| match file.size_and_expected() {
-            (size, None) => size.chars().count(),
-            (size, Some(whole)) => size.chars().count() + 3 + whole.chars().count(),
+        .map(|file| {
+            if file.is_missing() {
+                "missing".len()
+            } else {
+                match file.size_and_expected() {
+                    (size, None) => size.chars().count(),
+                    (size, Some(whole)) => size.chars().count() + 3 + whole.chars().count(),
+                }
+            }
         })
         .max()
         .unwrap_or(0)
@@ -106,38 +139,40 @@ pub fn render(
             row
         };
 
-        lines.push(Line::from(vec![
-            Span::styled(
-                match (held, from_here) {
-                    (Some(drag), _) => format!("{} ", drag.mark()),
-                    (None, true) => format!("{SOURCE} "),
-                    (None, false) => " ".repeat(GUTTER),
-                },
-                marked,
+        let badge = FileBadge::of(file, scanning(view, file));
+        let badge_span = match badge {
+            FileBadge::Missing => Span::styled(
+                format!(" {MISSING}"),
+                row.patch(view.theme.alert_mark(cursor_state))
+                    .remove_modifier(Modifier::DIM)
+                    .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(shown.clone(), marked),
-            match (file.stale, &expected) {
-                (false, None) if scanning(view, file) => Span::styled(
-                    format!(" {}", super::spinner_frame(view.elapsed_ms)),
-                    row.patch(view.theme.working_mark(cursor_state)),
-                ),
-                (false, None) => Span::styled(" ".repeat(MARK_WIDTH), row),
-                (true, _) => Span::styled(
-                    format!(" {CHANGED}"),
-                    row.patch(view.theme.alert_mark(cursor_state))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                (false, Some(_)) => Span::styled(
-                    format!(" {MARK}"),
-                    row.patch(view.theme.alert_mark(cursor_state))
-                        .add_modifier(Modifier::BOLD),
-                ),
-            },
-            Span::styled(
-                " ".repeat(name_width.saturating_sub(display_width(&shown))),
-                row,
+            FileBadge::Changed => Span::styled(
+                format!(" {CHANGED}"),
+                row.patch(view.theme.alert_mark(cursor_state))
+                    .remove_modifier(Modifier::DIM)
+                    .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(format!(" {} ", fit(&file.container, container_width)), row),
+            FileBadge::Incomplete => Span::styled(
+                format!(" {MARK}"),
+                row.patch(view.theme.alert_mark(cursor_state))
+                    .remove_modifier(Modifier::DIM)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            FileBadge::Scanning => Span::styled(
+                format!(" {}", super::spinner_frame(view.elapsed_ms)),
+                row.patch(view.theme.working_mark(cursor_state))
+                    .remove_modifier(Modifier::DIM),
+            ),
+            FileBadge::None => Span::styled(" ".repeat(MARK_WIDTH), row),
+        };
+
+        let size_span = if file.is_missing() {
+            Span::styled(
+                format!("{:>width$}", "missing", width = size_width),
+                view.theme.alert_notice(),
+            )
+        } else {
             match &expected {
                 None => Span::styled(format!("{size:>size_width$}"), row),
                 Some(whole) => Span::styled(
@@ -148,7 +183,26 @@ pub fn render(
                     ),
                     view.theme.alert_notice(),
                 ),
-            },
+            }
+        };
+
+        lines.push(Line::from(vec![
+            Span::styled(
+                match (held, from_here) {
+                    (Some(drag), _) => format!("{} ", drag.mark()),
+                    (None, true) => format!("{SOURCE} "),
+                    (None, false) => " ".repeat(GUTTER),
+                },
+                marked,
+            ),
+            Span::styled(shown.clone(), marked),
+            badge_span,
+            Span::styled(
+                " ".repeat(name_width.saturating_sub(display_width(&shown))),
+                row,
+            ),
+            Span::styled(format!(" {} ", fit(&file.container, container_width)), row),
+            size_span,
             Span::styled(" ".repeat(PADDING), row),
         ]));
     }
@@ -192,4 +246,38 @@ pub fn render(
             total,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FileBadge;
+    use crate::model::File;
+
+    #[test]
+    fn file_badge_precedence_is_strict_and_marks_incomplete_without_declared_size() {
+        let missing: File = serde_json::from_str(
+            r#"{"id":"f0","fileName":"/x/a.mkv","completeness":"missing","stale":true}"#,
+        )
+        .unwrap();
+        assert_eq!(FileBadge::of(&missing, true), FileBadge::Missing);
+
+        let changed: File = serde_json::from_str(
+            r#"{"id":"f1","fileName":"/x/b.mkv","completeness":"short","stale":true}"#,
+        )
+        .unwrap();
+        assert_eq!(FileBadge::of(&changed, true), FileBadge::Changed);
+
+        let short_no_declared: File = serde_json::from_str(
+            r#"{"id":"f2","fileName":"/x/c.mkv","completeness":"short","size":1024}"#,
+        )
+        .unwrap();
+        assert_eq!(FileBadge::of(&short_no_declared, true), FileBadge::Incomplete);
+
+        let complete: File = serde_json::from_str(
+            r#"{"id":"f3","fileName":"/x/d.mkv","completeness":"complete","size":1024}"#,
+        )
+        .unwrap();
+        assert_eq!(FileBadge::of(&complete, true), FileBadge::Scanning);
+        assert_eq!(FileBadge::of(&complete, false), FileBadge::None);
+    }
 }

@@ -322,6 +322,7 @@ impl Preview {
             if let Some(picker) = &editing.picker {
                 ui::open::render_image_picker(
                     frame,
+                    frame.area(),
                     layout,
                     theme,
                     &picker.browser,
@@ -338,6 +339,7 @@ impl Preview {
             let output = self.output_names(editing.dialog.draft(), &editing.staged);
             cover_art::render(
                 frame,
+                frame.area(),
                 cover_art::View {
                     dialog: &editing.dialog,
                     images: &images,

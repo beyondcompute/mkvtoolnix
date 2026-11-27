@@ -18,6 +18,7 @@ pub enum Opens {
 pub struct Opening {
     pub(super) query: TextField,
     pub(super) matches: Vec<crate::paths::Entry>,
+    pub(super) truncated: bool,
     pub(super) at: usize,
     /// Whether `at` names an active list row rather than a typed path with no completion.
     pub(super) row_chosen: bool,
@@ -52,6 +53,7 @@ impl Opening {
         let mut field = Self {
             query: TextField::with_value(query),
             matches: Vec::new(),
+            truncated: false,
             at: 0,
             row_chosen: false,
             what,
@@ -62,12 +64,16 @@ impl Opening {
         field
     }
 
+    pub fn is_truncated(&self) -> bool {
+        self.truncated
+    }
+
     pub fn cover_images() -> Self {
-        Self::new(
-            crate::paths::current_directory(),
-            Opens::Beside,
-            OpeningFiles::CoverImages,
-        )
+        Self::cover_images_in(crate::paths::current_directory())
+    }
+
+    pub fn cover_images_in(directory: String) -> Self {
+        Self::new(directory, Opens::Beside, OpeningFiles::CoverImages)
     }
 
     pub fn query(&self) -> &str {
@@ -163,9 +169,9 @@ impl Opening {
     fn relist(&mut self) {
         let query = self.query.as_str();
         self.matches = match &self.files {
-            OpeningFiles::Media(media) => crate::paths::matching(query, 200, media),
+            OpeningFiles::Media(media) => crate::paths::matching(query, 201, media),
             OpeningFiles::CoverImages => {
-                crate::paths::matching_where(query, 200, &std::collections::HashSet::new(), |entry| {
+                crate::paths::matching_where(query, 201, &std::collections::HashSet::new(), |entry| {
                     entry.directory
                         || std::path::Path::new(&entry.name)
                             .extension()
@@ -178,6 +184,8 @@ impl Opening {
                 })
             }
         };
+        self.truncated = self.matches.len() > 200;
+        self.matches.truncate(200);
         let has_parent = crate::paths::parent_directory(query).is_some();
         if has_parent {
             self.matches.insert(
@@ -204,7 +212,7 @@ impl Opening {
         }
     }
 
-    fn step(&mut self, down: bool) {
+    pub(crate) fn step(&mut self, down: bool) {
         if self.matches.is_empty() {
             return;
         }
@@ -246,7 +254,7 @@ impl Opening {
         self.row_chosen = true;
     }
 
-    fn point(&mut self, entry: usize) -> bool {
+    pub(crate) fn point(&mut self, entry: usize) -> bool {
         if self.matches.is_empty() {
             return false;
         }
@@ -580,10 +588,14 @@ impl App {
             return;
         };
 
-        self.opened_in = field
+        if let Some(dir) = field
             .query()
             .rfind(std::path::is_separator)
-            .map(|cut| crate::paths::absolutize(&field.query()[..=cut]));
+            .map(|cut| crate::paths::absolutize(&field.query()[..=cut]))
+            .filter(|dir| std::path::Path::new(dir).is_dir())
+        {
+            self.opened_in = Some(dir);
+        }
     }
 
     pub fn point_in_opening(&mut self, entry: usize) -> bool {
@@ -652,6 +664,7 @@ impl App {
                 question: format!("{name} replaces everything open — continue?"),
                 then: Request::OpenConfig { path },
                 chosen: None,
+                on_cancel: None,
             });
 
             return None;
@@ -706,6 +719,7 @@ mod tests {
         Opening {
             query: TextField::with_value("/synthetic/"),
             matches,
+            truncated: false,
             at: 0,
             row_chosen: false,
             what: Opens::Beside,
@@ -721,7 +735,9 @@ mod tests {
             name: "job.mtxcfg".to_owned(),
             field: TextField::with_value("job.mtxcfg"),
             matches,
+            truncated: false,
             directory_error: None,
+            validation_error: None,
             creating: None,
             typed: false,
             spot: Spot::Field,

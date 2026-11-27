@@ -155,6 +155,9 @@ pub(crate) fn without_backtab_shift(code: KeyCode, modifiers: KeyModifiers) -> K
     }
 }
 
+static ENHANCEMENT_PUSHED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Kitty keyboard enhancement flags shared by the terminal event loop and `$EDITOR` handoff.
 ///
 /// `REPORT_ALTERNATE_KEYS` is required alongside `REPORT_EVENT_TYPES` so Kitty-protocol
@@ -163,6 +166,7 @@ pub(crate) fn without_backtab_shift(code: KeyCode, modifiers: KeyModifiers) -> K
 pub fn push_keyboard_enhancement() -> bool {
     use crossterm::event::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
     use std::sync::OnceLock;
+    use std::sync::atomic::Ordering;
 
     static SUPPORTS: OnceLock<bool> = OnceLock::new();
     let supported = *SUPPORTS
@@ -175,15 +179,21 @@ pub fn push_keyboard_enhancement() -> bool {
         | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
         | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
 
-    crossterm::execute!(std::io::stdout(), PushKeyboardEnhancementFlags(flags)).is_ok()
+    let ok = crossterm::execute!(std::io::stdout(), PushKeyboardEnhancementFlags(flags)).is_ok();
+    ENHANCEMENT_PUSHED.store(ok, Ordering::SeqCst);
+    ok
 }
 
 /// Restores the terminal's previous keyboard enhancement stack entry.
 pub fn pop_keyboard_enhancement() {
-    let _ = crossterm::execute!(
-        std::io::stdout(),
-        crossterm::event::PopKeyboardEnhancementFlags
-    );
+    use std::sync::atomic::Ordering;
+
+    if ENHANCEMENT_PUSHED.swap(false, Ordering::SeqCst) {
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::event::PopKeyboardEnhancementFlags
+        );
+    }
 }
 
 /// Returns whether `(code, modifiers)` matches `(binding_code, binding_modifiers)`.

@@ -283,6 +283,20 @@ pub struct ReplaceMetadata {
     pub path: String,
 }
 
+/// Outcome of a single-track copy toggle (`merge.setCopy`).
+#[derive(Debug, Default, Deserialize)]
+pub struct CopyDetails {
+    #[serde(default)]
+    pub applied: Option<bool>,
+}
+
+/// Outcome of a multi-track copy toggle (`merge.setCopy`).
+#[derive(Debug, Default, Deserialize)]
+pub struct CopyManyDetails {
+    #[serde(default)]
+    pub applied: Option<Vec<bool>>,
+}
+
 /// Applied and skipped track edits returned alongside the updated state.
 #[derive(Debug, Deserialize)]
 pub struct TrackEditDetails {
@@ -649,8 +663,8 @@ methods! {
     EditTags<'_>    => "merge.editTags",     Tagged;
     ReplaceMetadata => "merge.replaceMetadata", State, decode_state;
 
-    SetCopy         => "merge.setCopy",      StateReply;
-    SetCopyMany     => "merge.setCopy",      StateReply;
+    SetCopy         => "merge.setCopy",      StateReply<CopyDetails>;
+    SetCopyMany     => "merge.setCopy",      StateReply<CopyManyDetails>;
     SetGlobal       => "merge.set",          StateReply;
     Run             => "merge.run",          StateReply;
     Abort           => "merge.abort",        StateReply;

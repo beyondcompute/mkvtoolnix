@@ -9,6 +9,7 @@ enum ConfirmAction {
     Yes,
     No,
     Step(bool),
+    Cycle(bool),
     Activate,
 }
 
@@ -19,10 +20,10 @@ const CONFIRM_KEYS: &[SurfaceBinding<ConfirmAction>] = &[
         Some("arrows"),
     ),
     surface_plain(crossterm::event::KeyCode::Right, ConfirmAction::Step(true), None),
-    surface_plain(crossterm::event::KeyCode::Tab, ConfirmAction::Step(true), None),
+    surface_plain(crossterm::event::KeyCode::Tab, ConfirmAction::Cycle(true), None),
     surface_plain(
         crossterm::event::KeyCode::BackTab,
-        ConfirmAction::Step(false),
+        ConfirmAction::Cycle(false),
         None,
     ),
     surface_plain(
@@ -146,6 +147,8 @@ pub struct Confirm {
     pub(super) then: Request,
     /// Selected answer (`None` until an arrow/Tab key explicitly highlights a button).
     pub(super) chosen: Option<bool>,
+    /// Optional mode restored when cancelling (`No`/`Esc`) instead of returning to browsing.
+    pub(super) on_cancel: Option<Box<Mode>>,
 }
 
 impl Confirm {
@@ -164,17 +167,29 @@ impl Confirm {
             (Some(_), right) => !right,
         });
     }
+
+    fn cycle(&mut self, forwards: bool) {
+        self.chosen = Some(match self.chosen {
+            None => forwards,
+            Some(chosen) => !chosen,
+        });
+    }
 }
 
 impl App {
-    pub fn confirm_incomplete_mux(&mut self, overwrite: bool) {
+    pub fn confirm_incomplete_mux(&mut self, overwrite: bool, detail: Option<String>) {
+        let question = match detail.filter(|text| !text.trim().is_empty()) {
+            Some(detail) => format!("{detail} Recover the available data?"),
+            None => "An input may be incomplete. Recover the available data?".to_owned(),
+        };
         self.mode = Mode::Confirming(Confirm {
-            question: "An input may be incomplete. Recover the available data?".to_owned(),
+            question,
             then: Request::Mux {
                 overwrite,
                 allow_incomplete: true,
             },
             chosen: None,
+            on_cancel: None,
         });
     }
 
@@ -183,7 +198,14 @@ impl App {
             return None;
         };
 
-        yes.then_some(confirm.then)
+        if yes {
+            Some(confirm.then)
+        } else {
+            if let Some(previous) = confirm.on_cancel {
+                self.mode = *previous;
+            }
+            None
+        }
     }
 
     pub fn key_in_help(
@@ -240,6 +262,12 @@ impl App {
             ConfirmAction::Step(right) => {
                 if let Mode::Confirming(confirm) = &mut self.mode {
                     confirm.step(right);
+                }
+                None
+            }
+            ConfirmAction::Cycle(forwards) => {
+                if let Mode::Confirming(confirm) = &mut self.mode {
+                    confirm.cycle(forwards);
                 }
                 None
             }

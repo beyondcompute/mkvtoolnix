@@ -6,7 +6,7 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::{View, display_width, elide_middle};
+use super::{View, display_width, elide_start};
 
 /// Display-cell width of a hint entry (key + space + label + 2-cell trailing gap).
 pub(crate) fn cost_of(hint: &crate::ui::Hint) -> usize {
@@ -52,6 +52,50 @@ fn posted(view: &View, message: &crate::app::Message, width: u16) -> Line<'stati
     Line::from(Span::styled(format!(" {text} "), severity))
 }
 
+enum Banner<'a> {
+    Alert(&'a str),
+    Notice(&'a str),
+    Muxing,
+    Encoding,
+    LastPosted(&'a crate::app::Message),
+    None,
+}
+
+impl<'a> Banner<'a> {
+    fn from_view(view: &'a View<'a>) -> Self {
+        if view.interrupt_armed
+            && let Some(message) = &view.message
+        {
+            Self::Alert(message)
+        } else if let Some(message) = &view.message
+            && view.message_alert
+        {
+            Self::Alert(message)
+        } else if view.state.muxing {
+            Self::Muxing
+        } else if view.encoding.running() {
+            Self::Encoding
+        } else if let Some(message) = &view.message {
+            Self::Notice(message)
+        } else if view.log == crate::app::Log::Line
+            && let Some(last) = view.messages.last()
+        {
+            Self::LastPosted(last)
+        } else {
+            Self::None
+        }
+    }
+}
+
+fn banner_line(text: &str, width: u16, style: ratatui::style::Style) -> Line<'static> {
+    let first = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
+    let fitted = super::fit(first, (width as usize).saturating_sub(2));
+    Line::from(Span::styled(format!(" {fitted} "), style))
+}
+
 pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot> {
     if area.height == 0 || area.width == 0 {
         return Vec::new();
@@ -61,33 +105,18 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
 
     let mut lines: Vec<Line> = Vec::new();
 
-    let message = if view.interrupt_armed
-        && let Some(message) = &view.message
-    {
-        Some(Line::from(Span::styled(
-            format!(" {message} "),
-            view.theme.notice(),
-        )))
-    } else if view.state.muxing {
-        Some(progress_row(view, area.width, rows == 1))
-    } else if view.encoding.running() {
-        Some(encoding_row(
+    let message = match Banner::from_view(view) {
+        Banner::Alert(text) => Some(banner_line(text, area.width, view.theme.alert_notice())),
+        Banner::Notice(text) => Some(banner_line(text, area.width, view.theme.notice())),
+        Banner::Muxing => Some(progress_row(view, area.width, rows == 1)),
+        Banner::Encoding => Some(encoding_row(
             view,
             area.width,
             view.encoding.percent(),
             view.elapsed_ms,
-        ))
-    } else if let Some(message) = &view.message {
-        Some(Line::from(Span::styled(
-            format!(" {message} "),
-            view.theme.notice(),
-        )))
-    } else if view.log == crate::app::Log::Line {
-        view.messages
-            .last()
-            .map(|message| posted(view, message, area.width))
-    } else {
-        None
+        )),
+        Banner::LastPosted(last) => Some(posted(view, last, area.width)),
+        Banner::None => None,
     };
 
     let estimate = projected(view);
@@ -105,7 +134,23 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
     let for_hints = rows.saturating_sub(usize::from(message.is_some()));
     let mut spots: Vec<crate::ui::Spot> = Vec::new();
 
-    if for_hints > 0 {
+    if for_hints > 0 && view.mode.entering().is_some() {
+        let prompt_hints = [("enter", "save"), ("ctrl+u", "clear"), ("esc", "cancel")];
+        let mut row: Vec<Span> = vec![Span::raw(" ")];
+        let mut used = 1usize;
+        let room = width.saturating_sub(reserve);
+        for (key, label) in prompt_hints {
+            let cost = display_width(key) + 1 + display_width(label) + 2;
+            if used + cost > room {
+                break;
+            }
+            row.push(Span::styled(key, view.theme.heading()));
+            row.push(Span::styled(format!(" {label}"), view.theme.normal()));
+            row.push(Span::raw("  "));
+            used += cost;
+        }
+        lines.push(Line::from(row));
+    } else if for_hints > 0 {
         let mut row: Vec<Span> = vec![Span::raw(" ")];
         let mut used = 1usize;
         let shown = arranged(&view.hints);
@@ -141,12 +186,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
                 }
             }
 
-            let opens_a_surface = entry
-                .action
-                .is_some_and(crate::app::Action::opens_a_surface);
-
             let (key_style, label_style) = if available {
-                match opens_a_surface {
+                match entry.handover {
                     true => {
                         let arriving = view.theme.handover_arriving(entry.age_ms);
                         (arriving, arriving)
@@ -241,7 +282,11 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Vec<crate::ui::Spot
                     width: path_width as u16,
                     height: 1,
                 },
-                action: crate::app::Action::FocusDestination,
+                action: if view.focus == crate::app::Focus::Destination {
+                    crate::app::Action::EditDestination
+                } else {
+                    crate::app::Action::FocusDestination
+                },
             });
 
             last.spans.extend(output);
@@ -273,12 +318,19 @@ fn progress_row(view: &View, width: u16, single_row: bool) -> Line<'static> {
         (width as usize).saturating_sub(label.len() + 5 + stop.len() + log.len() + estimate.len());
     let filled = room * percent as usize / 100;
 
+    let unfilled_bg = view.theme.editable_background();
+    let unfilled_char = if unfilled_bg.bg.is_none() {
+        "\u{2591}"
+    } else {
+        " "
+    };
+
     Line::from(vec![
         Span::styled(label, view.theme.heading()),
         Span::styled(" ".repeat(filled), view.theme.progress_fill()),
         Span::styled(
-            " ".repeat(room.saturating_sub(filled)),
-            view.theme.editable_background(),
+            unfilled_char.repeat(room.saturating_sub(filled)),
+            unfilled_bg,
         ),
         Span::styled(estimate, view.theme.accent()),
         Span::styled(stop, view.theme.dim()),
@@ -370,7 +422,7 @@ fn output_block(view: &View, estimate: Option<String>, room: usize) -> Vec<Span<
 
     let mut spans = vec![
         Span::styled(" \u{2192} ", view.theme.dim()),
-        Span::styled(elide_middle(shown, for_path), {
+        Span::styled(elide_start(shown, for_path), {
             let path = view.theme.destination();
             if view.focus == crate::app::Focus::Destination {
                 view.theme.cursor_cell(path, false)
@@ -485,6 +537,7 @@ mod tests {
             available: true,
             scope: Scope::Global,
             rank: crate::app::Rank::Working,
+            handover: false,
             action: None,
         };
         let plain = Hint {
@@ -494,6 +547,7 @@ mod tests {
             available: true,
             scope: Scope::Global,
             rank: crate::app::Rank::Working,
+            handover: false,
             action: None,
         };
 
@@ -735,6 +789,7 @@ mod tests {
             available,
             scope,
             rank: crate::app::Rank::Working,
+            handover: false,
             action: None,
         }
     }
@@ -978,5 +1033,49 @@ mod tests {
         assert!(render_row0(&state, crate::app::Encoding::Idle, true).contains("Ctrl+C again"));
         let hidden_mux = render_row0(&state, crate::app::Encoding::Idle, false);
         assert!(!hidden_mux.contains("Ctrl+C again") && hidden_mux.contains("muxing"));
+    }
+
+    #[test]
+    fn banner_prioritizes_alerts_over_active_bars_and_bars_over_notices() {
+        let state = crate::model::State {
+            muxing: true,
+            ..Default::default()
+        };
+        let facts = crate::app::Facts::of(&state);
+        let layout = crate::layout::Layout::default();
+        let theme = crate::theme::Theme::dark();
+        let browsing = crate::app::Mode::Browsing;
+        let messages = [crate::app::Message {
+            at: 0,
+            severity: crate::app::Severity::Warning,
+            text: "posted".to_owned(),
+        }];
+
+        let mut view = crate::ui::View {
+            state: &state,
+            facts: &facts,
+            layout: &layout,
+            theme: &theme,
+            mode: &browsing,
+            messages: &messages,
+            log: crate::app::Log::Line,
+            message: Some("notice".to_owned()),
+            message_alert: true,
+            ..crate::ui::View::test_default(&state, &facts, &layout, &theme, &browsing)
+        };
+        assert!(matches!(Banner::from_view(&view), Banner::Alert("notice")));
+
+        view.message_alert = false;
+        assert!(matches!(Banner::from_view(&view), Banner::Muxing));
+
+        let idle = crate::model::State {
+            muxing: false,
+            ..Default::default()
+        };
+        view.state = &idle;
+        assert!(matches!(Banner::from_view(&view), Banner::Notice("notice")));
+
+        view.message = None;
+        assert!(matches!(Banner::from_view(&view), Banner::LastPosted(_)));
     }
 }

@@ -142,9 +142,7 @@ impl Dialog {
     }
 
     pub fn key(&mut self, key: KeyCode, modifiers: KeyModifiers, images: &[Image<'_>]) -> Outcome {
-        let Some(action) = find_surface_action(COVER_KEYS, key, modifiers, |action| {
-            !matches!(action, CoverAction::JumpEnd) || matches!(self.focus, Focus::Choosing { .. })
-        }) else {
+        let Some(action) = find_surface_action(COVER_KEYS, key, modifiers, |_| true) else {
             return Outcome::Continue;
         };
 
@@ -170,7 +168,9 @@ impl Dialog {
                 CoverAction::JumpHome => {
                     self.focus = Focus::Form(CONTROLS[0]);
                 }
-                CoverAction::JumpEnd => {}
+                CoverAction::JumpEnd => {
+                    self.focus = Focus::Form(*CONTROLS.last().unwrap());
+                }
             },
             Focus::Choosing { slot, cursor } => {
                 let choices = self.choices(slot, images);
@@ -331,7 +331,7 @@ fn rename_status(
     lines
 }
 
-pub fn render(frame: &mut Frame, view: View<'_>) {
+pub fn render(frame: &mut Frame, area: Rect, view: View<'_>) -> Option<Rect> {
     let View {
         dialog,
         images,
@@ -342,10 +342,9 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
         error,
         ready,
     } = view;
-    let area = frame.area();
     let width = area.width.min(72);
     if width < 4 || area.height < 4 {
-        return;
+        return None;
     }
     let cells = usize::from(width - 2);
     let body_room = usize::from(area.height - 3); // borders and key hints
@@ -410,7 +409,7 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
                 cells,
                 &[path_box::Action {
                     shown: "Apply",
-                    chosen: ready && control == Control::Apply,
+                    chosen: control == Control::Apply,
                     available: ready,
                     at: 0,
                 }],
@@ -516,6 +515,7 @@ pub fn render(frame: &mut Frame, view: View<'_>) {
             title.width() as u16,
         );
     }
+    Some(panel)
 }
 
 #[cfg(test)]
@@ -574,6 +574,7 @@ mod tests {
                 .draw(|frame| {
                     render(
                         frame,
+                        frame.area(),
                         View {
                             dialog,
                             images: &images,

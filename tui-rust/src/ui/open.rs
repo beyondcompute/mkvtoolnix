@@ -17,7 +17,7 @@ pub fn hit(
     x: u16,
     y: u16,
 ) -> Option<Option<usize>> {
-    path_box::hit(area, &surface(field, state), x, y)
+    path_box::hit(super::modal_area(area), &surface(field, state), x, y)
 }
 
 pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<path_box::Rendered> {
@@ -34,6 +34,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &View) -> Option<path_box::Re
 
 pub fn render_image_picker(
     frame: &mut Frame,
+    area: Rect,
     layout: &Layout,
     theme: &Theme,
     field: &Opening,
@@ -41,7 +42,7 @@ pub fn render_image_picker(
 ) -> path_box::Rendered {
     path_box::render(
         frame,
-        frame.area(),
+        area,
         layout,
         theme,
         listing(field, " open image ".to_owned(), error),
@@ -73,7 +74,13 @@ fn surface(field: &Opening, state: &crate::model::State) -> path_box::Surface {
 }
 
 fn listing(field: &Opening, title: String, error: Option<&str>) -> path_box::Surface {
-    let footer = format!(" {}", crate::app::opening_keys_row(field));
+    let footer = match field.is_truncated() {
+        true => format!(
+            " {} · first 200 (type to filter)",
+            crate::app::opening_keys_row(field)
+        ),
+        false => format!(" {}", crate::app::opening_keys_row(field)),
+    };
 
     path_box::Surface {
         fields_before: vec![path_box::Field {

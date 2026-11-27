@@ -138,6 +138,12 @@ impl Entry {
 /// Splits `typed` into the directory to list and the filename prefix to match.
 fn split(typed: &str) -> (PathBuf, String) {
     let expanded = expand(typed);
+    if typed == "~" && expanded != "~" {
+        return (
+            PathBuf::from(with_separator(Path::new(&expanded))),
+            String::new(),
+        );
+    }
 
     match expanded.rfind(std::path::is_separator) {
         Some(at) => (
@@ -743,5 +749,25 @@ mod tests {
             std::path::Path::new(&resolved).is_file(),
             "absolutize collapsed symlink/.. to a nonexistent path: {resolved}"
         );
+    }
+
+    #[test]
+    fn bare_tilde_splits_inside_home_and_walks_to_homes_parent() {
+        let home = expand("~");
+        if home == "~" || !std::path::Path::new(&home).is_dir() {
+            return;
+        }
+        let (dir, prefix) = split("~");
+        assert_eq!(dir, PathBuf::from(with_separator(std::path::Path::new(&home))));
+        assert!(prefix.is_empty());
+
+        if let Some(expected_parent) = std::path::Path::new(&home).parent()
+            && let Some(home_name) = std::path::Path::new(&home).file_name().and_then(|s| s.to_str())
+        {
+            assert_eq!(
+                parent_directory("~"),
+                Some((with_separator(expected_parent), home_name.to_owned()))
+            );
+        }
     }
 }

@@ -242,11 +242,11 @@ impl Layout {
             .max(3)
             .min(self.columns.kind);
 
-        // Measure only tag rows; hide the column (width 0) when no track carries tags.
+        // Measure only per-track tag rows; hide the column (width 0) when no stream track carries tags.
         let counted = state
             .tracks
             .iter()
-            .filter(|track| track.is_tags_row())
+            .filter(|track| track.kind == "tags")
             .filter_map(|track| track.entries())
             .map(|entries| entries.to_string().len().min(u16::MAX as usize) as u16)
             .max()
@@ -535,7 +535,7 @@ impl Layout {
             Column::Forced,
             Column::Language,
         ];
-        fixed_total_for(&self.columns, &mandatory_with_codec) + NAME_MINIMUM
+        fixed_total_for(&self.columns, &mandatory_with_codec) + NAME_MINIMUM + 2
     }
 
     fn take_from_top(&self, remaining: &mut Rect, height: u16, keep: u16) -> Option<Rect> {
@@ -1109,7 +1109,7 @@ mod tests {
                 Column::Forced,
                 Column::Language,
             ],
-        ) + 6;
+        ) + 6 + 2;
         assert_eq!(layout.minimum_tracks_width(), expected);
     }
 

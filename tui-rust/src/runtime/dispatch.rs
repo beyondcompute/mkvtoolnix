@@ -19,7 +19,7 @@ pub trait Host {
         reordering: &mut Option<wire::MoveCheckpoint>,
     );
 
-    fn languages(&mut self, query: &str) -> Option<Vec<crate::model::Language>>;
+    fn languages(&mut self, query: &str) -> Result<Vec<crate::model::Language>, String>;
 
     fn externalize(
         &mut self,
@@ -59,7 +59,7 @@ impl<B: ratatui::backend::Backend> Host for LiveDispatchHost<'_, B> {
         apply(self.client, self.encoder, application, request, reordering);
     }
 
-    fn languages(&mut self, query: &str) -> Option<Vec<crate::model::Language>> {
+    fn languages(&mut self, query: &str) -> Result<Vec<crate::model::Language>, String> {
         languages(self.client, query)
     }
 
@@ -86,10 +86,11 @@ pub fn language_key_with<H: Host>(
     let (store, spent) = match application.follow(intent) {
         Next::Ask(query) => {
             match host.languages(&query) {
-                Some(matches) if !matches.is_empty() => {
+                Ok(matches) if !matches.is_empty() => {
                     application.type_into_cell(query, matches);
                 }
-                _ => {}
+                Ok(_) => {}
+                Err(error) => application.set_error(error),
             }
 
             (None, true)
@@ -121,7 +122,7 @@ impl Host for CoreOnlyHost<'_> {
         apply(self.client, self.encoder, application, request, reordering);
     }
 
-    fn languages(&mut self, query: &str) -> Option<Vec<crate::model::Language>> {
+    fn languages(&mut self, query: &str) -> Result<Vec<crate::model::Language>, String> {
         languages(self.client, query)
     }
 }

@@ -483,7 +483,7 @@ impl Host for StubHost {
                     .as_array()
                     .is_some_and(|arr| arr.iter().any(|t| t["copy"].as_bool() == Some(false)));
                 if !allow_incomplete && has_excluded {
-                    application.confirm_incomplete_mux(overwrite);
+                    application.confirm_incomplete_mux(overwrite, None);
                 } else {
                     self.doc["muxing"] = json!(true);
                     self.adopt_doc(application);
@@ -507,7 +507,7 @@ impl Host for StubHost {
             Request::Encode { track, .. } => {
                 let out = self.dir.join(format!("enc_{}.mka", self.next_id));
                 self.next_id += 1;
-                application.expect_encode(track, out.to_string_lossy().into_owned());
+                application.expect_encode(track, out.to_string_lossy().into_owned(), false);
                 application.encoding = application.encoding.at(None);
                 self.pending_async.push_back(StubAsync::EncodeProgress(Some(25)));
                 self.pending_async.push_back(StubAsync::EncodeFinishOk);
@@ -541,7 +541,7 @@ impl Host for StubHost {
         }
     }
 
-    fn languages(&mut self, query: &str) -> Option<Vec<Language>> {
+    fn languages(&mut self, query: &str) -> Result<Vec<Language>, String> {
         let vocab = [
             ("eng", "English", true),
             ("deu", "German", true),
@@ -551,7 +551,7 @@ impl Host for StubHost {
             ("und", "Undetermined", false),
         ];
         let q = query.trim().to_ascii_lowercase();
-        Some(
+        Ok(
             vocab
                 .iter()
                 .filter(|(tag, name, _)| {
@@ -1737,7 +1737,7 @@ impl Host for DragSpyHost<'_> {
         self.inner.apply(application, request, reordering);
     }
 
-    fn languages(&mut self, query: &str) -> Option<Vec<Language>> {
+    fn languages(&mut self, query: &str) -> Result<Vec<Language>, String> {
         self.inner.languages(query)
     }
 

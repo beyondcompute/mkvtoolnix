@@ -124,6 +124,14 @@ impl Extent {
         self.rows > 0 && line >= self.scroll && line < self.scroll + self.rows
     }
 
+    pub fn is_above(self, line: usize) -> bool {
+        self.rows > 0 && line < self.scroll
+    }
+
+    pub fn is_below(self, line: usize) -> bool {
+        self.rows > 0 && line >= self.scroll + self.rows
+    }
+
     pub(super) fn follow(&mut self) {
         self.scroll = self.scroll.min(self.limit());
         if self.rows == 0 {

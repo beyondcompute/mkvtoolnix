@@ -193,6 +193,64 @@ pub fn build_command(cmd_str: &str, path: &Path) -> std::process::Command {
     cmd
 }
 
+/// Preserved external editor buffer on disk alongside its decoded text.
+pub struct EditSession {
+    pub path: PathBuf,
+    pub text: String,
+}
+
+impl EditSession {
+    /// Removes the temporary edit file and its dedicated parent directory if empty.
+    pub fn cleanup(&self) {
+        let _ = std::fs::remove_file(&self.path);
+        if let Some(parent) = self.path.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+}
+
+pub fn exit_description(status: std::process::ExitStatus) -> String {
+    if let Some(code) = status.code() {
+        format!("editor exited with status {code}")
+    } else {
+        "editor terminated by signal".to_owned()
+    }
+}
+
+/// Writes `text` under `into`, runs `$EDITOR`, and returns the buffer for parsing.
+/// Preserves the file on disk when the editor exits non-zero with modified bytes so
+/// callers (and parse error handlers) never destroy user edits.
+pub fn open_draft(into: &Path, name: &str, text: &str) -> Result<EditSession, String> {
+    let path = write_out(into, name, text)?;
+    let status = match edit_status(&path) {
+        Ok(status) => status,
+        Err(error) => {
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(into);
+            return Err(error);
+        }
+    };
+
+    if !status.success() {
+        let modified = std::fs::read(&path)
+            .ok()
+            .is_some_and(|bytes| bytes != text.as_bytes());
+        let description = exit_description(status);
+        if modified {
+            return Err(format!(
+                "{description} — edits kept at {}",
+                path.display()
+            ));
+        }
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(into);
+        return Err(description);
+    }
+
+    let saved = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(EditSession { path, text: saved })
+}
+
 /// Opens `text` in `$EDITOR` and returns the saved contents, or `None` if the editor
 /// exited non-zero.
 pub fn open(scratch: &Path, name: &str, text: &str) -> Result<Option<String>, String> {
@@ -208,9 +266,15 @@ pub fn open(scratch: &Path, name: &str, text: &str) -> Result<Option<String>, St
 }
 
 /// Opens `$EDITOR` on an existing file (such as core-extracted tag XML) and returns
+/// its exit status.
+pub fn edit_in_place_status(path: &Path) -> Result<std::process::ExitStatus, String> {
+    edit_status(path)
+}
+
+/// Opens `$EDITOR` on an existing file (such as core-extracted tag XML) and returns
 /// whether it exited cleanly.
 pub fn edit_in_place(path: &Path) -> Result<bool, String> {
-    edit(path)
+    Ok(edit_status(path)?.success())
 }
 
 #[cfg(unix)]
@@ -249,6 +313,10 @@ impl Drop for IgnoreSigintGuard {
 }
 
 fn edit(path: &Path) -> Result<bool, String> {
+    Ok(edit_status(path)?.success())
+}
+
+fn edit_status(path: &Path) -> Result<std::process::ExitStatus, String> {
     release()?;
     let guard = TerminalGuard::new();
 
@@ -274,9 +342,7 @@ fn edit(path: &Path) -> Result<bool, String> {
     guard.defuse();
     reclaim()?;
 
-    let status = status.map_err(|e| format!("{}: {e}", command.get_program().to_string_lossy()))?;
-
-    Ok(status.success())
+    status.map_err(|e| format!("{}: {e}", command.get_program().to_string_lossy()))
 }
 
 fn write_out(scratch: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
@@ -418,5 +484,25 @@ mod tests {
             split_command(r#""\\server\share\My Editor\ed.exe" -w"#),
             vec![r#"\\server\share\My Editor\ed.exe"#, "-w"]
         );
+    }
+
+    #[test]
+    fn edit_session_cleanup_removes_file_and_unique_dir() {
+        let scratch =
+            std::env::temp_dir().join(format!("mtx-editor-session-test-{}", std::process::id()));
+        let unique = scratch.join("track-edit");
+        std::fs::create_dir_all(&unique).expect("create unique dir");
+        let path = unique.join("track.conf");
+        std::fs::write(&path, "draft").expect("write draft");
+
+        let session = EditSession {
+            path: path.clone(),
+            text: "draft".to_owned(),
+        };
+        assert!(path.exists());
+        session.cleanup();
+        assert!(!path.exists(), "cleanup should remove draft file");
+        assert!(!unique.exists(), "cleanup should remove dedicated parent dir");
+        let _ = std::fs::remove_dir_all(&scratch);
     }
 }

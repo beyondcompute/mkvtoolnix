@@ -147,6 +147,14 @@ impl Typing {
             self.at.saturating_sub(1)
         };
     }
+
+    pub fn select(&mut self, index: usize) -> bool {
+        if index >= self.matches.len() {
+            return false;
+        }
+        self.at = index;
+        true
+    }
 }
 
 /// Interpreted meaning of a keystroke when the cursor is on the Language cell.
@@ -274,7 +282,9 @@ impl App {
     }
 
     pub fn start_cover_art(&mut self, catalog: crate::wire::CoverCatalog, track: &str) -> bool {
-        if let Some(editor) = crate::cover_session::Editing::open(catalog, track) {
+        if let Some(editor) =
+            crate::cover_session::Editing::open(catalog, track, self.opened_in.as_deref())
+        {
             self.mode = Mode::CoverArt(Box::new(editor));
             return true;
         }
@@ -397,6 +407,17 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    pub fn select_match(&mut self, index: usize) -> Option<Request> {
+        let selected = match &mut self.mode {
+            Mode::Choosing(field) => field.select(index),
+            _ => false,
+        };
+        if !selected {
+            return None;
+        }
+        self.commit_typing()
     }
 
     fn at_the_nearest_match(&self) -> bool {

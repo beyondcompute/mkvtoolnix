@@ -34,21 +34,23 @@ fn unique_edit_dir(scratch: &Path, prefix: &str) -> std::io::Result<PathBuf> {
     ))
 }
 
-fn in_place_chapters_extension(path: &str, content: &str) -> Option<&'static str> {
+fn has_chapters_extension(path: &str) -> Option<&'static str> {
     let ext = Path::new(path).extension();
     if ext.is_some_and(|e| e.eq_ignore_ascii_case("cue")) {
         return Some("cue");
     }
-    if ext.is_some_and(|e| e.eq_ignore_ascii_case("xml"))
-        || content
-            .strip_prefix('\u{feff}')
-            .unwrap_or(content)
-            .trim_start()
-            .starts_with('<')
-    {
+    if ext.is_some_and(|e| e.eq_ignore_ascii_case("xml")) {
         return Some("xml");
     }
     None
+}
+
+fn looks_like_xml(content: &str) -> bool {
+    content
+        .strip_prefix('\u{feff}')
+        .unwrap_or(content)
+        .trim_start()
+        .starts_with('<')
 }
 
 /// Extracts an attachment via the core and hands it to the system desktop viewer.
@@ -64,22 +66,22 @@ pub fn hand_to_the_desktop(
     let into = match paths::viewing() {
         Ok(dir) => dir,
         Err(error) => {
-            application.message = Some(format!("could not create viewing directory: {error}"));
+            application.set_error(format!("could not create viewing directory: {error}"));
             return None;
         }
     };
 
-    application.message = Some(match session::view(client, track, &into) {
+    match session::view(client, track, &into) {
         Ok(viewable) => match viewer::show(Path::new(&viewable.path)) {
-            Ok(()) => format!(
+            Ok(()) => application.set_notice(format!(
                 "opened {} \u{2014} {}",
                 model::human_bytes(viewable.bytes),
                 viewable.kind
-            ),
-            Err(error) => error,
+            )),
+            Err(error) => application.set_error(error),
         },
-        Err(error) => error,
-    });
+        Err(error) => application.set_error(error),
+    };
 
     None
 }
@@ -96,6 +98,9 @@ pub fn externalize<B: ratatui::backend::Backend>(
         return Some(request);
     };
 
+    let mut draft = None;
+    let _ = &draft;
+
     let edits = match &target {
         Target::Row(id) => {
             let track = application
@@ -107,8 +112,10 @@ pub fn externalize<B: ratatui::backend::Backend>(
             let schema = application.schema().to_vec();
             let text = document::write_row(&application.state, &schema, &track);
 
-            let saved = through_editor(terminal, scratch, "track", &text, application)?;
-            document::read_row(&saved, &schema, &track)
+            let session = through_editor(terminal, scratch, "track", &text, application)?;
+            let parsed = document::read_row(&session.text, &schema, &track);
+            draft = Some(session);
+            parsed
         }
 
         Target::Tags(row) => {
@@ -116,7 +123,7 @@ pub fn externalize<B: ratatui::backend::Backend>(
             let into = match unique_edit_dir(scratch, "tags") {
                 Ok(into) => into,
                 Err(error) => {
-                    application.message = Some(format!("{}: {error}", scratch.display()));
+                    application.set_error(format!("{}: {error}", scratch.display()));
                     return None;
                 }
             };
@@ -133,11 +140,13 @@ pub fn externalize<B: ratatui::backend::Backend>(
                 Some(active) => {
                     let path = into.join("edited.xml");
                     if path == Path::new(&active) {
-                        application.message = Some("could not allocate a distinct tag edit path".to_owned());
+                        let _ = std::fs::remove_dir(&into);
+                        application.set_error("could not allocate a distinct tag edit path".to_owned());
                         return None;
                     }
                     if let Err(error) = std::fs::copy(&active, &path) {
-                        application.message = Some(format!("{active}: {error}"));
+                        let _ = std::fs::remove_dir(&into);
+                        application.set_error(format!("{active}: {error}"));
                         return None;
                     }
                     path
@@ -145,19 +154,20 @@ pub fn externalize<B: ratatui::backend::Backend>(
                 None => match session::edit_tags(client, row.clone(), &into) {
                     Ok(written) => PathBuf::from(written.path),
                     Err(error) => {
-                        application.message = Some(error);
+                        let _ = std::fs::remove_dir(&into);
+                        application.set_error(error);
                         return None;
                     }
                 },
             };
 
             if !through_editor_in_place(terminal, &path, application)? {
-                application.message = Some("no changes".to_owned());
+                application.set_notice("no changes".to_owned());
                 return None;
             }
 
             let Some(path_str) = path.to_str() else {
-                application.message = Some("non-UTF-8 tag path is not supported".to_owned());
+                application.set_error("non-UTF-8 tag path is not supported".to_owned());
                 return None;
             };
             return Some(Request::ReplaceMetadata {
@@ -174,61 +184,61 @@ pub fn externalize<B: ratatui::backend::Backend>(
 
             let text = if row.is_overridden() {
                 let replacement = row.replacement().to_owned();
+                if let Some(ext) = has_chapters_extension(&replacement) {
+                    return edit_chapters_in_place(
+                        terminal,
+                        scratch,
+                        application,
+                        row_id,
+                        &replacement,
+                        ext,
+                    );
+                }
                 let content = match std::fs::read_to_string(&replacement) {
                     Ok(text) => text,
                     Err(error) => {
-                        application.message = Some(format!("{replacement}: {error}"));
+                        application.set_error(format!("{replacement}: {error}"));
                         return None;
                     }
                 };
-                // XML and CUE chapters cannot be parsed as simple OGM text; edit a fresh copy in place.
-                if let Some(ext) = in_place_chapters_extension(&replacement, &content) {
-                    let into = match unique_edit_dir(scratch, "chapters") {
-                        Ok(into) => into,
-                        Err(error) => {
-                            application.message = Some(format!("{}: {error}", scratch.display()));
-                            return None;
-                        }
-                    };
-                    let path = into.join(format!("edited.{ext}"));
-                    if let Err(error) = std::fs::copy(&replacement, &path) {
-                        application.message = Some(format!("{replacement}: {error}"));
-                        return None;
-                    }
-                    if !through_editor_in_place(terminal, &path, application)? {
-                        application.message = Some("no changes".to_owned());
-                        return None;
-                    }
-                    let Some(path_str) = path.to_str() else {
-                        application.message = Some("non-UTF-8 chapters path is not supported".to_owned());
-                        return None;
-                    };
-                    return Some(Request::ReplaceMetadata {
-                        track: row_id,
-                        path: path_str.to_owned(),
-                    });
+                if looks_like_xml(&content) {
+                    return edit_chapters_in_place(
+                        terminal,
+                        scratch,
+                        application,
+                        row_id,
+                        &replacement,
+                        "xml",
+                    );
                 }
                 content
             } else {
                 let answer = match client.ask(wire::ChaptersOf { file: file.clone() }) {
                     Ok(answer) => answer,
                     Err(error) => {
-                        application.message = Some(describe(client, error));
+                        application.set_error(describe(client, error));
                         return None;
                     }
                 };
                 document::write_chapters(&answer.chapters, answer.editions)
             };
-            let saved = through_editor(terminal, scratch, "chapters", &text, application)?;
+            let session = through_editor(terminal, scratch, "chapters", &text, application)?;
 
-            let clean = match document::chapters_changed(&text, &saved) {
-                Ok(Some(clean)) => clean,
+            let clean = match document::chapters_changed(&text, &session.text) {
+                Ok(Some(clean)) => {
+                    session.cleanup();
+                    clean
+                }
                 Ok(None) => {
-                    application.message = Some("no changes".to_owned());
+                    session.cleanup();
+                    application.set_notice("no changes".to_owned());
                     return None;
                 }
                 Err(problem) => {
-                    application.message = Some(format!("no changes — {problem}"));
+                    application.set_error(format!(
+                        "no changes — {problem} (edits kept at {})",
+                        session.path.display()
+                    ));
                     return None;
                 }
             };
@@ -236,18 +246,19 @@ pub fn externalize<B: ratatui::backend::Backend>(
             let into = match unique_edit_dir(scratch, "chapters") {
                 Ok(into) => into,
                 Err(error) => {
-                    application.message = Some(format!("{}: {error}", scratch.display()));
+                    application.set_error(format!("{}: {error}", scratch.display()));
                     return None;
                 }
             };
             let path = into.join("edited.txt");
             if let Err(error) = std::fs::write(&path, clean) {
-                application.message = Some(format!("{}: {error}", path.display()));
+                let _ = std::fs::remove_dir(&into);
+                application.set_error(format!("{}: {error}", path.display()));
                 return None;
             }
 
             let Some(path_str) = path.to_str() else {
-                application.message = Some("non-UTF-8 chapters path is not supported".to_owned());
+                application.set_error("non-UTF-8 chapters path is not supported".to_owned());
                 return None;
             };
             return Some(Request::ReplaceMetadata {
@@ -279,42 +290,124 @@ pub fn externalize<B: ratatui::backend::Backend>(
                 &tracks.iter().collect::<Vec<_>>(),
             );
 
-            let saved = through_editor(terminal, scratch, &property.key, &text, application)?;
-            document::read_column(&saved, &property, &tracks.iter().collect::<Vec<_>>())
+            let session = through_editor(terminal, scratch, &property.key, &text, application)?;
+            let parsed = document::read_column(
+                &session.text,
+                &property,
+                &tracks.iter().collect::<Vec<_>>(),
+            );
+            draft = Some(session);
+            parsed
         }
     };
 
     match edits {
         Err(problem) => {
-            application.message = Some(format!("no changes — {problem}"));
+            let kept = draft
+                .as_ref()
+                .map(|s| format!(" (edits kept at {})", s.path.display()))
+                .unwrap_or_default();
+            application.set_error(format!("no changes — {problem}{kept}"));
             None
         }
         Ok(edits) if edits.is_empty() => {
-            application.message = Some("no changes".to_owned());
+            if let Some(session) = draft {
+                session.cleanup();
+            }
+            application.set_notice("no changes".to_owned());
             None
         }
-        Ok(edits) => Some(Request::SetMany { edits }),
+        Ok(edits) => {
+            if let Some(session) = draft {
+                session.cleanup();
+            }
+            Some(Request::SetMany { edits })
+        }
     }
 }
 
+fn edit_chapters_in_place<B: ratatui::backend::Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    scratch: &Path,
+    application: &mut app::App,
+    row_id: String,
+    replacement: &str,
+    ext: &str,
+) -> Option<Request> {
+    let into = match unique_edit_dir(scratch, "chapters") {
+        Ok(into) => into,
+        Err(error) => {
+            application.set_error(format!("{}: {error}", scratch.display()));
+            return None;
+        }
+    };
+    let path = into.join(format!("edited.{ext}"));
+    if let Err(error) = std::fs::copy(replacement, &path) {
+        let _ = std::fs::remove_dir(&into);
+        application.set_error(format!("{replacement}: {error}"));
+        return None;
+    }
+    if !through_editor_in_place(terminal, &path, application)? {
+        application.set_notice("no changes".to_owned());
+        return None;
+    }
+    let Some(path_str) = path.to_str() else {
+        application.set_error("non-UTF-8 chapters path is not supported".to_owned());
+        return None;
+    };
+    Some(Request::ReplaceMetadata {
+        track: row_id,
+        path: path_str.to_owned(),
+    })
+}
+
 /// Runs `$EDITOR` in place on `path` and reports whether the file bytes changed.
+/// Cleans up `path` if the editor exited without modifying bytes.
 fn through_editor_in_place<B: ratatui::backend::Backend>(
     terminal: &mut ratatui::Terminal<B>,
     path: &Path,
     application: &mut app::App,
 ) -> Option<bool> {
     let before = std::fs::read(path).ok();
-    let saved = editor::edit_in_place(path);
+    let status = editor::edit_in_place_status(path);
     terminal.clear().ok();
 
-    match saved {
-        Ok(true) => match std::fs::read(path) {
-            Ok(after) => Some(Some(after) != before),
-            Err(_) => Some(false),
+    match status {
+        Ok(exit) if exit.success() => match std::fs::read(path) {
+            Ok(after) if before.as_deref() != Some(after.as_slice()) => Some(true),
+            _ => {
+                let _ = std::fs::remove_file(path);
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::remove_dir(parent);
+                }
+                Some(false)
+            }
         },
-        Ok(false) => Some(false),
+        Ok(exit) => {
+            let modified = std::fs::read(path)
+                .ok()
+                .is_some_and(|after| Some(after) != before);
+            let description = editor::exit_description(exit);
+            if modified {
+                application.set_error(format!(
+                    "{description} — edits kept at {}",
+                    path.display()
+                ));
+            } else {
+                let _ = std::fs::remove_file(path);
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::remove_dir(parent);
+                }
+                application.set_error(description);
+            }
+            None
+        }
         Err(error) => {
-            application.message = Some(error);
+            let _ = std::fs::remove_file(path);
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::remove_dir(parent);
+            }
+            application.set_error(error);
             None
         }
     }
@@ -326,14 +419,21 @@ fn through_editor<B: ratatui::backend::Backend>(
     name: &str,
     text: &str,
     application: &mut app::App,
-) -> Option<String> {
-    let saved = editor::open(scratch, name, text);
+) -> Option<editor::EditSession> {
+    let into = match unique_edit_dir(scratch, name) {
+        Ok(into) => into,
+        Err(error) => {
+            application.set_error(format!("{}: {error}", scratch.display()));
+            return None;
+        }
+    };
+    let saved = editor::open_draft(&into, name, text);
     terminal.clear().ok();
 
     match saved {
-        Ok(saved) => saved,
+        Ok(session) => Some(session),
         Err(error) => {
-            application.message = Some(error);
+            application.set_error(error);
             None
         }
     }

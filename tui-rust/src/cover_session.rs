@@ -24,11 +24,12 @@ pub struct Editing {
     pub plan: Option<CoverPlan>,
     pub error: Option<String>,
     pub picker: Option<Opening>,
+    opened_in: String,
     candidates: Vec<Candidate>,
 }
 
 impl Editing {
-    pub fn open(catalog: CoverCatalog, anchor: &str) -> Option<Self> {
+    pub fn open(catalog: CoverCatalog, anchor: &str, opened_in: Option<&str>) -> Option<Self> {
         let find = |id: &str| {
             catalog
                 .images
@@ -62,12 +63,17 @@ impl Editing {
                 source: CoverSource::Image { image: image.id },
             })
             .collect();
+        let opened_in = opened_in
+            .filter(|dir| Path::new(dir).is_dir())
+            .map(str::to_owned)
+            .unwrap_or_else(crate::paths::current_directory);
         Some(Self {
             anchor: anchor.to_owned(),
             dialog,
             plan: None,
             error: None,
             picker: None,
+            opened_in,
             candidates,
         })
     }
@@ -91,14 +97,45 @@ impl Editing {
         })
     }
 
+    pub fn point_in_picker(&mut self, entry: usize) -> bool {
+        self.picker
+            .as_mut()
+            .is_some_and(|picker| picker.point(entry))
+    }
+
+    pub fn step_picker(&mut self, down: bool) -> bool {
+        let Some(picker) = &mut self.picker else {
+            return false;
+        };
+        picker.step(down);
+        true
+    }
+
+    fn remember_dir(&mut self, path: &Path) {
+        if let Some(parent) = path.parent()
+            && parent.is_dir()
+            && let Some(dir) = parent.to_str()
+        {
+            self.opened_in = dir.to_owned();
+        }
+    }
+
     pub fn key(&mut self, key: KeyCode, modifiers: KeyModifiers) -> (bool, Option<Request>) {
         if let Some(picker) = &mut self.picker {
-            self.error = None;
+            if self.plan.is_some() {
+                self.error = None;
+            }
             match picker.key_in_image_picker(key, modifiers) {
                 ImagePickerOutcome::Continue => {}
-                ImagePickerOutcome::Cancel => self.picker = None,
+                ImagePickerOutcome::Cancel => {
+                    self.picker = None;
+                }
                 ImagePickerOutcome::Selected(path) => match self.stage(&path) {
-                    Ok(()) => return (false, Some(Request::PreviewCoverArt)),
+                    Ok(()) => {
+                        self.error = None;
+                        self.remember_dir(&path);
+                        return (false, Some(Request::PreviewCoverArt));
+                    }
                     Err(error) => self.error = Some(error),
                 },
             }
@@ -118,8 +155,10 @@ impl Editing {
         match self.dialog.key(key, modifiers, &images) {
             Outcome::Cancel => return (true, None),
             Outcome::OpenImage => {
-                self.error = None;
-                self.picker = Some(Opening::cover_images());
+                if self.plan.is_some() {
+                    self.error = None;
+                }
+                self.picker = Some(Opening::cover_images_in(self.opened_in.clone()));
             }
             Outcome::Apply(_) if self.plan.is_some() => {
                 return (false, Some(Request::ApplyCoverArt));
