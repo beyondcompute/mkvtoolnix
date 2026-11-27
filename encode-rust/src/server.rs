@@ -542,6 +542,8 @@ fn start(
             .as_deref()
             .map(|codec| found.channel_layouts(codec))
             .unwrap_or_default(),
+        source_channels: about.channels,
+        source_layout: about.channel_layout,
         track: resolved_track,
         output: target.into(),
         codec,
@@ -801,6 +803,7 @@ mod tests {
             bitrate_bps: Some(12_000_000),
             duration_ms: Some(90_000),
             kind: Some("Video".to_owned()),
+            ..Source::default()
         };
         let error = checked_audio(video, 0).expect_err("video stream must be refused");
         assert_eq!(error.0, -32602);
@@ -823,6 +826,7 @@ mod tests {
             bitrate_bps: Some(192_000),
             duration_ms: Some(10_000),
             kind: Some("Audio".to_owned()),
+            ..Source::default()
         };
         assert_eq!(checked_audio(audio.clone(), 1).unwrap(), audio);
 
